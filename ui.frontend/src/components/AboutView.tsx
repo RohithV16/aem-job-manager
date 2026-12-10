@@ -58,8 +58,8 @@ export function AboutView({ meta }: { meta: Meta }) {
           <h2>API surface</h2>
           <ul className="ajm-api-list">
             <li><code>GET /bin/aem-job-manager/meta</code><span>topics, vendors, capabilities, limits</span></li>
-            <li><code>GET /bin/aem-job-manager/jobs</code><span>filtered list + summary + facets</span></li>
-            <li><code>GET /bin/aem-job-manager/job?id=</code><span>detail, phases, log, properties</span></li>
+            <li><code>GET …/jcr:content/api/list.model.json</code><span>filtered list + summary + facets (Sling Models exporter)</span></li>
+            <li><code>GET …/jcr:content/api/detail.model.json?id=</code><span>detail, phases, log, properties (Sling Models exporter)</span></li>
             <li><code>POST /bin/aem-job-manager/action</code><span>stop · retry · requeue · remove</span></li>
             <li><code>GET /bin/aem-job-manager/stats</code><span>overall, per-topic, trend history</span></li>
             <li><code>GET /bin/aem-job-manager/audit</code><span>audit trail (+ CSV export)</span></li>
