@@ -149,6 +149,29 @@ The Sling installer can skip an unchanged bundle version. Restart the bundle fro
 or install the bundle directly (`mvn -pl core org.apache.sling:sling-maven-plugin:install`). In a
 real release the version changes, so this is a local-SDK iteration issue, not a production path.
 
+**The job list is empty and no detail opens**
+
+The list endpoint only returns `ACTIVE` and `QUEUED` jobs plus whatever history the Sling
+`JobManager` retains. Finished jobs are not a history database. Check the same query directly:
+
+```bash
+curl -u admin:admin \
+  'http://localhost:4502/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json?scope=all&limit=10'
+```
+
+If `pagination.available` is `0`, there are no jobs on that instance; the console has nothing to
+open. If the list returns a job but the drawer fails, request its detail exporter directly:
+
+```bash
+curl -u admin:admin \
+  'http://localhost:4502/apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=<job-id>'
+```
+
+A `400 Invalid recursion selector value 'model'` means the Sling Models exporter is not registered
+in the bundle; check that the bundle has a `Sling-Model-Classes` manifest header and that the
+`aem-job-manager/components/api/list` and `/detail` resources are installed. A `404` with
+`NOT_FOUND` means the job is no longer in the JobManager.
+
 **`Job Manager` does not appear under Tools**
 
 The nav entry is installed with two filters: `update_properties` on

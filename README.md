@@ -78,6 +78,24 @@ dependencies on the frontend.
    to act on Adobe platform jobs.
 4. Set **Require a reason** (default on) and **Read-only mode** during change freezes.
 
+### If the table is empty
+
+The list endpoint is the page's Sling Models exporter, not a `/jobs` servlet:
+
+```text
+/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json?scope=all&limit=10
+```
+
+`pagination.available = 0` means the instance has no `ACTIVE`/`QUEUED` jobs and no retained
+history to open. A job detail is fetched from:
+
+```text
+/apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=<job-id>
+```
+
+The dashboard must be installed as `aem-job-manager.all` so the page has the `jcr:content/api/list`
+and `/detail` resources. Reinstalling only the core bundle leaves the UI without those resources.
+
 ## Permissions
 
 | Role | Groups | Can do |
