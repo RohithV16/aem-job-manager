@@ -19,7 +19,7 @@
           <mxGeometry x="60" y="260" width="280" height="90" as="geometry" />
         </mxCell>
 
-        <mxCell id="api" value="Servlet API&#10;/bin/aem-job-manager/*&#10;meta · health · jobs · job · stats&#10;vendors · audit · action" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ecfdf3;strokeColor=#75e0a7;fontColor=#101828;fontSize=12;spacing=6;" vertex="1" parent="1">
+        <mxCell id="api" value="Read exporters + Servlet API&#10;jcr:content/api/list · detail&#10;/bin/aem-job-manager/*&#10;meta · health · stats · vendors&#10;audit · action" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ecfdf3;strokeColor=#75e0a7;fontColor=#101828;fontSize=12;spacing=6;" vertex="1" parent="1">
           <mxGeometry x="430" y="130" width="280" height="110" as="geometry" />
         </mxCell>
         <mxCell id="guard" value="RequestGuard&#10;JSON &#183; CSRF-Token &#183; same-origin &#183; 16 KB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fffaeb;strokeColor=#fdb022;fontColor=#101828;fontSize=12;spacing=6;" vertex="1" parent="1">
