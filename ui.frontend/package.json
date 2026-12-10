@@ -1,0 +1,33 @@
+{
+  "name": "aem-job-manager-ui",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node scripts/publish-clientlib.mjs",
+    "typecheck": "tsc --noEmit --pretty false",
+    "test": "vitest run",
+    "test:ui": "vitest",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.62.0",
+    "@tanstack/react-virtual": "^3.11.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/node": "^22.10.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^31.0.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.4.0",
+    "vitest": "^5.1.2"
+  }
+}

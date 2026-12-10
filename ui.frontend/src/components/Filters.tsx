@@ -1,0 +1,238 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, Filter, Search, X } from 'lucide-react';
+import type { Capabilities, JobState, Summary, Topic, Vendor } from '../api/types';
+import type { Filters, Range } from '../lib/urlState';
+import { JOB_STATES } from '../api/client';
+import { stateLabel } from '../lib/format';
+
+export function FiltersBar({
+  filters,
+  onChange,
+  topics,
+  vendors,
+  summary,
+  capabilities,
+}: {
+  filters: Filters;
+  onChange: (filters: Filters) => void;
+  topics: Topic[];
+  vendors: Vendor[];
+  summary: Summary;
+  capabilities: Capabilities;
+}) {
+  const vendorId = filters.scope.startsWith('vendor:') ? filters.scope.slice('vendor:'.length) : undefined;
+  const visibleTopics = useMemo(
+    () => (vendorId ? topics.filter((topic) => topic.vendorId === vendorId) : topics),
+    [topics, vendorId],
+  );
+
+  const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
+
+  const toggleState = (state: JobState) => {
+    set({
+      states: filters.states.includes(state)
+        ? filters.states.filter((value) => value !== state)
+        : [...filters.states, state],
+    });
+  };
+
+  return (
+    <section className="ajm-filters" aria-label="Filters">
+      <div className="ajm-filters__row">
+        <label className="ajm-field ajm-field--inline">
+          <span className="ajm-field__label">
+            <Filter size={14} /> Scope
+          </span>
+          <select value={filters.scope} onChange={(event) => set({ scope: event.target.value, topics: [] })}>
+            <option value="custom">Application jobs</option>
+            <option value="ootb">Platform jobs</option>
+            <option value="all">All jobs</option>
+            {vendors.map((vendor) => (
+              <option key={vendor.id} value={`vendor:${vendor.id}`}>
+                Vendor · {vendor.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <TopicPicker
+          topics={visibleTopics}
+          selected={filters.topics}
+          onChange={(selected) => set({ topics: selected })}
+        />
+
+        <label className="ajm-field ajm-field--search">
+          <span className="ajm-sr-only">Search jobs</span>
+          <Search size={15} className="ajm-field__icon" />
+          <input
+            type="search"
+            placeholder="Search id, topic, queue or result…"
+            value={filters.q}
+            onChange={(event) => set({ q: event.target.value })}
+          />
+          {filters.q ? (
+            <button type="button" className="ajm-field__clear" onClick={() => set({ q: '' })} aria-label="Clear search">
+              <X size={14} />
+            </button>
+          ) : null}
+        </label>
+
+        <label className="ajm-field ajm-field--inline">
+          <span className="ajm-field__label">Window</span>
+          <select value={filters.range} onChange={(event) => set({ range: event.target.value as Range })}>
+            <option value="1h">Last hour</option>
+            <option value="6h">Last 6 hours</option>
+            <option value="24h">Last 24 hours</option>
+            <option value="7d">Last 7 days</option>
+            <option value="all">All retained</option>
+          </select>
+        </label>
+
+        <label className="ajm-field ajm-field--inline">
+          <span className="ajm-field__label">Sort</span>
+          <select value={`${filters.sort}:${filters.order}`} onChange={(event) => {
+            const [sort, order] = event.target.value.split(':');
+            set({ sort, order: order as 'asc' | 'desc' });
+          }}>
+            <option value="created:desc">Newest first</option>
+            <option value="created:asc">Oldest first</option>
+            <option value="duration:desc">Longest first</option>
+            <option value="state:asc">State</option>
+            <option value="topic:asc">Topic</option>
+          </select>
+        </label>
+      </div>
+
+      <div className="ajm-filters__row ajm-filters__row--chips">
+        <div className="ajm-chipset" role="group" aria-label="Status">
+          {JOB_STATES.map((state) => (
+            <button
+              key={state}
+              type="button"
+              className={`ajm-chip ${filters.states.includes(state) ? 'ajm-chip--active' : ''}`}
+              aria-pressed={filters.states.includes(state)}
+              onClick={() => toggleState(state)}
+            >
+              {stateLabel(state)}
+            </button>
+          ))}
+        </div>
+        <div className="ajm-filters__meta">
+          <span>
+            Showing <strong>{summary.total}</strong> matching jobs
+            {filters.states.length ? ` · ${filters.states.length} state filter${filters.states.length === 1 ? '' : 's'}` : ''}
+          </span>
+          {(filters.states.length || filters.topics.length || filters.q || filters.scope !== 'custom' || filters.range !== '24h') && (
+            <button
+              type="button"
+              className="ajm-link"
+              onClick={() => onChange({ scope: 'custom', topics: [], states: [], q: '', range: '24h', sort: 'created', order: 'desc' })}
+            >
+              Clear filters
+            </button>
+          )}
+          {!capabilities.canStop && !capabilities.canRetry ? (
+            <span className="ajm-readonly">Read-only role</span>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function TopicPicker({
+  topics,
+  selected,
+  onChange,
+}: {
+  topics: Topic[];
+  selected: string[];
+  onChange: (selected: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const filtered = topics.filter((topic) => {
+    const needle = query.toLowerCase();
+    return topic.label.toLowerCase().includes(needle) || topic.topic.toLowerCase().includes(needle);
+  });
+
+  const toggle = (topic: string) => {
+    onChange(selected.includes(topic) ? selected.filter((value) => value !== topic) : [...selected, topic]);
+  };
+
+  return (
+    <div className="ajm-topic-picker" ref={root}>
+      <button
+        type="button"
+        className={`ajm-field ajm-field--button ${open ? 'ajm-field--open' : ''}`}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="ajm-field__label">Topics</span>
+        <span className="ajm-field__value">
+          {selected.length === 0 ? 'All topics' : selected.length === 1 ? topics.find((topic) => topic.topic === selected[0])?.label ?? selected[0] : `${selected.length} selected`}
+        </span>
+        <ChevronDown size={14} />
+      </button>
+      {open ? (
+        <div className="ajm-popover" role="listbox" aria-multiselectable="true">
+          <div className="ajm-popover__search">
+            <Search size={14} />
+            <input
+              autoFocus
+              type="search"
+              placeholder="Filter topics…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          <button type="button" className="ajm-popover__option" onClick={() => onChange([])}>
+            <span className="ajm-checkbox">{selected.length === 0 ? <Check size={13} /> : null}</span>
+            All topics
+          </button>
+          <div className="ajm-popover__list">
+            {filtered.length === 0 ? <div className="ajm-popover__empty">No topics match.</div> : null}
+            {filtered.map((topic) => {
+              const checked = selected.includes(topic.topic);
+              return (
+                <button
+                  key={topic.topic}
+                  type="button"
+                  className={`ajm-popover__option ${checked ? 'ajm-popover__option--checked' : ''}`}
+                  onClick={() => toggle(topic.topic)}
+                  role="option"
+                  aria-selected={checked}
+                >
+                  <span className="ajm-checkbox">{checked ? <Check size={13} /> : null}</span>
+                  <span>
+                    <strong>{topic.label}</strong>
+                    <small>{topic.topic}</small>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

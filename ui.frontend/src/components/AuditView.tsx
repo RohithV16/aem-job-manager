@@ -1,0 +1,180 @@
+import { useState } from 'react';
+import { Download, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import type { AuditRecord, Meta } from '../api/types';
+import { auditCsvUrl } from '../api/client';
+import { useAudit, usePurgeAudit } from '../hooks';
+import { formatDate, formatDuration } from '../lib/format';
+import { ConfirmDialog } from './ConfirmDialog';
+import { EmptyState } from './EmptyState';
+
+const ACTIONS = ['ALL', 'LIST', 'VIEW', 'EXPORT', 'STOP', 'RETRY', 'REMOVE', 'REQUEUE', 'PURGE'];
+const OUTCOMES = ['ALL', 'OK', 'INTENT', 'STOPPED', 'STOP_REQUESTED', 'RETRIED', 'REMOVED', 'REQUEUED', 'CONFLICT', 'FORBIDDEN', 'ERROR'];
+
+export function AuditView({
+  meta,
+  notify,
+}: {
+  meta: Meta;
+  notify: (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
+}) {
+  const today = new Date();
+  const weekAgo = new Date(Date.now() - 6 * 86_400_000);
+  const [from, setFrom] = useState(isoDate(weekAgo));
+  const [to, setTo] = useState(isoDate(today));
+  const [action, setAction] = useState('ALL');
+  const [outcome, setOutcome] = useState('ALL');
+  const [actor, setActor] = useState('');
+  const [limit, setLimit] = useState(500);
+  const [confirmPurge, setConfirmPurge] = useState(false);
+
+  const params = {
+    from,
+    to,
+    action: action === 'ALL' ? undefined : action,
+    outcome: outcome === 'ALL' ? undefined : outcome,
+    actor: actor || undefined,
+    limit,
+  };
+  const audit = useAudit(params, meta.capabilities.canViewAudit);
+  const purge = usePurgeAudit();
+
+  if (!meta.capabilities.canViewAudit) {
+    return (
+      <main className="ajm-main">
+        <EmptyState
+          icon={<ShieldCheck size={28} />}
+          title="Audit requires the administrator role"
+          message="Ask an administrator to add you to aem-job-manager-admins."
+        />
+      </main>
+    );
+  }
+
+  const runPurge = () => {
+    purge.mutate(90, {
+      onSuccess: (result) => {
+        setConfirmPurge(false);
+        notify('success', 'Audit retention applied', `${result.removedBuckets} day buckets removed.`);
+      },
+      onError: (error: Error) => notify('error', 'Purge failed', error.message),
+    });
+  };
+
+  return (
+    <main className="ajm-main">
+      <div className="ajm-page-heading">
+        <div>
+          <h1>Audit trail</h1>
+          <p>Every read that is configured for audit, and every write, is appended under /var/aem-job-manager/audit.</p>
+        </div>
+        <div className="ajm-page-heading__actions">
+          <button type="button" className="ajm-button ajm-button--secondary" onClick={() => audit.refetch()} disabled={audit.isFetching}>
+            <RefreshCw size={14} className={audit.isFetching ? 'ajm-spin' : undefined} /> Refresh
+          </button>
+          <a className="ajm-button ajm-button--secondary" href={auditCsvUrl(params)}>
+            <Download size={14} /> Export CSV
+          </a>
+          <button type="button" className="ajm-button ajm-button--danger-ghost" onClick={() => setConfirmPurge(true)}>
+            <Trash2 size={14} /> Purge retention
+          </button>
+        </div>
+      </div>
+
+      <section className="ajm-filters" aria-label="Audit filters">
+        <div className="ajm-filters__row">
+          <label className="ajm-field ajm-field--inline">
+            <span className="ajm-field__label">From</span>
+            <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+          </label>
+          <label className="ajm-field ajm-field--inline">
+            <span className="ajm-field__label">To</span>
+            <input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+          </label>
+          <label className="ajm-field ajm-field--inline">
+            <span className="ajm-field__label">Action</span>
+            <select value={action} onChange={(event) => setAction(event.target.value)}>
+              {ACTIONS.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <label className="ajm-field ajm-field--inline">
+            <span className="ajm-field__label">Outcome</span>
+            <select value={outcome} onChange={(event) => setOutcome(event.target.value)}>
+              {OUTCOMES.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <label className="ajm-field ajm-field--inline">
+            <span className="ajm-field__label">Actor</span>
+            <input type="text" value={actor} placeholder="user id" onChange={(event) => setActor(event.target.value)} />
+          </label>
+          <label className="ajm-field ajm-field--inline">
+            <span className="ajm-field__label">Limit</span>
+            <select value={limit} onChange={(event) => setLimit(Number(event.target.value))}>
+              <option value={100}>100</option>
+              <option value={500}>500</option>
+              <option value={2000}>2000</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      {audit.error ? (
+        <div className="ajm-banner ajm-banner--error" role="alert">
+          <strong>Unable to read the audit trail.</strong>
+          <span>{audit.error.message}</span>
+        </div>
+      ) : null}
+
+      <div className="ajm-table ajm-table--audit" role="table" aria-rowcount={audit.data?.records.length ?? 0}>
+        <div className="ajm-table__header" role="row" style={{ gridTemplateColumns: '170px 110px 120px 1fr 130px 1fr 80px' }}>
+          <div role="columnheader">Time</div>
+          <div role="columnheader">Action</div>
+          <div role="columnheader">Actor</div>
+          <div role="columnheader">Job</div>
+          <div role="columnheader">Outcome</div>
+          <div role="columnheader">Message</div>
+          <div role="columnheader">Duration</div>
+        </div>
+        <div className="ajm-table__scroll ajm-table__scroll--audit">
+          {audit.data?.records.map((record) => <AuditRow key={record.id} record={record} />)}
+        </div>
+      </div>
+
+      <div className="ajm-table-footer">
+        <span>{audit.data ? `${audit.data.records.length} of ${audit.data.total} records` : 'Loading audit…'}</span>
+        {audit.data?.truncated ? <span className="ajm-muted">Increase the limit to see older records.</span> : null}
+      </div>
+
+      <ConfirmDialog
+        open={confirmPurge}
+        title="Purge audit retention"
+        description="Delete audit day buckets older than the configured retention period. This cannot be undone."
+        confirmLabel="Purge"
+        tone="danger"
+        reason=""
+        onReason={() => undefined}
+        requireReason={false}
+        busy={purge.isPending}
+        onCancel={() => setConfirmPurge(false)}
+        onConfirm={runPurge}
+      />
+    </main>
+  );
+}
+
+function AuditRow({ record }: { record: AuditRecord }) {
+  return (
+    <div className="ajm-table__row ajm-table__row--static" role="row" style={{ gridTemplateColumns: '170px 110px 120px 1fr 130px 1fr 80px' }}>
+      <div role="cell">{formatDate(record.created)}</div>
+      <div role="cell"><span className={`ajm-action ajm-action--${record.action.toLowerCase()}`}>{record.action}</span></div>
+      <div role="cell">{record.actor}</div>
+      <div role="cell" className="ajm-mono" title={record.jobId}>{record.jobId ?? '—'}</div>
+      <div role="cell"><span className={`ajm-outcome ajm-outcome--${record.outcome.toLowerCase()}`}>{record.outcome}</span></div>
+      <div role="cell" title={record.message}>{record.message ?? '—'}</div>
+      <div role="cell" className="ajm-mono">{formatDuration(record.durationMs)}</div>
+    </div>
+  );
+}
+
+function isoDate(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}

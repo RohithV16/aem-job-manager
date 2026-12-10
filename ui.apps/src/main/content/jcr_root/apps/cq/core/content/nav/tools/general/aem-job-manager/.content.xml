@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jcr:root xmlns:jcr="http://www.jcp.org/jcr/1.0"
+          jcr:primaryType="nt:unstructured"
+          jcr:title="Job Manager"
+          jcr:description="Monitor, operate and audit Sling jobs"
+          href="/apps/aem-job-manager/content/dashboard.html"
+          icon="gears"
+          id="aem-job-manager"
+          target="_self"/>

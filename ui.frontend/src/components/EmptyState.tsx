@@ -1,0 +1,22 @@
+import type { ReactNode } from 'react';
+
+export function EmptyState({
+  title,
+  message,
+  action,
+  icon,
+}: {
+  title: string;
+  message?: string;
+  action?: ReactNode;
+  icon?: ReactNode;
+}) {
+  return (
+    <div className="ajm-empty" role="status">
+      {icon ? <div className="ajm-empty__icon">{icon}</div> : null}
+      <h3>{title}</h3>
+      {message ? <p>{message}</p> : null}
+      {action ? <div className="ajm-empty__action">{action}</div> : null}
+    </div>
+  );
+}

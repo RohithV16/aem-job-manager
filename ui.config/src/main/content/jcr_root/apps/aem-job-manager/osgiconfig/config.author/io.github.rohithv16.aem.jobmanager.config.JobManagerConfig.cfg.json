@@ -1,0 +1,46 @@
+{
+  "consoleTitle": "Jobs",
+  "topicMappings": [],
+  "topicPrefixes": [
+    "com/mandg/",
+    "com/prudential/"
+  ],
+  "enableDynamicDiscovery": true,
+  "hiddenTopics": [],
+  "defaultScope": "custom",
+  "defaultLimit": 100,
+  "maxLimit": 500,
+  "maxQueryLimit": 1000,
+  "queryCacheSeconds": 3,
+  "statsCacheSeconds": 5,
+  "viewerGroups": [
+    "aem-job-manager-viewers"
+  ],
+  "operatorGroups": [
+    "aem-job-manager-operators"
+  ],
+  "adminGroups": [
+    "aem-job-manager-admins"
+  ],
+  "readOnlyMode": false,
+  "allowStop": true,
+  "allowRetry": true,
+  "allowRemove": true,
+  "allowRequeue": true,
+  "allowOotbOperations": false,
+  "maxBulkActions": 25,
+  "requireReason": true,
+  "minReasonLength": 3,
+  "auditRetentionDays": 90,
+  "auditListReads": false,
+  "auditDetailReads": true,
+  "auditExports": true,
+  "metricsEnabled": true,
+  "metricsIntervalSeconds": 60,
+  "metricsRetentionHours": 168,
+  "vendorHealthEnabled": true,
+  "vendorHealthCacheSeconds": 60,
+  "vendorHealthTimeoutMs": 2000,
+  "maxExportRows": 5000,
+  "serviceSubservice": "aem-job-manager-service"
+}

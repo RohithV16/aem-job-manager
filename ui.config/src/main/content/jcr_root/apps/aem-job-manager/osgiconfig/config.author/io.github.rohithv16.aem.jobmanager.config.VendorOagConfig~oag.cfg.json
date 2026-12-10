@@ -1,0 +1,23 @@
+{
+  "vendorId": "oag",
+  "vendorName": "OAG",
+  "topicPatterns": [
+    "com/mandg/oag/*"
+  ],
+  "enabled": false,
+  "displayOrder": 10,
+  "owner": "Data Engineering",
+  "contact": "data-engineering@example.com",
+  "slaMinutes": 120,
+  "oagEnabled": false,
+  "oagBaseUrl": "https://api.oag.example",
+  "oagHealthPath": "/health",
+  "oagAuthType": "API_KEY",
+  "oagApiKeyHeader": "X-API-Key",
+  "oagApiKeyEnv": "OAG_API_KEY",
+  "oagBearerTokenEnv": "",
+  "oagUsernameEnv": "",
+  "oagPasswordEnv": "",
+  "oagTimeoutMs": 2000,
+  "oagCacheSeconds": 60
+}

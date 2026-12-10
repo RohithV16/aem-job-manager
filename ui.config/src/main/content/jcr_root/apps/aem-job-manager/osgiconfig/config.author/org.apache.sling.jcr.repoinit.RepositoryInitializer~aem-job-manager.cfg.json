@@ -1,0 +1,15 @@
+{
+  "scripts": [
+    "create service user aem-job-manager-service with path /home/users/system/aem-job-manager",
+    "create group aem-job-manager-viewers",
+    "create group aem-job-manager-operators",
+    "create group aem-job-manager-admins",
+    "create path (sling:Folder) /var/aem-job-manager",
+    "create path (sling:Folder) /var/aem-job-manager/audit",
+    "create path (sling:Folder) /var/aem-job-manager/metrics",
+    "set ACL for aem-job-manager-service\n  allow jcr:read,jcr:write,jcr:nodeTypeManagement on /var/aem-job-manager\nend",
+    "set ACL for aem-job-manager-viewers\n  allow jcr:read on /apps/aem-job-manager\nend",
+    "set ACL for aem-job-manager-operators\n  allow jcr:read on /apps/aem-job-manager\nend",
+    "set ACL for aem-job-manager-admins\n  allow jcr:read on /apps/aem-job-manager\n  allow jcr:read on /var/aem-job-manager\nend"
+  ]
+}
