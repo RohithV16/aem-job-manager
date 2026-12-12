@@ -58,7 +58,13 @@
         <maven.compiler.release>21</maven.compiler.release>
         <maven.compiler.parameters>true</maven.compiler.parameters>
 
-        <aem.sdk.api>2026.11.29643.20261114T000343Z-261000</aem.sdk.api>
+        <!-- Compile against the SDK generation the instances run, not the newest published one.
+             bnd derives Import-Package floors from this jar's exports: compiling against 2026.11
+             asked for Jackson 2.22 and jackrabbit-security versions that a 2026.3 instance cannot
+             satisfy, so the bundle stayed "Installed" and every console endpoint 404'd. A bundle
+             built against the older SDK still resolves on newer instances (ranges are satisfied
+             upward), so this direction is the safe one. Bump together with the target instance. -->
+        <aem.sdk.api>2026.3.25194.20260330T181734Z-260300</aem.sdk.api>
         <aem.host>localhost</aem.host>
         <aem.port>4502</aem.port>
         <aem.publish.host>localhost</aem.publish.host>
