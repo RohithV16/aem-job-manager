@@ -85,10 +85,16 @@ public class JobQueryServiceImpl implements JobQueryService {
 
     @Override
     public JobDtos.ListResponse list(JobQuery input, JobDtos.Capabilities capabilities) {
+        return list(input, capabilities, false);
+    }
+
+    @Override
+    public JobDtos.ListResponse list(JobQuery input, JobDtos.Capabilities capabilities,
+                                     boolean export) {
         if (!capabilities.canView()) {
             throw ApiException.forbidden("You do not have access to the jobs console.");
         }
-        JobQuery query = normalize(input);
+        JobQuery query = normalize(input, export);
         String key = cacheKey(query, capabilities);
         if (settings.queryCacheSeconds() > 0) {
             Cached cached = cache.get(key);
@@ -812,7 +818,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         return rows;
     }
 
-    private JobQuery normalize(JobQuery input) {
+    private JobQuery normalize(JobQuery input, boolean export) {
         String vendor = input.vendor();
         String requested = input.scope() == null ? "" : input.scope().trim();
         // "vendor:<id>" is a documented scope value; split it into scope + vendor filter so a
@@ -823,7 +829,12 @@ public class JobQueryServiceImpl implements JobQueryService {
             requested = "vendor";
         }
         String scope = normalizeScope(requested, vendor);
-        int limit = Math.min(Math.max(1, input.limit()), settings.maxLimit());
+        // Two different bounds, one clamp. A page is bounded by maxLimit so a screen-sized answer
+        // cannot grow with the instance; an export is bounded by maxExportRows, which is what
+        // docs/api.md promises for list.csv and what the configuration describes. Clamping both to
+        // maxLimit made maxExportRows unreachable and every CSV download one page long.
+        int ceiling = export ? settings.maxExportRows() : settings.maxLimit();
+        int limit = Math.min(Math.max(1, input.limit()), Math.max(1, ceiling));
         return new JobQuery(scope, input.topics(), input.states(), input.rawStates(), vendor, input.queue(),
                 input.search(), input.from(), input.to(), limit, input.cursor(), input.sort(),
                 input.order(), input.includeDetails(), input.group(), input.fingerprint());

@@ -571,6 +571,39 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals(first, second, "and its answer is then cached");
     }
 
+    // --- the export ceiling ----------------------------------------------------------------------
+
+    /**
+     * {@code GET …/api/list.csv} is documented as "capped by maxExportRows" ({@code docs/api.md})
+     * and the configuration describes {@code maxExportRows} as the "upper bound for CSV/JSON
+     * exports". {@code maxLimit} is a *page* ceiling. Before this test the servlet clamped its own
+     * request to {@code maxLimit} and the service clamped again, so with the shipped
+     * 500 / 5000 pair a CSV download could never hold more than 500 rows and the larger bound was
+     * dead configuration.
+     */
+    @Test
+    void anExportIsBoundedByTheExportCeilingWhileAPageIsBoundedByThePageCeiling() {
+        when(settings.maxLimit()).thenReturn(2);
+        when(settings.maxExportRows()).thenReturn(5);
+        when(settings.maxQueryLimit()).thenReturn(50);
+        List<Job> jobs = new ArrayList<>();
+        for (int index = 0; index < 5; index++) {
+            jobs.add(job("job-" + index, TOPIC, Job.JobState.SUCCEEDED, null));
+        }
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
+
+        JobDtos.ListResponse page = service.list(query("all"), admin());
+
+        assertEquals(2, page.jobs().size(), "a page is bounded by maxLimit");
+        assertEquals(5, page.pagination().available(),
+                "and still reports how many rows the view has, so the header can disclose the cut");
+
+        JobDtos.ListResponse export = service.list(query("all"), admin(), true);
+
+        assertEquals(5, export.jobs().size(),
+                "an export is bounded by maxExportRows, so list.csv must not shrink to one page");
+    }
+
     // --- fixtures -------------------------------------------------------------------------------
 
     private long countFindJobs() {
