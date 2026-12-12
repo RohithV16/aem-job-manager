@@ -241,6 +241,14 @@ public class QuarantineServiceImpl implements QuarantineService {
                         if (record == null) {
                             continue;
                         }
+                        // A topic configured as hidden is "never listed or operated on", so a
+                        // record captured for one is skipped silently - not even counted, because
+                        // counting it would be a way of mentioning it. Every other path in this
+                        // bundle asks this question; the Parked store used to be the exception,
+                        // and it is the one store that holds a failure's properties and message.
+                        if (catalog != null && catalog.isHidden(record.topic())) {
+                            continue;
+                        }
                         // A captured platform failure is not this console's work; count it so the
                         // Parked badge cannot quietly disagree with the list it opens.
                         if (catalog != null && !catalog.isOperable(record.topic())) {
@@ -282,6 +290,14 @@ public class QuarantineServiceImpl implements QuarantineService {
             JobDtos.QuarantineRecord record = map(node, resolver);
             if (record == null) {
                 throw ApiException.notFound("The quarantine record could not be read.");
+            }
+            // Same rule as the list: a hidden topic's failure is not in this console, so neither a
+            // direct read nor the redrive that starts with one may reach it. The answer is the one
+            // the action path gives for a hidden job - not found, not forbidden - because the
+            // console was told the topic does not exist here. Redaction does not come through
+            // here (it resolves the node itself), so evidence can still be blanked by id.
+            if (catalog != null && catalog.isHidden(record.topic())) {
+                throw ApiException.notFound("The quarantine record does not exist.");
             }
             return record;
         } finally {
