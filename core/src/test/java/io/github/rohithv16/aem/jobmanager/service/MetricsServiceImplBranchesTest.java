@@ -36,7 +36,10 @@ import static org.mockito.Mockito.when;
  */
 class MetricsServiceImplBranchesTest {
 
-    private static final long NOW = 1_797_000_000_000L;
+    // Deliberately far in the past: history() must use the same clock seam as the writer. If it
+    // ever reads System.currentTimeMillis() again, these buckets fall outside the wall-clock
+    // window and the history tests fail at any real run date.
+    private static final long NOW = 946_684_800_000L;
     private static final long INTERVAL_MS = 60_000L;
 
     private MetricsServiceImpl service;

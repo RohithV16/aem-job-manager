@@ -121,7 +121,9 @@ public class MetricsServiceImpl implements MetricsService {
     @Override
     public List<Map<String, Object>> history(int hours) {
         int bounded = Math.max(1, Math.min(hours, settings.metricsRetentionHours()));
-        long cutoff = System.currentTimeMillis() - bounded * 3600_000L;
+        // Use the same clock seam as the writer: a fixed test clock must not age out its own
+        // buckets just because the wall clock moved past them.
+        long cutoff = now() - bounded * 3600_000L;
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return List.of();
