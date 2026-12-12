@@ -358,6 +358,23 @@ describe('scheduled and parked tables with unusual rows', () => {
     await waitFor(() => expect(vi.mocked(fetchScheduled).mock.calls.length).toBeGreaterThan(before));
   });
 
+  it('never claims the instance has nothing scheduled while the payload withholds out-of-scope schedules', async () => {
+    // The live SDK answers items:[], total:0, filteredOut:2: two schedules exist on this instance,
+    // just not on a topic this console operates on. The empty state must not deny them.
+    vi.mocked(fetchScheduled).mockResolvedValue({
+      items: [], total: 0, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false,
+      writable: true, canCancel: false, horizonDays: 30, note: '', filteredOut: 2,
+    } as never);
+    renderPage();
+    await screen.findByRole('table', { name: 'Jobs' });
+    fireEvent.click(screen.getByRole('button', { name: /Scheduled/ }));
+
+    expect(await screen.findByRole('heading', { name: 'Nothing in scope' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Nothing scheduled' })).toBeNull();
+    expect(screen.queryByText(/No Sling job is waiting for a future time on this instance/)).toBeNull();
+    expect(screen.getByText(/schedules? (is|are) on topics outside this/)).toBeInTheDocument();
+  });
+
   it('reports a failed schedule read', async () => {
     vi.mocked(fetchScheduled).mockRejectedValue(new Error('scheduled endpoint refused'));
     renderPage();
