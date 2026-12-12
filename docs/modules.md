@@ -67,3 +67,30 @@ zip (not merely referenced), writes `SHA256SUMS`, and attaches both to the GitHu
 `scripts/sonar.sh` re-publishes the static-analysis and coverage figures to a local SonarQube; it
 passes absolute report paths because Sonar resolves this repository as a multi-module project and
 silently drops relative coverage paths.
+
+## The website
+
+`site/` is the product page: static HTML, CSS and two PNGs, no build step and no external requests.
+It is deployed to Vercel by `.github/workflows/deploy-site.yml` on any change under `site/`.
+
+GitHub Pages is not used: it does not serve **private** repositories on the Free plan. The Pages
+deployment would succeed, the artifact would be correct, and the URL would still 404 — a plan limit,
+not a pipeline bug. Vercel's free tier serves the same directory from a private repository.
+
+Deployment needs three repository secrets: `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
+Until they exist the workflow skips with a notice rather than failing every push.
+
+## Publishing to Maven Central
+
+A private repository does not prevent publishing. Central needs:
+
+1. A **verified namespace**. `io.github.<username>` is proven once, with a public throwaway repository
+   named after the verification key; that proof is per account, not per project, so an account that
+   already publishes under `io.github.rohithv16` is done.
+2. `distributionManagement` pointing at the Central Portal, and the publishing plugin.
+3. A GPG signature for every artifact, plus `sources` and `javadoc` jars for library artifacts.
+4. Credentials in CI as secrets — never in the POM.
+
+The installable artifact here is the `all` zip, which belongs on GitHub Releases beside the source
+tag; the `core` jar is the piece worth publishing to Central for other AEM projects to compile
+against. Both can be produced by the same release run.
