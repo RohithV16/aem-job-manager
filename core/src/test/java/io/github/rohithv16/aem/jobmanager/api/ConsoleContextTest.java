@@ -99,6 +99,29 @@ class ConsoleContextTest {
     }
 
     @Test
+    void aNamedUserOnAReadOnlyTierIsClampedByTheSameRule() throws Exception {
+        ConsoleContext context = new ConsoleContext();
+        ResourceResolver caller = mock(ResourceResolver.class);
+        RoleResolver resolver = mock(RoleResolver.class);
+        when(resolver.capabilitiesFor(caller, "alice")).thenReturn(
+                new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+                        false, true));
+        DeploymentProfileService deployment = mock(DeploymentProfileService.class);
+        when(deployment.writesAllowedByTier()).thenReturn(false);
+        inject(context, "roleResolver", resolver);
+        inject(context, "deployment", deployment);
+
+        JobDtos.Capabilities capabilities = context.capabilitiesFor(caller, "alice");
+
+        assertEquals("operator", capabilities.role());
+        assertTrue(capabilities.canView(), "a derived caller still sees the console");
+        assertFalse(capabilities.canStop(),
+                "the explainer must not advertise a write the write gate refuses");
+        assertFalse(capabilities.canRequeue());
+        assertFalse(capabilities.writable(), "the tier is a property of the instance, not the caller");
+    }
+
+    @Test
     void aMissingDeploymentServiceIsTreatedAsWritableAndUnknown() {
         ConsoleContext context = new ConsoleContext();
 
