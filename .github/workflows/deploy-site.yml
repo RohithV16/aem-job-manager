@@ -1,0 +1,78 @@
+name: deploy-site
+
+# Publishes the product site in `site/` to Vercel.
+#
+# Why Vercel and not GitHub Pages: Pages does not serve private repositories on the Free plan. The
+# deployment there succeeds, the artifact is correct, and the URL still 404s — the limitation is the
+# plan, not the pipeline. Vercel's free tier serves this static directory from a private repo.
+#
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   VERCEL_TOKEN       — a token from https://vercel.com/account/tokens
+#   VERCEL_ORG_ID      — from `vercel link` (or the project's settings)
+#   VERCEL_PROJECT_ID  — same
+# Without them the job skips with a notice instead of failing every push.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/deploy-site.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-site
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Note the missing configuration and stop
+        if: env.VERCEL_TOKEN == ''
+        run: |
+          echo "::notice::VERCEL_TOKEN is not set, so the site was not deployed. Add VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID to publish it."
+
+      - name: Set up Node 24
+        if: env.VERCEL_TOKEN != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Check the site is self-contained
+        run: |
+          test -f site/index.html || { echo "::error::site/index.html is missing"; exit 1; }
+          if grep -Eqi '(src|href)="https?://' site/index.html; then
+            echo "::error::The site links to an external asset; it must be self-contained"
+            exit 1
+          fi
+
+      # Installed once, at a pinned version, with lifecycle scripts disabled: an on-demand
+      # `npx` resolve would execute whatever the registry serves at deploy time.
+      - name: Install the Vercel CLI
+        if: env.VERCEL_TOKEN != ''
+        run: npm install --global --ignore-scripts vercel@69.1.0
+
+      # The site is static by design: no build step, so what is committed is what ships.
+      - name: Deploy to production
+        if: env.VERCEL_TOKEN != ''
+        working-directory: site
+        env:
+          VERCEL_CLI: vercel
+        run: |
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          vercel build --prod --token="$VERCEL_TOKEN"
+          URL="$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN")"
+          echo "deployed: $URL"
+          echo "### Site deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "$URL" >> "$GITHUB_STEP_SUMMARY"
