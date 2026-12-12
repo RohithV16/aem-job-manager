@@ -66,13 +66,14 @@ public class ScheduledJobs {
             if (info == null || info.getJobTopic() == null) {
                 continue;
             }
-            if (catalog != null && catalog.isHidden(info.getJobTopic())) {
-                continue;
-            }
-            // A platform topic (analytics, granite workflow, cq tags) is not this console's work:
-            // count it, do not list it, unless the console is configured to operate OOTB topics.
-            if (catalog != null && !catalog.isOperable(info.getJobTopic())) {
-                filteredOut++;
+            // A topic outside the console's scope is never listed here, and the cancel path below
+            // asks the same question, so an id the page refuses to show is never actionable.
+            if (!inScope(info.getJobTopic())) {
+                // A platform topic is counted, so the page can say what it filtered out; a hidden
+                // topic is silent, because the console was told never to mention it.
+                if (catalog != null && !catalog.isHidden(info.getJobTopic())) {
+                    filteredOut++;
+                }
                 continue;
             }
             Date next = info.getNextScheduledExecution();
@@ -129,10 +130,11 @@ public class ScheduledJobs {
             if (info == null || info.getJobTopic() == null) {
                 continue;
             }
-            // The list refuses to show a platform topic; the cancel path must refuse to act on
-            // one too, otherwise an id derived from a filtered topic could unschedule Sling's own
-            // maintenance work.
-            if (catalog != null && !catalog.isOperable(info.getJobTopic())) {
+            // The list refuses to show a topic outside the console's scope; the cancel path must
+            // refuse to act on one too, otherwise an id derived from a filtered topic could
+            // unschedule Sling's own maintenance work - or the schedule of a topic the
+            // configuration says must never be listed or operated on (`hiddenTopics`).
+            if (!inScope(info.getJobTopic())) {
                 continue;
             }
             String candidateId = id(info.getJobTopic(), info.getNextScheduledExecution());
@@ -151,6 +153,18 @@ public class ScheduledJobs {
             }
         }
         return cancelled;
+    }
+
+    /**
+     * The console's scope rule for one topic, asked by both the list and the cancel path.
+     *
+     * <p>Two exclusions, for different reasons: a platform topic this console does not own is
+     * counted but not listed, and a topic configured as hidden is "never listed or operated on".
+     * Following the list is not enough on its own - the page skips hidden topics silently, so a
+     * cancel path that only mirrored the {@code filteredOut} rule would still unschedule them.</p>
+     */
+    private boolean inScope(String topic) {
+        return catalog == null || (!catalog.isHidden(topic) && catalog.isOperable(topic));
     }
 
     /** True when {@code at} is inside the configured horizon and in the future. */

@@ -209,6 +209,27 @@ class ScheduledJobsTest {
     }
 
     @Test
+    void aHiddenTopicIsNeverUnscheduled() {
+        Date next = new Date(3_000L);
+        ScheduledJobInfo hidden = info("com/acme/internal", next, 0);
+        ScheduledJobInfo visible = info("com/acme/import", next, 0);
+        when(jobManager.getScheduledJobs()).thenReturn(List.of(hidden, visible));
+        // A hidden topic that matches a configured prefix is still "custom", so isOperable is true:
+        // only the hidden flag keeps it out of scope. The list refuses to show it, so the cancel
+        // path must refuse to act on it - by id and by topic alike.
+        when(catalog.isHidden("com/acme/internal")).thenReturn(true);
+        when(catalog.isOperable("com/acme/internal")).thenReturn(true);
+
+        assertEquals(0, scheduledJobs.cancel(ScheduledJobs.id("com/acme/internal", next), null),
+                "a hidden topic is 'never listed or operated on', so its schedule is not cancellable by id");
+        assertEquals(0, scheduledJobs.cancel(null, "com/acme/internal"),
+                "and not cancellable by topic either");
+        verify(hidden, never()).unschedule();
+        assertEquals(1, scheduledJobs.cancel(null, "com/acme/import"),
+                "the visible topic next to it still cancels");
+    }
+
+    @Test
     void aScheduleThatRefusesToBeUnscheduledIsCountedOnlyIfItWorked() {
         ScheduledJobInfo stubborn = info("com/acme/import", new Date(), 0);
         doThrow(new IllegalStateException("stuck")).when(stubborn).unschedule();
