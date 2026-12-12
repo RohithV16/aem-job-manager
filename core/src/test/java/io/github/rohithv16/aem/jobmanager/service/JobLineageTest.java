@@ -1,0 +1,144 @@
+package io.github.rohithv16.aem.jobmanager.service;
+
+import org.apache.sling.event.jobs.Job;
+import org.apache.sling.event.jobs.JobManager;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * The duplicate guard's lineage lookup: the template query first, then a bounded scan of the clone's
+ * own topic, because the template filter does not match a namespaced property on every Sling
+ * version. A lookup that cannot run must mean "no clone", never a broken write.
+ */
+class JobLineageTest {
+
+    @Test
+    void anIncompleteJobCannotHaveProducedAClone() throws Exception {
+        JobLineage lineage = lineage(mock(JobManager.class));
+
+        assertNull(lineage.cloneOf(null));
+        assertNull(lineage.cloneOf(job(null, "com/acme/x")));
+        assertNull(lineage.cloneOf(job("job-1", null)));
+    }
+
+    @Test
+    void theTemplateQueryAnswersFirstWhenItWorks() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        Job clone = job("clone-1", "com/acme/x");
+        when(jobManager.getJob("com/acme/x", Map.of(JobLineage.REQUEUED_FROM, "job-1")))
+                .thenReturn(clone);
+        JobLineage lineage = lineage(jobManager);
+
+        assertSame(clone, lineage.cloneOf(original));
+    }
+
+    @Test
+    void aFailedTemplateQueryFallsBackToTheBoundedScan() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        Job clone = job("clone-1", "com/acme/x");
+        when(jobManager.getJob(any(), anyMap())).thenThrow(new IllegalStateException("no index"));
+        when(jobManager.findJobs(JobManager.QueryType.ALL, "com/acme/x", 25, null))
+                .thenReturn(List.of(clone));
+        when(clone.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("job-1");
+        JobLineage lineage = lineage(jobManager);
+
+        assertSame(clone, lineage.cloneOf(original),
+                "the scan finds the same answer the template query could not");
+    }
+
+    @Test
+    void theScanSkipsCandidatesThatAreNotTheCloneAndKeepsLooking() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        Job other = job("clone-9", "com/acme/x");
+        Job anonymous = job(null, "com/acme/x");
+        Job match = job("clone-1", "com/acme/x");
+        List<Job> candidates = new ArrayList<>();
+        candidates.add(null);
+        candidates.add(anonymous);
+        candidates.add(other);
+        candidates.add(match);
+        when(jobManager.getJob(any(), anyMap())).thenReturn(null);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenReturn(null);
+        when(jobManager.findJobs(eq(JobManager.QueryType.SUCCEEDED), anyString(), anyLong(), any()))
+                .thenReturn(candidates);
+        when(other.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("someone-else");
+        when(match.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("job-1");
+        JobLineage lineage = lineage(jobManager);
+
+        assertSame(match, lineage.cloneOf(original));
+    }
+
+    @Test
+    void aScanThatCannotRunIsJustNoClone() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        when(jobManager.getJob(any(), anyMap())).thenThrow(new IllegalStateException("no index"));
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any()))
+                .thenThrow(new IllegalStateException("query rejected"));
+        JobLineage lineage = lineage(jobManager);
+
+        assertNull(lineage.cloneOf(original));
+    }
+
+    @Test
+    void aJobWithNoCloneReportsNullRatherThanTheOriginal() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        when(jobManager.getJob(any(), anyMap())).thenReturn(null);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenReturn(List.of());
+        JobLineage lineage = lineage(jobManager);
+
+        assertNull(lineage.cloneOf(original));
+    }
+
+    @Test
+    void theScanIsBoundedAndCoversEveryTerminalState() throws Exception {
+        List<JobManager.QueryType> asked = new ArrayList<>();
+        JobManager jobManager = mock(JobManager.class);
+        when(jobManager.getJob(any(), anyMap())).thenReturn(null);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenAnswer(invocation -> {
+            asked.add(invocation.getArgument(0));
+            return null;
+        });
+
+        assertNull(lineage(jobManager).cloneOf(job("job-1", "com/acme/x")));
+
+        assertEquals(List.of(JobManager.QueryType.ALL, JobManager.QueryType.SUCCEEDED,
+                JobManager.QueryType.ERROR, JobManager.QueryType.STOPPED,
+                JobManager.QueryType.GIVEN_UP, JobManager.QueryType.DROPPED), asked,
+                "a clone can be in any terminal state, and the scan must stay bounded");
+    }
+
+    private static Job job(String id, String topic) {
+        Job job = mock(Job.class);
+        when(job.getId()).thenReturn(id);
+        when(job.getTopic()).thenReturn(topic);
+        return job;
+    }
+
+    private static JobLineage lineage(JobManager jobManager) throws Exception {
+        JobLineage lineage = new JobLineage();
+        Field field = JobLineage.class.getDeclaredField("jobManager");
+        field.setAccessible(true);
+        field.set(lineage, jobManager);
+        return lineage;
+    }
+}

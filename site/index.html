@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AEM Job Manager — the Sling job console for AEM as a Cloud Service</title>
+<meta name="description" content="AEM Job Manager is an operations console inside Adobe Experience Manager as a Cloud Service. See every Sling job, act through one action policy with idempotent submit and dry runs, prove what happened with a hash-chained audit trail, and operate it as a production service.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="styles.css">
+<script>
+  try {
+    var t = localStorage.getItem('ajm-site-theme');
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  } catch (e) {}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="masthead">
+  <div class="wrap masthead__inner">
+    <a class="brand" href="#top">
+      <span class="brand__mark" aria-hidden="true">AJM</span>
+      <span class="brand__name">AEM Job Manager</span>
+    </a>
+    <nav class="nav" aria-label="Sections">
+      <a href="#problem">Problem</a>
+      <a href="#capabilities">What you get</a>
+      <a href="#detail">Detail</a>
+      <a href="#safety">Safety</a>
+      <a href="#integrate">Integrate</a>
+      <a href="#limits">Limits</a>
+    </nav>
+    <button class="theme-btn" type="button" data-theme-toggle aria-label="Switch to dark theme">
+      <svg class="icon icon--sun" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+        <circle cx="8" cy="8" r="3.1"></circle>
+        <path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M12.8 3.2l-1.1 1.1M4.3 11.7l-1.1 1.1"></path>
+      </svg>
+      <svg class="icon icon--moon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+        <path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z"></path>
+      </svg>
+      <span data-theme-label>Dark</span>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+
+  <section class="hero" id="top" aria-labelledby="hero-title">
+    <div class="wrap">
+      <p class="eyebrow"><span class="dot" aria-hidden="true"></span>AEM as a Cloud Service · operations console</p>
+      <h1 id="hero-title">See every Sling job, know why it is stuck, and act on it without&nbsp;opening five browser tabs.</h1>
+      <p class="lead">AEM Job Manager is one page inside AEM that makes the Sling job queue visible, explainable and controllable: the asynchronous work behind asset processing, replication, workflows and vendor integrations.</p>
+      <div class="actions">
+        <a class="btn btn--primary" href="../docs/architecture.md">Read the docs</a>
+        <a class="btn" href="../docs/api.md">See the API</a>
+      </div>
+      <p class="fineprint">Read-only on a fresh install. Ships as an OSGi bundle and a content package. No external service at runtime.</p>
+    </div>
+    <div class="wrap">
+      <figure class="shot">
+        <img src="assets/job-detail.png" width="1440" height="900" loading="eager" fetchpriority="high" decoding="async"
+             alt="Job detail page of the console. The heading reads Long Running with an ACTIVE state pill, 40 percent progress and 4 of 10 steps. The Phases tab holds ten step cards: steps 1 to 4 completed, step 5 in progress, steps 6 to 10 pending. A metadata sidebar lists the queue, created and started time, an empty finish time, 19.2 seconds duration, 0 of 10 retries and 40 percent progress.">
+        <figcaption>Job detail: step cards from the job's own step counter, the progress log, the properties table and a metadata sidebar. Captured from a running AEM SDK.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section" id="problem" aria-labelledby="problem-title">
+    <div class="wrap">
+      <header class="section__head">
+        <p class="eyebrow">The problem</p>
+        <h2 id="problem-title">Jobs are invisible until they are an incident.</h2>
+        <p class="section__lead">Sling is the work queue behind asset processing, replication, workflows and vendor imports. When it stalls, the answer is split across three places that do not know about each other.</p>
+      </header>
+      <div class="grid grid--3">
+        <article class="card">
+          <h3>The state is not the cause</h3>
+          <p><code>/system/console/slingevent</code> reports a state per job. It does not say whether the consumer threw, whether the retry budget is spent, or whether no consumer was registered at all. Three different outages read the same.</p>
+        </article>
+        <article class="card">
+          <h3>The record arrives after the change</h3>
+          <p>Who stopped a job, and why, is text in a log file, written after the fact. An attempted action and an applied action are hard to tell apart.</p>
+        </article>
+        <article class="card">
+          <h3>Triage is one job at a time</h3>
+          <p>A bad deploy leaves hundreds of identical rows. Stopping them individually, with no dry run and no idempotency key, spends a change window on clicks.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--surface" id="capabilities" aria-labelledby="capabilities-title">
+    <div class="wrap">
+      <header class="section__head">
+        <p class="eyebrow">What you get</p>
+        <h2 id="capabilities-title">The whole console, in four verbs.</h2>
+        <p class="section__lead">All 57 planned features across eight phases are built. They group the way an operator works: see the queue, act on it once, prove what happened, and run the console as a service.</p>
+      </header>
+      <div class="grid grid--2">
+        <article class="card card--numbered">
+          <p class="card__kicker">See</p>
+          <h3>Read the queue without guessing</h3>
+          <ul class="checklist">
+            <li>A <strong>triage lane</strong> over the loaded window: Failed, Retries exhausted, No progress observed, Queued too long. One click applies the server preset and refines the loaded rows.</li>
+            <li><strong>Saved views</strong> stored per instance: a view restores every filter dimension it was saved with, and the URL is shareable.</li>
+            <li><strong>Keyset pagination</strong>: the opaque <code>nextCursorToken</code> seeks past the last row instead of slicing an offset, and an expired cursor resets the list with a notice.</li>
+            <li><strong>Failure clustering</strong> by fingerprint: topic + exception class + normalised message + queue collapse into one issue row with a sample job and a count.</li>
+            <li>A <strong>keyboard model</strong>: roving tabindex, arrows, Home/End, PageUp/PageDown, Enter to open, Space to select, <code>/</code> for search and <kbd>⌘K</kbd> for the command palette.</li>
+            <li>A <strong>full-page detail</strong> with phase cards derived from the job's own step counter, the progress log, properties and a metadata sidebar.</li>
+            <li><strong>Ownership annotations</strong> from a registry: <code>site</code>, <code>owner</code> and <code>slaBreached</code>, resolved by longest topic prefix. Annotation only — it never gates a write.</li>
+          </ul>
+        </article>
+        <article class="card card--numbered">
+          <p class="card__kicker">Act</p>
+          <h3>Change it once, on purpose</h3>
+          <ul class="checklist">
+            <li><strong>Stop, retry, requeue and remove</strong>, single or bulk, with a required reason. One <code>JobActionPolicy</code> decides the button, the API and the executor.</li>
+            <li>A <strong>dry run</strong> returns the exact per-job plan — allowed and blocked with reasons — and writes nothing.</li>
+            <li><strong>Idempotent submit</strong> with a client <code>requestId</code>: a replay returns the stored result, a reused id is <code>409</code>, an unwritable store is <code>503</code> and nothing executes.</li>
+            <li><strong>Requeue lineage</strong>: <code>ajm:requeuedFrom</code>, <code>ajm:rootJobId</code> and a duplicate guard that answers <code>ALREADY_REQUEUED</code> instead of cloning twice.</li>
+            <li><strong>Quarantine and redrive</strong>: a terminal failure is snapshotted, read under audit (<code>QUARANTINE_READ</code>) and redriven as a new job under <code>REDRIVE</code>.</li>
+            <li><strong>Scheduled retries</strong>: a one-shot <code>SCHEDULE</code> with a horizon, a redacted listing, a cancel action and the label “scheduled, not yet queued”.</li>
+            <li><strong>Break-glass elevation</strong>: a bounded, reasoned, ticketed write window, audited when it lapses; <code>allowElevation=false</code> keeps read-only a hard lock.</li>
+          </ul>
+        </article>
+        <article class="card card--numbered">
+          <p class="card__kicker">Prove</p>
+          <h3>Show what happened, and why</h3>
+          <ul class="checklist">
+            <li>An <strong>audit chain</strong>: <code>prevHash</code>/<code>recordHash</code> per day bucket, a verify endpoint that names the first break, and an HMAC <strong>seal</strong> that can be checked later.</li>
+            <li><strong>Legal holds</strong> as ranges that beat scheduled retention, the manual purge and quarantine eviction; a refusal is audited <code>HOLD_BLOCKED</code>.</li>
+            <li><strong>Purge receipts</strong> written outside the retention tree and immutable by hash, so a deleted window still has a record.</li>
+            <li><strong>Redaction</strong> that clears free text in place and states the backup/versioning caveat instead of promising erasure.</li>
+            <li>An <strong>access attestation</strong> (JSON/CSV) naming every user and nested group that inherits a role, with its membership path and a config hash — point-in-time, and it says so.</li>
+            <li>A <strong>permission explainer</strong> that answers “why was I refused” from the same gate <code>POST /api/action</code> runs, naming the failing input.</li>
+            <li><strong>Correlation ids</strong>: one <code>X-AJM-Request-Id</code> on the response, the JSON access log line and the audit row.</li>
+          </ul>
+        </article>
+        <article class="card card--numbered">
+          <p class="card__kicker">Operate</p>
+          <h3>Run the console as a service</h3>
+          <ul class="checklist">
+            <li>A <strong>queue board</strong> with depth, arrival/completion rates, a <code>created → started</code> wait p50/p95, drain ETA and a stalled badge; <code>NO_DATA</code> is not a pass.</li>
+            <li><strong>Tagged health checks</strong> that separate a broken console from a slow platform and map UNKNOWN to WARN, never OK.</li>
+            <li>A <strong>diagnostics</strong> endpoint with role derivation, 15 <code>hasPermission</code> probes run as each split service user, and a sandboxed audit-write probe that leaves no residue.</li>
+            <li><strong>Prometheus metrics</strong> at <code>metrics.prom</code> plus the same counters as JSON, from a fixed-size label allowlist.</li>
+            <li><strong>Pluggable sinks</strong>: JCR (default), NDJSON logger and an HMAC-signed webhook; the durable JCR commit — not a sink — gates the write.</li>
+            <li><strong>Read-only federation</strong> across named peers with per-peer timeouts and a circuit breaker; a dead peer degrades to a labelled partial page.</li>
+            <li><strong>An outbound chat-ops relay</strong> that posts a signed, redacted summary card after an applied batch, capped per interval, with no inbound endpoint.</li>
+            <li><strong>Topology and tier awareness</strong>: <code>aemaacs</code>, <code>sdk</code>, <code>ams</code> or <code>unknown</code>, and a publish tier whose writes answer <code>TIER_READ_ONLY</code> before a job is resolved.</li>
+            <li><strong>Tenant profiles</strong> via CA-Config: a label, topic prefixes and page limits, chosen by <code>?tenant=</code> only when the caller can read the tenant.</li>
+            <li><strong>Bring-your-own groups</strong>: shipped managed groups work out of the box, and <code>managedGroups=false</code> points at existing groups with no repoinit edit.</li>
+            <li>A <strong>readiness doctor</strong> — About panel and Sling health check — returning named PASS/WARN/FAIL/SKIP rows; a check that cannot run is SKIP, never PASS.</li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="detail" aria-labelledby="detail-title">
+    <div class="wrap">
+      <header class="section__head">
+        <p class="eyebrow">Feature detail</p>
+        <h2 id="detail-title">Behaviour, not buttons.</h2>
+        <p class="section__lead">Each block below is something the console does today, checked against a running AEM SDK. The limits section states what the implementation does not prove.</p>
+      </header>
+
+      <div class="features">
+
+        <article class="feature">
+          <div class="feature__text">
+            <p class="feature__index">Job detail</p>
+            <h3>Phases come from the job, not from its log</h3>
+            <p class="feature__claim">A phase card is built from the job's own progress step counter, capped at 40 steps, so a job that never writes a phase line to its log still shows where it is.</p>
+            <p>The detail page keeps the progress log with copy and download, a properties table, and a metadata sidebar with queue, created, started, finished, duration and retries. The header carries the same action verdict as the list, evaluated for the requesting user.</p>
+          </div>
+          <figure class="feature__media">
+            <img src="assets/job-detail.png" width="1440" height="900" loading="eager" decoding="async"
+                 alt="The job detail page: an ACTIVE job at 40 percent, four phase cards completed, the fifth marked in progress, and the metadata sidebar showing queue, timestamps, duration and retry count.">
+            <figcaption>One job, ten steps, one in progress. Nothing here is inferred from log text.</figcaption>
+          </figure>
+        </article>
+
+        <div class="feature-grid">
+
+          <article class="fcard">
+            <p class="feature__index">State</p>
+            <h3><code>FAILED</code> is a bucket. <code>slingState</code> says which failure.</h3>
+            <p class="feature__claim">Every job carries its raw Sling state beside the normalised one, so a consumer exception, a spent retry budget and a missing consumer are three different rows.</p>
+            <dl class="kv">
+              <div><dt><code>ERROR</code></dt><dd>The consumer threw. The result message is on the job.</dd></div>
+              <div><dt><code>GIVEN_UP</code></dt><dd>The retry count reached the configured maximum.</dd></div>
+              <div><dt><code>DROPPED</code></dt><dd>No consumer, or the queue dropped the job.</dd></div>
+              <div><dt><code>UNKNOWN</code></dt><dd>The state could not be read. Not terminal: no remove, no requeue.</dd></div>
+            </dl>
+          </article>
+
+          <article class="fcard">
+            <p class="feature__index">Query</p>
+            <h3>A filtered list is complete, or it says what it lost</h3>
+            <p class="feature__claim">State filters push down to Sling query types, so the per-query budget is spent on jobs the caller asked for instead of on the newest rows only.</p>
+            <p><code>ACTIVE</code> and <code>QUEUED</code> read the live queue; <code>SUCCEEDED</code> and <code>STOPPED</code> read that finished state; the <code>FAILED</code> bucket reads <code>ERROR</code>, <code>GIVEN_UP</code> and <code>DROPPED</code>. When a per-topic query reaches its fetch window (at least 250 jobs), the warning names the query type and the topic it cut.</p>
+          </article>
+
+          <article class="fcard fcard--wide">
+            <p class="feature__index">Control</p>
+            <h3>Stop reports the state it observed, never the state it hoped for</h3>
+            <p class="feature__claim">A stop request ends in one of four observations, and each one is recorded with the state before and after.</p>
+            <div class="table-wrap">
+              <table>
+                <caption class="visually-hidden">Stop outcomes and what each one means</caption>
+                <thead>
+                  <tr><th scope="col">Outcome</th><th scope="col">What was observed</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>STOPPED</code></td><td>The job was re-read and is stopped.</td></tr>
+                  <tr><td><code>CANCELLED_OTHER</code></td><td>It finished another way: succeeded, failed, or gave up. <code>observedState</code> says which.</td></tr>
+                  <tr><td><code>STOP_REQUESTED</code></td><td>Still active after the observation window. Returned as pending, not as success.</td></tr>
+                  <tr><td><code>VANISHED</code></td><td>The job disappeared before the stop could be observed.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="fcard">
+            <p class="feature__index">Bulk</p>
+            <h3>Plan, then apply, once</h3>
+            <p class="feature__claim">A dry run returns the exact per-job verdict and writes nothing; a repeated submit with the same <code>requestId</code> returns the first result instead of acting twice.</p>
+            <p>Mixed batches answer <code>207</code> with a result per item and a summary of applied, skipped and failed. A batch that ran but still has a pending stop answers <code>202</code>. Nothing is inferred from a count in a toast.</p>
+          </article>
+
+          <article class="fcard">
+            <p class="feature__index">Trends</p>
+            <h3>The trend keeps filling while nobody is watching</h3>
+            <p class="feature__claim">Metrics sampling runs on a timer, so the 24-hour trend has data for the hour of the incident rather than only the hours someone had the page open.</p>
+            <p>The KPI strip and the per-topic statistics read those snapshots. They are not a second job database, and retention is a configuration value.</p>
+          </article>
+
+          <article class="fcard fcard--wide">
+            <p class="feature__index">Navigation</p>
+            <h3>A link to a job is a link to a job</h3>
+            <p class="feature__claim"><code>?job=&lt;id&gt;</code> opens that job, and Back restores the list with its filters and scroll position.</p>
+            <p>An unknown id degrades to a recoverable panel instead of an empty page. Every surface has an empty state that says what is missing and what to do next.</p>
+          </article>
+
+        </div>
+
+        <article class="feature feature--reverse">
+          <figure class="feature__media">
+            <img src="assets/job-detail-900.png" width="900" height="900" loading="eager" decoding="async"
+                 alt="The same job detail page at 900 pixels wide: the metadata panel now sits below the phase cards instead of beside them, the ten step cards keep a three-column grid with six completed, one in progress and three pending, and the state pill and progress bar stay at the top.">
+            <figcaption>The same job page at 900 px: the metadata panel moves below the step cards and the layout reflows instead of scrolling sideways.</figcaption>
+          </figure>
+          <div class="feature__text">
+            <p class="feature__index">Interface</p>
+            <h3>The same console at 900 pixels</h3>
+            <p class="feature__claim">The layout reflows instead of scrolling sideways, and the table keeps its density at both widths.</p>
+            <p>Light and dark themes, a motion preference of full, subtle or off, and keyboard-first navigation. The operating system's reduced-motion setting wins over the stored choice.</p>
+          </div>
+        </article>
+
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--surface" id="safety" aria-labelledby="safety-title">
+    <div class="wrap">
+      <header class="section__head">
+        <p class="eyebrow">Safety by default</p>
+        <h2 id="safety-title">Read-only until someone signs for writes.</h2>
+        <p class="section__lead">A fresh install cannot stop, retry, remove or requeue anything. Writing is a deliberate, bounded, audited act.</p>
+      </header>
+
+      <div class="grid grid--3 grid--text">
+        <article class="text-col">
+          <h3>One field decides everything</h3>
+          <p>Effective write mode is <code>capabilities.writable</code>. The policy matrix, the action executor and the audit purge each consult that field, never <code>readOnlyMode</code> alone. When it is false, every write capability is false regardless of role, and a hand-crafted HTTP request is refused with the reason code that says why.</p>
+        </article>
+        <article class="text-col">
+          <h3>Break-glass, with an expiry</h3>
+          <p>An administrator enables writes for a bounded window from the UI: a reason, an optional ticket, a duration clamped to the configured maximum, a countdown in the header, and a scheduled task that ends the window and audits <code>EXPIRED</code>. Setting <code>allowElevation:false</code> makes read-only a hard lock that nothing in the console can lift.</p>
+        </article>
+        <article class="text-col">
+          <h3>Roles from AEM groups</h3>
+          <p>Viewer, operator and administrator come from group membership on the request resolver. The console tree denies <code>jcr:read</code> for everyone and allows the three groups, so the API resources are not readable by the general authoring population.</p>
+        </article>
+      </div>
+
+      <div class="table-wrap gap-top">
+        <table>
+          <caption>Action policy: who may run it, and the codes that block it</caption>
+          <thead>
+            <tr><th scope="col">Action</th><th scope="col">Role</th><th scope="col">Blocked by</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>STOP</code></td><td>operator</td>
+              <td><code>READ_ONLY</code>, <code>ROLE_TOO_LOW</code>, <code>ACTION_DISABLED</code>, <code>OOTB_PROTECTED</code>, <code>UNKNOWN_STATE</code>, <code>STATE_NOT_STOPPABLE</code></td>
+            </tr>
+            <tr>
+              <td><code>RETRY</code></td><td>operator</td>
+              <td>The same codes, plus <code>RETRIES_EXHAUSTED</code></td>
+            </tr>
+            <tr>
+              <td><code>REQUEUE</code></td><td>operator</td>
+              <td><code>TERMINAL</code> when the job is still active, plus the shared codes</td>
+            </tr>
+            <tr>
+              <td><code>REMOVE</code></td><td>administrator</td>
+              <td><code>TERMINAL</code>, <code>ROLE_TOO_LOW</code> below administrator, plus the shared codes</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">The same codes are returned by <code>POST …/api/action</code>: a request-level refusal is a <code>403</code> whose <code>error.code</code> is the reason, and a per-job refusal carries it in <code>results[].reason</code>. Nothing has to be parsed out of a message.</p>
+
+      <div class="grid grid--2 gap-top">
+        <article class="card">
+          <h3>Audit that starts before the write</h3>
+          <p>Every write records an <code>INTENT</code> row before it mutates a job and <code>OK</code> or <code>FORBIDDEN</code> after. If the durable audit store cannot be written, the action is refused — a sink acknowledgement is not enough. Purge carries the same rule: no intent record, no purge.</p>
+        </article>
+        <article class="card">
+          <h3>Edge protection with a probe that admits what it cannot see</h3>
+          <p>The stock AEMaaCS dispatcher filter set allows <code>*.model.json</code> under <code>/content</code>. The console ships a deny fragment and an anonymous-reachability probe that reports <code>OK</code>, <code>FAIL</code>, <code>WARN</code> or <code>SKIPPED</code> — and never reports a URL as protected when it could not reach it.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="integrate" aria-labelledby="integrate-title">
+    <div class="wrap">
+      <header class="section__head">
+        <p class="eyebrow">Integrate</p>
+        <h2 id="integrate-title">Everything the console reads, you can read.</h2>
+        <p class="section__lead">Reads are Sling Models exporters. Writes and CSV exports are servlets bound to the same resource types. The bundle registers no <code>sling.servlet.paths</code> endpoints, so nothing is reachable under <code>/bin/</code>.</p>
+      </header>
+
+      <p class="path"><span>Base path</span><code>/apps/aem-job-manager/content/dashboard/jcr:content/api</code></p>
+
+      <div class="table-wrap">
+        <table>
+          <caption>Endpoints, all requiring an authenticated session with at least the viewer role unless noted</caption>
+          <thead>
+            <tr><th scope="col">Endpoint</th><th scope="col">Returns</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>…/api/meta.model.json</code></td><td>Role, capability set, topology and tier, topics, limits and the read-only flag, before any query.</td></tr>
+            <tr><td><code>…/api/list.model.json</code></td><td>Jobs with <code>allowedActions</code> and <code>blockedReasons</code>, a summary, per-topic statistics, keyset pagination and truncation warnings.</td></tr>
+            <tr><td><code>…/api/detail.model.json?id=…</code></td><td>Phases, progress log, properties, duration, retry count and the same action verdict as the list.</td></tr>
+            <tr><td><code>…/api/stats.model.json</code></td><td>Counters, per-topic figures and the history snapshots behind the trend strip.</td></tr>
+            <tr><td><code>…/api/queue.model.json</code> / <code>.csv</code></td><td>Queue depth, arrival/completion rates, wait p50/p95, drain ETA and the wait SLO.</td></tr>
+            <tr><td><code>…/api/health.model.json</code></td><td>Liveness, <code>JobManager</code> availability, readiness rows and the edge probe.</td></tr>
+            <tr><td><code>…/api/diagnostics.model.json</code></td><td>Administrator-only self-diagnosis, including service-user permission probes.</td></tr>
+            <tr><td><code>…/api/metrics.model.json</code> / <code>metrics.prom</code></td><td>The console's own counters as JSON or Prometheus text.</td></tr>
+            <tr><td><code>…/api/audit.model.json</code> / <code>audit.csv</code></td><td>Audit records, administrator only, newest first, clamped to the retention window.</td></tr>
+            <tr><td><code>…/api/auditverify.model.json</code></td><td>Chain verification over a date range; <code>POST</code> seals the range (administrator).</td></tr>
+            <tr><td><code>…/api/hold</code></td><td><code>GET</code> lists holds, <code>POST</code> creates one, <code>DELETE</code> releases early (administrator).</td></tr>
+            <tr><td><code>…/api/explain.model.json</code></td><td>Why an action would be refused, derived from the same gate the action uses.</td></tr>
+            <tr><td><code>…/api/attestation.model.json</code> / <code>.csv</code></td><td>Point-in-time access attestation with membership paths and a config hash (administrator).</td></tr>
+            <tr><td><code>…/api/quarantine</code></td><td><code>GET</code> lists/reads stored failures (administrator); <code>POST</code> redrives or redacts.</td></tr>
+            <tr><td><code>…/api/scheduled.model.json</code></td><td>One-shot scheduled retries with redacted properties; <code>POST</code> cancels.</td></tr>
+            <tr><td><code>…/api/federation.model.json</code></td><td>Read-only rows merged from configured peers, with per-peer status.</td></tr>
+            <tr><td><code>POST …/api/action</code></td><td>Per-job outcomes for stop, retry, requeue, remove and schedule, with <code>dryRun</code> and <code>requestId</code>.</td></tr>
+            <tr><td><code>POST / DELETE …/api/elevation</code></td><td>Open or close a break-glass window and return the recomputed capabilities.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="grid grid--2 gap-top">
+        <div class="panel">
+          <h3>Discipline on every response</h3>
+          <ul class="checklist">
+            <li><code>Cache-Control: no-store</code> on job data, so the browser never serves a stale row.</li>
+            <li><code>CSRF-Token</code>, JSON content type, same origin and a body under 16 KB on every write.</li>
+            <li>Per-job outcomes in a batch, with a <code>207</code> for a mixed result and a summary beside it.</li>
+            <li>CSV exports carry truncation headers and counts, so a partial file is detectable.</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>The requestId contract</h3>
+          <div class="table-wrap table-wrap--tight">
+            <table>
+              <caption class="visually-hidden">Idempotent submit responses</caption>
+              <thead><tr><th scope="col">Situation</th><th scope="col">Answer</th></tr></thead>
+              <tbody>
+                <tr><td>Same id, same action and jobs, already applied</td><td><code>200</code>, stored result, <code>replayed: true</code></td></tr>
+                <tr><td>Same id, different action or job set</td><td><code>409</code> <code>REQUEST_ID_REUSED</code></td></tr>
+                <tr><td>Same id, still being applied</td><td><code>409</code> <code>REQUEST_IN_PROGRESS</code></td></tr>
+                <tr><td>Request store not writable</td><td><code>503</code> <code>REQUEST_STORE_UNAVAILABLE</code>, nothing executed</td></tr>
+                <tr><td>Id is not a UUID</td><td><code>400</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="code-pair gap-top">
+        <figure class="codeblock">
+          <figcaption>Submit a stop, idempotent and pre-planned</figcaption>
+          <pre><code>POST …/jcr:content/api/action
+Content-Type: application/json
+CSRF-Token: &lt;granite token&gt;
+
+{
+  "action": "STOP",
+  "jobIds": ["2026/12/10/20/9/fb85589d-…_1220"],
+  "reason": "Vendor endpoint is returning 503",
+  "requestId": "8f1c1f2e-3b5f-4a8e-9c54-2c3b1f0f6d11",
+  "dryRun": false
+}</code></pre>
+        </figure>
+        <figure class="codeblock">
+          <figcaption>The observation comes back per job</figcaption>
+          <pre><code>{
+  "results": [{
+    "jobId": "2026/12/10/20/9/fb85589d-…_1220",
+    "action": "STOP",
+    "outcome": "STOP_REQUESTED",
+    "reason": "OK",
+    "verified": true,
+    "auditRecorded": true
+  }],
+  "success": true,
+  "message": "1 job updated."
+}</code></pre>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--surface" id="limits" aria-labelledby="limits-title">
+    <div class="wrap">
+      <header class="section__head">
+        <p class="eyebrow">Limits</p>
+        <h2 id="limits-title">What this build does not prove.</h2>
+        <p class="section__lead">The honest edges of the implementation. None of them is a missing feature; each is a boundary on what the evidence supports.</p>
+      </header>
+
+      <p class="limits-banner"><span class="badge badge--limits">State of the build</span> All 57 planned features are implemented. The six limits below are the places a careful reader should not over-read the claim.</p>
+
+      <div class="grid grid--2">
+        <article class="card card--limit">
+          <p class="card__kicker">Limit</p>
+          <h3>Tamper-evident, not tamper-proof</h3>
+          <p>The audit chain detects casual edits, but a principal who can write <code>/var/aem-job-manager/audit</code> can recompute it. The HMAC seal or an off-instance copy is what makes forgery infeasible — the chain alone does not.</p>
+        </article>
+        <article class="card card--limit">
+          <p class="card__kicker">Limit</p>
+          <h3>Tenancy is filtering, not isolation</h3>
+          <p>A tenant profile filters topic prefixes and clamps page limits. It does not partition the repository, the Sling <code>JobManager</code> or the audit store; two tenants in one instance still share all of them.</p>
+        </article>
+        <article class="card card--limit">
+          <p class="card__kicker">Limit</p>
+          <h3>The publish tier is proven by inspection</h3>
+          <p>No publish instance ran in this build. <code>config.publish</code> was verified by inspecting the packaged paths, and the tier descriptor by unit tests. The install-on-publish claim is reasoned, not exercised live.</p>
+        </article>
+        <article class="card card--limit">
+          <p class="card__kicker">Limit</p>
+          <h3>Browser gates run outside the reactor</h3>
+          <p>Playwright E2E, axe and visual regression need a running instance and a browser, so they run outside <code>mvn verify</code>. A green reactor proves the unit, contract, coverage and architecture gates — not that the deployed UI rendered.</p>
+        </article>
+        <article class="card card--limit">
+          <p class="card__kicker">Limit</p>
+          <h3>Quarantine lives under <code>requests</code></h3>
+          <p>Stored failures are at <code>/var/aem-job-manager/requests/quarantine/&lt;fingerprint&gt;/&lt;jobId&gt;</code>, not a top-level <code>quarantine</code> tree. The top-level path exists only for the doctor's write probe; relying on it as the store is wrong.</p>
+        </article>
+        <article class="card card--limit">
+          <p class="card__kicker">Limit</p>
+          <h3>IMS claims are trusted from headers</h3>
+          <p>The org and email binding read <code>x-ims-*</code> request headers. That is only sound when the edge strips client-supplied copies; with the shipped empty <code>allowedImsOrg</code>, no binding is enforced at all.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer" id="docs">
+  <div class="wrap">
+    <div class="footer__grid">
+      <div>
+        <p class="brand brand--footer"><span class="brand__mark" aria-hidden="true">AJM</span><span class="brand__name">AEM Job Manager</span></p>
+        <p class="footer__note">An author-tier operations console for Adobe Experience Manager as a Cloud Service. Sling is the queue; this is the surface over it.</p>
+      </div>
+      <div>
+        <h2 class="footer__head">Documentation</h2>
+        <ul class="footer__links">
+          <li><a href="../docs/api.md">HTTP API</a></li>
+          <li><a href="../docs/permissions.md">Permissions and roles</a></li>
+          <li><a href="../docs/operations.md">Operations</a></li>
+          <li><a href="../docs/architecture.md">Architecture</a></li>
+          <li><a href="../docs/plans/">Plans</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer__head">This page</h2>
+        <ul class="footer__links">
+          <li><a href="#capabilities">What you get</a></li>
+          <li><a href="#safety">Safety by default</a></li>
+          <li><a href="#integrate">Integrate</a></li>
+          <li><a href="#limits">Limits</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="footer__legal">No tracking, no external fonts, no cookies. The screenshots are captures of the running console on an AEM SDK.</p>
+  </div>
+</footer>
+
+<script src="app.js" defer></script>
+</body>
+</html>

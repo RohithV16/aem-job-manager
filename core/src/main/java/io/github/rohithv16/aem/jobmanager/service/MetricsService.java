@@ -13,7 +13,20 @@ public interface MetricsService {
 
     String BASE_PATH = "/var/aem-job-manager/metrics";
 
-    void recordIfDue(Statistics statistics, Iterable<TopicStatistics> topicStatistics, String instanceId);
+    /** P6-12: what this instance did on one sampler tick. */
+    enum SnapshotOutcome {
+        /** This instance created and committed the interval bucket. */
+        WRITTEN,
+        /** The bucket already existed (another instance won the cluster-wide race). */
+        ALREADY_PRESENT,
+        /** No write was due or metrics are disabled. */
+        SKIPPED,
+        /** This instance tried and failed. */
+        FAILED
+    }
+
+    SnapshotOutcome recordIfDue(Statistics statistics, Iterable<TopicStatistics> topicStatistics,
+                                String instanceId);
 
     List<Map<String, Object>> history(int hours);
 }

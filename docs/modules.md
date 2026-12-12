@@ -1,0 +1,69 @@
+# Modules and deployment
+
+What the reactor builds, what the installable package carries, and what is deliberately outside it.
+Read this before changing a module's packaging or adding a job to CI.
+
+## The seven modules
+
+| Module | Packaging | Role | Inside the `all` package? |
+| --- | --- | --- | --- |
+| `core` | OSGi bundle (jar) | services, models, servlets, audit | **yes** — `<app>/install/aem-job-manager.core-<v>.jar` |
+| `ui.apps` | content package (zip) | components, clientlib, dashboard page, API resource nodes | **yes** — embedded as a nested package |
+| `ui.config` | content package (zip) | OSGi configs, repoinit, service-user mapping | **yes** — embedded as a nested package |
+| `ui.apps.structure` | content package (zip) | repository structure / filter rules used to *validate* the above | **no** |
+| `ui.frontend` | pom | React build; output is copied into `ui.apps`' clientlib | **no** |
+| `dispatcher` | pom | dispatcher configuration, deployed by Cloud Manager | **no** |
+| `all` | content package (zip) | the installable artifact | — |
+
+Verified from the built package:
+
+```
+jcr_root/apps/aem-job-manager/install/aem-job-manager.core-<v>.jar
+jcr_root/apps/aem-job-manager-packages/application/install/aem-job-manager.ui.apps-<v>.zip
+jcr_root/apps/aem-job-manager-packages/application/install/aem-job-manager.ui.config-<v>.zip
+META-INF/vault/filter.xml
+```
+
+## The three modules that are not part of a deployment
+
+**`dispatcher` is a separate deployment, not part of this package.** Cloud Manager reads the
+dispatcher configuration from its own artifact; nothing under `dispatcher/` can be installed by
+uploading the `all` zip. A change there goes live only through the pipeline's dispatcher step.
+
+**`ui.frontend` is build-time only.** It is a `pom` module that runs the Vite build; its output is
+written into `ui.apps/src/.../clientlibs` and travels inside `ui.apps`. Nothing from `ui.frontend`
+is installed.
+
+**`ui.apps.structure` is a validation input.** It is declared as `repositoryStructurePackage` so the
+FileVault plugin can check that the filter rules of `ui.apps` and `ui.config` do not collide with
+the platform or with each other (`NON_EXTENSIBLE`). It is not embedded, and installing it would add
+only filter metadata.
+
+So a deployment is: **one package (`all`) carrying one bundle and two content packages.** The other
+three modules are build steps, and removing any of them from the build breaks something even though
+none of them is deployed.
+
+## Building only what the package needs
+
+```bash
+# everything except the dispatcher configuration (the package, plus its build prerequisites)
+mvn -B -ntp clean verify -pl '!dispatcher'
+
+# the package and its dependencies only, skipping the rest of the reactor
+mvn -B -ntp clean package -pl all -am
+```
+
+`-pl '!dispatcher'` is safe for a package build and is what a package-only CI job should use; the
+dispatcher still needs its own pipeline step, because a dispatcher change that never reaches the
+pipeline silently does nothing.
+
+## Release
+
+`.github/workflows/release.yml` publishes the `all` package on a `v*.*.*` tag (or a manual dispatch
+naming a tag). It runs the full gate first, refuses to release when the tag and the POM version
+disagree or the version is a `SNAPSHOT`, verifies that all three deployables are **embedded** in the
+zip (not merely referenced), writes `SHA256SUMS`, and attaches both to the GitHub release.
+
+`scripts/sonar.sh` re-publishes the static-analysis and coverage figures to a local SonarQube; it
+passes absolute report paths because Sonar resolves this repository as a multi-module project and
+silently drops relative coverage paths.

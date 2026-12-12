@@ -183,3 +183,56 @@ shasum -a 256 -c SHA256SUMS
 The default build targets Java 21 bytecode for AEM SDK compatibility while using the Java 25
 toolchain. Use `-Pjava25` when every target environment is on the Java 25 runtime. The 1.x line
 targets the 2026.10+ SDK.
+
+## Three-stage release gate
+
+The gate is scripted, and each stage fails independently so a broken verify cannot publish and a
+broken publish does not hide a green build:
+
+```bash
+scripts/release-gate.sh build     # clean install, no deploy
+scripts/release-gate.sh verify    # full reactor: tests, coverage ratchet, ArchUnit, contract, axe-free unit gate
+scripts/release-gate.sh publish   # SHA256SUMS + manifest into target/release/
+```
+
+Stages are sequential and each writes its own log under `target/release-gate/`. `publish` refuses to
+run unless `verify` produced a receipt for the same commit, so a hand-run publish after a failed
+verify is not possible by accident.
+
+### What each stage proves
+
+| Stage | Proves | Does not prove |
+| --- | --- | --- |
+| `build` | The reactor compiles and packages every module offline | That behaviour is correct |
+| `verify` | Tests pass, coverage is at or above the measured floor, no `sling.servlet.paths` exists, DTO↔TS agree | That the UI renders on a real instance |
+| `publish` | Artifacts, checksums and a manifest are produced | That a consumer can install them |
+
+The UI gates that need a browser (`npm run e2e`, axe, visual snapshots) are deliberately **not** in
+`mvn verify`: they need a running instance and a browser build. Run them before a release and paste
+the result into the release notes.
+
+## Rollback
+
+A rollback restores the exact bundle and packages recorded in a drill. The recorded format is a
+version, a SHA-256 per artifact, and the instance state at drill time:
+
+- Drill record: `docs/release-drills/<run-id>.md`
+- Script: `scripts/rollback-drill.sh <run-id>` reinstalls the recorded artifacts and re-checks health.
+- Latest verified drill: **`20261211T121426Z-6354`** — bundle `1.0.0.SNAPSHOT`, health UP before and
+  after, both SHAs recorded in the drill file.
+
+A rollback is not a downgrade of the *repository*: content written by the newer version (audit rows,
+holds, receipts) stays. State that in the incident record, and prefer disabling a feature by config
+over rolling the bundle back when the data model changed.
+
+## Optional: static analysis
+
+The repository carries `sonar-project.properties` for a local SonarQube at `localhost:9000`:
+
+```bash
+mvn -o -B -ntp -DskipTests compile          # the scanner needs bytecode for the Java rules
+SONAR_TOKEN=<token> sonar-scanner -Dsonar.host.url=http://localhost:9000
+```
+
+The token belongs in the environment, never in the file. The gate above does not depend on Sonar;
+it is a review aid, and a clean run is not evidence that the console is correct.

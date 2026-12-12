@@ -7,8 +7,20 @@ import { formatDate, formatDuration } from '../lib/format';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
 
-const ACTIONS = ['ALL', 'LIST', 'VIEW', 'EXPORT', 'STOP', 'RETRY', 'REMOVE', 'REQUEUE', 'PURGE'];
-const OUTCOMES = ['ALL', 'OK', 'INTENT', 'STOPPED', 'STOP_REQUESTED', 'RETRIED', 'REMOVED', 'REQUEUED', 'CONFLICT', 'FORBIDDEN', 'ERROR'];
+/**
+ * A scrollable region has to be keyboard reachable (WCAG 2.1.1) — without focus a keyboard user
+ * cannot scroll the audit table at all. The role stays rowgroup so table semantics hold; this is the
+ * one case where tabIndex on a non-interactive element is the accessible choice.
+ */
+const SCROLL_REGION_TAB_INDEX = 0; // NOSONAR typescript:S6845 — WCAG 2.1.1 scrollable region
+
+
+const ACTIONS = ['ALL', 'LIST', 'VIEW', 'EXPORT', 'STOP', 'RETRY', 'REMOVE', 'REQUEUE', 'PURGE', 'ELEVATION'];
+// M10: the break-glass and observed-stop outcomes are audited, so they must be filterable.
+const OUTCOMES = [
+  'ALL', 'OK', 'INTENT', 'STOPPED', 'STOP_REQUESTED', 'CANCELLED_OTHER', 'RETRIED', 'REMOVED',
+  'REQUEUED', 'VANISHED', 'EXPIRED', 'CONFLICT', 'FORBIDDEN', 'ERROR',
+];
 
 export function AuditView({
   meta,
@@ -44,17 +56,20 @@ export function AuditView({
         <EmptyState
           icon={<ShieldCheck size={28} />}
           title="Audit requires the administrator role"
-          message="Ask an administrator to add you to aem-job-manager-admins."
+          message="Audit is limited to the administrator role. Ask an administrator to add your group to adminGroups in the AEM Job Manager OSGi configuration."
         />
       </main>
     );
   }
 
   const runPurge = () => {
-    purge.mutate(90, {
+    // H7: no `days` is sent; the server applies `auditRetentionDays`, which is the number the
+    // dialog states. The response's `olderThanDays` is what was actually used.
+    purge.mutate(undefined, {
       onSuccess: (result) => {
         setConfirmPurge(false);
-        notify('success', 'Audit retention applied', `${result.removedBuckets} day buckets removed.`);
+        notify('success', 'Audit retention applied',
+          `${result.removedBuckets} day buckets older than ${result.olderThanDays} days removed.`);
       },
       onError: (error: Error) => notify('error', 'Purge failed', error.message),
     });
@@ -65,13 +80,20 @@ export function AuditView({
       <div className="ajm-page-heading">
         <div>
           <h1>Audit trail</h1>
-          <p>Every read that is configured for audit, and every write, is appended under /var/aem-job-manager/audit.</p>
+          <p>
+            Writes, refusals, elevation, purge, holds, redrive, scheduling and audit verification are
+            appended under /var/aem-job-manager/audit.
+          </p>
+          <p className="ajm-audit-note" data-audit-note="">
+            Writes and refusals are recorded; successful reads are not (configurable).
+          </p>
         </div>
         <div className="ajm-page-heading__actions">
           <button type="button" className="ajm-button ajm-button--secondary" onClick={() => audit.refetch()} disabled={audit.isFetching}>
             <RefreshCw size={14} className={audit.isFetching ? 'ajm-spin' : undefined} /> Refresh
           </button>
-          <a className="ajm-button ajm-button--secondary" href={auditCsvUrl(params)}>
+          <a className="ajm-button ajm-button--secondary"
+             href={auditCsvUrl({ from, to, action: params.action, outcome: params.outcome, actor: params.actor })}>
             <Download size={14} /> Export CSV
           </a>
           <button type="button" className="ajm-button ajm-button--danger-ghost" onClick={() => setConfirmPurge(true)}>
@@ -125,7 +147,7 @@ export function AuditView({
       ) : null}
 
       <div className="ajm-table ajm-table--audit" role="table" aria-rowcount={audit.data?.records.length ?? 0}>
-        <div className="ajm-table__header" role="row" style={{ gridTemplateColumns: '170px 110px 120px 1fr 130px 1fr 80px' }}>
+        <div className="ajm-table__header" role="row" style={{ gridTemplateColumns: '170px 110px 120px 1fr 130px 1fr 80px 150px' }}>
           <div role="columnheader">Time</div>
           <div role="columnheader">Action</div>
           <div role="columnheader">Actor</div>
@@ -133,21 +155,23 @@ export function AuditView({
           <div role="columnheader">Outcome</div>
           <div role="columnheader">Message</div>
           <div role="columnheader">Duration</div>
+          <div role="columnheader">Request</div>
         </div>
-        <div className="ajm-table__scroll ajm-table__scroll--audit">
+        <div className="ajm-table__scroll ajm-table__scroll--audit" role="rowgroup"
+             tabIndex={SCROLL_REGION_TAB_INDEX}>
           {audit.data?.records.map((record) => <AuditRow key={record.id} record={record} />)}
         </div>
       </div>
 
       <div className="ajm-table-footer">
         <span>{audit.data ? `${audit.data.records.length} of ${audit.data.total} records` : 'Loading audit…'}</span>
-        {audit.data?.truncated ? <span className="ajm-muted">Increase the limit to see older records.</span> : null}
+        {audit.data?.truncated ? <span className="ajm-muted">Increase the limit to see older records. The CSV export is not limited by this page size.</span> : null}
       </div>
 
       <ConfirmDialog
         open={confirmPurge}
         title="Purge audit retention"
-        description="Delete audit day buckets older than the configured retention period. This cannot be undone."
+        description={`Delete audit day buckets older than the configured retention period (${meta.limits.auditRetentionDays} days). This cannot be undone.`}
         confirmLabel="Purge"
         tone="danger"
         reason=""
@@ -163,7 +187,7 @@ export function AuditView({
 
 function AuditRow({ record }: { record: AuditRecord }) {
   return (
-    <div className="ajm-table__row ajm-table__row--static" role="row" style={{ gridTemplateColumns: '170px 110px 120px 1fr 130px 1fr 80px' }}>
+    <div className="ajm-table__row ajm-table__row--static" role="row" style={{ gridTemplateColumns: '170px 110px 120px 1fr 130px 1fr 80px 150px' }}>
       <div role="cell">{formatDate(record.created)}</div>
       <div role="cell"><span className={`ajm-action ajm-action--${record.action.toLowerCase()}`}>{record.action}</span></div>
       <div role="cell">{record.actor}</div>
@@ -171,10 +195,19 @@ function AuditRow({ record }: { record: AuditRecord }) {
       <div role="cell"><span className={`ajm-outcome ajm-outcome--${record.outcome.toLowerCase()}`}>{record.outcome}</span></div>
       <div role="cell" title={record.message}>{record.message ?? '—'}</div>
       <div role="cell" className="ajm-mono">{formatDuration(record.durationMs)}</div>
+      {/* F6.2: the same id as the access log line, so a screenshot and a log grep agree. */}
+      <div role="cell" className="ajm-mono" data-request-id={record.metadata?.requestId ?? undefined}
+        title={record.metadata?.requestId ?? 'No correlation id on this record'}>
+        {record.metadata?.requestId ?? '—'}
+      </div>
     </div>
   );
 }
 
 function isoDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
+  // Local calendar date: toISOString() is UTC and lands on "yesterday" for IST before 05:30.
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }

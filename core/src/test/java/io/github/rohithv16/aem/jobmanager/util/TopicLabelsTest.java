@@ -28,4 +28,14 @@ class TopicLabelsTest {
         assertFalse(TopicLabels.matches("com/mandg/*", "com/mandgx/import"));
         assertFalse(TopicLabels.matches("", "com/mandg/import"));
     }
+
+    @Test
+    void onlyATrailingWildcardIsASupportedPattern() {
+        assertTrue(TopicLabels.isSupportedPattern("com/acme/*"));
+        assertTrue(TopicLabels.isSupportedPattern("com/acme/import"));
+        assertFalse(TopicLabels.isSupportedPattern("com/acme/*/job"));
+        assertFalse(TopicLabels.isSupportedPattern("com/acme/*-job"));
+        assertFalse(TopicLabels.isSupportedPattern(""));
+        assertFalse(TopicLabels.isSupportedPattern(null));
+    }
 }

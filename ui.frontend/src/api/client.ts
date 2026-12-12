@@ -1,13 +1,20 @@
 import type {
+  ActionPlan,
   ActionResponse,
+  Capabilities,
   AuditPage,
+  Diagnostics,
   Health,
   Job,
   JobState,
   ListResponse,
   Meta,
+  QuarantinePage,
+  QuarantineRecord,
+  QueueBoard,
+  RedriveResponse,
+  ScheduledResponse,
   Stats,
-  Vendor,
 } from './types';
 
 export class ApiError extends Error {
@@ -31,10 +38,14 @@ export interface JobQueryParams {
   from?: string;
   to?: string;
   limit?: number;
-  cursor?: number;
+  /** F2.3 opaque keyset cursor from the previous page. */
+  cursor?: string;
   sort?: string;
   order?: string;
   includeDetails?: boolean;
+  /** F2.4 failure clustering. */
+  group?: string;
+  fingerprint?: string;
 }
 
 export interface AuditParams {
@@ -48,15 +59,18 @@ export interface AuditParams {
 }
 
 const root = document.getElementById('aem-job-manager-root');
-export const apiBase = root?.dataset.apiBase ?? '/bin/aem-job-manager';
 const pagePath = root?.dataset.pagePath ?? '';
-export const exportBase = pagePath
+// Every endpoint lives under the page's api resource tree: reads are Sling Models exporters
+// (.model.json), writes are resource-type bound servlets. There is no /bin servlet path anymore.
+// Responses are never cached by the browser (every endpoint sends Cache-Control: no-store), so the
+// client does no conditional requests and keeps no response cache of its own.
+export const apiBase = pagePath
   ? `${pagePath.split('/jcr:content')[0]}/jcr:content/api`
   : '/apps/aem-job-manager/content/dashboard/jcr:content/api';
+export const exportBase = apiBase;
 const mockMode = new URLSearchParams(window.location.search).has('mock');
 
 let csrf: { value: string; at: number } | null = null;
-const etagCache = new Map<string, { etag: string; data: unknown }>();
 
 export function isMockMode(): boolean {
   return mockMode;
@@ -112,29 +126,6 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true, ba
   return payload as T;
 }
 
-async function cachedRequest<T>(path: string, base = apiBase): Promise<T> {
-  const url = `${base}${path}`;
-  const cached = etagCache.get(url);
-  const headers = new Headers({ Accept: 'application/json' });
-  if (cached) {
-    headers.set('If-None-Match', cached.etag);
-  }
-  const response = await fetch(url, { credentials: 'same-origin', headers });
-  if (response.status === 304 && cached) {
-    return cached.data as T;
-  }
-  const text = await response.text();
-  const data = text ? (JSON.parse(text) as T) : (undefined as T);
-  if (!response.ok) {
-    throw new ApiError(response.status, `HTTP_${response.status}`, 'The jobs query failed.');
-  }
-  const etag = response.headers.get('ETag');
-  if (etag) {
-    etagCache.set(url, { etag, data });
-  }
-  return data;
-}
-
 export function jobQueryString(params: JobQueryParams): string {
   const search = new URLSearchParams();
   if (params.scope) search.set('scope', params.scope);
@@ -144,10 +135,12 @@ export function jobQueryString(params: JobQueryParams): string {
   if (params.from) search.set('from', params.from);
   if (params.to) search.set('to', params.to);
   if (params.limit) search.set('limit', String(params.limit));
-  if (params.cursor) search.set('cursor', String(params.cursor));
+  if (params.cursor) search.set('cursor', params.cursor);
   if (params.sort) search.set('sort', params.sort);
   if (params.order) search.set('order', params.order);
   if (params.includeDetails) search.set('includeDetails', 'true');
+  if (params.group) search.set('group', params.group);
+  if (params.fingerprint) search.set('fingerprint', params.fingerprint);
   params.topics?.forEach((topic) => search.append('topic', topic));
   params.states?.forEach((state) => search.append('state', state));
   return search.toString();
@@ -157,15 +150,15 @@ export async function fetchMeta(): Promise<Meta> {
   if (mockMode) {
     return (await import('./mock')).mockMeta();
   }
-  return request<Meta>('/meta');
+  return request<Meta>('/meta.model.json');
 }
 
-export async function fetchJobs(params: JobQueryParams, _signal?: AbortSignal): Promise<ListResponse> {
+export async function fetchJobs(params: JobQueryParams, signal?: AbortSignal): Promise<ListResponse> {
   if (mockMode) {
     return (await import('./mock')).mockJobs(params);
   }
   const query = jobQueryString(params);
-  return cachedRequest<ListResponse>(`/list.model.json${query ? `?${query}` : ''}`, exportBase);
+  return request<ListResponse>(`/list.model.json${query ? `?${query}` : ''}`, { signal }, true, exportBase);
 }
 
 export async function fetchJob(id: string, signal?: AbortSignal): Promise<Job> {
@@ -183,7 +176,7 @@ export async function fetchStats(params: Pick<JobQueryParams, 'scope' | 'topics'
   if (params.scope) search.set('scope', params.scope);
   if (params.vendor) search.set('vendor', params.vendor);
   params.topics?.forEach((topic) => search.append('topic', topic));
-  return request<Stats>(`/stats?${search.toString()}`);
+  return request<Stats>(`/stats.model.json?${search.toString()}`);
 }
 
 export async function fetchAudit(params: AuditParams): Promise<AuditPage> {
@@ -196,7 +189,7 @@ export async function fetchAudit(params: AuditParams): Promise<AuditPage> {
       search.set(key, String(value));
     }
   });
-  return request<AuditPage>(`/audit?${search.toString()}`);
+  return request<AuditPage>(`/audit.model.json?${search.toString()}`);
 }
 
 export function auditCsvUrl(params: AuditParams): string {
@@ -206,39 +199,128 @@ export function auditCsvUrl(params: AuditParams): string {
       search.set(key, String(value));
     }
   });
-  search.set('format', 'csv');
-  return `${apiBase}/audit?${search.toString()}`;
+  return `${apiBase}/audit.csv?${search.toString()}`;
 }
 
-export async function fetchVendors(): Promise<{ vendors: Vendor[]; healthEnabled: boolean }> {
-  if (mockMode) {
-    return (await import('./mock')).mockVendors();
+/**
+ * A fresh UUID for one submission. Generated once per dialog opening, so a retry after a timeout
+ * reuses the same id and replays instead of executing the batch twice (F1.5).
+ */
+export function newRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
   }
-  return request<{ vendors: Vendor[]; healthEnabled: boolean }>('/vendors');
-}
-
-export async function fetchVendorHealth(id: string): Promise<Record<string, unknown>> {
-  if (mockMode) {
-    return (await import('./mock')).mockHealth(id);
-  }
-  return request<Record<string, unknown>>(`/vendors?health=${encodeURIComponent(id)}`);
-}
-
-export async function postAction(action: string, jobIds: string[], reason: string): Promise<ActionResponse> {
-  if (mockMode) {
-    return (await import('./mock')).mockAction(action, jobIds, reason);
-  }
-  return request<ActionResponse>('/action', {
-    method: 'POST',
-    body: JSON.stringify({ action, jobIds, reason }),
+  // Non-secure-context fallback: still a valid UUID v4 shape, which is what the server validates.
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+    const random = Math.trunc(Math.random() * 16);
+    const value = char === 'x' ? random : (random & 0x3) | 0x8;
+    return value.toString(16);
   });
 }
 
-export async function purgeAudit(days: number): Promise<{ removedBuckets: number; olderThanDays: number }> {
+export async function postAction(
+  action: string,
+  jobIds: string[],
+  reason: string,
+  at?: string,
+  options: { requestId?: string; dryRun?: boolean } = {},
+): Promise<ActionResponse> {
   if (mockMode) {
-    return { removedBuckets: 0, olderThanDays: days };
+    return (await import('./mock')).mockAction(action, jobIds, reason);
   }
-  return request('/audit', { method: 'POST', body: JSON.stringify({ days }) });
+  const body: Record<string, unknown> = { action, jobIds, reason };
+  if (at) body.at = at;
+  if (options.requestId) body.requestId = options.requestId;
+  if (options.dryRun) body.dryRun = true;
+  return request<ActionResponse>('/action', { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** `dryRun: true`: what the batch would do, per item, with nothing written. */
+export async function planAction(
+  action: string,
+  jobIds: string[],
+  at?: string,
+): Promise<ActionPlan> {
+  if (mockMode) {
+    const items = jobIds.map((jobId) => ({
+      jobId, action, allowed: true, reason: 'OK' as const,
+      previousState: 'ACTIVE', slingState: 'ACTIVE',
+    }));
+    return { action, dryRun: true, items, allowed: items.length, blocked: 0 };
+  }
+  const body: Record<string, unknown> = { action, jobIds, reason: '', dryRun: true };
+  if (at) body.at = at;
+  return request<ActionPlan>('/action', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export async function fetchScheduled(): Promise<ScheduledResponse> {
+  if (mockMode) {
+    return { items: [], total: 0, generatedAt: new Date().toISOString(), readOnlyMode: true,
+      writable: false, canCancel: false, horizonDays: 30, note: 'Scheduled (mock)' };
+  }
+  return request<ScheduledResponse>('/scheduled.model.json');
+}
+
+export async function cancelSchedule(id: string | undefined, topic: string | undefined,
+  reason: string): Promise<{ cancelled: number; message: string }> {
+  if (mockMode) {
+    return { cancelled: 1, message: 'cancelled (mock)' };
+  }
+  return request('/scheduled', { method: 'POST', body: JSON.stringify({ id, topic, reason }) });
+}
+
+export async function fetchQuarantine(fingerprint?: string): Promise<QuarantinePage> {
+  if (mockMode) {
+    return { records: [], total: 0, truncated: false, fingerprints: [], generatedAt: new Date().toISOString() };
+  }
+  const query = fingerprint ? `?fingerprint=${encodeURIComponent(fingerprint)}` : '';
+  return request<QuarantinePage>(`/quarantine${query}`);
+}
+
+export async function fetchQuarantineRecord(id: string): Promise<QuarantineRecord> {
+  if (mockMode) {
+    throw new ApiError(404, 'NOT_FOUND', 'No quarantine records in mock mode.');
+  }
+  return request<QuarantineRecord>(`/quarantine?id=${encodeURIComponent(id)}`);
+}
+
+export async function redrive(id: string, reason: string): Promise<RedriveResponse> {
+  if (mockMode) {
+    throw new ApiError(403, 'READ_ONLY', 'Redrive is not available in mock mode.');
+  }
+  return request<RedriveResponse>('/quarantine', { method: 'POST', body: JSON.stringify({ id, reason }) });
+}
+
+/**
+ * H7: no `days` is sent. The server defaults to `auditRetentionDays`, and the dialog shows that
+ * same number, so the confirmation and the deletion can no longer describe different windows.
+ */
+export async function purgeAudit(): Promise<{ removedBuckets: number; olderThanDays: number }> {
+  if (mockMode) {
+    return { removedBuckets: 0, olderThanDays: 0 };
+  }
+  return request('/audit', { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function grantElevation(
+  minutes: number,
+  reason: string,
+  ticket: string,
+): Promise<{ changed: boolean; elevation: unknown; capabilities: Capabilities }> {
+  if (mockMode) {
+    return { changed: true, elevation: null, capabilities: (await (await import('./mock')).mockMeta()).capabilities };
+  }
+  return request('/elevation', {
+    method: 'POST',
+    body: JSON.stringify({ minutes, reason, ticket }),
+  });
+}
+
+export async function revokeElevation(): Promise<{ changed: boolean }> {
+  if (mockMode) {
+    return { changed: true };
+  }
+  return request('/elevation', { method: 'DELETE' });
 }
 
 export async function fetchHealth(): Promise<Health> {
@@ -250,9 +332,45 @@ export async function fetchHealth(): Promise<Health> {
       instanceId: meta.instanceId,
       jobManagerAvailable: true,
       uptimeMs: 86_400_000,
+      edge: { status: 'SKIPPED', url: null, detail: 'No edgeProbeUrl is configured.', checkedAt: Date.now() },
+      environment: meta.environment,
+      topology: meta.topology,
+      tier: meta.topology?.tier,
+      console: {
+        status: 'UNKNOWN', fail: 0, warn: 0, unknown: 1, generatedAt: new Date().toISOString(),
+        tags: ['aem-job-manager-console', 'aem-job-manager-platform'],
+        rows: [
+          { id: 'audit', label: 'Audit writes', status: 'UNKNOWN', detail: 'No audit write attempted yet.', scope: 'console' },
+          { id: 'queues', label: 'Queue wait SLO', status: 'UNKNOWN', detail: 'No waiting job sampled.', scope: 'platform' },
+        ],
+      },
+      readiness: {
+        status: 'PASS', fail: 0, warn: 0, generatedAt: new Date().toISOString(),
+        checks: [
+          { id: 'groups', label: 'Console groups', status: 'PASS', detail: '3 configured group(s) resolve; managedGroups=false' },
+          { id: 'serviceUser', label: 'Service user', status: 'PASS', detail: 'Service resolver opened.' },
+          { id: 'audit', label: 'Audit write path', status: 'PASS', detail: '/var/aem-job-manager/audit is writable.' },
+        ],
+      },
     };
   }
-  return request<Health>('/health');
+  return request<Health>('/health.model.json');
+}
+
+/** F6.4: the queue health board. Server-side cached for 10 s; poll a little slower than that. */
+export async function fetchQueue(): Promise<QueueBoard> {
+  if (mockMode) {
+    return (await import('./mock')).mockQueue();
+  }
+  return request<QueueBoard>('/queue.model.json');
+}
+
+/** F6.5: administrator-only self-diagnosis. Called on demand, never on page load. */
+export async function fetchDiagnostics(): Promise<Diagnostics> {
+  if (mockMode) {
+    return (await import('./mock')).mockDiagnostics();
+  }
+  return request<Diagnostics>('/diagnostics.model.json');
 }
 
 export const JOB_STATES: JobState[] = ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'];

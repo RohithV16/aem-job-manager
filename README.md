@@ -2,7 +2,7 @@
 
 An operations console for Apache Sling jobs on AEM as a Cloud Service. It turns the read-only
 M&G jobs dashboard into a permission-aware control surface: inspect jobs, stop or retry them,
-remove history, requeue work, track vendor SLAs and review an audit trail.
+remove history, requeue work, attribute work to a vendor and review an audit trail.
 
 Built as a standard AEM Maven archetype project. The UI is React 19 + TypeScript, bundled into a
 single AEM client library. The backend is an OSGi bundle that talks to the Sling `JobManager` and
@@ -21,20 +21,42 @@ AEM Job Manager answers those with a dense, keyboard-friendly console and a serv
 
 ## Features
 
-| Area | Capability |
-| --- | --- |
-| Jobs | Live list, status/topic/scope filters, search, sort, URL-persisted state, adaptive refresh |
-| Detail | Phases, progress log, properties, queue, retry count, timing, result message |
-| Actions | Stop, retry, remove history, requeue (clone) with confirmation and required reason |
-| Permissions | Viewer / operator / administrator groups, read-only freeze switch, per-action flags |
-| Audit | Append-only JCR audit trail, filters, CSV export, retention task, admin purge |
-| Vendors | Topic-to-vendor mapping, ownership, SLA, OAG health checks, credential-presence checks |
-| Metrics | Lightweight snapshots, 24-hour trends, topic statistics |
-| API | JSON over `/bin/aem-job-manager/*`; ETags, cursor pagination, bounded queries |
-| Packaging | One `all` content package, installable from Package Manager, Cloud Manager or Maven |
+**All planned features are implemented except the three the owner removed before release:**
+federation (F8.10), the extension SPI (F8.9) and tenant profiles (F5.5). The plan files in
+[docs/plans/](docs/plans/) are the ordered record; `CHANGELOG.md` carries the per-feature detail and
+the removal rationale.
+The table below summarises by phase and names the evidence for each area, because "built" and
+"proven" are different claims.
+
+| Phase | What it adds | Verified by |
+| --- | --- | --- |
+| 1 — Correctness and safety floor | Real `slingState` beside the failure bucket; one `JobActionPolicy` for button, API and executor; stop outcomes observed, not assumed; state filters pushed to Sling query types; `dryRun` + `requestId`; break-glass elevation; traffic-independent metrics sampler; dispatcher deny fragment and edge probe | Live AEM SDK smoke, core JUnit suite, servlet harness (CSRF, role, 207, replay) |
+| 2 — Triage at scale | Requeue lineage + duplicate guard; “why is this not running” (`queueState`); keyset cursor; failure clustering by fingerprint; quarantine + redrive; one-shot scheduled retries | Servlet/unit tests for cursor, clustering, quarantine caps and scheduling; live SDK capture |
+| 3 — UX, navigation, accessibility | Deep-linkable routes; triage lane; saved views; cursor paging in the UI; table keyboard model; honest selection; command palette; live regions and focus repair; reflow, density and column control | Frontend Vitest suite, browser keyboard walkthrough, axe/Playwright specs (outside `mvn verify`) |
+| 4 — Motion | Motion tokens and preference; changed-since-poll tint; progress interpolation; overlay enter/exit; bulk-bar reveal; non-hijacking log tail | 240 ms motion-budget test that fails on a hard-coded duration; `canAnimate()` false at subtle/off/reduced; visual specs outside the reactor |
+| 5 — Enterprise adoptability | Bring-your-own groups + readiness doctor; topology probe; environment identity; publish tier + capability descriptor; ownership registry | Package inspection of `config.publish`, unit tests for the descriptor, live readiness rows |
+| 6 — Observability | Self-instrumentation; structured logs + correlation id; tagged health checks; queue board + wait SLO; diagnostics endpoint; pluggable sinks (JCR/NDJSON/HMAC webhook) | Endpoint tests, live mock webhook delivery, diagnostics probes, health status mapping |
+| 7 — Audit and access hardening | Four-way service-user split; SHA-256 audit chain + HMAC seal; legal holds, purge receipts, redaction; permission explainer + attestation; IMS org binding and impersonation rows | 15 `hasPermission` probes run as each user, tamper test that fails at the edited record, live range verify and seal |
+| 8 — Quality gates and notifications | Coverage ratchet; servlet harness + ArchUnit; DTO↔TS contract; Playwright E2E; axe + visual regression; load/soak profile; determinism and flake quarantine; three-stage release gate + rollback drill; outbound Slack/Teams/email notifications after every write | CI gates, recorded rollback drill `20261211T121426Z-6354`, contract test, notification unit tests |
+
+### What the build does not claim
+
+- The audit chain is **tamper-evident, not tamper-proof**. The optional HMAC seal or an off-instance
+  copy is what raises the bar; a principal who can write `/var/aem-job-manager/audit` can recompute
+  an unkeyed chain.
+- **Notifications are one-way and opt-in.** Slack, Teams and email are outbound only; there is no
+  inbound chat command, and delivery never blocks or fails the write that triggered it.
+- The **publish tier** was proven by inspecting the packaged `config.publish` paths and by unit
+  tests of the tier descriptor. No publish instance ran in this build.
+- **Playwright E2E, axe and visual regression run outside `mvn verify`** — they need a running
+  instance and a browser. A green reactor does not prove the deployed UI rendered.
+- **Quarantine lives under `requests/quarantine`** (`/var/aem-job-manager/requests/quarantine/…`),
+  not in a top-level `quarantine` tree.
+- **IMS claims are trusted from headers.** The org/email binding is sound only when the edge strips
+  client-supplied `x-ims-*` copies; with the shipped empty `allowImsOrg`, no binding is enforced.
 
 The UI is deliberately a **console**, not a marketing dashboard: flat surfaces, one accent colour,
-tabular numbers, 13 px type, a full-width data table and a detail drawer.
+tabular numbers, 13 px type, a full-width data table and a full-page job detail view.
 
 ## Requirements
 
@@ -50,11 +72,12 @@ tabular numbers, 13 px type, a full-width data table and a detail drawer.
 
 ### Package Manager
 
-1. Download `aem-job-manager.all-<version>.zip` from GitHub Releases.
+1. Build the package locally (`mvn clean install`) or, once the first release is published,
+   download `aem-job-manager.all-<version>.zip` from GitHub Releases.
 2. In AEM, open **Tools → Deployment → Packages** and upload/install the zip.
 3. Open **Tools → Jobs** (`/apps/aem-job-manager/content/dashboard.html`).
 
-`ui.config` creates the service user, the three role groups and the `/var/aem-job-manager` store.
+`ui.config` creates the service user, the three role groups and the `/var/aem-job-manager` stores.
 It does **not** add anyone to those groups.
 
 ### Cloud Manager / Maven
@@ -70,17 +93,72 @@ dependencies on the frontend.
 
 ### First-run setup
 
-1. Add support users to `aem-job-manager-viewers`, `aem-job-manager-operators` or
-   `aem-job-manager-admins` (or change the group names in **AEM Job Manager** OSGi config).
-2. Set **Custom topic prefixes** to your application namespaces. The shipped default is
-   `com/mandg/` and `com/prudential/`. Every other topic is treated as a platform topic.
-3. Keep **Allow operations on out-of-the-box topics** off unless you explicitly want support staff
-   to act on Adobe platform jobs.
-4. Set **Require a reason** (default on) and **Read-only mode** during change freezes.
+1. **Point the console at your own groups.** The add-on ships no principals and creates no
+   groups: permissions come only from the three configuration keys, whatever your organization
+   calls its groups. Set `viewerGroups` (required to read anything), and `operatorGroups` /
+   `adminGroups` as needed:
+
+   ```json
+   {
+     "viewerGroups":   ["acme-jobs-viewers"],
+     "operatorGroups": ["acme-jobs-operators"],
+     "adminGroups":    ["acme-jobs-admins"],
+     "managedGroups":  false
+   }
+   ```
+
+   The shipped configuration leaves all three lists empty. With them empty, only the AEM `admin`
+   user (and members of a configured admin group) can read data; everyone else gets a 403 whose
+   message names `viewerGroups`, `operatorGroups` and `adminGroups`. The readiness doctor on
+   **About** (and the `AEM Job Manager readiness` health check) FAILs — naming the same three
+   keys — until a viewer group is configured, and FAILs again if a configured name does not exist.
+   `managedGroups` is kept only so an old PID still deserializes; it no longer changes anything.
+2. Set **Custom topic prefixes** to your application namespaces. The shipped default is empty,
+   and empty means the *Application jobs* scope (`scope=custom`) is empty: it returns no rows and
+   says why, rather than showing every topic on the instance. `scope=all` remains the explicit
+   "show me everything" scope. Configure `topicPrefixes` (or `topicMappings`, or a vendor) to make
+   the application scope real.
+3. If this deployment fronts a vendor, set **Vendor enabled** and **Vendor id** plus
+   **Vendor topic patterns** in the same configuration; leave them empty to run without a vendor.
+4. **Read-only mode is on by default**, so a fresh install cannot act on jobs. Enable writes either
+   by turning read-only off deliberately, or — preferably — through an administrator's break-glass
+   elevation, which is bounded, attributable and audited. Turn read-only back on for change freezes.
+5. **Operations on out-of-the-box topics**: `allowOotbOperations` defaults to `false` and the
+   shipped `config.author` keeps it `false`, so platform topics are not operable. Set it to `true`
+   only if support explicitly owns Adobe platform jobs. An upgrade whose PID does not set the key
+   keeps the historical default (`false`); the readiness doctor names the key rather than changing
+   what is operable.
+6. Keep **Require a reason** on (the default).
+7. Optionally set `environmentId`/`regionId`/`environmentLabel` (the `$[env:...]` placeholder is
+   supported). The id appears in the header, every audit row and the audit CSV header; an unresolved
+   placeholder is reported on About and by the doctor, never printed as a name and never used in a
+   download file name.
+8. On AEM as a Cloud Service the console detects the platform and hides the OSGi console, config
+   manager, CRX/DE and package manager links instead of offering links that 403. On an SDK/AMS
+   author, each caller only sees the links their own account can open; a viewer gets a reason
+   (`needs console admin`) instead of a link. Nothing to configure; `topologyOverride` exists for
+   diagnostics only.
+9. Publish instances get `ui.config/…/config.publish`: read-only, every action switch off, no
+   admin group, no elevation, and no groups created at all. Configure `viewerGroups` on publish
+   with your own group if the publish console should be readable. Every write endpoint also
+   refuses with `403 TIER_READ_ONLY` there.
+
+### Dispatcher fragment
+
+The console's API is ordinary `.model.json` under the page, and the stock AEMaaCS filter set allows
+that shape (`/0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }`). A
+dispatcher that is not told otherwise will serve job data through the CDN.
+
+The `dispatcher/` module ships `src/conf.dispatcher.d/filters/ajm_filters.any`. It is **not part of
+the `all` content package** and cannot be installed from Package Manager: dispatcher configuration
+is pipeline code on AEMaaCS. Copy the fragment into the dispatcher configuration and `$include` it
+**before** `default_filters.any` and `filters.any`, because rules are evaluated in order and the
+first match wins. See [dispatcher/README.md](dispatcher/README.md) for the exact order and the
+verification command.
 
 ### If the table is empty
 
-The list endpoint is the page's Sling Models exporter, not a `/jobs` servlet:
+The list endpoint is the page's Sling Models exporter; there is no `/jobs` or `/bin` servlet:
 
 ```text
 /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json?scope=all&limit=10
@@ -93,55 +171,75 @@ history to open. A job detail is fetched from:
 /apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=<job-id>
 ```
 
-The dashboard must be installed as `aem-job-manager.all` so the page has the `jcr:content/api/list`
-and `/detail` resources. Reinstalling only the core bundle leaves the UI without those resources.
+The dashboard must be installed as `aem-job-manager.all` so the page has the `jcr:content/api`
+resources (`meta`, `health`, `stats`, `audit`, `action`, `elevation`, `list`, `detail`). Reinstalling
+only the core bundle leaves the UI without those resources.
 
 ## Permissions
 
-| Role | Groups | Can do |
+| Role | Configured with | Can do |
 | --- | --- | --- |
-| Viewer | `aem-job-manager-viewers` | Open the console, list jobs, read details and vendors |
-| Operator | `aem-job-manager-operators` | Everything a viewer can do, plus stop, retry and requeue |
-| Administrator | `aem-job-manager-admins` | Everything an operator can do, plus remove history, purge audit and manage vendors |
+| Viewer | `viewerGroups` | Open the console, list jobs, read details |
+| Operator | `operatorGroups` | Everything a viewer can do, plus stop, retry and requeue |
+| Administrator | `adminGroups` | Everything an operator can do, plus remove history, read the audit trail and purge it |
 
-Members of the built-in `administrators` group are always administrators.
+The add-on ships **no principals**: there is no `aem-job-manager-*` group to add anyone to, and
+the repoinit creates none. Put the names of groups your organization already manages into the three
+lists. Members of the platform `administrators` group do **not** get a console role; only the
+configured admin groups do, plus the local `admin` user. The console *shell* (the page and its
+clientlib) is readable by `everyone` so the SPA can load and explain what to configure; the data is
+the security boundary and stays gated. Tenancy is filtering, not isolation — see
+[docs/permissions.md](docs/permissions.md).
 
-Role checks run on the **request** resource resolver. The console never elevates the caller to the
-bundle's service user for reads or writes; the service user is used only to write audit and metric
-records.
+Role checks run on the **request** resource resolver; only the membership lookup falls back to the
+read-only service user when a member's session cannot read the group node it belongs to (the caller
+gains no content permission from it). The console never elevates the caller to the bundle's service
+user for reads or writes. F7.1 splits the service side into four principals — read
+(no `/var` access), write (no audit tree), append-only audit (cannot delete a record) and retention
+(only path that deletes an expired bucket) — and `diagnostics.model.json` proves the split with
+`hasPermission` checks run as each one.
 
 See [docs/permissions.md](docs/permissions.md) for the full model and the ACLs created by repoinit.
 
-## Vendors and OAG
+## Vendor
 
-Each vendor is a factory configuration of
-`io.github.rohithv16.aem.jobmanager.config.VendorOagConfig`. It maps topic patterns to an owner, an
-SLA and an outbound API gateway (OAG) endpoint.
-
-Credentials are **never stored in the configuration**. A config property holds the *name* of a
-Cloud Manager environment variable; the value is read at call time and never appears in the API,
-the audit log or the UI. See [docs/vendors-oag.md](docs/vendors-oag.md) and the disabled
-`vendor-example` configuration shipped in `ui.config`.
+A deployment fronts one vendor, configured in the **AEM Job Manager** OSGi configuration
+(`io.github.rohithv16.aem.jobmanager.config.JobManagerConfig`): `vendorEnabled`, `vendorId`,
+`vendorName`, `vendorTopicPatterns`, `vendorOwner`, `vendorContact` and `vendorSlaMinutes`. The
+mapping attributes job topics to the vendor (label, owner, SLA, the `vendor:<id>` scope) and is
+owned by a single admin setting; there is no separate vendor console. See
+[docs/vendor.md](docs/vendor.md).
 
 ## API
 
-All endpoints are below `/bin/aem-job-manager` and require an authenticated AEM session:
+All endpoints are resources under `/apps/aem-job-manager/content/dashboard/jcr:content/api` and require an authenticated AEM session:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/meta` | Capabilities, topics, vendors, defaults, instance identity |
-| GET | `/health` | Liveness and JobManager availability |
-| GET | `/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json` | Filtered, paginated job list and summary (Sling Models exporter) |
-| GET | `/apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=...` | Job detail, phases, progress log and properties (Sling Models exporter) |
-| GET | `/stats` | Overall and per-topic statistics plus history |
-| GET | `/vendors` | Vendor definitions and credential-presence flags |
-| GET | `/audit` | Audit records, filters, CSV export |
-| POST | `/action` | Stop / retry / remove / requeue one or more jobs |
+| GET | `meta.model.json` | Capabilities (including `writable`), elevation state, topology/tier, topics, vendor mapping, defaults, instance identity |
+| GET | `health.model.json` | Liveness, `JobManager` availability, readiness rows, the edge probe and the console's tagged health rows |
+| GET | `metrics.model.json` / `metrics.prom` | The console's own counters (JSON / Prometheus text) |
+| GET | `queue.model.json` / `queue.csv` | Queue health board and the wait SLO |
+| GET | `diagnostics.model.json` | Administrator-only self-diagnosis, including service-user probes |
+| GET | `list.model.json` / `list.csv` | Filtered job list and summary; keyset pagination via `nextCursorToken`; CSV export |
+| GET | `detail.model.json?id=...` | Job detail, phases, progress log and properties (Sling Models exporter) |
+| GET | `stats.model.json` | Overall and per-topic statistics plus history |
+| GET | `audit.model.json` | Audit records (administrators) |
+| GET | `audit.csv` | Audit export as CSV (administrators) |
+| POST | `audit` | Purge audit buckets (administrators) |
+| GET / POST | `auditverify.model.json` | Verify a chain range; `POST` seals it (administrators) |
+| GET / POST / DELETE | `hold` | List, create or release a legal hold (administrators) |
+| GET | `explain.model.json` | Why an action would be refused, from the same policy gate |
+| GET | `attestation.model.json` / `.csv` | Point-in-time access attestation (administrators) |
+| GET / POST | `quarantine` | List/read the Parked store (administrator); redrive or redact |
+| GET / POST | `scheduled.model.json` / `scheduled` | List one-shot schedules; `POST` cancels one |
+| POST | `action` | Stop / retry / remove / requeue / schedule one or more jobs; accepts `dryRun` and `requestId` |
+| POST | `elevation` | Open a break-glass write window (administrators) |
+| DELETE | `elevation` | Close the write window early (administrators) |
 
-The two job read endpoints use the existing M&G Sling Models exporter pattern
-(`@Model` + `@Exporter`) rather than a path-bound `/jobs` servlet. There is no `/jobs` or `/job`
-servlet in the bundle; the dashboard page owns the exporter resources under `jcr:content/api`.
-
+`list.model.json` returns an opaque `nextCursorToken`, not an offset: the next page seeks past the
+last row, and an expired or mismatched cursor reports `cursorExpired` and starts at the top. Integer
+offsets are refused with `400`.
 
 Write requests must be `application/json`, carry a Granite `CSRF-Token` header, and stay under
 16 KB. See [docs/api.md](docs/api.md).
@@ -184,7 +282,6 @@ The console is designed to be diagnosable from the AEM error log:
 - Servlet failures are logged by `io.github.rohithv16.aem.jobmanager.api`.
 - Job action failures are logged by `...service.JobControlServiceImpl`.
 - Audit write failures are logged by `...audit.AuditServiceImpl`.
-- OAG probes never log credentials; only vendor id, URL and outcome.
 
 For the local SDK, the log is at `crx-quickstart/logs/error.log`. During development this package
 was validated against the Merkle author SDK log directory. The checks that matter are:
@@ -203,7 +300,7 @@ upgrading the frontend toolchain.
 
 - [Architecture](docs/architecture.md) and [editable diagram](docs/diagrams/architecture.drawio)
 - [Permissions and roles](docs/permissions.md)
-- [Vendors and OAG](docs/vendors-oag.md)
+- [Vendor mapping](docs/vendor.md)
 - [HTTP API](docs/api.md)
 - [Operations, build and logs](docs/operations.md)
 - [Release and Maven Central](docs/release.md)

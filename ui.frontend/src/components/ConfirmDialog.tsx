@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Check, X } from 'lucide-react';
+import type { ActionPlan } from '../api/types';
 
 export function ConfirmDialog({
   open,
@@ -10,8 +11,14 @@ export function ConfirmDialog({
   reason,
   onReason,
   requireReason,
+  minReasonLength = 3,
+  plan,
+  planLoading,
   busy,
   error,
+  at,
+  onAt,
+  minAt,
   onCancel,
   onConfirm,
 }: {
@@ -23,8 +30,17 @@ export function ConfirmDialog({
   reason: string;
   onReason: (value: string) => void;
   requireReason: boolean;
+  /** The server's `minReasonLength`; the submit button mirrors it instead of hardcoding 3 (M9). */
+  minReasonLength?: number;
+  /** F1.5 dry-run: what the batch would do, evaluated by the server's one matrix. */
+  plan?: ActionPlan | null;
+  planLoading?: boolean;
   busy?: boolean;
   error?: string;
+  /** F2.6: when provided, the dialog asks for the scheduled instant. */
+  at?: string;
+  onAt?: (value: string) => void;
+  minAt?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -44,6 +60,10 @@ export function ConfirmDialog({
     (initial ?? focusable()[0])?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        // Claim the key so the drawer underneath does not also close, and keep the
+        // event from reaching other document-level handlers.
+        event.preventDefault();
+        event.stopPropagation();
         onCancelRef.current();
         return;
       }
@@ -67,7 +87,9 @@ export function ConfirmDialog({
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
-      previous?.focus();
+      if (previous?.isConnected) {
+        previous.focus();
+      }
     };
   }, [open, requireReason]);
 
@@ -90,6 +112,21 @@ export function ConfirmDialog({
         <div className="ajm-modal__body">
           <h2 id="ajm-confirm-title">{title}</h2>
           <p>{description}</p>
+          {onAt ? (
+            <label className="ajm-field">
+              <span>Run at</span>
+              <input
+                type="datetime-local"
+                value={at ?? ''}
+                min={minAt}
+                onChange={(event) => onAt(event.target.value)}
+              />
+              <small className="ajm-muted">
+                A scheduled job is an announcement, not a guarantee: it is not queued until it
+                fires.
+              </small>
+            </label>
+          ) : null}
           {requireReason ? (
             <label className="ajm-field">
               <span>Reason</span>
@@ -102,6 +139,25 @@ export function ConfirmDialog({
               />
             </label>
           ) : null}
+          {planLoading ? <p className="ajm-muted">Checking what this would change…</p> : null}
+          {plan && !planLoading ? (
+            <div className="ajm-plan" data-plan={`${plan.allowed}-${plan.blocked}`}>
+              <p className="ajm-plan__summary">
+                <Check size={14} aria-hidden /> {plan.allowed} will be applied
+                {plan.blocked > 0 ? (
+                  <>
+                    {' · '}
+                    <X size={14} aria-hidden /> {plan.blocked} will be skipped
+                  </>
+                ) : null}
+              </p>
+              {plan.items.filter((item) => !item.allowed).slice(0, 6).map((item) => (
+                <p key={item.jobId} className="ajm-plan__blocked">
+                  <code>{item.jobId}</code> {item.reason}
+                </p>
+              ))}
+            </div>
+          ) : null}
           {error ? <div className="ajm-inline-error">{error}</div> : null}
         </div>
         <div className="ajm-modal__actions">
@@ -112,7 +168,8 @@ export function ConfirmDialog({
             type="button"
             className={`ajm-button ${tone === 'danger' ? 'ajm-button--danger' : 'ajm-button--primary'}`}
             onClick={onConfirm}
-            disabled={busy || (requireReason && reason.trim().length < 3)}
+            disabled={busy || (requireReason && reason.trim().length < Math.max(1, minReasonLength))
+              || (onAt !== undefined && !at)}
           >
             {busy ? 'Working…' : confirmLabel}
           </button>

@@ -8,7 +8,11 @@
     "build": "tsc --noEmit && vite build && node scripts/publish-clientlib.mjs",
     "typecheck": "tsc --noEmit --pretty false",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:ui": "vitest",
+    "e2e": "playwright test",
+    "e2e:update": "playwright test --update-snapshots",
+    "e2e:report": "playwright show-report",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -19,12 +23,15 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@playwright/test": "^1.55.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.1.0",
+    "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@types/node": "^22.10.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "@vitest/coverage-v8": "^5.1.2",
     "jsdom": "^31.0.1",
     "typescript": "^5.7.2",
     "vite": "^6.4.0",

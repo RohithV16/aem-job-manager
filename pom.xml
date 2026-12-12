@@ -43,6 +43,7 @@
         <module>core</module>
         <module>ui.apps</module>
         <module>ui.config</module>
+        <module>dispatcher</module>
         <module>all</module>
     </modules>
 
@@ -67,6 +68,8 @@
         <mockito.version>5.25.0</mockito.version>
         <aem.mock.version>5.8.0</aem.mock.version>
         <slf4j.test.version>1.0.1</slf4j.test.version>
+        <archunit.version>1.5.1</archunit.version>
+        <jsonassert.version>1.5.3</jsonassert.version>
 
         <maven.compiler.version>3.16.0</maven.compiler.version>
         <maven.surefire.version>3.6.1</maven.surefire.version>
@@ -108,6 +111,20 @@
                     <version>${maven.surefire.version}</version>
                     <configuration>
                         <useModulePath>false</useModulePath>
+                        <!-- Locale must be set at JVM start (a system property set later does not
+                             refresh Locale.getDefault()). @{argLine} keeps JaCoCo's agent. -->
+                        <argLine>@{argLine} -Duser.language=en -Duser.country=US -Duser.timezone=UTC -Dfile.encoding=UTF-8</argLine>
+                        <!-- F8.7 determinism: every test JVM runs in UTC and a fixed locale, so a
+                             date assertion cannot pass on one workstation and fail on another.
+                             `@Tag("quarantine")` is excluded from PR runs; -Pquarantine runs only
+                             those tests once with rerunFailingTestsCount=1. -->
+                        <systemPropertyVariables>
+                            <user.timezone>UTC</user.timezone>
+                            <user.language>en</user.language>
+                            <user.country>US</user.country>
+                            <file.encoding>UTF-8</file.encoding>
+                        </systemPropertyVariables>
+                        <excludedGroups>quarantine</excludedGroups>
                     </configuration>
                 </plugin>
                 <plugin>
@@ -323,6 +340,25 @@
     </dependencyManagement>
 
     <profiles>
+        <!-- F8.7: run the quarantined tests deliberately, with one automatic rerun. PR runs use
+             the default exclude. Promotion rule: a quarantined test with a green -Pquarantine run
+             for 10 consecutive days loses the tag and rejoins the default suite. -->
+        <profile>
+            <id>quarantine</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <groups>quarantine</groups>
+                            <excludedGroups combine.self="override"></excludedGroups>
+                            <rerunFailingTestsCount>1</rerunFailingTestsCount>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <profile>
             <id>java21</id>
             <properties>

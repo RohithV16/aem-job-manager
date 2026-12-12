@@ -1,0 +1,423 @@
+{
+  "generatedFrom": "core/src/main/java/io/github/rohithv16/aem/jobmanager/model/JobDtos.java",
+  "measuredOn": "2026-12-12",
+  "dtos": [
+    {
+      "dto": "Topic",
+      "ts": "Topic",
+      "fields": [
+        "topic",
+        "label",
+        "vendorId"
+      ]
+    },
+    {
+      "dto": "Vendor",
+      "ts": "Vendor",
+      "fields": [
+        "id",
+        "name",
+        "owner",
+        "contact",
+        "slaMinutes",
+        "topicPatterns"
+      ]
+    },
+    {
+      "dto": "Phase",
+      "ts": "Phase",
+      "fields": [
+        "number",
+        "message",
+        "detail",
+        "status"
+      ]
+    },
+    {
+      "dto": "Job",
+      "ts": "Job",
+      "fields": [
+        "id",
+        "topic",
+        "topicLabel",
+        "vendorId",
+        "state",
+        "slingState",
+        "created",
+        "started",
+        "finished",
+        "durationMs",
+        "duration",
+        "progressStep",
+        "progressSteps",
+        "progressPercent",
+        "progressEta",
+        "queue",
+        "resultMessage",
+        "retryCount",
+        "numberOfRetries",
+        "terminal",
+        "stoppable",
+        "retryable",
+        "removable",
+        "requeueable",
+        "phases",
+        "progressLog",
+        "properties",
+        "allowedActions",
+        "blockedReasons",
+        "requeuedFrom",
+        "requeuedAt",
+        "requeuedBy",
+        "rootJobId",
+        "createdInstance",
+        "targetInstance",
+        "queueState",
+        "requeuedAs",
+        "site",
+        "owner",
+        "slaBreached"
+      ]
+    },
+    {
+      "dto": "QueueState",
+      "ts": "QueueState",
+      "fields": [
+        "name",
+        "suspended",
+        "topics",
+        "pending",
+        "active",
+        "noHandler",
+        "createdInstance",
+        "targetInstance",
+        "maxParallel",
+        "maxRetries",
+        "retryDelayMs",
+        "explanation"
+      ]
+    },
+    {
+      "dto": "Summary",
+      "ts": "Summary",
+      "fields": [
+        "total",
+        "active",
+        "queued",
+        "succeeded",
+        "failed",
+        "stopped"
+      ]
+    },
+    {
+      "dto": "Pagination",
+      "ts": "Pagination",
+      "fields": [
+        "returned",
+        "available",
+        "hasMore",
+        "nextCursor",
+        "truncated",
+        "generatedAt",
+        "nextCursorToken",
+        "cursorExpired",
+        "windowSize"
+      ]
+    },
+    {
+      "dto": "Capabilities",
+      "ts": "Capabilities",
+      "fields": [
+        "role",
+        "canView",
+        "canStop",
+        "canRetry",
+        "canRemove",
+        "canRequeue",
+        "canViewAudit",
+        "canPurgeAudit",
+        "readOnlyMode",
+        "writable"
+      ]
+    },
+    {
+      "dto": "ListResponse",
+      "ts": "ListResponse",
+      "fields": [
+        "jobs",
+        "summary",
+        "topicGroups",
+        "topics",
+        "vendors",
+        "topicStatistics",
+        "pagination",
+        "warnings",
+        "partial",
+        "validStates",
+        "capabilities",
+        "generatedAt",
+        "issues",
+        "group",
+        "notice"
+      ]
+    },
+    {
+      "dto": "Issue",
+      "ts": "Issue",
+      "fields": [
+        "fingerprint",
+        "topic",
+        "topicLabel",
+        "count",
+        "retained",
+        "truncated",
+        "firstSeen",
+        "lastSeen",
+        "sampleJobId",
+        "sampleQueue",
+        "sampleMessage"
+      ]
+    },
+    {
+      "dto": "Stats",
+      "ts": "Stats",
+      "fields": [
+        "overall",
+        "topics",
+        "history",
+        "health",
+        "capabilities",
+        "generatedAt"
+      ]
+    },
+    {
+      "dto": "AuditRecord",
+      "ts": "AuditRecord",
+      "fields": [
+        "id",
+        "created",
+        "action",
+        "actor",
+        "role",
+        "jobId",
+        "topic",
+        "outcome",
+        "message",
+        "remoteIp",
+        "userAgent",
+        "durationMs",
+        "metadata",
+        "authenticatedAs",
+        "effectiveUser",
+        "prevHash",
+        "recordHash",
+        "chainStatus"
+      ]
+    },
+    {
+      "dto": "AuditPage",
+      "ts": "AuditPage",
+      "fields": [
+        "records",
+        "total",
+        "truncated"
+      ]
+    },
+    {
+      "dto": "ActionOutcome",
+      "ts": "ActionOutcome",
+      "fields": [
+        "jobId",
+        "action",
+        "outcome",
+        "message",
+        "newJobId",
+        "verified",
+        "auditRecorded",
+        "reason",
+        "previousState",
+        "observedState",
+        "pending"
+      ]
+    },
+    {
+      "dto": "ActionPlanItem",
+      "ts": "ActionPlanItem",
+      "fields": [
+        "jobId",
+        "action",
+        "allowed",
+        "reason",
+        "previousState",
+        "slingState"
+      ]
+    },
+    {
+      "dto": "ActionPlan",
+      "ts": "ActionPlan",
+      "fields": [
+        "action",
+        "dryRun",
+        "items",
+        "allowed",
+        "blocked"
+      ]
+    },
+    {
+      "dto": "ActionSummary",
+      "ts": "ActionSummary",
+      "fields": [
+        "applied",
+        "skipped",
+        "failed"
+      ]
+    },
+    {
+      "dto": "ActionResponse",
+      "ts": "ActionResponse",
+      "fields": [
+        "results",
+        "success",
+        "message",
+        "summary",
+        "replayed"
+      ]
+    },
+    {
+      "dto": "Health",
+      "ts": "Health",
+      "fields": [
+        "status",
+        "version",
+        "instanceId",
+        "jobManagerAvailable",
+        "uptimeMs"
+      ],
+      "tsExtras": [
+        "console",
+        "edge",
+        "environment",
+        "readiness",
+        "tier",
+        "topology"
+      ]
+    },
+    {
+      "dto": "ScheduledJob",
+      "ts": "ScheduledJob",
+      "fields": [
+        "id",
+        "topic",
+        "topicLabel",
+        "nextExecution",
+        "suspended",
+        "scheduleCount",
+        "properties",
+        "propertiesOmitted"
+      ]
+    },
+    {
+      "dto": "QuarantineRecord",
+      "ts": "QuarantineRecord",
+      "fields": [
+        "id",
+        "jobId",
+        "fingerprint",
+        "topic",
+        "topicLabel",
+        "queue",
+        "state",
+        "slingState",
+        "resultMessage",
+        "properties",
+        "propertiesOmitted",
+        "stack",
+        "logTail",
+        "stackTruncated",
+        "logTruncated",
+        "capturedAt",
+        "createdInstance",
+        "targetInstance",
+        "sizeBytes",
+        "redriveJobId",
+        "redrivenAt"
+      ]
+    },
+    {
+      "dto": "QuarantinePage",
+      "ts": "QuarantinePage",
+      "fields": [
+        "records",
+        "total",
+        "truncated",
+        "fingerprints",
+        "generatedAt",
+        "canRedrive",
+        "filteredOut"
+      ]
+    },
+    {
+      "dto": "RedriveResponse",
+      "ts": "RedriveResponse",
+      "fields": [
+        "quarantineId",
+        "jobId",
+        "topic",
+        "outcome",
+        "message"
+      ]
+    },
+    {
+      "dto": "ScheduledPage",
+      "ts": "ScheduledResponse",
+      "fields": [
+        "items",
+        "filteredOut",
+        "scopedToConsole"
+      ],
+      "tsExtras": [
+        "total",
+        "generatedAt",
+        "readOnlyMode",
+        "writable",
+        "canCancel",
+        "horizonDays",
+        "note"
+      ]
+    }
+  ],
+  "excluded": [
+    {
+      "dto": "PurgeReceipt",
+      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
+    },
+    {
+      "dto": "PurgeOutcome",
+      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
+    },
+    {
+      "dto": "AuditVerifyBucket",
+      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
+    },
+    {
+      "dto": "AuditVerify",
+      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
+    },
+    {
+      "dto": "ActionRequest",
+      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
+    },
+    {
+      "dto": "LegalHoldView",
+      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
+    },
+    {
+      "dto": "RedactionResult",
+      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
+    },
+    {
+      "dto": "Notice",
+      "reason": "consumed inline as the ListResponse.notice shape in types.ts; a named interface would duplicate the record for one object"
+    }
+  ]
+}

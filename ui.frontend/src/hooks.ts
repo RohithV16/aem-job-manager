@@ -1,17 +1,34 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { InfiniteData } from '@tanstack/react-query';
 import {
+  cancelSchedule,
   fetchAudit,
+  fetchDiagnostics,
+  fetchHealth,
   fetchJob,
   fetchJobs,
   fetchMeta,
+  fetchQuarantine,
+  fetchQueue,
+  fetchScheduled,
   fetchStats,
-  fetchVendorHealth,
-  fetchVendors,
+  planAction,
   postAction,
   purgeAudit,
+  redrive,
   type AuditParams,
   type JobQueryParams,
 } from './api/client';
+import type { ListResponse } from './api/types';
+import {
+  anyCursorExpired,
+  createNextPageGuard,
+  flattenJobPages,
+  jobsNewSinceStart,
+  nextToken,
+  refetchLoadedPages,
+} from './lib/cursor';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 export function useMeta() {
   return useQuery({
@@ -19,44 +36,256 @@ export function useMeta() {
     queryFn: fetchMeta,
     staleTime: 5 * 60_000,
     retry: 0,
+    // M6: while a break-glass grant is live the header must not keep claiming writes are on after
+    // the grant lapsed, so poll until it is gone.
+    refetchInterval: (query) => (query.state.data?.elevation?.active ? 30_000 : false),
   });
 }
 
-export function useJobs(params: JobQueryParams, autoRefresh = 20) {
+/** F1.8: the edge probe, cached for five minutes because it checks once a minute server-side. */
+export function useHealth() {
   return useQuery({
-    queryKey: ['jobs', params],
-    queryFn: ({ signal }) => fetchJobs(params, signal),
+    queryKey: ['health'],
+    queryFn: fetchHealth,
+    staleTime: 5 * 60_000,
+    retry: 0,
+  });
+}
+
+/** F6.4: the queue board, refreshed slower than the server's 10 s cache. */
+export function useQueue() {
+  return useQuery({
+    queryKey: ['queue'],
+    queryFn: fetchQueue,
+    staleTime: 15_000,
+    refetchInterval: () => (document.hidden ? false : 30_000),
+    retry: 0,
+  });
+}
+
+/** F6.5: diagnostics are fetched only when an administrator asks for them. */
+export function useDiagnostics(enabled: boolean) {
+  return useQuery({
+    queryKey: ['diagnostics'],
+    queryFn: fetchDiagnostics,
+    enabled,
+    staleTime: 10_000,
+    retry: 0,
+  });
+}
+
+export interface CursorReset {
+  /** Which fetch the server refused: the head poll, or a page the operator had loaded. */
+  from: 'poll' | 'page';
+  /** Monotonic-ish identity, so a banner can be dismissed without being re-shown by a render. */
+  at: number;
+}
+
+export interface JobsFeed {
+  /** Page 0 — the freshest server response: summary, capabilities, topics, pagination. */
+  data?: ListResponse;
+  pages: ListResponse[];
+  jobs: ListResponse['jobs'];
+  /** Flattened row count across pages (after duplicate ids are dropped). */
+  loaded: number;
+  available: number;
+  hasMore: boolean;
+  isLoading: boolean;
+  isFetching: boolean;
+  /** A next page is in flight (the sentinel and the explicit button both use this). */
+  isLoadingMore: boolean;
+  error?: Error;
+  /** True while any held page carries the server's refused-cursor marker. */
+  cursorExpired: boolean;
+  /** Set when a refused cursor actually forced a reset, and which fetch caused it (H3/M9). */
+  cursorReset: CursorReset | null;
+  /** Jobs that arrived after the operator opened the list, not yet acknowledged. */
+  newSinceStart: number;
+  /** Stable for the life of the list: safe as an observer dependency (H1). */
+  fetchNextPage: () => void;
+  refetch: () => void;
+  /** Drop everything below page 0 (used when the server rejects the cursor). */
+  resetPages: () => void;
+  /** The "N new since you started" pill was followed: the baseline moves to now. */
+  markSeen: () => void;
+}
+
+/**
+ * The job list (F3.3).
+ *
+ * Pages are keyset-cursor pages: `getNextPageParam` reads `nextCursorToken` and
+ * the integer `nextCursor` is never consulted.
+ *
+ * Polling refreshes **every loaded page, in order**, re-using the cursors the
+ * query holds. Refreshing page 0 alone used to leave pages 2..n frozen: a job
+ * that changed state below the fold kept rendering its old state, the header's
+ * sort order stopped being true at the page-0 boundary, and the change announcer
+ * could not see it. If a held cursor has expired, the list drops back to page 1
+ * and the banner says so ({@link CursorReset}).
+ */
+export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
+  const queryClient = useQueryClient();
+  const queryKey = useMemo(() => ['jobs', params] as const, [params]);
+  const query = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam, signal }) => fetchJobs({ ...params, cursor: pageParam }, signal),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => nextToken(lastPage),
     placeholderData: keepPreviousData,
-    refetchInterval: (query) => {
-      if (document.hidden || autoRefresh <= 0) return false;
-      const data = query.state.data;
-      const busy = (data?.summary.active ?? 0) + (data?.summary.queued ?? 0);
-      return busy > 0 ? Math.min(autoRefresh, 5) * 1_000 : autoRefresh * 1_000;
+    // Polling is a whole-chain refresh, not an infinite-query refetch: see the effect below.
+    refetchInterval: false,
+  });
+
+  const pages = query.data?.pages ?? [];
+  const data = pages[0];
+  const { jobs } = useMemo(() => flattenJobPages(pages), [pages]);
+  const headSummary = data?.summary;
+  const busy = (headSummary?.active ?? 0) + (headSummary?.queued ?? 0);
+
+  /** H1: the same guard serves the sentinel and the button, so a same-tick race costs no request. */
+  const guard = useRef(createNextPageGuard());
+  const [cursorReset, setCursorReset] = useState<CursorReset | null>(null);
+
+  // The page-chain refresh. Same cadence policy as before: faster while work is in flight, never
+  // in a hidden tab, and a failed poll leaves the visible list exactly as it was.
+  const pollRef = useRef<Promise<unknown> | null>(null);
+  useEffect(() => {
+    if (autoRefresh <= 0 || pages.length === 0) return undefined;
+    const intervalMs = (busy > 0 ? Math.min(autoRefresh, 5) : autoRefresh) * 1000;
+    const tick = async () => {
+      if (document.hidden || pollRef.current) return;
+      const old = queryClient.getQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey);
+      if (!old?.pages.length) return;
+      const pageParams = old.pageParams;
+      const request = refetchLoadedPages(pageParams, (cursor) => fetchJobs({ ...params, cursor }))
+        .then((refreshed) => {
+          let applied = false;
+          queryClient.setQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey, (current) => {
+            // A newer load (a page, a filter change) replaced the chain while this poll ran: its
+            // result is no longer the truth, so it is dropped rather than spliced in.
+            if (!current || current.pageParams !== pageParams) return current;
+            applied = true;
+            return { pages: refreshed.pages, pageParams: refreshed.pageParams };
+          });
+          if (applied && refreshed.expired) setCursorReset({ from: 'poll', at: Date.now() });
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          pollRef.current = null;
+        });
+      pollRef.current = request;
+    };
+    const timer = window.setInterval(tick, intervalMs);
+    return () => window.clearInterval(timer);
+    // `params` is a memoised object in the caller; the key already tracks its contents.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRefresh, busy, queryClient, queryKey, pages.length]);
+
+  // M9: a next-page fetch that the server refused appended a head-anchored page after pages 1..n.
+  // Reset to page 1 so the list matches the banner instead of half-doing it.
+  const resetPages = useCallback(() => {
+    queryClient.setQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey, (old) =>
+      old ? { pages: old.pages.slice(0, 1), pageParams: old.pageParams.slice(0, 1) } : old,
+    );
+  }, [queryClient, queryKey]);
+
+  const expired = anyCursorExpired(pages);
+  useEffect(() => {
+    if (!expired) return;
+    const last = pages[pages.length - 1];
+    const fromPage = pages.length > 1 && last?.pagination.cursorExpired === true;
+    if (fromPage) {
+      resetPages();
+      setCursorReset({ from: 'page', at: Date.now() });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expired, pages.length, resetPages]);
+
+  // "N new since you started": the baseline is page 0 as it looked when the list opened.
+  const startedAt = useRef(Date.now());
+  const [baseline, setBaseline] = useState<Set<string> | null>(null);
+  const headJobs = data?.jobs;
+  useEffect(() => {
+    if (baseline || !headJobs?.length) return;
+    setBaseline(new Set(headJobs.map((job) => job.id)));
+  }, [baseline, headJobs]);
+  const [seenAt, setSeenAt] = useState(0);
+  const newSinceStart = useMemo(
+    () => jobsNewSinceStart(jobs, baseline, seenAt > 0 ? Math.max(startedAt.current, seenAt) : startedAt.current).length,
+    [jobs, baseline, seenAt],
+  );
+
+  // H1: a stable loader. The sentinel effect must never re-run because this render produced a new
+  // closure, and the guard must be checked synchronously.
+  const nextRef = useRef({ hasNext: false, fetching: false, run: query.fetchNextPage });
+  nextRef.current = {
+    hasNext: Boolean(query.hasNextPage),
+    fetching: Boolean(query.isFetchingNextPage),
+    run: query.fetchNextPage,
+  };
+  const fetchNextPage = useCallback(() => {
+    const state = nextRef.current;
+    if (!guard.current.fire(state.hasNext && !state.fetching)) return;
+    // Started inside a resolved promise so a SYNCHRONOUS throw becomes a rejection: the guard is
+    // released on every path, and there is no try/catch around a promise whose rejection would
+    // otherwise escape. The query client surfaces the failure; here it is only swallowed.
+    Promise.resolve()
+      .then(() => state.run())
+      .catch(() => undefined)
+      .finally(() => guard.current.release());
+  }, []);
+
+  return {
+    data,
+    pages,
+    jobs,
+    loaded: jobs.length,
+    available: data?.pagination.available ?? jobs.length,
+    hasMore: query.hasNextPage,
+    isLoading: query.isLoading,
+    isFetching: query.isFetching,
+    isLoadingMore: query.isFetchingNextPage,
+    error: query.error ?? undefined,
+    cursorExpired: expired,
+    cursorReset,
+    newSinceStart,
+    fetchNextPage,
+    refetch: () => {
+      void query.refetch();
+    },
+    resetPages,
+    markSeen: () => {
+      setBaseline(new Set(jobs.map((job) => job.id)));
+      setSeenAt(Date.now());
+    },
+  };
+}
+
+export function useStats(params: Pick<JobQueryParams, 'scope' | 'topics' | 'vendor'>, autoRefresh = 0) {
+  return useQuery({
+    queryKey: ['stats', params],
+    queryFn: () => fetchStats(params),
+    placeholderData: keepPreviousData,
+    refetchInterval: () => {
+      if (autoRefresh <= 0 || document.hidden) return false;
+      return autoRefresh * 1_000;
     },
     refetchIntervalInBackground: false,
   });
 }
 
-export function useStats(params: Pick<JobQueryParams, 'scope' | 'topics' | 'vendor'>) {
-  return useQuery({
-    queryKey: ['stats', params],
-    queryFn: () => fetchStats(params),
-    placeholderData: keepPreviousData,
-    refetchInterval: () => (document.hidden ? false : 15_000),
-    refetchIntervalInBackground: false,
-  });
-}
-
-export function useJob(id: string | null) {
+export function useJob(id: string | null, autoRefresh = 0) {
   return useQuery({
     queryKey: ['job', id],
     queryFn: () => fetchJob(id as string),
     enabled: Boolean(id),
-    placeholderData: keepPreviousData,
+    // No keepPreviousData here on purpose: carrying the previous job into the drawer would show
+    // another job's actions while the next detail loads.
     refetchInterval: (query) => {
+      if (autoRefresh <= 0 || document.hidden) return false;
       const job = query.state.data;
       if (!job || job.terminal) return false;
-      return document.hidden ? false : 4_000;
+      return 4_000;
     },
     refetchIntervalInBackground: false,
   });
@@ -71,44 +300,76 @@ export function useAudit(params: AuditParams, enabled: boolean) {
   });
 }
 
-export function useVendors() {
-  return useQuery({
-    queryKey: ['vendors'],
-    queryFn: fetchVendors,
-    staleTime: 60_000,
-  });
-}
-
-export function useVendorHealth(id: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ['vendor-health', id],
-    queryFn: () => fetchVendorHealth(id),
-    enabled,
-    staleTime: 60_000,
-    retry: 0,
-  });
-}
-
 export function useJobAction() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ action, jobIds, reason }: { action: string; jobIds: string[]; reason: string }) =>
-      postAction(action, jobIds, reason),
+    mutationFn: ({ action, jobIds, reason, at, requestId }: {
+      action: string; jobIds: string[]; reason: string; at?: string; requestId?: string;
+    }) => postAction(action, jobIds, reason, at, { requestId }),
     onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['jobs'] });
-      queryClient.invalidateQueries({ queryKey: ['stats'] });
-      queryClient.invalidateQueries({ queryKey: ['audit'] });
-      variables.jobIds.forEach((id) => queryClient.invalidateQueries({ queryKey: ['job', id] }));
+      void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      void queryClient.invalidateQueries({ queryKey: ['stats'] });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+      variables.jobIds.forEach((id) => { void queryClient.invalidateQueries({ queryKey: ['job', id] }); });
     },
+  });
+}
+
+/** F1.5: the dry-run plan for the dialog, evaluated by the server's policy matrix. */
+export function useJobPlan() {
+  return useMutation({
+    mutationFn: ({ action, jobIds, at }: { action: string; jobIds: string[]; at?: string }) =>
+      planAction(action, jobIds, at),
   });
 }
 
 export function usePurgeAudit() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (days: number) => purgeAudit(days),
+    mutationFn: () => purgeAudit(),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['audit'] });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+    },
+  });
+}
+
+export function useScheduled(enabled: boolean) {
+  return useQuery({
+    queryKey: ['scheduled'],
+    queryFn: fetchScheduled,
+    enabled,
+    refetchInterval: enabled ? 30_000 : false,
+  });
+}
+
+export function useCancelSchedule() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, topic, reason }: { id?: string; topic?: string; reason: string }) =>
+      cancelSchedule(id, topic, reason),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['scheduled'] });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+    },
+  });
+}
+
+export function useQuarantine(enabled: boolean) {
+  return useQuery({
+    queryKey: ['quarantine'],
+    queryFn: () => fetchQuarantine(),
+    enabled,
+  });
+}
+
+export function useRedrive() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) => redrive(id, reason),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['quarantine'] });
+      void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
     },
   });
 }

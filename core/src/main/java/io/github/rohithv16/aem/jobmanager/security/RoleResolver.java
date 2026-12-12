@@ -1,18 +1,24 @@
 package io.github.rohithv16.aem.jobmanager.security;
 
+import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.jackrabbit.api.security.user.Authorizable;
+import org.apache.jackrabbit.api.security.user.Group;
 import org.apache.jackrabbit.api.security.user.UserManager;
 import org.apache.sling.api.resource.ResourceResolver;
+import org.apache.sling.api.resource.ResourceResolverFactory;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.jcr.RepositoryException;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -20,6 +26,10 @@ import java.util.Set;
  *
  * <p>Role checks run on the request resolver, never on the service resolver, so an operator
  * cannot inherit the bundle's service-user privileges.</p>
+ *
+ * <p>F7.4 adds two read-only forms: {@link #capabilitiesFor} (what a <em>named</em> user would get,
+ * used by the explainer and the attestation export) and {@link #groupPaths} (the membership path that
+ * grants a role, so the explainer can name it instead of guessing).</p>
  */
 @Component(service = RoleResolver.class, immediate = true)
 public class RoleResolver {
@@ -29,21 +39,84 @@ public class RoleResolver {
     @Reference
     private JobManagerSettings settings;
 
+    @Reference
+    private ElevationService elevation;
+
+    /**
+     * Optional so a harness (and an instance whose service mapping is broken) still resolves the
+     * roles a user's own session can see. Only used for membership lookups.
+     */
+    @Reference
+    private ResourceResolverFactory resolverFactory;
+
     public Role resolveRole(ResourceResolver resolver) {
         if (resolver == null || resolver.getUserID() == null || "anonymous".equals(resolver.getUserID())) {
             return Role.NONE;
         }
-        UserManager userManager = resolver.adaptTo(UserManager.class);
-        if (userManager == null) {
-            LOG.warn("UserManager is unavailable for {}", resolver.getUserID());
+        return roleOf(resolver, resolver.getUserID());
+    }
+
+    /** F7.4: the role a specific user would resolve to, read through {@code resolver}. */
+    public Role roleOf(ResourceResolver resolver, String userId) {
+        if (resolver == null || userId == null || userId.isBlank() || "anonymous".equals(userId)) {
             return Role.NONE;
         }
-        String userId = resolver.getUserID();
+        UserManager userManager = resolver.adaptTo(UserManager.class);
+        if (userManager == null) {
+            LOG.warn("UserManager is unavailable for {}", userId);
+            return Role.NONE;
+        }
         if ("admin".equals(userId)) {
             return Role.ADMIN;
         }
-        if (isMember(userManager, userId, "administrators")
-                || isMember(userManager, userId, settings.adminGroups())) {
+        Role direct = roleWith(userManager, userId);
+        if (direct != Role.NONE) {
+            return direct;
+        }
+        // BYO groups: a member's own session is not necessarily allowed to read the group node it
+        // belongs to (AEM's default /home/groups ACLs are per group, and this add-on grants none),
+        // so a configured group can be invisible through the request resolver even for its members.
+        // Role resolution only *names* the caller's role - it grants no content permission, and the
+        // userId always comes from the request resolver - so membership may be read as the
+        // read-only service user. Without this, every customer-named group would need a repoinit
+        // ACE on /home/groups, which is exactly the coupling this console refuses.
+        return roleViaServiceUser(userId);
+    }
+
+    /** The role a membership lookup run as the read service user reports, or NONE. */
+    private Role roleViaServiceUser(String userId) {
+        ResourceResolverFactory factory = resolverFactory;
+        if (factory == null) {
+            return Role.NONE;
+        }
+        String subservice = settings.readSubservice();
+        if (subservice == null || subservice.isBlank()) {
+            subservice = settings.serviceSubservice();
+        }
+        if (subservice == null || subservice.isBlank()) {
+            return Role.NONE;
+        }
+        try (ResourceResolver service = factory.getServiceResourceResolver(
+                java.util.Map.of(ResourceResolverFactory.SUBSERVICE, subservice))) {
+            if (service == null) {
+                return Role.NONE;
+            }
+            return roleWith(service.adaptTo(UserManager.class), userId);
+        } catch (Exception exception) {
+            LOG.debug("Membership lookup via '{}' failed for {}", subservice, userId, exception);
+            return Role.NONE;
+        }
+    }
+
+    /** The role from one UserManager, without any fallback. */
+    private Role roleWith(UserManager userManager, String userId) {
+        if (userManager == null) {
+            return Role.NONE;
+        }
+        // Only the configured administrator groups grant ADMIN. Membership of the platform
+        // 'administrators' group is not enough: that group is handed out for unrelated platform
+        // reasons, and console ADMIN includes removing history and purging the audit trail.
+        if (isMember(userManager, userId, settings.adminGroups())) {
             return Role.ADMIN;
         }
         if (isMember(userManager, userId, settings.operatorGroups())) {
@@ -56,11 +129,19 @@ public class RoleResolver {
     }
 
     public JobDtos.Capabilities capabilities(ResourceResolver resolver) {
-        Role role = resolveRole(resolver);
+        return capabilitiesFor(resolver, resolver == null ? null : resolver.getUserID());
+    }
+
+    /** F7.4: the capability matrix for a named user. Same derivation as the live request path. */
+    public JobDtos.Capabilities capabilitiesFor(ResourceResolver resolver, String userId) {
+        Role role = roleOf(resolver, userId);
         if (role == Role.NONE) {
             return JobDtos.Capabilities.none();
         }
-        boolean writable = !settings.readOnlyMode();
+        // A live break-glass elevation is the only thing that can lift the read-only switch from
+        // inside the console; a config-level lock (allowElevation=false) makes it impossible.
+        boolean elevated = settings.allowElevation() && elevation.active() != null;
+        boolean writable = !settings.readOnlyMode() || elevated;
         return new JobDtos.Capabilities(
                 role.id(),
                 true,
@@ -70,19 +151,121 @@ public class RoleResolver {
                 role.atLeast(Role.OPERATOR) && writable && settings.allowRequeue(),
                 role.atLeast(Role.ADMIN),
                 role.atLeast(Role.ADMIN) && writable,
-                true,
-                role.atLeast(Role.ADMIN),
-                settings.readOnlyMode());
+                settings.readOnlyMode(),
+                writable);
     }
 
-    private boolean isMember(Authorizable authorizable, org.apache.jackrabbit.api.security.user.Group group,
-                             Set<String> visited) throws RepositoryException {
+    /**
+     * F7.4: the membership paths that lead from {@code userId} to each configured group.
+     *
+     * <p>Breadth-first from the user's direct groups, so the reported path is the shortest one and
+     * every intermediate group is named. An empty map means no configured group is reachable - the
+     * explainer then says {@code none} rather than inventing a reason.</p>
+     */
+    public List<MembershipPath> groupPaths(ResourceResolver resolver, String userId) {
+        List<MembershipPath> paths = new ArrayList<>();
+        if (resolver == null || userId == null || userId.isBlank()) {
+            return paths;
+        }
+        UserManager userManager = resolver.adaptTo(UserManager.class);
+        if (userManager == null) {
+            return paths;
+        }
+        try {
+            Authorizable user = userManager.getAuthorizable(userId);
+            if (user == null) {
+                return paths;
+            }
+            List<String> direct = new ArrayList<>();
+            Iterator<Group> parents = user.memberOf();
+            while (parents.hasNext()) {
+                direct.add(parents.next().getID());
+            }
+            for (String groupId : configuredGroups()) {
+                List<String> path = pathTo(userManager, direct, groupId);
+                if (path != null) {
+                    paths.add(new MembershipPath(groupId, roleForGroup(groupId), path));
+                }
+            }
+        } catch (RepositoryException exception) {
+            LOG.warn("Unable to walk group membership for {}", userId, exception);
+        }
+        return paths;
+    }
+
+    /** @param path {@code [user, group, parent, ..., configuredGroup]} */
+    public record MembershipPath(String group, String role, List<String> path) {
+        public String describe() {
+            return String.join(" -> ", path);
+        }
+    }
+
+    private List<String> pathTo(UserManager userManager, List<String> direct, String target) {
+        if (direct.contains(target)) {
+            return List.of(target);
+        }
+        // BFS over parent groups, keeping the visited set so a cycle cannot hang the walk.
+        java.util.ArrayDeque<List<String>> queue = new java.util.ArrayDeque<>();
+        Set<String> seen = new HashSet<>(direct);
+        for (String groupId : direct) {
+            queue.add(List.of(groupId));
+        }
+        while (!queue.isEmpty()) {
+            List<String> path = queue.removeFirst();
+            String current = path.get(path.size() - 1);
+            try {
+                Authorizable authorizable = userManager.getAuthorizable(current);
+                if (!(authorizable instanceof Group group)) {
+                    continue;
+                }
+                Iterator<Group> parents = group.memberOf();
+                while (parents.hasNext()) {
+                    String parent = parents.next().getID();
+                    List<String> next = new ArrayList<>(path);
+                    next.add(parent);
+                    if (parent.equals(target)) {
+                        return List.copyOf(next);
+                    }
+                    if (seen.add(parent)) {
+                        queue.add(next);
+                    }
+                }
+            } catch (RepositoryException exception) {
+                LOG.debug("Unable to read parents of {}", current, exception);
+            }
+        }
+        return null;
+    }
+
+    private Set<String> configuredGroups() {
+        Set<String> groups = new LinkedHashSet<>();
+        groups.addAll(settings.adminGroups());
+        groups.addAll(settings.operatorGroups());
+        groups.addAll(settings.viewerGroups());
+        return groups;
+    }
+
+    private String roleForGroup(String groupId) {
+        if (settings.adminGroups().contains(groupId)) {
+            return "admin";
+        }
+        if (settings.operatorGroups().contains(groupId)) {
+            return "operator";
+        }
+        if (settings.viewerGroups().contains(groupId)) {
+            return "viewer";
+        }
+        return "none";
+    }
+
+    private boolean isMember(Authorizable authorizable, Group group, Set<String> visited)
+            throws RepositoryException {
         if (group.isMember(authorizable)) {
             return true;
         }
-        Iterator<org.apache.jackrabbit.api.security.user.Group> parents = authorizable.memberOf();
+        Iterator<Group> parents = authorizable.memberOf();
         while (parents.hasNext()) {
-            org.apache.jackrabbit.api.security.user.Group parent = parents.next();
+            Group parent = parents.next();
             if (group.isMember(parent) || (visited.add(parent.getID()) && isMember(parent, group, visited))) {
                 return true;
             }
@@ -101,8 +284,7 @@ public class RoleResolver {
             }
             for (String groupId : groups) {
                 Authorizable group = userManager.getAuthorizable(groupId);
-                if (group instanceof org.apache.jackrabbit.api.security.user.Group jcrGroup
-                        && isMember(authorizable, jcrGroup, new HashSet<>())) {
+                if (group instanceof Group jcrGroup && isMember(authorizable, jcrGroup, new HashSet<>())) {
                     return true;
                 }
             }
@@ -110,9 +292,5 @@ public class RoleResolver {
             LOG.warn("Unable to resolve group membership for {}", userId, exception);
         }
         return false;
-    }
-
-    private boolean isMember(UserManager userManager, String userId, String group) {
-        return isMember(userManager, userId, Set.of(group));
     }
 }

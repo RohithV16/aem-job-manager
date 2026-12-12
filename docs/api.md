@@ -1,14 +1,52 @@
 # HTTP API
 
-Base path: `/bin/aem-job-manager`. Every endpoint requires an authenticated AEM session and a
-caller who resolves to at least the viewer role. All responses are JSON unless stated otherwise.
+Base path:
+
+```text
+/apps/aem-job-manager/content/dashboard/jcr:content/api
+```
+
+Every endpoint is a resource under that tree. Reads are **Sling Models exporters** (append
+`.model.json`); the write endpoints and the CSV exports are servlets **bound to the same
+resource types**. The bundle registers no `sling.servlet.paths` endpoints, so nothing is reachable
+under `/bin/`.
+
+| Endpoint | Kind |
+| --- | --- |
+| `…/api/meta.model.json` | exporter (`MetaModel`) |
+| `…/api/health.model.json` | exporter (`HealthModel`) |
+| `…/api/stats.model.json` | exporter (`StatsModel`) |
+| `…/api/list.model.json` | exporter (`JobApiExportModel`) |
+| `…/api/list.csv` | servlet, `resourceTypes=…/api/list`, `extensions=csv` (F5.6) |
+| `…/api/detail.model.json?id=…` | exporter (`JobApiExportModel`) |
+| `…/api/audit.model.json` | exporter (`AuditModel`) |
+| `…/api/audit.csv` | servlet, `resourceTypes=…/api/audit`, `extensions=csv` |
+| `POST …/api/audit` | servlet, `resourceTypes=…/api/audit`, `methods=POST` (purge) |
+| `…/api/auditverify.model.json` | exporter + `POST` servlet (verify / seal) |
+| `…/api/hold` | resource-type servlet (`GET` / `POST` / `DELETE`) |
+| `…/api/explain.model.json` | exporter (`ExplainModel`) |
+| `…/api/attestation.model.json` / `.csv` | exporter + CSV servlet |
+| `…/api/quarantine` | resource-type servlet (`GET` / `POST`) |
+| `…/api/scheduled.model.json` / `scheduled` | exporter + cancel servlet |
+| `…/api/metrics.model.json` / `metrics.prom` | exporter + Prometheus servlet |
+| `…/api/queue.model.json` / `queue.csv` | exporter + CSV servlet |
+| `…/api/diagnostics.model.json` | exporter (`DiagnosticsModel`, administrator) |
+| `POST …/api/action` | servlet, `resourceTypes=…/api/action`, `methods=POST` |
+| `…/api/elevation` | resource-type servlet (`POST` / `DELETE`) |
+
+Every endpoint requires an authenticated AEM session. Most require at least the viewer role; the
+audit, hold, attestation, diagnostics, quarantine-read and chain-verify surfaces require the
+administrator role (each section states its gate). All responses are JSON unless stated otherwise.
 Errors use:
 
 ```json
 { "error": { "code": "FORBIDDEN", "message": "The audit trail requires the administrator role." } }
 ```
 
-## `GET /meta`
+A caller who cannot read the page resources gets a container-level `403`/`404` before any model or
+servlet runs; an anonymous request gets `401` from the Sling authenticator.
+
+## `GET …/api/meta.model.json`
 
 Returns everything the shell needs before its first query:
 
@@ -24,53 +62,158 @@ Returns everything the shell needs before its first query:
   "topics": [{ "topic": "com/mandg/import", "label": "Import", "vendorId": "oag" }],
   "vendors": [],
   "defaults": { "scope": "custom", "limit": 100 },
-  "limits": { "maxLimit": 500, "maxBulkActions": 25, "maxExportRows": 5000 },
+  "limits": { "maxLimit": 500, "maxBulkActions": 25, "maxExportRows": 5000,
+              "minReasonLength": 3, "auditRetentionDays": 90 },
   "features": { "stop": true, "retry": true, "remove": false, "audit": false, "metrics": true },
   "readOnlyMode": false,
-  "runModes": "author,dev"
+  "runModes": "author,dev",
+  "environment": {
+    "id": "prod-eu", "region": "eu", "label": "Prod EU",
+    "configured": true, "unresolved": false, "detail": "environment Prod EU in eu"
+  },
+  "topology": {
+    "profile": "sdk", "tier": "author", "mutableApps": true, "selfServiceConfig": true,
+    "installPermitted": true, "packageManager": true, "cloud": false, "sdk": true,
+    "author": true, "publish": false, "probeFailed": false,
+    "detail": "run modes author,dev,sdk",
+    "links": {
+      "osgiConsole": { "enabled": true, "href": "/system/console" },
+      "configMgr": { "enabled": true, "href": "/system/console/configMgr" },
+      "crxDe": { "enabled": true, "href": "/crx/de/index.jsp" },
+      "packageManager": { "enabled": true, "href": "/crx/packmgr/index.jsp" }
+    }
+  },
+  "relay": { "enabled": false, "slack": false, "teams": false, "email": false }
 }
 ```
 
-## `GET /health`
+`environment` (F5.3) is the identity stamp used in the header, every audit row and the audit/job
+CSV `environment` column (the audit CSV's file name also carries a sanitised stamp). `unresolved:
+true` means a `$[env:...]` placeholder survived substitution: it is a configuration error, the
+console shows a banner and the readiness doctor reports a FAIL. It is never rendered as an
+environment name, and the audit file name maps it to `unresolved` rather than printing it.
 
-`200` when the Sling `JobManager` service is available, `503` otherwise.
+`topology` (F5.2) is the deployment descriptor. `profile` is `aemaacs`, `sdk`, `ams` or `unknown`
+and is only upgraded on positive evidence — an unreadable probe degrades to `unknown`. `tier` is
+`author` or `publish`. `links` is the only thing the SPA may render an instance-admin link from:
+`enabled: false` carries a `reason`, and no link is shown. The flags are computed for the **caller**
+on every request (only instance facts are cached), so a viewer sees `enabled: false` with
+`needs console admin`, while an administrator on the same SDK instance sees them enabled. A
+`aemaacs` profile hides the OSGi console, config manager, CRX/DE and package manager for everyone,
+with the platform named as the reason.
+
+`limits.minReasonLength` is the rule the confirm and elevation dialogs enforce, and
+`limits.auditRetentionDays` is the window the purge applies, so neither number is hardcoded in the
+UI.
+
+`features` is derived from `JobActionPolicy.gate(...)` — the same matrix behind every job's
+`allowedActions` and every write. A viewer therefore receives `"stop": false` even when read-only
+mode is off. Do not recompute it from `capabilities` and the configuration.
+
+`relay` (F8.11) reports which outbound transports are configured: `slack`, `teams` and `email`.
+It never returns a webhook URL, a recipient address or a credential — a webhook path carries the
+token. `enabled` is the master switch; a transport is only used when it is also individually
+configured. Delivery is asynchronous and one-way: the response to a write never waits for it, and
+no inbound chat endpoint exists. See [operations.md](operations.md#outbound-notifications-f811).
+
+`Cache-Control: no-store, private`.
+
+## `GET …/api/health.model.json`
+
+`200` when the console is serviceable, `503` when it is not. The status reflects the console
+verdict: `FAIL` → HTTP 503 with `status: "DEGRADED"`; a console `WARN` → HTTP 200 with
+`status: "DEGRADED"`; a console `UNKNOWN` (every check could not decide) → HTTP 200 with
+`status: "DEGRADED"` and `monitor.reason` naming the unknown verdict; only `PASS` → `UP`.
+Monitor on `status` (or the HTTP code); the payload carries
+`monitor: {key, degradedValues, reason}`. A missing `JobManager` is always `503 DEGRADED`.
 
 ```json
-{ "status": "UP", "version": "1.0.0", "instanceId": "fb85589d-...", "jobManagerAvailable": true, "uptimeMs": 2587141 }
+{
+  "status": "UP", "version": "1.0.0", "instanceId": "fb85589d-...",
+  "jobManagerAvailable": true, "uptimeMs": 2587141,
+  "edge": {
+    "status": "SKIPPED",
+    "url": null,
+    "detail": "No edgeProbeUrl is configured, so anonymous reachability was not checked.",
+    "checkedAt": 1765424000000
+  },
+  "environment": { "id": "prod-eu", "region": "eu", "label": "Prod EU",
+                   "configured": true, "unresolved": false, "detail": "..." },
+  "topology": { "profile": "sdk", "tier": "author", "...": "..." },
+  "tier": "author",
+  "readiness": {
+    "status": "WARN", "fail": 0, "warn": 1, "generatedAt": "2026-12-11T08:00:00Z",
+    "checks": [
+      { "id": "groups", "label": "Console groups", "status": "PASS",
+        "detail": "2 configured group(s) resolve on this instance (bring your own groups: the add-on creates none)", "fix": null },
+      { "id": "prefixes", "label": "Topic prefixes", "status": "WARN",
+        "detail": "These prefixes match no known topic: com/acme/ (known topics: 4).",
+        "fix": "Remove the prefix or fix its spelling; a stale prefix is how a whole application's jobs go missing from scope=custom." }
+    ]
+  }
+}
 ```
 
-## `GET /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json`
+`readiness` (F5.1) is the readiness doctor: one row per thing that can break the console —
+`groups` (FAIL when `viewerGroups` is empty on author, naming `viewerGroups`/`operatorGroups`/
+`adminGroups`, or when a configured group does not exist; SKIP on the read-only publish tier), `serviceUser` (the ServiceUserMapper mapping), `audit` (the service user can write
+`/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic), `ownership`
+(two rules claim the topic), `environment` (an unresolved placeholder), `topology` (the probe could
+not prove the platform) and `versions` (author and publish disagree on the bundle version). Each row
+is `PASS`, `WARN`, `FAIL` or `SKIP`, with a fix for anything that is not `PASS`. The same rows are
+exposed as the `AEM Job Manager readiness` Sling health check.
 
-This is a Sling Models Jackson exporter, not a path-bound servlet. The page resource
-`jcr:content/api/list` has resource type `aem-job-manager/components/api/list`; the model
+`edge` is the anonymous-reachability probe (F1.8). `edgeProbeUrl` is empty by default, so the probe
+reports `SKIPPED`. With a URL configured it requests that URL without a session and reports:
+
+| `edge.status` | Meaning |
+| --- | --- |
+| `OK` | a login redirect or a 401/403: the edge is protecting the API |
+| `FAIL` | a 2xx: the API is being served anonymously. The console shows a dismissible banner |
+| `WARN` | unreachable, a 5xx, or a redirect that does not look like a login page: proves neither |
+| `SKIPPED` | no `edgeProbeUrl` configured |
+
+The probe is cached for 60 seconds server-side; the console caches the response for five minutes.
+
+## `GET …/api/list.model.json`
+
+The page resource `jcr:content/api/list` has resource type `aem-job-manager/components/api/list`;
 `JobApiExportModel` delegates to `JobQueryService`.
 
 | Parameter | Meaning |
 | --- | --- |
-| `scope` | `custom` (default), `ootb`, `all`, `vendor:<id>` |
+| `scope` | `custom` (default), `ootb`, `all`, `vendor:<id>`, `site:<id>` (F5.6). `custom` means this console's configured topics only; with no `topicPrefixes`, `topicMappings` or vendor patterns it is **empty on purpose** and says so in `notice` — it never falls through to scanning every topic. `all` is the explicit everything scope and does scan. |
 | `topic` | Exact topic; repeatable |
-| `state` | `ACTIVE`, `QUEUED`, `SUCCEEDED`, `FAILED`, `STOPPED`; repeatable |
+| `state` | Normalised bucket: `ACTIVE`, `QUEUED`, `SUCCEEDED`, `FAILED`, `STOPPED`; repeatable. `GIVEN_UP` and `DROPPED` are accepted as **raw-state** filters that narrow the `FAILED` bucket. `states` is accepted as an alias. Any other value is a `400` listing the valid values — it is never silently dropped. |
 | `vendor` | Vendor id filter |
 | `queue` | Queue name filter |
-| `q` | Case-insensitive substring over id, topic, queue, result and properties |
+| `q` | Case-insensitive substring over id, topic, label, queue and result message |
 | `from`, `to` | ISO-8601 instants |
 | `limit` | Page size, capped by `maxLimit` |
-| `cursor` | Offset cursor from a previous response |
-| `sort` | `created` (default), `started`, `finished`, `duration`, `state` |
+| `cursor` | Opaque keyset cursor (`nextCursorToken`) from a previous page. Integer offsets are refused with `400`. |
+| `sort` | `created` (default), `started`, `finished`, `duration`, `state`, `topic` |
 | `order` | `desc` (default), `asc` |
 | `includeDetails` | `true` to include phases/log/properties on every row |
+| `group` | `fingerprint` clusters identical failures (F2.4). `jobs` then holds one sample per issue and `issues` carries the groups. |
+| `fingerprint` | With `group=fingerprint`, returns the member jobs of that one issue. |
 
 Response:
 
 ```json
 {
-  "jobs": [ { "id": "...", "topic": "com/mandg/import", "state": "FAILED", "progressPercent": 25, "...": "..." } ],
+  "jobs": [ { "id": "...", "topic": "com/mandg/import", "state": "FAILED", "slingState": "GIVEN_UP", "progressPercent": 25, "...": "..." } ],
   "summary": { "total": 12, "active": 2, "queued": 1, "succeeded": 5, "failed": 3, "stopped": 1 },
   "topicGroups": { "custom": { "com/mandg/import": "Import" }, "ootb": {} },
   "topics": [],
   "vendors": [],
   "topicStatistics": [],
-  "pagination": { "returned": 10, "available": 12, "hasMore": false, "cursor": 0, "truncated": false, "generatedAt": "..." },
+  "pagination": {
+    "returned": 10, "available": 12, "hasMore": true,
+    "nextCursorToken": "eyJ2IjoyLCJzIjoiY3JlYXRlZCIs...", "cursorExpired": false,
+    "windowSize": 137, "truncated": false, "generatedAt": "..."
+  },
+  "issues": [], "group": null,
+  "notice": null,
   "warnings": [],
   "partial": false,
   "validStates": ["ACTIVE", "QUEUED", "SUCCEEDED", "FAILED", "STOPPED"],
@@ -79,53 +222,417 @@ Response:
 }
 ```
 
-The response carries a weak `ETag`. Send it back as `If-None-Match` to get `304 Not Modified` when
-nothing changed. `Cache-Control: private, max-age=<queryCacheSeconds>` is set.
+### `notice`: a served-but-empty answer
 
-## `GET /apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=<jobId>`
+`notice` is null unless the answer is empty (or otherwise limited) **because of configuration**
+rather than because there is nothing to show. It is an object `{code, message}`; the request
+succeeded, so it is never an error and the HTTP status stays `200`. The message is repeated in
+`warnings` so a client that predates the field still explains itself.
 
-Sling Models exporter for one job. Returns `phases`, `progressLog`, `properties`, `duration`,
-`retryCount`, state flags and `topicLabel`. A missing or hidden job returns `404` JSON. Opening a
-detail records a `VIEW` audit event when `auditDetailReads` is enabled.
+| `code` | Meaning | What the SPA does |
+| --- | --- | --- |
+| `NO_TOPICS_CONFIGURED` | `scope=custom` with an empty catalogue: no `topicPrefixes`, no `topicMappings`, no vendor topics. `jobs` is empty and no topic was scanned. | Shows a callout above the table with a link to All topics. |
 
-## `GET /stats`
+`scope=all` never carries this notice: it is the explicit "scan everything" scope.
+
+### Keyset paging (F2.3)
+
+`pagination.nextCursorToken` is an opaque base64url cursor carrying the last row's sort key, job id
+and the time it was minted, not an offset. The next page **seeks** past that key, so a job that is
+created or removed between requests cannot shift the page and make it repeat or skip a row.
+
+- The token also carries a hash of the filters and sort. A token from another query is **not**
+  applied; the response sets `pagination.cursorExpired: true` and starts at the top instead of
+  returning a subtly shifted page.
+- A token older than one hour is treated as expired.
+- Integer offsets are rejected with `400` and a readable message - never reinterpreted.
+- `pagination.available` is the number of rows that matched the filters; `windowSize` is how many
+  jobs were pulled from Sling before in-memory filtering. They are reported separately.
+
+### Failure clustering (F2.4)
+
+`group=fingerprint` folds jobs in the `FAILED` bucket into one row per fingerprint (topic +
+exception class + normalised result message + queue). The message is normalised first: ids,
+timestamps, `/content/...` paths and numbers are replaced, so "Asset 12345 not found" and
+"Asset 67890 not found" are the same issue. Exception classes are read from the message because the
+Sling Job API does not expose the thrown class.
+
+```json
+{
+  "group": "fingerprint",
+  "issues": [
+    { "fingerprint": "e0db0a1ea60d", "topic": "com/acme/import", "count": 20, "retained": 20,
+      "truncated": false, "firstSeen": "...", "lastSeen": "...", "sampleJobId": "...",
+      "sampleMessage": "java.io.IOException: Asset # not found" }
+  ],
+  "jobs": [ { "id": "... (the sample of each issue)" } ],
+  "summary": { "total": 34, "...": "..." },
+  "pagination": { "available": 3, "returned": 3, "...": "..." }
+}
+```
+
+The summary still counts **jobs**, not issues, so the footer total does not change when grouping is
+switched on. `group=fingerprint&fingerprint=<id>` returns the members as normal `jobs` rows.
+
+### State filters are pushed down to Sling query types
+
+A `state` filter is not applied after a generic scan: it selects the Sling
+`JobManager.QueryType`s that can contain those states, so the per-query limit is spent on jobs the
+caller asked for.
+
+| Requested | Query types scanned |
+|---|---|
+| no state filter | `ALL` + `HISTORY` |
+| `ACTIVE` / `QUEUED` | that queue only |
+| `SUCCEEDED` / `STOPPED` | that finished state only |
+| `FAILED` | `ERROR` + `GIVEN_UP` + `DROPPED` |
+| `FAILED` + a raw state | the raw state only (`GIVEN_UP` replaces the three) |
+| an unrecognised state | the wide scan, then an in-memory filter |
+
+When a scan hits the per-query limit, the response names the query type and the topic it cut
+(`"The given_up window for Replication reached the 250 job limit; …"`), so a filtered result is never
+silently incomplete.
+
+### `state` is a bucket, `slingState` is the truth
+
+`state` is the normalised bucket the summary, KPIs and the original filters use. `FAILED` covers
+every terminal failure Sling reports — `ERROR`, `GIVEN_UP` and `DROPPED` — so a consumer exception,
+an exhausted retry budget and a queue drop are indistinguishable in `state` alone.
+
+Every job also carries `slingState`, the raw `Job.JobState` (`ACTIVE`, `QUEUED`, `SUCCEEDED`,
+`STOPPED`, `ERROR`, `GIVEN_UP`, `DROPPED`), or `UNKNOWN` when `getJobState()` returns null. Filtering
+`state=GIVEN_UP` (or `state=DROPPED`) narrows the `FAILED` bucket to that one raw state; `state=FAILED`
+still returns all three. An `UNKNOWN` job is not terminal: `terminal`, `removable` and `requeueable`
+stay `false` so the console never offers Remove or Requeue on a job whose state it could not read.
+`GET …/api/detail.model.json` returns the same `slingState` field.
+
+Responses are never cached by the browser: every endpoint sends `Cache-Control: no-store, private`, and the
+client keeps no response cache of its own. Identical list queries are memoised server-side for
+`queryCacheSeconds` inside the bundle only.
+
+### `allowedActions` and `blockedReasons`: one policy for the button and the endpoint
+
+Every job carries the verdict of the server's action policy, for all four write actions, so the
+console never has to guess and never offers a call the endpoint will refuse:
+
+```json
+{
+  "id": "2026/12/10/20/9/fb85589d-..._1220",
+  "state": "ACTIVE",
+  "slingState": "ACTIVE",
+  "stoppable": true,
+  "retryable": false,
+  "removable": false,
+  "requeueable": false,
+  "allowedActions": ["STOP"],
+  "blockedReasons": {
+    "RETRY": "STATE_NOT_STOPPABLE",
+    "REQUEUE": "TERMINAL",
+    "REMOVE": "TERMINAL"
+  }
+}
+```
+
+- `allowedActions` — the actions the endpoint will accept **for this user, right now**. Render
+  buttons from this array only.
+- `blockedReasons` — only the blocked actions, each with a stable reason code. It is the tooltip
+  copy and the bulk-toolbar explanation.
+
+`stoppable`, `retryable`, `removable` and `requeueable` are **derived from the same matrix**: they are
+`true` exactly when the corresponding action appears in `allowedActions`. They are kept for older
+clients and for JSON shape compatibility; a new client should read `allowedActions`. They are not
+independent rules, so the two can never disagree.
+
+Reason codes (stable, do not translate them client-side — map them to text):
+
+| Code | Meaning |
+| --- | --- |
+| `OK` | Allowed. Appears only on an `allowedActions` entry's audit record, never in `blockedReasons`. |
+| `READ_ONLY` | The console is frozen (`readOnlyMode=true`). Evaluated **before** the role, so a frozen console never reports a permission problem. |
+| `TIER_READ_ONLY` | The instance is the publish tier. Every write endpoint refuses before it resolves a job, regardless of `readOnlyMode`. |
+| `ROLE_TOO_LOW` | The role is below the level the action needs: `operator` for stop/retry/requeue, `admin` for remove. |
+| `ACTION_DISABLED` | `allowStop` / `allowRetry` / `allowRemove` / `allowRequeue` is off in the configuration. |
+| `OOTB_PROTECTED` | Platform (`com/day/cq/*`) topic while `allowOotbOperations=false`. |
+| `UNKNOWN_STATE` | `getJobState()` returned null; nothing can be decided from an unreadable state. |
+| `STATE_NOT_STOPPABLE` | Stop needs `ACTIVE`/`QUEUED`; retry needs the `FAILED` or `STOPPED` bucket. |
+| `TERMINAL` | Remove/Requeue need a finished job; this one is still active or queued. |
+| `RETRIES_EXHAUSTED` | `retryCount >= numberOfRetries`, or Sling reported `GIVEN_UP`. |
+
+The same codes are returned by `POST …/api/action`: a request-level refusal is a `403` whose `error.code`
+is `READ_ONLY`, `ROLE_TOO_LOW` or `ACTION_DISABLED`, and a per-job refusal carries the code in
+`results[].reason`. Nothing has to be inferred from a message.
+
+### Requeue lineage (F2.1)
+
+A clone created by `REQUEUE` carries `ajm:requeuedFrom`, `ajm:requeuedBy`, `ajm:requeuedAt` and
+`ajm:rootJobId` (the original job in the chain). The job DTO exposes them as `requeuedFrom`,
+`requeuedBy`, `requeuedAt`, `rootJobId`, and the detail path adds `requeuedAs` - the clone this job
+produced, resolved with a bounded lookup so the list does not pay for it.
+
+Requeue is idempotent: a second `REQUEUE` of the same source returns
+`outcome: "ALREADY_REQUEUED"` with the existing clone's id instead of creating another one.
+Requeueing a job that already `SUCCEEDED` is refused with `RERUN_NOT_ALLOWED` unless
+`allowRerun=true` in the configuration - re-running repeats side effects, so it is its own switch.
+
+### Why a job is not running (F2.2)
+
+Every job carries `createdInstance`, `targetInstance` and (when the platform can read it) a
+`queueState` block:
+
+```json
+{
+  "queueState": {
+    "name": "default", "suspended": false, "topics": ["com/acme/*"], "pending": 12, "active": 0,
+    "noHandler": false, "maxParallel": 5, "maxRetries": 3, "retryDelayMs": 0,
+    "explanation": "Not processing now: 12 jobs ahead of it in the queue “default”."
+  }
+}
+```
+
+`suspended` is `queue.isSuspended()`, `empty` queues report `pending`/`active` from the queue
+statistics, and `noHandler` is true only when handler discovery is enabled and no registered
+`JobConsumer`/`JobExecutor` claims the topic. The wording is deliberately "not processing now" plus
+a cause - the console never calls a job broken. `REQUEUE` into a suspended queue is refused with
+`QUEUE_SUSPENDED`.
+
+### Ownership annotations (F5.6)
+
+Every job also carries `site`, `owner` and `slaBreached`. They are annotations resolved from
+`/conf/aem-job-manager/ownership`; they never gate an action. `owner` is `Platform` for an
+out-of-the-box Sling topic that no rule claims, and null for an application topic nobody owns.
+`slaBreached` is true only when the owner published `slaMinutes` and the job has been running (or
+ran) longer than that. Nested ownership prefixes are a valid hierarchy (the longest prefix wins);
+only equal-specificity claims are reported as a conflict.
+
+## `GET …/api/list.csv`
+
+The current view as CSV, bound to the list resource type with the `csv` extension. It accepts the
+same filters as `list.model.json` and is capped by `maxExportRows`. Columns:
+
+```text
+id,topic,topicLabel,state,slingState,created,finished,durationMs,queue,retryCount,
+vendorId,site,owner,slaBreached,environment
+```
+
+## `GET …/api/detail.model.json?id=<jobId>`
+
+Exporter for one job. Returns `phases` (markers from the progress log, plus one card per step from the job's step counter, capped at 40), `progressLog`, `properties`, `duration`, `retryCount`, state
+flags and `topicLabel`, plus the same `allowedActions` / `blockedReasons` verdict as the list
+endpoint — evaluated for the requesting user, so the detail header and the endpoint agree on which
+buttons exist. A missing or hidden job returns `404` JSON. Opening a detail records a `VIEW`
+audit event when `auditReadOperations` is enabled (off by default).
+
+## `GET …/api/stats.model.json`
 
 Returns `overall` counters, `topics`, `history` snapshots and a small `health` block. Used by the KPI
-band and the 24-hour trend strip. Cached for `statsCacheSeconds`.
+band and the 24-hour trend strip.
 
-## `GET /vendors`
-
-Returns the enabled vendor definitions. Credentials are represented only by
-`credentialsConfigured`. `health` is not included; health is a separate lazy call from the UI. If
-vendor health is disabled, the response still lists definitions.
-
-## `GET /audit`
+## `GET …/api/audit.model.json`
 
 Administrator only.
 
 | Parameter | Meaning |
 | --- | --- |
 | `from`, `to` | `yyyy-MM-dd`; defaults to the last 7 days |
-| `action` | `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE` |
+| `action` | `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `HOLD_CREATED`, `HOLD_BLOCKED`, `HOLD_RELEASED`, `REDACT`, `REDACTED`, `AUDIT_VERIFY`, `AUDIT_SEAL` |
 | `actor` | Case-insensitive substring of the actor id |
 | `jobId` | Exact job id |
-| `outcome` | `OK`, `INTENT`, `STOPPED`, `STOP_REQUESTED`, `RETRIED`, `REMOVED`, `REQUEUED`, `CONFLICT`, `FORBIDDEN`, `ERROR`, `NOT_FOUND` |
+| `outcome` | `OK`, `INTENT`, `PARTIAL`, `BLOCKED`, `STOPPED`, `STOP_REQUESTED`, `RETRIED`, `REMOVED`, `REQUEUED`, `CONFLICT`, `FORBIDDEN`, `ERROR`, `NOT_FOUND` |
+| `requestId` | Exact match on the correlation id carried in `metadata.requestId` (P6-18) |
 | `limit` | 1–5000, default 500 |
-| `format` | `json` (default) or `csv` |
 
 The range is clamped to 90 days and records are read from newest to oldest.
 
-## `POST /audit`
+Every record now also carries the F7 fields (additive; an older client ignores them):
 
-Administrator only. Purges audit day buckets older than `days` (default `auditRetentionDays`).
+| Field | Meaning |
+| --- | --- |
+| `prevHash`, `recordHash` | F7.2 chain: the previous record's hash in the same day bucket and this record's SHA-256 over the canonical field set. `null` on a row written before the chain existed. |
+| `chainStatus` | `CHAINED` or `UNCHAINED` (a legacy row). |
+| `authenticatedAs` | F7.5: the principal the credential belongs to. |
+| `effectiveUser` | F7.5: the repository user the request ran as. Equal to `authenticatedAs` except while impersonating. |
+
+The response also carries the integrity state (F7.2/F7.3):
 
 ```json
-{ "days": 90 }
+{
+  "records": [], "total": 0, "truncated": false,
+  "chainHead": "3cecb8e27c3b",
+  "chain": { "head": "3cecb8e27c3b", "sealedDay": "2026-12-10", "sealStatus": "SEALED",
+             "sealKeyId": "k-1a2b3c4d", "verifyEndpoint": "…/api/auditverify.model.json?from=&to=" },
+  "receipts": [ { "id": "…", "buckets": 2, "records": 44, "actor": "admin",
+                  "requestedFrom": "2026-09-12", "purgedTo": "2026-09-11",
+                  "chainHead": "…", "blocked": 0, "blockedDays": [], "receiptHash": "…" } ],
+  "holds": [ { "id": "…", "scope": "day", "from": "2026-11-03", "to": "2026-11-05",
+               "reason": "…", "actor": "admin", "until": null, "active": true,
+               "indefinite": true, "blocksToday": false } ],
+  "generatedAt": "…"
+}
 ```
+
+## `GET …/api/audit.csv`
+
+Administrator only. Same filters as the JSON read, but the page size is **not** the on-screen limit:
+the export runs up to `maxExportRows`. The response is `text/csv` with a `Content-Disposition`
+attachment filename plus `X-Audit-Truncated`, `X-Audit-Total-Records` and `X-Audit-Returned-Records`
+so a partial file can be detected. Exports neutralize spreadsheet formulas and line breaks, and
+record an `EXPORT` audit event when `auditExports` is enabled.
+
+Successful reads are **not** audited by default. Opening a job detail writes a `VIEW` event and
+listing jobs writes a `LIST` event only when `auditReadOperations` is `true`; with the shipped
+default (`false`) both are counted in `metrics.prom` and no JCR row is written, because at
+10-1000 operators the read rows bury the writes. Writes, refusals, elevation, purge, holds,
+redrive, schedule/cancel, audit verification and quarantine reads are always recorded.
+
+## `POST …/api/audit`
+
+Administrator only. Purges audit day buckets older than the configured `auditRetentionDays`; the
+window is never shorter than it. The body is optional:
+
+```json
+{}
+```
+
+A `days` value may still be sent for compatibility, but it cannot lower the window: the server takes
+`max(auditRetentionDays, days)`. **The console sends no `days`** and states
+`limits.auditRetentionDays` in the confirmation, so the dialog and the deletion always describe the
+same window. The response reports the number actually used, what a legal hold refused, and the
+receipt that survives retention:
+
+```json
+{
+  "removedBuckets": 3, "removedRecords": 41,
+  "blockedBuckets": 1, "blockedDays": ["2026-11-03"],
+  "olderThanDays": 90, "auditRecorded": true,
+  "receipt": { "id": "1796987700205-16e4edd5", "hash": "a9fd34304071…" },
+  "receiptWritten": true
+}
+```
+
+F7.3: every expired day bucket is checked against the active legal holds **before** it is deleted. A
+held bucket is skipped, the refusal is written as `HOLD_BLOCKED` (with `holdId`, `day`,
+`retentionDays`) and the purge answers `207`-style facts in the body rather than pretending it
+finished. The receipt is written after the delete commits, under
+`/var/aem-job-manager/receipts`, which retention never scans.
 
 Requires `Content-Type: application/json` and `CSRF-Token`.
 
-## `POST /action`
+## `GET …/api/auditverify.model.json` (F7.2)
+
+Administrator only. Verifies the hash chain over a range and reports the first divergence.
+
+| Parameter | Meaning |
+| --- | --- |
+| `from`, `to` | `yyyy-MM-dd`; `to` defaults to today, `from` to 7 days before `to` |
+
+```json
+{
+  "verification": {
+    "status": "OK", "from": "2026-12-10", "to": "2026-12-11",
+    "buckets": 2, "rows": 245, "chained": 10, "unchained": 235,
+    "firstBreakDay": null, "firstBreakIndex": null, "firstBreakReason": null,
+    "keyId": "dev-2b2c7109", "productionKey": false,
+    "bucketList": [ { "day": "2026-12-11", "status": "OK", "rows": 153,
+                      "chained": 10, "unchained": 143, "head": "8ae7508cbc7c",
+                      "sealStatus": "SEALED_PREFIX" } ],
+    "notes": [ "…" ], "generatedAt": "…"
+  },
+  "key": { "configured": true, "resolved": true, "keyId": "dev-2b2c7109",
+           "production": false, "source": "dev-derived" },
+  "whatItProves": "…", "whatItDoesNotProve": "…",
+  "head": "8ae7508cbc7c"
+}
+```
+
+`status` is one of `OK`, `BROKEN`, `UNCHAINED_ONLY` (every row predates the chain — **not**
+tampering), `UNVERIFIABLE` (a seal exists but no key is available) or `EMPTY`. A break reports the
+day, the index inside that bucket, the record id, the reason (`RECORD_HASH_MISMATCH`,
+`PREV_HASH_MISMATCH`, `MISSING_RECORD_HASH`, `SEAL_MISMATCH`, `SEAL_HEAD_MISMATCH`,
+`SEALED_RECORDS_MISSING`) and the expected/actual hash. The verification is itself audited as
+`AUDIT_VERIFY`.
+
+## `POST …/api/auditverify.model.json` (F7.2)
+
+Administrator only. Seals the chained buckets in the range now (the nightly task seals yesterday).
+Same gates as every write: tier, CSRF, effective write mode, and an `AUDIT_SEAL` INTENT row first.
+
+```json
+{ "from": "2026-12-11", "to": "2026-12-11" }
+```
+
+```json
+{ "sealed": [ { "day": "2026-12-11", "sealed": true, "count": 21,
+                "head": "85591f9aa0c6", "keyId": "dev-2b2c7109", "hmac": "d529ee855912…" } ],
+  "auditSealEnabled": true, "key": { "production": false } }
+```
+
+A bucket with no chained rows is reported `sealed:false` rather than sealed empty.
+
+## `…/api/hold` (F7.3)
+
+Administrator only. Legal holds, audited in both directions.
+
+| Method | Effect |
+| --- | --- |
+| `GET` | `{"holds":[…],"blockedToday":false,"environmentHold":false,"generatedAt":"…"}` |
+| `POST` | Create. `{"scope":"environment"\|"day","from":"yyyy-MM-dd","to":"yyyy-MM-dd","reason":"…","days":7}` |
+| `DELETE ?id=…` | Release early. The node is kept with `releasedAt`/`releasedBy`, so the hold having existed stays visible. |
+
+`days` sets an expiry; omit it for an indefinite hold. An environment hold blocks every purge path;
+a day hold blocks the buckets in its range. `POST` and `DELETE` write `HOLD_CREATED` /
+`HOLD_RELEASED` (INTENT then outcome) and obey the read-only switch.
+
+## `GET …/api/explain.model.json` (F7.4)
+
+Answers "why was this refused" from the **real** gate: the verdict is produced by
+`JobControlService.plan`, the same method `dryRun:true` runs, so it cannot drift from the policy.
+
+| Parameter | Meaning |
+| --- | --- |
+| `action` | `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE` |
+| `jobId` | The job to judge |
+| `user` | Optional. Explain another principal; requires the administrator role |
+
+```json
+{
+  "subject": { "user": "admin", "role": "admin", "grantedBy": "the built-in admin user (not a group membership)",
+               "paths": [], "capabilities": { }, "note": "…" },
+  "context": { "tier": "author", "readOnlyMode": true, "writable": false,
+               "elevationActive": false, "ims": { "enforced": false },
+               "impersonating": false, "effectiveUser": "admin", "authenticatedAs": "admin" },
+  "verdict": { "allowed": false, "reason": "READ_ONLY",
+               "failingCheck": "readOnlyMode (and no live elevation)",
+               "message": "The console is in read-only mode. …",
+               "previousState": "FAILED",
+               "source": "JobControlService.plan (the same gate POST /api/action applies)" },
+  "generatedAt": "…"
+}
+```
+
+With no `action`/`jobId` the response carries the facts and `verdict.factsOnly:true` — it never
+guesses. When the gate cannot run (`INVALID_REQUEST`, `GATE_UNAVAILABLE`) the verdict is `null` with
+that `failingCheck` and a message saying so. `paths` names the configured group and the membership
+path that grants the role, or `none`.
+
+## `GET …/api/attestation.model.json` and `….csv` (F7.4)
+
+Administrator only. A point-in-time access attestation: every user and nested group that inherits a
+console role, the IMS email when the profile has one, the membership path, and last activity from
+the audit trail (bounded to 30 day buckets). The payload carries `generatedAt`, `snapshot:true`, the
+note that it is **not signed**, and a `configHash` over the effective non-secret settings so two
+exports can be compared for drift.
+
+```json
+{ "generatedAt": "…", "snapshot": true, "configHash": "5f431b8df5b4c522…",
+  "groups": ["aem-job-manager-admins", "…"], "count": 1,
+  "users": [ { "principalType": "group", "user": "aem-job-manager-auditors",
+               "role": "admin", "path": "aem-job-manager-admins" } ] }
+```
+
+The CSV form is the same data with `#` comment lines carrying `generatedAt`, `configHash` and the
+snapshot note, so a reviewer can keep the file and re-derive the hash.
+
+## `POST …/api/action`
 
 Requires `Content-Type: application/json`, `CSRF-Token`, same-origin (when `Origin` is present) and a
 body under 16 KB.
@@ -138,9 +645,8 @@ body under 16 KB.
 }
 ```
 
-`action` is one of `STOP`, `RETRY`, `REMOVE`, `REQUEUE`. `reason` is required when
-`requireReason=true` and must meet `minReasonLength`.
-`jobIds` is limited by `maxBulkActions`.
+`action` is one of `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE`. `reason` is required when
+`requireReason=true` and must meet `minReasonLength`. `jobIds` is limited by `maxBulkActions`.
 
 Response:
 
@@ -161,19 +667,277 @@ Response:
 }
 ```
 
-Outcomes are per job. A batch is `success: true` only when every result is in
-`STOPPED`, `STOP_REQUESTED`, `RETRIED`, `REMOVED` or `REQUEUED`.
+Outcomes are per job. A batch is `success: true` only when every result is in `STOPPED`,
+`STOP_REQUESTED`, `CANCELLED_OTHER`, `RETRIED`, `REMOVED`, `REQUEUED`, `SCHEDULED`,
+`ALREADY_REQUEUED` or `ALREADY_APPLIED`. `CANCELLED_OTHER` is a success: the job finished another
+way and is no longer running.
+
+Each result also carries `reason`, the policy code behind the outcome (`OK` when the action ran,
+otherwise the same codes the job's `blockedReasons` uses). A per-job policy refusal is `FORBIDDEN`
+for `OOTB_PROTECTED`, `READ_ONLY`, `ROLE_TOO_LOW` and `ACTION_DISABLED`, and `CONFLICT` for
+`STATE_NOT_STOPPABLE`, `TERMINAL`, `RETRIES_EXHAUSTED`, `UNKNOWN_STATE`, `RERUN_NOT_ALLOWED` and
+`QUEUE_SUSPENDED`. A request-level refusal
+(write mode, role, per-action switch) is an HTTP `403` whose `error.code` is the reason code, and it
+is audited as `FORBIDDEN` before anything is written.
+
+### `SCHEDULE` (F2.6)
+
+```json
+{ "action": "SCHEDULE", "jobIds": ["..."], "reason": "Retry after the vendor window",
+  "at": "2026-12-12T02:00:00Z" }
+```
+
+`at` is a required ISO-8601 instant in the future and inside `scheduleHorizonDays` (default 30).
+The job is created with `JobBuilder.schedule().at(...)`: a **one-shot** schedule, never a cron or a
+recurring one, and a clone's payload and lineage are attached exactly as `REQUEUE` does. The
+outcome is `SCHEDULED`; there is no new job id until it fires, because Sling does not create one.
+A scheduled job is an announcement, not a guarantee - it is not queued until its time comes.
+
+`POST …/api/scheduled` cancels one (`{"id":"..."}`) or every schedule for a topic
+(`{"topic":"..."}`) through `ScheduledJobInfo.unschedule()`; the answer carries `cancelled`.
+Both directions are audited (`SCHEDULE`, `SCHEDULE_CANCEL`), respect the effective write mode and
+require the operator role.
+
+### Dry run, idempotent submit and `207`
+
+Two optional fields turn the endpoint into a plan/apply pair:
+
+```json
+{ "action": "STOP", "jobIds": ["..."], "reason": "...", "dryRun": true }
+```
+
+`dryRun: true` answers `200` with what *would* happen and writes nothing — no mutation, no audit
+record:
+
+```json
+{
+  "action": "STOP", "dryRun": true,
+  "items": [{"jobId": "...", "action": "STOP", "allowed": true, "reason": "OK",
+             "previousState": "ACTIVE", "slingState": "ACTIVE"}],
+  "allowed": 1, "blocked": 0
+}
+```
+
+`requestId` is a UUID that makes the call idempotent. The applied result is stored under
+`/var/aem-job-manager/requests/<requestId>` (written by the service user, never readable by the
+caller); a repeat POST with the same UUID returns the stored result with `"replayed": true` and
+executes nothing.
+
+| Situation | Answer |
+|---|---|
+| Same UUID, same action and job set, already applied | `200` with the stored result, `replayed: true` |
+| Same UUID, different action or job set | `409` `REQUEST_ID_REUSED` |
+| Same UUID, still being applied | `409` `REQUEST_IN_PROGRESS` |
+| Store not writable or unavailable | `503` `REQUEST_STORE_UNAVAILABLE` (nothing executed) |
+| The batch ran but the result could not be stored | `503` `REQUEST_STORE_UNAVAILABLE`; the claim is released, and a retry re-runs nothing — items already applied come back as `ALREADY_APPLIED` |
+| `requestId` is not a UUID | `400` |
+| The pod died mid-batch | after 120 s the claim is reclaimable; the retry **skips** the ids already marked applied and reports them as `ALREADY_APPLIED` |
+
+A mixed batch answers **`207`** with `results[]` plus `summary {applied, skipped, failed}`; a batch
+where nothing was applied stays `200`. A **`202`** is returned whenever at least one item is only
+*pending* — a stop request that has not been observed to take effect yet — even in a batch that also
+skipped or failed items. Clients should keep polling on `202`.
+
+Stop outcomes are observations, not intentions:
+
+| Outcome | Meaning |
+|---|---|
+| `STOPPED` | the job was re-read and is `STOPPED` |
+| `CANCELLED_OTHER` | it finished another way (succeeded, failed, given up); `observedState` says how |
+| `STOP_REQUESTED` | still active/queued after the observation window — `pending: true` |
+| `ALREADY_APPLIED` | an interrupted earlier attempt of this request already applied it; nothing was executed again |
+| `VANISHED` | the job disappeared before the stop could be observed; never reported as success |
+
+Every outcome carries `previousState`, and the audit record carries both `previousState` and
+`observedState`.
+
+## `POST …/api/elevation` and `DELETE …/api/elevation`
+
+Administrator-only break-glass: turn writes on for a bounded window, or end that window early.
+
+```json
+{ "reason": "Release window for CHG-1234", "ticket": "CHG-1234", "minutes": 30 }
+```
+
+`minutes` is clamped to the configured `maxElevationMinutes` (default 120, hard limits 5–240).
+The response carries the new state and the recomputed capabilities, because enabling writes changes
+`capabilities.writable` and with it every action affixance:
+
+```json
+{ "changed": true,
+  "elevation": { "active": true, "id": "1765423999000", "actor": "admin", "reason": "...",
+                 "ticket": "CHG-1234", "grantedAt": "2026-12-11T02:46:39Z",
+                 "expiresAt": "2026-12-11T03:16:39Z" },
+  "capabilities": { "role": "admin", "canStop": true, "writable": true, "readOnlyMode": true } }
+```
+
+`DELETE` answers `{"changed": true|false, "elevation": null, "capabilities": {…}}`. Both are audited
+as `ELEVATION` with `INTENT` and `OK` records. With `allowElevation=false` both answer
+`403 ELEVATION_DISABLED`.
+
+The grant is instance-wide: while it is live, every operator may write. Every write made in that
+window carries the grant's `id` as `elevation` and the granting user as `elevationActor` in its audit
+metadata, so a break-glass write is attributable without correlating timestamps.
+
+## `GET …/api/scheduled.model.json` (F2.6)
+
+Lists `JobManager.getScheduledJobs()`: `items[]` with `id` (opaque: topic + next execution),
+`topic`, `topicLabel`, `nextExecution`, `suspended`, `scheduleCount` and the job properties
+redacted through the same allowlist as the detail DTO (`propertiesOmitted` when the cap cut
+anything). Also `readOnlyMode`, `writable`, `canCancel`, `horizonDays` and a `note` that a schedule
+is not yet queued. Readable by every console role.
+
+## `GET …/api/quarantine` and `POST …/api/quarantine` (F2.5)
+
+A terminal `FAILED` job is snapshotted into
+`/var/aem-job-manager/requests/quarantine/<fingerprint>/<jobId>` by the sampler (every 60 s) and by
+the platform's own retention only after the snapshot exists. The snapshot is bounded at capture
+time: result message 1 KB, allowlisted properties 32 KB (`propertiesOmitted` when cut), stack 16 KB,
+log tail 8 KB. TTL is 14 days, evicted oldest-first, with a total-size ceiling (default 64 MB).
+
+- `GET ?id=<fingerprint>/<jobId>` returns one record. **Administrator only**, and the read itself is
+  audited as `QUARANTINE_READ`.
+- `GET` with no `id` lists records (newest first), optionally `?fingerprint=`; also administrator
+  only. The list carries `canRedrive`: true only when the caller's role may requeue **and** the
+  console is writable (read-only mode off, or a live elevation). It is the same pair of checks the
+  `POST` applies, so a client must render the Redrive control from this field rather than infer it.
+- `POST {"id":"...","reason":"..."}` redrives: a **new** job from the stored properties with
+  `ajm:requeuedFrom` lineage, audited `REDRIVE` (INTENT then OK), refused in read-only mode, for a
+  viewer, for an out-of-the-box topic when `allowOotbOperations=false`, and when `allowRequeue=false`.
+  The answer is `{quarantineId, jobId, topic, outcome, message}`.
+- `POST {"id":"...","action":"redact","reason":"..."}` (F7.3) blanks the free text of one record:
+  `resultMessage`, `stack`, `logTail` and the allowlisted `properties` map. Administrator only, reason
+  required, INTENT written before the payload is touched, outcome audited as `REDACTED`. The answer
+  is the before/after counts plus the **irreversibility caveat**:
+
+  ```json
+  { "redaction": { "clearedFields": ["resultMessage","stack","logTail","properties"],
+                   "alreadyRedacted": false, "versioned": false,
+                   "versioningDetail": "not versionable: no mix:versionable or jcr:versionHistory …",
+                   "irreversibilityCaveat": "…a repository backup … still contains the original value…" },
+    "before": { "messageLength": 83, "stackPresent": true, "logTailPresent": true, "properties": 3 },
+    "after":  { "messagePresent": false, "stackPresent": false, "logTailPresent": false,
+                "properties": 0 },
+    "irreversibilityCaveat": "…" }
+  ```
+
+  Overwriting the property removes the value from the live repository; it does **not** reach a
+  repository backup, and it would not reach a JCR version if the node were versionable (the response
+  says which applies). `propertiesOmitted` is set so the empty map is not mistaken for "there were
+  none".
+
+The store reuses the writable `requests` subtree created by the shipped repoinit; the consequence is
+that the write service user can read the quarantine tree, while the API still restricts reads to
+administrators and the read service user is denied it.
+
+The response also carries `console`: the tagged health report (`status`, `fail`, `warn`, `unknown`,
+`rows[]` with `scope: console|platform`, `tags`). `UNKNOWN` rows are reported to the platform as
+WARN; the `console` check can be CRITICAL, the `platform` check cannot.
+
+## `GET …/api/metrics.model.json` and `…/api/metrics.prom` (F6.1)
+
+The console's own counters, recorded by a Sling request filter around every endpoint under
+`jcr:content/api`.
+
+- `metrics.model.json` — JSON, viewer role. `series[]` carries one row per non-zero
+  `(operation, outcome, tier)` cell plus the fixed counters, with `calls`, `totalMs` and `maxMs`.
+- `metrics.prom` — the same store in Prometheus text format (`text/plain; version=0.0.4`).
+  `aem_jobmanager_api_calls_total{operation,outcome,tier}`, the
+  `aem_jobmanager_api_duration_seconds_{sum,count,max}` summary, `aem_jobmanager_audit_writes_total`,
+  `aem_jobmanager_sink_events_total{sink,result}`, the sampler/snapshot freshness gauges and
+  `aem_jobmanager_info{version,tier,instance}`.
+
+Cardinality is fixed in code: the operation, outcome and tier labels are resolved through
+allowlists (`15 x 5 x 3 = 225` API series, `3 x 3` sink series), and an unknown value folds into
+`operation="other"` / `outcome="unknown"` rather than creating a series. There is no label derived
+from a job id, topic or path.
+
+```bash
+curl -u admin:admin -s http://localhost:4502/apps/aem-job-manager/content/dashboard/jcr:content/api/metrics.prom
+```
+
+## `GET …/api/queue.model.json` and `…/api/queue.csv` (F6.4)
+
+The queue health board, viewer role, sorted worst-first (stalled, then longest drain ETA).
+
+```json
+{
+  "sloState": "BREACH", "sloMs": 300000, "sampleLimitPerTopic": 50, "truncated": false,
+  "queues": [{
+    "name": "default", "depth": 3, "active": 2, "topics": ["com/acme/import"],
+    "suspended": false, "arrivalPerMin": 12.0, "completionPerMin": 0.0,
+    "waitP50Ms": 372000, "waitP95Ms": null, "oldestWaitMs": 641000,
+    "serviceAvgMs": 1900, "drainEtaSeconds": 2592000, "drainEtaCapped": true, "stalled": true,
+    "stallDetail": "3 job(s) waiting and no completion since the previous sample (60 s ago).",
+    "slo": { "targetMs": 300000, "state": "BREACH", "samples": 3, "breaches": 3,
+             "burnRate5m": null, "burnRate60m": null, "samples5m": 3, "samples60m": 3 }
+  }],
+  "stale": false, "ageMs": 4200, "staleAfterMs": 180000, "sampleDurationMs": 12
+}
+```
+
+`what` states the definition in the payload itself: **wait is `created → processingStarted`** for
+the jobs waiting now (exact for queued jobs, the served wait for active ones). Service time is the
+queue's average, never a fabricated percentile. `slo.state` is `NO_DATA` when nothing is waiting;
+that is a fact, not a pass, and it is never rendered green. `queue.csv` has one row per queue and
+sets `X-Queue-Slo-State`, `X-Queue-Board-Stale` and `X-Queue-Board-Age-Ms`.
+
+The board is a **sampler snapshot**, never re-sampled on this request (P6-03). `stale: true` with
+`ageMs` means the snapshot is older than `staleAfterMs`; the health checks report it UNKNOWN rather
+than re-sampling. `waitP95Ms` is `null` below 20 observations, and `burnRate5m`/`burnRate60m` are
+`null` below 20 samples in their window — they are breach *shares*, not error-budget burn rates.
+`drainEtaCapped: true` means the ETA hit the 30-day clamp; render it as "> 30 d".
+
+Rates need two samples, so the first sample of a queue reports `arrivalPerMin`/`completionPerMin`
+as `null` and `drainEtaSeconds` as `null` rather than inventing a zero. A queue is `stalled` when
+it has waiting work and produced no completion since the previous sample.
+
+## `GET …/api/diagnostics.model.json` (F6.5)
+
+Administrator only (`403 FORBIDDEN` for every other role). Explains the console's own configuration
+with `checks[]` rows (`PASS` / `WARN` / `FAIL` / `UNKNOWN`, each with a `fix`), plus:
+
+- `user` — resolved role, the group membership rows and the derivation path that produced them.
+- `serviceUser` — the subservice, the mapping PID and the resolved service-user id (proved by
+  opening a service resolver).
+- `csrf` — the token URL and what enforces it. The GET never requests a token.
+- `jobManager.bounds` — the effective query/action ceilings.
+- `topics` — catalog size and whether dynamic handler discovery completed.
+- `snapshot` — metrics sampler/snapshot freshness.
+- `audit.probe` — a permission probe, identical to the readiness doctor's:
+  `session.hasPermission(/var/aem-job-manager/audit, ADD_NODE|SET_PROPERTY)`. It writes nothing, so
+  it reports `residue: null` (and `sandboxed: false`) instead of claiming a transient commit proved
+  writability. `method` names the check.
+- `csrf` is reported as `SKIP` in `checks[]`: enforcement is the Granite filter plus
+  `RequestGuard`, and a read-only report does not exercise either.
+- `sinks[]` — per-sink health and last error (no secrets).
+- `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. The
+  webhook HMAC secret is not a configuration value and is never emitted; the sink reports
+  `secretConfigured` instead.
+- `redaction` — every emitted string goes through the same `JobMapper.redactText` the job detail
+  uses. OSGi configuration is not dumped.
+
+## Response header: `X-AJM-Request-Id` (F6.2)
+
+Every response under `jcr:content/api` carries it, including 401/403. The value is either a UUID or
+the client's `X-AJM-Request-Id` when that value matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`;
+anything else is discarded and replaced. The same id is in the access-log line and in the audit
+record's `metadata.requestId` — including every action row (`STOP`, `RETRY`, `REMOVE`, `REQUEUE`,
+`SCHEDULE`), the `FORBIDDEN` refusal and the SIEM/webhook record — so one grep connects the console
+row, the log and the audit trail. The client idempotency key is recorded alongside it as
+`metadata.idempotencyKey`.
 
 ## CSRF
 
 The React client calls `GET /libs/granite/csrf/token.json` and sends the token as `CSRF-Token` on
 every write. Granite's CSRF filter is the primary defence; `RequestGuard` adds content-type, origin
-and body-size constraints so a misconfigured servlet exclusion is not a cross-site write path.
+and body-size constraints so a misconfigured filter exclusion is not a cross-site write path.
 
 ## Caching and concurrency
 
-- List queries are cached for `queryCacheSeconds`; ETags make refreshes cheap.
-- Auto-refresh is adaptive in the UI: 5 seconds while active/queued jobs exist, 20 seconds
-  otherwise, paused while the document is hidden.
+- List queries are memoised server-side for `queryCacheSeconds`; every response is `no-store`.
+- Auto-refresh is chosen in the header (off / 5 / 10 / 30 / 60 s, default 30 s). While active or
+  queued jobs exist the interval is shortened to at most 5 s, and polling pauses while the tab is
+  hidden. `off` stops list, stats and job detail polling.
 - Actions re-read the job before acting. A stale row returns `CONFLICT` or `NOT_FOUND`, never a
   silent success.

@@ -8,11 +8,11 @@ import java.time.LocalDate;
  * Read model for the audit view.
  */
 public record AuditQuery(LocalDate from, LocalDate to, String action, String actor,
-                         String jobId, String outcome, int limit) {
+                         String jobId, String outcome, String requestId, int limit) {
 
     public static AuditQuery defaults() {
         LocalDate today = LocalDate.now();
-        return new AuditQuery(today.minusDays(6), today, null, null, null, null, 500);
+        return new AuditQuery(today.minusDays(6), today, null, null, null, null, null, 500);
     }
 
     public AuditQuery normalized() {
@@ -28,7 +28,7 @@ public record AuditQuery(LocalDate from, LocalDate to, String action, String act
         }
         int bounded = Math.max(1, Math.min(limit <= 0 ? 500 : limit, 5000));
         return new AuditQuery(start, end, blankToNull(action), blankToNull(actor), blankToNull(jobId),
-                blankToNull(outcome), bounded);
+                blankToNull(outcome), blankToNull(requestId), bounded);
     }
 
     private static String blankToNull(String value) {
@@ -40,6 +40,12 @@ public record AuditQuery(LocalDate from, LocalDate to, String action, String act
                 && (actor == null || record.actor() != null && record.actor().toLowerCase(java.util.Locale.ROOT)
                         .contains(actor.toLowerCase(java.util.Locale.ROOT)))
                 && (jobId == null || jobId.equals(record.jobId()))
-                && (outcome == null || outcome.equalsIgnoreCase(record.outcome()));
+                && (outcome == null || outcome.equalsIgnoreCase(record.outcome()))
+                // P6-18: the Request column is correlatable server-side, not only by eye.
+                && (requestId == null || requestId.equals(metadataValue(record, "requestId")));
+    }
+
+    private static String metadataValue(JobDtos.AuditRecord record, String key) {
+        return record.metadata() == null ? null : record.metadata().get(key);
     }
 }

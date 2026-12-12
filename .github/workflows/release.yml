@@ -1,0 +1,156 @@
+name: release
+
+# Publishes the installable `all` package — the only artifact anyone deploys.
+#
+# Two entry points, deliberately:
+#   * a version tag, which is the normal path: the tag is the release;
+#   * a manual dispatch naming an existing tag, for a re-run after a flaky runner.
+#
+# The gate runs in full (tests, JaCoCo ratchet, ArchUnit, DTO contract, frontend coverage) BEFORE
+# a release is created. A red gate must never produce a green release page: that is why the build
+# and the publication are separate jobs, with `release` depending on `gate`.
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release (for example v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Gate (tests, coverage, contracts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui.frontend/package-lock.json
+
+      - name: Frontend gate
+        working-directory: ui.frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run test:coverage
+
+      # `verify` covers the Java tests, the JaCoCo ratchet bound to `package`, ArchitectureRulesTest
+      # and the DTO contract. It also builds every module, including the `all` package.
+      - name: Maven gate
+        run: mvn -B -ntp clean verify
+
+      - name: Fail if the tag and the POM version disagree
+        id: version
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          POM="$(mvn -B -ntp -q help:evaluate -Dexpression=project.version -DforceStdout)"
+          echo "tag=$TAG pom=$POM"
+          if [ "v$POM" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match project version $POM. Bump the POM and re-tag."
+            exit 1
+          fi
+          case "$POM" in
+            *-SNAPSHOT) echo "::error::Refusing to release a SNAPSHOT ($POM)."; exit 1 ;;
+          esac
+          echo "version=$POM" >> "$GITHUB_OUTPUT"
+
+      # A release whose zip does not actually contain the three deployable pieces is worse than no
+      # release, and it is the failure mode you cannot see from a green Maven build.
+      - name: Verify the all package contents
+        run: |
+          ZIP="all/target/aem-job-manager.all-${{ steps.version.outputs.version }}.zip"
+          test -f "$ZIP" || { echo "::error::No all package at $ZIP"; exit 1; }
+          unzip -l "$ZIP" > /tmp/all-list.txt
+          # Paths as the package actually builds them: the bundle lands in
+          # apps/aem-job-manager/install, the two content packages in the
+          # *-packages/application/install container.
+          for expected in \
+            'jcr_root/apps/aem-job-manager/install/' \
+            'jcr_root/apps/aem-job-manager-packages/application/install/' \
+            'META-INF/vault/filter.xml'; do
+            grep -q "$expected" /tmp/all-list.txt \
+              || { echo "::error::The all package is missing $expected"; exit 1; }
+          done
+          # All three deployables must be EMBEDDED, not merely referenced: a package that names an
+          # artifact without carrying it installs on the build machine and nowhere else.
+          for embedded in 'aem-job-manager\.core-[0-9][^/]*\.jar' \
+                          'aem-job-manager\.ui\.apps-[0-9][^/]*\.zip' \
+                          'aem-job-manager\.ui\.config-[0-9][^/]*\.zip'; do
+            grep -qE "$embedded" /tmp/all-list.txt \
+              || { echo "::error::Not embedded in the all package: $embedded"; exit 1; }
+          done
+          printf '%s\n' "--- contents ---"; sed -n '1,20p' /tmp/all-list.txt
+
+      - name: Write checksums
+        run: |
+          cd all/target
+          sha256sum "aem-job-manager.all-${{ steps.version.outputs.version }}.zip" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload the package and its checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: all-package-${{ steps.version.outputs.version }}
+          path: |
+            all/target/aem-job-manager.all-${{ steps.version.outputs.version }}.zip
+            all/target/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 90
+
+  release:
+    name: Publish the GitHub release
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the verified package
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Create the release with the package attached
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          ZIP="$(find dist -name 'aem-job-manager.all-*.zip' -print -quit)"
+          SUMS="$(find dist -name SHA256SUMS -print -quit)"
+          test -n "$ZIP" && test -n "$SUMS" || { echo "::error::Artifacts missing"; exit 1; }
+
+          # `--generate-notes` uses the commit range since the previous tag; the CHANGELOG in the
+          # repository is the authoritative per-feature record and is linked, not copied.
+          gh release create "$TAG" "$ZIP" "$SUMS" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "AEM Job Manager $TAG" \
+            --generate-notes \
+            --notes "Installable package: **$(basename "$ZIP")**. Verify with \`shasum -a 256 -c SHA256SUMS\` before installing. See CHANGELOG.md for the per-feature record and docs/release-readiness.md for what is proven and what is not."

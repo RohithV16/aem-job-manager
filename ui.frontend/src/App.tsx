@@ -1,23 +1,40 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, LogIn, ShieldAlert } from 'lucide-react';
-import { ApiError } from './api/client';
-import type { Meta } from './api/types';
-import { useMeta } from './hooks';
-import { readFilters, readTab, writeFilters, writeTab, type Filters } from './lib/urlState';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, LogIn, ShieldAlert, X } from 'lucide-react';
+import { ApiError, fetchJobs, grantElevation, revokeElevation } from './api/client';
+import type { Job, Meta } from './api/types';
+import { useHealth, useMeta } from './hooks';
+import type { Filters } from './lib/urlState';
+import { TABS, filtersEqualExceptQuery, useRoute } from './lib/route';
+import { MOTION_LEVELS, useMotionPreference, type MotionLevel } from './lib/motion';
+import { focusJobSearch, useShellShortcuts } from './lib/keyboard';
+import { allViews, applyViewFilters, readSavedViews } from './lib/views';
+import { copyText } from './lib/clipboard';
+import type { PaletteEntry } from './lib/palette';
 import { Header } from './components/Header';
+import { ElevationDialog } from './components/ElevationDialog';
 import { JobsPage } from './components/JobsPage';
 import { AuditView } from './components/AuditView';
-import { VendorsView } from './components/VendorsView';
 import { AboutView } from './components/AboutView';
-import { ToastViewport, type ToastMessage, type ToastTone } from './components/Toast';
+import { CommandPalette } from './components/CommandPalette';
+import { LiveRegions, useLiveRegion } from './components/LiveRegion';
+import { TOAST_LIMIT, ToastViewport, type ToastMessage, type ToastTone } from './components/Toast';
 
 const THEME_KEY = 'aem.jobmanager.theme';
 const REFRESH_KEY = 'aem.jobmanager.refresh';
 
 export default function App() {
   const metaQuery = useMeta();
-  const [tab, setTab] = useState(readTab());
-  const [filters, setFilters] = useState<Filters>(readFilters());
+  // F1.8: the probe's FAIL is the one thing an operator must see without opening About.
+  const healthQuery = useHealth();
+  const [edgeDismissed, setEdgeDismissed] = useState(false);
+  // Navigation state lives in the URL: one route object, pushState for deliberate
+  // moves, replaceState while typing. See `lib/route.ts` for the contract.
+  const router = useRoute();
+  const { route } = router;
+  const { tab, filters, jobId } = route;
+  const { applyView, setTab } = router;
+  const instanceId = (metaQuery.data as Meta | undefined)?.instanceId;
+  const motion = useMotionPreference(instanceId);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const stored = window.localStorage.getItem(THEME_KEY);
     if (stored === 'light' || stored === 'dark') return stored;
@@ -28,22 +45,24 @@ export default function App() {
     return [0, 5, 10, 30, 60].includes(stored) ? stored : 30;
   });
   const [refreshSignal, setRefreshSignal] = useState(0);
+  const [elevationOpen, setElevationOpen] = useState(false);
+  const [elevationBusy, setElevationBusy] = useState(false);
+  const [elevationError, setElevationError] = useState<string | undefined>(undefined);
   const [status, setStatus] = useState<{ lastUpdated?: string; busy: number; refreshing: boolean }>({
     busy: 0,
     refreshing: false,
   });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastId = useRef(0);
-
-  useEffect(() => {
-    const onHash = () => setTab(readTab());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
-
-  useEffect(() => {
-    writeFilters(filters);
-  }, [filters]);
+  /** F3.6: the palette is shell state; the rows it searches come from the list. */
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const loadedJobs = useRef<Job[]>([]);
+  /** L5: bumped when a view is saved/deleted, so the palette re-reads this browser's views. */
+  const [viewsVersion, setViewsVersion] = useState(0);
+  /** M8: the URL as selectable text when neither clipboard path works on this origin. */
+  const [copyFallback, setCopyFallback] = useState<string | null>(null);
+  /** F3.7: the shell's one polite region and one assertive region. */
+  const live = useLiveRegion();
 
   useEffect(() => {
     window.localStorage.setItem(THEME_KEY, theme);
@@ -55,7 +74,8 @@ export default function App() {
 
   const notify = useCallback((tone: ToastTone, title: string, detail?: string) => {
     toastId.current += 1;
-    setToasts((current) => [...current.slice(-3), { id: toastId.current, tone, title, detail }]);
+    // F4.7: newest on top, capped at TOAST_LIMIT — the viewport enforces the cap again.
+    setToasts((current) => [...current.slice(-(TOAST_LIMIT - 1)), { id: toastId.current, tone, title, detail }]);
   }, []);
 
   const dismiss = useCallback((id: number) => {
@@ -70,23 +90,171 @@ export default function App() {
     );
   }, []);
 
-  const changeTab = (next: string) => {
-    setTab(next);
-    writeTab(next);
+  const enableWrites = useCallback(async (minutes: number, reason: string, ticket: string) => {
+    setElevationBusy(true);
+    setElevationError(undefined);
+    try {
+      const result = await grantElevation(minutes, reason, ticket);
+      setElevationOpen(false);
+      await metaQuery.refetch();
+      notify('success', 'Writes enabled', result.changed
+        ? 'Recorded in the audit trail. The window lapses on its own.'
+        : 'No change.');
+    } catch (error) {
+      setElevationError(error instanceof ApiError ? error.message : 'The elevation failed.');
+    } finally {
+      setElevationBusy(false);
+    }
+  }, [metaQuery, notify]);
+
+  const disableWrites = useCallback(async () => {
+    setElevationBusy(true);
+    try {
+      await revokeElevation();
+      await metaQuery.refetch();
+      notify('success', 'Writes disabled', 'Read-only mode is in force again.');
+    } catch (error) {
+      notify('error', 'Could not disable writes', error instanceof ApiError ? error.message : undefined);
+    } finally {
+      setElevationBusy(false);
+    }
+  }, [metaQuery, notify]);
+
+  const changeTab = (next: string) => router.setTab(next);
+
+  // `/` jumps to the job search box from anywhere in the shell. Wired here so the
+  // shortcut exists on every tab, and scoped in `useShellShortcuts` so it never fires
+  // while typing or while a dialog has the keyboard.
+  const onSearchShortcut = useCallback(() => {
+    focusJobSearch();
+  }, []);
+  const togglePalette = useCallback(() => {
+    setPaletteOpen((open) => !open);
+  }, []);
+  useShellShortcuts({ onSearch: onSearchShortcut, onPalette: togglePalette });
+
+  /**
+   * The palette's static half: views, tabs, refresh, appearance and copy-link.
+   *
+   * L5: memoised on the things that can change it. It used to be called inline in JSX, so every
+   * keystroke in the search box and every poll re-read localStorage, re-parsed every saved view
+   * and rebuilt ~20 closures, invalidating `CommandPalette`'s own memo each time.
+   */
+  const paletteCommands = useMemo<PaletteEntry[]>(() => {
+    const commands: PaletteEntry[] = [];
+    if (!metaQuery.data) return commands;
+    allViews(readSavedViews(instanceId)).forEach((view) => {
+      commands.push({
+        id: `view:${view.id}`,
+        label: `View · ${view.name}`,
+        hint: view.description,
+        keywords: `view ${view.id}`,
+        group: 'Views',
+        kind: 'command',
+        run: () => applyView(applyViewFilters(view, filters), view.id),
+      });
+    });
+    TABS.forEach((next) => {
+      commands.push({
+        id: `tab:${next}`,
+        label: `Go to ${next}`,
+        hint: 'section',
+        keywords: `tab ${next} navigate`,
+        group: 'Navigate',
+        kind: 'command',
+        run: () => setTab(next),
+      });
+    });
+    commands.push({
+      id: 'command:refresh',
+      label: 'Refresh now',
+      hint: 'jobs, statistics and the open job',
+      keywords: 'reload refresh',
+      group: 'Commands',
+      kind: 'command',
+      run: () => setRefreshSignal((value) => value + 1),
+    });
+    commands.push({
+      id: 'command:theme',
+      label: `Switch to the ${theme === 'dark' ? 'light' : 'dark'} theme`,
+      group: 'Appearance',
+      kind: 'command',
+      run: () => setTheme((value) => (value === 'dark' ? 'light' : 'dark')),
+    });
+    MOTION_LEVELS.forEach((level) => {
+      commands.push({
+        id: `motion:${level}`,
+        label: `Motion · ${level}`,
+        hint: motion.requested === level ? 'current' : undefined,
+        keywords: 'motion animation reduce',
+        group: 'Appearance',
+        kind: 'command',
+        run: () => motion.set(level),
+      });
+    });
+    commands.push({
+      id: 'command:copy-link',
+      label: 'Copy link to this view',
+      hint: 'the address bar, filters and all',
+      keywords: 'copy link share url',
+      group: 'Commands',
+      kind: 'command',
+      run: () => {
+        // M8: never `navigator.clipboard?.writeText(...).then(...)` — on plain HTTP the object is
+        // absent, `undefined.then` throws and the command silently does nothing.
+        const url = window.location.href;
+        void copyText(url).then((ok) => {
+          if (ok) {
+            setCopyFallback(null);
+            notify('success', 'Link copied');
+            return;
+          }
+          setCopyFallback(url);
+          notify('info', 'Copy is unavailable on this origin', 'Select the link shown below instead.');
+        });
+      },
+    });
+    return commands;
+  }, [applyView, filters, instanceId, metaQuery.data, motion.requested, motion.set, notify, setTab, theme, viewsVersion]);
+
+  const registerJobs = useCallback((jobs: Job[]) => {
+    loadedJobs.current = jobs;
+  }, []);
+
+  /**
+   * F3.6: the palette searches every job in every scope, not only the loaded page. The callback is
+   * stable so the palette's debounce effect does not restart on every render.
+   */
+  const searchJobs = useCallback(async (query: string, signal: AbortSignal) => {
+    const page = await fetchJobs({ scope: 'all', q: query, limit: 8 }, signal);
+    return page.jobs;
+  }, []);
+
+  const changeFilters = (next: Filters) => {
+    // Typing in the search box rewrites the current entry so Back does not walk
+    // through every keystroke; every other filter change is a deliberate move and
+    // gets its own entry, so Back returns to the previous window/scope.
+    router.setFilters(next, { replace: filtersEqualExceptQuery(filters, next) });
   };
 
   if (metaQuery.isLoading) {
-    return <LoadingScreen />;
+    return <LoadingScreen motion={motion.effective} />;
   }
 
   if (metaQuery.error) {
-    return <AccessScreen error={metaQuery.error} />;
+    return <AccessScreen error={metaQuery.error} motion={motion.effective} />;
   }
 
   const meta = metaQuery.data as Meta;
+  const edge = healthQuery.data?.edge;
+  const edgeFailed = edge?.status === 'FAIL' && !edgeDismissed;
 
   return (
-    <div className={`ajm-shell ${theme === 'dark' ? 'ajm-shell--dark' : ''}`} data-theme={theme}>
+    <div
+      className={`ajm-shell ${theme === 'dark' ? 'ajm-shell--dark' : ''}`}
+      data-theme={theme}
+      data-motion={motion.effective}
+    >
       <Header
         meta={meta}
         tab={tab}
@@ -97,18 +265,68 @@ export default function App() {
         onAutoRefresh={setAutoRefresh}
         theme={theme}
         onTheme={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))}
+        motion={motion.requested}
+        motionOsOverride={motion.osOverride}
+        onMotion={motion.set}
         lastUpdated={status.lastUpdated}
         busy={status.busy}
+        elevationBusy={elevationBusy}
+        onPalette={() => setPaletteOpen(true)}
+        onEnableWrites={() => {
+          setElevationError(undefined);
+          setElevationOpen(true);
+        }}
+        onDisableWrites={disableWrites}
       />
 
+      {edgeFailed ? (
+        <div className="ajm-banner ajm-banner--error ajm-banner--shell" role="alert" data-edge-banner="FAIL">
+          <AlertTriangle size={16} />
+          <div>
+            <strong>The API is reachable anonymously at the edge.</strong>
+            <span>{edge?.detail} ({edge?.url})</span>
+          </div>
+          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => setEdgeDismissed(true)}>
+            <X size={14} /> Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      {/* M8: neither clipboard path worked (plain HTTP, denied permission). A read-only input is
+          selectable with the keyboard, so the link is still copyable by hand. */}
+      {copyFallback ? (
+        <div className="ajm-banner ajm-banner--info ajm-banner--shell" role="status" data-copy-fallback="">
+          <div>
+            <strong>The link could not be copied automatically.</strong>
+            <input
+              className="ajm-copy-fallback"
+              readOnly
+              value={copyFallback}
+              aria-label="Link to this view"
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </div>
+          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => setCopyFallback(null)}>
+            <X size={14} /> Dismiss
+          </button>
+        </div>
+      ) : null}
+
       {tab === 'audit' ? <AuditView meta={meta} notify={notify} /> : null}
-      {tab === 'vendors' ? <VendorsView meta={meta} /> : null}
       {tab === 'about' ? <AboutView meta={meta} /> : null}
-      {tab === 'jobs' || !['audit', 'vendors', 'about'].includes(tab) ? (
+      {tab === 'jobs' || !['audit', 'about'].includes(tab) ? (
         <JobsPage
           meta={meta}
           filters={filters}
-          onFilters={setFilters}
+          onFilters={changeFilters}
+          view={route.view}
+          onApplyView={router.applyView}
+          onJobs={registerJobs}
+          onViewsChanged={() => setViewsVersion((value) => value + 1)}
+          onAnnounce={live.announce}
+          jobId={jobId}
+          onOpenJob={(id) => router.openJob(id)}
+          onCloseJob={() => router.closeJob()}
           autoRefresh={autoRefresh}
           refreshSignal={refreshSignal}
           onStatus={onStatus}
@@ -123,14 +341,35 @@ export default function App() {
         </span>
       </footer>
 
+      <ElevationDialog
+        open={elevationOpen}
+        maxMinutes={meta.elevation?.maxMinutes ?? 120}
+        minReasonLength={meta.limits.minReasonLength}
+        busy={elevationBusy}
+        error={elevationError}
+        onCancel={() => setElevationOpen(false)}
+        onConfirm={enableWrites}
+      />
+
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
+
+      <LiveRegions polite={live.polite} assertive={live.assertive} />
+
+      <CommandPalette
+        open={paletteOpen}
+        commands={paletteCommands}
+        jobs={loadedJobs.current}
+        onSearchJobs={searchJobs}
+        onOpenJob={(job) => router.openJob(job.id)}
+        onClose={() => setPaletteOpen(false)}
+      />
     </div>
   );
 }
 
-function LoadingScreen() {
+function LoadingScreen({ motion }: { motion: MotionLevel }) {
   return (
-    <div className="ajm-shell ajm-shell--loading">
+    <div className="ajm-shell ajm-shell--loading" data-motion={motion}>
       <div className="ajm-loading-card">
         <div className="ajm-brand__mark">JM</div>
         <div>
@@ -145,11 +384,11 @@ function LoadingScreen() {
   );
 }
 
-function AccessScreen({ error }: { error: Error }) {
+function AccessScreen({ error, motion }: { error: Error; motion: MotionLevel }) {
   const apiError = error instanceof ApiError ? error : undefined;
   const unauthorized = apiError?.status === 401;
   return (
-    <div className="ajm-shell ajm-shell--centered">
+    <div className="ajm-shell ajm-shell--centered" data-motion={motion}>
       <div className="ajm-access-card">
         <div className="ajm-access-card__icon">
           {unauthorized ? <LogIn size={26} /> : <ShieldAlert size={26} />}
@@ -158,13 +397,13 @@ function AccessScreen({ error }: { error: Error }) {
         <p>
           {unauthorized
             ? 'Your session is not authenticated. Sign in to the author instance and reload this page.'
-            : 'Your user is not a member of a Jobs console group. Ask an AEM administrator to add you to one of these groups:'}
+            : 'Your user is not a member of a group listed in this console\u2019s configuration. The add-on ships no groups of its own — ask an AEM administrator to add your group to one of these keys (AEM Job Manager OSGi configuration):'}
         </p>
         {!unauthorized ? (
           <ul className="ajm-access-groups">
-            <li><code>aem-job-manager-viewers</code><span>read jobs and details</span></li>
-            <li><code>aem-job-manager-operators</code><span>stop, retry and requeue</span></li>
-            <li><code>aem-job-manager-admins</code><span>remove history and audit</span></li>
+            <li><code>viewerGroups</code><span>read jobs and details</span></li>
+            <li><code>operatorGroups</code><span>stop, retry and requeue</span></li>
+            <li><code>adminGroups</code><span>remove history and read audit</span></li>
           </ul>
         ) : null}
         {apiError && apiError.status >= 500 ? (

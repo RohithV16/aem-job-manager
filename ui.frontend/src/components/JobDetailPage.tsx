@@ -1,0 +1,465 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowLeft, CalendarClock, Copy, Download, RefreshCcw, RotateCcw, Square, Trash2 } from 'lucide-react';
+import type { Capabilities, Job, JobActionName, Phase } from '../api/types';
+import { formatDate, formatDuration, shortId, stateLabel } from '../lib/format';
+import { JOB_LIST_TITLE, jobDocumentTitle } from '../lib/route';
+import {
+  ACTION_LABEL,
+  JOB_ACTIONS,
+  blockedTitle,
+  canAct,
+  reasonFor,
+  reasonLabel,
+} from '../lib/actions';
+import { StatusPill } from './StatusPill';
+import { ProgressBar } from './ProgressBar';
+import { EmptyState } from './EmptyState';
+
+type Tab = 'phases' | 'logs' | 'properties';
+type Action = JobActionName;
+
+const ACTION_ICON: Record<Action, typeof Square> = {
+  STOP: Square,
+  RETRY: RotateCcw,
+  REQUEUE: RotateCcw,
+  REMOVE: Trash2,
+  SCHEDULE: CalendarClock,
+};
+
+const PHASE_TONE: Record<Phase['status'], string> = {
+  COMPLETED: 'success',
+  IN_PROGRESS: 'active',
+  FAILED: 'danger',
+  PENDING: 'muted',
+};
+
+function phaseTitle(phase: Phase): string {
+  return phase.detail || phase.message || `Step ${phase.number}`;
+}
+
+export function JobDetailPage({
+  jobId,
+  job,
+  loading,
+  busy,
+  missing,
+  error,
+  capabilities,
+  onBack,
+  onOpenJob,
+  onAction,
+  onRefresh,
+  onNotify,
+}: {
+  /** The id from the route (`?job=`); shown when the job cannot be resolved. */
+  jobId?: string;
+  job?: Job;
+  loading: boolean;
+  /** A refresh is in flight (the retry button reports it). */
+  busy?: boolean;
+  /** The query settled without a job: unknown, expired or removed. */
+  missing?: boolean;
+  error?: string;
+  capabilities: Capabilities;
+  onBack: () => void;
+  /** F2.1: open the other end of a lineage link without leaving the console. */
+  onOpenJob: (jobId: string) => void;
+  onAction: (job: Job, action: Action) => void;
+  onRefresh: () => void;
+  onNotify: (tone: 'success' | 'error' | 'info', title: string, detail?: string) => void;
+}) {
+  const [tab, setTab] = useState<Tab>('phases');
+  /** The list's title, captured on the way in and put back on the way out. */
+  const previousTitle = useRef(document.title);
+
+  useEffect(() => () => {
+    document.title = previousTitle.current;
+  }, []);
+
+  // Entering the detail moves focus to the way out, so a keyboard user is never
+  // left on the list the route has just replaced. The button carries `data-autofocus`.
+  useEffect(() => {
+    const back = document.querySelector<HTMLElement>('.ajm-jobdetail [data-autofocus]');
+    back?.focus({ preventScroll: true });
+  }, [jobId]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      // The AEM shell keeps its own Coral dialog wrapper in the DOM permanently, so guard on the
+      // console's confirm dialog specifically - otherwise Escape never reaches this handler.
+      if (document.querySelector('.ajm-modal[role="dialog"][aria-modal="true"]')) return;
+      onBack();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onBack]);
+
+  useEffect(() => {
+    if (job?.topicLabel) document.title = jobDocumentTitle(job.topicLabel);
+    else if (missing) document.title = 'Job not available · AEM Job Manager';
+    else document.title = JOB_LIST_TITLE;
+  }, [job?.topicLabel, missing]);
+
+  const phases = job?.phases ?? [];
+  const logs = job?.progressLog ?? [];
+  const properties = useMemo(
+    () => Object.entries(job?.properties ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    [job?.properties],
+  );
+
+  // Every affordance comes from the server's matrix; the capability check stays as the second
+  // gate so a viewer never sees a button their request would be refused for.
+  const available = job ? JOB_ACTIONS.filter((next) => canAct(job, next, capabilities)) : [];
+  const blocked = job ? JOB_ACTIONS.filter((next) => !canAct(job, next, capabilities)) : [];
+  const blockedReasons = job
+    ? blocked.map((next) => reasonFor(job, next, capabilities)).filter((reason): reason is NonNullable<typeof reason> => Boolean(reason))
+    : [];
+  const distinctReasons = [...new Set(blockedReasons)];
+  const blockedNote = job
+    ? blocked.map((next) => blockedTitle(job, next, capabilities)).join(' · ')
+    : '';
+  const blockedSummary =
+    distinctReasons.length === 0
+      ? ''
+      : distinctReasons.length === 1
+        ? reasonLabel(distinctReasons[0])
+        : `${blocked.length} actions unavailable`;
+
+  const copy = async (value: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      onNotify('success', `${what} copied`);
+    } catch {
+      onNotify('error', `Could not copy ${what.toLowerCase()}`);
+    }
+  };
+
+  const downloadLog = () => {
+    if (!job) return;
+    const blob = new Blob([logs.join('\n')], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `job-${shortId(job.id)}-log.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <main className="ajm-main ajm-jobdetail">
+      <div className="ajm-jobdetail__bar">
+        <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack} data-autofocus>
+          <ArrowLeft size={15} aria-hidden /> Back to jobs
+        </button>
+        <div className="ajm-jobdetail__bar-actions">
+          <button
+            type="button"
+            className={`ajm-icon-button${loading ? ' ajm-icon-button--spin' : ''}`}
+            onClick={onRefresh}
+            disabled={loading}
+            aria-label={loading ? 'Refreshing job' : 'Refresh job'}
+            title={loading ? 'Refreshing…' : 'Refresh job'}
+          >
+            <RefreshCcw size={15} aria-hidden />
+          </button>
+          {available.map((next) => {
+            const Icon = ACTION_ICON[next];
+            const tone = next === 'STOP' || next === 'REMOVE' ? ' ajm-button--danger' : '';
+            return (
+              <button
+                key={next}
+                type="button"
+                className={`ajm-button${tone}`}
+                data-action={next}
+                title={`${ACTION_LABEL[next]} this job`}
+                onClick={() => job && onAction(job, next)}
+              >
+                <Icon size={14} aria-hidden /> {ACTION_LABEL[next]}
+              </button>
+            );
+          })}
+          {blockedSummary ? (
+            <span
+              className="ajm-actionnote"
+              data-blocked-actions={blocked.join(',')}
+              title={blockedNote}
+            >
+              {blockedSummary}
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      {error && job ? (
+        <div className="ajm-banner ajm-banner--error" role="alert">
+          {error}
+        </div>
+      ) : null}
+
+      {!job ? (
+        loading ? (
+          <p className="ajm-jobdetail__loading">Loading job…</p>
+        ) : missing ? (
+          <EmptyState
+            icon={<AlertTriangle size={22} aria-hidden />}
+            title="This job is no longer available"
+            message={
+              jobId
+                ? `Nothing in the job history matches “${shortId(jobId)}”. It may have been removed, or it has fallen outside the retained window.${error ? ` (${error})` : ''}`
+                : `The linked job could not be opened.${error ? ` (${error})` : ''}`
+            }
+            action={
+              <>
+                <button type="button" className="ajm-button ajm-button--primary" onClick={onBack}>
+                  <ArrowLeft size={14} aria-hidden /> Back to jobs
+                </button>
+                <button
+                  type="button"
+                  className="ajm-button ajm-button--ghost"
+                  onClick={onRefresh}
+                  disabled={busy}
+                >
+                  <RefreshCcw size={14} aria-hidden /> {busy ? 'Retrying…' : 'Retry'}
+                </button>
+              </>
+            }
+          />
+        ) : null
+      ) : (
+        <>
+          <header className="ajm-jobdetail__head">
+            <div className="ajm-jobdetail__eyebrow">
+              <StatusPill state={job.state} />
+              {job.slingState && job.slingState !== job.state ? (
+                <span className="ajm-chip ajm-chip--rawstate" title={`Raw Sling state ${job.slingState}`}>
+                  Sling · {stateLabel(job.slingState)}
+                </span>
+              ) : null}
+              {job.vendorId ? <span className="ajm-chip">{job.vendorId}</span> : null}
+              <button
+                type="button"
+                className="ajm-jobdetail__id"
+                title={`Copy job id ${job.id}`}
+                onClick={() => copy(job.id, 'Job id')}
+              >
+                {shortId(job.id)} <Copy size={12} aria-hidden />
+              </button>
+            </div>
+            <h1>{job.topicLabel || job.topic}</h1>
+            <p className="ajm-jobdetail__topic ajm-mono">{job.topic}</p>
+            {job.requeuedFrom ? (
+              <p className="ajm-jobdetail__lineage">
+                Requeued from{' '}
+                <button type="button" className="ajm-link ajm-mono" onClick={() => onOpenJob(job.requeuedFrom as string)}>
+                  {shortId(job.requeuedFrom)}
+                </button>
+                {job.requeuedBy ? ` by ${job.requeuedBy}` : ''}
+                {job.requeuedAt ? ` · ${formatDate(job.requeuedAt)}` : ''}
+                {job.rootJobId && job.rootJobId !== job.requeuedFrom ? (
+                  <>
+                    {' '}· root{' '}
+                    <button type="button" className="ajm-link ajm-mono" onClick={() => onOpenJob(job.rootJobId as string)}>
+                      {shortId(job.rootJobId)}
+                    </button>
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+            {job.requeuedAs ? (
+              <p className="ajm-jobdetail__lineage">
+                Requeued as{' '}
+                <button type="button" className="ajm-link ajm-mono" onClick={() => onOpenJob(job.requeuedAs as string)}>
+                  {shortId(job.requeuedAs)}
+                </button>
+              </p>
+            ) : null}
+          </header>
+
+          {job.queueState && (job.queueState.suspended || job.queueState.noHandler || job.queueState.explanation) ? (
+            <div className="ajm-banner ajm-banner--warning" role="status" data-queue-state={job.queueState.name}>
+              <AlertTriangle size={16} />
+              <div>
+                <strong>Not processing now</strong>
+                <span>{job.queueState.explanation ?? 'The queue is not processing this job.'}</span>
+                <span className="ajm-muted">
+                  Queue {job.queueState.name} · {job.queueState.pending} pending · {job.queueState.active} active
+                  {job.queueState.maxParallel ? ` · max ${job.queueState.maxParallel} parallel` : ''}
+                  {job.queueState.maxRetries ? ` · ${job.queueState.maxRetries} retries` : ''}
+                  {job.targetInstance ? ` · assigned to ${job.targetInstance}` : ''}
+                </span>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="ajm-jobdetail__progress">
+            <ProgressBar step={job.progressStep} steps={job.progressSteps} percent={job.progressPercent} state={job.state} label="Job progress" />
+            <span className="ajm-muted">
+              {job.progressSteps > 0
+                ? `${job.progressStep} of ${job.progressSteps} steps`
+                : job.state === 'ACTIVE'
+                  ? 'No step count reported by this job'
+                  : stateLabel(job.state)}
+            </span>
+            {job.progressEta ? <span className="ajm-muted">ETA {formatDate(job.progressEta)}</span> : null}
+          </div>
+
+          <div className="ajm-jobdetail__layout">
+            <section className="ajm-jobdetail__main" aria-label="Job details">
+              <div className="ajm-tabs ajm-tabs--detail" role="tablist" aria-label="Job detail sections">
+                {(
+                  [
+                    ['phases', 'Phases', phases.length],
+                    ['logs', 'Logs', logs.length],
+                    ['properties', 'Properties', properties.length],
+                  ] as Array<[Tab, string, number]>
+                ).map(([key, label, count]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    id={`ajm-detail-tab-${key}`}
+                    aria-selected={tab === key}
+                    aria-controls={`ajm-detail-panel-${key}`}
+                    className={`ajm-tab${tab === key ? ' ajm-tab--active' : ''}`}
+                    onClick={() => setTab(key)}
+                  >
+                    {label} <span className="ajm-tab__count">{count}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div
+                className="ajm-jobdetail__panel"
+                role="tabpanel"
+                id={`ajm-detail-panel-${tab}`}
+                aria-labelledby={`ajm-detail-tab-${tab}`}
+              >
+                {tab === 'phases' ? (
+                  phases.length ? (
+                    <ol className="ajm-phase-cards">
+                      {phases.map((phase) => (
+                        <li key={phase.number} className={`ajm-phase-card ajm-phase-card--${PHASE_TONE[phase.status]}`}>
+                          <span className="ajm-phase-card__index">{phase.number}</span>
+                          <div className="ajm-phase-card__body">
+                            <strong>{phaseTitle(phase)}</strong>
+                            {phase.message && phase.message !== phaseTitle(phase) ? (
+                              <span className="ajm-phase-card__message">{phase.message}</span>
+                            ) : null}
+                          </div>
+                          <span className={`ajm-phase-card__status ajm-phase-card__status--${PHASE_TONE[phase.status]}`}>
+                            {phase.status.replace('_', ' ').toLowerCase()}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <EmptyState
+                      title="No phases recorded"
+                      message="This job does not report a progress step count or Phase N: markers, so there is nothing to break down."
+                    />
+                  )
+                ) : null}
+
+                {tab === 'logs' ? (
+                  logs.length ? (
+                    <>
+                      <div className="ajm-jobdetail__panel-actions">
+                        <button type="button" className="ajm-button ajm-button--ghost" onClick={downloadLog}>
+                          <Download size={14} aria-hidden /> Download log
+                        </button>
+                        <button
+                          type="button"
+                          className="ajm-button ajm-button--ghost"
+                          onClick={() => copy(logs.join('\n'), 'Log')}
+                        >
+                          <Copy size={14} aria-hidden /> Copy log
+                        </button>
+                      </div>
+                      <pre className="ajm-logbox ajm-logbox--tall">{logs.join('\n')}</pre>
+                    </>
+                  ) : (
+                    <EmptyState title="No progress log" message="This job did not write any progress log lines." />
+                  )
+                ) : null}
+
+                {tab === 'properties' ? (
+                  properties.length ? (
+                    <table className="ajm-props">
+                      <tbody>
+                        {properties.map(([key, value]) => (
+                          <tr key={key}>
+                            <th scope="row">{key}</th>
+                            <td className="ajm-mono">{value}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <EmptyState title="No properties" message="This job carries no readable properties." />
+                  )
+                ) : null}
+              </div>
+            </section>
+
+            <aside className="ajm-jobdetail__side" aria-label="Job metadata">
+              <h2>Metadata</h2>
+              <dl className="ajm-kv">
+                <div>
+                  <dt>State</dt>
+                  <dd>{stateLabel(job.state)}</dd>
+                </div>
+                <div>
+                  <dt>Queue</dt>
+                  <dd>{job.queue || '—'}</dd>
+                </div>
+                <div>
+                  <dt>Created</dt>
+                  <dd>{formatDate(job.created)}</dd>
+                </div>
+                <div>
+                  <dt>Started</dt>
+                  <dd>{formatDate(job.started)}</dd>
+                </div>
+                <div>
+                  <dt>Finished</dt>
+                  <dd>{formatDate(job.finished)}</dd>
+                </div>
+                <div>
+                  <dt>Duration</dt>
+                  <dd>{job.duration || formatDuration(job.durationMs)}</dd>
+                </div>
+                <div>
+                  <dt>Retries</dt>
+                  <dd>
+                    {job.retryCount} of {job.numberOfRetries}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Progress</dt>
+                  <dd>
+                    {job.progressPercent === undefined || job.progressPercent === null
+                      ? '—'
+                      : `${job.progressPercent}%`}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Job id</dt>
+                  <dd className="ajm-mono ajm-jobdetail__jid" title={job.id}>
+                    {shortId(job.id)}
+                  </dd>
+                </div>
+              </dl>
+              {job.resultMessage ? (
+                <>
+                  <h2>Result</h2>
+                  <p className="ajm-jobdetail__result">{job.resultMessage}</p>
+                </>
+              ) : null}
+            </aside>
+          </div>
+        </>
+      )}
+    </main>
+  );
+}

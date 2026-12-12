@@ -30,9 +30,10 @@ import java.util.Set;
  * /apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=...
  * </pre>
  *
- * <p>This is the same pattern as the M&amp;G jobs dashboard: the read model is a
- * request-scoped Jackson exporter, not a path-bound servlet. Writes and the small
- * meta/audit endpoints remain servlets because they have no natural resource.</p>
+ * <p>This is the same pattern as the M&amp;G jobs dashboard: the read model is a request-scoped
+ * Jackson exporter, not a path-bound servlet. Every read endpoint is an exporter on the same
+ * {@code jcr:content/api} tree; only the three write endpoints and the CSV export are servlets, and
+ * those are bound to the resource type rather than to a path.</p>
  */
 @Model(
         adaptables = SlingHttpServletRequest.class,
@@ -67,24 +68,27 @@ public class JobApiExportModel {
     @OSGiService
     private JobManagerSettings settings;
 
+    @OSGiService
+    private ConsoleContext context;
+
     private Map<String, Object> data = Map.of();
 
     @PostConstruct
     private void initialize() {
-        response.setHeader("Cache-Control", "no-store");
-        response.setHeader("X-Content-Type-Options", "nosniff");
+        // One helper, one directive: the list/detail exporter and the servlets must not disagree.
+        ApiSupport.noStore(response);
         try {
-            JobDtos.Capabilities capabilities = roleResolver.capabilities(request.getResourceResolver());
-            if (!capabilities.canView()) {
-                response.setStatus(403);
-                data = error("FORBIDDEN", "You are not a member of a Jobs console group.");
-                return;
-            }
+            // requireView, not capabilities(): it enforces the IMS org binding and the role gate in
+            // one place. Calling the role resolver directly here silently skipped the IMS binding,
+            // so a denied IMS org still received the full job list from this endpoint.
+            JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
+            long started = System.currentTimeMillis();
             boolean detail = RESOURCE_TYPE_DETAIL.equals(request.getResource().getResourceType())
                     || request.getParameter("id") != null;
             Object result = detail
                     ? queryService.detail(request.getParameter("id"), capabilities)
                     : queryService.list(query(), capabilities);
+            recordRead(capabilities, detail, result, started);
             data = Json.MAPPER.convertValue(result, new TypeReference<Map<String, Object>>() { });
             response.setStatus(200);
         } catch (ApiException exception) {
@@ -93,6 +97,40 @@ public class JobApiExportModel {
         } catch (Exception exception) {
             response.setStatus(500);
             data = error("INTERNAL_ERROR", "The jobs query could not be completed.");
+        }
+    }
+
+    /**
+     * Read auditing, behind the single {@code auditReadOperations} switch (off by default).
+     *
+     * <p>A successful list or detail read is not a security event: at 10-1000 operators the read
+     * rows bury the writes and every page view costs a JCR write. Reads are still counted in
+     * {@code metrics.prom} by {@link ApiRequestFilter}; only the audit row is skipped. Refusals are
+     * recorded by the same filter. An installation that wants the old behaviour turns the flag on.
+     * </p>
+     */
+    private void recordRead(JobDtos.Capabilities capabilities, boolean detail, Object result, long started) {
+        if (!settings.auditReadOperations()) {
+            return;
+        }
+        try {
+            if (detail) {
+                if (!(result instanceof JobDtos.Job job)) {
+                    return;
+                }
+                ApiSupport.record(request, context, capabilities, "VIEW", job.id(), job.topic(), "OK",
+                        "Opened job detail.", started,
+                        Map.of("state", job.state() == null ? "" : job.state()));
+                return;
+            }
+            if (result instanceof JobDtos.ListResponse page) {
+                ApiSupport.record(request, context, capabilities, "LIST", null, null, "OK",
+                        "Listed jobs.", started,
+                        Map.of("returned", Integer.toString(page.pagination().returned()),
+                                "available", Integer.toString(page.pagination().available())));
+            }
+        } catch (RuntimeException exception) {
+            // A failed read-audit write must not break the read itself.
         }
     }
 
@@ -108,14 +146,21 @@ public class JobApiExportModel {
         String search = param("q", "");
         String sort = param("sort", "created");
         String order = param("order", "desc");
-        int limit = intParam("limit", settings.defaultLimit());
-        int cursor = intParam("cursor", 0);
+        String cursor = param("cursor", null);
         boolean includeDetails = booleanParam("includeDetails", false);
+        String group = param("group", null);
+        String fingerprint = param("fingerprint", null);
         Set<String> topics = ApiParams.values(request, "topic");
+        ApiParams.requireKnownStates(request);
         Set<String> states = ApiParams.states(request);
-        return new JobQuery(scope, topics, states, vendor, queue, search,
+        Set<String> rawStates = ApiParams.rawStates(request);
+        Integer requested = optionalInt("limit");
+        int effectiveLimit = Math.max(1, Math.min(
+                requested == null || requested <= 0 ? settings.defaultLimit() : requested,
+                settings.maxLimit()));
+        return new JobQuery(scope, topics, states, rawStates, vendor, queue, search,
                 ApiParams.instant(request, "from"), ApiParams.instant(request, "to"),
-                limit, cursor, sort, order, includeDetails);
+                effectiveLimit, cursor, sort, order, includeDetails, group, fingerprint);
     }
 
     private String param(String name, String fallback) {
@@ -127,6 +172,19 @@ public class JobApiExportModel {
         String value = request.getParameter(name);
         if (value == null || value.isBlank()) {
             return fallback;
+        }
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException exception) {
+            throw ApiException.badRequest(name + " must be an integer.");
+        }
+    }
+
+    /** M1: null when the caller did not send the parameter, so the server default can apply. */
+    private Integer optionalInt(String name) {
+        String value = request.getParameter(name);
+        if (value == null || value.isBlank()) {
+            return null;
         }
         try {
             return Integer.parseInt(value.trim());

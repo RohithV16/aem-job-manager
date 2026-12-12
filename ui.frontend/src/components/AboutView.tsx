@@ -1,13 +1,35 @@
-import { BookOpen, ExternalLink, Github, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, BookOpen, ExternalLink, Github, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
 import type { Meta } from '../api/types';
+import { useDiagnostics, useHealth, useQueue } from '../hooks';
+import { environmentBanner, isMutable, linkEnabled, linkHref, linkReason, probeUnknown, profileLabel, readinessTone } from '../lib/topology';
+import { formatDrainEta, formatDuration, formatRate, formatRatio, healthTone, sloLabel } from '../lib/observability';
 
 export function AboutView({ meta }: { meta: Meta }) {
+  // F1.8: the probe runs server-side; this is the only place an operator can see the answer.
+  // F5.1: the same payload now carries the readiness doctor's rows.
+  const health = useHealth();
+  const queue = useQueue();
+  const [diagnosticsRequested, setDiagnosticsRequested] = useState(false);
+  const diagnostics = useDiagnostics(diagnosticsRequested && meta.capabilities.role === 'admin');
+  const consoleHealth = health.data?.console;
+  const board = queue.data;
+  const edge = health.data?.edge;
+  const report = health.data?.readiness;
+  const tone = readinessTone(report);
+  const banner = environmentBanner(meta);
+  const environment = meta.environment;
+  const topology = meta.topology;
   return (
     <main className="ajm-main">
       <div className="ajm-page-heading">
         <div>
           <h1>About this console</h1>
-          <p>Version {meta.version} · instance {meta.instanceId} · signed in as {meta.user.id}</p>
+          <p>
+            Version {meta.version} · instance {meta.instanceId}
+            {environment?.label ? ` · ${environment.label}` : ''}
+            {environment?.region ? ` (${environment.region})` : ''} · signed in as {meta.user.id}
+          </p>
         </div>
         <div className="ajm-page-heading__actions">
           <a className="ajm-button ajm-button--secondary" href="https://github.com/rohithv16/aem-job-manager" target="_blank" rel="noreferrer">
@@ -18,6 +40,16 @@ export function AboutView({ meta }: { meta: Meta }) {
           </a>
         </div>
       </div>
+
+      {banner ? (
+        <div className="ajm-banner ajm-banner--warning" role="status" data-environment-unresolved="true">
+          <AlertTriangle size={16} />
+          <div>
+            <strong>The environment identity is unresolved.</strong>
+            <span>{banner}</span>
+          </div>
+        </div>
+      ) : null}
 
       <div className="ajm-about-grid">
         <section className="ajm-panel">
@@ -33,10 +65,166 @@ export function AboutView({ meta }: { meta: Meta }) {
             <div><dt>Read-only mode</dt><dd>{yesNo(meta.readOnlyMode)}</dd></div>
           </dl>
           <p className="ajm-muted">
-            Roles come from group membership: <code>aem-job-manager-viewers</code>, <code>aem-job-manager-operators</code>,
-            <code>aem-job-manager-admins</code>. The built-in <code>administrators</code> group is always an administrator.
+            Roles come from group membership. The default groups are <code>aem-job-manager-viewers</code>,{' '}
+            <code>aem-job-manager-operators</code> and <code>aem-job-manager-admins</code>, but the console
+            reads whatever the OSGi configuration names — a deployment can keep its own groups. Only the
+            console admin group (and the local <code>admin</code> user) grants administrator rights; the
+            platform <code>administrators</code> group does not.
           </p>
         </section>
+
+        <section className="ajm-panel" data-readiness-status={tone}>
+          <h2>Readiness</h2>
+          <dl className="ajm-kv">
+            <div>
+              <dt>Doctor</dt>
+              <dd>
+                <span className={`ajm-pill ajm-pill--${tone === 'fail' ? 'failed' : tone === 'warn' ? 'queued' : 'succeeded'}`} data-readiness-status={tone}>
+                  {report ? report.status : 'CHECKING'}
+                </span>
+              </dd>
+            </div>
+            <div><dt>Deployment</dt><dd>{profileLabel(meta)} · tier {topology?.tier ?? 'unknown'}</dd></div>
+            <div><dt>Instance</dt><dd>{topology?.detail ?? 'not reported'}</dd></div>
+            <div><dt>Environment</dt><dd className="ajm-mono">{environment?.label || environment?.id || 'unconfigured'}</dd></div>
+          </dl>
+          {report ? (
+            <ul className="ajm-api-list ajm-readiness">
+              {report.checks.map((check) => (
+                <li key={check.id} data-readiness-check={check.id} data-readiness-row={check.status}>
+                  <code>{check.label}</code>
+                  <span>
+                    <strong className={`ajm-readiness__status ajm-readiness__status--${check.status.toLowerCase()}`}>{check.status}</strong>{' '}
+                    {check.detail}
+                    {check.fix ? <em className="ajm-muted"> Fix: {check.fix}</em> : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="ajm-muted">The readiness doctor has not answered yet.</p>
+          )}
+          <p className="ajm-muted">
+            The same checks run as the <code>AEM Job Manager readiness</code> Sling health check, so a broken
+            group name or an unwritable audit path is a named FAIL row here instead of a 403 on the first write.
+          </p>
+        </section>
+
+
+        <section className="ajm-panel" data-console-health-status={consoleHealth?.status ?? 'LOADING'}>
+          <h2>Console health</h2>
+          <dl className="ajm-kv">
+            <div>
+              <dt>Status</dt>
+              <dd>
+                <span className={`ajm-pill ajm-pill--${healthTone(consoleHealth?.status) === 'ok' ? 'succeeded'
+                  : healthTone(consoleHealth?.status) === 'bad' ? 'failed'
+                    : healthTone(consoleHealth?.status) === 'warn' ? 'queued' : 'neutral'}`}
+                  data-console-health-status={consoleHealth?.status ?? 'LOADING'}>
+                  {consoleHealth?.status ?? 'CHECKING'}
+                </span>
+              </dd>
+            </div>
+            <div><dt>Checks</dt><dd>{consoleHealth ? `${consoleHealth.fail} fail · ${consoleHealth.warn} warn · ${consoleHealth.unknown} unknown` : '—'}</dd></div>
+            <div><dt>Health-check tags</dt><dd className="ajm-mono">{consoleHealth?.tags?.join(', ') ?? 'aem-job-manager-console, aem-job-manager-platform'}</dd></div>
+          </dl>
+          {consoleHealth ? (
+            <ul className="ajm-api-list ajm-readiness">
+              {consoleHealth.rows.map((row) => (
+                <li key={row.id} data-console-check={row.id} data-console-row={row.status}>
+                  <code>{row.label}</code>
+                  <span>
+                    <strong className={`ajm-readiness__status ajm-readiness__status--${row.status.toLowerCase()}`}>{row.status}</strong>{' '}
+                    {row.detail}
+                    <em className="ajm-muted"> ({row.scope})</em>
+                    {row.fix ? <em className="ajm-muted"> Fix: {row.fix}</em> : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="ajm-muted">The console health report has not answered yet.</p>}
+          <p className="ajm-muted">
+            These are the same rows the <code>AEM Job Manager console</code> and{' '}
+            <code>AEM Job Manager platform</code> Sling health checks emit. <code>UNKNOWN</code> means the
+            check could not decide, and it is reported as WARN to the platform — never as OK. Console rows
+            can turn the check CRITICAL; queue and readiness rows can only warn, so a slow AEM is never
+            mistaken for a broken console.
+          </p>
+        </section>
+
+        <section className="ajm-panel" data-queue-slo-state={board?.sloState ?? 'LOADING'}>
+          <h2>Queues and the wait SLO</h2>
+          <dl className="ajm-kv">
+            <div><dt>SLO</dt><dd>{board ? `created → started, ${formatDuration(board.sloMs)} per queue` : '—'}</dd></div>
+            <div><dt>Board state</dt><dd data-queue-slo-state={board?.sloState ?? 'LOADING'}>{board ? sloLabel(board.sloState) : 'CHECKING'}</dd></div>
+          </dl>
+          {board && board.queues.length > 0 ? (
+            <ul className="ajm-api-list ajm-readiness">
+              {board.queues.map((row) => (
+                <li key={row.name} data-queue={row.name} data-queue-slo={row.slo.state}
+                  data-queue-stalled={row.stalled}>
+                  <code>{row.name}</code>
+                  <span>
+                    <strong className={`ajm-readiness__status ajm-readiness__status--${healthTone(row.slo.state)}`}>
+                      {sloLabel(row.slo.state)}
+                    </strong>{' '}
+                    depth {row.depth} · p95 {formatDuration(row.waitP95Ms)} · oldest {formatDuration(row.oldestWaitMs)} ·{' '}
+                    {formatRate(row.completionPerMin)} completed · ETA {formatDrainEta(row.drainEtaSeconds, row.drainEtaCapped)}
+                    {row.stalled ? <strong className="ajm-muted"> · stalled: {row.stallDetail}</strong> : null}
+                    {' · '}burn 5m {formatRatio(row.slo.burnRate5m)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="ajm-muted">
+              {board ? 'No queue has waiting work. That is NO_DATA for the SLO, not a pass.' : 'The queue board has not answered yet.'}
+            </p>
+          )}
+          <p className="ajm-muted">
+            Wait is measured from job creation to processing start for the jobs waiting now: exact for
+            queued jobs, the served wait for active ones. Service time is the queue&apos;s average, not a
+            percentile. Download the same board as <a href={`${window.location.pathname.split('/jcr:content')[0]}/jcr:content/api/queue.csv`}>CSV</a>.
+          </p>
+        </section>
+
+        {meta.capabilities.role === 'admin' ? (
+          <section className="ajm-panel">
+            <h2>Diagnostics</h2>
+            <p className="ajm-muted">
+              Administrator only. The report names the service-user mapping, the audit path and the
+              allowlisted effective settings; it never dumps OSGi configuration values and applies the
+              same redaction as job detail.
+            </p>
+            <button type="button" className="ajm-button ajm-button--secondary"
+              onClick={() => setDiagnosticsRequested(true)} disabled={diagnostics.isFetching}>
+              {diagnostics.isFetching ? 'Running…' : diagnostics.data ? 'Run again' : 'Run diagnostics'}
+            </button>
+            {diagnostics.error ? <p className="ajm-muted">{String(diagnostics.error.message)}</p> : null}
+            {diagnostics.data ? (
+              <>
+                <ul className="ajm-api-list ajm-readiness">
+                  {diagnostics.data.checks.map((check) => (
+                    <li key={check.id} data-diagnostics-check={check.id} data-diagnostics-row={check.status}>
+                      <code>{check.label}</code>
+                      <span>
+                        <strong className={`ajm-readiness__status ajm-readiness__status--${healthTone(check.status)}`}>{check.status}</strong>{' '}
+                        {check.detail}
+                        {check.fix ? <em className="ajm-muted"> Fix: {check.fix}</em> : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <dl className="ajm-kv">
+                  <div><dt>Service user</dt><dd className="ajm-mono">{diagnostics.data.serviceUser.resolvedUser ?? 'unresolved'} ({diagnostics.data.serviceUser.subservice})</dd></div>
+                  <div><dt>Audit probe</dt><dd>{diagnostics.data.audit.probe.status} · residue {String(diagnostics.data.audit.probe.residue)}</dd></div>
+                  <div><dt>Topic catalog</dt><dd>{diagnostics.data.topics.catalogSize}</dd></div>
+                  <div><dt>Emitted config keys</dt><dd className="ajm-mono">{diagnostics.data.settingsKeys.join(', ')}</dd></div>
+                </dl>
+              </>
+            ) : null}
+          </section>
+        ) : null}
 
         <section className="ajm-panel">
           <h2>Query limits</h2>
@@ -55,39 +243,88 @@ export function AboutView({ meta }: { meta: Meta }) {
         </section>
 
         <section className="ajm-panel">
+          <h2>Edge protection</h2>
+          <dl className="ajm-kv">
+            <div>
+              <dt>Probe</dt>
+              <dd data-edge-status={edge?.status ?? 'LOADING'}>
+                {health.isLoading ? 'Checking…' : edge?.status ?? 'Not reported'}
+              </dd>
+            </div>
+            <div><dt>Tested URL</dt><dd className="ajm-mono">{edge?.url || '—'}</dd></div>
+            <div><dt>Detail</dt><dd>{edge?.detail ?? '—'}</dd></div>
+          </dl>
+          <p className="ajm-muted">
+            The server requests this URL without a session. A 2xx means the API is being served through
+            the edge; a login redirect or a 401/403 means it is protected. Unreachable is reported as a
+            warning, never as protection.
+          </p>
+        </section>
+
+        <section className="ajm-panel">
           <h2>API surface</h2>
           <ul className="ajm-api-list">
-            <li><code>GET /bin/aem-job-manager/meta</code><span>topics, vendors, capabilities, limits</span></li>
+            <li><code>GET …/jcr:content/api/meta.model.json</code><span>topics, vendor, capabilities, limits, topology, environment</span></li>
             <li><code>GET …/jcr:content/api/list.model.json</code><span>filtered list + summary + facets (Sling Models exporter)</span></li>
+            <li><code>GET …/jcr:content/api/list.csv</code><span>the same view with owner, site and environment columns</span></li>
             <li><code>GET …/jcr:content/api/detail.model.json?id=</code><span>detail, phases, log, properties (Sling Models exporter)</span></li>
-            <li><code>POST /bin/aem-job-manager/action</code><span>stop · retry · requeue · remove</span></li>
-            <li><code>GET /bin/aem-job-manager/stats</code><span>overall, per-topic, trend history</span></li>
-            <li><code>GET /bin/aem-job-manager/audit</code><span>audit trail (+ CSV export)</span></li>
-            <li><code>GET /bin/aem-job-manager/vendors</code><span>vendor registry + OAG health</span></li>
-            <li><code>GET /bin/aem-job-manager/health</code><span>readiness and bundle version</span></li>
+            <li><code>POST …/jcr:content/api/action</code><span>stop · retry · requeue · remove</span></li>
+            <li><code>GET …/jcr:content/api/stats.model.json</code><span>overall, per-topic, trend history</span></li>
+            <li><code>GET …/jcr:content/api/audit.model.json</code><span>audit trail (CSV at <code>audit.csv</code>)</span></li>
+            <li><code>GET …/jcr:content/api/health.model.json</code><span>readiness, deployment profile and bundle version</span></li>
           </ul>
         </section>
 
         <section className="ajm-panel">
           <h2>Configuration</h2>
-          <p className="ajm-muted">All write actions are also controlled by OSGi kill switches, so a release freeze does not require a code change.</p>
-          <ul className="ajm-links">
-            <li>
-              <a href="/system/console/configMgr/io.github.rohithv16.aem.jobmanager.config.JobManagerConfig" target="_blank" rel="noreferrer">
-                Job Manager configuration <ExternalLink size={12} />
-              </a>
-            </li>
-            <li>
-              <a href="/system/console/configMgr/io.github.rohithv16.aem.jobmanager.config.VendorOagConfig" target="_blank" rel="noreferrer">
-                Vendor / OAG factory configurations <ExternalLink size={12} />
-              </a>
-            </li>
-            <li>
-              <a href="/system/console/bundles" target="_blank" rel="noreferrer">
-                OSGi bundle console <ExternalLink size={12} />
-              </a>
-            </li>
-          </ul>
+          {topology?.selfServiceConfig ? (
+            <p className="ajm-muted">All write actions are also controlled by OSGi kill switches, so a release freeze does not require a code change.</p>
+          ) : probeUnknown(meta) ? (
+            <p className="ajm-muted" data-selfservice-config="unknown">
+              The deployment profile could not be detected, so the instance-admin links are hidden until the
+              probe can prove the platform. This is not the same as a managed platform — see the probe detail
+              above.
+            </p>
+          ) : (
+            <p className="ajm-muted" data-selfservice-config="false">
+              This instance&apos;s configuration and code are managed outside the console; the instance-admin links are hidden.
+            </p>
+          )}
+          {isMutable(meta) ? (
+            <ul className="ajm-links">
+              {linkEnabled(meta, 'configMgr') ? (
+                <li>
+                  <a href={linkHref(meta, 'configMgr', '/system/console/configMgr')} target="_blank" rel="noreferrer">
+                    Job Manager configuration <ExternalLink size={12} />
+                  </a>
+                </li>
+              ) : null}
+              {linkEnabled(meta, 'osgiConsole') ? (
+                <li>
+                  <a href={linkHref(meta, 'osgiConsole', '/system/console/bundles')} target="_blank" rel="noreferrer">
+                    OSGi bundle console <ExternalLink size={12} />
+                  </a>
+                </li>
+              ) : null}
+              {linkEnabled(meta, 'crxDe') ? (
+                <li>
+                  <a href={linkHref(meta, 'crxDe', '/crx/de/index.jsp')} target="_blank" rel="noreferrer">
+                    CRX/DE <ExternalLink size={12} />
+                  </a>
+                </li>
+              ) : null}
+              {linkEnabled(meta, 'packageManager') ? (
+                <li>
+                  <a href={linkHref(meta, 'packageManager', '/crx/packmgr/index.jsp')} target="_blank" rel="noreferrer">
+                    Package manager <ExternalLink size={12} />
+                  </a>
+                </li>
+              ) : null}
+              {!linkEnabled(meta, 'configMgr') && linkReason(meta, 'configMgr')
+                ? <li className="ajm-muted" data-link-hidden="true">{linkReason(meta, 'configMgr')}</li>
+                : null}
+            </ul>
+          ) : null}
         </section>
       </div>
     </main>

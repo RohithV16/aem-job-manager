@@ -1,0 +1,453 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Job, ListResponse, Meta, Summary } from '../api/types';
+import {
+  fetchAudit,
+  fetchDiagnostics,
+  fetchJob,
+  fetchJobs,
+  fetchMeta,
+  fetchQuarantine,
+  fetchScheduled,
+  fetchStats,
+  planAction,
+  postAction,
+  purgeAudit,
+  redrive,
+} from '../api/client';
+import {
+  useAudit,
+  useDiagnostics,
+  useJob,
+  useJobAction,
+  useJobPlan,
+  useJobs,
+  useMeta,
+  usePurgeAudit,
+  useQuarantine,
+  useRedrive,
+  useScheduled,
+  useStats,
+} from '../hooks';
+
+vi.mock('../api/client', () => ({
+  fetchMeta: vi.fn(),
+  fetchJobs: vi.fn(),
+  fetchJob: vi.fn(),
+  fetchStats: vi.fn(),
+  fetchAudit: vi.fn(),
+  fetchScheduled: vi.fn(),
+  fetchQuarantine: vi.fn(),
+  fetchQueue: vi.fn(),
+  fetchDiagnostics: vi.fn(),
+  fetchHealth: vi.fn(),
+  postAction: vi.fn(),
+  planAction: vi.fn(),
+  purgeAudit: vi.fn(),
+  redrive: vi.fn(),
+  cancelSchedule: vi.fn(),
+}));
+
+/* ── fixtures ─────────────────────────────────────────────────────────────── */
+
+const summary = (over: Partial<Summary> = {}): Summary => ({
+  total: 0, active: 0, queued: 0, succeeded: 0, failed: 0, stopped: 0, ...over,
+});
+
+const job = (id: string, over: Partial<Job> = {}): Job => ({
+  id,
+  topic: 'com/acme/import',
+  topicLabel: `Import ${id}`,
+  state: 'FAILED',
+  slingState: 'ERROR',
+  created: '2026-12-11T09:00:00Z',
+  progressStep: 0,
+  progressSteps: 0,
+  retryCount: 0,
+  numberOfRetries: 3,
+  terminal: true,
+  stoppable: false,
+  retryable: true,
+  removable: true,
+  requeueable: true,
+  phases: [],
+  ...over,
+});
+
+function page(options: {
+  ids?: string[]; token?: string; expired?: boolean; available?: number;
+} = {}): ListResponse {
+  const ids = options.ids ?? ['job-1'];
+  return {
+    jobs: ids.map((id) => job(id)),
+    summary: summary({ total: options.available ?? ids.length, failed: ids.length }),
+    topicGroups: {},
+    topics: [],
+    vendors: [],
+    topicStatistics: [],
+    pagination: {
+      returned: ids.length,
+      available: options.available ?? ids.length,
+      hasMore: Boolean(options.token),
+      nextCursorToken: options.token,
+      cursorExpired: options.expired ?? false,
+      truncated: false,
+      generatedAt: '2026-12-11T09:00:00Z',
+    },
+    warnings: [],
+    partial: false,
+    validStates: ['ACTIVE', 'QUEUED', 'FAILED', 'STOPPED', 'SUCCEEDED'],
+    capabilities: {
+      role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true,
+      canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+    },
+    generatedAt: '2026-12-11T09:00:00Z',
+  };
+}
+
+const meta = (over: Partial<Meta> = {}): Meta => ({
+  title: 'Jobs',
+  version: '1.0.0',
+  instanceId: 'test',
+  generatedAt: '2026-12-11T09:00:00Z',
+  csrfTokenUrl: '/libs/granite/csrf/token.json',
+  user: { id: 'admin', role: 'admin' },
+  capabilities: {
+    role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true,
+    canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+  },
+  topics: [],
+  vendors: [],
+  defaults: { scope: 'custom', limit: 100 },
+  limits: { maxLimit: 500, maxBulkActions: 25, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
+  features: {},
+  readOnlyMode: false,
+  runModes: 'author',
+  ...over,
+});
+
+/* ── harness ──────────────────────────────────────────────────────────────── */
+
+let client: QueryClient;
+
+function wrapper({ children }: { children: ReactNode }) {
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+const jobsMock = vi.mocked(fetchJobs);
+
+beforeEach(() => {
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
+  });
+  vi.clearAllMocks();
+  jobsMock.mockResolvedValue(page());
+  vi.mocked(fetchMeta).mockResolvedValue(meta());
+});
+
+afterEach(() => {
+  client.clear();
+  vi.useRealTimers();
+});
+
+/** Let an in-flight promise chain settle without sleeping a fixed number of milliseconds. */
+async function flush() {
+  await act(async () => {
+    // React Query notifies its observers through a zero-delay task; one millisecond of fake time
+    // runs that task and the render it schedules, without moving any meaningful clock forward.
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1);
+  });
+}
+
+/** React Query resolves and notifies across a few microtask turns; give it a handful. */
+async function settle(turns = 4) {
+  for (let turn = 0; turn < turns; turn += 1) await flush();
+}
+
+describe('useJobs — the page chain', () => {
+  it('exposes the head page’s summary, total and rows', async () => {
+    jobsMock.mockResolvedValue(page({ ids: ['job-1', 'job-2'], available: 40 }));
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 0), { wrapper });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.jobs.map((row) => row.id)).toEqual(['job-1', 'job-2']);
+    expect(result.current.loaded).toBe(2);
+    // `available` is the server's total, not the number of rows on screen.
+    expect(result.current.available).toBe(40);
+    expect(result.current.data?.summary.total).toBe(40);
+  });
+
+  it('appends the next page and reports whether more remains', async () => {
+    jobsMock.mockImplementation(async (params) =>
+      params.cursor ? page({ ids: ['job-3'], token: undefined }) : page({ ids: ['job-1'], token: 'c1' }));
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 0), { wrapper });
+    await waitFor(() => expect(result.current.loaded).toBe(1));
+    expect(result.current.hasMore).toBe(true);
+
+    act(() => result.current.fetchNextPage());
+    await waitFor(() => expect(result.current.loaded).toBe(2));
+    expect(result.current.jobs.map((row) => row.id)).toEqual(['job-1', 'job-3']);
+    // The last page handed out no token, so the chain is finished.
+    expect(result.current.hasMore).toBe(false);
+  });
+
+  it('issues one request for a next page even when two triggers fire in the same tick', async () => {
+    jobsMock.mockImplementation(async (params) =>
+      params.cursor ? page({ ids: ['job-3'], token: undefined }) : page({ ids: ['job-1'], token: 'c1' }));
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 0), { wrapper });
+    await waitFor(() => expect(result.current.loaded).toBe(1));
+
+    // The scroll sentinel and the "load more" button, both in one tick (H1).
+    act(() => {
+      result.current.fetchNextPage();
+      result.current.fetchNextPage();
+    });
+    await waitFor(() => expect(result.current.loaded).toBe(2));
+    expect(jobsMock.mock.calls.filter(([params]) => params.cursor === 'c1')).toHaveLength(1);
+  });
+
+  it('asks for nothing more when the server says the list is exhausted', async () => {
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 0), { wrapper });
+    await waitFor(() => expect(result.current.loaded).toBe(1));
+    expect(result.current.hasMore).toBe(false);
+
+    act(() => result.current.fetchNextPage());
+    await flush();
+    expect(jobsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes every loaded page on a poll, so a change below the fold is not frozen', async () => {
+    vi.useFakeTimers();
+    let pageTwoFetches = 0;
+    jobsMock.mockImplementation(async (params) => {
+      if (!params.cursor) return page({ ids: ['job-1'], token: 'c1' });
+      // The second page's job changes state between the first load and the poll.
+      pageTwoFetches += 1;
+      return {
+        ...page({ ids: ['job-2'], token: undefined }),
+        jobs: [job('job-2', { state: pageTwoFetches > 1 ? 'SUCCEEDED' : 'FAILED' })],
+      };
+    });
+
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 5), { wrapper });
+    await settle();
+    expect(result.current.loaded).toBe(1);
+
+    act(() => result.current.fetchNextPage());
+    await settle();
+    expect(result.current.jobs.find((row) => row.id === 'job-2')?.state).toBe('FAILED');
+    const pageTwoCallsBeforePoll = jobsMock.mock.calls.filter(([params]) => params.cursor === 'c1').length;
+
+    // One poll interval: page 0 *and* the held page are re-fetched.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    await settle();
+
+    expect(jobsMock.mock.calls.filter(([params]) => params.cursor === 'c1').length)
+      .toBeGreaterThan(pageTwoCallsBeforePoll);
+    expect(result.current.jobs.find((row) => row.id === 'job-2')?.state).toBe('SUCCEEDED');
+    expect(result.current.jobs.map((row) => row.id)).toEqual(['job-1', 'job-2']);
+  });
+
+  it('drops back to the head page when a held cursor expired, and says which fetch refused it', async () => {
+    jobsMock.mockImplementation(async (params) =>
+      params.cursor
+        ? page({ ids: ['job-2'], expired: true, token: undefined })
+        : page({ ids: ['job-1'], token: 'c1' }));
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 0), { wrapper });
+    await waitFor(() => expect(result.current.loaded).toBe(1));
+
+    act(() => result.current.fetchNextPage());
+    await waitFor(() => expect(result.current.cursorReset).not.toBeNull());
+
+    expect(result.current.cursorReset?.from).toBe('page');
+    // The refused page is gone: the list matches the banner instead of half-applying it (M9).
+    expect(result.current.pages).toHaveLength(1);
+    expect(result.current.loaded).toBe(1);
+  });
+
+  it('reports an expired cursor on the head page without resetting a chain of one', async () => {
+    jobsMock.mockResolvedValue(page({ ids: ['job-1'], expired: true, token: undefined }));
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 0), { wrapper });
+    await waitFor(() => expect(result.current.loaded).toBe(1));
+
+    expect(result.current.cursorExpired).toBe(true);
+    // Nothing to reset: there is only the head page, so no banner is raised.
+    expect(result.current.cursorReset).toBeNull();
+    expect(result.current.pages).toHaveLength(1);
+  });
+
+  it('counts jobs that arrived after the list opened, until the operator acknowledges them', async () => {
+    const later = new Date(Date.now() + 60_000).toISOString();
+    jobsMock.mockResolvedValueOnce(page({ ids: ['job-1'], available: 2 }));
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 0), { wrapper });
+    await waitFor(() => expect(result.current.loaded).toBe(1));
+    expect(result.current.newSinceStart).toBe(0);
+
+    jobsMock.mockResolvedValue({
+      ...page({ ids: ['job-1', 'job-2'], available: 2 }),
+      jobs: [job('job-1'), job('job-2', { created: later })],
+    });
+    act(() => result.current.refetch());
+    await waitFor(() => expect(result.current.loaded).toBe(2));
+    // `job-2` was created after the baseline, so it is new since the operator started.
+    expect(result.current.newSinceStart).toBe(1);
+
+    act(() => result.current.markSeen());
+    await waitFor(() => expect(result.current.newSinceStart).toBe(0));
+  });
+
+  it('surfaces a failed list request as an error instead of an empty table', async () => {
+    jobsMock.mockRejectedValue(new Error('The jobs query failed.'));
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 0), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.error?.message).toBe('The jobs query failed.');
+    expect(result.current.jobs).toEqual([]);
+  });
+});
+
+describe('useMeta — the elevation clock', () => {
+  it('does not poll while no grant is live', async () => {
+    vi.useFakeTimers();
+    renderHook(() => useMeta(), { wrapper });
+    await flush();
+    expect(fetchMeta).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(fetchMeta).toHaveBeenCalledTimes(1);
+  });
+
+  it('polls while a break-glass grant is active, so the banner cannot outlive it', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchMeta).mockResolvedValue(meta({
+      elevation: {
+        allowElevation: true, maxMinutes: 120, active: true, actor: 'admin',
+        reason: 'incident', ticket: 'INC-1', expiresAt: '2026-12-12T12:00:00Z',
+      },
+    }));
+    renderHook(() => useMeta(), { wrapper });
+    await flush();
+    expect(fetchMeta).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(fetchMeta).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('query gates', () => {
+  it('does not fetch a job until there is an id', async () => {
+    const { result, rerender } = renderHook(({ id }: { id: string | null }) => useJob(id, 0), {
+      wrapper,
+      initialProps: { id: null as string | null },
+    });
+    await flush();
+    expect(fetchJob).not.toHaveBeenCalled();
+    expect(result.current.fetchStatus).toBe('idle');
+
+    vi.mocked(fetchJob).mockResolvedValue(job('job-9'));
+    rerender({ id: 'job-9' });
+    await waitFor(() => expect(result.current.data?.id).toBe('job-9'));
+  });
+
+  it('keeps diagnostics, audit, scheduled and quarantine quiet until asked for', async () => {
+    vi.mocked(fetchDiagnostics).mockResolvedValue({} as never);
+    vi.mocked(fetchAudit).mockResolvedValue({ records: [], total: 0, truncated: false });
+    vi.mocked(fetchScheduled).mockResolvedValue({
+      items: [], total: 0, generatedAt: '', readOnlyMode: false, writable: true,
+      canCancel: false, horizonDays: 30, note: '',
+    });
+    vi.mocked(fetchQuarantine).mockResolvedValue({
+      records: [], total: 0, truncated: false, fingerprints: [], generatedAt: '',
+    });
+
+    renderHook(() => {
+      useDiagnostics(false);
+      useAudit({ limit: 10 }, false);
+      useScheduled(false);
+      useQuarantine(false);
+    }, { wrapper });
+    await flush();
+    expect(fetchDiagnostics).not.toHaveBeenCalled();
+    expect(fetchAudit).not.toHaveBeenCalled();
+    expect(fetchScheduled).not.toHaveBeenCalled();
+    expect(fetchQuarantine).not.toHaveBeenCalled();
+  });
+
+  it('does not poll statistics when auto-refresh is off', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchStats).mockResolvedValue({
+      overall: {}, topics: [], history: [], health: {}, capabilities: meta().capabilities, generatedAt: '',
+    });
+    renderHook(() => useStats({ scope: 'custom' }), { wrapper });
+    await flush();
+    expect(fetchStats).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(fetchStats).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('mutations invalidate what they changed', () => {
+  it('invalidates the list, the statistics, the audit trail and every acted-on job', async () => {
+    vi.mocked(postAction).mockResolvedValue({ results: [], success: true, message: 'ok' });
+    const { result } = renderHook(() => useJobAction(), { wrapper });
+    client.setQueryData(['jobs', { scope: 'custom' }], page());
+    client.setQueryData(['stats', { scope: 'custom' }], {});
+    client.setQueryData(['audit', { limit: 10 }], {});
+    client.setQueryData(['job', 'job-1'], job('job-1'));
+    client.setQueryData(['job', 'job-2'], job('job-2'));
+
+    await act(async () => {
+      await result.current.mutateAsync({ action: 'STOP', jobIds: ['job-1', 'job-2'], reason: 'why' });
+    });
+
+    for (const key of [
+      ['jobs', { scope: 'custom' }],
+      ['stats', { scope: 'custom' }],
+      ['audit', { limit: 10 }],
+      ['job', 'job-1'],
+      ['job', 'job-2'],
+    ]) {
+      expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true);
+    }
+    expect(postAction).toHaveBeenCalledWith('STOP', ['job-1', 'job-2'], 'why', undefined, { requestId: undefined });
+  });
+
+  it('invalidates the audit trail after a purge and the scheduled list after a cancel', async () => {
+    vi.mocked(purgeAudit).mockResolvedValue({ removedBuckets: 2, olderThanDays: 90 });
+    client.setQueryData(['audit', {}], {});
+    const purge = renderHook(() => usePurgeAudit(), { wrapper });
+    await act(async () => {
+      await purge.result.current.mutateAsync();
+    });
+    expect(client.getQueryState(['audit', {}])?.isInvalidated).toBe(true);
+
+    vi.mocked(redrive).mockResolvedValue({
+      quarantineId: 'q1', topic: 'com/acme/a', outcome: 'REQUEUED', message: 'ok',
+    });
+    client.setQueryData(['quarantine'], {});
+    const requeue = renderHook(() => useRedrive(), { wrapper });
+    await act(async () => {
+      await requeue.result.current.mutateAsync({ id: 'q1', reason: 'replay' });
+    });
+    expect(client.getQueryState(['quarantine'])?.isInvalidated).toBe(true);
+  });
+
+  it('runs the dry-run plan through the same action endpoint', async () => {
+    vi.mocked(planAction).mockResolvedValue({ action: 'STOP', dryRun: true, items: [], allowed: 0, blocked: 0 });
+    const { result } = renderHook(() => useJobPlan(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ action: 'STOP', jobIds: ['job-1'], at: '2026-12-12T10:00:00Z' });
+    });
+    expect(planAction).toHaveBeenCalledWith('STOP', ['job-1'], '2026-12-12T10:00:00Z');
+  });
+});

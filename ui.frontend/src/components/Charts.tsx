@@ -1,23 +1,4 @@
-import type { Summary } from '../api/types';
 
-export function Sparkline({ values, tone = 'active' }: { values: number[]; tone?: string }) {
-  if (values.length < 2) {
-    return <span className="ajm-sparkline ajm-sparkline--empty" aria-hidden="true" />;
-  }
-  const max = Math.max(...values, 1);
-  const min = Math.min(...values, 0);
-  const range = max - min || 1;
-  const points = values.map((value, index) => {
-    const x = (index / (values.length - 1)) * 100;
-    const y = 26 - ((value - min) / range) * 22;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  return (
-    <svg className={`ajm-sparkline ajm-sparkline--${tone}`} viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={points.join(' ')} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
-}
 
 export function TrendChart({
   history,
@@ -73,51 +54,5 @@ export function TrendChart({
         </text>
       </svg>
     </figure>
-  );
-}
-
-export function StateDonut({ summary }: { summary: Summary }) {
-  const segments = [
-    { key: 'succeeded', value: summary.succeeded, className: 'succeeded' },
-    { key: 'failed', value: summary.failed, className: 'failed' },
-    { key: 'active', value: summary.active, className: 'active' },
-    { key: 'queued', value: summary.queued, className: 'queued' },
-    { key: 'stopped', value: summary.stopped, className: 'stopped' },
-  ];
-  const total = segments.reduce((sum, segment) => sum + segment.value, 0);
-  let offset = 0;
-  const radius = 42;
-  const circumference = 2 * Math.PI * radius;
-  return (
-    <div className="ajm-donut">
-      <svg viewBox="0 0 120 120" role="img" aria-label="Jobs by state">
-        <circle cx="60" cy="60" r={radius} className="ajm-donut__track" />
-        {total > 0
-          ? segments.map((segment) => {
-              if (segment.value === 0) return null;
-              const length = (segment.value / total) * circumference;
-              const element = (
-                <circle
-                  key={segment.key}
-                  cx="60"
-                  cy="60"
-                  r={radius}
-                  className={`ajm-donut__segment ajm-donut__segment--${segment.className}`}
-                  strokeDasharray={`${length} ${circumference - length}`}
-                  strokeDashoffset={-offset}
-                />
-              );
-              offset += length;
-              return element;
-            })
-          : null}
-        <text x="60" y="56" textAnchor="middle" className="ajm-donut__value">
-          {total}
-        </text>
-        <text x="60" y="72" textAnchor="middle" className="ajm-donut__label">
-          jobs
-        </text>
-      </svg>
-    </div>
   );
 }

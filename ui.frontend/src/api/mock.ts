@@ -1,8 +1,12 @@
 import type {
+  ActionReason,
   ActionResponse,
   AuditPage,
   AuditRecord,
+  Diagnostics,
+  QueueBoard,
   Job,
+  JobActionName,
   JobState,
   ListResponse,
   Meta,
@@ -23,16 +27,15 @@ const capabilities = {
   canRequeue: true,
   canViewAudit: true,
   canPurgeAudit: true,
-  canViewVendors: true,
-  canManageVendors: true,
   readOnlyMode: false,
+  writable: true,
 };
 
 const topics = [
   { topic: 'com/example/payments/import', label: 'Payments Import', vendorId: 'acme-payments' },
-  { topic: 'com/example/catalog/sync', label: 'Catalog Sync', vendorId: 'northwind' },
+  { topic: 'com/example/catalog/sync', label: 'Catalog Sync', vendorId: 'acme-payments' },
   { topic: 'com/example/reports/nightly', label: 'Nightly Reports' },
-  { topic: 'com/example/vendor/ingest', label: 'Vendor Ingest', vendorId: 'northwind' },
+  { topic: 'com/example/vendor/ingest', label: 'Vendor Ingest', vendorId: 'acme-payments' },
   { topic: 'org/apache/sling/event/notification', label: 'Platform Notification' },
 ];
 
@@ -40,29 +43,10 @@ const vendors: Vendor[] = [
   {
     id: 'acme-payments',
     name: 'Acme Payments',
-    enabled: true,
-    displayOrder: 10,
     owner: 'Payments integration',
     contact: 'payments-integration@example.com',
     slaMinutes: 60,
-    oagEnabled: true,
-    oagBaseUrl: 'https://oag.example.com',
-    oagHealthPath: '/health',
-    oagAuthType: 'BEARER',
-    credentialsConfigured: true,
     topicPatterns: ['com/example/payments/*'],
-  },
-  {
-    id: 'northwind',
-    name: 'Northwind Data',
-    enabled: true,
-    displayOrder: 20,
-    owner: 'Data platform',
-    contact: 'data-platform@example.com',
-    slaMinutes: 180,
-    oagEnabled: false,
-    credentialsConfigured: false,
-    topicPatterns: ['com/example/catalog/*', 'com/example/vendor/*'],
   },
 ];
 
@@ -70,6 +54,22 @@ function makeJob(index: number, state: JobState, topic: string, label: string, v
   const active = state === 'ACTIVE';
   const queued = state === 'QUEUED';
   const terminal = !active && !queued;
+  // Mirrors JobActionPolicy for a writable admin console, so the mock exercises the same shape of
+  // payload the server sends (allowedActions + blockedReasons, with the legacy flags equal to them).
+  const retryCount = state === 'FAILED' ? 1 : 0;
+  const numberOfRetries = 3;
+  const allowedActions: JobActionName[] = [];
+  const blockedReasons: Partial<Record<JobActionName, ActionReason>> = {};
+  if (active || queued) allowedActions.push('STOP');
+  else blockedReasons.STOP = 'STATE_NOT_STOPPABLE';
+  if ((state === 'FAILED' || state === 'STOPPED') && retryCount < numberOfRetries) allowedActions.push('RETRY');
+  else if (state === 'FAILED' || state === 'STOPPED') blockedReasons.RETRY = 'RETRIES_EXHAUSTED';
+  else blockedReasons.RETRY = 'STATE_NOT_STOPPABLE';
+  if (terminal) allowedActions.push('REQUEUE', 'REMOVE');
+  else {
+    blockedReasons.REQUEUE = 'TERMINAL';
+    blockedReasons.REMOVE = 'TERMINAL';
+  }
   const created = now - (index + 1) * 7 * 60_000;
   const started = active || terminal ? created + 12_000 : undefined;
   const finished = terminal ? started! + (index + 2) * 43_000 : undefined;
@@ -81,6 +81,8 @@ function makeJob(index: number, state: JobState, topic: string, label: string, v
     topicLabel: label,
     vendorId,
     state,
+    // A demo failure is a consumer exception (ERROR); the bucket alone would hide that.
+    slingState: state === 'FAILED' ? 'ERROR' : state,
     created: iso(now - created),
     started: started ? iso(now - started) : undefined,
     finished: finished ? iso(now - finished) : undefined,
@@ -96,13 +98,15 @@ function makeJob(index: number, state: JobState, topic: string, label: string, v
       : state === 'SUCCEEDED'
         ? 'Completed successfully.'
         : undefined,
-    retryCount: state === 'FAILED' ? 1 : 0,
-    numberOfRetries: 3,
+    retryCount,
+    numberOfRetries,
     terminal,
-    stoppable: !terminal,
-    retryable: state === 'FAILED' || state === 'STOPPED',
-    removable: terminal,
-    requeueable: terminal,
+    stoppable: allowedActions.includes('STOP'),
+    retryable: allowedActions.includes('RETRY'),
+    removable: allowedActions.includes('REMOVE'),
+    requeueable: allowedActions.includes('REQUEUE'),
+    allowedActions,
+    blockedReasons,
     phases: [
       { number: 1, message: 'Phase 1: Payload received', detail: 'Payload received', status: 'COMPLETED' },
       { number: 2, message: 'Phase 2: Schema validation', detail: 'Schema validation', status: step >= 2 ? 'COMPLETED' : active ? 'IN_PROGRESS' : 'PENDING' },
@@ -151,16 +155,44 @@ export async function mockMeta(): Promise<Meta> {
     topics,
     vendors,
     defaults: { scope: 'custom', limit: 100 },
-    limits: { maxLimit: 500, maxBulkActions: 25, maxExportRows: 5000 },
-    features: { stop: true, retry: true, remove: true, requeue: true, audit: true, metrics: true, vendorHealth: true },
+    limits: {
+      maxLimit: 500, maxBulkActions: 25, maxExportRows: 5000,
+      minReasonLength: 3, auditRetentionDays: 90,
+    },
+    features: { stop: true, retry: true, remove: true, requeue: true, audit: true, metrics: true },
     readOnlyMode: false,
+    elevation: { allowElevation: true, maxMinutes: 120, active: false, actor: null,
+      reason: null, ticket: null, expiresAt: null },
     runModes: 'author,dev',
+    environment: {
+      id: '', region: '', label: '', configured: false, unresolved: false,
+      detail: 'No environment id is configured; the instance is identified by its Sling id only.',
+    },
+    topology: {
+      profile: 'sdk', tier: 'author', mutableApps: true, selfServiceConfig: true,
+      installPermitted: true, packageManager: true, cloud: false, sdk: true,
+      author: true, publish: false, probeFailed: false,
+      detail: 'run modes author,dev,sdk',
+      links: {
+        osgiConsole: { enabled: true, href: '/system/console' },
+        configMgr: { enabled: true, href: '/system/console/configMgr' },
+        crxDe: { enabled: true, href: '/crx/de/index.jsp' },
+        packageManager: { enabled: true, href: '/crx/packmgr/index.jsp' },
+      },
+    },
+    relay: { enabled: false, slack: false, teams: false, email: false },
   };
 }
 
 export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
   const filtered = jobs.filter((job) => {
-    if (params.states?.length && !params.states.includes(job.state)) return false;
+    if (params.states?.length) {
+      // GIVEN_UP / DROPPED narrow the FAILED bucket by raw Sling state, matching the server.
+      const raw = params.states.filter((state) => state === 'GIVEN_UP' || state === 'DROPPED');
+      const buckets = params.states.filter((state) => state !== 'GIVEN_UP' && state !== 'DROPPED');
+      if (buckets.length && !buckets.includes(job.state)) return false;
+      if (raw.length && !raw.some((state) => state === job.slingState)) return false;
+    }
     if (params.topics?.length && !params.topics.includes(job.topic)) return false;
     if (params.vendor && job.vendorId !== params.vendor) return false;
     if (params.scope === 'ootb' && job.topic.startsWith('com/')) return false;
@@ -173,8 +205,12 @@ export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
     return true;
   });
   const limit = params.limit ?? 100;
-  const cursor = params.cursor ?? 0;
+  // The mock honours the cursor as a plain offset token, so infinite scrolling can be exercised
+  // without a server. The real API's token is opaque; the client only round-trips it.
+  const requested = Number.parseInt(params.cursor ?? '0', 10);
+  const cursor = Number.isFinite(requested) && requested > 0 ? requested : 0;
   const page = filtered.slice(cursor, cursor + limit);
+  const hasMore = cursor + page.length < filtered.length;
   const summary = {
     total: filtered.length,
     active: filtered.filter((job) => job.state === 'ACTIVE').length,
@@ -200,8 +236,9 @@ export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
     pagination: {
       returned: page.length,
       available: filtered.length,
-      hasMore: cursor + page.length < filtered.length,
-      nextCursor: cursor + page.length < filtered.length ? cursor + page.length : undefined,
+      hasMore,
+      nextCursorToken: hasMore ? String(cursor + page.length) : undefined,
+      cursorExpired: false,
       truncated: false,
       generatedAt: new Date().toISOString(),
     },
@@ -263,7 +300,7 @@ const auditRecords: AuditRecord[] = [
     topic: jobs[0].topic,
     outcome: 'STOPPED',
     message: 'Stopped during a vendor incident.',
-    remoteIp: '10.0.0.4',
+    remoteIp: '192.0.2.4', // NOSONAR typescript:S1313 — fixture data in the RFC 5737 documentation range
     durationMs: 42,
     metadata: { reason: 'Vendor incident' },
   },
@@ -277,7 +314,7 @@ const auditRecords: AuditRecord[] = [
     topic: jobs[3].topic,
     outcome: 'RETRIED',
     message: 'The job was queued for another attempt.',
-    remoteIp: '10.0.0.7',
+    remoteIp: '192.0.2.7', // NOSONAR typescript:S1313 — fixture data in the RFC 5737 documentation range
     durationMs: 61,
     metadata: { newJobId: 'job-0099-retry' },
   },
@@ -291,7 +328,7 @@ const auditRecords: AuditRecord[] = [
     topic: jobs[4].topic,
     outcome: 'OK',
     message: 'Opened job detail.',
-    remoteIp: '10.0.0.9',
+    remoteIp: '192.0.2.9', // NOSONAR typescript:S1313 — fixture data in the RFC 5737 documentation range
     durationMs: 8,
     metadata: {},
   },
@@ -303,28 +340,6 @@ export async function mockAudit(params: AuditParams): Promise<AuditPage> {
   if (params.outcome) records = records.filter((record) => record.outcome === params.outcome);
   if (params.actor) records = records.filter((record) => record.actor.includes(params.actor!));
   return { records: records.slice(0, params.limit ?? 500), total: records.length, truncated: false };
-}
-
-export async function mockVendors(): Promise<{ vendors: Vendor[]; healthEnabled: boolean }> {
-  return { vendors, healthEnabled: true };
-}
-
-export async function mockHealth(id: string): Promise<Record<string, unknown>> {
-  const vendor = vendors.find((candidate) => candidate.id === id);
-  if (!vendor) {
-    throw new Error('Unknown vendor');
-  }
-  if (!vendor.oagEnabled) {
-    return { vendorId: id, status: 'DISABLED', message: 'OAG health checks are not configured.' };
-  }
-  return {
-    vendorId: id,
-    status: 'UP',
-    httpStatus: 200,
-    latencyMs: 84,
-    message: 'Gateway reachable.',
-    checkedAt: new Date().toISOString(),
-  };
 }
 
 export async function mockAction(action: string, jobIds: string[], reason: string): Promise<ActionResponse> {
@@ -340,4 +355,69 @@ export async function mockAction(action: string, jobIds: string[], reason: strin
     };
   });
   return { results, success: true, message: `${results.length} job${results.length === 1 ? '' : 's'} updated.` };
+}
+
+/** F6.4 mock: one healthy queue and one stalled queue, so the board shows both states. */
+export async function mockQueue(): Promise<QueueBoard> {
+  return {
+    generatedAt: new Date().toISOString(),
+    sloMs: 300_000,
+    sloState: 'BREACH',
+    sampleLimitPerTopic: 50,
+    truncated: false,
+    queues: [
+      {
+        name: 'aem-job-manager-default', depth: 3, active: 2,
+        topics: ['com/acme/import'], suspended: false,
+        arrivalPerMin: 12, completionPerMin: 0,
+        waitP50Ms: 372_000, waitP95Ms: 641_000, oldestWaitMs: 641_000,
+        serviceAvgMs: 1_900, drainEtaSeconds: null, drainEtaCapped: false, stalled: true,
+        stallDetail: '3 job(s) waiting and no completion since the previous sample (60 s ago).',
+        maxParallel: 4,
+        slo: { targetMs: 300_000, state: 'BREACH', samples: 3, breaches: 3, burnRate5m: null, burnRate60m: null, samples5m: 3, samples60m: 3 },
+        sampled: true,
+      },
+      {
+        name: 'aem-job-manager-scheduled', depth: 0, active: 0,
+        topics: ['com/acme/report'], suspended: false,
+        arrivalPerMin: null, completionPerMin: null,
+        waitP50Ms: null, waitP95Ms: null, oldestWaitMs: null,
+        serviceAvgMs: 0, drainEtaSeconds: null, drainEtaCapped: false, stalled: false, stallDetail: null,
+        maxParallel: 2,
+        slo: { targetMs: 300_000, state: 'NO_DATA', samples: 0, breaches: 0, burnRate5m: null, burnRate60m: null, samples5m: 0, samples60m: 0 },
+        sampled: false,
+      },
+    ],
+    notes: [],
+    stale: false,
+    ageMs: 0,
+    staleAfterMs: 180_000,
+    sampleDurationMs: 12,
+    what: 'Wait is created -> processing start for the jobs waiting now.',
+  };
+}
+
+/** F6.5 mock: a passing report, admin-only. */
+export async function mockDiagnostics(): Promise<Diagnostics> {
+  return {
+    generatedAt: new Date().toISOString(),
+    instanceId: 'mock-instance',
+    version: '1.0.0',
+    user: { id: 'admin', role: 'admin', derivation: ['the built-in admin user always resolves to the administrator role'] },
+    serviceUser: { subservice: 'aem-job-manager-service', mappingPid: 'org.apache.sling.serviceusermapping.impl.ServiceUserMapperImpl.amended~aem-job-manager', resolved: true, resolvedUser: 'aem-job-manager-service' },
+    csrf: { tokenUrl: '/libs/granite/csrf/token.json', enforcedBy: 'Sling POST servlet', probe: 'not exercised (GET must not consume a token)' },
+    jobManager: { available: true, bounds: { maxQueryLimit: 1000, maxLimit: 500, maxBulkActions: 25 } },
+    topics: { catalogSize: 6, handlersKnown: true, hiddenTopics: 0 },
+    snapshot: { lastWrite: Date.now() - 30_000, ageSeconds: 30, metricsEnabled: true },
+    audit: { path: '/var/aem-job-manager/audit', probe: { status: 'PASS', residue: false, detail: 'Created, deleted and committed a probe node; no residue.', sandboxed: true } },
+    sinks: [{ id: 'logger', enabled: false }, { id: 'webhook', enabled: false }],
+    settings: { readOnlyMode: true, metricsEnabled: true },
+    settingsKeys: ['readOnlyMode', 'metricsEnabled'],
+    redaction: { applied: true, rule: 'JobMapper.redactText on every emitted string.' },
+    queryHints: ['A list request scans at most 1000 jobs per topic.'],
+    checks: [
+      { id: 'role', label: 'Role resolution', status: 'PASS', detail: "Resolved role 'admin'." },
+      { id: 'auditProbe', label: 'Audit writability', status: 'PASS', detail: 'Probe deleted in the same commit; no residue.' },
+    ],
+  };
 }

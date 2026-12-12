@@ -8,7 +8,7 @@ import java.net.URI;
 /**
  * Request-level guards shared by the servlets. AEM's Granite CSRF filter is the primary
  * defence for authenticated POSTs; these checks add origin and content-type constraints so a
- * mistakenly excluded servlet path cannot be abused by a cross-site form post.
+ * mistakenly excluded endpoint cannot be abused by a cross-site form post.
  */
 public final class RequestGuard {
 
@@ -23,6 +23,14 @@ public final class RequestGuard {
         if (contentType == null || !contentType.toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
             throw ApiException.badRequest("POST bodies must use application/json.");
         }
+        requireWrite(request);
+    }
+
+    /**
+     * The guard every write shares: CSRF token and same-origin. A body-less write (a DELETE, a
+     * revoke) has no JSON content type to check, so it uses this rather than {@link #requirePost}.
+     */
+    public static void requireWrite(SlingHttpServletRequest request) {
         if (request.getHeader(CSRF_HEADER) == null || request.getHeader(CSRF_HEADER).isBlank()) {
             throw ApiException.forbidden("A CSRF token is required for write operations.");
         }
@@ -59,18 +67,34 @@ public final class RequestGuard {
         }
         try {
             URI uri = URI.create(origin);
-            String requestHost = firstNonBlank(request.getHeader("X-Forwarded-Host"), request.getHeader("Host"),
-                    request.getServerName());
-            if (uri.getHost() == null || requestHost == null) {
+            String originHost = uri.getHost();
+            // Host is what the browser actually addressed and cannot be set by page script;
+            // X-Forwarded-Host is client-controlled when AEM is reached without the dispatcher,
+            // so it is only a fallback when no Host header was sent.
+            String requestHost = firstNonBlank(request.getHeader("Host"),
+                    request.getHeader("X-Forwarded-Host"), request.getServerName());
+            if (originHost == null || requestHost == null) {
                 throw ApiException.forbidden("The request origin is not allowed.");
             }
-            String forwardedHost = requestHost.split(":")[0];
-            if (!uri.getHost().equalsIgnoreCase(forwardedHost)) {
+            if (!originHost.equalsIgnoreCase(hostOnly(requestHost))) {
                 throw ApiException.forbidden("Cross-origin write operations are not allowed.");
             }
         } catch (IllegalArgumentException exception) {
             throw ApiException.forbidden("The request origin is not valid.");
         }
+    }
+
+    /**
+     * Strips the port, keeping IPv6 literals intact: {@code [::1]:4502} becomes {@code [::1]}.
+     */
+    private static String hostOnly(String value) {
+        String trimmed = value.trim();
+        if (trimmed.startsWith("[")) {
+            int end = trimmed.indexOf(']');
+            return end > 0 ? trimmed.substring(0, end + 1) : trimmed;
+        }
+        int colon = trimmed.indexOf(':');
+        return colon > 0 ? trimmed.substring(0, colon) : trimmed;
     }
 
     private static String firstNonBlank(String... values) {

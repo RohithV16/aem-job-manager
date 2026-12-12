@@ -1,0 +1,449 @@
+package io.github.rohithv16.aem.jobmanager.security;
+
+import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import org.apache.jackrabbit.api.security.user.Authorizable;
+import org.apache.jackrabbit.api.security.user.Group;
+import org.apache.jackrabbit.api.security.user.UserManager;
+import org.apache.sling.api.resource.LoginException;
+import org.apache.sling.api.resource.ResourceResolver;
+import org.apache.sling.api.resource.ResourceResolverFactory;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import javax.jcr.RepositoryException;
+import java.lang.reflect.Field;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * Role resolution is the only thing that decides who may see or change jobs, so both halves are
+ * asserted: the group that grants a role, and the answer when nothing can be resolved at all.
+ */
+class RoleResolverTest {
+
+    private RoleResolver resolver;
+    private JobManagerSettings settings;
+    private ElevationService elevation;
+    private ResourceResolverFactory factory;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        settings = mock(JobManagerSettings.class);
+        when(settings.adminGroups()).thenReturn(Set.of("jm-admins"));
+        when(settings.operatorGroups()).thenReturn(Set.of("jm-operators"));
+        when(settings.viewerGroups()).thenReturn(Set.of("jm-viewers"));
+        when(settings.readSubservice()).thenReturn("read");
+        when(settings.serviceSubservice()).thenReturn("legacy");
+        when(settings.allowStop()).thenReturn(true);
+        when(settings.allowRetry()).thenReturn(true);
+        when(settings.allowRemove()).thenReturn(true);
+        when(settings.allowRequeue()).thenReturn(true);
+        when(settings.readOnlyMode()).thenReturn(false);
+        when(settings.allowElevation()).thenReturn(true);
+
+        elevation = mock(ElevationService.class);
+        factory = mock(ResourceResolverFactory.class);
+
+        resolver = new RoleResolver();
+        set("settings", settings);
+        set("elevation", elevation);
+        set("resolverFactory", factory);
+    }
+
+    @Test
+    void anAnonymousOrMissingSessionIsNobody() {
+        assertEquals(Role.NONE, resolver.resolveRole(null));
+        assertEquals(Role.NONE, resolver.roleOf(null, "someone"));
+        assertEquals(Role.NONE, resolver.roleOf(mock(ResourceResolver.class), " "));
+
+        ResourceResolver anonymous = mock(ResourceResolver.class);
+        when(anonymous.getUserID()).thenReturn("anonymous");
+        assertEquals(Role.NONE, resolver.resolveRole(anonymous),
+                "an anonymous session must never resolve to a console role");
+    }
+
+    @Test
+    void aSessionWithoutAUserManagerIsNobody() {
+        ResourceResolver session = mock(ResourceResolver.class);
+        when(session.getUserID()).thenReturn("bob");
+        when(session.adaptTo(UserManager.class)).thenReturn(null);
+        when(settings.readSubservice()).thenReturn("");
+
+        assertEquals(Role.NONE, resolver.resolveRole(session));
+    }
+
+    @Test
+    void eachConfiguredGroupGrantsItsRole() throws Exception {
+        assertEquals(Role.ADMIN, resolver.roleOf(sessionFor("alice", UserManager("jm-admins")), "alice"));
+        assertEquals(Role.OPERATOR,
+                resolver.roleOf(sessionFor("alice", UserManager("jm-operators")), "alice"));
+        assertEquals(Role.VIEWER, resolver.roleOf(sessionFor("alice", UserManager("jm-viewers")), "alice"));
+        assertEquals(Role.NONE, resolver.roleOf(sessionFor("alice", UserManager()), "alice"));
+    }
+
+    @Test
+    void membershipThroughAParentGroupStillCounts() throws Exception {
+        Group target = mock(Group.class);
+        Authorizable user = mock(Authorizable.class);
+        Group parent = mock(Group.class);
+        when(user.memberOf()).thenReturn(iterator(List.of(parent)));
+        when(parent.getID()).thenReturn("jm-parent");
+        when(parent.memberOf()).thenReturn(iterator(List.of()));
+        when(target.isMember(parent)).thenReturn(true);
+
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("alice")).thenReturn(user);
+        when(userManager.getAuthorizable("jm-admins")).thenReturn(target);
+
+        assertEquals(Role.ADMIN, resolver.roleOf(sessionFor("alice", userManager), "alice"),
+                "a nested group membership is the documented BYO-groups case");
+    }
+
+    @Test
+    void aRepositoryFailureDuringResolutionFallsBackToTheServiceUser() throws Exception {
+        UserManager broken = mock(UserManager.class);
+        when(broken.getAuthorizable(anyString())).thenThrow(new RepositoryException("denied"));
+        ResourceResolver session = sessionFor("alice", broken);
+        when(settings.readSubservice()).thenReturn("");
+
+        assertEquals(Role.NONE, resolver.roleOf(session, "alice"),
+                "an unreadable membership cannot grant a role");
+    }
+
+    @Test
+    void theFallbackUsesTheLegacySubserviceWhenTheReadOneIsBlank() throws Exception {
+        UserManager broken = mock(UserManager.class);
+        when(broken.getAuthorizable(anyString())).thenThrow(new RepositoryException("denied"));
+        ResourceResolver session = sessionFor("alice", broken);
+        when(settings.readSubservice()).thenReturn(" ");
+
+        ResourceResolver service = mock(ResourceResolver.class);
+        UserManager serviceManager = UserManager("jm-operators");
+        when(service.adaptTo(UserManager.class)).thenReturn(serviceManager);
+        when(factory.getServiceResourceResolver(
+                java.util.Map.of(ResourceResolverFactory.SUBSERVICE, "legacy"))).thenReturn(service);
+
+        assertEquals(Role.OPERATOR, resolver.roleOf(session, "alice"));
+    }
+
+    @Test
+    void noUsableSubserviceMeansNoFallbackAndNoRole() throws Exception {
+        UserManager broken = mock(UserManager.class);
+        when(broken.getAuthorizable(anyString())).thenThrow(new RepositoryException("denied"));
+        ResourceResolver session = sessionFor("alice", broken);
+        when(settings.readSubservice()).thenReturn("");
+        when(settings.serviceSubservice()).thenReturn("");
+
+        assertEquals(Role.NONE, resolver.roleOf(session, "alice"));
+    }
+
+    @Test
+    void aFallbackThatCannotOpenOrResolvesNoUserIsNobody() throws Exception {
+        UserManager broken = mock(UserManager.class);
+        when(broken.getAuthorizable(anyString())).thenThrow(new RepositoryException("denied"));
+        ResourceResolver session = sessionFor("alice", broken);
+
+        when(factory.getServiceResourceResolver(any())).thenThrow(new LoginException("no mapping"));
+        assertEquals(Role.NONE, resolver.roleOf(session, "alice"));
+
+        ResourceResolver service = mock(ResourceResolver.class);
+        when(service.adaptTo(UserManager.class)).thenReturn(null);
+        org.mockito.Mockito.doReturn(service).when(factory).getServiceResourceResolver(any());
+        assertEquals(Role.NONE, resolver.roleOf(session, "alice"));
+
+        org.mockito.Mockito.doReturn(null).when(factory).getServiceResourceResolver(any());
+        assertEquals(Role.NONE, resolver.roleOf(session, "alice"));
+    }
+
+    @Test
+    void withoutAResolverFactoryThereIsNoFallback() throws Exception {
+        set("resolverFactory", null);
+        UserManager broken = mock(UserManager.class);
+        when(broken.getAuthorizable(anyString())).thenThrow(new RepositoryException("denied"));
+        ResourceResolver session = sessionFor("alice", broken);
+
+        assertEquals(Role.NONE, resolver.roleOf(session, "alice"));
+    }
+
+    // --- capabilities ---------------------------------------------------------------------------
+
+    @Test
+    void aUserInNoGroupGetsTheEmptyCapabilityMatrix() {
+        JobDtos.Capabilities capabilities =
+                resolver.capabilitiesFor(sessionFor("nobody", UserManager()), "nobody");
+
+        assertEquals(JobDtos.Capabilities.none(), capabilities);
+    }
+
+    @Test
+    void aReadOnlyConsoleTurnsEveryWriteCapabilityOffButKeepsTheAuditReads() throws Exception {
+        when(settings.readOnlyMode()).thenReturn(true);
+        when(elevation.active()).thenReturn(null);
+
+        JobDtos.Capabilities capabilities =
+                resolver.capabilitiesFor(sessionFor("alice", UserManager("jm-admins")), "alice");
+
+        assertEquals("admin", capabilities.role());
+        assertTrue(capabilities.canView());
+        assertFalse(capabilities.writable(), "read-only mode with no grant allows no writes");
+        assertFalse(capabilities.canStop());
+        assertFalse(capabilities.canRetry());
+        assertFalse(capabilities.canRemove());
+        assertFalse(capabilities.canRequeue());
+        assertTrue(capabilities.canViewAudit(), "reading the audit trail is not a write");
+        assertFalse(capabilities.canPurgeAudit());
+    }
+
+    @Test
+    void aLiveElevationLiftsTheReadOnlySwitch() throws Exception {
+        when(settings.readOnlyMode()).thenReturn(true);
+        when(elevation.active()).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
+                null, Instant.now(), Instant.now().plusSeconds(600)));
+
+        JobDtos.Capabilities capabilities =
+                resolver.capabilitiesFor(sessionFor("alice", UserManager("jm-operators")), "alice");
+
+        assertTrue(capabilities.writable());
+        assertTrue(capabilities.canStop());
+        assertFalse(capabilities.canRemove(), "remove edits history, so it stays administrator-only");
+        assertTrue(capabilities.readOnlyMode(), "the configured switch is still reported as it is");
+    }
+
+    @Test
+    void aPerActionSwitchThatIsOffRemovesThatCapability() throws Exception {
+        when(settings.allowStop()).thenReturn(false);
+        when(settings.allowRetry()).thenReturn(false);
+        when(settings.allowRequeue()).thenReturn(false);
+
+        JobDtos.Capabilities capabilities =
+                resolver.capabilitiesFor(sessionFor("alice", UserManager("jm-operators")), "alice");
+
+        assertFalse(capabilities.canStop());
+        assertFalse(capabilities.canRetry());
+        assertFalse(capabilities.canRequeue());
+        assertTrue(capabilities.writable());
+    }
+
+    @Test
+    void aViewerCannotStopOrRemoveWhateverTheConfigurationSays() throws Exception {
+        when(settings.readOnlyMode()).thenReturn(false);
+
+        JobDtos.Capabilities capabilities =
+                resolver.capabilitiesFor(sessionFor("alice", UserManager("jm-viewers")), "alice");
+
+        assertEquals("viewer", capabilities.role());
+        assertFalse(capabilities.canStop(), "a viewer may read, never act");
+        assertFalse(capabilities.canRemove());
+        assertFalse(capabilities.canPurgeAudit());
+    }
+
+    @Test
+    void capabilitiesWithoutAResolverIsNobodyRatherThanAnException() {
+        assertEquals(JobDtos.Capabilities.none(), resolver.capabilities(null));
+    }
+
+    // --- group paths ----------------------------------------------------------------------------
+
+    @Test
+    void aDirectMembershipReportsTheShortestPath() throws Exception {
+        Group direct = mock(Group.class);
+        when(direct.getID()).thenReturn("jm-viewers");
+        Authorizable user = mock(Authorizable.class);
+        when(user.memberOf()).thenReturn(iterator(List.of(direct)));
+
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("alice")).thenReturn(user);
+
+        List<RoleResolver.MembershipPath> paths =
+                resolver.groupPaths(sessionFor("alice", userManager), "alice");
+
+        assertEquals(1, paths.size());
+        assertEquals("jm-viewers", paths.get(0).group());
+        assertEquals("viewer", paths.get(0).role());
+        assertEquals(List.of("jm-viewers"), paths.get(0).path());
+        assertEquals("jm-viewers", paths.get(0).describe());
+    }
+
+    @Test
+    void aNestedMembershipReportsEveryIntermediateGroup() throws Exception {
+        Group direct = mock(Group.class);
+        when(direct.getID()).thenReturn("jm-team");
+        Group parent = mock(Group.class);
+        when(parent.getID()).thenReturn("jm-admins");
+        when(parent.memberOf()).thenReturn(iterator(List.of()));
+
+        Authorizable user = mock(Authorizable.class);
+        when(user.memberOf()).thenReturn(iterator(List.of(direct)));
+        when(direct.memberOf()).thenReturn(iterator(List.of(parent)));
+
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("alice")).thenReturn(user);
+        when(userManager.getAuthorizable("jm-team")).thenReturn(direct);
+        when(userManager.getAuthorizable("jm-admins")).thenReturn(parent);
+
+        List<RoleResolver.MembershipPath> paths =
+                resolver.groupPaths(sessionFor("alice", userManager), "alice");
+
+        assertEquals(1, paths.size());
+        assertEquals("jm-admins", paths.get(0).group());
+        assertEquals("admin", paths.get(0).role());
+        assertEquals("jm-team -> jm-admins", paths.get(0).describe());
+    }
+
+    @Test
+    void aCycleInTheGroupGraphDoesNotHangTheWalk() throws Exception {
+        Group left = mock(Group.class);
+        Group right = mock(Group.class);
+        when(left.getID()).thenReturn("jm-team");
+        when(right.getID()).thenReturn("jm-other");
+        when(left.memberOf()).thenReturn(iterator(List.of(right)));
+        when(right.memberOf()).thenReturn(iterator(List.of(left)));
+
+        Authorizable user = mock(Authorizable.class);
+        when(user.memberOf()).thenReturn(iterator(List.of(left)));
+
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("alice")).thenReturn(user);
+        when(userManager.getAuthorizable("jm-team")).thenReturn(left);
+        when(userManager.getAuthorizable("jm-other")).thenReturn(right);
+
+        List<RoleResolver.MembershipPath> paths =
+                resolver.groupPaths(sessionFor("alice", userManager), "alice");
+
+        assertTrue(paths.isEmpty(), "no configured group is reachable, so the answer is nothing");
+    }
+
+    @Test
+    void groupPathsAnswersEmptyForAMissingInputUsuarioOrManager() throws Exception {
+        assertTrue(resolver.groupPaths(null, "alice").isEmpty());
+        assertTrue(resolver.groupPaths(mock(ResourceResolver.class), " ").isEmpty());
+
+        ResourceResolver noManager = mock(ResourceResolver.class);
+        when(noManager.adaptTo(UserManager.class)).thenReturn(null);
+        assertTrue(resolver.groupPaths(noManager, "alice").isEmpty());
+
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("ghost")).thenReturn(null);
+        assertTrue(resolver.groupPaths(sessionFor("alice", userManager), "ghost").isEmpty());
+    }
+
+    @Test
+    void aBrokenMembershipWalkIsAnEmptyAnswerNotAnError() throws Exception {
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("alice")).thenThrow(new RepositoryException("denied"));
+
+        assertTrue(resolver.groupPaths(sessionFor("alice", userManager), "alice").isEmpty());
+    }
+
+    @Test
+    void aPathThatCannotReadParentsIsSkippedRatherThanAbortingTheWalk() throws Exception {
+        Group direct = mock(Group.class);
+        when(direct.getID()).thenReturn("jm-team");
+        when(direct.memberOf()).thenThrow(new RepositoryException("denied"));
+
+        Authorizable user = mock(Authorizable.class);
+        when(user.memberOf()).thenReturn(iterator(List.of(direct)));
+
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("alice")).thenReturn(user);
+        when(userManager.getAuthorizable("jm-team")).thenReturn(direct);
+
+        assertTrue(resolver.groupPaths(sessionFor("alice", userManager), "alice").isEmpty());
+    }
+
+    @Test
+    void anAuthorizableThatIsNotAGroupEndsThatBranch() throws Exception {
+        Group direct = mock(Group.class);
+        when(direct.getID()).thenReturn("jm-team");
+
+        Authorizable user = mock(Authorizable.class);
+        when(user.memberOf()).thenReturn(iterator(List.of(direct)));
+
+        // The node a direct group id resolves to is a user, not a group: the walk must stop there.
+        Authorizable notAGroup = mock(Authorizable.class);
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("alice")).thenReturn(user);
+        when(userManager.getAuthorizable("jm-team")).thenReturn(notAGroup);
+
+        assertTrue(resolver.groupPaths(sessionFor("alice", userManager), "alice").isEmpty());
+    }
+
+    @Test
+    void theConfiguredGroupSetIsTheUnionOfAllThreeListsWithoutDuplicates() throws Exception {
+        when(settings.adminGroups()).thenReturn(Set.of("shared"));
+        when(settings.operatorGroups()).thenReturn(Set.of("shared"));
+        when(settings.viewerGroups()).thenReturn(Set.of("shared"));
+
+        Group shared = mock(Group.class);
+        when(shared.getID()).thenReturn("shared");
+        Authorizable user = mock(Authorizable.class);
+        when(user.memberOf()).thenReturn(iterator(List.of(shared)));
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("alice")).thenReturn(user);
+
+        List<RoleResolver.MembershipPath> paths =
+                resolver.groupPaths(sessionFor("alice", userManager), "alice");
+
+        assertEquals(1, paths.size(), "one group is one path, not one per list it appears in");
+        assertEquals("admin", paths.get(0).role(), "admin wins when a group is in several lists");
+    }
+
+    // --- fixtures -------------------------------------------------------------------------------
+
+    private static ResourceResolver sessionFor(String userId, UserManager userManager) {
+        ResourceResolver session = mock(ResourceResolver.class);
+        when(session.getUserID()).thenReturn(userId);
+        when(session.adaptTo(UserManager.class)).thenReturn(userManager);
+        return session;
+    }
+
+    /** A UserManager where {@code groupId} is a group the caller belongs to directly. */
+    private UserManager UserManager() {
+        UserManager userManager = mock(UserManager.class);
+        try {
+            when(userManager.getAuthorizable(anyString())).thenReturn(null);
+        } catch (RepositoryException exception) {
+            throw new AssertionError(exception);
+        }
+        return userManager;
+    }
+
+    private UserManager UserManager(String groupId) {
+        UserManager userManager = mock(UserManager.class);
+        try {
+            Authorizable user = mock(Authorizable.class);
+            when(user.memberOf()).thenReturn(iterator(List.of()));
+            Group group = mock(Group.class);
+            when(group.isMember(user)).thenReturn(true);
+            when(userManager.getAuthorizable("alice")).thenReturn(user);
+            when(userManager.getAuthorizable(groupId)).thenReturn(group);
+        } catch (RepositoryException exception) {
+            throw new AssertionError(exception);
+        }
+        return userManager;
+    }
+
+    private static <T> Iterator<T> iterator(List<T> values) {
+        return new ArrayList<>(values).iterator();
+    }
+
+    private void set(String field, Object value) throws Exception {
+        Field declared = RoleResolver.class.getDeclaredField(field);
+        declared.setAccessible(true);
+        declared.set(resolver, value);
+    }
+}

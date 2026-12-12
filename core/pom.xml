@@ -82,6 +82,47 @@ Bundle-DocURL: https://github.com/rohithv16/aem-job-manager
                 <artifactId>maven-surefire-plugin</artifactId>
             </plugin>
             <plugin>
+                <!-- F8.1 coverage ratchet. Floor = measured on 2026-12-12 (95.90% instr / 84.37%
+                     branch over service+util), rounded down to a whole percent. See
+                     coverage-baseline.properties. Bound to `package` because Cloud Manager runs
+                     package, not verify. The gate fails on regression; raise the floor only after
+                     a release proves a higher value. -->
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>coverage-ratchet</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>io/github/rohithv16/aem/jobmanager/service/**/*</include>
+                                <include>io/github/rohithv16/aem/jobmanager/util/**/*</include>
+                            </includes>
+                            <rules>
+                                <rule>
+                                    <element>BUNDLE</element>
+                                    <limits>
+                                        <limit>
+                                            <counter>INSTRUCTION</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.95</minimum>
+                                        </limit>
+                                        <limit>
+                                            <counter>BRANCH</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.84</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
                 <configuration>
@@ -150,6 +191,18 @@ Bundle-DocURL: https://github.com/rohithv16/aem-job-manager
         <dependency>
             <groupId>io.wcm</groupId>
             <artifactId>io.wcm.testing.aem-mock.junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <version>${archunit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.skyscreamer</groupId>
+            <artifactId>jsonassert</artifactId>
+            <version>${jsonassert.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

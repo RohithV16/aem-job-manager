@@ -9,7 +9,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/bin/aem-job-manager': 'http://localhost:4502',
+      // The API is a resource tree under the dashboard page, so dev proxies that path.
+      '/apps/aem-job-manager/content/dashboard': 'http://localhost:4502',
       '/libs/granite/csrf': 'http://localhost:4502',
     },
   },

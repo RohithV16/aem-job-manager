@@ -23,9 +23,9 @@
                         sling:resourceType="granite/ui/components/coral/foundation/includeclientlibs"
                         categories="[coralui3,granite.ui.coral.foundation,aem.jobmanager.dashboard]"/>
         </head>
-        <title jcr:primaryType="nt:unstructured"
-               jcr:title="Jobs"
-               sling:resourceType="granite/ui/components/shell/title"/>
+        <!-- No shell/title child on purpose: the Betty titlebar would duplicate the console's own
+             header, which already renders the breadcrumb and title inside the React app. Without a
+             title child, granite/ui/components/shell/page omits <betty-titlebar> entirely. -->
         <content jcr:primaryType="nt:unstructured"
                  sling:resourceType="granite/ui/components/coral/foundation/container"
                  margin="{Boolean}true">
@@ -34,11 +34,44 @@
                            sling:resourceType="aem-job-manager/components/dashboard"/>
             </items>
         </content>
+        <!-- One resource per API endpoint. Reads are resolved by a Sling Models exporter
+             (.model.json); writes are bound to the same resource types, so the bundle ships no
+             path-based servlets. -->
         <api jcr:primaryType="nt:unstructured">
+            <meta jcr:primaryType="nt:unstructured"
+                  sling:resourceType="aem-job-manager/components/api/meta"/>
+            <health jcr:primaryType="nt:unstructured"
+                    sling:resourceType="aem-job-manager/components/api/health"/>
+            <stats jcr:primaryType="nt:unstructured"
+                   sling:resourceType="aem-job-manager/components/api/stats"/>
+            <audit jcr:primaryType="nt:unstructured"
+                   sling:resourceType="aem-job-manager/components/api/audit"/>
+            <action jcr:primaryType="nt:unstructured"
+                    sling:resourceType="aem-job-manager/components/api/action"/>
+            <elevation jcr:primaryType="nt:unstructured"
+                       sling:resourceType="aem-job-manager/components/api/elevation"/>
+            <quarantine jcr:primaryType="nt:unstructured"
+                        sling:resourceType="aem-job-manager/components/api/quarantine"/>
+            <scheduled jcr:primaryType="nt:unstructured"
+                       sling:resourceType="aem-job-manager/components/api/scheduled"/>
             <list jcr:primaryType="nt:unstructured"
                   sling:resourceType="aem-job-manager/components/api/list"/>
             <detail jcr:primaryType="nt:unstructured"
                     sling:resourceType="aem-job-manager/components/api/detail"/>
+            <metrics jcr:primaryType="nt:unstructured"
+                     sling:resourceType="aem-job-manager/components/api/metrics"/>
+            <queue jcr:primaryType="nt:unstructured"
+                   sling:resourceType="aem-job-manager/components/api/queue"/>
+            <diagnostics jcr:primaryType="nt:unstructured"
+                         sling:resourceType="aem-job-manager/components/api/diagnostics"/>
+            <auditverify jcr:primaryType="nt:unstructured"
+                         sling:resourceType="aem-job-manager/components/api/auditverify"/>
+            <hold jcr:primaryType="nt:unstructured"
+                  sling:resourceType="aem-job-manager/components/api/hold"/>
+            <explain jcr:primaryType="nt:unstructured"
+                     sling:resourceType="aem-job-manager/components/api/explain"/>
+            <attestation jcr:primaryType="nt:unstructured"
+                         sling:resourceType="aem-job-manager/components/api/attestation"/>
         </api>
     </jcr:content>
 </jcr:root>

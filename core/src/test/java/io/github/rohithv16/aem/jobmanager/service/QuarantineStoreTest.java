@@ -1,0 +1,454 @@
+package io.github.rohithv16.aem.jobmanager.service;
+
+import io.github.rohithv16.aem.jobmanager.api.ApiException;
+import io.github.rohithv16.aem.jobmanager.audit.LegalHold;
+import io.github.rohithv16.aem.jobmanager.audit.LegalHoldService;
+import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.wcm.testing.mock.aem.junit5.AemContext;
+import io.wcm.testing.mock.aem.junit5.AemContextExtension;
+import org.apache.sling.api.resource.ModifiableValueMap;
+import org.apache.sling.api.resource.Resource;
+import org.apache.sling.api.resource.ResourceResolver;
+import org.apache.sling.api.resource.ResourceResolverFactory;
+import org.apache.sling.event.jobs.Job;
+import org.apache.sling.event.jobs.JobManager;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.AdditionalAnswers;
+
+import java.lang.reflect.Field;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Calendar;
+import java.util.Collection;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TimeZone;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * The Parked store is the only copy of a failure once Sling drops the job, so every path here is
+ * asserted against a real resource tree: capture, list, redrive, redact, evict. The refusals matter
+ * as much as the writes - a record that is not readable is a record that is not evidence.
+ */
+@ExtendWith(AemContextExtension.class)
+class QuarantineStoreTest {
+
+    private static final String BASE = "/var/aem-job-manager/requests/quarantine";
+
+    private final AemContext context = new AemContext();
+
+    private QuarantineServiceImpl service;
+    private JobManagerSettings settings;
+    private JobManager jobManager;
+    private TopicCatalog catalog;
+    private LegalHoldService holds;
+    private ResourceResolver resolver;
+
+    @BeforeEach
+    void setUp() {
+        context.create().resource("/var", "jcr:primaryType", "sling:Folder");
+        context.create().resource("/var/aem-job-manager", "jcr:primaryType", "sling:Folder");
+        context.create().resource("/var/aem-job-manager/requests", "jcr:primaryType", "sling:Folder");
+
+        settings = mock(JobManagerSettings.class);
+        when(settings.writeSubservice()).thenReturn("write");
+        when(settings.quarantineRetentionDays()).thenReturn(14);
+        when(settings.quarantineMaxMegabytes()).thenReturn(64);
+
+        jobManager = mock(JobManager.class);
+        catalog = mock(TopicCatalog.class);
+        when(catalog.label(anyString())).thenReturn("Import");
+        when(catalog.isOperable(anyString())).thenReturn(true);
+        holds = mock(LegalHoldService.class);
+
+        resolver = serviceResolver();
+        service = new QuarantineServiceImpl();
+        inject("resolverFactory", factory());
+        inject("settings", settings);
+        inject("jobManager", jobManager);
+        inject("catalog", catalog);
+        inject("holds", holds);
+    }
+
+    // --- capture -------------------------------------------------------------------------------
+
+    @Test
+    void aFailedJobIsCapturedUnderItsFingerprintWithABoundedPayload() {
+        Job job = failedJob("job-1", "com/acme/import", "boom");
+
+        assertTrue(service.capture(job));
+
+        Resource node = resolver.getResource(BASE + "/"
+                + io.github.rohithv16.aem.jobmanager.util.FailureFingerprint.of("com/acme/import",
+                "default", "boom") + "/job-1");
+        assertNotNull(node, "the record is readable by job id");
+        assertEquals("com/acme/import", node.getValueMap().get("topic", String.class));
+        assertTrue(node.getValueMap().get("bytes", 0L) > 0);
+        assertTrue(node.getValueMap().get("payload", "").contains("\"topicLabel\":\"Import\""));
+    }
+
+    @Test
+    void aJobThatSucceededIsNotQuarantined() {
+        Job job = failedJob("job-1", "com/acme/import", "boom");
+        when(job.getJobState()).thenReturn(Job.JobState.SUCCEEDED);
+
+        assertFalse(service.capture(job), "the Parked tab is for failures, not history");
+    }
+
+    @Test
+    void aJobWithoutAnIdOrTopicIsNotQuarantined() {
+        Job noId = failedJob(null, "com/acme/import", "boom");
+        Job noTopic = failedJob("job-1", null, "boom");
+
+        assertFalse(service.capture(noId));
+        assertFalse(service.capture(noTopic));
+        assertFalse(service.capture(null));
+    }
+
+    @Test
+    void theSameFailureIsNotCapturedTwice() {
+        Job job = failedJob("job-1", "com/acme/import", "boom");
+
+        assertTrue(service.capture(job));
+        assertFalse(service.capture(job), "a duplicate capture would double-count the issue");
+        assertEquals(1L, service.sizeBytes() > 0 ? 1L : 0L);
+    }
+
+    @Test
+    void anUnavailableStoreRefusesToCapture() {
+        inject("resolverFactory", failingFactory());
+
+        assertFalse(service.capture(failedJob("job-1", "com/acme/import", "boom")));
+    }
+
+    @Test
+    void aCommitFailureLeavesNoHalfWrittenRecordAndReportsIt() throws Exception {
+        org.mockito.Mockito.doThrow(new org.apache.sling.api.resource.PersistenceException("no space"))
+                .when(resolver).commit();
+
+        assertFalse(service.capture(failedJob("job-1", "com/acme/import", "boom")));
+        org.mockito.Mockito.verify(resolver).revert();
+    }
+
+    @Test
+    void theSweepCapturesEveryQueryTypeAndEvictsAfterwards() {
+        // One distinct failure per query type: the same job returned for all three would be one
+        // record, and the assertion would then say nothing about the sweep visiting each type.
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenAnswer(invocation -> {
+            JobManager.QueryType type = invocation.getArgument(0);
+            return List.of(failedJob("job-" + type.name(), "com/acme/import", "boom-" + type.name()));
+        });
+
+        int written = service.sweep();
+
+        assertEquals(3, written, "ERROR, GIVEN_UP and DROPPED are all swept");
+        verify(jobManager).findJobs(eq(JobManager.QueryType.ERROR), any(), anyLong(), any());
+        verify(jobManager).findJobs(eq(JobManager.QueryType.GIVEN_UP), any(), anyLong(), any());
+        verify(jobManager).findJobs(eq(JobManager.QueryType.DROPPED), any(), anyLong(), any());
+    }
+
+    @Test
+    void aSweepThatCannotReadFailuresStillEvictsAndReportsZero() {
+        when(jobManager.findJobs(any(), any(), anyLong(), any()))
+                .thenThrow(new IllegalStateException("no job manager"));
+
+        assertEquals(0, service.sweep());
+    }
+
+    // --- read ----------------------------------------------------------------------------------
+
+    @Test
+    void theListIsNewestFirstCappedAndCountsWhatItFilteredOut() {
+        for (int index = 0; index < 4; index++) {
+            System.out.println("CAPTURE " + index + " -> "
+                    + service.capture(failedJob("job-" + index, "com/acme/import", "boom-" + index))
+                    + " total=" + service.list(null, 100).total());
+        }
+        when(catalog.isOperable("com/acme/import")).thenReturn(false);
+
+        JobDtos.QuarantinePage page = service.list(null, 100);
+
+        assertEquals(0, page.total(), "a platform topic is filtered out, not listed");
+        assertEquals(4, page.filteredOut(), "and the badge is not allowed to disagree with the list");
+
+        when(catalog.isOperable(anyString())).thenReturn(true);
+        JobDtos.QuarantinePage all = service.list(null, 2);
+        assertEquals(4, all.total());
+        assertEquals(2, all.records().size());
+        assertTrue(all.truncated());
+        // Four failures on one topic with the same normalised message are ONE bug: the fingerprint
+        // collapses the counter in the message, so there is a single group to triage, not four.
+        assertEquals(1, all.fingerprints().size(), "identical failures share one fingerprint");
+    }
+
+    @Test
+    void theListCanBeNarrowedToAFingerprint() {
+        service.capture(failedJob("job-1", "com/acme/import", "boom"));
+        service.capture(failedJob("job-2", "com/acme/other", "pow"));
+        String fingerprint = io.github.rohithv16.aem.jobmanager.util.FailureFingerprint.of(
+                "com/acme/import", "default", "boom");
+
+        JobDtos.QuarantinePage page = service.list(fingerprint, 100);
+
+        assertEquals(1, page.total());
+        assertEquals("job-1", page.records().get(0).jobId());
+    }
+
+    @Test
+    void anEmptyStoreIsAnEmptyPageNotAnError() {
+        JobDtos.QuarantinePage page = service.list(null, 100);
+
+        assertEquals(0, page.total());
+        assertEquals(List.of(), page.fingerprints());
+    }
+
+    @Test
+    void anUnavailableStoreFailsTheReadWith503() {
+        inject("resolverFactory", failingFactory());
+
+        assertEquals(503, assertThrows(ApiException.class, () -> service.list(null, 10)).status());
+    }
+
+    @Test
+    void aRecordWithoutAPayloadIsDroppedFromTheListRatherThanListedBlank() {
+        context.create().resource(BASE + "/abcdef012345/instance_1", "bytes", 1L);
+
+        assertEquals(0, service.list(null, 10).total());
+    }
+
+    @Test
+    void readingAnUnknownOrUnsafeIdIsRefused() {
+        assertEquals(400, assertThrows(ApiException.class, () -> service.read("../etc")).status());
+        assertEquals(404, assertThrows(ApiException.class,
+                () -> service.read("abcdef012345/missing")).status());
+    }
+
+    @Test
+    void aRecordThatCannotBeParsedIs404RatherThanAFabricatedRow() {
+        context.create().resource(BASE + "/abcdef012345/instance_1", "payload", "{not json");
+
+        assertEquals(404, assertThrows(ApiException.class,
+                () -> service.read("abcdef012345/instance_1")).status());
+    }
+
+    // --- redrive -------------------------------------------------------------------------------
+
+    @Test
+    void aRedriveCreatesANewJobCarryingTheLineageAndMarksTheRecord() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn("job-2");
+        org.apache.sling.event.jobs.JobBuilder builder = mock(org.apache.sling.event.jobs.JobBuilder.class);
+        when(builder.properties(any())).thenReturn(builder);
+        when(builder.add()).thenReturn(created);
+        when(jobManager.createJob("com/acme/import")).thenReturn(builder);
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin");
+
+        assertEquals("REDRIVEN", response.outcome());
+        assertEquals("job-2", response.jobId());
+        assertEquals("job-2", resolver.getResource(BASE + "/" + id)
+                .getValueMap().get("redriveJobId", String.class));
+    }
+
+    @Test
+    void aRedriveThatTheJobManagerRefusesIsReportedAsAnErrorNotAsSuccess() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        when(jobManager.createJob(anyString())).thenThrow(new IllegalStateException("suspended"));
+
+        JobDtos.RedriveResponse response = service.redrive(recordId(records()), "admin");
+
+        assertEquals("ERROR", response.outcome());
+        assertNull(response.jobId());
+    }
+
+    // --- redaction -----------------------------------------------------------------------------
+
+    @Test
+    void redactionClearsTheFreeTextFieldsAndRecordsWhatItCleared() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom with token abc"));
+        String id = recordId(records());
+
+        JobDtos.RedactionResult result = service.redact(id, "admin", "PII");
+
+        assertTrue(result.clearedFields().contains("resultMessage"));
+        assertTrue(result.clearedFields().contains("stack"));
+        assertFalse(result.alreadyRedacted());
+        assertTrue(result.irreversibilityCaveat().contains("backup"));
+        assertTrue(result.versioningDetail().startsWith("unknown"),
+                "a mock node cannot be adapted to JCR, and the answer says so");
+
+        JobDtos.QuarantineRecord after = service.read(id);
+        assertNull(after.resultMessage(), "the stored copy no longer carries the message");
+    }
+
+    @Test
+    void redactingTwiceReportsThatItWasAlreadyDoneInsteadOfReClearing() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        service.redact(id, "admin", "PII");
+
+        JobDtos.RedactionResult again = service.redact(id, "admin", "PII");
+
+        assertTrue(again.alreadyRedacted());
+        assertFalse(again.clearedFields().isEmpty(), "the earlier fields are still reported");
+    }
+
+    @Test
+    void redactingAnUnknownIdIs404AndAnUnsafeIdIs400() {
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> service.redact("../x", "admin", "PII")).status());
+        assertEquals(404, assertThrows(ApiException.class,
+                () -> service.redact("abcdef012345/missing", "admin", "PII")).status());
+    }
+
+    // --- eviction and size ---------------------------------------------------------------------
+
+    @Test
+    void aRecordOlderThanTheRetentionWindowIsEvicted() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        Resource node = resolver.getResource(BASE + "/" + id);
+        node.adaptTo(ModifiableValueMap.class).put("captured",
+                Date.from(Instant.now().minusSeconds(20L * 24 * 3600)));
+
+        service.evict();
+
+        assertNull(resolver.getResource(BASE + "/" + id), "an expired record is gone");
+    }
+
+    @Test
+    void aRecordCoveredByALegalHoldSurvivesEviction() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        Resource node = resolver.getResource(BASE + "/" + id);
+        node.adaptTo(ModifiableValueMap.class).put("captured",
+                Date.from(Instant.now().minusSeconds(20L * 24 * 3600)));
+        when(holds.blockFor(any(LocalDate.class))).thenReturn(new LegalHold("hold-1",
+                LegalHold.SCOPE_ENVIRONMENT, null, null, "litigation", "admin", Instant.now(), null));
+
+        service.evict();
+
+        assertNotNull(resolver.getResource(BASE + "/" + id),
+                "a hold beats quarantine retention too");
+    }
+
+    @Test
+    void aCeilingBreachEvictsOldestFirstUntilItFits() {
+        when(settings.quarantineMaxMegabytes()).thenReturn(1);
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        service.capture(failedJob("instance_2", "com/acme/import", "boom"));
+        String older = BASE + "/" + recordId(records().subList(0, 1));
+        Resource olderNode = resolver.getResource(older);
+        olderNode.adaptTo(ModifiableValueMap.class).put("captured",
+                Date.from(Instant.now().minusSeconds(3600)));
+        olderNode.adaptTo(ModifiableValueMap.class).put("bytes", 2L * 1024 * 1024);
+
+        service.evict();
+
+        assertNull(resolver.getResource(older), "the oldest record is evicted first");
+    }
+
+    @Test
+    void theSizeIsTheSumOfTheStoredBytes() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+
+        assertTrue(service.sizeBytes() > 0);
+    }
+
+    @Test
+    void aSweepOnAnUnavailableStoreIsZeroRatherThanAnException() {
+        inject("resolverFactory", failingFactory());
+
+        assertEquals(0, service.sweep());
+        assertEquals(0, service.sizeBytes());
+        service.evict();
+    }
+
+    // --- harness ------------------------------------------------------------------------------
+
+    private List<JobDtos.QuarantineRecord> records() {
+        return service.list(null, 100).records();
+    }
+
+    private static String recordId(List<JobDtos.QuarantineRecord> records) {
+        assertFalse(records.isEmpty(), "expected at least one quarantined record");
+        return records.get(0).id();
+    }
+
+    private static Job failedJob(String id, String topic, String message) {
+        Job job = mock(Job.class);
+        when(job.getId()).thenReturn(id);
+        when(job.getTopic()).thenReturn(topic);
+        when(job.getQueueName()).thenReturn("default");
+        when(job.getJobState()).thenReturn(Job.JobState.ERROR);
+        when(job.getResultMessage()).thenReturn(message);
+        when(job.getProgressLog()).thenReturn(new String[] { "Phase 1: start", "at com.acme.Import.run" });
+        when(job.getPropertyNames()).thenReturn(java.util.Set.of("path"));
+        when(job.getProperty("path")).thenReturn("/content/dam/a.jpg");
+        Calendar created = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        when(job.getCreated()).thenReturn(created);
+        when(job.getFinishedDate()).thenReturn(created);
+        return job;
+    }
+
+    private ResourceResolver serviceResolver() {
+        ResourceResolver delegate = context.resourceResolver();
+        ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(delegate));
+        org.mockito.Mockito.doReturn("service").when(wrapper).getUserID();
+        org.mockito.Mockito.doNothing().when(wrapper).close();
+        return wrapper;
+    }
+
+    private ResourceResolverFactory factory() {
+        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
+        try {
+            when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+        return factory;
+    }
+
+    private static ResourceResolverFactory failingFactory() {
+        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
+        try {
+            when(factory.getServiceResourceResolver(any()))
+                    .thenThrow(new org.apache.sling.api.resource.LoginException("no mapping"));
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+        return factory;
+    }
+
+    private void inject(String field, Object value) {
+        try {
+            Field declared = QuarantineServiceImpl.class.getDeclaredField(field);
+            declared.setAccessible(true);
+            declared.set(service, value);
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+}

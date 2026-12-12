@@ -1,4 +1,4 @@
-import type { JobState, Summary } from '../api/types';
+import type { JobState, StateFilter, Summary } from '../api/types';
 
 const cards: Array<{ key: keyof Summary; state?: JobState; label: string }> = [
   { key: 'total', label: 'Total' },
@@ -16,7 +16,7 @@ export function KpiStrip({
   onClearStates,
 }: {
   summary: Summary;
-  states: JobState[];
+  states: StateFilter[];
   onToggleState: (state: JobState) => void;
   onClearStates: () => void;
 }) {
@@ -34,7 +34,7 @@ export function KpiStrip({
             type="button"
             className={`ajm-kpi ${card.state ? `ajm-kpi--${card.state.toLowerCase()}` : 'ajm-kpi--total'} ${selected ? 'ajm-kpi--selected' : ''}`}
             aria-pressed={selected}
-            aria-label={card.state ? `Filter by ${card.label}` : 'Clear status filters'}
+            aria-label={`${card.label}: ${value}. ${card.state ? `Filter by ${card.label}` : 'Clear status filters'}`}
             onClick={() => (card.state ? onToggleState(card.state) : onClearStates())}
           >
             <span className="ajm-kpi__label">{card.label}</span>

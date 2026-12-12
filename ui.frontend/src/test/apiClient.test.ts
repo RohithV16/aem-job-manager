@@ -1,0 +1,408 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * `api/client.ts`: the one place the console talks HTTP.
+ *
+ * Every test loads a *fresh* copy of the module, because the module holds two pieces of state that
+ * would otherwise leak between tests: the CSRF token cache and the `apiBase` it reads off the page
+ * root at import time.
+ */
+
+type Mock = ReturnType<typeof vi.fn>;
+
+const json = (body: unknown, status = 200, statusText = 'OK'): Response =>
+  new Response(JSON.stringify(body), { status, statusText, headers: { 'Content-Type': 'application/json' } });
+
+const text = (body: string, status: number, statusText = ''): Response =>
+  new Response(body, { status, statusText });
+
+const CSRF_URL = '/libs/granite/csrf/token.json';
+
+let fetchMock: Mock;
+
+/** Import the client with empty module state, as a fresh page load would. */
+async function loadClient() {
+  vi.resetModules();
+  return await import('../api/client');
+}
+
+const callUrl = (index: number): string => String(fetchMock.mock.calls[index][0]);
+const callInit = (index: number): RequestInit => fetchMock.mock.calls[index][1] as RequestInit;
+const headerOf = (index: number, name: string): string | null =>
+  new Headers(callInit(index).headers).get(name);
+const bodyOf = <T>(index: number): T => JSON.parse(String(callInit(index).body)) as T;
+const jsonCalls = (): string[] => fetchMock.mock.calls.map((call) => String(call[0]));
+
+beforeEach(() => {
+  fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetModules();
+  document.body.innerHTML = '';
+  window.history.replaceState({}, '', '/');
+});
+
+describe('the API base', () => {
+  it('falls back to the shipped page path when the root element is absent', async () => {
+    const api = await loadClient();
+    expect(api.apiBase).toBe('/apps/aem-job-manager/content/dashboard/jcr:content/api');
+    expect(api.exportBase).toBe(api.apiBase);
+  });
+
+  it('derives the base from the page path the server stamped on the root', async () => {
+    document.body.innerHTML =
+      '<div id="aem-job-manager-root" data-page-path="/content/acme/jobs/dashboard/jcr:content/shell"></div>';
+    fetchMock.mockResolvedValueOnce(json({ jobs: [] }));
+    const api = await loadClient();
+    expect(api.apiBase).toBe('/content/acme/jobs/dashboard/jcr:content/api');
+
+    await api.fetchJobs({});
+    // The derived base is what every request is prefixed with.
+    expect(callUrl(0)).toBe('/content/acme/jobs/dashboard/jcr:content/api/list.model.json');
+  });
+});
+
+describe('query serialisation', () => {
+  it('writes every filter parameter, repeating the multi-value ones', async () => {
+    const api = await loadClient();
+    const query = api.jobQueryString({
+      scope: 'all', vendor: 'acme', queue: 'main', q: 'imp ort',
+      from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z',
+      limit: 25, cursor: 'c1', sort: 'state', order: 'asc',
+      includeDetails: true, group: 'fingerprint', fingerprint: 'fp-1',
+      topics: ['com/acme/a', 'com/acme/b'], states: ['FAILED', 'ACTIVE'],
+    });
+    const params = new URLSearchParams(query);
+    expect(params.get('scope')).toBe('all');
+    expect(params.get('vendor')).toBe('acme');
+    expect(params.get('queue')).toBe('main');
+    expect(params.get('q')).toBe('imp ort');
+    expect(params.get('from')).toBe('2026-12-01T00:00:00Z');
+    expect(params.get('to')).toBe('2026-12-02T00:00:00Z');
+    expect(params.get('limit')).toBe('25');
+    expect(params.get('cursor')).toBe('c1');
+    expect(params.get('sort')).toBe('state');
+    expect(params.get('order')).toBe('asc');
+    expect(params.get('includeDetails')).toBe('true');
+    expect(params.get('group')).toBe('fingerprint');
+    expect(params.get('fingerprint')).toBe('fp-1');
+    expect(params.getAll('topic')).toEqual(['com/acme/a', 'com/acme/b']);
+    expect(params.getAll('state')).toEqual(['FAILED', 'ACTIVE']);
+  });
+
+  it('omits empty values and a zero limit rather than sending them', async () => {
+    const api = await loadClient();
+    expect(api.jobQueryString({})).toBe('');
+    expect(api.jobQueryString({ limit: 0, q: '', scope: '' })).toBe('');
+  });
+
+  it('drops empty audit filters and keeps a numeric limit', async () => {
+    fetchMock.mockResolvedValueOnce(json({ records: [], total: 0, truncated: false }));
+    const api = await loadClient();
+    await api.fetchAudit({ from: '2026-12-01', action: 'STOP', actor: '', outcome: undefined, limit: 5 });
+    const params = new URLSearchParams(callUrl(0).split('?')[1]);
+    expect(params.get('from')).toBe('2026-12-01');
+    expect(params.get('action')).toBe('STOP');
+    expect(params.get('limit')).toBe('5');
+    expect(params.has('actor')).toBe(false);
+    expect(params.has('outcome')).toBe(false);
+  });
+
+  it('builds the CSV export URL from the same filters', async () => {
+    const api = await loadClient();
+    const url = api.auditCsvUrl({ action: 'REMOVE', actor: 'admin' });
+    expect(url).toBe(`${api.apiBase}/audit.csv?action=REMOVE&actor=admin`);
+  });
+});
+
+describe('read requests', () => {
+  it('asks for JSON, same-origin credentials and no CSRF token', async () => {
+    fetchMock.mockResolvedValueOnce(json({ instanceId: 'i', capabilities: {} }));
+    const api = await loadClient();
+    await api.fetchMeta();
+
+    expect(jsonCalls()).toEqual([`${api.apiBase}/meta.model.json`]);
+    expect(headerOf(0, 'accept')).toBe('application/json');
+    expect(headerOf(0, 'csrf-token')).toBeNull();
+    expect(callInit(0).credentials).toBe('same-origin');
+    expect(callInit(0).method).toBeUndefined();
+  });
+
+  it('forwards the caller’s abort signal to fetch', async () => {
+    fetchMock.mockResolvedValueOnce(json({ jobs: [] }));
+    const api = await loadClient();
+    const controller = new AbortController();
+    await api.fetchJobs({ scope: 'custom' }, controller.signal);
+    expect(callInit(0).signal).toBe(controller.signal);
+  });
+
+  it('percent-encodes a job id that carries path separators', async () => {
+    fetchMock.mockResolvedValueOnce(json({ id: '2026/12/11/job_1' }));
+    const api = await loadClient();
+    await api.fetchJob('2026/12/11/job_1');
+    expect(callUrl(0)).toBe(`${api.exportBase}/detail.model.json?id=2026%2F12%2F11%2Fjob_1`);
+  });
+
+  it('sends the scope, vendor and topics the statistics endpoint understands', async () => {
+    fetchMock.mockResolvedValueOnce(json({ overall: {}, topics: [], history: [] }));
+    const api = await loadClient();
+    await api.fetchStats({ scope: 'vendor', vendor: 'acme', topics: ['com/acme/a'] });
+    expect(callUrl(0)).toBe(`${api.apiBase}/stats.model.json?scope=vendor&vendor=acme&topic=com%2Facme%2Fa`);
+  });
+
+  it('encodes a quarantine fingerprint only when one is given', async () => {
+    fetchMock.mockResolvedValueOnce(json({ records: [] }));
+    const api = await loadClient();
+    await api.fetchQuarantine();
+    expect(callUrl(0)).toBe(`${api.apiBase}/quarantine`);
+
+    fetchMock.mockResolvedValueOnce(json({ records: [] }));
+    await api.fetchQuarantine('fp 1/2');
+    expect(callUrl(1)).toBe(`${api.apiBase}/quarantine?fingerprint=fp%201%2F2`);
+
+    fetchMock.mockResolvedValueOnce(json({ id: 'q1' }));
+    await api.fetchQuarantineRecord('q 1');
+    expect(callUrl(2)).toBe(`${api.apiBase}/quarantine?id=q%201`);
+  });
+
+  it('addresses each remaining model exporter by its own path', async () => {
+    const api = await loadClient();
+    const endpoints: Array<[string, () => Promise<unknown>]> = [
+      ['/scheduled.model.json', () => api.fetchScheduled()],
+      ['/queue.model.json', () => api.fetchQueue()],
+      ['/diagnostics.model.json', () => api.fetchDiagnostics()],
+      ['/health.model.json', () => api.fetchHealth()],
+    ];
+    for (const [path, call] of endpoints) {
+      fetchMock.mockResolvedValueOnce(json({}));
+      await call();
+      expect(jsonCalls().at(-1)).toBe(`${api.apiBase}${path}`);
+    }
+    // Every read is a GET: none of them may have asked for a CSRF token.
+    expect(jsonCalls().filter((url) => url.includes('csrf'))).toHaveLength(0);
+  });
+});
+
+describe('write requests', () => {
+  /** One CSRF token, then whatever the caller wants for the write itself. */
+  function stubWrite(write: (url: string, init: RequestInit) => Response, token = 'tok-1') {
+    fetchMock.mockImplementation(async (input: string, init: RequestInit) => {
+      if (String(input) === CSRF_URL) return json({ token });
+      return write(String(input), init);
+    });
+  }
+
+  it('fetches a CSRF token, then posts JSON with it', async () => {
+    stubWrite(() => json({ results: [], success: true, message: 'ok' }));
+    const api = await loadClient();
+    await api.postAction('STOP', ['job-1', 'job-2'], 'vendor incident',
+      '2026-12-12T10:00:00Z', { requestId: 'rid-1', dryRun: true });
+
+    expect(jsonCalls()).toEqual([CSRF_URL, `${api.apiBase}/action`]);
+    expect(callInit(1).method).toBe('POST');
+    expect(headerOf(1, 'csrf-token')).toBe('tok-1');
+    expect(headerOf(1, 'content-type')).toBe('application/json');
+    expect(bodyOf(1)).toEqual({
+      action: 'STOP', jobIds: ['job-1', 'job-2'], reason: 'vendor incident',
+      at: '2026-12-12T10:00:00Z', requestId: 'rid-1', dryRun: true,
+    });
+  });
+
+  it('reuses one token across two writes inside the window', async () => {
+    stubWrite(() => json({ success: true, results: [], message: 'ok' }));
+    const api = await loadClient();
+    await api.postAction('STOP', ['job-1'], 'why');
+    await api.postAction('RETRY', ['job-2'], 'why not');
+
+    expect(jsonCalls().filter((url) => url === CSRF_URL)).toHaveLength(1);
+    expect(headerOf(2, 'csrf-token')).toBe('tok-1');
+  });
+
+  it('refreshes the token once after a 403 and replays the request', async () => {
+    let tokens = 0;
+    let writes = 0;
+    fetchMock.mockImplementation(async (input: string) => {
+      if (String(input) === CSRF_URL) {
+        tokens += 1;
+        return json({ token: `tok-${tokens}` });
+      }
+      writes += 1;
+      if (writes === 1) return json({ error: { code: 'CSRF_INVALID' } }, 403, 'Forbidden');
+      return json({ success: true, results: [], message: 'ok' });
+    });
+    const api = await loadClient();
+    const result = await api.postAction('STOP', ['job-1'], 'why');
+
+    expect(result.success).toBe(true);
+    // Two attempts, each with its own freshly minted token.
+    expect(writes).toBe(2);
+    expect(tokens).toBe(2);
+    expect(headerOf(1, 'csrf-token')).toBe('tok-1');
+    expect(headerOf(3, 'csrf-token')).toBe('tok-2');
+  });
+
+  it('gives up after one retry when the write is refused again', async () => {
+    let writes = 0;
+    stubWrite(() => {
+      writes += 1;
+      return json({ error: { code: 'FORBIDDEN', message: 'That write is not allowed.' } }, 403, 'Forbidden');
+    });
+    const api = await loadClient();
+
+    await expect(api.postAction('REMOVE', ['job-1'], 'cleanup')).rejects.toMatchObject({
+      name: 'Error', status: 403, code: 'FORBIDDEN', message: 'That write is not allowed.',
+    });
+    expect(writes).toBe(2);
+  });
+
+  it('sends a dry-run plan with an empty reason and the dryRun flag', async () => {
+    stubWrite(() => json({ action: 'RETRY', dryRun: true, items: [], allowed: 0, blocked: 0 }));
+    const api = await loadClient();
+    await api.planAction('RETRY', ['job-1'], '2026-12-12T11:00:00Z');
+
+    expect(jsonCalls()[1]).toBe(`${api.apiBase}/action`);
+    expect(bodyOf(1)).toEqual({ action: 'RETRY', jobIds: ['job-1'], reason: '', dryRun: true, at: '2026-12-12T11:00:00Z' });
+  });
+
+  it('posts each remaining write to its own resource with its own method', async () => {
+    stubWrite(() => json({}));
+    const api = await loadClient();
+    const writes: Array<[() => Promise<unknown>, string, string, unknown]> = [
+      [() => api.cancelSchedule('sched-1', 'com/acme/a', 'no longer needed'), '/scheduled', 'POST',
+        { id: 'sched-1', topic: 'com/acme/a', reason: 'no longer needed' }],
+      [() => api.redrive('q-1', 'replay'), '/quarantine', 'POST', { id: 'q-1', reason: 'replay' }],
+      [() => api.purgeAudit(), '/audit', 'POST', {}],
+      [() => api.grantElevation(30, 'incident', 'INC-1'), '/elevation', 'POST',
+        { minutes: 30, reason: 'incident', ticket: 'INC-1' }],
+      [() => api.revokeElevation(), '/elevation', 'DELETE', undefined],
+    ];
+    for (const [call, path, method, body] of writes) {
+      const before = fetchMock.mock.calls.length;
+      await call();
+      // A write always costs one token fetch plus the request itself (the token is cached after the
+      // first, but its position varies, so locate the write by path).
+      const write = fetchMock.mock.calls
+        .map((entry, index) => ({ index, url: String(entry[0]) }))
+        .filter((entry) => entry.index >= before && entry.url.endsWith(path))
+        .at(-1);
+      expect(write, `${method} ${path}`).toBeDefined();
+      expect(callInit(write!.index).method).toBe(method);
+      if (body === undefined) {
+        expect(callInit(write!.index).body).toBeUndefined();
+      } else {
+        expect(bodyOf(write!.index)).toEqual(body);
+      }
+      expect(headerOf(write!.index, 'csrf-token')).toBe('tok-1');
+    }
+  });
+});
+
+describe('error envelopes', () => {
+  it('turns the server’s error object into a typed error', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({ error: { code: 'FORBIDDEN', message: 'You are not a member of a console group.' } }, 403, 'Forbidden'),
+    );
+    const api = await loadClient();
+    const error = await api.fetchMeta().catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(api.ApiError);
+    expect(error).toMatchObject({
+      status: 403, code: 'FORBIDDEN', message: 'You are not a member of a console group.',
+    });
+    // A refused GET is final: no retry, no second request.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a 401 as its own status so the shell can offer a sign-in', async () => {
+    fetchMock.mockResolvedValueOnce(json({}, 401, 'Unauthorized'));
+    const api = await loadClient();
+    await expect(api.fetchHealth()).rejects.toMatchObject({ status: 401, code: 'HTTP_401' });
+  });
+
+  it('falls back to the status line when the body is not JSON', async () => {
+    fetchMock.mockResolvedValueOnce(text('<html>Service Unavailable</html>', 503, 'Service Unavailable'));
+    const api = await loadClient();
+    await expect(api.fetchQueue()).rejects.toMatchObject({
+      status: 503, code: 'HTTP_503', message: 'Service Unavailable',
+    });
+  });
+
+  it('refuses to write without a usable CSRF token', async () => {
+    fetchMock.mockResolvedValueOnce(json({}, 500, 'Server Error'));
+    const api = await loadClient();
+    await expect(api.postAction('STOP', ['job-1'], 'why')).rejects.toMatchObject({
+      status: 500, code: 'CSRF_UNAVAILABLE',
+    });
+
+    fetchMock.mockResolvedValueOnce(json({}));
+    await expect(api.postAction('STOP', ['job-1'], 'why')).rejects.toMatchObject({
+      status: 500, code: 'CSRF_UNAVAILABLE', message: 'AEM returned an empty CSRF token.',
+    });
+  });
+});
+
+describe('request ids', () => {
+  it('uses the platform UUID when the browser has one', async () => {
+    const randomUUID = vi.fn(() => '1f0e5b9a-0000-4000-8000-000000000000');
+    vi.stubGlobal('crypto', { randomUUID });
+    const api = await loadClient();
+    expect(api.newRequestId()).toBe('1f0e5b9a-0000-4000-8000-000000000000');
+    expect(randomUUID).toHaveBeenCalled();
+  });
+
+  it('mints a v4-shaped id when crypto.randomUUID is missing (plain HTTP)', async () => {
+    vi.stubGlobal('crypto', {});
+    const api = await loadClient();
+    const id = api.newRequestId();
+    // The shape is what the server validates: version 4, variant 8-b.
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(api.newRequestId()).not.toBe(id);
+  });
+});
+
+describe('mock mode', () => {
+  beforeEach(() => {
+    window.history.replaceState({}, '', '/?mock=1');
+  });
+
+  it('is detected from the query string and answers reads locally', async () => {
+    const api = await loadClient();
+    expect(api.isMockMode()).toBe(true);
+
+    const meta = await api.fetchMeta();
+    expect(meta.instanceId).toBe('local-mock');
+    const page = await api.fetchJobs({ scope: 'custom', limit: 2 });
+    expect(page.jobs.length).toBeGreaterThan(0);
+    expect(page.pagination.returned).toBeLessThanOrEqual(2);
+    expect((await api.fetchJob(page.jobs[0].id)).id).toBe(page.jobs[0].id);
+    expect((await api.fetchStats({ scope: 'custom' })).history).toHaveLength(24);
+    expect((await api.fetchAudit({ limit: 1 })).records).toHaveLength(1);
+    expect((await api.fetchScheduled()).readOnlyMode).toBe(true);
+    expect((await api.fetchQuarantine()).records).toEqual([]);
+    expect((await api.fetchQueue()).queues.length).toBeGreaterThan(0);
+    expect((await api.fetchDiagnostics()).instanceId).toBe('mock-instance');
+    expect((await api.fetchHealth()).status).toBe('UP');
+
+    // Nothing left the browser.
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('answers writes locally, and refuses the two the mock cannot model', async () => {
+    const api = await loadClient();
+
+    const action = await api.postAction('STOP', ['job-1'], 'why');
+    expect(action.success).toBe(true);
+    expect(action.results[0].outcome).toBe('STOPPED');
+    expect((await api.planAction('RETRY', ['job-1'])).dryRun).toBe(true);
+    expect((await api.cancelSchedule('s1', undefined, 'why')).cancelled).toBe(1);
+    expect(await api.purgeAudit()).toEqual({ removedBuckets: 0, olderThanDays: 0 });
+    expect(await api.revokeElevation()).toEqual({ changed: true });
+    expect((await api.grantElevation(10, 'why', 'T-1')).changed).toBe(true);
+
+    await expect(api.fetchQuarantineRecord('q-1')).rejects.toMatchObject({ status: 404 });
+    await expect(api.redrive('q-1', 'why')).rejects.toMatchObject({ status: 403, code: 'READ_ONLY' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

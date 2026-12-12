@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Filter, Search, X } from 'lucide-react';
-import type { Capabilities, JobState, Summary, Topic, Vendor } from '../api/types';
-import type { Filters, Range } from '../lib/urlState';
+import type { Capabilities, StateFilter, Summary, Topic, Vendor } from '../api/types';
+import { defaultFilters, type Filters, type Range } from '../lib/urlState';
 import { JOB_STATES } from '../api/client';
 import { stateLabel } from '../lib/format';
+
+/** Raw Sling states under the FAILED bucket; sent as `state=GIVEN_UP` / `state=DROPPED`. */
+const RAW_STATES = ['GIVEN_UP', 'DROPPED'] as const;
 
 export function FiltersBar({
   filters,
@@ -28,7 +31,7 @@ export function FiltersBar({
 
   const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
 
-  const toggleState = (state: JobState) => {
+  const toggleState = (state: StateFilter) => {
     set({
       states: filters.states.includes(state)
         ? filters.states.filter((value) => value !== state)
@@ -43,7 +46,20 @@ export function FiltersBar({
           <span className="ajm-field__label">
             <Filter size={14} /> Scope
           </span>
-          <select value={filters.scope} onChange={(event) => set({ scope: event.target.value, topics: [] })}>
+          <select
+            value={filters.scope}
+            onChange={(event) => {
+              const scope = event.target.value;
+              // `vendor:<id>` and the `vendor` parameter are one fact; keep the pair in step so a
+              // saved view cannot restore a scope whose vendor filter points at another vendor.
+              set({
+                scope,
+                topics: [],
+                vendor: scope.startsWith('vendor:') ? scope.slice('vendor:'.length) : '',
+                site: '',
+              });
+            }}
+          >
             <option value="custom">Application jobs</option>
             <option value="ootb">Platform jobs</option>
             <option value="all">All jobs</option>
@@ -116,23 +132,43 @@ export function FiltersBar({
               {stateLabel(state)}
             </button>
           ))}
+          <span className="ajm-chipset__separator" aria-hidden />
+          <span className="ajm-chipset__label">Failed family</span>
+          {RAW_STATES.map((state) => (
+            <button
+              key={state}
+              type="button"
+              className={`ajm-chip ajm-chip--raw ${filters.states.includes(state) ? 'ajm-chip--active' : ''}`}
+              aria-pressed={filters.states.includes(state)}
+              title={`Filter by the raw Sling state ${stateLabel(state)}`}
+              onClick={() => toggleState(state)}
+            >
+              {stateLabel(state)}
+            </button>
+          ))}
         </div>
         <div className="ajm-filters__meta">
           <span>
             Showing <strong>{summary.total}</strong> matching jobs
-            {filters.states.length ? ` · ${filters.states.length} state filter${filters.states.length === 1 ? '' : 's'}` : ''}
+            {filters.states.length > 0 ? ` · ${filters.states.length} state filter${filters.states.length === 1 ? '' : 's'}` : ''}
           </span>
-          {(filters.states.length || filters.topics.length || filters.q || filters.scope !== 'custom' || filters.range !== '24h') && (
+          {/* Every branch is a boolean: a bare length here renders the number 0 into the page. */}
+          {(filters.states.length > 0 || filters.topics.length > 0 || filters.q !== '' || filters.scope !== 'custom' || filters.range !== '24h') && (
             <button
               type="button"
               className="ajm-link"
-              onClick={() => onChange({ scope: 'custom', topics: [], states: [], q: '', range: '24h', sort: 'created', order: 'desc' })}
+              onClick={() => onChange({ ...defaultFilters })}
             >
               Clear filters
             </button>
           )}
-          {!capabilities.canStop && !capabilities.canRetry ? (
-            <span className="ajm-readonly">Read-only role</span>
+          {!capabilities.writable ? (
+            // M4: a frozen console is not a role problem. Read-only mode is ON by default, so an
+            // administrator sees exactly this state; telling them their role is read-only sends
+            // them to the wrong place. 'role' language is kept for an actual insufficient role.
+            <span className="ajm-readonly">Writes are off (read-only mode)</span>
+          ) : !capabilities.canStop && !capabilities.canRetry ? (
+            <span className="ajm-readonly">Your role is read-only</span>
           ) : null}
         </div>
       </div>
@@ -150,7 +186,11 @@ function TopicPicker({
   onChange: (selected: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
+  useEffect(() => {
+    if (open) searchRef.current?.focus();
+  }, [open]);
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -198,7 +238,7 @@ function TopicPicker({
           <div className="ajm-popover__search">
             <Search size={14} />
             <input
-              autoFocus
+              ref={searchRef}
               type="search"
               placeholder="Filter topics…"
               value={query}

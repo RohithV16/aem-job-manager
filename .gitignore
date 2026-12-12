@@ -108,3 +108,37 @@ dispatcher/src/conf.d/variables/default.vars
 # Local M&G reference checkout; never publish or commit
 reference/
 .DS_Store
+
+### AEM Job Manager — project additions ###
+
+# Maven build output beyond /target
+/flattened-pom.xml
+
+# Vite / Vitest / Playwright artefacts (baselines under ui.frontend/e2e are committed, reports are not)
+ui.frontend/.vite/
+ui.frontend/playwright-report/
+ui.frontend/test-results/
+ui.frontend/blob-report/
+
+# SonarQube scanner caches
+.scannerwork/
+
+# Test output that sits outside target/
+*.exec
+
+# Local environment and credentials — never committed
+.env
+.env.*
+!.env.example
+*.p12
+*.pem
+*.jks
+*.keystore
+
+# Local AEM SDK
+crx-quickstart/
+license.properties
+
+# Editors not covered above
+.idea/
+.vscode/

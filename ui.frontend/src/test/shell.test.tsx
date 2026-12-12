@@ -1,0 +1,510 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  AuditPage, Health, Job, ListResponse, Meta, QueueBoard, Stats, Summary,
+} from '../api/types';
+import App from '../App';
+
+/**
+ * The console shell, mounted whole: `App` -> `Header` -> `JobsPage` -> the table, the detail page,
+ * the audit trail and the about page, with the API module mocked at its boundary.
+ *
+ * This is the only test that proves the parts compose: one route in the address bar selects the
+ * tab, the job and the filters, and every view reads the same meta.
+ */
+
+vi.mock('../api/client', () => ({
+  fetchMeta: vi.fn(),
+  fetchJobs: vi.fn(),
+  fetchJob: vi.fn(),
+  fetchStats: vi.fn(),
+  fetchAudit: vi.fn(),
+  fetchScheduled: vi.fn(),
+  fetchQuarantine: vi.fn(),
+  fetchQueue: vi.fn(),
+  fetchDiagnostics: vi.fn(),
+  fetchHealth: vi.fn(),
+  postAction: vi.fn(),
+  planAction: vi.fn(),
+  purgeAudit: vi.fn(),
+  redrive: vi.fn(),
+  cancelSchedule: vi.fn(),
+  grantElevation: vi.fn(),
+  revokeElevation: vi.fn(),
+  newRequestId: () => 'req-1',
+  auditCsvUrl: (params: Record<string, unknown>) =>
+    `/apps/x/jcr:content/api/audit.csv?${new URLSearchParams(
+      Object.entries(params).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]),
+    ).toString()}`,
+  apiBase: '/apps/x/jcr:content/api',
+  exportBase: '/apps/x/jcr:content/api',
+  isMockMode: () => false,
+  JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
+  ApiError: class ApiError extends Error {
+    status: number;
+    code: string;
+
+    constructor(status: number, code: string, message: string) {
+      super(message);
+      this.status = status;
+      this.code = code;
+    }
+  },
+}));
+
+import {
+  ApiError, fetchAudit, fetchDiagnostics, fetchHealth, fetchJob, fetchJobs, fetchMeta,
+  fetchQueue, fetchQuarantine, fetchScheduled, fetchStats, purgeAudit,
+} from '../api/client';
+
+const capabilities = {
+  role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
+  canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+};
+
+const summary: Summary = { total: 4, active: 1, queued: 1, succeeded: 1, failed: 1, stopped: 0 };
+
+function job(index: number, over: Partial<Job> = {}): Job {
+  return {
+    id: `job-${index}`,
+    topic: 'com/acme/payments/import',
+    topicLabel: `Payments Import ${index}`,
+    state: 'FAILED',
+    slingState: 'ERROR',
+    created: new Date(Date.now() - index * 60_000).toISOString(),
+    progressStep: 1,
+    progressSteps: 4,
+    queue: 'payments',
+    retryCount: 1,
+    numberOfRetries: 3,
+    terminal: true,
+    stoppable: false,
+    retryable: true,
+    removable: true,
+    requeueable: true,
+    allowedActions: ['RETRY', 'REQUEUE', 'REMOVE'],
+    blockedReasons: { STOP: 'STATE_NOT_STOPPABLE' },
+    phases: [{ number: 1, message: 'Payload received', detail: 'Payload received', status: 'COMPLETED' }],
+    progressLog: ['[09:00] started'],
+    properties: { queue: 'payments' },
+    ...over,
+  };
+}
+
+const jobs = [job(1), job(2), job(3, { state: 'ACTIVE', terminal: false }), job(4, { state: 'SUCCEEDED' })];
+
+function listResponse(over: Partial<ListResponse> = {}): ListResponse {
+  return {
+    jobs,
+    summary,
+    topicGroups: {},
+    topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' }],
+    vendors: [{ id: 'acme', name: 'Acme Payments', slaMinutes: 60, topicPatterns: ['com/acme/*'] }],
+    topicStatistics: [],
+    pagination: {
+      returned: jobs.length, available: jobs.length, hasMore: false, cursorExpired: false,
+      truncated: false, generatedAt: '2026-12-11T09:00:00Z',
+    },
+    warnings: [],
+    partial: false,
+    validStates: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
+    capabilities,
+    generatedAt: '2026-12-11T09:00:00Z',
+    ...over,
+  };
+}
+
+function meta(over: Partial<Meta> = {}): Meta {
+  return {
+    title: 'Jobs',
+    version: '9.9.9',
+    instanceId: 'test-instance',
+    generatedAt: '2026-12-11T09:00:00Z',
+    csrfTokenUrl: '/libs/granite/csrf/token.json',
+    user: { id: 'admin', role: 'admin' },
+    capabilities,
+    topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' }],
+    vendors: [{ id: 'acme', name: 'Acme Payments', slaMinutes: 60, topicPatterns: ['com/acme/*'] }],
+    defaults: { scope: 'custom', limit: 100 },
+    limits: { maxLimit: 500, maxBulkActions: 25, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
+    features: { quarantine: true },
+    readOnlyMode: false,
+    runModes: 'author,dev',
+    environment: { id: 'dev', region: 'eu', label: 'dev-author', configured: true, unresolved: false, detail: '' },
+    topology: {
+      profile: 'sdk', tier: 'author', mutableApps: true, selfServiceConfig: true, installPermitted: true,
+      packageManager: true, cloud: false, sdk: true, author: true, publish: false, probeFailed: false,
+      detail: 'run modes author,dev', links: {},
+    },
+    ...over,
+  };
+}
+
+const stats: Stats = {
+  overall: { active: 1, queued: 1, finished: 10, failed: 2 },
+  topics: [],
+  history: [
+    { t: 1, active: 1, queued: 0, failed: 0, finished: 1, processed: 2 },
+    { t: 2, active: 2, queued: 1, failed: 1, finished: 2, processed: 3 },
+  ],
+  health: {},
+  capabilities,
+  generatedAt: '2026-12-11T09:00:00Z',
+};
+
+const health: Health = {
+  status: 'UP', version: '9.9.9', instanceId: 'test-instance', jobManagerAvailable: true,
+  uptimeMs: 1000, environment: undefined, topology: undefined,
+  edge: { status: 'OK', url: 'https://author.example.com', detail: 'Answered 200 without a session.', checkedAt: 1 },
+  console: {
+    status: 'PASS', fail: 0, warn: 1, unknown: 0, generatedAt: '2026-12-11T09:00:00Z',
+    tags: ['aem-job-manager-console'],
+    rows: [{ id: 'audit', label: 'Audit writes', status: 'PASS', detail: 'Last write 3 s ago.', scope: 'console' }],
+  },
+  readiness: {
+    status: 'PASS', fail: 0, warn: 0, generatedAt: '2026-12-11T09:00:00Z',
+    checks: [{ id: 'groups', label: 'Console groups', status: 'PASS', detail: '3 configured groups resolve.' }],
+  },
+};
+
+const auditPage: AuditPage = {
+  records: [
+    {
+      id: 'audit-1', created: Date.now() - 60_000, action: 'STOP', actor: 'admin', role: 'admin',
+      jobId: 'job-1', topic: 'com/acme/payments/import', outcome: 'STOPPED', message: 'Stopped during an incident.',
+      durationMs: 42, metadata: { requestId: 'req-9' },
+    },
+  ],
+  total: 1,
+  truncated: true,
+};
+
+const queueBoard: QueueBoard = {
+  generatedAt: '2026-12-11T09:00:00Z', sloMs: 300_000, sloState: 'BREACH', sampleLimitPerTopic: 50,
+  truncated: false, queues: [], notes: [], stale: false, ageMs: 0, staleAfterMs: 180_000,
+  sampleDurationMs: 12,
+} as QueueBoard;
+
+const scheduled = {
+  items: [], total: 0, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false, writable: true,
+  canCancel: true, horizonDays: 30, note: '',
+};
+
+const quarantine = {
+  records: [], total: 0, truncated: false, fingerprints: [], generatedAt: '2026-12-11T09:00:00Z',
+};
+
+/* ── harness ──────────────────────────────────────────────────────────────── */
+
+let client: QueryClient;
+
+const metaMock = vi.mocked(fetchMeta);
+const jobsMock = vi.mocked(fetchJobs);
+const jobMock = vi.mocked(fetchJob);
+
+beforeAll(() => {
+  // The jobs table virtualises its rows; a fixed viewport is the minimum layout jsdom lacks.
+  for (const name of ['clientHeight', 'offsetHeight', 'scrollHeight'] as const) {
+    Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => 600 });
+  }
+});
+
+afterAll(() => {
+  for (const name of ['clientHeight', 'offsetHeight', 'scrollHeight'] as const) {
+    delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+  }
+});
+
+beforeEach(() => {
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
+  });
+  window.localStorage.clear();
+  window.history.replaceState({}, '', '/');
+  vi.clearAllMocks();
+
+  metaMock.mockResolvedValue(meta());
+  jobsMock.mockResolvedValue(listResponse());
+  jobMock.mockImplementation(async (id: string) => {
+    const found = jobs.find((candidate) => candidate.id === id);
+    if (!found) throw new Error('Job not found');
+    return found;
+  });
+  vi.mocked(fetchStats).mockResolvedValue(stats);
+  vi.mocked(fetchHealth).mockResolvedValue(health);
+  vi.mocked(fetchAudit).mockResolvedValue(auditPage);
+  vi.mocked(fetchQueue).mockResolvedValue(queueBoard);
+  vi.mocked(fetchDiagnostics).mockResolvedValue({} as never);
+  vi.mocked(fetchScheduled).mockResolvedValue(scheduled);
+  vi.mocked(fetchQuarantine).mockResolvedValue(quarantine);
+  vi.mocked(purgeAudit).mockResolvedValue({ removedBuckets: 1, olderThanDays: 90 });
+});
+
+afterEach(() => {
+  client.clear();
+});
+
+function renderShell() {
+  return render(
+    <QueryClientProvider client={client}>
+      <App />
+    </QueryClientProvider>,
+  );
+}
+
+const shell = () => document.querySelector<HTMLElement>('.ajm-shell') as HTMLElement;
+
+/* ── the gates in front of the console ─────────────────────────────────────── */
+
+describe('the shell’s load states', () => {
+  it('shows a loading screen while the meta request is in flight', () => {
+    metaMock.mockReturnValue(new Promise<Meta>(() => undefined));
+    renderShell();
+    expect(screen.getByText('Connecting to the AEM job manager…')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Sections' })).toBeNull();
+  });
+
+  it('asks for a sign-in when the session is not authenticated', async () => {
+    metaMock.mockRejectedValue(new ApiError(401, 'UNAUTHENTICATED', 'Not signed in.'));
+    renderShell();
+    expect(await screen.findByRole('heading', { name: 'Sign in to AEM' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href', expect.stringContaining('/libs/granite/core/content/login.html'),
+    );
+  });
+
+  it('explains which groups grant access when the role is too low', async () => {
+    metaMock.mockRejectedValue(new ApiError(403, 'FORBIDDEN', 'Not a member of a console group.'));
+    renderShell();
+    expect(await screen.findByRole('heading', { name: 'Jobs console access required' })).toBeInTheDocument();
+    expect(screen.getByText('viewerGroups')).toBeInTheDocument();
+    expect(screen.getByText('operatorGroups')).toBeInTheDocument();
+    expect(screen.getByText('adminGroups')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open AEM login' })).toBeInTheDocument();
+  });
+
+  it('shows the server’s message for a server-side failure', async () => {
+    metaMock.mockRejectedValue(new ApiError(503, 'HTTP_503', 'The job manager bundle is not active.'));
+    renderShell();
+    expect(await screen.findByText('The job manager bundle is not active.')).toBeInTheDocument();
+  });
+});
+
+/* ── the console itself ───────────────────────────────────────────────────── */
+
+describe('the mounted console', () => {
+  it('renders the header, the tabs and the jobs list', async () => {
+    renderShell();
+
+    expect(await screen.findByRole('table', { name: 'Jobs' })).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Sections' });
+    expect(within(nav).getByRole('button', { name: 'Jobs' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('button', { name: 'Audit' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'About' })).toBeInTheDocument();
+
+    // Identity and the instance are part of the header, not of the table.
+    expect(screen.getAllByText('test-instance').length).toBeGreaterThan(0);
+    expect(screen.getByText('AEM Job Manager 9.9.9')).toBeInTheDocument();
+    expect(screen.getByText('admin')).toBeInTheDocument();
+  });
+
+  it('renders the KPI strip, the triage lane, the views and the filters', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+    expect(screen.getByRole('region', { name: 'Job summary' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Triage' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Views' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
+    // The summary is the server's, not the number of rows on screen.
+    expect(screen.getByRole('button', { name: /Total: 4/ })).toBeInTheDocument();
+  });
+
+  it('does not offer the audit tab to a role that cannot read the trail', async () => {
+    metaMock.mockResolvedValue(meta({
+      capabilities: { ...capabilities, canViewAudit: false, canPurgeAudit: false, role: 'viewer' },
+    }));
+    renderShell();
+    const nav = await screen.findByRole('navigation', { name: 'Sections' });
+    expect(within(nav).getByRole('button', { name: 'Jobs' })).toBeInTheDocument();
+    expect(within(nav).queryByRole('button', { name: 'Audit' })).toBeNull();
+    expect(within(nav).getByRole('button', { name: 'About' })).toBeInTheDocument();
+  });
+
+  it('shows the break-glass badge while a grant is live', async () => {
+    metaMock.mockResolvedValue(meta({
+      capabilities: { ...capabilities, writable: true, readOnlyMode: false },
+      elevation: {
+        allowElevation: true, maxMinutes: 120, active: true, actor: 'admin', reason: 'incident',
+        ticket: 'INC-1', expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(),
+      },
+    }));
+    renderShell();
+    expect(await screen.findByText(/Writes on/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Disable' })).toBeInTheDocument();
+  });
+
+  it('offers the elevation dialog to an administrator on a frozen console', async () => {
+    metaMock.mockResolvedValue(meta({
+      readOnlyMode: true,
+      capabilities: { ...capabilities, writable: false, readOnlyMode: true },
+      elevation: { allowElevation: true, maxMinutes: 120, active: false, actor: null, reason: null, ticket: null, expiresAt: null },
+    }));
+    renderShell();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Enable writes/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Enable writes' });
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Ticket (optional)')).toBeInTheDocument();
+  });
+
+  it('reports the edge probe failure in a dismissible banner', async () => {
+    vi.mocked(fetchHealth).mockResolvedValue({
+      ...health, edge: { status: 'FAIL', url: 'https://author.example.com', detail: 'Answered 200 anonymously.', checkedAt: 1 },
+    });
+    renderShell();
+
+    await waitFor(() => expect(document.querySelector('[data-edge-banner="FAIL"]')).not.toBeNull());
+    const banner = document.querySelector<HTMLElement>('[data-edge-banner="FAIL"]') as HTMLElement;
+    expect(within(banner).getByText(/reachable anonymously at the edge/)).toBeInTheDocument();
+    fireEvent.click(within(banner).getByRole('button', { name: /Dismiss/ }));
+    // Dismissing the probe failure leaves the shell's own live regions alone.
+    expect(document.querySelector('[data-edge-banner="FAIL"]')).toBeNull();
+  });
+
+  it('switches the theme and remembers it', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+    const before = shell().getAttribute('data-theme');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle theme' }));
+    expect(shell().getAttribute('data-theme')).not.toBe(before);
+    expect(window.localStorage.getItem('aem.jobmanager.theme')).toBe(shell().getAttribute('data-theme'));
+  });
+
+  it('changes the auto-refresh cadence from the header', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+    const select = screen.getByLabelText('Auto-refresh');
+    fireEvent.change(select, { target: { value: '60' } });
+    expect(window.localStorage.getItem('aem.jobmanager.refresh')).toBe('60');
+  });
+});
+
+/* ── the route ────────────────────────────────────────────────────────────── */
+
+describe('the address bar owns the view', () => {
+  it('opens the job named by ?job= and returns to the list', async () => {
+    window.history.replaceState({}, '', '/?job=job-2');
+    renderShell();
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 2' })).toBeInTheDocument();
+    // The list is not on screen behind the detail: the route replaced it.
+    expect(screen.queryByRole('table', { name: 'Jobs' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Back to jobs/ }));
+    await waitFor(() => expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument());
+    expect(window.location.search).not.toContain('job=');
+  });
+
+  it('opens the audit trail from the tab and keeps it in the hash', async () => {
+    renderShell();
+    const nav = await screen.findByRole('navigation', { name: 'Sections' });
+    fireEvent.click(within(nav).getByRole('button', { name: 'Audit' }));
+
+    expect(await screen.findByRole('heading', { name: 'Audit trail' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/audit');
+    // The trail the server returned is rendered row by row.
+    expect(await screen.findByText('Stopped during an incident.')).toBeInTheDocument();
+    expect(screen.getByText('req-9')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Export CSV/ })).toHaveAttribute(
+      'href', expect.stringContaining('audit.csv'),
+    );
+  });
+
+  it('opens the about page from the tab', async () => {
+    renderShell();
+    const nav = await screen.findByRole('navigation', { name: 'Sections' });
+    fireEvent.click(within(nav).getByRole('button', { name: 'About' }));
+
+    expect(await screen.findByRole('heading', { name: 'About this console' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/about');
+    expect(await screen.findByRole('heading', { name: /Your access/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Readiness' })).toBeInTheDocument();
+    expect(screen.getByText(/Version 9.9.9/)).toBeInTheDocument();
+  });
+
+  it('shows the scope notice instead of an empty table when no topics are configured', async () => {
+    jobsMock.mockResolvedValue(listResponse({
+      jobs: [],
+      notice: { code: 'NO_TOPICS_CONFIGURED', message: 'No application topics are registered on this instance.' },
+    }));
+    renderShell();
+
+    const notice = await screen.findByText('The application-jobs scope is empty.');
+    expect(notice).toBeInTheDocument();
+    expect(screen.getByText('No application topics are registered on this instance.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all topics' }));
+    await waitFor(() => expect(window.location.search).toContain('scope=all'));
+  });
+
+  it('reports a failed list request with a retry', async () => {
+    // The URL already carries the preset the console would apply to a pristine address, so the
+    // failing request is the only one: one query key, one error, one banner.
+    window.history.replaceState({}, '', '/?state=FAILED&range=7d');
+    jobsMock.mockRejectedValueOnce(new Error('The jobs query timed out.'));
+    renderShell();
+
+    const banner = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('.ajm-banner--error');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    // The banner names the failure and repeats the server's own words beside it.
+    expect(banner).toHaveTextContent('The jobs query failed.');
+    expect(banner).toHaveTextContent('The jobs query timed out.');
+
+    fireEvent.click(within(banner).getByRole('button', { name: /Retry/ }));
+    await waitFor(() => expect(jobsMock.mock.calls.length).toBeGreaterThan(1));
+  });
+});
+
+/* ── keyboard ─────────────────────────────────────────────────────────────── */
+
+describe('shell shortcuts', () => {
+  it('opens the command palette with ⌘K and closes it with Escape', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+
+    fireEvent.keyDown(document.body, { key: 'k', metaKey: true });
+    const palette = await screen.findByRole('dialog', { name: 'Command palette' });
+    expect(palette).toBeInTheDocument();
+    // The palette searches the loaded rows, not a second request.
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Search commands and jobs' })).toBeInTheDocument());
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search commands and jobs' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull());
+  });
+
+  it('opens the palette from the header button too', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+    fireEvent.click(screen.getByRole('button', { name: /Search/ }));
+    expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
+  });
+
+  it('runs a palette command against the live console', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+    fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
+
+    const input = await screen.findByRole('combobox', { name: 'Search commands and jobs' });
+    fireEvent.change(input, { target: { value: 'audit' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    // "Go to audit" is a real navigation, not a dead entry.
+    await waitFor(() => expect(window.location.hash).toBe('#/audit'));
+    expect(await screen.findByRole('heading', { name: 'Audit trail' })).toBeInTheDocument();
+  });
+});

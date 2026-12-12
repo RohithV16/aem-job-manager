@@ -1,0 +1,2 @@
+queue,depth,active,suspended,arrivalPerMin,completionPerMin,waitP50Ms,waitP95Ms,oldestWaitMs,serviceAvgMs,drainEtaSeconds,drainEtaCapped,stalled,sloState,sloMs,sloSamples,sloBreaches,breachShare5m,breachShare60m,samples5m,sampled
+acme/ingest,2,1,false,12.0,30.0,1000,4000,9000,2500,,false,false,PASS,300000,3,0,0.0,0.0,3,true

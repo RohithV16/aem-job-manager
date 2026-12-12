@@ -42,4 +42,18 @@ public final class TopicLabels {
         }
         return topic.equals(cleaned);
     }
+
+    /**
+     * M6: {@link #matches} supports an exact topic or a <em>trailing</em> {@code *} only. A
+     * pattern such as {@code com/acme/*&#47;job} is compared literally and silently matches
+     * nothing, so callers must reject it rather than score it.
+     */
+    public static boolean isSupportedPattern(String pattern) {
+        if (pattern == null || pattern.isBlank()) {
+            return false;
+        }
+        String cleaned = pattern.trim();
+        int star = cleaned.indexOf('*');
+        return star < 0 || star == cleaned.length() - 1;
+    }
 }

@@ -4,7 +4,362 @@
 
 First enterprise release of AEM Job Manager.
 
+### Changed — owner corrections (scope, groups, audit, views)
+
+- **Scope honesty.** `scope=custom` now means *this console's configured topics*, nothing more. With
+  no `topicPrefixes`, `topicMappings` or vendor patterns the catalogue is empty, so `custom` returns
+  an empty page carrying `notice: {code: "NO_TOPICS_CONFIGURED", message: "…"}`, a row count of 0
+  and **no** scan. It previously fell through to an unscoped query and showed a caller who asked for
+  this application every job on the instance, including Sling's own housekeeping. `scope=all` is
+  the explicit everything scope and still scans. The SPA renders the notice as a callout above the
+  table with a link to All topics, and the readiness `prefixes` row now WARNs (rather than passing)
+  when the application scope is empty.
+- **Groups come from configuration, not from us (reverses the earlier decision).** The add-on ships
+  **no principals**: `managedGroups` defaults to `false`, repoinit creates no `aem-job-manager-*`
+  groups and no group ACLs, and permissions come only from `viewerGroups`/`operatorGroups`/
+  `adminGroups` — whatever the customer names them (the aem-groovy-console model). The three
+  defaults are now empty. With them empty only the AEM `admin` user (and members of a configured
+  admin group) can read data; every other principal gets the existing `403` with a message naming
+  those three keys. The console shell (dashboard page and clientlib) stays `jcr:read` for
+  `everyone` so the SPA can load and say what to configure; the data is the security boundary and
+  stays gated in Java, and `/var` remains service-user only. The readiness doctor **FAILs** (not
+  WARNs) when `viewerGroups` is empty on author, naming the three keys, and the README quickstart
+  shows a config snippet with the customer's own group names.
+- **Audit is writes and refusals only; the tab is administrator-only.** Successful list/detail reads
+  are no longer recorded (a JCR write per page view does not scale at 10–1000 operators). Writes
+  (INTENT/OK/denied), every refusal (401/403 at any verb, recorded by the request filter), elevation
+  grant/revoke/expiry, purge, holds, redrive, schedule/cancel, audit verification and quarantine
+  reads are still recorded; read successes are still counted in `metrics.prom`. New
+  `auditReadOperations` (default `false`) restores the old behaviour and replaces the removed
+  `auditListReads`/`auditDetailReads` keys. The Audit tab renders only for the administrator role
+  and carries the one-line note that reads are not recorded.
+- **Saved views store every filter.** A view now persists scope, topics, vendor, q, states and raw
+  states, range/from/to, site, owner, slaOnly, grouping, sort, order, page size and the triage
+  refinement — the whole `Filters` object, stored through the same URL serialiser the address bar
+  uses, so save → clear → restore returns the same URL and the same request. The schema is additive:
+  a view saved before these fields existed loads with them unset instead of crashing or silently
+  dropping a filter.
+
+### Added — Phase 8: quality and outbound notifications (F8.11)
+
+- **Outbound notifications (F8.11).** Every successful write — an action batch, schedule cancel,
+  redrive, legal hold, elevation grant/revoke, audit purge or seal — posts one redacted summary to
+  Slack, Microsoft Teams and/or email. Slack receives `{"text": ...}`; Teams receives the Workflows
+  adaptive-card envelope (Office 365 connectors are retired); email goes through the Day CQ Mail
+  Service, so the From address and SMTP connection stay the mail service's configuration while
+  `relayEmailRecipients` names only recipients. Slack and Teams URLs are read from deployment
+  variables whose **names** are configured, never from the PID. Delivery runs on one daemon thread
+  behind a bounded queue, so a slow endpoint never delays or fails the write; reason, summary and
+  per-item messages pass the same `JobMapper.redactText` job detail uses; `relayMaxPerInterval` is a
+  hard cap that refuses (and audits `RELAY_CAP_REACHED`) instead of queueing, and a full queue drops
+  the summary with `RELAY_QUEUE_FULL`. Webhook URLs must be HTTPS (loopback HTTP is allowed for
+  tests). Off by default, outbound only: no inbound endpoint and no command parser. `meta.relay`
+  reports which transports are on, never a URL.
+- **Whole-dataset command palette (F3.6).** Typing in the palette now queries the list API with
+  `scope=all&q=…`, debounced by 200 ms and with stale requests aborted, instead of matching only the
+  rows the current page had loaded. Loaded rows are merged in and deduped by id, so the palette
+  still works on an older server while finding a job outside the current filter or page.
+
+### Removed before release (owner decision)
+
+- **Federation (F8.10).** The owner runs one instance, so read-only peer aggregation, its six
+  configuration keys, the `federation` resource and the `meta.federation` block were removed rather
+  than carried as an unused remote-fetch primitive.
+- **Extension SPI (F8.9).** The `spi` package, `ExtensionRegistry`, the OSGi export, the optional
+  guard/backing-action call sites and `docs/extending.md` were removed. The core policy remains the
+  only gate and no provider bundle can narrow or widen a decision.
+- **Tenant profiles (F5.5).** `/conf/aem-job-manager/tenants`, `TenantRegistry`,
+  `ConfigurationResolver`, the `tenant` component of `JobQuery`, `?tenant=`, the tenant CSV column,
+  the readiness row and the `tenant`/`tenantLabel` DTO fields were removed. `scope` and the
+  configured topic sets replace the filtering; the ownership registry (F5.6) is unchanged.
+
+### Added — Phase 7: audit and access hardening
+
+- **Split service users (F7.1).** The write path no longer runs as one principal. Four subservices
+  (`read`, `write`, `audit`, `retention`) each get their own resolver and their own minimum ACEs in
+  the shipped repoinit; the legacy `aem-job-manager-service` mapping is kept only so an in-flight
+  upgrade still resolves. The audit user is append-only (add child / node-type management /
+  modify properties, `removeNode` and `removeChildNodes` denied) and the delete capability lives in
+  `retention`, which no record-writing code path can reach — ACLs cannot express "append a record but
+  delete a whole expired day", so the fourth user is what makes the claim true. `diagnostics.model.json`
+  now opens each resolver and runs 15 `hasPermission` checks **as that user** (`serviceUser.probes[]`),
+  so the split is proven, not read from configuration, and an unresolved mapping is a FAIL rather than
+  a silent fallback to the system user.
+- **Tamper-evident audit chain (F7.2).** Every new record carries `prevHash`/`recordHash` (SHA-256 over
+  a length-prefixed canonical field set plus the previous hash) chained inside its day bucket, with a
+  `_chain` head advanced in the same commit; a cluster conflict on the head is retried, and a record
+  that cannot be chained is not written (a fork would look like tampering). `GET
+  …/api/auditverify.model.json` verifies a range and reports the first break with its day, index,
+  record id, reason and expected/actual hash. `POST` on the same resource seals a range: a `sealed`
+  node with count, head, `keyId` and an HMAC-SHA256 under `$[secret:JM_AUDIT_KEY]`, refreshed nightly
+  by `AuditRetentionTask`. A seal covers a prefix of the chain, so a row written after sealing is
+  `SEALED_PREFIX`, not a break; a seal that cannot be checked is `UNVERIFIABLE`, never `OK`. Rows
+  written before the chain existed are counted as `UNCHAINED` — an upgrade does not retroactively
+  accuse its own history. On a local SDK the key is derived from the instance id, marked
+  `production:false` and logged once; the docs state plainly that an unkeyed chain detects casual
+  edits but a principal with write access to `/var` can recompute it.
+- **Legal holds, purge receipts, redaction (F7.3).** Holds are ranges, not flags: `scope: environment`
+  blocks every purge, `scope: day` blocks `from..to`, and the nightly retention task, the admin purge
+  endpoint and quarantine eviction all ask the same `blockFor(day)`. A refusal is audited
+  `HOLD_BLOCKED` with the hold id; a release writes `releasedAt`/`releasedBy` instead of deleting the
+  node, and both directions are audited. Every purge writes an immutable-by-hash `PURGE_RECEIPT`
+  (counts, range, actor, chain head, blocked days, `receiptHash`) under `/var/aem-job-manager/receipts`,
+  a tree retention never scans. `POST …/api/quarantine {"action":"redact"}` clears the free text of one
+  stored record in place and returns the before/after counts plus the caveat that a repository backup
+  (or a JCR version, if the node were versionable) still holds the original value.
+- **Permission explainer and attestation (F7.4).** `GET …/api/explain.model.json?action=…&jobId=…`
+  answers "why was this refused" by running `JobControlService.plan` — the same gate `dryRun` and the
+  apply path use — so the verdict cannot drift from the policy; it names the failing input
+  (`readOnlyMode`, the role, the per-action switch, the job's own state) and returns facts with
+  `verdict:null` when the gate cannot run. Naming another user requires the administrator role and the
+  answer says it was derived. `GET …/api/attestation.model.json|.csv` exports every user and nested
+  group that inherits a console role, its membership path, IMS email and last activity from the audit
+  trail, with `generatedAt`, a `snapshot:true` note and a `configHash` over the effective non-secret
+  settings — point-in-time, not signed, and it says so.
+- **IMS binding and impersonation (F7.5).** `allowedImsOrg` (and optional `allowedEmailDomains`) is
+  enforced at the request gate, fail-closed: a mismatched org is `403 IMS_ORG_DENIED`, a missing claim
+  is `403 IMS_CLAIM_MISSING`, and only the loud `allowImsBypass` dev switch relaxes that. Empty is the
+  shipped default and is exactly the pre-F7.5 behaviour. Impersonated writes record both principals —
+  `actor` becomes `<impersonator> as <effectiveUser>` and `authenticatedAs`/`effectiveUser` are
+  first-class record fields and response fields — so no audit row can be read as the impersonated
+  user's own act; `blockWritesWhileImpersonating` makes such a session read-only. `/meta` reports the
+  identity and the binding so the shell can render a banner. The docs state the trust boundary: the
+  claim is read from headers and is only sound when the edge strips client-supplied copies.
+
+
+### Added — Phase 6: observability
+
+- **Self-instrumentation (F6.1).** A Sling request filter times every console endpoint into a
+  fixed-size store (`ConsoleMetrics`): 225 API series (15 operations x 5 outcomes x 3 tiers) and 16
+  sink series (4 x 4, including the reserved `other`/`unknown` pair), all labels resolved through allowlists. An unknown value folds into `other` /
+  `unknown` instead of creating a series, so no request input can grow the store. New
+  `GET …/api/metrics.model.json` and `…/api/metrics.prom` (Prometheus 0.0.4 text). Hand-rolled:
+  no registry dependency was added to the bundle.
+- **Structured logs and correlation (F6.2).** One JSON line per API request on
+  `io.github.rohithv16.aem.jobmanager.access` with `requestId`, `actor`, `operation`, `outcome`,
+  `status`, `durationMs`, `tier`, `instanceId`, path only (no query, no payload). The id is in the
+  `X-AJM-Request-Id` response header (including 401/403), in the MDC, and in
+  `audit.metadata.requestId`, which the audit table now renders as a Request column. Client ids are
+  accepted only as `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`; anything else is replaced by a UUID.
+- **Tagged health checks (F6.3).** `AEM Job Manager console` (tag `aem-job-manager-console`, can be
+  CRITICAL) and `AEM Job Manager platform` (tag `aem-job-manager-platform`, WARN at most), covering
+  JobManager availability, sampler staleness, snapshot persistence, consecutive audit failures, side
+  sinks, readiness findings and queue wait SLO breaches. A check that cannot decide returns UNKNOWN
+  and is mapped to WARN, never OK. `/api/health.model.json` returns the same rows under `console`.
+- **Queue health board and wait SLO (F6.4).** `GET …/api/queue.model.json` and `…/api/queue.csv`:
+  per-queue depth/active, derived arrival and completion rates, wait p50/p95/oldest measured as
+  `created → processingStarted`, average service time, a clamped drain ETA, stalled badge, and a
+  `PASS` / `BREACH` / `NO_DATA` / `UNKNOWN` SLO with 5 m and 60 m breach shares (null below 20
+  samples). Sampled **only** on the metrics tick; readers get the last snapshot plus `stale`/`ageMs`
+  and never run `findJobs` on the request thread. Sampling is capped (50 jobs/topic, 16
+  topics/queue, 64 queues) and reads no job properties.
+- **Diagnostics endpoint (F6.5).** `GET …/api/diagnostics.model.json`, administrator only: role
+  derivation, service-user mapping, CSRF (SKIP: platform-enforced, not exercised), JobManager
+  bounds, catalog size, snapshot freshness, an audit writability probe, query-cost hints and a
+  non-secret settings allowlist (`settingsKeys`). The probe is the readiness doctor's
+  `hasPermission(ADD_NODE|SET_PROPERTY)` check: it writes nothing and reports `residue: null`. No OSGi configuration dump; every string goes
+  through the job-detail redactor.
+- **Pluggable sinks (F6.6).** `AuditSink` SPI with the JCR store (default), an NDJSON logger and an
+  HMAC-SHA256 webhook with a bounded queue, short retries and a dropped counter. `auditSinks`
+  selects them; the durable JCR commit is the only acknowledgement that gates a write, and sinks
+  fan out after it. A sink that throws or exceeds `auditSinkTimeoutMs` never fails the action;
+  per-sink health and last error surface in diagnostics. The webhook
+  secret comes from `AJM_WEBHOOK_SECRET` (never from OSGi configuration).
+
+### Fixed — Phase 6 review
+
+- **Audit is fail-closed again (P6-01).** The durable JCR commit — not a sink acknowledgement —
+  decides whether an action may proceed. A failed `INTENT` commit refuses the action even when a
+  logger sink succeeded, and sinks fan out only after a successful commit. Sink failures are counted
+  per sink and surfaced as health WARN; they cannot change an outcome.
+- **Action audit rows carry the correlation id (P6-02).** `JobActionServlet` builds its
+  `AuditContext` with `X-AJM-Request-Id` (and the client idempotency key), so STOP/RETRY/REMOVE/
+  REQUEUE/SCHEDULE and `FORBIDDEN` rows — and the webhook header — now carry `requestId`.
+- **No sampling on a request thread (P6-03).** `QueueHealthService.board()` returns the last
+  sampler snapshot and reports `stale`/`ageMs` past `queueBoardStaleAfterSeconds` (default 180)
+  instead of re-sampling. Queue/About polls, the CSV and both health checks are O(1) in job count.
+- **The diagnostics audit probe is honest (P6-04).** It uses the same
+  `hasPermission(ADD_NODE|SET_PROPERTY)` check as the readiness doctor, writes nothing and reports
+  `residue: null`.
+- **Sink health tells the truth (P6-05/P6-07/P6-11).** The durable `jcr` row is emitted from
+  `jcrEnabled()`, so a disabled store is a FAIL (not a fallback PASS), an unmapped configured id is
+  a WARN naming it, and unknown sink/result labels fold into the reserved `other`/`unknown` pair.
+  Each `accept()` is bounded by `auditSinkTimeoutMs` (default 2000) on a dispatcher pool.
+- **`/api/health` follows the console (P6-06).** Console `FAIL` → HTTP 503 `DEGRADED`; console
+  `WARN` → HTTP 200 `DEGRADED`; `monitor.key` says which field to key on.
+- **Honest SLO numbers (P6-08/P6-09/P6-20).** `burnRate5m/60m` are null below 20 samples (they are
+  breach shares, not burn rates), p95 is null below 20 samples, and the drain ETA is clamped to 30
+  days and flagged `drainEtaCapped`.
+- **Cheaper history (P6-10).** `/api/stats` filters interval buckets by node name before reading
+  properties and caps the rows it parses.
+- **Smaller honesty fixes (Lows).** Snapshot freshness no longer reports a permanent UNKNOWN on the
+  pod that lost the cluster-singleton race; CSV labels are `export`; MDC actor is set after
+  authentication; webhook health shows `scheme://host:port` only; queue CSV neutralises formula
+  prefixes; the CSRF row is SKIP instead of a hardcoded PASS; audit reads accept `?requestId=`;
+  Prometheus omits the "never run" timestamp and publishes `aem_jobmanager_sampler_present`.
+
+
 ### Added
+
+- **Adoptability (Phase 5).** Another enterprise can install the console without forking code or
+  renaming its groups:
+  - Groups are configuration, not shipped principals (superseded by the correction at the top of
+    this entry: the add-on now ships **no** groups). `viewerGroups`/`operatorGroups`/`adminGroups`
+    name the customer's own groups; the doctor FAILs, naming the group and the key, when a
+    configured group does not exist, and SKIPs empty role lists on the read-only publish tier.
+  - A readiness doctor — an About panel **and** the `AEM Job Manager readiness` Sling health check —
+    reports one row per broken thing: a group name that does not exist, an unresolved
+    service-user mapping, an unwritable audit path, a topic prefix that matches nothing, a topic
+    claimed by two owners at the same specificity, an unresolved
+    environment placeholder and author/publish version skew. Every check runs on the service
+    resolver, so a viewer and an administrator see the same doctor, and a check that cannot run is
+    `SKIP` — never `PASS` — with the missing input named.
+  - `/meta` returns a `topology` descriptor (`aemaacs`/`sdk`/`ams`/`unknown`, `author`/`publish`,
+    a `links` map). The SPA renders instance-admin links from `links[*].enabled`/`href`, so AEMaaCS
+    hides the OSGi console, config manager, CRX/DE and package manager instead of linking to a 403.
+    The probe only reports the SDK on the `sdk` run mode and only reports AEMaaCS on positive
+    evidence; an exception degrades to `unknown`. Only instance facts are cached: the link flags
+    are recomputed per request from the caller's own resolver, so a viewer gets `enabled: false`
+    with `needs console admin` rather than an administrator's profile.
+  - `environmentId`/`regionId`/`environmentLabel` are stamped on the header, `/meta` and every
+    audit row (injected centrally in the audit service) and the audit/job CSV `environment`
+    column. A literal `$[env:...]` is reported as unresolved (WARN at activation, FAIL in the
+    doctor, banner in the console), never printed as an environment name and never used in an
+    export file name.
+  - `ui.config` ships `config.publish`: read-only, every action switch off, no admin group, no
+    elevation, and a publish repoinit that creates `aem-job-manager-viewers` and grants it read on
+    `/home/groups`, the dashboard and the clientlibs, so a viewer
+    can read the publish console without shipping membership. Every write endpoint refuses with
+    `403 TIER_READ_ONLY` before it resolves a job — including elevation revoke — and the shared
+    repoinit/service-user mapping runs on publish too.
+  - An ownership registry under `/conf/aem-job-manager/ownership/<site>` annotates jobs with
+    `site`, `owner` and `slaBreached` (longest-prefix, then fewest wildcards; nested prefixes are
+    a valid hierarchy and only equal-specificity claims are a conflict), adds `scope=site:<id>`,
+    and adds `site`/`owner`/`slaBreached`/`environment` columns to `api/list.csv`.
+    Annotation only — it never gates an action.
+  - The shipped configuration keeps `allowOotbOperations=false`; it does not ship a customer topic
+    namespace (`topicPrefixes` is explicitly empty) and an upgrade whose PID omits `topicPrefixes`
+    treats the absence as "no custom topics" and warns, instead of silently pulling every
+    discovered platform job into `scope=custom`.
+
+### Fixed
+- **The change announcer never announced anything.** Its baseline was seeded on the first render,
+  while the job list was still empty, so `diffJobStates` compared every later row against an empty
+  map and reported arrivals instead of changes. The baseline is now seeded once rows exist; a real
+  state change is spoken once, an arrival is counted by the pill, and a second change inside the
+  30 s window is queued rather than dropped.
+- **`author` was redacted as if it were a credential.** The blocklist matched every key starting
+  with `auth`, so `author`, `authoring` and `authorEmail` vanished from job properties — the opposite
+  of what the comment above the rule promised. `author*` is now excluded while `authorization` and
+  other `auth*` keys stay redacted.
+- **Coverage: 29.3% → 90%+.** Java **94.08%** lines and frontend **98.12%**
+  (statements 97.08%, branches 92.86%), from 1,080 Java and 553 frontend tests. The gaps were
+  concentrated: servlets and Sling models sat at 0% while the services were already covered. The
+  ratchet now records the measured floors and fails on a regression.
+- **Static analysis: 33 → 0 issues** (local SonarQube, `sonar-project.properties`). The three that
+  mattered: a `synchronized` on a shared parameter object, an array inside
+  a record so generated `equals` compared by identity (`VendorRegistry.VendorDef`), and two regexes
+  with nested quantifiers that could overflow the matcher on a long message (`FailureFingerprint`).
+  Also: a render condition that could print `0` (`Filters`), eleven floating `invalidateQueries`
+  promises, `autoFocus` replaced by focus-on-open refs, and the palette backdrop is now a button.
+- **Dark mode left a white band above the console.** The theme was a class on the console card, so
+  AEM's own page background showed through above and beside it. The page now follows the console
+  theme (`html:has(.ajm-shell--dark)`), AEM's layout wrappers are made transparent, and the card sits
+  flush to the content edge.
+
+- A `requestId` retry can no longer execute a batch twice. `ActionRequestStore.complete()` reports
+  whether the result was stored; if it was not, the claim is released and the request fails with
+  `503 REQUEST_STORE_UNAVAILABLE` instead of reporting a result that was never persisted. A stale
+  claim (a pod that died mid-batch) is reclaimed in place and carries per-item `applied` markers, so
+  the retry skips the ids that already ran and reports them as `ALREADY_APPLIED`.
+- A bulk stop observes the batch once, within a single 500 ms budget, instead of polling 500 ms per
+  job — a 25-job stop held a servlet thread for 12.5 s.
+- The request store creates `/var/aem-job-manager/requests` when it is missing instead of writing the
+  claim to the parent folder, where every later read missed it; a failed claim no longer opens a
+  service resolver just to log.
+- `/meta`'s `features` is derived from `JobActionPolicy.gate(...)`, so a viewer is no longer told it
+  may stop, retry or remove.
+- Truncation is no longer reported as a failed query: `partial` means a query threw, and the capped
+  window has its own banner. The per-state `summary` is recomputed from the filtered list, so the KPI
+  strip and the footer cannot disagree.
+- The console now uses the idempotency API it already had: one `requestId` per dialog, a `dryRun`
+  plan showing allowed and blocked rows, and a toast that distinguishes applied, stop-requested and
+  skipped. `CANCELLED_OTHER` counts as applied.
+- Audit purge sends no `days`; the dialog states `auditRetentionDays` from `/meta`, so the confirmed
+  window and the deleted window match. `minReasonLength` comes from `/meta` too.
+- About shows the edge probe (status, URL, detail) and a `FAIL` raises a dismissible banner.
+- The elevation banner polls `/meta` while a grant is live, shows the remaining minutes and the
+  ticket, and the window list always offers at least one option.
+- Every API response sends `Cache-Control: no-store, private` from one helper.
+- An unknown `state` filter is a `400` naming the valid values instead of silently returning
+  everything; `202` is returned whenever any item is only requested.
+- Unexpected action failures return a fixed sentence; the detail stays in the log and the audit
+  record.
+
+### Added
+
+- Responsive table layout (F3.8): below a 900 px container a row becomes a two-line card — topic
+  and job id on the first line, state, queue, updated time and retries on the second — with the
+  column header row hidden while `role="table"` and per-cell `aria-label`s stay. A
+  comfortable/compact density control sets the `--ajm-row-h` custom property, re-measures the
+  virtualizer, and keeps compact text at a 0.75 rem floor. A `Retries` column shows
+  `retryCount/numberOfRetries`.
+- Phase 4 motion (F4.2–F4.8), CSS and the Web Animations API only: duration/easing/distance tokens
+  on `.ajm-shell`, bounded row enter/exit (opacity only — the virtualizer owns `transform`), a
+  one-shot state-change tint keyed by job id and state and capped at 12 rows per poll, a striped
+  indeterminate progress bar that omits `aria-valuenow` and stops when the job is terminal,
+  shape-matched skeleton rows for the first load only, a skeleton→content crossfade, a toast stack
+  capped at three that pauses on hover/focus, and a 240 ms motion-budget test that also proves
+  `canAnimate()` is false at `subtle`, `off` and `prefers-reduced-motion: reduce`.
+- A `dispatcher/` module that ships a deny fragment for the console subtree to copy into your
+  dispatcher configuration (the stock AEMaaCS filter
+  set allows `*.model.json` under `/content`, so the API could otherwise be served by the CDN),
+  plus an anonymous-reachability probe (`edgeProbeUrl`) that reports FAIL/WARN/OK/SKIPPED.
+- Time-boxed break-glass elevation: an administrator can enable writes for a bounded window
+  from the console (`POST/DELETE …/api/elevation`), audited, visible in the header, and
+  expired by a scheduled task; `allowElevation=false` makes read-only a hard lock.
+- State filters now push down to Sling's per-state query types instead of filtering a generic
+  scan, and truncation warnings name the query type and topic that was cut.
+- Stop is reported as an observation (`STOPPED`, `CANCELLED_OTHER`, `STOP_REQUESTED`,
+  `VANISHED`) with the state it actually saw, never as a hopeful success.
+- `POST …/api/action` accepts `dryRun` (plan without writing) and `requestId` (UUID) for
+  idempotent submit with replay, answering `207` plus a per-item summary for mixed batches.
+- Scheduled components now declare `scheduler.concurrent:Boolean`, so the nightly audit
+  retention is actually registered; it had been silently ignored by the Sling Scheduler
+  whiteboard since the task was introduced.
+- Metrics snapshots no longer depend on console traffic. `MetricsSamplerTask` runs on the Sling
+  Scheduler at `metricsIntervalSeconds` (read from configuration, not a constant) and writes the
+  trend history through the same `MetricsServiceImpl.recordIfDue`, while `GET .../stats.model.json`
+  no longer writes anything. The single-writer guard stays in the service — the in-JVM interval
+  compare-and-set plus a snapshot node named after its interval bucket, so two pods sampling the same
+  interval produce one point. A scheduling failure logs WARN and never fails bundle activation.
+- A motion grammar: `--ajm-t-fast/base/slow`, `--ajm-ease`/`--ajm-ease-out` tokens on the shell,
+  decorative animation declared only behind `prefers-reduced-motion: no-preference`, and a
+  `full | subtle | off` preference (`?motion=off` or `localStorage` under `ajm.<instanceId>.motion`)
+  capped at `subtle` whenever the OS asks for reduced motion. Loading affordances still read as
+  "working": under reduced motion spinners and skeletons become a 1.6 s opacity pulse instead of
+  freezing. See `docs/motion.md`.
+- One action-policy matrix (`JobActionPolicy`) now decides every write action, and the job DTO, the
+  write endpoint and the console all ask it. Jobs carry `allowedActions` and `blockedReasons` (only
+  the blocked actions, with a stable reason code), and the four legacy booleans — `stoppable`,
+  `retryable`, `removable`, `requeueable` — are derived from that same matrix instead of being a
+  second rule set, so a rendered button is a call the endpoint accepts. A read-only refusal reports
+  `READ_ONLY` instead of looking like a role problem, and the console labels a frozen console
+  "Writes are off (read-only mode)" — "role" language is reserved for a caller whose role really is
+  too low. `RETRY` is refused with `RETRIES_EXHAUSTED` when the budget is spent or the job is
+  `GIVEN_UP`, and an unreadable state is `UNKNOWN_STATE` rather than an offering. The bulk toolbar
+  shows, per action, how many of the selected jobs that action can actually reach; the skip list
+  explains the action with the most skipped rows and names its first reason.
+- Full-page job detail view replacing the side drawer: back link, job actions, a metadata sidebar
+  and phase cards in a responsive grid. Escape returns to the list, and Escape inside the confirm
+  dialog leaves the job open.
+- Phase cards are derived from the job's own progress step counter when the progress log contains no
+  `Phase N:` markers, so a job that reports "step 3 of 10" shows ten cards instead of an empty tab.
+- Jobs now carry `slingState` — the real `Job.JobState` (`ERROR`, `GIVEN_UP`, `DROPPED`, or
+  `UNKNOWN` when unreadable) — next to the normalised `state` bucket, so a consumer exception is no
+  longer indistinguishable from an exhausted retry budget. `state=GIVEN_UP` / `state=DROPPED` filter
+  the bucket, the detail header and table show the raw state, and an `UNKNOWN` job is never offered
+  Remove or Requeue.
 
 - React 19 console with a full-width job table, detail drawer, KPI band, 24-hour trends and
   adaptive auto-refresh.
@@ -13,15 +368,122 @@ First enterprise release of AEM Job Manager.
 - CSRF, JSON content-type, same-origin and body-size guards on every write.
 - Append-only audit trail under `/var/aem-job-manager/audit`, filtered reads, CSV export and a
   daily retention task.
-- Vendor/OAG factory configuration with topic mapping, ownership, SLA and cached health probes.
+- Single vendor mapping (topic patterns, owner, contact, SLA) inside the main configuration.
 - Metrics snapshots and per-topic statistics.
 - Repoinit for the service user, role groups and `/var` ACLs.
 - A single `all` content package plus GitHub Releases and Maven Central release paths.
 - Frontend unit tests, Maven-integrated type checking and a GitHub Actions build.
 
+- Phase 2 triage. `REQUEUE` now writes lineage (`ajm:requeuedFrom/By/At`, `ajm:rootJobId`), is
+  idempotent (a second requeue answers `ALREADY_REQUEUED` with the existing clone), and refuses a
+  `SUCCEEDED` job with `RERUN_NOT_ALLOWED` unless the new `allowRerun` switch is on. Jobs expose
+  `requeuedFrom`/`requeuedBy`/`requeuedAt`/`rootJobId` and the detail adds `requeuedAs`.
+- Jobs now explain why they are not running: `queueState` (`name`, `suspended`, `topics`, `pending`,
+  `active`, `noHandler`, `maxParallel`, `maxRetries`, `retryDelayMs`, `explanation`) via a new
+  `QueueInspector`, plus `createdInstance`/`targetInstance`. Requeue into a suspended queue is
+  refused with `QUEUE_SUSPENDED`. The wording is "not processing now" plus a cause, never "broken".
+- List pagination is a keyset cursor (`nextCursorToken`: sort key + job id + asOf, plus a filter
+  hash) that seeks instead of slicing. A cursor from another filter/sort sets `cursorExpired` and
+  starts at the top; integer offsets are refused. `windowSize` is now separate from `available`.
+- `group=fingerprint` clusters identical failures (topic + exception class + normalised message +
+  queue) into issue rows with counts, first/last seen and a sample job; members on
+  `group=fingerprint&fingerprint=<id>`. The summary still counts jobs.
+- Failure quarantine: terminal `FAILED` jobs are snapshotted under
+  `/var/aem-job-manager/requests/quarantine/<fingerprint>/<jobId>` with hard caps (message 1 KB,
+  allowlisted properties 32 KB, stack 16 KB, log tail 8 KB), 14-day TTL, oldest-first eviction and a
+  size ceiling. New administrator-only `GET/POST …/api/quarantine` lists/reads (the read is audited
+  as `QUARANTINE_READ`) and redrives as a new job (`REDRIVE`) obeying read-only mode and the policy.
+  The console gains a Parked tab.
+- Scheduled retries: the `SCHEDULE` action creates a **one-shot** clone with
+  `JobBuilder.schedule().at(...)` (future-only, `scheduleHorizonDays` horizon), audited, plus
+  `GET …/api/scheduled.model.json` (redacted properties exactly like job detail) and
+  `POST …/api/scheduled` to cancel, both audited. A schedule is labelled "scheduled, not yet
+  queued". The console gains a Scheduled segment and a time picker on the retry dialog.
+- Phase 3 console usability (F3.2–F3.8):
+  - **Triage lane (F3.2)** — four buckets over the loaded window (Failed, Retries exhausted, No
+    progress observed, Queued too long). One click applies the server preset and, where the bucket
+    is finer than the preset, refines the loaded rows in the browser; the lane states that its
+    counts cover the loaded window, not the repository.
+  - **Saved views (F3.2)** — named presets stored in this browser per instance. A saved view
+    restores every filter dimension it was saved with, scope and topics included; built-in presets
+    deliberately keep the current scope and topics, and the tooltip says which is which. A view
+    name may not shadow a built-in or another saved view ("Needs triage (2)").
+  - **Keyset-cursor list (F3.3)** — "N of M loaded" with an explicit labelled Load more, an
+    infinite-scroll sentinel that fires once per approach and only after a real scroll (with a
+    synchronous in-flight guard, so a click in the same tick cannot request the same cursor twice),
+    and an "N new since you started" pill that acknowledges the batch. Polling re-walks every
+    loaded page in order, so a job that changes state below the fold is not frozen; a refused
+    cursor resets the list to page one and the banner says which fetch refused it.
+  - **Keyboard model (F3.4/F3.7)** — roving tabindex with arrows/Home/End/PageUp/PageDown, Enter
+    opens and Space selects, focus repair back to the originating row (keyed per request, so
+    reopening the same job still works), a skip link to the main region on every segment, and
+    navigation links for the console sections instead of a tablist that never implemented the
+    tabs pattern.
+  - **Bulk selection (F3.5)** — per-action "X of Y" counts, the skipped rows with their server
+    reason, and a result summary that stays until dismissed (applied · skipped · refused) so a
+    cleared selection cannot turn "10 applied of 20 selected" into a claim that all 20 ran.
+    "Select all N matching" uses the count the current view actually matches.
+  - **Command palette and announcements (F3.6/F3.7)** — ranked views/tabs/commands plus whole-dataset
+    server-side job search (debounced, stale requests aborted), memoised so a keystroke does not
+    re-read storage; a polite change announcer with one
+    announcement per 30-second window that queues changes seen inside a closed window instead of
+    dropping them; a copy-link command that feature-detects the Clipboard API, falls back to the
+    legacy copy path, and shows a selectable link when neither works (plain HTTP).
+  - **Column chooser and density (F3.8)** — per-instance column and density preferences. The
+    stored preference keeps every column it names; the Sling-state column is normalised at render,
+    so toggling another column no longer erases it from storage.
+- The Parked list now carries `canRedrive`, the effective write verdict (writable console *and* a
+  role that may requeue), and the console renders Redrive from that field alone. Previously the
+  button was gated on the five-minute-stale `/meta` `canRequeue`, so on a default (read-only)
+  install every row offered a redrive the endpoint refused with `403 READ_ONLY`.
+
+### Changed
+
+- No browser caching: every endpoint sends `Cache-Control: no-store`, the client no longer sends
+  `If-None-Match` or keeps a response cache, and `statsCacheSeconds` was removed. The in-bundle list
+  memo is now documented as `queryCacheSeconds` only.
+- Correctness fixes: metrics retention now commits its deletes; audit purge deletes in two phases
+  instead of mutating live child iterators; the CSV export uses `maxExportRows` and reports
+  truncation; `vendor:<id>` is parsed server-side; a vendor scope with no mapped topics returns an
+  empty page with a warning instead of a full scan; the health model degrades to 503 when the
+  JobManager service is missing; `auditDetailReads` / `auditListReads` now write VIEW and LIST
+  records.
+- The vendor is now a single mapping inside the main `JobManagerConfig` (`vendorEnabled`,
+  `vendorId`, `vendorName`, `vendorTopicPatterns`, `vendorOwner`, `vendorContact`,
+  `vendorSlaMinutes`). A deployment fronts one vendor, so the `VendorOagConfig` factory, its example
+  files and `displayOrder` are gone; `VendorRegistry` rebuilds the mapping from `JobManagerSettings`
+  whenever the configuration revision changes.
+- The Vendors tab, the `/vendors` endpoint and the OAG health-probe subsystem were removed along
+  with the `canViewVendors` / `canManageVendors` capabilities, the `vendorHealth*` and `oag*`
+  properties, and the credential-presence reporting. The vendor still drives topic ownership, the
+  `vendor:<id>` scope and SLA highlighting.
+- Every endpoint moved off `sling.servlet.paths`: `meta`, `health`, `stats` and the audit read are
+  now Sling Models exporters (`…/jcr:content/api/*.model.json`), and the three remaining handlers
+  (`POST action`, `POST audit` purge, `GET audit.csv`) are servlets bound to the same resource types.
+  `/bin/aem-job-manager/*` no longer exists and the client derives its API base from the page
+  resource. Reads keep the Sling Models manifest header; no endpoint is registered by path.
+- The dashboard page no longer ships a `granite/ui/components/shell/title` child, so the Granite
+  shell stops rendering its Betty titlebar above the console. The React header already provides the
+  breadcrumb and title, and every view carries its own `h1`; removing the shell title leaves one
+  heading per page instead of two.
+
 ### Security
 
-- OAG credentials are read from environment variables at call time and never exposed by the API.
-- The service user is used only for audit/metric write access; user-facing reads and writes run on
-  the request resolver.
-- Out-of-the-box platform jobs are read-only unless `allowOotbOperations` is explicitly enabled.
+- Read-only mode now defaults to `true`: a freshly installed console is inert until writes are
+  explicitly enabled, and the refusal message says so.
+- `/apps/aem-job-manager` carries `deny jcr:read` for `everyone` with the three console groups
+  allowed, so the API resources are no longer readable by any logged-in user.
+- The platform `administrators` group no longer implies console ADMIN; only the configured
+  administrator groups grant it (the local `admin` user keeps its bootstrap role).
+- The service user lost `jcr:nodeTypeManagement` and write access to `/var/aem-job-manager`; it can
+  write only inside the four subtrees it uses: `audit`, `metrics`, `requests` and `elevation`.
+- Audit purge is write-ahead and fails closed: if the intent record cannot be written the purge
+  does not run and the endpoint answers 503.
+- Job property redaction widened (pwd/pass/auth/session/dsn/connection-style keys) and the same
+  scrub is applied to the result message and progress log, not just property names.
+- The same-origin check trusts `Host` over the client-supplied `X-Forwarded-Host` and parses IPv6
+  literals correctly.
+- The service user writes the audit, metrics, request-idempotency and elevation stores and nothing
+  else; user-facing reads and writes run on the request resolver.
+- Out-of-the-box platform jobs are read-only unless `allowOotbOperations` is explicitly enabled
+  (the shipped `config.author` enables it; set it to `false` unless support owns platform jobs).

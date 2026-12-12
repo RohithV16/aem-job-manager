@@ -43,6 +43,7 @@ public class TopicCatalog {
     private BundleContext bundleContext;
     private volatile Map<String, TopicEntry> entries = Map.of();
     private volatile long builtRevision = -1;
+    private volatile boolean primed;
 
     @Activate
     void activate(BundleContext context) {
@@ -106,6 +107,16 @@ public class TopicCatalog {
         return vendorRegistry.forTopic(topic) != null;
     }
 
+    /**
+     * Whether this console is responsible for the topic at all: one of its own topics, or any topic
+     * when OOTB operations are allowed. Scheduled jobs and quarantined failures for platform topics
+     * belong to AEM, not to this console, and listing them made a vendor console look like it owned
+     * Sling's own housekeeping.
+     */
+    public boolean isOperable(String topic) {
+        return isCustom(topic) || settings.allowOotbOperations();
+    }
+
     public boolean isHidden(String topic) {
         return topic != null && settings.hiddenTopics().contains(topic);
     }
@@ -116,6 +127,7 @@ public class TopicCatalog {
     }
 
     public Set<String> topicsForVendor(String vendorId) {
+        refresh();
         Set<String> topics = new LinkedHashSet<>();
         for (String topic : entries.keySet()) {
             VendorRegistry.VendorDef vendor = vendorRegistry.forTopic(topic);
@@ -145,15 +157,18 @@ public class TopicCatalog {
 
     private void refresh() {
         long revision = settings.revision();
-        if (revision == builtRevision && !entries.isEmpty()) {
+        if (revision == builtRevision && primed) {
             return;
         }
         synchronized (this) {
-            if (revision == builtRevision && !entries.isEmpty()) {
+            if (revision == builtRevision && primed) {
                 return;
             }
             entries = build();
             builtRevision = revision;
+            // An empty catalog is a valid result (no mapping or discovered topic matched the
+            // configured prefixes). Without this flag every accessor re-runs the OSGi discovery.
+            primed = true;
         }
     }
 
@@ -203,11 +218,15 @@ public class TopicCatalog {
         if (topic == null || topic.isBlank() || target.containsKey(topic) || settings.hiddenTopics().contains(topic)) {
             return;
         }
-        if (!settings.topicPrefixes().isEmpty()
-                && settings.topicPrefixes().stream().noneMatch(topic::startsWith)) {
+        // A discovered handler is this console's topic only when the configuration claims it: a
+        // matching prefix, or a vendor pattern. An empty prefix set used to admit every discovered
+        // handler - which is how a caller asking for "Application jobs" was shown Sling's whole
+        // queue. Both the absent key and the explicit empty list now mean "nothing by prefix".
+        VendorRegistry.VendorDef vendor = vendorRegistry.forTopic(topic);
+        boolean prefixMatch = settings.topicPrefixes().stream().anyMatch(topic::startsWith);
+        if (!prefixMatch && vendor == null) {
             return;
         }
-        VendorRegistry.VendorDef vendor = vendorRegistry.forTopic(topic);
         target.put(topic, new TopicEntry(topic, TopicLabels.format(topic), vendor == null ? null : vendor.id(), false));
     }
 
@@ -226,6 +245,45 @@ public class TopicCatalog {
     }
 
     /**
+     * F2.2: every topic a registered {@link JobConsumer} / {@link JobExecutor} claims to handle,
+     * with no topic-prefix filter. The console catalog deliberately narrows discovery to configured
+     * application prefixes; this set must not, or "no handler for this topic" would be reported for
+     * a platform topic that does have one.
+     */
+    public Set<String> handlerTopics() {
+        Set<String> topics = new LinkedHashSet<>();
+        if (bundleContext == null) {
+            return topics;
+        }
+        collectTopics(JobConsumer.class, topics);
+        collectTopics(JobExecutor.class, topics);
+        return topics;
+    }
+
+    /** True when handler discovery can be trusted to say something about a topic. */
+    public boolean handlersKnown() {
+        return settings.dynamicDiscovery() && bundleContext != null;
+    }
+
+    private <T> void collectTopics(Class<T> serviceType, Set<String> target) {
+        try {
+            Collection<ServiceReference<T>> references = bundleContext.getServiceReferences(serviceType, null);
+            if (references == null) {
+                return;
+            }
+            for (ServiceReference<T> reference : references) {
+                for (String topic : readTopics(reference)) {
+                    if (topic != null && !topic.isBlank()) {
+                        target.add(topic.trim());
+                    }
+                }
+            }
+        } catch (org.osgi.framework.InvalidSyntaxException | RuntimeException exception) {
+            LOG.debug("Unable to read {} handler topics", serviceType.getSimpleName(), exception);
+        }
+    }
+
+    /**
      * Exposed for tests: the current catalog without triggering discovery.
      */
     Map<String, TopicEntry> snapshot() {
@@ -238,5 +296,6 @@ public class TopicCatalog {
     void overrideForTests(Map<String, TopicEntry> values) {
         this.entries = Map.copyOf(values);
         this.builtRevision = settings.revision();
+        this.primed = true;
     }
 }

@@ -84,6 +84,24 @@
                     </execution>
                 </executions>
             </plugin>
+            <plugin>
+                <!-- F8.1: aggregate the per-module JaCoCo reports into one site for the release
+                     evidence bundle. The ratchet itself lives in core/pom.xml (service+util). -->
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>aggregate-report</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>report-aggregate</goal>
+                        </goals>
+                        <configuration>
+                            <title>AEM Job Manager coverage</title>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 

@@ -11,7 +11,7 @@ const timeOnly = new Intl.DateTimeFormat(undefined, {
   second: '2-digit',
 });
 
-export function formatDate(value?: string | number): string {
+export function formatDate(value?: string | number | null): string {
   if (value === undefined || value === null) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
@@ -67,6 +67,14 @@ export function stateLabel(state: JobState | string): string {
       return 'Failed';
     case 'STOPPED':
       return 'Stopped';
+    case 'GIVEN_UP':
+      return 'Given up';
+    case 'DROPPED':
+      return 'Dropped';
+    case 'ERROR':
+      return 'Error';
+    case 'UNKNOWN':
+      return 'Unknown';
     default:
       return state;
   }
@@ -97,4 +105,18 @@ export function classNames(...values: Array<string | false | null | undefined>):
 
 export function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
   return count === 1 ? singular : pluralForm;
+}
+
+/** One clock per poll (M7): derived values must not get a fresh `Date.now()` on every render. */
+export const CLOCK_BUCKET_MS = 30_000;
+
+/**
+ * A `now` that only moves when the server's response does, bucketed so a re-render at 12:00:01
+ * and one at 12:00:02 inside the same response cannot invalidate every memo. Falls back to
+ * `fallback` when the payload carries no usable `generatedAt`.
+ */
+export function bucketNow(iso: string | undefined, bucketMs = CLOCK_BUCKET_MS, fallback?: number): number {
+  const parsed = iso ? Date.parse(iso) : Number.NaN;
+  const base = Number.isFinite(parsed) ? parsed : (fallback ?? Date.now());
+  return Math.floor(base / bucketMs) * bucketMs;
 }

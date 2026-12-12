@@ -1,0 +1,26 @@
+#
+# AEM Job Manager - keep the console and its JSON API off the CDN.
+#
+# The console is an author-tier operations tool. Its API is ordinary .model.json under the console
+# page, and the stock AEMaaCS filter set ALLOWS that shape:
+#
+#     /0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }
+#
+# ...so a dispatcher that is not told otherwise will happily serve job data, topic names and audit
+# counters to anybody who can reach the CDN. These rules must be expanded BEFORE that allow rule,
+# which is why this file is included first in filters.any (see README.md).
+#
+# Rules are evaluated in order and the first match wins, so a deny placed after an allow never runs.
+#
+
+# The console subtree, whatever it contains: page, exporters and the write servlets.
+/0001 { /type "deny" /path "/content/aem-job-manager/**" }
+
+# A console mounted somewhere else in the tree keeps the same protection by path convention.
+/0002 { /type "deny" /path "/content/*/aem-job-manager/**" }
+
+# The console's JSON exporters, by shape, in case the page is moved outside the conventional path.
+/0003 { /type "deny" /selectors "model" /extension "json" /path "/content/**/jcr:content/api/**" }
+
+# Any legacy or customer-specific /bin endpoint for this console.
+/0004 { /type "deny" /url "/bin/aem-job-manager/*" }

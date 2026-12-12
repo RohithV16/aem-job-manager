@@ -1,0 +1,86 @@
+package io.github.rohithv16.aem.jobmanager.service;
+
+import io.github.rohithv16.aem.jobmanager.security.ElevationService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
+import io.github.rohithv16.aem.jobmanager.audit.AuditService;
+import org.apache.sling.commons.scheduler.ScheduleOptions;
+import org.apache.sling.commons.scheduler.Scheduler;
+import org.osgi.service.component.annotations.Activate;
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Deactivate;
+import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Expires a lapsed break-glass elevation so the end of the write window is a fact in the audit
+ * trail instead of something inferred from a timestamp.
+ *
+ * <p>Scheduled programmatically rather than through the whiteboard: the whiteboard rejects a
+ * {@code String} for {@code scheduler.concurrent} and silently drops the task, which is exactly how
+ * the nightly audit purge went unregistered. {@link ScheduleOptions#canRunConcurrently(boolean)}
+ * has no such trap.</p>
+ */
+@Component(service = {}, immediate = true)
+public class ElevationExpiryTask implements Runnable {
+
+    static final String JOB_NAME = "io.github.rohithv16.aem.jobmanager.elevation-expiry";
+
+    private static final Logger LOG = LoggerFactory.getLogger(ElevationExpiryTask.class);
+
+    /** Five minutes: an elevation lapses within five minutes of its deadline, not later. */
+    private static final int PERIOD_SECONDS = 300;
+
+    @Reference
+    private Scheduler scheduler;
+
+    @Reference
+    private ElevationService elevation;
+
+    @Reference
+    private AuditService audit;
+
+    private volatile boolean scheduled;
+
+    @Activate
+    protected void activate() {
+        try {
+            ScheduleOptions options = scheduler.NOW(PERIOD_SECONDS, PERIOD_SECONDS)
+                    .name(JOB_NAME)
+                    .canRunConcurrently(false);
+            scheduled = scheduler.schedule(this, options);
+            if (scheduled) {
+                LOG.info("Elevation expiry task scheduled every {} s as {}", PERIOD_SECONDS, JOB_NAME);
+            } else {
+                LOG.warn("Elevation expiry task was not scheduled; lapsed elevations are still refused "
+                        + "on read, but their expiry will not be audited");
+            }
+        } catch (RuntimeException exception) {
+            // Never take the bundle down for a scheduler problem.
+            LOG.warn("Elevation expiry task could not be activated", exception);
+        }
+    }
+
+    @Deactivate
+    protected void deactivate() {
+        if (scheduled) {
+            scheduler.unschedule(JOB_NAME);
+            scheduled = false;
+        }
+    }
+
+    @Override
+    public void run() {
+        try {
+            ElevationService.State lapsed = elevation.expireIfDue();
+            if (lapsed != null) {
+                LOG.info("Write mode elevation for {} lapsed at {}", lapsed.actor(), lapsed.expiresAt());
+                audit.record(new AuditEvent("ELEVATION", lapsed.actor(), "system", null, null, "EXPIRED",
+                        "Write mode elevation lapsed at " + lapsed.expiresAt() + ".", null, null, 0,
+                        java.util.Map.of(), System.currentTimeMillis()));
+            }
+        } catch (RuntimeException exception) {
+            LOG.warn("Elevation expiry run failed", exception);
+        }
+    }
+}

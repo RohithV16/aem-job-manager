@@ -1,0 +1,68 @@
+package io.github.rohithv16.aem.jobmanager.util;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * F2.4: identical failures collapse; different failures do not.
+ */
+class FailureFingerprintTest {
+
+    @Test
+    void twentyIdenticalFailuresShareOneFingerprint() {
+        String fingerprint = FailureFingerprint.of("com/acme/import", "default",
+                "java.io.IOException: Asset 12345 not found");
+        for (int index = 0; index < 20; index++) {
+            assertEquals(fingerprint, FailureFingerprint.of("com/acme/import", "default",
+                    "java.io.IOException: Asset " + (1000 + index) + " not found"));
+        }
+    }
+
+    @Test
+    void differentExceptionClassesStaySeparate() {
+        String io = FailureFingerprint.of("com/acme/import", "default",
+                "java.io.IOException: timeout");
+        String illegal = FailureFingerprint.of("com/acme/import", "default",
+                "java.lang.IllegalStateException: timeout");
+        assertNotEquals(io, illegal);
+    }
+
+    @Test
+    void differentTopicsAndQueuesStaySeparate() {
+        String base = FailureFingerprint.of("com/acme/a", "q1", "boom");
+        assertNotEquals(base, FailureFingerprint.of("com/acme/b", "q1", "boom"));
+        assertNotEquals(base, FailureFingerprint.of("com/acme/a", "q2", "boom"));
+    }
+
+    @Test
+    void timestampsUuidsContentPathsAndNumbersAreNormalised() {
+        String left = FailureFingerprint.of("t", "q",
+                "Failed 2026-12-11T04:00:00Z /content/dam/a/b.jpg id 550e8400-e29b-41d4-a716-446655440000 attempt 3");
+        String right = FailureFingerprint.of("t", "q",
+                "Failed 2026-12-12T09:31:12Z /content/dam/x/y.png id 11111111-2222-3333-4444-555555555555 attempt 7");
+        assertEquals(left, right);
+    }
+
+    @Test
+    void exceptionClassIsExtractedFromTheMessage() {
+        assertEquals("java.io.IOException",
+                FailureFingerprint.exceptionClass("Caused by: java.io.IOException: disk full"));
+        assertEquals("", FailureFingerprint.exceptionClass("no type here"));
+    }
+
+    @Test
+    void theHashIsTwelveHexCharacters() {
+        String hash = FailureFingerprint.hash("anything");
+        assertEquals(12, hash.length());
+        assertTrue(hash.matches("[0-9a-f]{12}"));
+    }
+
+    @Test
+    void normalisationKeepsDifferentWordingApart() {
+        assertNotEquals(FailureFingerprint.normalise("asset not found"),
+                FailureFingerprint.normalise("permission denied"));
+    }
+}

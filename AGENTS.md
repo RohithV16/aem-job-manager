@@ -14,9 +14,6 @@ The Java version used in Cloud Manager pipelines is defined in the `.cloudmanage
 - `ui.apps`: FileVault content package. Contains the application code, including components, templates, client libraries, and content structure. Uses HTL as the scripting engine.
 - `ui.apps.structure`: FileVault content package. Empty module that defines the structure of the repository content.
 - `ui.config`: FileVault content package. Contains OSGi configurations for the application.
-- `ui.content`: FileVault content package. Contains the mutable content for the application, such as the initial site structure, templates, sample assets.
-- `it.tests`: Integration tests module. Uses the AEM Testing clients to run tests against running AEM instances. Executed by Cloud Manager during the _Custom Functional Testing_ step of a full stack pipeline.
-- `ui.tests`: UI tests module. Uses Cypress to run end-to-end tests against running AEM instances. Executed by Cloud Manager during the _Custom UI Testing_ step of a full stack pipeline.
 - `all`: FileVault content package. Includes all other FileVault packages for easy deployment.
 
 ## Build

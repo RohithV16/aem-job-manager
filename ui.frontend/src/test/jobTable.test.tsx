@@ -1,0 +1,569 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Capabilities, Job } from '../api/types';
+import { JobTable } from '../components/JobTable';
+import { DEFAULT_COLUMNS } from '../lib/columns';
+
+/**
+ * The table's keyboard and ARIA contract.
+ *
+ * The rows are a roving-tabindex grid: exactly one row is in the tab order, the row itself owns
+ * Enter (open) and Space (select), and the checkbox inside the row is not a second tab stop.
+ *
+ * jsdom has no layout, so the file lends it one: a fixed 600 px viewport (what the virtualizer
+ * measures to decide which rows exist) and the two observers the table consults. That is enough
+ * for the real virtualizer to render real rows, instead of mocking the library away.
+ */
+
+class FakeIntersectionObserver {
+  static instances: FakeIntersectionObserver[] = [];
+
+  readonly elements = new Set<Element>();
+
+  constructor(
+    private readonly callback: IntersectionObserverCallback,
+    readonly options?: IntersectionObserverInit,
+  ) {
+    FakeIntersectionObserver.instances.push(this);
+  }
+
+  observe(element: Element) {
+    this.elements.add(element);
+  }
+
+  unobserve(element: Element) {
+    this.elements.delete(element);
+  }
+
+  disconnect() {
+    this.elements.clear();
+  }
+
+  /** Report the last observed element entering or leaving the trigger zone. */
+  report(isIntersecting: boolean) {
+    const target = [...this.elements][0] ?? document.body;
+    this.callback(
+      [{ isIntersecting, target } as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    );
+  }
+}
+
+class FakeResizeObserver {
+  constructor(private readonly callback: ResizeObserverCallback) {}
+
+  observe() {
+    // A real observer fires once when observation starts; the table must re-measure, not skip.
+    this.callback([], this as unknown as ResizeObserver);
+  }
+
+  unobserve() {
+    /* no layout to stop watching */
+  }
+
+  disconnect() {
+    /* no layout to stop watching */
+  }
+}
+
+const HTML_PROTOTYPE_GAPS = ['clientHeight', 'offsetHeight', 'scrollHeight'] as const;
+const originals = new Map<string, PropertyDescriptor | undefined>();
+
+beforeAll(() => {
+  for (const name of HTML_PROTOTYPE_GAPS) {
+    originals.set(name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get: () => 600,
+    });
+  }
+  vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+});
+
+afterAll(() => {
+  FakeIntersectionObserver.instances = [];
+  vi.unstubAllGlobals();
+  for (const name of HTML_PROTOTYPE_GAPS) {
+    const descriptor = originals.get(name);
+    if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
+    else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+  }
+});
+
+const capabilities: Capabilities = {
+  role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true, canRequeue: true,
+  canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+};
+
+function job(index: number, over: Partial<Job> = {}): Job {
+  return {
+    id: `job-${index}`,
+    topic: 'com/acme/import',
+    topicLabel: `Import ${index}`,
+    state: 'FAILED',
+    slingState: 'ERROR',
+    created: new Date(Date.now() - index * 60_000).toISOString(),
+    progressStep: 1,
+    progressSteps: 4,
+    retryCount: 1,
+    numberOfRetries: 3,
+    terminal: true,
+    stoppable: false,
+    retryable: true,
+    removable: true,
+    requeueable: true,
+    allowedActions: ['RETRY', 'REQUEUE', 'REMOVE'],
+    blockedReasons: { STOP: 'STATE_NOT_STOPPABLE' },
+    phases: [],
+    ...over,
+  };
+}
+
+const jobs = [job(1), job(2), job(3)];
+
+function renderTable(over: Partial<Parameters<typeof JobTable>[0]> = {}) {
+  return render(
+    <JobTable
+      jobs={jobs}
+      capabilities={capabilities}
+      selected={new Set()}
+      onSelect={() => undefined}
+      onToggleAll={() => undefined}
+      onOpen={() => undefined}
+      onAction={() => undefined}
+      available={jobs.length}
+      columns={DEFAULT_COLUMNS}
+      density="comfortable"
+      {...over}
+    />,
+  );
+}
+
+const rows = (container: HTMLElement) =>
+  [...container.querySelectorAll<HTMLElement>('[role="row"][data-row-index]')];
+
+describe('the roving tabindex', () => {
+  it('keeps exactly one row in the tab order, starting with the first', () => {
+    const { container } = renderTable();
+    const rendered = rows(container);
+    expect(rendered.length).toBeGreaterThan(0);
+    const tabbable = rendered.filter((row) => row.tabIndex === 0);
+    expect(tabbable).toHaveLength(1);
+    expect(tabbable[0]).toHaveAttribute('data-row-index', '0');
+    // The per-row checkbox is not a second tab stop inside the grid.
+    rendered.forEach((row) => {
+      expect(row.querySelector('input[type="checkbox"]')?.getAttribute('tabindex')).toBe('-1');
+    });
+  });
+
+  it('moves the one tab stop down and back with the arrow keys', async () => {
+    const { container } = renderTable();
+    const first = rows(container)[0];
+    first.focus();
+
+    // The key handler scrolls the virtualizer and focuses the row on the next frame, so the
+    // assertion waits for the frame rather than for a wall clock.
+    await act(async () => {
+      fireEvent.keyDown(first, { key: 'ArrowDown' });
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(rows(container)[0]).toHaveAttribute('tabindex', '-1');
+    expect(rows(container)[1]).toHaveAttribute('tabindex', '0');
+    expect(rows(container)[1]).toHaveFocus();
+
+    await act(async () => {
+      fireEvent.keyDown(rows(container)[1], { key: 'ArrowUp' });
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(rows(container)[0]).toHaveAttribute('tabindex', '0');
+    expect(rows(container)[0]).toHaveFocus();
+  });
+
+  it('jumps to the ends with Home and End without leaving the list', async () => {
+    const { container } = renderTable({ jobs: [...jobs, job(4), job(5)], available: 5 });
+    const first = rows(container)[0];
+    first.focus();
+
+    fireEvent.keyDown(first, { key: 'End' });
+    await waitFor(() => expect(rows(container).at(-1)).toHaveFocus());
+    expect(rows(container).filter((row) => row.tabIndex === 0)).toHaveLength(1);
+
+    fireEvent.keyDown(rows(container).at(-1) as HTMLElement, { key: 'Home' });
+    await waitFor(() => expect(rows(container)[0]).toHaveFocus());
+  });
+
+  it('ignores a key it does not own', () => {
+    const { container } = renderTable();
+    const first = rows(container)[0];
+    first.focus();
+    fireEvent.keyDown(first, { key: 'a' });
+    // Still on the first row, and the key was not swallowed.
+    expect(first).toHaveFocus();
+    expect(first).toHaveAttribute('tabindex', '0');
+  });
+});
+
+describe('the row’s own keys', () => {
+  it('opens a job with Enter', () => {
+    const onOpen = vi.fn();
+    const { container } = renderTable({ onOpen });
+    fireEvent.keyDown(rows(container)[1], { key: 'Enter' });
+    expect(onOpen).toHaveBeenCalledWith(jobs[1]);
+  });
+
+  it('selects a job with Space, and deselects it again', () => {
+    const onSelect = vi.fn();
+    const { container } = renderTable({ onSelect });
+    fireEvent.keyDown(rows(container)[0], { key: ' ' });
+    expect(onSelect).toHaveBeenCalledWith('job-1', true);
+
+    onSelect.mockClear();
+    const { container: selectedContainer } = renderTable({ onSelect, selected: new Set(['job-1']) });
+    fireEvent.keyDown(rows(selectedContainer)[0], { key: ' ' });
+    expect(onSelect).toHaveBeenCalledWith('job-1', false);
+    expect(selectedContainer.querySelector('[data-row-index="0"]')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('leaves Space to the checkbox when the checkbox itself has focus', () => {
+    const onSelect = vi.fn();
+    const { container } = renderTable({ onSelect });
+    const box = container.querySelector<HTMLInputElement>('[data-row-index="0"] input[type="checkbox"]')!;
+    fireEvent.keyDown(box, { key: ' ' });
+    // The row handler must not also toggle: that would undo the checkbox's own change.
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('opens a job on a plain click', () => {
+    const onOpen = vi.fn();
+    const { container } = renderTable({ onOpen });
+    fireEvent.click(container.querySelector('[data-row-index="2"]') as HTMLElement);
+    expect(onOpen).toHaveBeenCalledWith(jobs[2]);
+  });
+
+  it('does not open a job when the actions cell is clicked', () => {
+    const onOpen = vi.fn();
+    const { container } = renderTable({ onOpen });
+    fireEvent.click(container.querySelector('[data-row-index="0"] [data-col="actions"]') as HTMLElement);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe('the row checkbox and the select-all box', () => {
+  it('reports the row selection through aria-selected and the checkbox', () => {
+    const { container } = renderTable({ selected: new Set(['job-2']) });
+    expect(container.querySelector('[data-row-index="1"]')).toHaveAttribute('aria-selected', 'true');
+    expect(container.querySelector<HTMLInputElement>('[data-row-index="1"] input')?.checked).toBe(true);
+    expect(container.querySelector('[data-row-index="0"]')).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('selects every visible job from the header box', () => {
+    const onToggleAll = vi.fn();
+    renderTable({ onToggleAll });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
+    expect(onToggleAll).toHaveBeenCalledWith(true);
+  });
+
+  it('shows the select-all box as checked only when every row is selected', () => {
+    const { unmount } = renderTable({ selected: new Set(['job-1', 'job-2']) });
+    expect(screen.getByRole('checkbox', { name: 'Select all visible jobs' })).not.toBeChecked();
+    unmount();
+
+    renderTable({ selected: new Set(['job-1', 'job-2', 'job-3']) });
+    expect(screen.getByRole('checkbox', { name: 'Select all visible jobs' })).toBeChecked();
+  });
+});
+
+describe('actions come from the server’s matrix', () => {
+  it('offers Retry and Open, and no Stop, for a finished job', () => {
+    renderTable();
+    expect(screen.queryByRole('button', { name: 'Stop job' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Retry job' })).toHaveLength(jobs.length);
+    expect(screen.getAllByRole('button', { name: 'Open details' })).toHaveLength(jobs.length);
+  });
+
+  it('offers Stop only while the job can be stopped', () => {
+    renderTable({ jobs: [job(1, { state: 'ACTIVE', terminal: false, stoppable: true, allowedActions: ['STOP'], blockedReasons: {} })] });
+    fireEvent.click(screen.getByRole('button', { name: 'Stop job' }));
+    expect(screen.getAllByRole('button', { name: 'Stop job' })).toHaveLength(1);
+  });
+
+  it('runs the action the operator picked without opening the row', () => {
+    const onAction = vi.fn();
+    const onOpen = vi.fn();
+    renderTable({ onAction, onOpen });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Retry job' })[0]);
+    expect(onAction).toHaveBeenCalledWith(jobs[0], 'RETRY');
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('hides an action the role may not take even when the job allows it', () => {
+    renderTable({ capabilities: { ...capabilities, canRetry: false } });
+    expect(screen.queryByRole('button', { name: 'Retry job' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Open details' })).toHaveLength(jobs.length);
+  });
+});
+
+describe('sorting', () => {
+  it('flips the aria-sort the sort header reports, and announces the sorted column', () => {
+    const { container, rerender } = renderTable({ sort: 'created', order: 'desc', onSort: () => undefined });
+    expect(container.querySelector('[role="columnheader"][aria-sort="descending"]')).not.toBeNull();
+
+    rerender(
+      <JobTable jobs={jobs} capabilities={capabilities} selected={new Set()} onSelect={() => undefined}
+        onToggleAll={() => undefined} onOpen={() => undefined} onAction={() => undefined}
+        available={jobs.length} sort="created" order="asc" onSort={() => undefined}
+        columns={DEFAULT_COLUMNS} density="comfortable" />,
+    );
+    expect(container.querySelector('[role="columnheader"][aria-sort="ascending"]')).not.toBeNull();
+    expect(container.querySelectorAll('[role="columnheader"][aria-sort="none"]').length).toBeGreaterThan(0);
+  });
+
+  it('asks for the column the operator clicked', () => {
+    const onSort = vi.fn();
+    renderTable({ sort: 'created', order: 'desc', onSort });
+    fireEvent.click(screen.getByRole('button', { name: 'Created' }));
+    expect(onSort).toHaveBeenCalledWith('created');
+  });
+
+  it('disables the sort buttons when the caller cannot sort', () => {
+    renderTable();
+    expect(screen.getByRole('button', { name: 'Created' })).toBeDisabled();
+  });
+});
+
+describe('the narrow card layout', () => {
+  it('keeps a two-line break between the card’s lines without adding a column', () => {
+    const { container } = renderTable();
+    const table = screen.getByRole('table');
+    // The break is presentational: it is not a column and never announced.
+    const breaks = container.querySelectorAll('[data-col="break"]');
+    expect(breaks).toHaveLength(rows(container).length);
+    breaks.forEach((element) => {
+      expect(element).toHaveAttribute('role', 'presentation');
+      expect(element).toHaveAttribute('aria-hidden', 'true');
+    });
+    expect(table).toHaveAttribute('aria-colcount', String(DEFAULT_COLUMNS.length));
+  });
+
+  it('gives each row a name that survives the hidden header in card mode', () => {
+    const { container } = renderTable();
+    const first = rows(container)[0];
+    // Without the header row, the row's own label is the only thing naming topic, state and age.
+    expect(first.getAttribute('aria-label')).toMatch(/^Import 1, FAILED, /);
+    expect(container.querySelector('[data-row-index="0"] [data-col="job"]')).toHaveAttribute(
+      'aria-label', 'Job: Import 1, id job-1',
+    );
+  });
+
+  it('drops a hidden column from the column count and the indexes', () => {
+    const columns = DEFAULT_COLUMNS.filter((id) => id !== 'queue');
+    const { container } = renderTable({ columns });
+    const table = screen.getByRole('table');
+    expect(table).toHaveAttribute('aria-colcount', String(columns.length));
+    // Every remaining column is numbered 1..n with no gap where the hidden one was.
+    const indexes = [...container.querySelectorAll<HTMLElement>('[role="columnheader"]')]
+      .map((header) => Number(header.getAttribute('aria-colindex')));
+    expect(indexes).toEqual(columns.map((_, index) => index + 1));
+  });
+});
+
+describe('the list’s states', () => {
+  it('declares only the header when there are no rows', () => {
+    renderTable({ jobs: [], available: 0 });
+    expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '1');
+    expect(screen.queryAllByRole('row')).toHaveLength(1);
+  });
+
+  it('announces that the next page is loading', () => {
+    renderTable({ hasMore: true, isLoadingMore: true, onLoadMore: () => undefined });
+    expect(screen.getByRole('status')).toHaveTextContent('Loading more jobs…');
+  });
+
+  it('restores focus to the row the operator came back from', async () => {
+    const { container } = renderTable({ focusJobId: 'job-3', focusToken: 1 });
+    await waitFor(() => expect(container.querySelector('[data-row-index="2"]')).toHaveFocus());
+    expect(container.querySelector('[data-row-index="2"]')).toHaveAttribute('tabindex', '0');
+  });
+
+  it('keeps a raw Sling state visible when it differs from the bucket', () => {
+    const { container } = renderTable({
+      jobs: [job(1, { state: 'FAILED', slingState: 'GIVEN_UP' })],
+      columns: [...DEFAULT_COLUMNS, 'sling'],
+    });
+    expect(container.querySelector('[data-row-index="0"] [data-col="sling"]')?.textContent).toContain('GIVEN_UP');
+  });
+});
+
+describe('the infinite-scroll sentinel', () => {
+  const scrollRegion = (container: HTMLElement) =>
+    container.querySelector<HTMLElement>('#ajm-jobs-table > [role="presentation"]') as HTMLElement;
+
+  const sentinel = (container: HTMLElement) =>
+    container.querySelector<HTMLElement>('[aria-hidden="true"].ajm-table__sentinel') as HTMLElement;
+
+  it('asks for the next page only after a real scroll reaches the bottom', () => {
+    FakeIntersectionObserver.instances = [];
+    const onLoadMore = vi.fn();
+    const { container } = renderTable({ hasMore: true, onLoadMore });
+
+    // Rendered but never scrolled: a short list must not load itself unattended.
+    FakeIntersectionObserver.instances.at(-1)?.report(true);
+    expect(onLoadMore).not.toHaveBeenCalled();
+
+    fireEvent.scroll(scrollRegion(container));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the sentinel to leave the trigger zone before arming again', () => {
+    FakeIntersectionObserver.instances = [];
+    const onLoadMore = vi.fn();
+    renderTable({ hasMore: true, onLoadMore });
+    const observer = FakeIntersectionObserver.instances.at(-1)!;
+
+    observer.report(true);
+    expect(onLoadMore).not.toHaveBeenCalled();
+
+    // Leaving the zone arms it; re-entering then loads exactly one page.
+    observer.report(false);
+    observer.report(true);
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not load when the scroll stops well above the sentinel', () => {
+    FakeIntersectionObserver.instances = [];
+    const onLoadMore = vi.fn();
+    const { container } = renderTable({ hasMore: true, onLoadMore });
+    // A sentinel 5000 px below the viewport is not "near the bottom".
+    vi.spyOn(sentinel(container), 'getBoundingClientRect').mockReturnValue({
+      top: 5000, bottom: 5040, left: 0, right: 0, width: 0, height: 40, x: 0, y: 5000,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    fireEvent.scroll(scrollRegion(container));
+    expect(onLoadMore).not.toHaveBeenCalled();
+  });
+
+  it('stops observing the sentinel while a page is already loading', () => {
+    FakeIntersectionObserver.instances = [];
+    const { container } = renderTable({ hasMore: true, isLoadingMore: true, onLoadMore: () => undefined });
+    // The sentinel is hidden from the observer for the duration of the fetch.
+    expect(FakeIntersectionObserver.instances.at(-1)?.elements.has(sentinel(container))).toBe(false);
+  });
+});
+
+/** Every optional column has a "not reported" form; these are the arms the default columns skip. */
+const ALL_COLUMNS = [...DEFAULT_COLUMNS, 'sling', 'vendor', 'duration', 'retries', 'progress'] as const;
+
+describe('the cells a row may not have data for', () => {
+  it('prints a dash for an unreported queue, duration, retry count and Sling state', () => {
+    const { container } = renderTable({
+      jobs: [job(1, {
+        queue: undefined, duration: undefined, retryCount: 0, slingState: 'FAILED', vendorId: undefined,
+      })],
+      columns: [...ALL_COLUMNS],
+    });
+    const row = container.querySelector('[data-row-index="0"]') as HTMLElement;
+    expect(row.querySelector('[data-col="queue"]')).toHaveTextContent('—');
+    expect(row.querySelector('[data-col="queue"]')).toHaveAttribute('aria-label', 'Queue: not reported');
+    expect(row.querySelector('[data-col="duration"]')).toHaveTextContent('—');
+    expect(row.querySelector('[data-col="duration"]')).toHaveAttribute('aria-label', 'Duration: not reported');
+    // A zero retry count is not "0/3": there were no attempts to report.
+    expect(row.querySelector('[data-col="retries"]')).toHaveTextContent('—');
+    // The raw Sling state equals the bucket, so the cell says "same as status" instead of repeating it.
+    expect(row.querySelector('[data-col="sling"]')).toHaveTextContent('—');
+    expect(row.querySelector('[data-col="sling"]')).toHaveAttribute('aria-label', 'Sling state: same as status');
+    expect(row.querySelector('[data-col="vendor"]')).toHaveTextContent('Internal');
+  });
+
+  it('names the vendor when the payload has one, and prints the retry count when it is non-zero', () => {
+    const { container } = renderTable({
+      jobs: [job(1, { vendorId: 'acme', retryCount: 2, numberOfRetries: 5, duration: '1.2 s' })],
+      columns: [...ALL_COLUMNS],
+    });
+    const row = container.querySelector('[data-row-index="0"]') as HTMLElement;
+    expect(row.querySelector('[data-col="vendor"]')).toHaveTextContent('acme');
+    expect(row.querySelector('[data-col="retries"]')).toHaveTextContent('2/5');
+    expect(row.querySelector('[data-col="duration"]')).toHaveTextContent('1.2 s');
+  });
+
+  it('explains a suspended queue and a topic with no consumer', () => {
+    const { container } = renderTable({
+      jobs: [
+        job(1, { queueState: { name: 'payments', suspended: true, explanation: 'Paused by an operator.' } as never }),
+        job(2, { queueState: { name: 'replication', suspended: false, noHandler: true } as never }),
+      ],
+    });
+    const suspended = container.querySelector('[data-row-index="0"] [data-col="status"]') as HTMLElement;
+    expect(suspended).toHaveTextContent('queued · suspended');
+    expect(suspended.querySelector('[title="Paused by an operator."]')).not.toBeNull();
+
+    const noHandler = container.querySelector('[data-row-index="1"] [data-col="status"]') as HTMLElement;
+    expect(noHandler).toHaveTextContent('no consumer');
+    // No explanation from the server: the default copy explains it.
+    expect(noHandler.querySelector('[title="Not processing now: no registered consumer handles this topic"]'))
+      .not.toBeNull();
+  });
+
+  it('renders only the columns the operator kept, numbering them without gaps', () => {
+    const columns = ['select', 'job', 'status', 'actions'] as const;
+    const { container } = renderTable({ columns: [...columns] });
+    const row = container.querySelector('[data-row-index="0"]') as HTMLElement;
+    for (const missing of ['created', 'queue', 'retries', 'progress', 'sling', 'vendor', 'duration']) {
+      expect(row.querySelector(`[data-col="${missing}"]`)).toBeNull();
+    }
+    expect(row.querySelectorAll('[role="cell"][data-col]')).toHaveLength(4);
+    expect(screen.getByRole('table')).toHaveAttribute('aria-colcount', '4');
+  });
+
+  it('ignores a focus request for a row that is not in the list', () => {
+    const { container } = renderTable({ jobs: [job(1)], focusJobId: 'gone', focusToken: 2 });
+    // Nothing is focused on the request, and the first row keeps the one tab stop.
+    expect(container.querySelector('[data-row-index="0"]')).toHaveAttribute('tabindex', '0');
+  });
+});
+
+describe('the motion the table may not perform', () => {
+  it('drops the enter and pulse layers when the resolved level is not full', () => {
+    const first = [job(1), job(2)];
+    const { container, rerender } = render(
+      <div className="ajm-shell" data-motion="off">
+        <JobTable jobs={first} capabilities={capabilities} selected={new Set()} onSelect={() => undefined}
+          onToggleAll={() => undefined} onOpen={() => undefined} onAction={() => undefined}
+          available={2} columns={DEFAULT_COLUMNS} density="comfortable" />
+      </div>,
+    );
+
+    rerender(
+      <div className="ajm-shell" data-motion="off">
+        <JobTable jobs={[job(1, { state: 'SUCCEEDED' }), job(3)]} capabilities={capabilities}
+          selected={new Set()} onSelect={() => undefined} onToggleAll={() => undefined}
+          onOpen={() => undefined} onAction={() => undefined} available={2}
+          columns={DEFAULT_COLUMNS} density="comfortable" />
+      </div>,
+    );
+
+    // No row is marked as entering, changing or leaving: motion is off, not merely reduced.
+    expect(container.querySelector('[data-enter="true"]')).toBeNull();
+    expect(container.querySelector('[data-changed-state]')).toBeNull();
+    expect(container.querySelector('[data-ghost-id]')).toBeNull();
+  });
+
+  it('marks an arriving row, a changing row and a departing row when motion is allowed', async () => {
+    const { container, rerender } = renderTable({ jobs: [job(1), job(2)] });
+
+    await act(async () => {
+      rerender(
+        <JobTable jobs={[job(1, { state: 'SUCCEEDED' }), job(3)]} capabilities={capabilities}
+          selected={new Set()} onSelect={() => undefined} onToggleAll={() => undefined}
+          onOpen={() => undefined} onAction={() => undefined} available={2}
+          columns={DEFAULT_COLUMNS} density="comfortable" />,
+      );
+    });
+
+    // job-3 arrived, job-1 changed state, job-2 left and fades in place.
+    expect(container.querySelector('[data-job-id="job-3"]')).toHaveAttribute('data-enter', 'true');
+    expect(container.querySelector('[data-job-id="job-1"]')).toHaveAttribute('data-changed-state', 'SUCCEEDED');
+    await waitFor(() => expect(container.querySelector('[data-ghost-id="job-2"]')).not.toBeNull());
+  });
+});

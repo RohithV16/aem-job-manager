@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Your user is not a member of any group listed in viewerGroups, operatorGroups or adminGroups in the AEM Job Manager OSGi configuration. Ask an administrator to add your group to viewerGroups, or to add you to a group already listed there."
+  }
+}

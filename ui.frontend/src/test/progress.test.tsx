@@ -1,0 +1,40 @@
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { ProgressBar } from '../components/ProgressBar';
+
+describe('progress truthfulness (F4.5)', () => {
+  it('is determinate only when the job reports steps', () => {
+    render(<ProgressBar step={3} steps={4} state="ACTIVE" />);
+    const bar = screen.getByRole('progressbar');
+    expect(bar).toHaveAttribute('data-progress', 'determinate');
+    expect(bar).toHaveAttribute('aria-valuenow', '75');
+    expect(bar).toHaveAttribute('aria-valuetext', '3 of 4 steps, 75%');
+    expect(bar).toHaveTextContent('75%');
+  });
+
+  it('omits aria-valuenow and the percentage when there is no progress data', () => {
+    render(<ProgressBar step={0} steps={0} percent={40} state="ACTIVE" />);
+    const bar = screen.getByRole('progressbar');
+    // A percentage with no steps is not evidence; the bar refuses to print it.
+    expect(bar).toHaveAttribute('data-progress', 'indeterminate');
+    expect(bar).not.toHaveAttribute('aria-valuenow');
+    expect(bar).not.toHaveAttribute('aria-valuetext');
+    expect(bar).not.toHaveTextContent('%');
+    expect(bar.querySelector('.ajm-progress__fill--sweep')).not.toBeNull();
+  });
+
+  it('marks a terminal job terminal, so nothing sweeps after it finished', () => {
+    const { container } = render(<ProgressBar step={0} steps={0} state="SUCCEEDED" />);
+    const bar = container.querySelector('[role="progressbar"]');
+    expect(bar).toHaveAttribute('data-terminal', 'true');
+    expect(bar?.className).toContain('ajm-progress--terminal');
+    expect(bar).not.toHaveAttribute('aria-valuenow');
+  });
+
+  it('uses a scaleX fill, not a width, so a poll does not thrash layout', () => {
+    const { container } = render(<ProgressBar step={1} steps={2} state="ACTIVE" />);
+    const fill = container.querySelector<HTMLElement>('.ajm-progress__fill');
+    expect(fill?.style.transform).toBe('scaleX(0.5)');
+    expect(fill?.style.width).toBe('');
+  });
+});

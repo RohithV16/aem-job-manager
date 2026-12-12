@@ -1,14 +1,58 @@
-import { useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowRight, RotateCcw, Square } from 'lucide-react';
-import type { Capabilities, Job } from '../api/types';
+import { ArrowRight, ArrowUpDown, RotateCcw, Square } from 'lucide-react';
+import type { Capabilities, Job, JobActionName } from '../api/types';
 import { formatDate, relativeTime, shortId } from '../lib/format';
+import { canAct } from '../lib/actions';
+import { isRowNavKey, nextRowIndex, rowsPerPage } from '../lib/keyboard';
+import { canAnimate, STATE_PULSE_MS } from '../lib/motion';
+import { diffRowMarks, stateMap } from '../lib/rowmarks';
+import { ariaRowCount } from '../lib/cursor';
+import {
+  ROW_HEIGHT,
+  columnDef,
+  gridFor,
+  rowHeightVar,
+  type ColumnId,
+  type Density,
+  type SortKey,
+} from '../lib/columns';
 import { ProgressBar } from './ProgressBar';
 import { StatusPill } from './StatusPill';
 
-const GRID = '28px 116px minmax(250px, 1fr) 140px 110px 160px 88px 132px 52px';
+/** Exit ghosts are a visual courtesy; beyond this they are just work. */
+const GHOST_CAP = 12;
+/** Long enough for the enter animation to finish, short enough not to linger. */
+const ENTER_MS = 200;
+const EXIT_MS = 200;
 
-export function JobTable({
+interface Ghost {
+  id: string;
+  state: Job['state'];
+  start: number;
+  height: number;
+}
+
+/**
+ * The job table (F3.3, F3.4, F3.5, F3.8, F4.3, F4.4).
+ *
+ * - The grid template is a CSS custom property built from the visible columns, so a hidden
+ *   column leaves no gap. A container query collapses the row to a two-line card below 900 px:
+ *   topic + job id on the first line, state/queue/updated/retries on the second. The column
+ *   header row is hidden there, but the table role and a per-cell `aria-label` stay.
+ * - Exactly one row element is in the tab order (roving tabindex); arrows/Home/End/PageUp/PageDown
+ *   move both the active index and DOM focus, scrolling the virtualizer so the row is rendered
+ *   first. The per-row checkbox is not a separate tab stop — Space on the focused row selects —
+ *   so Tab leaves the table instead of walking it row by row.
+ * - Rows are measured from the DOM (`measureElement`), which is what makes density and the
+ *   narrow card layout re-measure instead of overlapping.
+ * - A row that appears animates in; a row that leaves fades as an absolutely positioned ghost
+ *   so the list never jumps; a row whose *state* changed pulses once. All three are skipped
+ *   when motion is off, subtle, or the OS asked for reduced motion, and nothing animates on
+ *   the first paint or on a poll that changed nothing.
+ */
+export const JobTable = memo(function JobTable({
   jobs,
   capabilities,
   selected,
@@ -16,6 +60,17 @@ export function JobTable({
   onToggleAll,
   onOpen,
   onAction,
+  available,
+  hasMore,
+  isLoadingMore,
+  onLoadMore,
+  sort,
+  order,
+  onSort,
+  focusJobId,
+  focusToken,
+  columns,
+  density,
 }: {
   jobs: Job[];
   capabilities: Capabilities;
@@ -23,107 +78,545 @@ export function JobTable({
   onSelect: (id: string, checked: boolean) => void;
   onToggleAll: (checked: boolean) => void;
   onOpen: (job: Job) => void;
-  onAction: (job: Job, action: 'STOP' | 'RETRY' | 'REQUEUE' | 'REMOVE') => void;
+  onAction: (job: Job, action: JobActionName) => void;
+  /** The server's total for the current filters — what `aria-rowcount` reports. */
+  available?: number;
+  hasMore?: boolean;
+  isLoadingMore?: boolean;
+  onLoadMore?: () => void;
+  sort?: string;
+  order?: 'asc' | 'desc';
+  onSort?: (key: SortKey) => void;
+  /** A row to focus (the one that was open, on the way back from a job). */
+  focusJobId?: string | null;
+  /**
+   * Bumped by the caller on every focus request, so reopening the *same* job twice still runs the
+   * repair (L2). Without it, `setRestoreJobId('A')` twice is a no-op and focus lands on `<body>`.
+   */
+  focusToken?: number;
+  columns: ColumnId[];
+  density: Density;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const [activeRow, setActiveRow] = useState(0);
+  const rowHeight = ROW_HEIGHT[density];
   const virtualizer = useVirtualizer({
     count: jobs.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 56,
+    estimateSize: () => rowHeight,
     overscan: 12,
+    getItemKey: (index) => jobs[index]?.id ?? index,
   });
   const allSelected = jobs.length > 0 && jobs.every((job) => selected.has(job.id));
+  const grid = gridFor(columns);
+  const shows = (id: ColumnId) => columns.includes(id);
+  const active = jobs.length ? Math.min(activeRow, jobs.length - 1) : -1;
+  /** Visible columns are numbered 1..n; a hidden column is not in the count at all. */
+  const colIndex = (id: ColumnId) => columns.indexOf(id) + 1;
 
-  return (
-    <div className="ajm-table ajm-table--jobs" role="table" aria-rowcount={jobs.length}>
-      <div className="ajm-table__header" role="row" style={{ gridTemplateColumns: GRID }}>
-        <div role="columnheader">
+  /* ── F4.3/F4.4: enter, exit and state-change marks ───────────────────────── */
+
+  const [entering, setEntering] = useState<Set<string>>(new Set());
+  const [pulsing, setPulsing] = useState<Map<string, Job['state']>>(new Map());
+  const [ghosts, setGhosts] = useState<Ghost[]>([]);
+  const prevStates = useRef<Map<string, Job['state']> | null>(null);
+  const prevIds = useRef<Set<string> | null>(null);
+  /** Last rendered geometry per row, so a departing row can fade where it stood. */
+  const geometry = useRef<Map<string, { start: number; height: number }>>(new Map());
+  const timers = useRef<number[]>([]);
+
+  useEffect(() => () => {
+    timers.current.forEach((timer) => window.clearTimeout(timer));
+    timers.current = [];
+  }, []);
+
+  useEffect(() => {
+    const states = stateMap(jobs);
+    const ids = new Set(states.keys());
+    const before = prevStates.current;
+    const beforeIds = prevIds.current;
+    prevStates.current = states;
+    prevIds.current = ids;
+    // The first paint is not a change: nothing may flash, enter or leave.
+    if (!before || !beforeIds) return;
+
+    // Motion is decided by the resolved level, not by a prop: `data-motion` is the truth.
+    if (!canAnimate()) {
+      setEntering((current) => (current.size ? new Set() : current));
+      setPulsing((current) => (current.size ? new Map() : current));
+      setGhosts((current) => (current.length ? [] : current));
+      return;
+    }
+
+    // Keyed by id *and* state, and capped: see `lib/rowmarks.ts`.
+    const marks = diffRowMarks(before, jobs);
+    const appeared = new Set(marks.entered);
+    const changed = marks.changed;
+
+    const departed: Ghost[] = [];
+    beforeIds.forEach((id) => {
+      if (ids.has(id)) return;
+      const box = geometry.current.get(id);
+      if (!box) return;
+      const previous = before.get(id);
+      if (previous !== undefined) departed.push({ id, state: previous, start: box.start, height: box.height });
+    });
+    // The geometry map is a cache for departing rows only; drop what is gone.
+    departed.forEach((ghost) => geometry.current.delete(ghost.id));
+
+    if (appeared.size) {
+      setEntering(appeared);
+      timers.current.push(window.setTimeout(() => setEntering(new Set()), ENTER_MS));
+    }
+    if (changed.size) {
+      // `diffRowMarks` has already dropped a batch above PULSE_CAP: fifty rows changing at once
+      // is a batch transition, and the live region announces it once instead of strobing.
+      setPulsing(changed);
+      timers.current.push(window.setTimeout(() => setPulsing(new Map()), STATE_PULSE_MS));
+    }
+    if (departed.length) {
+      setGhosts(departed.slice(0, GHOST_CAP));
+      timers.current.push(window.setTimeout(() => setGhosts([]), EXIT_MS));
+    }
+    // `jobs` is a fresh array on every poll; the diff above is what makes that harmless.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobs]);
+
+  // Density and column changes alter the real row height: re-measure rather than trust the estimate.
+  useEffect(() => {
+    virtualizer.measure();
+  }, [columns, density, virtualizer]);
+
+  // A container resize (window, sidebar, zoom) changes the row height under the card layout.
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => virtualizer.measure());
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [virtualizer]);
+
+  /**
+   * H1 — the sentinel.
+   *
+   * One `IntersectionObserver` is created for the life of the container. The loader lives in a
+   * ref, so a poll that re-renders the table cannot re-arm the observer, and the sentinel is
+   * observed only while there is a next page and no fetch is in flight. It fires at most once per
+   * approach: it has to be *armed by a real scroll* (an observer created over a short list reports
+   * an already-intersecting target immediately, which is how the whole cursor chain used to load
+   * unattended), and it unobserves itself after firing.
+   */
+  const sentinelState = useRef({ hasMore: Boolean(hasMore), loading: Boolean(isLoadingMore), load: onLoadMore });
+  sentinelState.current = { hasMore: Boolean(hasMore), loading: Boolean(isLoadingMore), load: onLoadMore };
+  const armed = useRef(false);
+  const observerRef = useRef<IntersectionObserver | null>(null);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    const root = scrollRef.current;
+    if (!sentinel || !root || typeof IntersectionObserver === 'undefined') return undefined;
+    const tryLoad = () => {
+      const state = sentinelState.current;
+      if (!armed.current || !state.hasMore || state.loading || !state.load) return;
+      armed.current = false;
+      observer.unobserve(sentinel);
+      state.load();
+    };
+    const nearBottom = () => {
+      const rootBox = root.getBoundingClientRect();
+      const sentinelBox = sentinel.getBoundingClientRect();
+      // Matches the observer's 200 px rootMargin.
+      return sentinelBox.top - rootBox.bottom <= 200;
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        if (!entry.isIntersecting) {
+          // Left the trigger zone: the next approach may load again.
+          armed.current = true;
+          return;
+        }
+        tryLoad();
+      },
+      { root, rootMargin: '200px 0px' },
+    );
+    observerRef.current = observer;
+    const onScroll = () => {
+      // A real scroll is what arms the sentinel: a mutation or a re-observe must not load a page
+      // the operator did not ask for. If the trigger is already inside the viewport (a short
+      // list), the observer reports no change, so the scroll itself has to fire the load.
+      armed.current = true;
+      if (nearBottom()) tryLoad();
+    };
+    root.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      root.removeEventListener('scroll', onScroll);
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, []);
+
+  // Observe only while a next page exists and none is loading; never re-create the observer.
+  const wantsSentinel = Boolean(hasMore) && !isLoadingMore;
+  useEffect(() => {
+    const observer = observerRef.current;
+    const sentinel = sentinelRef.current;
+    if (!observer || !sentinel) return;
+    if (wantsSentinel) observer.observe(sentinel);
+    else observer.unobserve(sentinel);
+  }, [wantsSentinel]);
+
+  /** Focus the row at `index`, scrolling the virtualizer so it is rendered first. */
+  const focusRow = useCallback(
+    (index: number) => {
+      if (index < 0 || index >= jobs.length) return;
+      setActiveRow(index);
+      virtualizer.scrollToIndex(index, { align: 'auto' });
+      window.requestAnimationFrame(() => {
+        const row = scrollRef.current?.querySelector<HTMLElement>(`[data-row-index="${index}"]`);
+        row?.focus({ preventScroll: true });
+      });
+    },
+    [jobs.length, virtualizer],
+  );
+
+  // Focus repair (F3.7): the originating row gets focus back after Back, and the table's
+  // roving tabindex moves with it so the next Tab leaves from that row.
+  useEffect(() => {
+    if (!focusJobId) return undefined;
+    const index = jobs.findIndex((job) => job.id === focusJobId);
+    if (index < 0) return undefined;
+    setActiveRow(index);
+    virtualizer.scrollToIndex(index, { align: 'auto' });
+    // The list mounts fresh after the detail page, and the virtualizer needs a frame or two
+    // before the row exists in the DOM. Retry briefly rather than focusing nothing.
+    let frames = 0;
+    let frame = 0;
+    const attempt = () => {
+      const row = scrollRef.current?.querySelector<HTMLElement>(`[data-row-index="${index}"]`);
+      if (row) {
+        row.focus({ preventScroll: true });
+        return;
+      }
+      frames += 1;
+      if (frames < 24) frame = window.requestAnimationFrame(attempt);
+    };
+    frame = window.requestAnimationFrame(attempt);
+    return () => window.cancelAnimationFrame(frame);
+    // Only react to the requested id, not to every poll that re-sends the list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusJobId, focusToken]);
+
+  // Keep the active index inside the list when a filter, a poll or a page load changes its length.
+  useEffect(() => {
+    if (activeRow > jobs.length - 1) setActiveRow(Math.max(0, jobs.length - 1));
+  }, [activeRow, jobs.length]);
+
+  const onRowKeyDown = (event: React.KeyboardEvent<HTMLDivElement>, index: number, job: Job) => {
+    if (isRowNavKey(event.key)) {
+      const viewport = scrollRef.current?.clientHeight ?? 0;
+      const next = nextRowIndex(event.key, index, jobs.length, rowsPerPage(viewport, rowHeight));
+      if (next === null) return;
+      event.preventDefault();
+      focusRow(next);
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      onOpen(job);
+      return;
+    }
+    if (event.key === ' ' || event.key === 'Spacebar') {
+      // Space selects; Enter opens. A checkbox inside a row still owns its own Space.
+      if ((event.target as HTMLElement).tagName === 'INPUT') return;
+      event.preventDefault();
+      onSelect(job.id, !selected.has(job.id));
+    }
+  };
+
+  const sortFor = (key: SortKey) => (sort === key ? (order === 'asc' ? 'ascending' : 'descending') : 'none');
+
+  const header = (id: ColumnId) => {
+    const column = columnDef(id);
+    if (!column) return null;
+    return (
+      <div
+        key={id}
+        role="columnheader"
+        aria-colindex={colIndex(id)}
+        data-col={id}
+        aria-sort={column.sort ? sortFor(column.sort) : undefined}
+        aria-label={column.label === 'Actions' || column.label === 'Select' ? column.label : undefined}
+      >
+        {column.sort ? (
+          <button
+            type="button"
+            className={`ajm-table__sort${sort === column.sort ? ' is-sorted' : ''}`}
+            onClick={() => onSort?.(column.sort as SortKey)}
+            disabled={!onSort}
+            title={onSort ? `Sort by ${column.label.toLowerCase()}` : undefined}
+          >
+            {column.label}
+            <ArrowUpDown size={11} aria-hidden="true" />
+          </button>
+        ) : id === 'select' ? (
           <input
             type="checkbox"
             aria-label="Select all visible jobs"
             checked={allSelected}
             onChange={(event) => onToggleAll(event.target.checked)}
           />
-        </div>
-        <div role="columnheader">Status</div>
-        <div role="columnheader">Job</div>
-        <div role="columnheader">Vendor</div>
-        <div role="columnheader">Queue</div>
-        <div role="columnheader">Created</div>
-        <div role="columnheader">Duration</div>
-        <div role="columnheader">Progress</div>
-        <div role="columnheader" aria-label="Actions" />
+        ) : id === 'actions' ? null : (
+          column.label
+        )}
       </div>
-      <div className="ajm-table__scroll" ref={scrollRef}>
-        <div className="ajm-table__body" style={{ height: `${virtualizer.getTotalSize()}px` }}>
+    );
+  };
+
+  // H2: the header row is part of the row sequence (aria-rowindex=1), so the count includes it and
+  // can never be smaller than the highest rendered index.
+  const rowCount = ariaRowCount(available, jobs.length);
+
+  return (
+    <div
+      id="ajm-jobs-table"
+      className="ajm-table ajm-table--jobs"
+      role="table"
+      aria-label="Jobs"
+      aria-rowcount={rowCount}
+      aria-colcount={columns.length}
+      data-density={density}
+      tabIndex={-1}
+      style={{ '--ajm-cols': grid, '--ajm-row-h': rowHeightVar(density) } as CSSProperties}
+    >
+      <div className="ajm-table__header" role="row" aria-rowindex={1}>
+        {columns.map((id) => header(id))}
+      </div>
+      {/* L8: `row` ownership. The scroller is presentational and the body is the row group, so a
+          real AT associates aria-rowindex/aria-rowcount with the table instead of losing the rows
+          inside two generic divs. */}
+      <div className="ajm-table__scroll" ref={scrollRef} role="presentation">
+        <div className="ajm-table__body" role="rowgroup" style={{ height: `${virtualizer.getTotalSize()}px` }}>
           {virtualizer.getVirtualItems().map((virtualRow) => {
             const job = jobs[virtualRow.index];
+            const rowIndex = virtualRow.index;
+            geometry.current.set(job.id, { start: virtualRow.start, height: virtualRow.size });
+            const changedState = pulsing.get(job.id);
             return (
               <div
                 key={job.id}
-                className={`ajm-table__row ${selected.has(job.id) ? 'ajm-table__row--selected' : ''}`}
+                ref={virtualizer.measureElement}
+                data-index={rowIndex}
+                data-row-index={rowIndex}
+                data-job-id={job.id}
+                data-state={job.state}
+                data-enter={entering.has(job.id) ? 'true' : undefined}
+                data-changed-state={changedState}
+                className={[
+                  'ajm-table__row',
+                  selected.has(job.id) ? 'ajm-table__row--selected' : '',
+                  entering.has(job.id) ? 'ajm-table__row--enter' : '',
+                  changedState ? 'ajm-table__row--changed' : '',
+                ].filter(Boolean).join(' ')}
                 role="row"
-                tabIndex={0}
-                style={{
-                  gridTemplateColumns: GRID,
-                  transform: `translateY(${virtualRow.start}px)`,
-                  height: `${virtualRow.size}px`,
-                }}
+                aria-rowindex={rowIndex + 2}
+                aria-selected={selected.has(job.id)}
+                tabIndex={rowIndex === active ? 0 : -1}
+                style={{ transform: `translateY(${virtualRow.start}px)` }}
                 onClick={() => onOpen(job)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    onOpen(job);
-                  }
-                }}
-                aria-label={`${job.topicLabel}, ${job.state}`}
+                onFocus={() => setActiveRow(rowIndex)}
+                onKeyDown={(event) => onRowKeyDown(event, rowIndex, job)}
+                aria-label={`${job.topicLabel}, ${job.state}, ${relativeTime(job.created)}`}
               >
-                <div role="cell" onClick={(event) => event.stopPropagation()}>
-                  <input
-                    type="checkbox"
+                {shows('select') ? (
+                  <div
+                    role="cell"
+                    aria-colindex={colIndex('select')}
+                    data-col="select"
                     aria-label={`Select ${job.topicLabel}`}
-                    checked={selected.has(job.id)}
-                    onChange={(event) => onSelect(job.id, event.target.checked)}
-                  />
-                </div>
-                <div role="cell">
-                  <StatusPill state={job.state} />
-                </div>
-                <div role="cell" className="ajm-table__topic">
-                  <strong>{job.topicLabel}</strong>
-                  <span className="ajm-mono" title={job.id}>{shortId(job.id)}</span>
-                </div>
-                <div role="cell">
-                  {job.vendorId ? <span className="ajm-vendor">{job.vendorId}</span> : <span className="ajm-muted">Internal</span>}
-                </div>
-                <div role="cell" className="ajm-mono ajm-muted">{job.queue ?? '—'}</div>
-                <div role="cell" title={formatDate(job.created)}>
-                  <span>{relativeTime(job.created)}</span>
-                </div>
-                <div role="cell" className="ajm-mono">{job.duration ?? '—'}</div>
-                <div role="cell">
-                  <ProgressBar step={job.progressStep} steps={job.progressSteps} percent={job.progressPercent} state={job.state} />
-                </div>
-                <div role="cell" className="ajm-table__actions" onClick={(event) => event.stopPropagation()}>
-                  {job.stoppable && capabilities.canStop ? (
-                    <button type="button" className="ajm-icon-button" title="Stop job" aria-label="Stop job" onClick={() => onAction(job, 'STOP')}>
-                      <Square size={14} />
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {/* L7: not a separate tab stop. The row itself is the table's one tab stop;
+                        Space on the focused row toggles the selection. */}
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${job.topicLabel}`}
+                      checked={selected.has(job.id)}
+                      tabIndex={-1}
+                      onChange={(event) => onSelect(job.id, event.target.checked)}
+                    />
+                  </div>
+                ) : null}
+
+                {shows('status') ? (
+                  <div
+                    role="cell"
+                    aria-colindex={colIndex('status')}
+                    data-col="status"
+                    aria-label={`Status: ${job.state}`}
+                  >
+                    <StatusPill state={job.state} />
+                    {job.queueState?.suspended ? (
+                      <span
+                        className="ajm-chip ajm-chip--warn"
+                        title={job.queueState.explanation ?? 'Not processing now: the queue is suspended'}
+                      >
+                        queued · suspended
+                      </span>
+                    ) : null}
+                    {job.queueState?.noHandler ? (
+                      <span
+                        className="ajm-chip ajm-chip--warn"
+                        title={job.queueState.explanation ?? 'Not processing now: no registered consumer handles this topic'}
+                      >
+                        no consumer
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {shows('sling') ? (
+                  <div
+                    role="cell"
+                    aria-colindex={colIndex('sling')}
+                    data-col="sling"
+                    aria-label={`Sling state: ${job.slingState && job.slingState !== job.state ? job.slingState : 'same as status'}`}
+                  >
+                    {job.slingState && job.slingState !== job.state ? (
+                      <span className="ajm-chip ajm-chip--rawstate" title={`Raw Sling state ${job.slingState}`}>
+                        {job.slingState}
+                      </span>
+                    ) : (
+                      <span className="ajm-muted">—</span>
+                    )}
+                  </div>
+                ) : null}
+
+                {shows('job') ? (
+                  <div
+                    role="cell"
+                    aria-colindex={colIndex('job')}
+                    data-col="job"
+                    className="ajm-table__topic"
+                    aria-label={`Job: ${job.topicLabel}, id ${job.id}`}
+                  >
+                    <strong>{job.topicLabel}</strong>
+                    <span className="ajm-mono" title={job.id}>{shortId(job.id)}</span>
+                  </div>
+                ) : null}
+
+                {shows('vendor') ? (
+                  <div role="cell" aria-colindex={colIndex('vendor')} data-col="vendor" aria-label={`Vendor: ${job.vendorId ?? 'Internal'}`}>
+                    {job.vendorId ? <span className="ajm-vendor">{job.vendorId}</span> : <span className="ajm-muted">Internal</span>}
+                  </div>
+                ) : null}
+
+                {shows('queue') ? (
+                  <div
+                    role="cell"
+                    aria-colindex={colIndex('queue')}
+                    data-col="queue"
+                    className="ajm-mono ajm-muted"
+                    aria-label={`Queue: ${job.queue ?? 'not reported'}`}
+                  >
+                    {job.queue ?? '—'}
+                  </div>
+                ) : null}
+
+                {shows('created') ? (
+                  <div
+                    role="cell"
+                    aria-colindex={colIndex('created')}
+                    data-col="created"
+                    title={formatDate(job.created)}
+                    aria-label={`Updated: ${relativeTime(job.created)}`}
+                  >
+                    <span>{relativeTime(job.created)}</span>
+                  </div>
+                ) : null}
+
+                {shows('duration') ? (
+                  <div role="cell" aria-colindex={colIndex('duration')} data-col="duration" className="ajm-mono" aria-label={`Duration: ${job.duration ?? 'not reported'}`}>
+                    {job.duration ?? '—'}
+                  </div>
+                ) : null}
+
+                {shows('retries') ? (
+                  <div
+                    role="cell"
+                    aria-colindex={colIndex('retries')}
+                    data-col="retries"
+                    className="ajm-mono"
+                    aria-label={`Retries: ${job.retryCount} of ${job.numberOfRetries}`}
+                  >
+                    {job.retryCount > 0 ? `${job.retryCount}/${job.numberOfRetries}` : <span className="ajm-muted">—</span>}
+                  </div>
+                ) : null}
+
+                {shows('progress') ? (
+                  <div role="cell" aria-colindex={colIndex('progress')} data-col="progress" aria-label="Job progress">
+                    <ProgressBar step={job.progressStep} steps={job.progressSteps} percent={job.progressPercent} state={job.state} />
+                  </div>
+                ) : null}
+
+                {shows('actions') ? (
+                  <div
+                    role="cell"
+                    aria-colindex={colIndex('actions')}
+                    data-col="actions"
+                    className="ajm-table__actions"
+                    aria-label={`Actions for ${job.topicLabel}`}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {/* Rendered from the server's matrix: a row never offers a call the endpoint refuses. */}
+                    {canAct(job, 'STOP', capabilities) ? (
+                      <button type="button" className="ajm-icon-button" data-action="STOP" title="Stop job" aria-label="Stop job" onClick={() => onAction(job, 'STOP')}>
+                        <Square size={14} />
+                      </button>
+                    ) : null}
+                    {canAct(job, 'RETRY', capabilities) ? (
+                      <button type="button" className="ajm-icon-button" data-action="RETRY" title="Retry job" aria-label="Retry job" onClick={() => onAction(job, 'RETRY')}>
+                        <RotateCcw size={14} />
+                      </button>
+                    ) : null}
+                    <button type="button" className="ajm-icon-button" title="Open details" aria-label="Open details" onClick={() => onOpen(job)}>
+                      <ArrowRight size={14} />
                     </button>
-                  ) : null}
-                  {job.retryable && capabilities.canRetry ? (
-                    <button type="button" className="ajm-icon-button" title="Retry job" aria-label="Retry job" onClick={() => onAction(job, 'RETRY')}>
-                      <RotateCcw size={14} />
-                    </button>
-                  ) : null}
-                  <button type="button" className="ajm-icon-button" title="Open details" aria-label="Open details" onClick={() => onOpen(job)}>
-                    <ArrowRight size={14} />
-                  </button>
-                </div>
+                  </div>
+                ) : null}
+
+                {/* Card mode only: a zero-height line break. In grid mode it is display:none,
+                    so it never occupies a track and never disturbs aria-colcount. */}
+                <div role="presentation" data-col="break" aria-hidden="true" />
               </div>
             );
           })}
+
+          {/* F4.3: rows that left the list fade out where they stood. Absolutely positioned,
+              aria-hidden and inert, so they cost no layout and are never announced. */}
+          {ghosts.map((ghost) => (
+            <div
+              key={`ghost-${ghost.id}`}
+              className="ajm-table__ghost"
+              aria-hidden="true"
+              data-ghost-id={ghost.id}
+              style={{ transform: `translateY(${ghost.start}px)`, height: `${ghost.height}px` }}
+            >
+              <span className="ajm-table__ghost-title">{shortId(ghost.id)}</span>
+              <StatusPill state={ghost.state} />
+            </div>
+          ))}
         </div>
+        {/* Below the last row: the infinite-scroll trigger. Never focusable, never announced. */}
+        <div ref={sentinelRef} className="ajm-table__sentinel" aria-hidden="true" />
+        {isLoadingMore ? (
+          <div className="ajm-table__loading" role="status">
+            Loading more jobs…
+          </div>
+        ) : null}
       </div>
     </div>
   );
-}
+});
