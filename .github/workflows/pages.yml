@@ -1,0 +1,51 @@
+name: pages
+
+# Publishes the product site in `site/` to GitHub Pages.
+#
+# Pages' branch-based publishing only accepts `/` or `/docs`, and this repository keeps the site in
+# `site/` and its documentation in `docs/` — so the site is published as a build artifact instead.
+# `docs/` stays documentation in the repository; it is not the website.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The site is static by design: no build step, no dependency, so what is committed is what
+      # ships. A build here would be a second source of truth for the same HTML.
+      - name: Check the site is self-contained
+        run: |
+          test -f site/index.html || { echo "::error::site/index.html is missing"; exit 1; }
+          if grep -Eqi '(src|href)="https?://' site/index.html; then
+            echo "::error::The site links to an external asset; it must be self-contained"
+            exit 1
+          fi
+          echo "site size: $(du -sh site | cut -f1)"
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
