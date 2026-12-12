@@ -57,14 +57,22 @@ jobs:
             exit 1
           fi
 
+      # Installed once, at a pinned version, with lifecycle scripts disabled: an on-demand
+      # `npx` resolve would execute whatever the registry serves at deploy time.
+      - name: Install the Vercel CLI
+        if: env.VERCEL_TOKEN != ''
+        run: npm install --global --ignore-scripts vercel@69.1.0
+
       # The site is static by design: no build step, so what is committed is what ships.
       - name: Deploy to production
         if: env.VERCEL_TOKEN != ''
         working-directory: site
+        env:
+          VERCEL_CLI: vercel
         run: |
-          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
-          npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
-          URL="$(npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN")"
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          vercel build --prod --token="$VERCEL_TOKEN"
+          URL="$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN")"
           echo "deployed: $URL"
           echo "### Site deployed" >> "$GITHUB_STEP_SUMMARY"
           echo "$URL" >> "$GITHUB_STEP_SUMMARY"
