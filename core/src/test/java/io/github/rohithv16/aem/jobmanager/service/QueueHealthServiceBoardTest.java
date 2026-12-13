@@ -1,5 +1,8 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
+import io.github.rohithv16.aem.jobmanager.service.impl.QueueHealthServiceImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.JobManager;
 import org.apache.sling.event.jobs.Queue;
@@ -122,15 +125,15 @@ class QueueHealthServiceBoardTest {
 
     private QueueHealthService service(JobManager jobManager, JobManagerSettings settings)
             throws Exception {
-        QueueHealthService service = new QueueHealthService() {
+        QueueHealthService service = new QueueHealthServiceImpl() {
             @Override
-            long now() {
+            public long now() {
                 return clock.get();
             }
         };
         inject(service, "jobManager", jobManager);
         inject(service, "settings", settings);
-        inject(service, "metrics", new ConsoleMetrics());
+        inject(service, "metrics", new ConsoleMetricsImpl());
         return service;
     }
 

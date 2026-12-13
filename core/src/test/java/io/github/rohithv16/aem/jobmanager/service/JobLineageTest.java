@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.JobLineageImpl;
+
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobManager;
 import org.junit.jupiter.api.Test;
@@ -135,8 +137,8 @@ class JobLineageTest {
     }
 
     private static JobLineage lineage(JobManager jobManager) throws Exception {
-        JobLineage lineage = new JobLineage();
-        Field field = JobLineage.class.getDeclaredField("jobManager");
+        JobLineage lineage = new JobLineageImpl();
+        Field field = JobLineageImpl.class.getDeclaredField("jobManager");
         field.setAccessible(true);
         field.set(lineage, jobManager);
         return lineage;

@@ -1,6 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.util;
 
-import io.github.rohithv16.aem.jobmanager.api.JobActionPolicy;
+import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;

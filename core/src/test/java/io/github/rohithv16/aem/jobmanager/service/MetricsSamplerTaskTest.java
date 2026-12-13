@@ -1,5 +1,8 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
+import io.github.rohithv16.aem.jobmanager.service.impl.MetricsSamplerTaskImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.commons.scheduler.ScheduleOptions;
 import org.apache.sling.commons.scheduler.Scheduler;
@@ -134,19 +137,19 @@ class MetricsSamplerTaskTest {
     // --- fixtures -------------------------------------------------------------------------------
 
     private MetricsSamplerTask task() {
-        MetricsSamplerTask task = new MetricsSamplerTask();
+        MetricsSamplerTask task = new MetricsSamplerTaskImpl();
         inject(task, "scheduler", scheduler);
         inject(task, "jobManager", jobManager);
         inject(task, "metrics", metrics);
         inject(task, "settings", settings);
-        inject(task, "consoleMetrics", new ConsoleMetrics());
+        inject(task, "consoleMetrics", new ConsoleMetricsImpl());
         inject(task, "queueHealth", mock(QueueHealthService.class));
         return task;
     }
 
     private static void inject(Object target, String field, Object value) {
         try {
-            Field handle = MetricsSamplerTask.class.getDeclaredField(field);
+            Field handle = MetricsSamplerTaskImpl.class.getDeclaredField(field);
             handle.setAccessible(true);
             handle.set(target, value);
         } catch (ReflectiveOperationException exception) {

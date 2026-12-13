@@ -1,6 +1,8 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.api.ApiException;
+import io.github.rohithv16.aem.jobmanager.service.impl.JobControlServiceImpl;
+
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;

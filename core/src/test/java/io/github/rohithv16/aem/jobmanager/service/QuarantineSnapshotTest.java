@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.QuarantineServiceImpl;
+
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.event.jobs.Job;
 import org.junit.jupiter.api.Test;

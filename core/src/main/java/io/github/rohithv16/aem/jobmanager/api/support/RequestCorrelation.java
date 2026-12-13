@@ -1,0 +1,294 @@
+package io.github.rohithv16.aem.jobmanager.api.support;
+
+import org.apache.sling.api.SlingHttpServletRequest;
+import org.apache.sling.api.SlingHttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+/**
+ * F6.2: one correlation id per request, carried everywhere the request is described.
+ *
+ * <p>The id is either generated here or accepted from the client as {@code X-AJM-Request-Id}.
+ * Client input is never trusted: it must match a bounded charset and length, otherwise it is
+ * discarded and a fresh UUID is used. The id is only ever a value - it is never turned into a
+ * path, a node name or a query - so a hostile value cannot escape into the repository.</p>
+ *
+ * <p>The same value is put in the servlet-response header (so the SPA can quote it in a bug
+ * report), in the SLF4J MDC for the duration of the request, in the one JSON log line emitted at
+ * the end, and in the audit record's metadata (so the detail view can show it next to the audit
+ * row).</p>
+ */
+public final class RequestCorrelation {
+
+    static final String HEADER = "X-AJM-Request-Id";
+    static final String ATTRIBUTE = "io.github.rohithv16.aem.jobmanager.requestId";
+    static final int MAX_LENGTH = 64;
+
+    /**
+     * Accepted client ids: letters, digits and the three separators an upstream tracer normally
+     * uses, starting with an alphanumeric. No whitespace, no slash, no control characters.
+     */
+    private static final Pattern SAFE = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$");
+
+    private static final Logger LOG = LoggerFactory.getLogger("io.github.rohithv16.aem.jobmanager.access");
+
+    static final String MDC_REQUEST_ID = "ajmRequestId";
+    static final String MDC_ACTOR = "ajmActor";
+    static final String MDC_OPERATION = "ajmOperation";
+    static final String MDC_OUTCOME = "ajmOutcome";
+    static final String MDC_DURATION = "ajmDurationMs";
+    static final String MDC_INSTANCE = "ajmInstanceId";
+    static final String MDC_TIER = "ajmTier";
+
+    private RequestCorrelation() {
+    }
+
+    /** @return the value when it is safe to echo, otherwise {@code null} */
+    static String sanitize(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || trimmed.length() > MAX_LENGTH) {
+            return null;
+        }
+        return SAFE.matcher(trimmed).matches() ? trimmed : null;
+    }
+
+    static String resolve(SlingHttpServletRequest request) {
+        String supplied = sanitize(request.getHeader(HEADER));
+        return supplied != null ? supplied : UUID.randomUUID().toString();
+    }
+
+    /**
+     * Establishes the id for this request and returns it. Idempotent: a second call inside the
+     * same request (for example a model and a servlet in one dispatch) reuses the first id.
+     */
+    static String begin(SlingHttpServletRequest request, SlingHttpServletResponse response) {
+        String existing = attribute(request);
+        if (existing != null) {
+            return existing;
+        }
+        String id = resolve(request);
+        request.setAttribute(ATTRIBUTE, id);
+        // Set before anything else can fail, so even a 401 carries the id.
+        response.setHeader(HEADER, id);
+        putMdc(id, request);
+        return id;
+    }
+
+    public static String id(SlingHttpServletRequest request) {
+        String value = attribute(request);
+        return value == null ? "" : value;
+    }
+
+    /** Adds the request id to an audit record's metadata without overwriting a caller's value. */
+    static Map<String, String> stamp(SlingHttpServletRequest request, Map<String, String> metadata) {
+        Map<String, String> copy = metadata == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
+        String id = id(request);
+        if (!id.isEmpty()) {
+            copy.putIfAbsent("requestId", id);
+        }
+        return copy;
+    }
+
+    /** Emits the one JSON line for this request and clears the MDC. */
+    static void complete(SlingHttpServletRequest request, SlingHttpServletResponse response,
+                         String operation, String tier, String instanceId, long startedMs) {
+        String id = id(request);
+        long duration = Math.max(0L, System.currentTimeMillis() - startedMs);
+        int status = response == null ? 0 : response.getStatus();
+        String outcome = outcome(status);
+        try {
+            // P6-14: the actor is resolved after the chain, when authentication has run. Setting
+            // it at filter entry (order -700, the same rank as Sling's auth filter) captured
+            // "unknown"/"anonymous" on application log lines.
+            String actor = actor(request);
+            MDC.put(MDC_ACTOR, actor);
+            MDC.put(MDC_OUTCOME, outcome);
+            MDC.put(MDC_DURATION, Long.toString(duration));
+            MDC.put(MDC_TIER, tier == null ? "unknown" : tier);
+            MDC.put(MDC_INSTANCE, instanceId == null ? "unknown" : instanceId);
+            String line = line(id, actor, operation, outcome, status, duration, tier,
+                    instanceId, path(request));
+            accessLogger().info(line);
+        } catch (RuntimeException exception) {
+            // Logging must never fail a request. This is the only place that could throw.
+            LOG.debug("Unable to write the access log line", exception);
+        } finally {
+            MDC.remove(MDC_REQUEST_ID);
+            MDC.remove(MDC_ACTOR);
+            MDC.remove(MDC_OPERATION);
+            MDC.remove(MDC_OUTCOME);
+            MDC.remove(MDC_DURATION);
+            MDC.remove(MDC_INSTANCE);
+            MDC.remove(MDC_TIER);
+        }
+    }
+
+    static String outcome(int status) {
+        if (status >= 200 && status < 400) {
+            return "success";
+        }
+        if (status == 401 || status == 403) {
+            return "denied";
+        }
+        if (status >= 500) {
+            return "error";
+        }
+        if (status >= 400) {
+            return "client_error";
+        }
+        return "unknown";
+    }
+
+    /** The operation label, derived from the last path segment and never from a query string. */
+    static String operation(String path) {
+        if (path == null || path.isEmpty()) {
+            return "other";
+        }
+        String last = path.substring(path.lastIndexOf('/') + 1);
+        int dot = last.indexOf('.');
+        if (dot > 0) {
+            last = last.substring(0, dot);
+        }
+        for (String known : io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics.OPERATIONS) {
+            if (known.equals(last)) {
+                return known;
+            }
+        }
+        return "other";
+    }
+
+    /**
+     * P6-13: the request's own selectors/extension decide the label, because the CSV servlets are
+     * bound to the same resource type as the JSON reads. {@code /api/list.csv} used to resolve to
+     * {@code list}, so the {@code export} bucket could never be incremented.
+     */
+    static String operationFor(SlingHttpServletRequest request) {
+        try {
+            String extension = request.getRequestPathInfo() == null ? null
+                    : request.getRequestPathInfo().getExtension();
+            if ("csv".equalsIgnoreCase(extension)) {
+                return "export";
+            }
+            String[] selectors = request.getRequestPathInfo() == null ? null
+                    : request.getRequestPathInfo().getSelectors();
+            if (selectors != null) {
+                for (String selector : selectors) {
+                    if ("export".equalsIgnoreCase(selector)) {
+                        return "export";
+                    }
+                }
+            }
+        } catch (RuntimeException exception) {
+            // Fall through to the path-derived label.
+        }
+        return operation(path(request));
+    }
+
+    private static Logger accessLogger() {
+        return LOG;
+    }
+
+    static String line(String requestId, String actor, String operation, String outcome, int status,
+                       long durationMs, String tier, String instanceId, String path) {
+        StringBuilder json = new StringBuilder(320);
+        json.append('{');
+        field(json, "ts", Instant.now().toString(), true);
+        field(json, "level", "INFO", false);
+        field(json, "logger", "io.github.rohithv16.aem.jobmanager.access", false);
+        field(json, "msg", "api.request", false);
+        field(json, "requestId", requestId, false);
+        field(json, "actor", actor, false);
+        field(json, "operation", operation, false);
+        field(json, "outcome", outcome, false);
+        json.append(",\"status\":").append(status);
+        json.append(",\"durationMs\":").append(durationMs);
+        field(json, "tier", tier, false);
+        field(json, "instanceId", instanceId, false);
+        field(json, "path", path, false);
+        json.append('}');
+        return json.toString();
+    }
+
+    private static void field(StringBuilder json, String name, String value, boolean first) {
+        if (!first) {
+            json.append(',');
+        }
+        json.append('"').append(name).append("\":\"").append(escape(value)).append('"');
+    }
+
+    /** Minimal JSON string escaping: this line must parse even when a path contains a quote. */
+    static String escape(String value) {
+        if (value == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(value.length() + 8);
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"' -> out.append("\\\"");
+                case '\\' -> out.append("\\\\");
+                case '\n' -> out.append("\\n");
+                case '\r' -> out.append("\\r");
+                case '\t' -> out.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        out.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+                }
+            }
+        }
+        return out.toString();
+    }
+
+    private static void putMdc(String id, SlingHttpServletRequest request) {
+        try {
+            MDC.put(MDC_REQUEST_ID, id);
+            // P6-14: the actor is intentionally not set here; it is set in complete(), after the
+            // request chain has authenticated.
+            MDC.put(MDC_OPERATION, operationFor(request));
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to populate the MDC", exception);
+        }
+    }
+
+    private static String attribute(SlingHttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        Object value = request.getAttribute(ATTRIBUTE);
+        return value instanceof String text && !text.isBlank() ? text : null;
+    }
+
+    private static String actor(SlingHttpServletRequest request) {
+        try {
+            String user = request.getResourceResolver().getUserID();
+            return user == null || user.isBlank() ? "unknown" : user;
+        } catch (RuntimeException exception) {
+            return "unknown";
+        }
+    }
+
+    private static String path(SlingHttpServletRequest request) {
+        try {
+            String path = request.getRequestPathInfo() == null ? null
+                    : request.getRequestPathInfo().getResourcePath();
+            return path == null ? "" : path;
+        } catch (RuntimeException exception) {
+            return "";
+        }
+    }
+}
+

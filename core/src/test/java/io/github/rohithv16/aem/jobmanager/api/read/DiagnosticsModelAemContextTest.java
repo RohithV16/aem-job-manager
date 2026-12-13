@@ -1,0 +1,700 @@
+package io.github.rohithv16.aem.jobmanager.api.read;
+
+import io.github.rohithv16.aem.jobmanager.api.ApiResources;
+import io.github.rohithv16.aem.jobmanager.service.impl.EnvironmentIdentityImpl;
+
+import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
+import io.github.rohithv16.aem.jobmanager.security.Identity;
+
+import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
+import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.security.ElevationService;
+import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
+import io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService;
+import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
+import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
+import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
+import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
+import io.github.rohithv16.aem.jobmanager.service.ReadinessService;
+import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
+import io.wcm.testing.mock.aem.junit5.AemContext;
+import io.wcm.testing.mock.aem.junit5.AemContextExtension;
+import org.apache.jackrabbit.api.security.user.Authorizable;
+import org.apache.jackrabbit.api.security.user.Group;
+import org.apache.jackrabbit.api.security.user.UserManager;
+import org.apache.sling.api.resource.LoginException;
+import org.apache.sling.api.resource.Resource;
+import org.apache.sling.api.resource.ResourceResolver;
+import org.apache.sling.api.resource.ResourceResolverFactory;
+import org.apache.sling.event.jobs.JobManager;
+import org.apache.sling.settings.SlingSettingsService;
+import org.apache.sling.testing.mock.sling.servlet.MockSlingHttpServletRequest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.AdditionalAnswers;
+
+import javax.jcr.RepositoryException;
+import javax.jcr.Session;
+import java.util.Enumeration;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * The diagnostics report is the console explaining itself, so every refusal and every degraded
+ * check has to be observable: a doctor that reports PASS because a probe could not run is worse
+ * than no doctor at all.
+ */
+@ExtendWith(AemContextExtension.class)
+class DiagnosticsModelAemContextTest {
+
+    private final AemContext context = new AemContext();
+
+    private JobManagerSettings settings;
+    private ConsoleContext console;
+    private RoleResolver roleResolver;
+    private ResourceResolverFactory resolverFactory;
+    private ConsoleMetrics metrics;
+    private ConsoleHealthService health;
+    private QueueHealthService queues;
+    private TopicCatalog catalog;
+    private DeploymentProfileService deployment;
+    private SlingSettingsService slingSettings;
+    private AuditSinkService sinks;
+    private JobManager jobManager;
+
+    private UserManager userManager;
+    private Group adminGroup;
+    private int pathCounter;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        settings = mock(JobManagerSettings.class);
+        when(settings.adminGroups()).thenReturn(Set.of("jm-admins"));
+        when(settings.operatorGroups()).thenReturn(Set.of());
+        when(settings.viewerGroups()).thenReturn(Set.of());
+        when(settings.hiddenTopics()).thenReturn(Set.of("hidden/topic"));
+        when(settings.serviceSubservice()).thenReturn("legacy");
+        when(settings.readSubservice()).thenReturn("read");
+        when(settings.writeSubservice()).thenReturn("write");
+        when(settings.auditSubservice()).thenReturn("audit");
+        when(settings.retentionSubservice()).thenReturn("retention");
+        when(settings.maxQueryLimit()).thenReturn(1000);
+        when(settings.maxLimit()).thenReturn(500);
+        when(settings.defaultLimit()).thenReturn(100);
+        when(settings.maxBulkActions()).thenReturn(25);
+        when(settings.maxExportRows()).thenReturn(5000);
+        when(settings.scheduleHorizonDays()).thenReturn(30);
+        when(settings.maxElevationMinutes()).thenReturn(120);
+        when(settings.metricsIntervalSeconds()).thenReturn(60);
+        when(settings.metricsRetentionHours()).thenReturn(168);
+        when(settings.metricsEnabled()).thenReturn(true);
+        when(settings.queueWaitSloMs()).thenReturn(300_000L);
+        when(settings.queueBoardStaleAfterSeconds()).thenReturn(180);
+        when(settings.auditSinks()).thenReturn(Set.of("jcr"));
+        when(settings.defaultScope()).thenReturn("custom");
+
+        roleResolver = mock(RoleResolver.class);
+        when(roleResolver.capabilities(any())).thenReturn(admin());
+
+        console = mock(ConsoleContext.class);
+        when(console.settings()).thenReturn(settings);
+        when(console.capabilities(any())).thenReturn(admin());
+        when(console.tierName()).thenReturn("author");
+        when(console.elevation()).thenReturn(mock(ElevationService.class));
+        when(console.environment()).thenReturn(EnvironmentIdentity.of("prod", "eu", "Production"));
+
+        metrics = mock(ConsoleMetrics.class);
+        health = mock(ConsoleHealthService.class);
+        when(health.report()).thenReturn(new ConsoleHealthService.Report("PASS", 0, 0, 0,
+                "2026-12-11T00:00:00Z", List.of()));
+        queues = mock(QueueHealthService.class);
+        when(queues.board()).thenReturn(new QueueHealthService.Board("2026-12-11T00:00:00Z", "PASS",
+                300_000L, 50, false, List.of(), List.of(), true, 5_000L, 180_000L, 12L));
+        catalog = mock(TopicCatalog.class);
+        when(catalog.topics()).thenReturn(List.of(new JobDtos.Topic("com/acme/import", "Import", null)));
+        when(catalog.handlersKnown()).thenReturn(true);
+        deployment = mock(DeploymentProfileService.class);
+        when(deployment.topology(any())).thenReturn(new DeploymentProfileService.Topology("aemaacs",
+                "author", false, true, false, false, true, false, true, false, false, "prod", Map.of()));
+        when(deployment.tierName()).thenReturn("author");
+        slingSettings = mock(SlingSettingsService.class);
+        when(slingSettings.getSlingId()).thenReturn("instance-1");
+        sinks = mock(AuditSinkService.class);
+        when(sinks.health()).thenReturn(List.of(Map.of("name", "jcr", "status", "PASS")));
+        jobManager = mock(JobManager.class);
+
+        // The service resolver answer for both the split probes and the audit probe.
+        resolverFactory = mock(ResourceResolverFactory.class);
+        when(resolverFactory.getServiceResourceResolver(any())).thenAnswer(invocation ->
+                serviceResolver(true, "service-user"));
+
+        userManager = mock(UserManager.class);
+        Authorizable user = mock(Authorizable.class);
+        when(userManager.getAuthorizable("admin")).thenReturn(user);
+        adminGroup = mock(Group.class);
+        when(adminGroup.isMember(user)).thenReturn(true);
+        when(userManager.getAuthorizable("jm-admins")).thenReturn(adminGroup);
+
+        context.registerService(JobManagerSettings.class, settings);
+        context.registerService(RoleResolver.class, roleResolver);
+        context.registerService(ConsoleContext.class, console);
+        context.registerService(ResourceResolverFactory.class, resolverFactory, Map.of("service.ranking", 1000));
+        context.registerService(ConsoleMetrics.class, metrics);
+        context.registerService(ConsoleHealthService.class, health);
+        context.registerService(QueueHealthService.class, queues);
+        context.registerService(ReadinessService.class, mock(ReadinessService.class));
+        context.registerService(TopicCatalog.class, catalog);
+        context.registerService(EnvironmentIdentity.class, environment());
+        context.registerService(DeploymentProfileService.class, deployment);
+        context.registerService(SlingSettingsService.class, slingSettings, Map.of("service.ranking", 1000));
+        context.registerService(AuditSinkService.class, sinks);
+        context.registerService(JobManager.class, jobManager);
+        context.addModelsForClasses(DiagnosticsModel.class);
+    }
+
+    @Test
+    void theReportNamesEverySectionAndTheRoleDerivation() throws Exception {
+        MockSlingHttpServletRequest request = request();
+
+        DiagnosticsModel model = request.adaptTo(DiagnosticsModel.class);
+
+        assertNotNull(model);
+        assertEquals(200, context.response().getStatus());
+        Map<String, Object> data = model.getData();
+        assertEquals(Set.of("generatedAt", "instanceId", "version", "user", "serviceUser", "csrf",
+                        "jobManager", "topics", "snapshot", "audit", "sinks", "health", "queue",
+                        "settings", "settingsKeys", "redaction", "queryHints", "checks"),
+                data.keySet());
+        assertEquals("instance-1", data.get("instanceId"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> user = (Map<String, Object>) data.get("user");
+        assertEquals("admin", user.get("role"));
+        assertTrue(user.get("derivation").toString().contains("member of 'jm-admins'"),
+                user.get("derivation").toString());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> serviceUser = (Map<String, Object>) data.get("serviceUser");
+        assertEquals(Boolean.TRUE, serviceUser.get("allResolved"));
+        assertEquals("service-user", serviceUser.get("resolvedUser"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> audit = (Map<String, Object>) data.get("audit");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> probe = (Map<String, Object>) audit.get("probe");
+        assertEquals("PASS", probe.get("status"));
+        assertEquals("session.hasPermission(ADD_NODE|SET_PROPERTY)", probe.get("method"));
+        verify(metrics).increment(ConsoleMetrics.Named.DIAGNOSTICS_PROBE_OK);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> queue = (Map<String, Object>) data.get("queue");
+        assertEquals("PASS", queue.get("sloState"));
+        assertEquals(0, queue.get("queues"));
+        assertEquals(Boolean.TRUE, queue.get("stale"));
+        assertEquals(5_000L, queue.get("ageMs"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> settingsBody = (Map<String, Object>) data.get("settings");
+        assertEquals("custom", settingsBody.get("defaultScope"));
+        assertEquals(Boolean.TRUE, settingsBody.get("environment.configured"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) data.get("checks");
+        assertTrue(checks.stream().anyMatch(row -> "csrf".equals(row.get("id"))
+                && "SKIP".equals(row.get("status"))), "a check that verified nothing must not say PASS");
+        assertTrue(checks.stream().anyMatch(row -> "topics".equals(row.get("id"))
+                && "PASS".equals(row.get("status"))));
+    }
+
+    @Test
+    void aNonAdministratorIsRefusedWith403AndNoSections() throws Exception {
+        when(console.capabilities(any())).thenReturn(
+                new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false,
+                        true, false));
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        assertEquals(403, context.response().getStatus());
+        assertEquals("FORBIDDEN", errorCode(model.getData()));
+        verify(sinks, never()).health();
+    }
+
+    @Test
+    void aDeniedAuditProbeFailsTheCheckAndNamesTheGrantItNeeds() throws Exception {
+        when(resolverFactory.getServiceResourceResolver(any()))
+                .thenAnswer(invocation -> serviceResolver(false, "audit-user"));
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) model.getData().get("checks");
+        Map<String, Object> audit = checks.stream()
+                .filter(row -> "auditProbe".equals(row.get("id"))).findFirst().orElseThrow();
+        assertEquals("FAIL", audit.get("status"));
+        assertTrue(audit.get("fix").toString().contains(ReadinessService.AUDIT_PATH));
+        verify(metrics).increment(ConsoleMetrics.Named.DIAGNOSTICS_PROBE_FAILED);
+    }
+
+    @Test
+    void aResolverThatCannotBeOpenedIsAFailedSubserviceRowNotASilentFallback() throws Exception {
+        org.mockito.Mockito.doThrow(new LoginException("no mapping"))
+                .when(resolverFactory).getServiceResourceResolver(any());
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> serviceUser = (Map<String, Object>) model.getData().get("serviceUser");
+        assertEquals(Boolean.FALSE, serviceUser.get("allResolved"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> split = (List<Map<String, Object>>) serviceUser.get("split");
+        assertEquals(Boolean.FALSE, split.get(0).get("resolved"));
+        assertEquals("LoginException", split.get(0).get("error"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> probes = (List<Map<String, Object>>) serviceUser.get("probes");
+        assertEquals(Boolean.FALSE, probes.get(0).get("ok"));
+        assertEquals("LoginException", probes.get(0).get("error"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> audit = (Map<String, Object>) model.getData().get("audit");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> probe = (Map<String, Object>) audit.get("probe");
+        assertEquals("FAIL", probe.get("status"));
+        assertTrue(probe.get("detail").toString().contains("LoginException"));
+    }
+
+    @Test
+    void aFailingProbePermissionCheckIsReportedAsDenyWithTheExpectedRow() throws Exception {
+        ResourceResolver resolver = mock(ResourceResolver.class);
+        Session session = mock(Session.class);
+        when(session.hasPermission(anyString(), anyString())).thenReturn(false);
+        when(resolver.adaptTo(Session.class)).thenReturn(session);
+        when(resolver.getUserID()).thenReturn("service-user");
+        when(resolverFactory.getServiceResourceResolver(any())).thenReturn(resolver);
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> serviceUser = (Map<String, Object>) model.getData().get("serviceUser");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> probes = (List<Map<String, Object>>) serviceUser.get("probes");
+        Map<String, Object> readProbe = probes.stream()
+                .filter(row -> "read".equals(row.get("role"))).findFirst().orElseThrow();
+        assertEquals("deny", readProbe.get("actual"));
+        assertEquals("deny", readProbe.get("expected"));
+        assertTrue(readProbe.containsKey("ok"));
+    }
+
+    @Test
+    void aBrokenCatalogAndQueueBoardDegradeTheirSectionsWithoutFailingTheReport() throws Exception {
+        when(catalog.topics()).thenThrow(new IllegalStateException("catalog down"));
+        when(queues.board()).thenThrow(new IllegalStateException("queue api down"));
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> topics = (Map<String, Object>) model.getData().get("topics");
+        assertEquals("IllegalStateException", topics.get("error"));
+        assertEquals(0, topics.get("catalogSize"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> queue = (Map<String, Object>) model.getData().get("queue");
+        assertEquals("UNKNOWN", queue.get("sloState"));
+        assertEquals("IllegalStateException", queue.get("error"));
+    }
+
+    @Test
+    void aSnapshotThatHasNeverBeenWrittenIsUnknownRatherThanFresh() throws Exception {
+        when(metrics.snapshotLastWrite()).thenReturn(0L);
+        when(metrics.samplerLastTick()).thenReturn(0L);
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> snapshot = (Map<String, Object>) model.getData().get("snapshot");
+        assertEquals(null, snapshot.get("lastWrite"));
+        assertEquals(null, snapshot.get("ageSeconds"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) model.getData().get("checks");
+        Map<String, Object> row = checks.stream()
+                .filter(check -> "snapshot".equals(check.get("id"))).findFirst().orElseThrow();
+        assertEquals("UNKNOWN", row.get("status"));
+    }
+
+    @Test
+    void aStaleSnapshotWarnsAndAFreshOnePasses() throws Exception {
+        when(metrics.snapshotLastWrite()).thenReturn(System.currentTimeMillis() - 600_000L);
+
+        DiagnosticsModel stale = request().adaptTo(DiagnosticsModel.class);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) stale.getData().get("checks");
+        Map<String, Object> row = checks.stream()
+                .filter(check -> "snapshot".equals(check.get("id"))).findFirst().orElseThrow();
+        assertEquals("WARN", row.get("status"));
+
+        when(metrics.snapshotLastWrite()).thenReturn(System.currentTimeMillis() - 1_000L);
+        DiagnosticsModel fresh = request().adaptTo(DiagnosticsModel.class);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> freshChecks = (List<Map<String, Object>>) fresh.getData().get("checks");
+        Map<String, Object> freshRow = freshChecks.stream()
+                .filter(check -> "snapshot".equals(check.get("id"))).findFirst().orElseThrow();
+        assertEquals("PASS", freshRow.get("status"));
+    }
+
+    @Test
+    void snapshotPersistenceBeingDisabledIsNotAFreshnessVerdict() throws Exception {
+        when(settings.metricsEnabled()).thenReturn(false);
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) model.getData().get("checks");
+        Map<String, Object> row = checks.stream()
+                .filter(check -> "snapshot".equals(check.get("id"))).findFirst().orElseThrow();
+        assertEquals("UNKNOWN", row.get("status"));
+        assertTrue(row.get("detail").toString().contains("disabled"));
+    }
+
+    @Test
+    void aJobManagerWhoseStatisticsThrowIsReportedInTheBlockWithoutFailingTheReport() throws Exception {
+        when(jobManager.getStatistics()).thenThrow(new IllegalStateException("no statistics"));
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) model.getData().get("jobManager");
+        assertEquals(Boolean.TRUE, body.get("available"));
+        assertEquals("IllegalStateException", body.get("statisticsError"));
+    }
+
+    @Test
+    void anUnexpectedFailureInsideTheReportBecomesA500NotAHalfBuiltBody() throws Exception {
+        when(health.report()).thenThrow(new IllegalStateException("health exploded"));
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        assertEquals(500, context.response().getStatus());
+        assertEquals("INTERNAL_ERROR", errorCode(model.getData()));
+    }
+
+    @Test
+    void aMissingSlingIdAndAnUnreadableBundleVersionFallBackToUnknown() throws Exception {
+        when(slingSettings.getSlingId()).thenReturn("  ");
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        assertEquals("unknown", model.getData().get("instanceId"));
+        assertEquals("unknown", model.getData().get("version"),
+                "outside OSGi the bundle version cannot be read, and the report says so");
+    }
+
+    @Test
+    void aGroupThatCannotBeResolvedIsNotAMembership() throws Exception {
+        when(userManager.getAuthorizable(anyString())).thenThrow(new RepositoryException("denied"));
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> user = (Map<String, Object>) model.getData().get("user");
+        assertTrue(user.get("derivation").toString().contains("built-in admin user"),
+                "the admin derivation is stated, not guessed: " + user.get("derivation"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> groups = (Map<String, Object>) user.get("groups");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> adminRows = (List<Map<String, Object>>) groups.get("admin");
+        assertEquals(Boolean.FALSE, adminRows.get(0).get("member"));
+    }
+
+    @Test
+    void theAdminGateNamesWhatTheReportWouldHaveDisclosed() {
+        ApiException failure = org.junit.jupiter.api.Assertions.assertThrows(ApiException.class,
+                () -> DiagnosticsModel.requireAdmin(
+                        new JobDtos.Capabilities("operator", true, true, true, false, true, false,
+                                false, true, true)));
+        assertEquals(403, failure.status());
+        assertTrue(failure.getMessage().contains("administrator role"), failure.getMessage());
+        assertTrue(failure.getMessage().contains("service user"), failure.getMessage());
+        assertTrue(failure.getMessage().contains("audit path"), failure.getMessage());
+
+        assertEquals(403, org.junit.jupiter.api.Assertions.assertThrows(ApiException.class,
+                () -> DiagnosticsModel.requireAdmin(null)).status(),
+                "no capabilities is nobody, and nobody may read the diagnostics");
+    }
+
+    // --- the remaining membership and probe arms -------------------------------------------------
+
+    @Test
+    void aUserWhoIsNotTheBuiltInAdminIsNamedAndTheirMissingMembershipIsAReason() throws Exception {
+        when(settings.viewerGroups()).thenReturn(Set.of("jm-viewers"));
+        Authorizable bob = mock(Authorizable.class);
+        when(userManager.getAuthorizable("bob")).thenReturn(bob);
+        Authorizable viewers = mock(Authorizable.class);
+        when(userManager.getAuthorizable("jm-viewers")).thenReturn(viewers);
+        when(bob.memberOf()).thenReturn(java.util.Collections.emptyIterator());
+
+        DiagnosticsModel model = request("bob").adaptTo(DiagnosticsModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> user = (Map<String, Object>) model.getData().get("user");
+        assertEquals("bob", user.get("id"));
+        assertTrue(user.get("derivation").toString().contains("no configured group matched"),
+                "an empty derivation must say why it is empty: " + user.get("derivation"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> groups = (Map<String, Object>) user.get("groups");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> viewerRows = (List<Map<String, Object>>) groups.get("viewer");
+        assertEquals(Boolean.FALSE, viewerRows.get(0).get("member"),
+                "a group that is not actually a Group is not a membership");
+    }
+
+    @Test
+    void membershipIsAlsoFoundThroughAParentGroup() throws Exception {
+        when(settings.operatorGroups()).thenReturn(Set.of("jm-operators"));
+        Authorizable bob = mock(Authorizable.class);
+        when(userManager.getAuthorizable("bob")).thenReturn(bob);
+        Group operators = mock(Group.class);
+        when(userManager.getAuthorizable("jm-operators")).thenReturn(operators);
+        Group parent = mock(Group.class);
+        when(bob.memberOf()).thenAnswer(invocation -> List.of(parent).iterator());
+        when(operators.isMember(bob)).thenReturn(false);
+        when(operators.isMember(parent)).thenReturn(true);
+
+        DiagnosticsModel model = request("bob").adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> user = (Map<String, Object>) model.getData().get("user");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> groups = (Map<String, Object>) user.get("groups");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) groups.get("operator");
+        assertEquals(Boolean.TRUE, rows.get(0).get("member"),
+                "a nested group membership is still a membership");
+        assertTrue(user.get("derivation").toString().contains("jm-operators"), user.get("derivation").toString());
+    }
+
+    @Test
+    void anUnknownEffectiveUserIsNotAMemberOfAnything() throws Exception {
+        Authorizable bob = mock(Authorizable.class);
+        when(bob.memberOf()).thenReturn(java.util.Collections.emptyIterator());
+        String user = "admin";
+        when(userManager.getAuthorizable(user)).thenReturn(null);
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) model.getData().get("user");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> groups = (Map<String, Object>) body.get("groups");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) groups.get("admin");
+        assertEquals(Boolean.FALSE, rows.get(0).get("member"));
+    }
+
+    @Test
+    void aBlankOrMissingGroupNameIsNotAMembership() throws Exception {
+        when(settings.adminGroups()).thenReturn(new java.util.HashSet<>(
+                java.util.Arrays.asList("jm-admins", "", null)));
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> user = (Map<String, Object>) model.getData().get("user");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> groups = (Map<String, Object>) user.get("groups");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) groups.get("admin");
+        assertEquals(3, rows.size(), "every configured name is reported, even an unusable one");
+        assertEquals(Boolean.FALSE, rows.get(0).get("member"),
+                "a blank group name must not resolve to a membership");
+    }
+
+    @Test
+    void aMissingUserManagerMeansNoMembershipIsClaimed() throws Exception {
+        Resource resource = context.create().resource("/content/api/diagnostics-resolverless",
+                "sling:resourceType", ApiResources.DIAGNOSTICS);
+        // A resolver that cannot adapt to a UserManager must not make every group look unreadable.
+        ResourceResolver resolver = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(
+                context.resourceResolver()));
+        when(resolver.getUserID()).thenReturn("admin");
+        when(resolver.adaptTo(UserManager.class)).thenReturn(null);
+
+        DiagnosticsModel model = request(resolver, resource).adaptTo(DiagnosticsModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> user = (Map<String, Object>) model.getData().get("user");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> groups = (Map<String, Object>) user.get("groups");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) groups.get("admin");
+        assertEquals(Boolean.FALSE, rows.get(0).get("member"));
+    }
+
+    @Test
+    void aSessionThatCannotBeReadIsADeniedProbeWithNoPermissionClaimed() throws Exception {
+        ResourceResolver resolver = mock(ResourceResolver.class);
+        when(resolver.getUserID()).thenReturn("service-user");
+        when(resolver.adaptTo(Session.class)).thenReturn(null);
+        when(resolverFactory.getServiceResourceResolver(any())).thenReturn(resolver);
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> serviceUser = (Map<String, Object>) model.getData().get("serviceUser");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> probes = (List<Map<String, Object>>) serviceUser.get("probes");
+        assertTrue(probes.stream().allMatch(row -> "deny".equals(row.get("actual"))),
+                "no session is no permission: " + probes);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> audit = (Map<String, Object>) model.getData().get("audit");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> probe = (Map<String, Object>) audit.get("probe");
+        assertEquals("FAIL", probe.get("status"), "a probe that could not run cannot claim a PASS");
+    }
+
+    @Test
+    void theAuditProbeNeedsBothTheAddNodeAndTheSetPropertyGrant() throws Exception {
+        ResourceResolver resolver = mock(ResourceResolver.class);
+        when(resolver.getUserID()).thenReturn("audit-user");
+        Session session = mock(Session.class);
+        when(session.hasPermission(ReadinessService.AUDIT_PATH + "/probe",
+                Session.ACTION_ADD_NODE)).thenReturn(true);
+        when(session.hasPermission(ReadinessService.AUDIT_PATH,
+                Session.ACTION_SET_PROPERTY)).thenReturn(false);
+        when(resolver.adaptTo(Session.class)).thenReturn(session);
+        when(resolverFactory.getServiceResourceResolver(any())).thenReturn(resolver);
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> audit = (Map<String, Object>) model.getData().get("audit");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> probe = (Map<String, Object>) audit.get("probe");
+        assertEquals("FAIL", probe.get("status"),
+                "add_node without set_property cannot append a record, so the probe must fail");
+    }
+
+    @Test
+    void aQueueBoardWithNoAgeReportsNoAgeRatherThanANegativeOne() throws Exception {
+        when(queues.board()).thenReturn(new QueueHealthService.Board("2026-12-11T00:00:00Z", "NO_DATA",
+                300_000L, 0, false, List.of(), List.of(), false, -1L, 180_000L, 0L));
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> queue = (Map<String, Object>) model.getData().get("queue");
+        assertEquals(null, queue.get("ageMs"), "an unknown age is null, not a negative number");
+    }
+
+    @Test
+    void aJobManagerWithoutStatisticsReportsEmptyCountersInsteadOfZeros() throws Exception {
+        when(jobManager.getStatistics()).thenReturn(null);
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) model.getData().get("jobManager");
+        assertEquals(Boolean.TRUE, body.get("available"));
+        assertEquals(null, body.get("queued"), "no statistics is unknown, not zero queued");
+        assertEquals(null, body.get("active"));
+        assertEquals(null, body.get("startTime"));
+    }
+
+    @Test
+    void theVersionIsReadFromTheBundleWhenOneIsAvailable() throws Exception {
+        org.osgi.framework.Bundle bundle = mock(org.osgi.framework.Bundle.class);
+        when(bundle.getVersion()).thenReturn(new org.osgi.framework.Version(2, 0, 0));
+
+        try (org.mockito.MockedStatic<org.osgi.framework.FrameworkUtil> framework =
+                     org.mockito.Mockito.mockStatic(org.osgi.framework.FrameworkUtil.class,
+                             org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            framework.when(() -> org.osgi.framework.FrameworkUtil.getBundle(DiagnosticsModel.class))
+                    .thenReturn(bundle);
+
+            java.lang.reflect.Method version = DiagnosticsModel.class
+                    .getDeclaredMethod("version");
+            version.setAccessible(true);
+            assertEquals("2.0.0", version.invoke(new DiagnosticsModel()));
+        }
+    }
+
+    // --- harness --------------------------------------------------------------------------------
+
+    private MockSlingHttpServletRequest request() {
+        return request("admin");
+    }
+
+    private MockSlingHttpServletRequest request(String userId) {
+        String path = "/content/api/diagnostics-" + (pathCounter++);
+        Resource resource = context.create().resource(path,
+                "sling:resourceType", ApiResources.DIAGNOSTICS);
+        ResourceResolver delegate = context.resourceResolver();
+        ResourceResolver resolver = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(delegate));
+        when(resolver.getUserID()).thenReturn(userId);
+        when(resolver.adaptTo(UserManager.class)).thenReturn(userManager);
+        return request(resolver, resource);
+    }
+
+    /** A request over the given resolver, carrying the script-variable attributes Sling binds. */
+    private MockSlingHttpServletRequest request(ResourceResolver resolver, Resource resource) {
+        MockSlingHttpServletRequest original = context.request();
+        MockSlingHttpServletRequest request = new MockSlingHttpServletRequest(resolver,
+                context.bundleContext());
+        Enumeration<String> attributes = original.getAttributeNames();
+        while (attributes.hasMoreElements()) {
+            String name = attributes.nextElement();
+            request.setAttribute(name, original.getAttribute(name));
+        }
+        request.setResource(resource);
+        return request;
+    }
+
+    /** A service resolver whose JCR session answers the permission probes. */
+    private static ResourceResolver serviceResolver(boolean allowed, String userId) throws Exception {
+        ResourceResolver resolver = mock(ResourceResolver.class);
+        when(resolver.getUserID()).thenReturn(userId);
+        Session session = mock(Session.class);
+        when(session.hasPermission(anyString(), anyString())).thenReturn(allowed);
+        when(resolver.adaptTo(Session.class)).thenReturn(session);
+        return resolver;
+    }
+
+    private static String errorCode(Map<String, Object> data) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> error = (Map<String, Object>) data.get("error");
+        return error == null ? null : String.valueOf(error.get("code"));
+    }
+
+    private static JobDtos.Capabilities admin() {
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+    }
+
+    private static EnvironmentIdentity environment() {
+        return new EnvironmentIdentityImpl() {
+            @Override
+            public Identity current() {
+                return EnvironmentIdentity.of("prod", "eu", "Production");
+            }
+        };
+    }
+}

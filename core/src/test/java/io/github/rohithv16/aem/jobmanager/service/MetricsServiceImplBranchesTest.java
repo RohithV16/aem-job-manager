@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.MetricsServiceImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.api.resource.LoginException;
 import org.apache.sling.api.resource.PersistenceException;
@@ -68,7 +70,7 @@ class MetricsServiceImplBranchesTest {
 
         service = new MetricsServiceImpl() {
             @Override
-            long now() {
+            public long now() {
                 return NOW;
             }
         };

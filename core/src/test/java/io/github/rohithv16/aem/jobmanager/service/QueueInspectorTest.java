@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.QueueInspectorImpl;
+
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobManager;
@@ -39,7 +41,7 @@ class QueueInspectorTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        inspector = new QueueInspector();
+        inspector = new QueueInspectorImpl();
         jobManager = mock(JobManager.class);
         catalog = mock(TopicCatalog.class);
         slingSettings = mock(SlingSettingsService.class);
@@ -330,7 +332,7 @@ class QueueInspectorTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = QueueInspector.class.getDeclaredField(field);
+        Field declared = QueueInspectorImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(inspector, value);
     }

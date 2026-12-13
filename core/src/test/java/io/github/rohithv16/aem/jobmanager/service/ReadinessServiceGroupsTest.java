@@ -1,4 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
+import io.github.rohithv16.aem.jobmanager.service.impl.ReadinessServiceImpl;
 
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +17,7 @@ class ReadinessServiceGroupsTest {
 
     @Test
     void noViewerGroupIsAFailNamingAllThreeKeys() {
-        ReadinessService.Check check = ReadinessService.noViewerGroups();
+        ReadinessService.Check check = ReadinessServiceImpl.noViewerGroups();
         assertEquals("FAIL", check.status());
         assertEquals("groups", check.id());
         assertTrue(check.detail().contains("viewerGroups"), check.detail());
@@ -28,7 +29,7 @@ class ReadinessServiceGroupsTest {
 
     @Test
     void theMissingGroupFixPointsAtTheConfiguredKeysNotAtShippedGroups() {
-        String fix = ReadinessService.missingGroupsFix();
+        String fix = ReadinessServiceImpl.missingGroupsFix();
         assertTrue(fix.contains("viewerGroups/operatorGroups/adminGroups"), fix);
         assertTrue(fix.contains("creates no principals"), fix);
         assertTrue(fix.contains("docs/permissions.md"), fix);
@@ -39,7 +40,7 @@ class ReadinessServiceGroupsTest {
 
     @Test
     void anEmptyPrefixSetIsAWarnAboutAnEmptyScopeNotEverythingIsCustom() {
-        ReadinessService.Check check = ReadinessService.prefixes(false, Set.of(), Set.of());
+        ReadinessService.Check check = ReadinessServiceImpl.prefixes(false, Set.of(), Set.of());
         assertEquals("WARN", check.status());
         assertTrue(check.detail().contains("scope=custom"), check.detail());
         assertTrue(check.detail().contains("empty"), check.detail());

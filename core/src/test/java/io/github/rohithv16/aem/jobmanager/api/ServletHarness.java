@@ -28,13 +28,13 @@ import static org.mockito.Mockito.when;
  * servlet is registered under a path instead, or under the wrong type, does not resolve here - which
  * is the failure the harness exists to catch.</p>
  */
-final class ServletHarness {
+public final class ServletHarness {
 
     private ServletHarness() {
     }
 
     /** The service that Sling would pick for this resource type + method + extension, or null. */
-    static Servlet resolve(AemContext context, Resource resource, String method, String extension) {
+    public static Servlet resolve(AemContext context, Resource resource, String method, String extension) {
         String resourceType = resource.getResourceType();
         Collection<ServiceReference<Servlet>> references;
         try {
@@ -64,7 +64,7 @@ final class ServletHarness {
     }
 
     /** Resolve through the resource type, then invoke the servlet exactly as Sling would. */
-    static MockSlingHttpServletResponse invoke(AemContext context, Resource resource, String method,
+    public static MockSlingHttpServletResponse invoke(AemContext context, Resource resource, String method,
                                                String extension) throws ServletException, IOException {
         Servlet servlet = resolve(context, resource, method, extension);
         if (servlet == null) {

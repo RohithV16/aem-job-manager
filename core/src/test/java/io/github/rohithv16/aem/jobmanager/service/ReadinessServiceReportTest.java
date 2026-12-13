@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ReadinessServiceImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerConfig;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.jackrabbit.api.security.user.Authorizable;
@@ -87,7 +89,7 @@ class ReadinessServiceReportTest {
         resolverFactory = mock(ResourceResolverFactory.class);
         when(resolverFactory.getServiceResourceResolver(any())).thenReturn(resolver);
 
-        service = new ReadinessService();
+        service = new ReadinessServiceImpl();
         set("settings", settings);
         set("environment", environment);
         set("deployment", deployment);
@@ -390,7 +392,7 @@ class ReadinessServiceReportTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = ReadinessService.class.getDeclaredField(field);
+        Field declared = ReadinessServiceImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(service, value);
     }

@@ -1,5 +1,8 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleHealthServiceImpl;
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
+
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.JobManager;
@@ -31,8 +34,8 @@ class ConsoleHealthServiceTest {
 
     @BeforeEach
     void setUp() {
-        health = new ConsoleHealthService();
-        metrics = new ConsoleMetrics();
+        health = new ConsoleHealthServiceImpl();
+        metrics = new ConsoleMetricsImpl();
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.metricsEnabled()).thenReturn(true);
         when(settings.metricsIntervalSeconds()).thenReturn(60);
@@ -190,7 +193,7 @@ class ConsoleHealthServiceTest {
 
     private static void inject(Object target, String field, Object value) {
         try {
-            Field handle = ConsoleHealthService.class.getDeclaredField(field);
+            Field handle = ConsoleHealthServiceImpl.class.getDeclaredField(field);
             handle.setAccessible(true);
             handle.set(target, value);
         } catch (ReflectiveOperationException exception) {

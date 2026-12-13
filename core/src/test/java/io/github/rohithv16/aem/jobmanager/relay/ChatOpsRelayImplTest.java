@@ -3,7 +3,7 @@ package io.github.rohithv16.aem.jobmanager.relay;
 import com.day.cq.mailer.MessageGateway;
 import com.day.cq.mailer.MessageGatewayService;
 import com.sun.net.httpserver.HttpServer;
-import io.github.rohithv16.aem.jobmanager.api.ChatOpsRelay;
+import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;

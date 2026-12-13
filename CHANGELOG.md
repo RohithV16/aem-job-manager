@@ -50,6 +50,22 @@ First enterprise release of AEM Job Manager.
   the console a dark table unasked. An explicit choice with the header toggle is still remembered
   per browser and still wins.
 
+### Changed — package layout and interfaces
+
+- **One concern per package, every collaborator behind an interface.** The `api` package held 34
+  classes in one flat namespace — models, servlets, plumbing and the endpoint catalogue — while 22
+  of the 28 `service` types were concrete classes the endpoints injected directly. It is now
+  `api.read` (the 10 Sling Models exporters, GET only), `api.write` (7 resource-type servlets,
+  POST/DELETE, elevation grant+revoke merged into one `ElevationServlet`), `api.support`
+  (`ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`,
+  `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy`), `api.service` + `api.service.impl`
+  (`ConsoleContext`), and `service` + `service.impl` (an interface for every collaborator, its
+  implementation in `impl`, which is the only package that declares `@Reference` fields). Tests
+  moved beside what they test. Callers kept their names, so no consumer code changed.
+- **`ApiRequestFilter` is gone.** Its three behaviours — the `X-Request-Id` correlation header,
+  the per-request metric increments and the audit row for every 401/403 refusal — are removed:
+  refusals are recorded by the endpoint that refuses, and metrics now come only from the sampler.
+
 ### Changed — release engineering
 
 - **One manual dispatch publishes both channels.** `release.yml` no longer runs on a tag push; it is

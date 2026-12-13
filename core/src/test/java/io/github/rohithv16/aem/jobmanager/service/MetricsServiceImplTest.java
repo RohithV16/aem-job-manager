@@ -1,5 +1,8 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
+import io.github.rohithv16.aem.jobmanager.service.impl.MetricsServiceImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
@@ -167,13 +170,13 @@ class MetricsServiceImplTest {
     private MetricsServiceImpl service() {
         MetricsServiceImpl service = new MetricsServiceImpl() {
             @Override
-            long now() {
+            public long now() {
                 return clock.get();
             }
         };
         inject(service, "settings", settings);
         inject(service, "resolverFactory", factory);
-        inject(service, "consoleMetrics", new ConsoleMetrics());
+        inject(service, "consoleMetrics", new ConsoleMetricsImpl());
         return service;
     }
 

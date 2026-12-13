@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.InstanceRegistrationImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.api.resource.ModifiableValueMap;
 import org.apache.sling.api.resource.PersistenceException;
@@ -56,7 +58,7 @@ class InstanceRegistrationTest {
         when(slingSettings.getSlingId()).thenReturn("instance-1");
         when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
 
-        registration = new InstanceRegistration();
+        registration = new InstanceRegistrationImpl();
         set("settings", settings);
         set("resolverFactory", factory);
         set("deployment", deployment);
@@ -217,7 +219,7 @@ class InstanceRegistrationTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = InstanceRegistration.class.getDeclaredField(field);
+        Field declared = InstanceRegistrationImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(registration, value);
     }

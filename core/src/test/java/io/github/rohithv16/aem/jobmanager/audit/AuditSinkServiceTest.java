@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import org.junit.jupiter.api.Test;
@@ -114,7 +116,7 @@ class AuditSinkServiceTest {
         AuditSinkService service = new AuditSinkService();
         inject(service, "sinks", sinks);
         inject(service, "settings", settings);
-        inject(service, "metrics", new ConsoleMetrics());
+        inject(service, "metrics", new ConsoleMetricsImpl());
         return service;
     }
 

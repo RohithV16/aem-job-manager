@@ -1,24 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
-import org.apache.sling.api.resource.ModifiableValueMap;
-import org.apache.sling.api.resource.PersistenceException;
-import org.apache.sling.api.resource.Resource;
-import org.apache.sling.api.resource.ResourceResolver;
-import org.apache.sling.api.resource.ResourceResolverFactory;
-import org.apache.sling.commons.scheduler.Scheduler;
-import org.apache.sling.settings.SlingSettingsService;
-import org.osgi.framework.FrameworkUtil;
-import org.osgi.service.component.annotations.Activate;
-import org.osgi.service.component.annotations.Component;
-import org.osgi.service.component.annotations.Deactivate;
-import org.osgi.service.component.annotations.Reference;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-import java.util.Map;
-import io.github.rohithv16.aem.jobmanager.config.InstanceId;
-
 /**
  * Records this instance's bundle version and tier under
  * {@code /var/aem-job-manager/instances/<slingId>}.
@@ -31,98 +12,14 @@ import io.github.rohithv16.aem.jobmanager.config.InstanceId;
  * package has created {@code /var/aem-job-manager/instances}; a single activation-time attempt
  * would silently miss on a fresh install and only a configuration change would retry it.</p>
  */
-@Component(service = {}, immediate = true)
-public class InstanceRegistration implements Runnable {
+public interface InstanceRegistration extends Runnable {
 
-    static final String JOB_NAME = "io.github.rohithv16.aem.jobmanager.instance-registration";
-    private static final int PERIOD_SECONDS = 900;
-
-    private static final Logger LOG = LoggerFactory.getLogger(InstanceRegistration.class);
-
-    @Reference
-    private JobManagerSettings settings;
-
-    @Reference
-    private ResourceResolverFactory resolverFactory;
-
-    @Reference
-    private DeploymentProfileService deployment;
-
-    @Reference
-    private Scheduler scheduler;
-
-    @Reference
-    private SlingSettingsService slingSettings;
-
-    @Activate
-    protected void activate() {
-        register();
-        try {
-            scheduler.schedule(this, scheduler.NOW(5, PERIOD_SECONDS)
-                    .name(JOB_NAME)
-                    .canRunConcurrently(false));
-        } catch (RuntimeException exception) {
-            LOG.debug("Instance registration will not repeat on a timer", exception);
-        }
-    }
-
-    @Deactivate
-    protected void deactivate() {
-        try {
-            scheduler.unschedule(JOB_NAME);
-        } catch (RuntimeException exception) {
-            LOG.debug("Could not unschedule instance registration", exception);
-        }
-    }
+    String JOB_NAME = "io.github.rohithv16.aem.jobmanager.instance-registration";
 
     @Override
-    public void run() {
-        register();
-    }
+    void run();
 
-    void register() {
-        String slingId = slingId();
-        if (slingId == null) {
-            return;
-        }
-        try (ResourceResolver resolver = ServiceResolvers.open(resolverFactory, settings.writeSubservice())) {
-            if (resolver == null) {
-                return;
-            }
-            Resource root = resolver.getResource(ReadinessService.INSTANCES_PATH);
-            if (root == null) {
-                Resource parent = resolver.getResource("/var/aem-job-manager");
-                if (parent == null) {
-                    return;
-                }
-                root = resolver.create(parent, "instances", Map.of("jcr:primaryType", "sling:Folder"));
-            }
-            Resource instance = root.getChild(slingId);
-            if (instance == null) {
-                instance = resolver.create(root, slingId, Map.of("jcr:primaryType", "nt:unstructured"));
-            }
-            ModifiableValueMap values = instance.adaptTo(ModifiableValueMap.class);
-            if (values != null) {
-                values.put("version", version());
-                values.put("tier", deployment.tierName());
-                values.put("lastSeen", System.currentTimeMillis());
-                resolver.commit();
-            }
-        } catch (PersistenceException | RuntimeException exception) {
-            // Expected on a fresh install until the config package has created the path.
-            LOG.debug("Unable to record this instance's version", exception);
-        }
-    }
+    void activate();
 
-    private String slingId() {
-        return InstanceId.orNull(slingSettings);
-    }
-
-    private String version() {
-        try {
-            return FrameworkUtil.getBundle(InstanceRegistration.class).getVersion().toString();
-        } catch (RuntimeException exception) {
-            return "unknown";
-        }
-    }
+    void deactivate();
 }

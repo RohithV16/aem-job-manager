@@ -1,0 +1,118 @@
+package io.github.rohithv16.aem.jobmanager.api.support;
+
+import org.apache.sling.api.SlingHttpServletRequest;
+
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Request parameter helpers shared by the API servlets.
+ */
+public final class ApiParams {
+
+    private ApiParams() {
+    }
+
+    public static Set<String> values(SlingHttpServletRequest request, String name) {
+        String[] values = request.getParameterValues(name);
+        Set<String> result = new LinkedHashSet<>();
+        if (values != null) {
+            for (String value : values) {
+                if (value != null && !value.isBlank() && !"ALL".equalsIgnoreCase(value.trim())) {
+                    result.add(value.trim());
+                }
+            }
+        }
+        return result;
+    }
+
+    public static Set<String> states(SlingHttpServletRequest request) {
+        Set<String> states = new LinkedHashSet<>();
+        for (String value : stateValues(request)) {
+            if (isRawState(value)) {
+                // GIVEN_UP / DROPPED are raw Sling states, not buckets; rawStates() carries them.
+                // Treating them as FAILED here would widen "given up" to every failure.
+                continue;
+            }
+            String normalized = normalizeState(value);
+            if (normalized != null) {
+                states.add(normalized);
+            }
+        }
+        return states;
+    }
+
+    /**
+     * Raw-state filters that the normalised model cannot express. A caller may ask for
+     * {@code state=GIVEN_UP} or {@code state=DROPPED}; these narrow the FAILED bucket to one
+     * Sling state without changing what {@code state=FAILED} means.
+     */
+    public static Set<String> rawStates(SlingHttpServletRequest request) {
+        Set<String> raw = new LinkedHashSet<>();
+        for (String value : stateValues(request)) {
+            if (isRawState(value)) {
+                raw.add(value.trim().toUpperCase(Locale.ROOT));
+            }
+        }
+        return raw;
+    }
+
+    /**
+     * Both {@code state} (the documented parameter) and {@code states} are accepted so a caller
+     * that pluralises the name still gets a filter instead of an unfiltered page.
+     */
+    private static Set<String> stateValues(SlingHttpServletRequest request) {
+        Set<String> values = new LinkedHashSet<>(values(request, "state"));
+        values.addAll(values(request, "states"));
+        return values;
+    }
+
+    private static boolean isRawState(String value) {
+        String upper = value.trim().toUpperCase(Locale.ROOT);
+        return "GIVEN_UP".equals(upper) || "DROPPED".equals(upper);
+    }
+
+    /**
+     * L5: an unrecognised {@code state} used to normalise to nothing, so the request became
+     * unfiltered while the URL claimed a filter - the API answered a different question. Refuse it
+     * and say what is accepted.
+     */
+    public static void requireKnownStates(SlingHttpServletRequest request) {
+        for (String value : stateValues(request)) {
+            if (isRawState(value) || normalizeState(value) != null) {
+                continue;
+            }
+            throw ApiException.badRequest("Unknown state '" + value + "'. Valid states: ACTIVE, "
+                    + "QUEUED, SUCCEEDED, FAILED, STOPPED, or the raw states GIVEN_UP and DROPPED.");
+        }
+    }
+
+    static String normalizeState(String value) {
+        if (value == null) {
+            return null;
+        }
+        return switch (value.trim().toUpperCase(Locale.ROOT)) {
+            case "ACTIVE", "PROCESSING", "RUNNING" -> "ACTIVE";
+            case "QUEUED", "SUBMITTED", "SCHEDULED", "UNASSIGNED" -> "QUEUED";
+            case "SUCCEEDED", "SUCCESS", "COMPLETED", "OK" -> "SUCCEEDED";
+            case "STOPPED", "CANCELLED" -> "STOPPED";
+            case "FAILED", "ERROR", "GIVEN_UP", "DROPPED", "PARTIAL_SUCCESS" -> "FAILED";
+            default -> null;
+        };
+    }
+
+    public static Instant instant(SlingHttpServletRequest request, String name) {
+        String value = request.getParameter(name);
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Instant.parse(value.trim());
+        } catch (DateTimeParseException exception) {
+            throw ApiException.badRequest(name + " must be an ISO-8601 instant.");
+        }
+    }
+}

@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.DeploymentProfileServiceImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.api.resource.LoginException;
 import org.apache.sling.api.resource.Resource;
@@ -51,7 +53,7 @@ class DeploymentProfileServiceProbeTest {
         when(slingSettings.getRunModes()).thenReturn(Set.of("author"));
         when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
 
-        service = new DeploymentProfileService();
+        service = new DeploymentProfileServiceImpl();
         set("settings", settings);
         set("slingSettings", slingSettings);
         set("resolverFactory", factory);
@@ -291,7 +293,7 @@ class DeploymentProfileServiceProbeTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = DeploymentProfileService.class.getDeclaredField(field);
+        Field declared = DeploymentProfileServiceImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(service, value);
     }

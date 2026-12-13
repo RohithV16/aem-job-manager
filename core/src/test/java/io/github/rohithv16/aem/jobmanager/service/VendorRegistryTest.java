@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.VendorRegistryImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.junit.jupiter.api.Test;
@@ -20,8 +22,8 @@ import static org.mockito.Mockito.when;
 class VendorRegistryTest {
 
     private static VendorRegistry registry(JobManagerSettings settings) throws Exception {
-        VendorRegistry registry = new VendorRegistry();
-        Field field = VendorRegistry.class.getDeclaredField("settings");
+        VendorRegistry registry = new VendorRegistryImpl();
+        Field field = VendorRegistryImpl.class.getDeclaredField("settings");
         field.setAccessible(true);
         field.set(registry, settings);
         return registry;

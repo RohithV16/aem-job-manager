@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
+
 import com.sun.net.httpserver.HttpServer;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
@@ -75,7 +77,7 @@ class WebhookAuditSinkBranchesTest {
         when(settings.auditSinks()).thenThrow(new IllegalStateException("config gone"));
         WebhookAuditSink webhook = new WebhookAuditSink();
         inject(webhook, "settings", settings);
-        inject(webhook, "metrics", new ConsoleMetrics());
+        inject(webhook, "metrics", new ConsoleMetricsImpl());
         sink = webhook;
 
         assertFalse(webhook.enabled());
@@ -87,7 +89,7 @@ class WebhookAuditSinkBranchesTest {
         System.setProperty("ajm.webhook.secret", SECRET);
         WebhookAuditSink webhook = new WebhookAuditSink();
         inject(webhook, "settings", settings("http://127.0.0.1:9/hook", 10, 0, 2_000, Set.of("webhook")));
-        inject(webhook, "metrics", new ConsoleMetrics());
+        inject(webhook, "metrics", new ConsoleMetricsImpl());
         sink = webhook;
 
         assertFalse(webhook.accept(record("req-1")));
@@ -121,7 +123,7 @@ class WebhookAuditSinkBranchesTest {
                 .thenThrow(new IllegalStateException("framework is shutting down"));
         WebhookAuditSink webhook = new WebhookAuditSink();
         inject(webhook, "settings", settings);
-        inject(webhook, "metrics", new ConsoleMetrics());
+        inject(webhook, "metrics", new ConsoleMetricsImpl());
         webhook.activate(context);
         sink = webhook;
 
@@ -140,7 +142,7 @@ class WebhookAuditSinkBranchesTest {
         when(context.getProperty("ajm.webhook.secret")).thenReturn("  " + SECRET + "  ");
         WebhookAuditSink webhook = new WebhookAuditSink();
         inject(webhook, "settings", settings(url(), 10, 0, 3_000, Set.of("webhook")));
-        inject(webhook, "metrics", new ConsoleMetrics());
+        inject(webhook, "metrics", new ConsoleMetricsImpl());
         webhook.activate(context);
         sink = webhook;
 
@@ -283,7 +285,7 @@ class WebhookAuditSinkBranchesTest {
         when(context.getProperty("ajm.webhook.secret")).thenReturn("   ");
         WebhookAuditSink webhook = new WebhookAuditSink();
         inject(webhook, "settings", settings(url(), 10, 0, 1_000, Set.of("webhook")));
-        inject(webhook, "metrics", new ConsoleMetrics());
+        inject(webhook, "metrics", new ConsoleMetricsImpl());
         webhook.activate(context);
         sink = webhook;
 
@@ -348,7 +350,7 @@ class WebhookAuditSinkBranchesTest {
         JobManagerSettings settings = settings(url, queueSize, retries, timeout, configured);
         WebhookAuditSink webhook = new WebhookAuditSink();
         inject(webhook, "settings", settings);
-        inject(webhook, "metrics", new ConsoleMetrics());
+        inject(webhook, "metrics", new ConsoleMetricsImpl());
         if (context == null) {
             context = mock(BundleContext.class);
             when(context.getProperty("ajm.webhook.secret")).thenReturn(null);

@@ -1,0 +1,306 @@
+package io.github.rohithv16.aem.jobmanager.api.write;
+
+import io.github.rohithv16.aem.jobmanager.api.ApiResources;
+import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
+import io.github.rohithv16.aem.jobmanager.audit.AuditChain;
+import io.github.rohithv16.aem.jobmanager.audit.AuditService;
+import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
+import org.apache.jackrabbit.api.security.user.Authorizable;
+import org.apache.jackrabbit.api.security.user.Group;
+import org.apache.jackrabbit.api.security.user.User;
+import org.apache.jackrabbit.api.security.user.UserManager;
+import org.apache.sling.api.SlingHttpServletRequest;
+import org.apache.sling.api.SlingHttpServletResponse;
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
+
+import javax.servlet.Servlet;
+import javax.servlet.ServletException;
+import java.io.IOException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+/**
+ * F7.4: {@code GET …/api/attestation.model.json} (or {@code ….csv}) — who has which role, and from
+ * which group, as a point-in-time snapshot.
+ *
+ * <p>Administrator only. The export contains, per user: id, IMS email when the profile has one, the
+ * configured groups reachable and the membership path that grants each role, and last activity from
+ * the audit trail (bounded to the last 30 day buckets). It also carries a {@code configHash} over the
+ * effective non-secret settings, so two attestations can be compared for configuration drift.</p>
+ *
+ * <p><b>Point in time.</b> The timestamp and the note are part of the payload. Group membership and
+ * role derivation are read live, so a later export can legitimately differ; an attestation is
+ * evidence of what was true when it was generated, not a continuously enforced claim. The CSV is
+ * "signed-ready" in the sense that it is deterministic and hashed - the console holds no signing key,
+ * and it says so rather than pretending to sign.</p>
+ */
+@Component(service = Servlet.class, property = {
+        "sling.servlet.resourceTypes=" + ApiResources.ATTESTATION,
+        "sling.servlet.methods=GET",
+        "sling.servlet.extensions=json",
+        "sling.servlet.extensions=csv",
+        "sling.servlet.description=AEM Job Manager - access attestation"
+})
+public class AttestationServlet extends ApiServlet {
+
+    private static final int LAST_ACTIVITY_DAYS = 30;
+
+    @Reference
+    private ConsoleContext context;
+
+    @Reference
+    private RoleResolver roleResolver;
+
+    @Reference
+    private AuditService auditService;
+
+    @Override
+    protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
+            throws ServletException, IOException {
+        try {
+            JobDtos.Capabilities capabilities = requireView(request, context);
+            if (!capabilities.canViewAudit()) {
+                throw ApiException.forbidden("The attestation export requires the administrator role.");
+            }
+            JobManagerSettings settings = context.settings();
+            Set<String> groups = new LinkedHashSet<>();
+            groups.addAll(settings.adminGroups());
+            groups.addAll(settings.operatorGroups());
+            groups.addAll(settings.viewerGroups());
+            List<Row> rows = rows(request, groups);
+            String generatedAt = Instant.now().toString();
+            String configHash = configHash(settings);
+            noStore(response);
+            String extension = request.getRequestPathInfo() == null ? null
+                    : request.getRequestPathInfo().getExtension();
+            if ("csv".equalsIgnoreCase(extension) || "csv".equalsIgnoreCase(
+                    param(request, "format", ""))) {
+                writeCsv(response, rows, generatedAt, configHash);
+            } else {
+                writeJson(response, 200, body(rows, generatedAt, configHash, groups));
+            }
+        } catch (ApiException exception) {
+            writeError(response, exception);
+        } catch (Exception exception) {
+            handle(response, exception);
+        }
+    }
+
+    /** One attested principal. {@code principalType} distinguishes a user from a nested group. */
+    record Row(String principalType, String user, String email, String role, String groups,
+               String path, String lastActivity) {
+    }
+
+    private List<Row> rows(SlingHttpServletRequest request, Set<String> groups) {
+        List<Row> rows = new ArrayList<>();
+        UserManager userManager = request.getResourceResolver().adaptTo(UserManager.class);
+        if (userManager == null) {
+            return rows;
+        }
+        Set<String> seenUsers = new LinkedHashSet<>();
+        Set<String> seenGroups = new LinkedHashSet<>();
+        List<String> users = new ArrayList<>();
+        List<String> nested = new ArrayList<>();
+        for (String groupId : groups) {
+            collectMembers(userManager, groupId, seenUsers, seenGroups, users, nested, 0);
+        }
+        users.sort(String::compareTo);
+        nested.sort(String::compareTo);
+        Map<String, Long> activity = auditService.lastActivity(
+                new LinkedHashSet<>(users), LAST_ACTIVITY_DAYS);
+        for (String userId : users) {
+            List<RoleResolver.MembershipPath> paths =
+                    roleResolver.groupPaths(request.getResourceResolver(), userId);
+            String role = roleResolver.roleOf(request.getResourceResolver(), userId).id();
+            String path = paths.stream().map(RoleResolver.MembershipPath::describe)
+                    .findFirst().orElse("none");
+            List<String> reachable = paths.stream().map(RoleResolver.MembershipPath::group)
+                    .distinct().toList();
+            Long last = activity.get(userId);
+            rows.add(new Row("user", userId, email(userManager, userId), role,
+                    String.join(",", reachable.isEmpty() ? List.of("none") : reachable), path,
+                    last == null ? null : Instant.ofEpochMilli(last).toString()));
+        }
+        // A nested group is itself a grant: its members inherit the role without appearing as a
+        // direct member of the configured group, so an attestation that omitted it would under-report
+        // real access.
+        for (String groupId : nested) {
+            List<RoleResolver.MembershipPath> paths =
+                    roleResolver.groupPaths(request.getResourceResolver(), groupId);
+            String role = roleResolver.roleOf(request.getResourceResolver(), groupId).id();
+            String path = paths.stream().map(RoleResolver.MembershipPath::describe)
+                    .findFirst().orElse("none");
+            rows.add(new Row("group", groupId, null, role, "", path, null));
+        }
+        rows.sort(Comparator.comparing(Row::principalType).thenComparing(Row::user));
+        return rows;
+    }
+
+    /**
+     * Walks the declared members of a configured group, following nested groups (bounded) so the
+     * export reports the members that actually inherit the role.
+     */
+    private void collectMembers(UserManager userManager, String groupId, Set<String> seenUsers,
+                                Set<String> seenGroups, List<String> users, List<String> nested,
+                                int depth) {
+        if (depth > 8) {
+            return;
+        }
+        try {
+            Authorizable group = userManager.getAuthorizable(groupId);
+            if (!(group instanceof Group jcrGroup)) {
+                return;
+            }
+            Iterator<Authorizable> members = jcrGroup.getDeclaredMembers();
+            while (members.hasNext()) {
+                Authorizable member = members.next();
+                if (member instanceof User user) {
+                    if (seenUsers.add(user.getID())) {
+                        users.add(user.getID());
+                    }
+                } else if (member instanceof Group child) {
+                    if (seenGroups.add(child.getID())) {
+                        nested.add(child.getID());
+                        collectMembers(userManager, child.getID(), seenUsers, seenGroups, users,
+                                nested, depth + 1);
+                    }
+                }
+            }
+        } catch (Exception exception) {
+            // One unreadable group must not lose the whole attestation.
+        }
+    }
+
+    private String email(UserManager userManager, String userId) {
+        try {
+            Authorizable authorizable = userManager.getAuthorizable(userId);
+            if (authorizable == null) {
+                return null;
+            }
+            if (authorizable.hasProperty("profile/email")) {
+                var value = authorizable.getProperty("profile/email");
+                if (value != null && value.length > 0 && value[0] != null) {
+                    return String.valueOf(value[0].getString());
+                }
+            }
+            if (authorizable.hasProperty("rep:principalName")) {
+                return authorizable.getProperty("rep:principalName")[0].getString();
+            }
+        } catch (Exception exception) {
+            return null;
+        }
+        return null;
+    }
+
+    private Map<String, Object> body(List<Row> rows, String generatedAt, String configHash,
+                                     Set<String> groups) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("generatedAt", generatedAt);
+        body.put("snapshot", true);
+        body.put("note", "Point-in-time snapshot: group membership and effective configuration were "
+                + "read at generatedAt. A later export can differ. This file is not signed - the "
+                + "console holds no signing key - but it is deterministic and carries a configHash, "
+                + "so a reviewer can detect configuration drift between two exports.");
+        body.put("configHash", configHash);
+        body.put("groups", List.copyOf(groups));
+        body.put("lastActivityWindowDays", LAST_ACTIVITY_DAYS);
+        List<Map<String, Object>> output = new ArrayList<>();
+        for (Row row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("principalType", row.principalType());
+            item.put("user", row.user());
+            item.put("email", row.email());
+            item.put("role", row.role());
+            item.put("groups", row.groups());
+            item.put("path", row.path());
+            item.put("lastActivity", row.lastActivity());
+            output.add(item);
+        }
+        body.put("users", output);
+        body.put("count", output.size());
+        return body;
+    }
+
+    private void writeCsv(SlingHttpServletResponse response, List<Row> rows, String generatedAt,
+                          String configHash) throws IOException {
+        response.setStatus(200);
+        response.setCharacterEncoding("UTF-8");
+        response.setContentType("text/csv");
+        response.setHeader("Content-Disposition", "attachment; filename=\"access-attestation.csv\"");
+        // Comments carry the snapshot facts; a parser that ignores them still gets the header row.
+        StringBuilder builder = new StringBuilder();
+        builder.append("# aem-job-manager access attestation\n");
+        builder.append("# generatedAt=").append(generatedAt).append('\n');
+        builder.append("# configHash=").append(configHash).append('\n');
+        builder.append("# snapshot=point-in-time; not signed; lastActivityWindowDays=")
+                .append(LAST_ACTIVITY_DAYS).append('\n');
+        builder.append("principalType,user,email,role,groups,path,lastActivity\n");
+        for (Row row : rows) {
+            builder.append(csv(row.principalType())).append(',')
+                    .append(csv(row.user())).append(',')
+                    .append(csv(row.email())).append(',')
+                    .append(csv(row.role())).append(',')
+                    .append(csv(row.groups())).append(',')
+                    .append(csv(row.path())).append(',')
+                    .append(csv(row.lastActivity())).append('\n');
+        }
+        response.getWriter().write(builder.toString());
+    }
+
+    private static String csv(String value) {
+        if (value == null) {
+            return "";
+        }
+        if (value.indexOf(',') < 0 && value.indexOf('"') < 0 && value.indexOf('\n') < 0) {
+            return value;
+        }
+        return '"' + value.replace("\"", "\"\"") + '"';
+    }
+
+    /**
+     * SHA-256 over the effective non-secret settings that decide access and write behaviour.
+     * Deterministic (sorted keys), so two attestations with the same configuration hash to the same
+     * value and a drift is visible.
+     */
+    public static String configHash(JobManagerSettings settings) {
+        Map<String, String> values = new TreeMap<>();
+        values.put("readOnlyMode", Boolean.toString(settings.readOnlyMode()));
+        values.put("allowStop", Boolean.toString(settings.allowStop()));
+        values.put("allowRetry", Boolean.toString(settings.allowRetry()));
+        values.put("allowRemove", Boolean.toString(settings.allowRemove()));
+        values.put("allowRequeue", Boolean.toString(settings.allowRequeue()));
+        values.put("allowRerun", Boolean.toString(settings.allowRerun()));
+        values.put("allowSchedule", Boolean.toString(settings.allowSchedule()));
+        values.put("allowElevation", Boolean.toString(settings.allowElevation()));
+        values.put("maxElevationMinutes", Integer.toString(settings.maxElevationMinutes()));
+        values.put("allowOotbOperations", Boolean.toString(settings.allowOotbOperations()));
+        values.put("requireReason", Boolean.toString(settings.requireReason()));
+        values.put("auditRetentionDays", Integer.toString(settings.auditRetentionDays()));
+        values.put("allowedImsOrg", settings.allowedImsOrg());
+        values.put("allowedEmailDomains",
+                String.join(",", new java.util.TreeSet<>(settings.allowedEmailDomains())));
+        values.put("blockWritesWhileImpersonating",
+                Boolean.toString(settings.blockWritesWhileImpersonating()));
+        values.put("adminGroups", String.join(",", settings.adminGroups()));
+        values.put("operatorGroups", String.join(",", settings.operatorGroups()));
+        values.put("viewerGroups", String.join(",", settings.viewerGroups()));
+        values.put("managedGroups", Boolean.toString(settings.managedGroups()));
+        StringBuilder canonical = new StringBuilder();
+        values.forEach((key, value) -> canonical.append(key).append('=')
+                .append(value == null ? "" : value).append('\n'));
+        return AuditChain.sha256(canonical.toString());
+    }
+}

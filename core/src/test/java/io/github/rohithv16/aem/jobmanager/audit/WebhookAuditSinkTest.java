@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
+
 import com.sun.net.httpserver.HttpServer;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
@@ -120,7 +122,7 @@ class WebhookAuditSinkTest {
         when(settings.webhookRetries()).thenReturn(1);
         WebhookAuditSink sink = new WebhookAuditSink();
         inject(sink, "settings", settings);
-        inject(sink, "metrics", new ConsoleMetrics());
+        inject(sink, "metrics", new ConsoleMetricsImpl());
         BundleContext context = mock(BundleContext.class);
         when(context.getProperty("ajm.webhook.secret")).thenReturn(null);
         sink.activate(context);

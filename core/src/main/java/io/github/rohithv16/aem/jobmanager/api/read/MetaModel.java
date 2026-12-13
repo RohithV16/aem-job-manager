@@ -1,0 +1,212 @@
+package io.github.rohithv16.aem.jobmanager.api.read;
+
+import io.github.rohithv16.aem.jobmanager.api.ApiResources;
+import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
+import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
+import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
+import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.security.ElevationService;
+import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
+import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
+import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
+import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
+import io.github.rohithv16.aem.jobmanager.service.VendorRegistry;
+
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import org.apache.sling.api.SlingHttpServletRequest;
+import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.models.annotations.Exporter;
+import org.apache.sling.models.annotations.Model;
+import org.apache.sling.models.annotations.injectorspecific.InjectionStrategy;
+import org.apache.sling.models.annotations.injectorspecific.OSGiService;
+import org.apache.sling.models.annotations.injectorspecific.ScriptVariable;
+import org.apache.sling.models.annotations.injectorspecific.Self;
+import org.apache.sling.settings.SlingSettingsService;
+import org.osgi.framework.FrameworkUtil;
+
+import javax.annotation.PostConstruct;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * {@code GET …/api/meta.model.json} — everything the React shell needs before its first query.
+ */
+@Model(adaptables = SlingHttpServletRequest.class, resourceType = ApiResources.META)
+@Exporter(name = "jackson", extensions = "json")
+@JsonAutoDetect(
+        fieldVisibility = JsonAutoDetect.Visibility.NONE,
+        getterVisibility = JsonAutoDetect.Visibility.NONE,
+        isGetterVisibility = JsonAutoDetect.Visibility.NONE
+)
+public class MetaModel {
+
+    @Self
+    private SlingHttpServletRequest request;
+
+    @ScriptVariable
+    private SlingHttpServletResponse response;
+
+    @OSGiService
+    private ConsoleContext context;
+
+    @OSGiService
+    private RoleResolver roleResolver;
+
+    @OSGiService
+    private TopicCatalog catalog;
+
+    @OSGiService
+    private VendorRegistry vendors;
+
+    @OSGiService
+    private ElevationService elevation;
+
+    @OSGiService
+    private SlingSettingsService slingSettings;
+
+    @OSGiService
+    private EnvironmentIdentity environment;
+
+    @OSGiService
+    private DeploymentProfileService deployment;
+
+    /** F8.11: optional so the console still starts when the relay bundle is absent. */
+    @OSGiService(injectionStrategy = InjectionStrategy.OPTIONAL)
+    private ChatOpsRelay relay;
+
+    private Map<String, Object> data = Map.of();
+
+    @PostConstruct
+    private void initialize() {
+        JobManagerSettings settings = context.settings();
+        ApiSupport.noStore(response);
+        try {
+            JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
+            int defaultLimit = settings.defaultLimit();
+            int maxLimit = settings.maxLimit();
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("title", settings.consoleTitle());
+            body.put("version", version());
+            body.put("instanceId", instanceId());
+            body.put("generatedAt", java.time.Instant.now().toString());
+            body.put("csrfTokenUrl", "/libs/granite/csrf/token.json");
+            body.put("user", Map.of("id", ApiSupport.userId(request), "role", capabilities.role()));
+            body.put("capabilities", capabilities);
+            body.put("topics", catalog.topics());
+            body.put("vendors", vendors.list());
+            body.put("defaults", Map.of("scope", settings.defaultScope(), "limit", defaultLimit));
+            body.put("limits", Map.of("maxLimit", maxLimit,
+                    "maxBulkActions", settings.maxBulkActions(),
+                    "maxExportRows", settings.maxExportRows(),
+                    // The two numbers the dialogs used to hardcode (M9, H7). One rule, one source.
+                    "minReasonLength", settings.minReasonLength(),
+                    "auditRetentionDays", settings.auditRetentionDays()));
+            // H5: derived from the same matrix every job row uses. A viewer must not be told it may
+            // stop, retry or remove a job while the matrix (and every job's allowedActions) says
+            // ROLE_TOO_LOW - recomputing the conjunction here was that exact bug.
+            Map<String, Object> features = new LinkedHashMap<>();
+            for (JobActionPolicy.Action action : JobActionPolicy.Action.values()) {
+                features.put(action.name().toLowerCase(java.util.Locale.ROOT),
+                        JobActionPolicy.gate(action, capabilities, settings).allowed());
+            }
+            features.put("rerun", settings.allowRerun());
+            features.put("quarantine", capabilities.canViewAudit());
+            features.put("audit", capabilities.canViewAudit());
+            features.put("metrics", settings.metricsEnabled());
+            features.put("requireReason", settings.requireReason());
+            body.put("features", features);
+            body.put("readOnlyMode", settings.readOnlyMode());
+            ElevationService.State elevationState = elevation == null ? null : elevation.active();
+            Map<String, Object> elevationBody = new LinkedHashMap<>();
+            elevationBody.put("allowElevation", settings.allowElevation());
+            elevationBody.put("maxMinutes", settings.maxElevationMinutes());
+            elevationBody.put("active", elevationState != null);
+            elevationBody.put("id", elevationState == null ? null : elevationState.id());
+            elevationBody.put("actor", elevationState == null ? null : elevationState.actor());
+            elevationBody.put("reason", elevationState == null ? null : elevationState.reason());
+            elevationBody.put("ticket", elevationState == null ? null : elevationState.ticket());
+            elevationBody.put("expiresAt", elevationState == null || elevationState.expiresAt() == null
+                    ? null : elevationState.expiresAt().toString());
+            body.put("elevation", elevationBody);
+            // F7.5: the console can render the impersonation banner for the whole session from this
+            // block, and the IMS binding is reported whether or not it is enforced.
+            io.github.rohithv16.aem.jobmanager.security.Identity requestIdentity =
+                    io.github.rohithv16.aem.jobmanager.security.Identity.resolve(request, settings);
+            body.put("impersonation", requestIdentity.describe());
+            body.put("ims", io.github.rohithv16.aem.jobmanager.security.Identity.bindingReport(
+                    requestIdentity, settings));
+            body.put("runModes", runModes());
+            EnvironmentIdentity.Identity identity = environment.current();
+            Map<String, Object> environmentBody = new LinkedHashMap<>();
+            environmentBody.put("id", identity.id());
+            environmentBody.put("region", identity.region());
+            environmentBody.put("label", identity.label());
+            environmentBody.put("configured", identity.configured());
+            environmentBody.put("unresolved", identity.unresolved());
+            environmentBody.put("detail", identity.detail());
+            body.put("environment", environmentBody);
+            body.put("topology", deployment.topology(request.getResourceResolver()));
+            // F8.11: the relay is outbound only; meta reports which transports are actually
+            // configured (a deployment variable may be unset), never a URL or a recipient.
+            Map<String, Object> relayBody = new LinkedHashMap<>();
+            Map<String, Object> relayStatus = relay == null ? Map.of() : relay.status();
+            relayBody.put("enabled", settings.relayEnabled());
+            relayBody.put("slack", Boolean.TRUE.equals(relayStatus.get("slackConfigured")));
+            relayBody.put("teams", Boolean.TRUE.equals(relayStatus.get("teamsConfigured")));
+            relayBody.put("email", Boolean.TRUE.equals(relayStatus.get("emailConfigured")));
+            body.put("relay", relayBody);
+            response.setStatus(200);
+            data = body;
+        } catch (ApiException exception) {
+            fail(exception.status(), exception.code(), exception.getMessage());
+        } catch (Exception exception) {
+            fail(500, "INTERNAL_ERROR", "The console metadata could not be read.");
+        }
+    }
+
+    @JsonAnyGetter
+    public Map<String, Object> getData() {
+        return data;
+    }
+
+    private void fail(int status, String code, String message) {
+        response.setStatus(status);
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("code", code);
+        error.put("message", message == null ? "The request failed." : message);
+        data = Map.of("error", error);
+    }
+
+    private String version() {
+        try {
+            return FrameworkUtil.getBundle(MetaModel.class).getVersion().toString();
+        } catch (RuntimeException exception) {
+            return "unknown";
+        }
+    }
+
+    private String instanceId() {
+        return InstanceId.stamp(slingSettings);
+    }
+
+    private String runModes() {
+        try {
+            var bundleContext = FrameworkUtil.getBundle(MetaModel.class).getBundleContext();
+            Object value = bundleContext == null ? null : bundleContext.getProperty("sling.run.modes");
+            if (value instanceof String text) {
+                return text;
+            }
+            if (value instanceof String[] array) {
+                return String.join(",", array);
+            }
+            return "";
+        } catch (RuntimeException exception) {
+            return "";
+        }
+    }
+}

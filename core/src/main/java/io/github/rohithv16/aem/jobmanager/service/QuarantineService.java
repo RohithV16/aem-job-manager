@@ -32,7 +32,7 @@ public interface QuarantineService {
     /**
      * Creates a new job from the stored payload and records the new id on the quarantine node.
      *
-     * @throws io.github.rohithv16.aem.jobmanager.api.ApiException when the record is missing or the
+     * @throws io.github.rohithv16.aem.jobmanager.api.support.ApiException when the record is missing or the
      *                                                              payload cannot be replayed
      */
     JobDtos.RedriveResponse redrive(String id, String actor);

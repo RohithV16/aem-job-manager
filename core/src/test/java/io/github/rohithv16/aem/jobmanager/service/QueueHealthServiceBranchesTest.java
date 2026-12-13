@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.QueueHealthServiceImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobManager;
@@ -64,9 +66,9 @@ class QueueHealthServiceBranchesTest {
         when(jobManager.getQueues()).thenReturn(List.of(queue));
 
         metrics = mock(ConsoleMetrics.class);
-        service = new QueueHealthService() {
+        service = new QueueHealthServiceImpl() {
             @Override
-            long now() {
+            public long now() {
                 return clock.get();
             }
         };
@@ -441,7 +443,7 @@ class QueueHealthServiceBranchesTest {
     }
 
     private void inject(String field, Object value) throws Exception {
-        Field handle = QueueHealthService.class.getDeclaredField(field);
+        Field handle = QueueHealthServiceImpl.class.getDeclaredField(field);
         handle.setAccessible(true);
         handle.set(service, value);
     }

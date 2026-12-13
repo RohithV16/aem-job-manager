@@ -1,7 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.util;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import io.github.rohithv16.aem.jobmanager.api.ApiException;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.service.JobQuery;
 
 import java.nio.charset.StandardCharsets;

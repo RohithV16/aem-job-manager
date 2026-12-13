@@ -1,0 +1,186 @@
+package io.github.rohithv16.aem.jobmanager.api.write;
+
+import io.github.rohithv16.aem.jobmanager.api.ApiResources;
+import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
+import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
+import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
+import io.github.rohithv16.aem.jobmanager.security.ElevationService;
+
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.util.Json;
+import org.apache.sling.api.SlingHttpServletRequest;
+import org.apache.sling.api.SlingHttpServletResponse;
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
+import org.osgi.service.component.annotations.ReferenceCardinality;
+
+import javax.servlet.Servlet;
+import javax.servlet.ServletException;
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * {@code POST …/api/elevation} grants, {@code DELETE …/api/elevation} revokes — administrator only.
+ *
+ * <p>This is the one write endpoint that must work <em>while read-only mode is on</em>, because
+ * turning read-only mode off is exactly what it replaces. It is therefore gated by role, CSRF and
+ * {@code allowElevation}, and it is audited before and after like every other write.</p>
+ *
+ * <p>Grant and revoke are registered as <em>one</em> component on the {@code elevation} resource type
+ * with {@code sling.servlet.methods=POST,DELETE}: one class per resource type is the deliberate
+ * form, and a single registration cannot drift from the pair of methods it answers.</p>
+ */
+@Component(service = Servlet.class, property = {
+        "sling.servlet.resourceTypes=" + ApiResources.ELEVATION,
+        "sling.servlet.methods=POST,DELETE",
+        "sling.servlet.description=AEM Job Manager - break-glass elevation grant and revoke"
+})
+public class ElevationServlet extends ApiServlet {
+
+    @Reference
+    private ElevationService elevation;
+
+    @Reference
+    private ConsoleContext context;
+
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
+    private ChatOpsRelay relay;
+
+    @Override
+    protected void doPost(SlingHttpServletRequest request, SlingHttpServletResponse response)
+            throws ServletException, IOException {
+        long started = System.currentTimeMillis();
+        try {
+            JobDtos.Capabilities capabilities = requireView(request, context);
+            context.requireWriteTier();
+            if (!capabilities.canViewAudit()) {
+                // Only an administrator may change the write mode of a production console.
+                throw ApiException.forbidden("Enabling writes requires the administrator role.");
+            }
+            if (!settings(context).allowElevation()) {
+                throw new ApiException(403, "ELEVATION_DISABLED",
+                        "Break-glass elevation is disabled in the AEM Job Manager configuration.");
+            }
+            RequestGuard.requirePost(request);
+            Map<String, Object> payload = readPayload(request);
+            String reason = string(payload.get("reason"));
+            String ticket = string(payload.get("ticket"));
+            int minutes = number(payload.get("minutes"), 30);
+            if (settings(context).requireReason()
+                    && (reason == null || reason.trim().length() < settings(context).minReasonLength())) {
+                throw ApiException.badRequest("A reason of at least "
+                        + settings(context).minReasonLength() + " characters is required to enable writes.");
+            }
+            String actor = ApiSupport.userId(request);
+            Map<String, String> metadata = new LinkedHashMap<>();
+            metadata.put("minutes", Integer.toString(minutes));
+            if (ticket != null) {
+                metadata.put("ticket", ticket);
+            }
+            record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
+                    "Write mode elevation requested for " + minutes + " minutes.", started, metadata);
+            ElevationService.State state;
+            try {
+                state = elevation.grant(actor, reason, ticket, minutes);
+            } catch (IllegalStateException exception) {
+                throw new ApiException(503, "ELEVATION_UNAVAILABLE",
+                        "The elevation could not be recorded, so writes stay disabled.");
+            }
+            record(request, context, capabilities, "ELEVATION", null, null, "OK",
+                    "Write mode enabled until " + state.expiresAt() + " by " + actor + ".", started, metadata);
+            if (relay != null) {
+                relay.afterOperation("ELEVATION", actor, capabilities.role(), reason,
+                        "Write mode enabled for " + minutes + " minutes, until " + state.expiresAt() + ".",
+                        List.of(), ApiSupport.consoleUrl(request, context));
+            }
+            noStore(response);
+            writeJson(response, 200, body(request, state, true));
+        } catch (ApiException exception) {
+            writeError(response, exception);
+        } catch (Exception exception) {
+            writeError(response, exception instanceof ApiException api ? api
+                    : new ApiException(500, "INTERNAL_ERROR", "The request failed."));
+        }
+    }
+
+    private Map<String, Object> body(SlingHttpServletRequest request, ElevationService.State state,
+                                     boolean changed) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("changed", changed);
+        body.put("elevation", state == null ? null : Map.of(
+                "id", state.id() == null ? "" : state.id(),
+                "actor", state.actor() == null ? "" : state.actor(),
+                "reason", state.reason() == null ? "" : state.reason(),
+                "ticket", state.ticket() == null ? "" : state.ticket(),
+                "grantedAt", state.grantedAt() == null ? "" : state.grantedAt().toString(),
+                "expiresAt", state.expiresAt() == null ? "" : state.expiresAt().toString(),
+                "active", state.active()));
+        body.put("capabilities", context.capabilities(request.getResourceResolver()));
+        body.put("readOnlyMode", settings(context).readOnlyMode());
+        return body;
+    }
+
+    private static Map<String, Object> readPayload(SlingHttpServletRequest request) {
+        try {
+            String raw = RequestGuard.readBody(request);
+            if (raw == null || raw.isBlank()) {
+                return Map.of();
+            }
+            return Json.MAPPER.readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+        } catch (IOException exception) {
+            throw ApiException.badRequest("The request body is not valid JSON.");
+        }
+    }
+
+    private static String string(Object value) {
+        return value instanceof String text && !text.isBlank() ? text.trim() : null;
+    }
+
+    private static int number(Object value, int fallback) {
+        return value instanceof Number number ? number.intValue() : fallback;
+    }
+
+    @Override
+    protected void doDelete(SlingHttpServletRequest request, SlingHttpServletResponse response)
+            throws ServletException, IOException {
+        long started = System.currentTimeMillis();
+        try {
+            JobDtos.Capabilities capabilities = requireView(request, context);
+            if (!capabilities.canViewAudit()) {
+                throw ApiException.forbidden("Disabling writes requires the administrator role.");
+            }
+            // M4: the tier gate is an invariant for every write endpoint, including one whose
+            // direction is benign (it ends a write window).
+            context.requireWriteTier();
+            RequestGuard.requireWrite(request);
+            String actor = ApiSupport.userId(request);
+            record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
+                    "Write mode disable requested.", started, Map.of());
+            boolean revoked = elevation.revoke(actor);
+            record(request, context, capabilities, "ELEVATION", null, null, "OK",
+                    revoked ? "Write mode disabled early by " + actor + "." : "No elevation to disable.",
+                    started, Map.of());
+            if (relay != null && revoked) {
+                relay.afterOperation("ELEVATION_REVOKE", actor, capabilities.role(), null,
+                        "Write mode disabled early.", List.of(), ApiSupport.consoleUrl(request, context));
+            }
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("changed", revoked);
+            body.put("elevation", null);
+            body.put("capabilities", context.capabilities(request.getResourceResolver()));
+            body.put("readOnlyMode", settings(context).readOnlyMode());
+            noStore(response);
+            writeJson(response, 200, body);
+        } catch (ApiException exception) {
+            writeError(response, exception);
+        } catch (Exception exception) {
+            writeError(response, exception instanceof ApiException api ? api
+                    : new ApiException(500, "INTERNAL_ERROR", "The request failed."));
+        }
+    }
+}

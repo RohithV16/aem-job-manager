@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import org.apache.sling.api.resource.Resource;
@@ -34,7 +36,7 @@ class AuditServiceImplTest {
     @Test
     void aFailedJcrCommitRefusesTheActionEvenWhenALoggerSinkSucceeds() throws Exception {
         CountingSink logger = new CountingSink("logger");
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         AuditServiceImpl service = service(true, List.of(logger), metrics);
 
         boolean recorded = service.record(event());
@@ -46,7 +48,7 @@ class AuditServiceImplTest {
 
     @Test
     void aSuccessfulJcrCommitProceedsEvenWhenTheSinkThrows() throws Exception {
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         AuditServiceImpl service = service(false, List.of(new ThrowingSink()), metrics);
 
         boolean recorded = service.record(event());
