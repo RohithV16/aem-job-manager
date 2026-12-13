@@ -14,7 +14,7 @@ Two changes, one concern:
 
 1. **Filters are in the URL.** `?scope=&topic=&state=&q=&range=&sort=&order=` are part of the
    address bar, so copy-paste is a real share.
-2. **Views can be saved for the instance.** `POST /api/views` writes them under
+2. **Views can be saved for the instance.** `POST /api/views.json` writes them under
    `/conf/aem-job-manager/views`, and every operator sees them.
 
 ## The URL contract
@@ -80,6 +80,10 @@ registered with `sling.servlet.extensions=json` — so the client calls `…/api
 | `GET …/api/views.json` | `{"views":[…]}` — any role ≥ viewer |
 | `POST …/api/views.json` with `{id,name,filters}` | Upsert; requires operator; `400 VIEW_TOO_LARGE` above 4096 chars; audited `VIEW_SAVE` |
 | `DELETE …/api/views.json?id=<id>` | The creator or an admin; audited `VIEW_DELETE` |
+
+The servlet is registered with `sling.servlet.extensions=json`, so the path carries a `.json` suffix —
+unlike the other write endpoints, which answer the bare resource path. The client uses the suffix
+consistently (`api/client.ts`), and a 404 on the bare path is expected, not a deployment fault.
 
 `filters` is the serialised filter object as a string, so the server never has to know what a filter
 is and the console parses one format. An id that is not link-safe is refused with

@@ -30,7 +30,8 @@ row — and a read that fails is passed down as `null`, not as an empty set.
 
 ## The flag
 
-Each job row gains three fields:
+Each job row carries three instance fields. `createdInstance` and `targetInstance` already existed
+(F2.2); this change adds `orphaned` and the read that makes it meaningful:
 
 | Field | Meaning |
 | --- | --- |

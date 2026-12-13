@@ -124,7 +124,7 @@ All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound
 | `scheduled` | GET / POST | exporter + resource-type servlet (list / cancel a schedule) |
 | `action` | POST | resource-type servlet |
 | `elevation` | POST / DELETE | resource-type servlet (per-user grant / revoke) |
-| `views` | GET / POST / DELETE | resource-type servlet (shared saved views) |
+| `views` | GET / POST / DELETE | resource-type servlet (shared saved views; `.json` extension) |
 | `bulk` | GET / POST / DELETE | resource-type servlet (background recovery: start / status / cancel) |
 
 Every endpoint is implemented. The earlier "Phase 2 in progress" note is obsolete: `quarantine`

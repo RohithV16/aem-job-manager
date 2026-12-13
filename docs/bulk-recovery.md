@@ -59,6 +59,13 @@ claim the record  →  for each chunk of maxBulkActions (25):
                      mark DONE
 ```
 
+Each chunk is submitted with **no per-chunk idempotency key** (`ActionRequest.requestId` stays null):
+`JobControlService` validates that field as a UUID for its replay store, so a synthetic
+`<batchId>-<offset>` value would be refused. The batch id travels in the `AuditContext` request id
+instead (`<batchId>-<offset>`), which is what ties a chunk's rows back to the batch.
+
+`SCHEDULE` is refused with `BULK_ACTION_UNSUPPORTED` — a batch has no single timestamp to schedule at.
+
 Four properties matter:
 
 1. **The caller's capabilities are captured at request time.** The batch cannot do anything the caller
