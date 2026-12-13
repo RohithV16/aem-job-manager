@@ -50,6 +50,18 @@ First enterprise release of AEM Job Manager.
   the console a dark table unasked. An explicit choice with the header toggle is still remembered
   per browser and still wins.
 
+### Changed — release engineering
+
+- **One manual dispatch publishes both channels.** `release.yml` no longer runs on a tag push; it is
+  `workflow_dispatch` with a `bump` choice (`patch` / `minor` / `major`). The bump moves the last
+  `v*` tag rather than the POM, so the released number never depends on the development version
+  `main` happens to carry, and the first release ships `1.0.0`. The run gates, versions the POMs,
+  builds once, inspects the `all` zip, commits and tags, stages on Maven Central
+  (`autoPublish=false`, so the Portal Publish click is still required), publishes the GitHub Release
+  with `SHA256SUMS`, then moves `main` to the next `-SNAPSHOT`. Central degrades to a warning when
+  its credentials are absent instead of failing the run. The core module gained a `release` profile
+  that attaches `-sources.jar` and `-javadoc.jar`, without which Central rejects the bundle.
+
 ### Added — Phase 8: quality and outbound notifications (F8.11)
 
 - **Outbound notifications (F8.11).** Every successful write — an action batch, schedule cancel,

@@ -206,4 +206,50 @@ Bundle-DocURL: https://github.com/rohithv16/aem-job-manager
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <profiles>
+        <!-- `-Prelease` activates this together with the root profile (signing + the Central upload).
+             Maven Central requires a -sources.jar and a -javadoc.jar beside every jar artifact, and
+             only this module produces one — the content packages are zips and the parent is a pom.
+             Bound to `package`, not `verify`: the root profile signs at `verify`, so the two
+             attached jars exist by then and get a .asc of their own. doclint is off because a
+             record component without @param is an error and the jar only has to exist. -->
+        <profile>
+            <id>release</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>attach-sources</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-javadoc-plugin</artifactId>
+                        <configuration>
+                            <doclint>none</doclint>
+                            <quiet>true</quiet>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>attach-javadocs</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
