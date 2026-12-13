@@ -63,6 +63,11 @@ DELETE) through a resource-type servlet. There is no request filter on the API t
 is expressed in each endpoint's own registration, and the endpoint's servlet or exporter answers
 the request.
 
+One pair is deliberately split: `security.ElevationService` (the interface) stays in `security` and
+`service.ElevationServiceImpl` lives with the implementations, because `RoleResolver` — in
+`security` — holds an `ElevationService`, so moving the interface into `service` would make
+`security` depend on `service` and invert the layer rule the build enforces.
+
 ## Endpoints
 
 All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound to resource type
@@ -79,10 +84,10 @@ All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound
 | `metrics` | GET | Sling Models exporter (`metrics.prom` is a servlet) |
 | `queue` | GET | Sling Models exporter (`queue.csv` is a servlet) |
 | `diagnostics` | GET | Sling Models exporter (administrator) |
-| `auditverify` | GET / POST | exporter + resource-type servlet (verify / seal) |
+| `auditverify` | GET / POST | resource-type servlet (verify / seal) |
 | `hold` | GET / POST / DELETE | resource-type servlet (legal holds) |
 | `explain` | GET | Sling Models exporter |
-| `attestation` | GET | Sling Models exporter (JSON / CSV) |
+| `attestation` | GET | resource-type servlet (JSON / CSV) |
 | `quarantine` | GET / POST | resource-type servlet: Parked list/detail, redrive and redact |
 | `scheduled` | GET / POST | exporter + resource-type servlet (list / cancel a schedule) |
 | `action` | POST | resource-type servlet |

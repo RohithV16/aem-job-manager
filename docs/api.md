@@ -35,10 +35,10 @@ registration, and the endpoint's servlet or exporter answers the request.
 | `…/api/audit.model.json` | exporter (`AuditModel`) |
 | `…/api/audit.csv` | servlet, `resourceTypes=…/api/audit`, `extensions=csv` |
 | `POST …/api/audit` | servlet, `resourceTypes=…/api/audit`, `methods=POST` (purge) |
-| `…/api/auditverify.model.json` | exporter + `POST` servlet (verify / seal) |
+| `…/api/auditverify.model.json` | resource-type servlet (`GET` / `POST`: verify / seal) |
 | `…/api/hold` | resource-type servlet (`GET` / `POST` / `DELETE`) |
 | `…/api/explain.model.json` | exporter (`ExplainModel`) |
-| `…/api/attestation.model.json` / `.csv` | exporter + CSV servlet |
+| `…/api/attestation.model.json` / `.csv` | resource-type servlet (`GET`, JSON or CSV) |
 | `…/api/quarantine` | resource-type servlet (`GET` / `POST`) |
 | `…/api/scheduled.model.json` / `scheduled` | exporter + cancel servlet |
 | `…/api/metrics.model.json` / `metrics.prom` | exporter + Prometheus servlet |

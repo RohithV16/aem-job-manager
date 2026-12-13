@@ -31,7 +31,7 @@ import java.util.Map;
 /**
  * {@code GET …/api/audit.model.json} — the audit trail, administrator only.
  *
- * <p>CSV export stays a servlet ({@link AuditCsvServlet}) because a Jackson exporter always
+ * <p>CSV export stays a servlet ({@link io.github.rohithv16.aem.jobmanager.api.servlet.AuditCsvServlet}) because a Jackson exporter always
  * serialises JSON.</p>
  *
  * <p>F7.2/F7.3: the response also carries the chain head (truncated) and the integrity state of the

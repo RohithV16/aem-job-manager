@@ -28,7 +28,7 @@ import java.util.Map;
  * {@code GET …/api/scheduled.model.json} — Sling's scheduled jobs (F2.6).
  *
  * <p>Readable by every console role: seeing what is scheduled for tonight is a read. Cancelling it
- * is a write and goes through {@link ScheduledServlet}.</p>
+ * is a write and goes through {@link io.github.rohithv16.aem.jobmanager.api.servlet.ScheduledServlet}.</p>
  */
 @Model(adaptables = SlingHttpServletRequest.class, resourceType = ApiResources.SCHEDULED)
 @Exporter(name = "jackson", extensions = "json")
