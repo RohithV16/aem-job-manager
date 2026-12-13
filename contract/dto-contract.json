@@ -209,10 +209,7 @@
         "durationMs",
         "metadata",
         "authenticatedAs",
-        "effectiveUser",
-        "prevHash",
-        "recordHash",
-        "chainStatus"
+        "effectiveUser"
       ]
     },
     {
@@ -389,27 +386,11 @@
   ],
   "excluded": [
     {
-      "dto": "PurgeReceipt",
-      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
-    },
-    {
       "dto": "PurgeOutcome",
       "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
     },
     {
-      "dto": "AuditVerifyBucket",
-      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
-    },
-    {
-      "dto": "AuditVerify",
-      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
-    },
-    {
       "dto": "ActionRequest",
-      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
-    },
-    {
-      "dto": "LegalHoldView",
       "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
     },
     {

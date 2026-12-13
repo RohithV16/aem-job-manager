@@ -10,6 +10,7 @@ import org.apache.sling.api.resource.PersistenceException;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
+import org.apache.sling.api.resource.ValueMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,8 +38,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * The audit store is the gate every write action waits on, so its behaviour is asserted through a
- * real resource tree: one record is one node, one commit, and the chain head advances in the same
- * commit. A failure to commit must refuse the action - that is the property, not the file format.
+ * real resource tree: one record is one node, one commit, with no chain state around it. A failure
+ * to commit must refuse the action - that is the property, not the file format.
  */
 @ExtendWith(AemContextExtension.class)
 class AuditStoreBehaviourTest {
@@ -57,7 +58,6 @@ class AuditStoreBehaviourTest {
         when(settings.auditSubservice()).thenReturn("audit");
         when(settings.retentionSubservice()).thenReturn("retention");
         when(settings.auditRetentionDays()).thenReturn(30);
-        when(settings.auditSeal()).thenReturn(true);
         when(settings.regionId()).thenReturn("eu");
 
         sinks = mock(AuditSinkService.class);
@@ -69,11 +69,6 @@ class AuditStoreBehaviourTest {
         EnvironmentIdentity environment = mock(EnvironmentIdentity.class);
         when(environment.current()).thenReturn(EnvironmentIdentity.of("prod", "eu", "Production"));
 
-        AuditKeyService keys = mock(AuditKeyService.class);
-        when(keys.keyId()).thenReturn("key-1");
-        when(keys.production()).thenReturn(true);
-        when(keys.key()).thenReturn("0123456789abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-
         context.create().resource("/var", "jcr:primaryType", "sling:Folder");
         context.create().resource("/var/aem-job-manager", "jcr:primaryType", "sling:Folder");
 
@@ -82,44 +77,31 @@ class AuditStoreBehaviourTest {
         inject("resolverFactory", factory(resolver));
         inject("settings", settings);
         inject("environment", environment);
-        inject("keys", keys);
         inject("sinks", sinks);
         inject("metrics", metrics);
     }
 
     @Test
-    void oneRecordIsOneNodeAndTheChainHeadAdvancesInTheSameCommit() {
+    void oneRecordIsOneNodeAndTheCommitIsTheWholeWrite() {
         assertTrue(service.record(event("STOP")));
 
         Resource bucket = resolver.getResource(bucketPath(LocalDate.now()));
         assertNotNull(bucket, "the record lands in today's day bucket");
-        Resource chain = bucket.getChild("_chain");
-        assertNotNull(chain, "the chain head is written with the record");
-        String head = chain.getValueMap().get("head", String.class);
-        assertEquals(1L, chain.getValueMap().get("count", 0L));
-
-        Resource record = bucket.getChild(bucket.getChildren().iterator().hasNext()
-                ? firstRecordName(bucket) : "missing");
+        assertEquals(1L, service.count(), "exactly one record node, no housekeeping node beside it");
+        Resource record = firstRecord(LocalDate.now());
         assertNotNull(record);
-        assertEquals(head, record.getValueMap().get("recordHash", String.class),
-                "the head is the hash of the last record");
-        assertEquals(AuditChain.GENESIS, record.getValueMap().get("prevHash", String.class),
-                "the first record chains from genesis");
-        assertEquals("key-1", record.getValueMap().get("keyId", String.class));
+        assertEquals(3L, record.getValueMap().get("schemaVersion", 0L),
+                "the schema version marks rows written after the chain was removed");
+        assertEquals("STOP", record.getValueMap().get("action", String.class));
     }
 
     @Test
-    void aSecondRecordChainsFromTheFirstAndTheHeadMoves() {
+    void aSecondRecordAppendsBesideTheFirstAndTheCountMoves() {
         service.record(event("STOP"));
-        String first = service.headHash();
-
         service.record(event("RETRY"));
-        String second = service.headHash();
 
-        assertNotNull(first);
-        assertNotNull(second);
-        assertFalse(first.equals(second), "the head must move when a record is appended");
         assertEquals(2L, service.count());
+        assertEquals(2, service.query(AuditQuery.defaults()).total());
     }
 
     @Test
@@ -131,15 +113,6 @@ class AuditStoreBehaviourTest {
         assertFalse(written, "a failed durable commit must fail closed");
         verify(sinks, never()).deliver(any());
         verify(metrics).increment(ConsoleMetrics.Named.AUDIT_WRITE_FAILED);
-    }
-
-    @Test
-    void aRecordThatNeverStopsConflictingIsDroppedAndReportedAsNotWritten() throws Exception {
-        doThrow(conflict()).when(resolver).commit();
-
-        assertFalse(service.record(event("STOP")),
-                "a fork in the chain is worse than a refused write");
-        assertEquals(0L, service.count());
     }
 
     @Test
@@ -213,23 +186,8 @@ class AuditStoreBehaviourTest {
         context.create().resource(bucket.getPath() + "/sealed",
                 "hmac", "unused-without-a-key");
 
-        assertEquals(1L, service.count(), "_chain, sealed and _* nodes are not records");
+        assertEquals(1L, service.count(), "legacy _chain/sealed and _* nodes are not records");
         assertEquals(1, service.query(AuditQuery.defaults()).total());
-    }
-
-    @Test
-    void aMissingChainHeadIsRebuiltFromTheLastRecordAndTheGapIsVisible() throws Exception {
-        service.record(event("STOP"));
-        Resource bucket = resolver.getResource(bucketPath(LocalDate.now()));
-        Resource chain = bucket.getChild("_chain");
-        assertNotNull(chain);
-        resolver.delete(chain);
-        resolver.commit();
-
-        String head = service.headHash();
-
-        assertEquals(firstRecord(LocalDate.now()).getValueMap().get("recordHash", String.class), head,
-                "the head is rebuilt from the last chained row");
     }
 
     @Test
@@ -251,107 +209,37 @@ class AuditStoreBehaviourTest {
     }
 
     @Test
-    void verificationReportsOkForAnIntactChainAndBrokenForAnEditedRow() {
-        service.record(event("STOP"));
-        service.record(event("RETRY"));
-
-        JobDtos.AuditVerify ok = service.verify(LocalDate.now(), LocalDate.now());
-        assertEquals("OK", ok.status(), String.valueOf(ok.notes()));
-        assertEquals(2, ok.chained());
-        assertEquals(0, ok.unchained());
-
-        // An edit that keeps the row but changes a covered field is what the chain exists to catch.
-        Resource record = firstRecord(LocalDate.now());
-        record.adaptTo(org.apache.sling.api.resource.ModifiableValueMap.class).put("actor", "mallory");
-
-        JobDtos.AuditVerify broken = service.verify(LocalDate.now(), LocalDate.now());
-        assertEquals("BROKEN", broken.status());
-        assertNotNull(broken.firstBreakDay());
-        assertNotNull(broken.firstBreakReason());
-    }
-
-    @Test
-    void anEmptyRangeIsEmptyRatherThanOk() {
-        JobDtos.AuditVerify verify = service.verify(LocalDate.now().minusDays(3),
-                LocalDate.now().minusDays(3));
-
-        assertEquals("EMPTY", verify.status());
-        assertEquals(0, verify.rows());
-    }
-
-    @Test
-    void sealingClosesADayAndVerificationThenReportsTheSeal() {
-        service.record(event("STOP"));
-        LocalDate today = LocalDate.now();
-
-        AuditChain.Seal seal = service.seal(today);
-
-        assertNotNull(seal);
-        assertEquals(1, seal.count());
-        assertEquals("key-1", seal.keyId());
-        assertNotNull(service.sealOf(today));
-        assertEquals("SEALED", service.verify(today, today).bucketList().get(0).sealStatus());
-
-        AuditChain.Seal again = service.seal(today);
-        assertEquals(seal.hmac(), again.hmac(), "sealing twice must not rewrite an unchanged day");
-    }
-
-    @Test
-    void sealingIsSkippedWhenItIsDisabledOrTheDayIsEmpty() {
-        when(settings.auditSeal()).thenReturn(false);
-
-        assertNull(service.seal(LocalDate.now()), "sealing off means no seal");
-        assertNull(service.seal(null));
-    }
-
-    @Test
-    void purgeRefusesEveryBucketALegalHoldCoversAndAuditsTheRefusal() {
+    void purgeDeletesEveryBucketOlderThanTheCutoffAndKeepsTheRest() {
         createDay(LocalDate.now().minusDays(40), 2);
         createDay(LocalDate.now().minusDays(41), 1);
-        LegalHoldService holds = mock(LegalHoldService.class);
-        when(holds.blockFor(LocalDate.now().minusDays(41)))
-                .thenReturn(new LegalHold("hold-1", LegalHold.SCOPE_DAY,
-                        LocalDate.now().minusDays(41), LocalDate.now().minusDays(41), "litigation",
-                        "admin", Instant.now(), null));
-        inject("holds", holds);
 
         JobDtos.PurgeOutcome outcome = service.purge(30, "admin");
 
-        assertEquals(1, outcome.buckets(), "the unheld bucket is purged");
-        assertEquals(2, outcome.records());
-        assertEquals(1, outcome.blocked());
-        assertEquals(List.of(LocalDate.now().minusDays(41).toString()), outcome.blockedDays());
-        assertTrue(outcome.receiptWritten());
-        assertNotNull(outcome.receiptHash());
-        LocalDate held = LocalDate.now().minusDays(41);
-        assertEquals(1, service.query(new AuditQuery(held, held, null, null, null, null, null, 100))
-                .total(), "the held bucket still holds its record");
+        assertEquals(2, outcome.buckets());
+        assertEquals(3, outcome.records());
+        assertEquals(0, outcome.failed());
+        LocalDate recent = LocalDate.now().minusDays(40);
+        assertNull(resolver.getResource(bucketPath(recent)), "no hold can keep an expired bucket");
     }
 
     @Test
-    void aPurgeThatDeletesEverythingPrunesTheEmptyParentsAndWritesAReceipt() {
+    void aPurgeThatDeletesEverythingPrunesTheEmptyParents() {
         createDay(LocalDate.now().minusDays(60), 1);
 
         JobDtos.PurgeOutcome outcome = service.purge(30, "admin");
 
         assertEquals(1, outcome.buckets());
         assertNull(resolver.getResource(bucketPath(LocalDate.now().minusDays(60))));
-        assertEquals(1, service.receipts(10).size());
-        JobDtos.PurgeReceipt receipt = service.receipts(10).get(0);
-        assertEquals(outcome.receiptId(), receipt.id());
-        assertEquals(AuditServiceImpl.receiptHash(receipt.id(), receipt.requestedFrom(),
-                receipt.purgedTo(), receipt.buckets(), receipt.records(), receipt.actor(),
-                receipt.chainHead(), List.copyOf(receipt.blockedDays())), receipt.receiptHash(),
-                "the receipt hash is reproducible from the node");
+        assertEquals(0, outcome.failed());
     }
 
     @Test
-    void aPurgeWithNoExpiredBucketWritesNothingButStillReceipts() {
+    void aPurgeWithNoExpiredBucketRemovesNothing() {
         createDay(LocalDate.now().minusDays(5), 1);
         JobDtos.PurgeOutcome outcome = service.purge(365, "admin");
 
         assertEquals(0, outcome.buckets());
-        assertTrue(outcome.receiptWritten(), "a no-op purge is still evidence");
+        assertNotNull(resolver.getResource(bucketPath(LocalDate.now().minusDays(5))));
     }
 
     @Test
@@ -375,13 +263,30 @@ class AuditStoreBehaviourTest {
         verify(metrics).increment(ConsoleMetrics.Named.AUDIT_WRITE_OK);
     }
 
-    // --- harness ------------------------------------------------------------------------------
+    @Test
+    void recordsCarryNoChainProperties() throws Exception {
+        AuditEvent event = new AuditEvent("ACTION", "alice", "admin", "job-1", "com/acme/x",
+                "OK", "done", null, null, 0, Map.of(), System.currentTimeMillis());
+        assertTrue(service.record(event));
 
-    /** Oak surfaces a chain-head race as an invalid item state under the commit's exception. */
-    private static PersistenceException conflict() {
-        return new PersistenceException("commit failed",
-                new javax.jcr.InvalidItemStateException("conflict on _chain/head"));
+        LocalDate day = Instant.ofEpochMilli(event.created()).atZone(AuditDates.zone()).toLocalDate();
+        String path = AuditService.BASE_PATH + "/" + day.getYear()
+                + "/" + String.format("%02d", day.getMonthValue())
+                + "/" + String.format("%02d", day.getDayOfMonth());
+        Resource bucket = resolver.getResource(path);
+        assertNotNull(bucket, "the day bucket must exist");
+        int rows = 0;
+        for (Resource record : bucket.getChildren()) {
+            ValueMap values = record.getValueMap();
+            assertFalse(values.containsKey("prevHash"), "no chain predecessor");
+            assertFalse(values.containsKey("recordHash"), "no chain hash");
+            assertFalse(values.containsKey("keyId"), "no chain key");
+            rows++;
+        }
+        assertEquals(1, rows, "one append is one node");
     }
+
+    // --- harness ------------------------------------------------------------------------------
 
     private AuditEvent event(String action) {
         return new AuditEvent(action, "admin", "admin", "job-1", "com/acme/import", "OK", "done",
@@ -416,15 +321,6 @@ class AuditStoreBehaviourTest {
             }
         }
         return null;
-    }
-
-    private String firstRecordName(Resource bucket) {
-        for (Resource child : bucket.getChildren()) {
-            if (!child.getName().startsWith("_") && !"sealed".equals(child.getName())) {
-                return child.getName();
-            }
-        }
-        return "missing";
     }
 
     private Resource lastRecord() {

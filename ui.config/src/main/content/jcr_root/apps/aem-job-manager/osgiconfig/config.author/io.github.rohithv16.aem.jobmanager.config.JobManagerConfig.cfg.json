@@ -7,6 +7,5 @@
   "readOnlyMode": true,
   "allowOotbOperations": false,
   "environmentId": "",
-  "environmentLabel": "",
-  "auditKeySecret": "$[secret:JM_AUDIT_KEY]"
+  "environmentLabel": ""
 }

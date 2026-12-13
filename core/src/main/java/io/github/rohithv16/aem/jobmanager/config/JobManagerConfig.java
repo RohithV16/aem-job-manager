@@ -146,13 +146,6 @@ public @interface JobManagerConfig {
     boolean auditReadOperations() default false;
 
     @AttributeDefinition(
-            name = "Audit chain key",
-            description = "Secret used to HMAC-seal a closed day bucket. Supports $[secret:JM_AUDIT_KEY]. "
-                    + "When unavailable, a non-production development key is used."
-    )
-    String auditKeySecret() default "$[secret:JM_AUDIT_KEY]";
-
-    @AttributeDefinition(
             name = "Edge probe URL",
             description = "Public URL of the console's API, used to check that the dispatcher is not serving "
                     + "it anonymously. Empty disables the check."
