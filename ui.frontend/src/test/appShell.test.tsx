@@ -212,6 +212,28 @@ describe('remembered preferences', () => {
     expect(window.localStorage.getItem('aem.jobmanager.refresh')).toBe('60');
   });
 
+  it('starts light even when the OS asks for dark, and remembers that choice', async () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: (query: string) => ({
+        matches: query.includes('prefers-color-scheme: dark'),
+        media: query,
+        onchange: null,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }),
+    });
+    try {
+      renderShell();
+      await jobsReady();
+      expect(shell()).toHaveAttribute('data-theme', 'light');
+      // Persisted, so a later OS appearance change cannot flip a console the operator left light.
+      expect(window.localStorage.getItem('aem.jobmanager.theme')).toBe('light');
+    } finally {
+      delete (window as unknown as Record<string, unknown>).matchMedia;
+    }
+  });
+
   it('names an environment, a run-mode pair and a publish tier in the header', async () => {
     vi.mocked(fetchMeta).mockResolvedValue(meta({
       runModes: 'author',
