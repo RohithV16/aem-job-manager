@@ -339,7 +339,7 @@ Start with the [documentation index](docs/README.md), then:
 - **Recipes** — [Add an API endpoint](docs/adding-an-api-endpoint.md),
   [Add a service](docs/adding-a-service.md)
 - [Architecture](docs/architecture.md), [modules](docs/modules.md) and the
-  [editable diagram](docs/diagrams/architecture.drawio)
+  [editable diagram](docs/diagrams/01-architecture.drawio)
 - [HTTP API](docs/api.md) and [library consumers](docs/library-consumers.md)
 - [Permissions and roles](docs/permissions.md)
 - [Console state](docs/console-state.md) — what lives in the URL (`?job=`) and what lives in `localStorage`
