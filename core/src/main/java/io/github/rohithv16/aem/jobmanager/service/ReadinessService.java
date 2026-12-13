@@ -3,6 +3,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 import org.apache.sling.api.resource.ResourceResolver;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * F5.1: the readiness doctor behind the About panel and the Sling health check.
@@ -26,6 +27,11 @@ public interface ReadinessService {
 
     public static final String AUDIT_PATH = "/var/aem-job-manager/audit";
     public static final String INSTANCES_PATH = "/var/aem-job-manager/instances";
+    /**
+     * T8.1: how stale a heartbeat may be before its instance counts as gone. Two missed 15-minute
+     * beats, so one dropped beat does not flag a live pod's jobs.
+     */
+    public static final long ORPHAN_WINDOW_MS = 30 * 60_000L;
 
     public record Check(String id, String label, String status, String detail, String fix) {
 
@@ -68,4 +74,15 @@ public interface ReadinessService {
 
     /** The bundle version of this instance, for the registration and the skew check. */
     String version();
+
+    /**
+     * T8.1: the {@code slingId}s that wrote a heartbeat within {@code withinMillis}, read from the
+     * children of {@link #INSTANCES_PATH} and their {@code lastSeen} stamps.
+     *
+     * <p>{@code null} means "the registry could not be read" (a fresh install, a missing path, a
+     * resolver failure) and every caller must treat it as <em>unknown</em>, never as "no instance is
+     * alive": the second reading would flag every non-terminal job as orphaned on a bad read. An
+     * empty set is a readable registry with nothing in it, which is a different, honest fact.</p>
+     */
+    Set<String> activeInstances(long withinMillis);
 }

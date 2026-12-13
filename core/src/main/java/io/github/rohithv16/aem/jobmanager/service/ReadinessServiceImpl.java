@@ -361,4 +361,61 @@ public class ReadinessServiceImpl implements ReadinessService {
             return "unknown";
         }
     }
+
+    /**
+     * T8.1: the heartbeat registry as a set of live instance ids.
+     *
+     * <p>Every failure mode returns {@code null} rather than an empty set. A caller flags a job as
+     * orphaned when its instance is <em>absent</em> from this set, so "empty" is a statement
+     * ("nothing is alive") and {@code null} is the absence of a statement. Reporting an unreadable
+     * registry as empty would paint every active job as orphaned on the first bad read after a
+     * deployment.</p>
+     */
+    @Override
+    public Set<String> activeInstances(long withinMillis) {
+        Optional<ResourceResolver> opened =
+                ServiceResolvers.tryOpen(resolverFactory, settings.readSubservice());
+        if (opened.isEmpty()) {
+            return null;
+        }
+        try (ResourceResolver service = opened.get()) {
+            Resource root = service.getResource(INSTANCES_PATH);
+            if (root == null) {
+                // The registry path does not exist: nothing was ever written, so nothing is known.
+                return null;
+            }
+            long now = System.currentTimeMillis();
+            long window = Math.max(0L, withinMillis);
+            Set<String> active = new LinkedHashSet<>();
+            for (Resource child : root.getChildren()) {
+                if (seenWithin(child.getValueMap().get("lastSeen"), now, window)) {
+                    active.add(child.getName());
+                }
+            }
+            return active;
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to read the instance registry", exception);
+            return null;
+        }
+    }
+
+    /**
+     * One {@code lastSeen} value, judged against the window.
+     *
+     * <p>The registration writes a {@code Long}, but an older build may have written a date, and a
+     * value that cannot be read is <em>not</em> a live heartbeat: a node with no usable stamp is
+     * left out of the active set instead of being treated as fresh.</p>
+     */
+    static boolean seenWithin(Object lastSeen, long now, long window) {
+        if (lastSeen instanceof java.util.Date date) {
+            return now - date.getTime() <= window;
+        }
+        if (lastSeen instanceof java.util.Calendar calendar) {
+            return now - calendar.getTimeInMillis() <= window;
+        }
+        if (lastSeen instanceof Number number) {
+            return now - number.longValue() <= window;
+        }
+        return false;
+    }
 }
