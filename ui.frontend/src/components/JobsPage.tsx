@@ -5,9 +5,11 @@ import type {
   ActionPlan,
   ActionReason,
   ActionResponse,
+  BulkStatus,
   Capabilities,
   Job,
   JobActionName,
+  JobState,
   Meta,
   QuarantineRecord,
   ScheduledJob,
@@ -15,7 +17,7 @@ import type {
   Summary,
 } from '../api/types';
 import { ACTION_LABEL, ACTION_VERB, capabilityAllows, reasonLabel } from '../lib/actions';
-import { newRequestId } from '../api/client';
+import { bulkStatus, cancelBulk, newRequestId, startBulk } from '../api/client';
 import {
   EMPTY_SELECTION,
   SUBMIT_CHUNK,
@@ -50,6 +52,7 @@ import { FiltersBar } from './Filters';
 import { JobTable } from './JobTable';
 import { JobDetailPage } from './JobDetailPage';
 import { JobDetailDialog } from './JobDetailDialog';
+import { ProgressBar } from './ProgressBar';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
 
@@ -193,6 +196,15 @@ export function JobsPage({
   const action = useJobAction();
   const planMutation = useJobPlan();
   const [plan, setPlan] = useState<ActionPlan | null>(null);
+  /**
+   * T10.6: the background recovery this tab is watching. The server owns the batch; this holds the
+   * last status it reported plus the dialog state that starts one.
+   */
+  const [bulkBatch, setBulkBatch] = useState<BulkStatus | null>(null);
+  const [bulkAction, setBulkAction] = useState<Action | null>(null);
+  const [bulkReason, setBulkReason] = useState('');
+  const [bulkError, setBulkError] = useState<string | undefined>();
+  const [bulkBusy, setBulkBusy] = useState(false);
   const detailQuery = useJob(jobId, autoRefresh);
   /** Where the list was when the open job was entered — consumed on return. */
   const returnRef = useRef<TableReturn | null>(null);
@@ -438,6 +450,87 @@ export function JobsPage({
     if (!info.eligible.length) return;
     preparePending(next, info.eligible, info.skipped.length, info.firstReason);
   }, [actionReadiness, preparePending]);
+
+  /**
+   * T10.6 — the background path.
+   *
+   * Above `maxBulkActions` the interactive dialog would send several requests from this tab and hold
+   * it for the duration. The server-side batch does the same work with the same per-job
+   * authorization, returns immediately, and is polled. Offered only when the selection is wider than
+   * one request and the caller may retry at all: a button behind a gate the endpoint refuses is the
+   * one thing this console does not ship.
+   */
+  const bulkLimit = Math.max(1, meta.limits.maxBulkActions || 25);
+  const recoverIds = actionReadiness.RETRY.eligible.map((job) => job.id);
+  const canRecoverInBackground = capabilities.canRetry && recoverIds.length > bulkLimit;
+  const bulkRunning = Boolean(
+    bulkBatch && (bulkBatch.status === 'QUEUED' || bulkBatch.status === 'RUNNING'),
+  );
+  const bulkId = bulkBatch?.id ?? null;
+
+  useEffect(() => {
+    if (!bulkId || !bulkRunning) return undefined;
+    // 2 s: the record is written once per chunk, so a faster poll would only re-read the same row.
+    const timer = window.setInterval(() => {
+      void bulkStatus(bulkId)
+        .then((next) => {
+          setBulkBatch(next);
+          if (next.status !== 'QUEUED' && next.status !== 'RUNNING') {
+            notify(next.status === 'FAILED' ? 'error' : 'info',
+              `Background recovery ${next.status.toLowerCase()}`,
+              next.message ?? `${next.processed} of ${next.total} processed.`);
+          }
+        })
+        .catch(() => {
+          // A batch that can no longer be read is over as far as this tab is concerned: stop
+          // polling and say so, rather than retrying a 404 every two seconds.
+          setBulkBatch((current) => (current && current.id === bulkId
+            ? { ...current, status: 'FAILED', message: 'The batch is no longer readable.' }
+            : current));
+        });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [bulkId, bulkRunning, notify]);
+
+  const openBulkRecovery = useCallback(() => {
+    if (!recoverIds.length) return;
+    setBulkReason('');
+    setBulkError(undefined);
+    setBulkAction('RETRY');
+    // `recoverIds` is derived from the selection at click time; the dialog must not re-derive it
+    // from a poll that changed the list underneath it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recoverIds.length]);
+
+  const submitBulk = () => {
+    if (!bulkAction) return;
+    setBulkBusy(true);
+    setBulkError(undefined);
+    void startBulk(bulkAction, recoverIds, bulkReason, newRequestId())
+      .then((status) => {
+        setBulkBatch(status);
+        setBulkAction(null);
+        setSelection(EMPTY_SELECTION);
+        notify('info', 'Recovery started',
+          `${status.total} jobs will be retried in the background, ${bulkLimit} at a time.`);
+      })
+      .catch((error: Error) => setBulkError(error.message))
+      .finally(() => setBulkBusy(false));
+  };
+
+  const cancelBatch = () => {
+    if (!bulkBatch) return;
+    void cancelBulk(bulkBatch.id)
+      .then((result) => {
+        setBulkBatch(result.batch ?? { ...bulkBatch, status: 'CANCELLED' });
+        notify(result.changed ? 'info' : 'warning',
+          result.changed ? 'Cancelling the recovery' : 'That batch had already finished',
+          result.changed
+            ? 'The chunk in flight finishes; the next one will not start.'
+            : 'Nothing was cancelled.');
+      })
+      .catch((error: Error) => notify('error', 'Cancel failed', error.message));
+  };
 
   /**
    * Submit the pending batch. Above `SUBMIT_CHUNK` ids the console sends several requests,
@@ -688,6 +781,22 @@ export function JobsPage({
       />
 
       <ConfirmDialog
+        open={Boolean(bulkAction)}
+        title={`Recover ${recoverIds.length} jobs in the background`}
+        description={`The batch runs on the server in chunks of ${bulkLimit} with a pause between them, and each job is re-authorized exactly as an interactive retry would be. This tab shows the progress until it finishes.`}
+        confirmLabel="Recover in background"
+        tone="primary"
+        reason={bulkReason}
+        onReason={setBulkReason}
+        requireReason={meta.features.requireReason !== false}
+        minReasonLength={meta.limits.minReasonLength}
+        busy={bulkBusy}
+        error={bulkError}
+        onCancel={() => setBulkAction(null)}
+        onConfirm={submitBulk}
+      />
+
+      <ConfirmDialog
         open={Boolean(pending)}
         title={pending ? `${labelFor(pending.action)} ${pending.jobs.length} job${pending.jobs.length === 1 ? '' : 's'}` : ''}
         description={pending ? descriptionFor(pending.action, pending.jobs) : ''}
@@ -885,6 +994,18 @@ export function JobsPage({
                   );
                 })}
 
+                {canRecoverInBackground ? (
+                  <button
+                    type="button"
+                    className="ajm-button ajm-button--primary"
+                    data-bulk-background=""
+                    title={`Retry ${recoverIds.length} jobs on the server in chunks of ${bulkLimit}, with a pause between chunks`}
+                    onClick={openBulkRecovery}
+                  >
+                    Recover in background
+                  </button>
+                ) : null}
+
                 <button type="button" className="ajm-link" onClick={() => setSelection(EMPTY_SELECTION)}>
                   <X size={13} /> Clear selection
                 </button>
@@ -913,6 +1034,38 @@ export function JobsPage({
                 <p className="ajm-sr-only" role="status" aria-live="polite" aria-atomic="true" data-selection-status="">
                   {announceSelection(selectionSummary, skipAction ?? undefined, skipInfo)}
                 </p>
+              </div>
+            ) : null}
+
+            {/* T10.6: the background batch. Its progress outlives the selection: the work is on the
+                server, and this strip is the only place in the tab that reports it. */}
+            {bulkBatch ? (
+              <div className="ajm-bulkbar ajm-bulkbar--progress" role="status" data-bulk-batch={bulkBatch.id}>
+                <strong>Recovery {bulkBatch.status.toLowerCase()}</strong>
+                <span className="ajm-bulkbar__summary" data-bulk-progress="">
+                  {[
+                    `${bulkBatch.processed} / ${bulkBatch.total} processed`,
+                    bulkBatch.failed ? `${bulkBatch.failed} refused` : '',
+                    bulkBatch.skipped ? `${bulkBatch.skipped} skipped` : '',
+                    bulkRunning ? 'polling every 2s' : bulkBatch.message ?? '',
+                  ].filter(Boolean).join(' · ')}
+                </span>
+                <ProgressBar
+                  step={bulkBatch.processed}
+                  steps={bulkBatch.total}
+                  state={bulkState(bulkBatch.status)}
+                  label="Background recovery progress"
+                />
+                {bulkRunning ? (
+                  <button type="button" className="ajm-button ajm-button--danger-ghost" data-bulk-cancel=""
+                    onClick={cancelBatch}>
+                    Cancel
+                  </button>
+                ) : (
+                  <button type="button" className="ajm-link" onClick={() => setBulkBatch(null)}>
+                    <X size={13} /> Dismiss
+                  </button>
+                )}
               </div>
             ) : null}
 
@@ -1187,6 +1340,20 @@ export function JobsPage({
       ) : null}
     </>
   );
+}
+
+/** T10.6: a batch status as the progress bar's tone. Never a job state - it is the batch's. */
+function bulkState(status: BulkStatus['status']): JobState {
+  switch (status) {
+    case 'DONE':
+      return 'SUCCEEDED';
+    case 'FAILED':
+      return 'FAILED';
+    case 'CANCELLED':
+      return 'STOPPED';
+    default:
+      return 'ACTIVE';
+  }
 }
 
 function labelFor(action: Action): string {

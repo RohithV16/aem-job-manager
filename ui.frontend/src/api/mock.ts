@@ -1,6 +1,7 @@
 import type {
   ActionReason,
   ActionResponse,
+  BulkStatus,
   AuditPage,
   AuditRecord,
   Diagnostics,
@@ -98,6 +99,11 @@ function makeJob(index: number, state: JobState, topic: string, label: string, v
       : state === 'SUCCEEDED'
         ? 'Completed successfully.'
         : undefined,
+    // T8.2: the placement facts the ORPHAN pill needs. Two author pods report heartbeats; the
+    // one job marked orphaned below names a third that never registered.
+    createdInstance: `author-${(index % 2) + 1}`,
+    targetInstance: active ? `author-${(index % 2) + 1}` : null,
+    orphaned: false,
     retryCount,
     numberOfRetries,
     terminal,
@@ -130,7 +136,13 @@ function makeJob(index: number, state: JobState, topic: string, label: string, v
 
 const jobs: Job[] = [
   makeJob(0, 'ACTIVE', topics[0].topic, topics[0].label, topics[0].vendorId),
-  makeJob(1, 'ACTIVE', topics[1].topic, topics[1].label, topics[1].vendorId),
+  // T8.4: one orphaned fixture - an ACTIVE job whose pod recycled mid-deployment.
+  {
+    ...makeJob(1, 'ACTIVE', topics[1].topic, topics[1].label, topics[1].vendorId),
+    createdInstance: 'author-9',
+    targetInstance: 'author-9',
+    orphaned: true,
+  },
   makeJob(2, 'QUEUED', topics[3].topic, topics[3].label, topics[3].vendorId),
   makeJob(3, 'FAILED', topics[0].topic, topics[0].label, topics[0].vendorId),
   makeJob(4, 'SUCCEEDED', topics[1].topic, topics[1].label, topics[1].vendorId),
@@ -420,4 +432,36 @@ export async function mockDiagnostics(): Promise<Diagnostics> {
       { id: 'auditProbe', label: 'Audit writability', status: 'PASS', detail: 'Probe deleted in the same commit; no residue.' },
     ],
   };
+}
+
+/** T10.6 mock: a batch that reports the same shape as the server's record. */
+export async function mockStartBulk(action: string, jobIds: string[]): Promise<BulkStatus> {
+  return {
+    id: `1765670400000-${Math.random().toString(16).slice(2, 8)}`,
+    action,
+    status: 'RUNNING',
+    total: jobIds.length,
+    processed: Math.min(25, jobIds.length),
+    applied: Math.min(25, jobIds.length),
+    skipped: 0,
+    failed: 0,
+    createdBy: 'admin',
+    createdAt: Date.now(),
+    finishedAt: null,
+    message: null,
+  };
+}
+
+export async function mockBulkStatus(id: string): Promise<BulkStatus> {
+  const total = 412;
+  const processed = Math.min(total, 150);
+  return {
+    id, action: 'RETRY', status: processed >= total ? 'DONE' : 'RUNNING', total, processed,
+    applied: processed, skipped: 0, failed: 0, createdBy: 'admin',
+    createdAt: Date.now() - 60_000, finishedAt: null, message: null,
+  };
+}
+
+export async function mockCancelBulk(id: string): Promise<{ changed: boolean; batch: BulkStatus }> {
+  return { changed: true, batch: { ...(await mockBulkStatus(id)), status: 'CANCELLED' } };
 }
