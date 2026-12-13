@@ -155,12 +155,13 @@ Sling job properties regularly carry tokens, customer data or whole payloads. Th
 **names**, so support can see which keys a job carried without seeing what they held.
 
 ```json
-{ "redactPropertyPatterns": ["*token*", "*secret*", "*password*", "*passwd*", "*auth*",
-  "*credential*", "*apikey*", "*api_key*", "*private*", "*customer*"] }
+{ "redactPropertyPatterns": ["*token*", "*secret*", "*password*", "*passwd*", "*auth*token*",
+  "*authorization*", "*credential*", "*apikey*", "*api_key*", "*private*", "*customer*"] }
 ```
 
-- Patterns are case-insensitive globs; `*` is the only wildcard and a `.` is a literal dot. The whole
-  name must match the pattern, so `*token*` matches anything containing "token" (including
+- Patterns are case-insensitive globs; `*` is the only wildcard and every other character is matched
+  literally, so a pattern such as `customer+id` matches that exact name instead of acting as a regex.
+  The whole name must match the pattern, so `*token*` matches anything containing "token" (including
   `tokenCountHint`), `apiToken` matches that exact name only, and `*api*` is broader than either.
 - The listed defaults ship in the component and are replaced — not extended — when the key is set.
   The built-in credential rule (password/secret/token/key/authorization/cookie/session/DSN and
@@ -168,8 +169,9 @@ Sling job properties regularly carry tokens, customer data or whole payloads. Th
 - The list is where the console writes. Redaction happens in the mapper, before the DTO exists, so
   the job popup, `detail.model.json`, the CSV export and the quarantine (Parked) snapshot all show
   `[REDACTED]`. There is no per-endpoint switch to forget.
-- Note that `*auth*` also matches ordinary names that begin with "author" (for example `authorEmail`).
-  Drop `*auth*` from the list, or add the specific names you need, if that field is support-relevant.
+- The default uses `*auth*token*` and `*authorization*` rather than `*auth*`: a bare `*auth*` also
+  matched ordinary attribution names such as `author` and `authorEmail`. Authorization values remain
+  covered by the built-in rule, so narrowing the glob does not unmask a credential.
 - Restart-free: change the configuration in `/system/console/configMgr`; the next request uses it.
 - A quarantine **redrive** re-creates a job from the stored properties, so a redacted value is sent as
   the literal `[REDACTED]`. Redaction is a display guarantee, not a reversible mask: a job whose
