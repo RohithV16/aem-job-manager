@@ -38,7 +38,7 @@ by default (see [Quarantine](#quarantine)).
 * **Plain JUnit** for anything that takes arguments and returns a value: `PhaseLog.parse`,
   `JobMapper`, `CursorCodec`, `JobActionPolicy`, `views.ts`-style clients. No container, no mocks,
   milliseconds per test. Most of the suite is this (`JobMapperPhasesTest`, `QueueHealthServiceTest`,
-  `JobQueryScopeTest`, `AuditChainTest`, ...).
+  `JobQueryScopeTest`, `AuditQueryTest`, ...).
 
 A class named `*AemContextTest` is always the first style — `ReadModelsAemContextTest`,
 `WriteServletsAemContextTest`, `JobActionServletAemContextTest`, `QuarantineServletAemContextTest`,
@@ -363,7 +363,7 @@ Shape of the fixture (real entries):
       "tsExtras": ["total", "generatedAt", "readOnlyMode", "writable", "canCancel", "horizonDays", "note"] }
   ],
   "excluded": [
-    { "dto": "PurgeReceipt", "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed" }
+    { "dto": "ActionRequest", "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed" }
   ]
 }
 ```

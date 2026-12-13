@@ -23,7 +23,7 @@ Browser
                     ├── TopicCatalog      ──► configured + discovered topics
                     ├── VendorRegistry    ──► JobManagerConfig vendor mapping
                     ├── ServiceResolvers  ──► read / write / audit / retention principals
-                    ├── AuditService      ──► /var/aem-job-manager/audit (hash chain, holds, receipts, sinks)
+                    ├── AuditService      ──► /var/aem-job-manager/audit (append-only store, sinks)
                     ├── MetricsService    ──► /var/aem-job-manager/metrics
                     └── ChatOpsRelay      ──► Slack, Teams and email after every write
 ```
@@ -57,7 +57,7 @@ the package is the unit of ownership.
 | `…api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy` — plumbing and pure statics |
 | `…api.service` | `ConsoleContext` and `ConsoleContextImpl` — the servlet layer's dependency holder |
 | `…service` | every service interface and its implementation side by side (`JobQueryService` + `JobQueryServiceImpl`, `ScheduledJobs` + `ScheduledJobsImpl`, …), plus value types |
-| `…audit` | the audit store, chain/seal, retention, holds, purge receipts and the sinks |
+| `…audit` | the append-only audit store, retention and the sinks |
 | `…config` | `JobManagerConfig` (the OSGi component) and `JobManagerSettings` (the resolved snapshot) |
 | `…model` | `JobDtos` — the JSON DTOs, one nested record per response block |
 | `…security` | `RoleResolver`, `Identity`, `Role`, `ElevationService` |
@@ -101,8 +101,6 @@ All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound
 | `metrics` | GET | Sling Models exporter (`metrics.prom` is a servlet) |
 | `queue` | GET | Sling Models exporter (`queue.csv` is a servlet) |
 | `diagnostics` | GET | Sling Models exporter (administrator) |
-| `auditverify` | GET / POST | resource-type servlet (verify / seal) |
-| `hold` | GET / POST / DELETE | resource-type servlet (legal holds) |
 | `explain` | GET | Sling Models exporter |
 | `attestation` | GET | resource-type servlet (JSON / CSV) |
 | `quarantine` | GET / POST | resource-type servlet: Parked list/detail, redrive and redact |
@@ -156,14 +154,14 @@ Reads and actions run on the caller's resource resolver. The service side is spl
 
 | Subservice | Used by | Cannot |
 | --- | --- | --- |
-| `aem-job-manager-read` | ownership, deployment profile, readiness, instances | read the audit, requests, elevation, metrics, receipts or holds trees; write anything |
-| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration | read or write the audit tree, receipts or holds |
+| `aem-job-manager-read` | ownership, deployment profile, readiness, instances | read the audit, requests, elevation or metrics trees; write anything |
+| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration | read or write the audit tree |
 | `aem-job-manager-audit` | appending an audit record | delete a node anywhere in the audit tree |
-| `aem-job-manager-retention` | nightly retention and seal, legal holds, purge receipts | append a record on the normal path |
+| `aem-job-manager-retention` | nightly retention | append a record on the normal path |
 
 There is no broad single-user fallback: four named subservices are the only mappings, and a blank
 name fails closed. `diagnostics.model.json` opens each resolver and runs its own
-`hasPermission` checks (15 probes), so the split is proven rather than read from configuration; an
+`hasPermission` checks (13 probes), so the split is proven rather than read from configuration; an
 unresolved mapping is a FAIL, not a silent fallback to the system user.
 
 The stores are deliberately outside `/content` and `/apps`: `/var/aem-job-manager` is readable by
@@ -211,18 +209,15 @@ occur. The final outcome is written after the operation. Sinks (JCR, NDJSON logg
 fan out only after that commit; a sink failure is counted and surfaced as health WARN, and cannot
 change the action's answer.
 
-Each record also carries `prevHash`/`recordHash` (SHA-256 over a canonical field set plus the
-previous hash), chained inside its day bucket (F7.2). `GET …/api/auditverify.model.json` verifies a
-range and names the first break; `POST` writes an HMAC-sealed node per bucket under
-`$[secret:JM_AUDIT_KEY]`. A row after a seal is `SEALED_PREFIX`, not a break; a seal that cannot be
-checked is `UNVERIFIABLE`, never `OK`. Pre-chain rows are counted as `UNCHAINED`. The chain is
-tamper-evident, not tamper-proof — see `docs/permissions.md`.
+Each row is a plain unstructured node: one record, one commit, no hash chain (`schemaVersion` 3
+marks rows written after the chain was removed; older rows may still carry `prevHash`/`recordHash`
+properties, unread). Tamper evidence is deliberately not built in — JCR is not WORM, and a hash an
+in-repo writer can recompute proves nothing to an auditor. Forward the NDJSON `logger` sink to the
+platform log store and keep that copy as the record of truth.
 
 `AuditRetentionTask` runs daily at 03:30 (`0 30 3 * * ?`) on a single cluster member and removes day
-buckets older than `auditRetentionDays`. Legal holds (F7.3) block retention, the manual purge and
-quarantine eviction; a blocked delete is audited `HOLD_BLOCKED`. Every purge writes an
-immutable-by-hash `PURGE_RECEIPT` under `/var/aem-job-manager/receipts`, a tree retention never
-scans. Administrators can purge earlier from the Audit view.
+buckets older than `auditRetentionDays`, counting any bucket Oak refuses to delete. Administrators
+can purge earlier from the Audit view.
 
 ## Vendor
 

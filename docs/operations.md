@@ -403,51 +403,16 @@ Webhook details:
 Sink health and last error are visible in `/api/diagnostics.model.json` (`sinks[]`) and in the
 console health rows.
 
-### Audit integrity operations (F7)
+### Audit retention (F7)
 
-**The seal key.** `auditKeySecret` ships as the placeholder `$[secret:JM_AUDIT_KEY]`. In AEM as a
-Cloud Service the platform substitutes it from the Cloud secret; locally it stays literal, so the
-console derives a **development** key from the Sling instance id, marks it `production:false` and
-logs that once at activation. Consequences to plan for:
+**The nightly task.** `AuditRetentionTask` (`0 30 3 * * ?`, single-runner) removes every day bucket
+older than `auditRetentionDays` and logs one line: `Audit retention complete: N day bucket(s), M
+record(s) removed; K bucket(s) failed`. A bucket Oak refuses to delete is counted in `K` and logged;
+the rest of the purge still runs. Administrators can purge earlier from the Audit view.
 
-- Set `JM_AUDIT_KEY` (Cloud secret / environment variable / `-Dajm.audit.key`) in every non-local
-  environment. `GET …/api/auditverify.model.json` reports `key.production`; a `false` there means the
-  seal is not an external anchor.
-- The key is never logged, never in the response and never written to the repository — only
-  `keyId` (a short fingerprint) is.
-- The development key is *derived*, not random, so a restart does not invalidate yesterday's seal.
-
-**The nightly task.** `AuditRetentionTask` (`0 30 3 * * ?`, single-runner) seals yesterday's bucket
-first, then purges buckets older than `auditRetentionDays`. Each purge writes a receipt and logs one
-line: `Audit retention complete: N day bucket(s), M record(s) removed; K bucket(s) blocked by a hold;
-receipt <id>`. A bucket covered by a legal hold is skipped and audited as `HOLD_BLOCKED`.
-
-**Verify runbook.** `GET …/api/auditverify.model.json?from=…&to=…`:
-
-| `status` | Means | Do |
-| --- | --- | --- |
-| `OK` | every chained row matches; the seal (if any) matches | nothing |
-| `UNCHAINED_ONLY` | every row predates the chain | nothing; the count is reported |
-| `BROKEN` | a record was edited, removed or reordered, or the seal disagrees | **preserve the repository** (do not purge, do not "fix" hashes), note `firstBreakDay` / `firstBreakIndex` / `firstBreakId`, then investigate |
-| `UNVERIFIABLE` | a seal exists but no key is available to check it | set the key; do not read this as OK |
-| `EMPTY` | no buckets in the range | check the range |
-
-There is no repair endpoint on purpose: rewriting a hash would destroy the evidence the chain exists
-to preserve. `POST` on the same resource seals a range (audited `AUDIT_SEAL`), which is what you do
-after an incident review, not after a break.
-
-**Receipts.** `GET …/api/audit.model.json` returns the newest receipts under `receipts[]`; the nodes
-live at `/var/aem-job-manager/receipts/<id>` and are outside the retention tree, so a receipt
-survives the purge it describes. `receiptHash` is SHA-256 over
-`receipt1 <id> <requestedFrom> <purgedTo> <buckets> <records> <actor> <chainHead> <blockedDays joined by comma>`
-separated by `\u0001`. Recompute it from the node to prove the receipt was not edited; it is not a
-signature (the console holds no private key, and the docs say so rather than implying one).
-
-**Holds.** `POST …/api/hold {"scope":"environment"}` stops every purge; `{"scope":"day","from":"…","to":"…"}`
-stops the buckets in the range. `DELETE …/api/hold?id=…` releases early (the node is kept with
-`releasedAt`/`releasedBy`). Both directions are audited. An environment hold also stops quarantine
-eviction, so the size ceiling can be exceeded while it is active — that is the point, and the
-eviction log says how many records it held back.
+**Tamper evidence** is the platform's job, not the repository's. Forward the NDJSON `logger` audit
+sink to your log platform (Splunk, Sentinel) and keep that copy as the record an auditor checks; the
+JCR rows under `/var/aem-job-manager/audit` are the operator-facing trail, not a WORM store.
 
 **Redaction.** `POST …/api/quarantine {"action":"redact","id":"…","reason":"…"}` clears
 `resultMessage`, `stack`, `logTail` and the properties map in place, audited `REDACT`. The response
@@ -455,7 +420,7 @@ states whether the node is versionable and repeats the caveat: a repository back
 contains the value.
 
 **Service-user split.** `/api/diagnostics.model.json` → `serviceUser.split[]` (resolved user per
-subservice) and `serviceUser.probes[]` (15 `hasPermission` checks executed as that user). All 15
+subservice) and `serviceUser.probes[]` (13 `hasPermission` checks executed as that user). All 13
 should be `ok:true`; a `false` means the shipped repoinit did not apply or the mapping is stale. A
 missing subservice is a FAIL, never a silent fallback.
 
@@ -492,7 +457,7 @@ store cannot be written, the action is refused with `503 REQUEST_STORE_UNAVAILAB
 ## Outbound notifications (F8.11)
 
 Notifications are **off by default**. When enabled, every successful write - an action batch, a
-schedule cancel, a redrive, a legal hold, an elevation grant or revocation, an audit purge or seal -
+schedule cancel, a redrive, an elevation grant or revocation, an audit purge -
 posts one redacted summary to each configured transport:
 
 | Transport | Configuration | What is sent |
