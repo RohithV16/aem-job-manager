@@ -35,11 +35,14 @@ export default function App() {
   const { applyView, setTab } = router;
   const instanceId = (metaQuery.data as Meta | undefined)?.instanceId;
   const motion = useMotionPreference(instanceId);
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const stored = window.localStorage.getItem(THEME_KEY);
-    if (stored === 'light' || stored === 'dark') return stored;
-    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  });
+  /**
+   * Light is the console's own default, and the OS appearance is deliberately not consulted: a
+   * dark desktop must not hand an operator a dark table unasked. Only an explicit choice made with
+   * the toggle — remembered per browser — overrides it.
+   */
+  const [theme, setTheme] = useState<'light' | 'dark'>(
+    () => (window.localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'),
+  );
   const [autoRefresh, setAutoRefresh] = useState(() => {
     const stored = Number(window.localStorage.getItem(REFRESH_KEY));
     return [0, 5, 10, 30, 60].includes(stored) ? stored : 30;

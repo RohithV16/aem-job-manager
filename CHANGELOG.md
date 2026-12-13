@@ -39,6 +39,16 @@ First enterprise release of AEM Job Manager.
   uses, so save → clear → restore returns the same URL and the same request. The schema is additive:
   a view saved before these fields existed loads with them unset instead of crashing or silently
   dropping a filter.
+- **No filter is pre-selected on arrival; the console opens light.** A pristine URL used to land on
+  the `needs-triage` preset, so the address bar was rewritten to
+  `?view=needs-triage&state=FAILED&range=7d` and everything outside the last week's failures was
+  hidden before the operator had asked for anything. The presets are still one click away in the
+  view bar (and in the palette), but a URL with no filters now stays that way and the list opens on
+  the instance default: every state, the last 24 hours. `DEFAULT_VIEW`/`DEFAULT_VIEW_ID` and
+  `filtersArePristine` went with the behaviour they served. The theme default is now light in every
+  browser: the OS `prefers-color-scheme` is no longer consulted, so a dark desktop does not hand
+  the console a dark table unasked. An explicit choice with the header toggle is still remembered
+  per browser and still wins.
 
 ### Added — Phase 8: quality and outbound notifications (F8.11)
 

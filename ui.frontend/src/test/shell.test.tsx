@@ -5,6 +5,7 @@ import type {
   AuditPage, Health, Job, ListResponse, Meta, QueueBoard, Stats, Summary,
 } from '../api/types';
 import App from '../App';
+import { rangeStart } from '../lib/urlState';
 
 /**
  * The console shell, mounted whole: `App` -> `Header` -> `JobsPage` -> the table, the detail page,
@@ -450,8 +451,8 @@ describe('the address bar owns the view', () => {
   });
 
   it('reports a failed list request with a retry', async () => {
-    // The URL already carries the preset the console would apply to a pristine address, so the
-    // failing request is the only one: one query key, one error, one banner.
+    // The URL carries one explicit filter, so the failing request is the only one: one query key,
+    // one error, one banner.
     window.history.replaceState({}, '', '/?state=FAILED&range=7d');
     jobsMock.mockRejectedValueOnce(new Error('The jobs query timed out.'));
     renderShell();
@@ -467,6 +468,37 @@ describe('the address bar owns the view', () => {
 
     fireEvent.click(within(banner).getByRole('button', { name: /Retry/ }));
     await waitFor(() => expect(jobsMock.mock.calls.length).toBeGreaterThan(1));
+  });
+});
+
+/* ── the console's own defaults ───────────────────────────────────────────── */
+
+describe('the console’s own defaults', () => {
+  it('leaves a pristine address bar alone instead of pre-selecting a triage preset', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+    await waitFor(() => expect(jobsMock).toHaveBeenCalled());
+
+    // Nothing is written into the URL on arrival, and no view claims to be the current one.
+    expect(window.location.search).toBe('');
+    expect(document.querySelector('.ajm-views [aria-current="page"]')).toBeNull();
+
+    // The one request is the untouched default window: every state, the last 24 hours.
+    const params = jobsMock.mock.calls[0][0];
+    expect(params.states).toEqual([]);
+    expect(Math.abs(Date.parse(params.from as string) - Date.parse(rangeStart('24h') as string))).toBeLessThan(5_000);
+  });
+
+  it('shows the view named in a shared link, and only that one', async () => {
+    window.history.replaceState({}, '', '/?view=running-now&state=ACTIVE&state=QUEUED&range=6h');
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+    await waitFor(() => expect(jobsMock).toHaveBeenCalled());
+
+    expect(jobsMock.mock.calls[0][0].states).toEqual(['ACTIVE', 'QUEUED']);
+    const current = document.querySelector('.ajm-views [aria-current="page"]');
+    expect(current).toHaveTextContent('Running now');
+    expect(document.querySelectorAll('.ajm-views [aria-current="page"]')).toHaveLength(1);
   });
 });
 

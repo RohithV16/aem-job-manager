@@ -4,12 +4,10 @@ import { jobQueryFor } from '../lib/query';
 import { jobQueryString } from '../api/client';
 import {
   BUILTIN_VIEWS,
-  DEFAULT_VIEW,
   MAX_SAVED_VIEWS,
   allViews,
   applyViewFilters,
   findView,
-  filtersArePristine,
   normalizeViewName,
   parseSavedViews,
   readSavedViews,
@@ -24,10 +22,17 @@ import {
 } from '../lib/views';
 
 describe('built-in views', () => {
-  it('answers "what is broken now" by default', () => {
-    expect(DEFAULT_VIEW.id).toBe('needs-triage');
-    expect(DEFAULT_VIEW.filters.states).toEqual(['FAILED']);
+  it('offers the three triage presets, newest failure window first', () => {
+    const [triage, running, today] = BUILTIN_VIEWS;
     expect(BUILTIN_VIEWS.map((view) => view.id)).toEqual(['needs-triage', 'running-now', 'todays-failures']);
+    expect(triage.filters.states).toEqual(['FAILED']);
+    expect(triage.filters.range).toBe('7d');
+    expect(running.filters.states).toEqual(['ACTIVE', 'QUEUED']);
+    expect(running.filters.range).toBe('6h');
+    expect(today.filters.states).toEqual(['FAILED']);
+    expect(today.filters.range).toBe('24h');
+    // None of them is the console's own default: the plain window is untouched until a view is picked.
+    for (const view of BUILTIN_VIEWS) expect(view.filters).not.toEqual(defaultFilters);
   });
 
   it('keeps the list scope and topics when a preset is applied', () => {
@@ -40,14 +45,9 @@ describe('built-in views', () => {
   });
 
   it('reports when the current filters are exactly the view', () => {
-    const applied = applyViewFilters(DEFAULT_VIEW, defaultFilters);
-    expect(viewIsActive(DEFAULT_VIEW, applied)).toBe(true);
-    expect(viewIsActive(DEFAULT_VIEW, { ...applied, q: 'replication' })).toBe(false);
-  });
-
-  it('only lands a default view on a pristine URL', () => {
-    expect(filtersArePristine(defaultFilters)).toBe(true);
-    expect(filtersArePristine({ ...defaultFilters, states: ['FAILED'] })).toBe(false);
+    const applied = applyViewFilters(BUILTIN_VIEWS[0], defaultFilters);
+    expect(viewIsActive(BUILTIN_VIEWS[0], applied)).toBe(true);
+    expect(viewIsActive(BUILTIN_VIEWS[0], { ...applied, q: 'replication' })).toBe(false);
   });
 });
 
@@ -134,9 +134,9 @@ describe('view identity in the route', () => {
   });
 
   it('drops the view name as soon as the filters no longer match it', () => {
-    const applied = applyViewFilters(DEFAULT_VIEW, defaultFilters);
-    expect(viewIsActive(DEFAULT_VIEW, applied)).toBe(true);
-    expect(viewIsActive(DEFAULT_VIEW, { ...applied, q: 'x' })).toBe(false);
+    const applied = applyViewFilters(BUILTIN_VIEWS[0], defaultFilters);
+    expect(viewIsActive(BUILTIN_VIEWS[0], applied)).toBe(true);
+    expect(viewIsActive(BUILTIN_VIEWS[0], { ...applied, q: 'x' })).toBe(false);
   });
 });
 
@@ -296,11 +296,10 @@ describe('saved view round trip', () => {
     const saved = saveView([], 'Everything', everyDimension);
     // "Clear filters" is the reset the console offers; it replaces the whole object.
     const cleared = { ...defaultFilters };
-    expect(filtersArePristine(cleared)).toBe(true);
 
     const restored = applyViewFilters(allViews(saved.views)[3], cleared);
     expect(restored).toEqual(everyDimension);
-    expect(filtersArePristine(restored)).toBe(false);
+    expect(restored).not.toEqual(cleared);
   });
 
   it('loads an old view that predates the extra dimensions', () => {

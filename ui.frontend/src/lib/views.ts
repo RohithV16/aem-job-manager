@@ -47,6 +47,9 @@ export const MAX_VIEW_NAME_LENGTH = 40;
  * Built-in presets. Each one keeps the *scope* of the current list when applied
  * (see `applyViewFilters`): an operator looking at one vendor's jobs who clicks
  * "Needs triage" means that vendor, not everybody.
+ *
+ * None of them is applied on arrival: a URL with no filters stays that way, so the
+ * console never pre-selects `state=FAILED&range=7d` before the operator asks for it.
  */
 export const BUILTIN_VIEWS: readonly ViewDef[] = [
   {
@@ -71,11 +74,6 @@ export const BUILTIN_VIEWS: readonly ViewDef[] = [
     filters: { ...defaultFilters, states: ['FAILED'], range: '24h' },
   },
 ];
-
-/** The view the console lands on when the URL carries nothing at all. */
-export const DEFAULT_VIEW_ID = 'needs-triage';
-
-export const DEFAULT_VIEW: ViewDef = BUILTIN_VIEWS[0];
 
 /** Instance-scoped, like the motion preference. */
 function trimDashes(value: string): string {
@@ -321,9 +319,4 @@ export function applyViewFilters(view: ViewDef, current: Filters): Filters {
 /** True when the current filters are exactly what this view describes. */
 export function viewIsActive(view: ViewDef, filters: Filters): boolean {
   return sameFilters(applyViewFilters(view, filters), filters);
-}
-
-/** Is the URL carrying nothing that a default view would overwrite? */
-export function filtersArePristine(filters: Filters): boolean {
-  return sameFilters(filters, defaultFilters);
 }

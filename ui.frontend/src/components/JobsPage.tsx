@@ -32,11 +32,9 @@ import { jobQueryFor } from '../lib/query';
 import { bucketNow, formatDate, shortId } from '../lib/format';
 import { captureTableReturn, returnFocusTarget, type TableReturn } from '../lib/route';
 import {
-  DEFAULT_VIEW,
   allViews,
   applyViewFilters,
   findView,
-  filtersArePristine,
   readSavedViews,
   removeSavedView,
   saveView,
@@ -378,16 +376,10 @@ export function JobsPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.generatedAt]);
 
-  // A pristine URL — no filters, no view, no job — lands on "Needs triage": the console answers
-  // "what is broken now" without the operator building a filter. `replace` so Back leaves the
-  // console instead of stepping through the preset.
-  const appliedDefaultView = useRef(false);
-  useEffect(() => {
-    if (appliedDefaultView.current) return;
-    appliedDefaultView.current = true;
-    if (jobId || view || !filtersArePristine(filters)) return;
-    onApplyView(applyViewFilters(DEFAULT_VIEW, filters), DEFAULT_VIEW.id, { replace: true });
-  }, [filters, jobId, onApplyView, view]);
+  // A pristine URL keeps no selection: the console shows the instance's default window (the last
+  // 24 hours, every state) and the operator narrows it. It deliberately does not apply a triage
+  // preset on arrival — that pre-selected `state=FAILED&range=7d&view=needs-triage` in the address
+  // bar and hid everything else before the operator had asked for anything.
 
   // Changing the window, the view or the refinement is a deliberate move — the old selection no
   // longer describes what is on screen. A poll that merely drops a row does not clear it (F3.5).

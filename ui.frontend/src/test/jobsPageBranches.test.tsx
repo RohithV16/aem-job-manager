@@ -6,7 +6,7 @@ import type {
   ActionResponse, Job, ListResponse, Meta, QuarantineRecord, ScheduledJob, Summary,
 } from '../api/types';
 import { JobsPage } from '../components/JobsPage';
-import { DEFAULT_VIEW } from '../lib/views';
+import { BUILTIN_VIEWS } from '../lib/views';
 import { defaultFilters, type Filters } from '../lib/urlState';
 
 /**
@@ -717,7 +717,7 @@ describe('views, triage and the KPI strip wiring', () => {
   });
 
   it('drops a view name the table no longer matches', async () => {
-    renderPage({ initialView: DEFAULT_VIEW.id, initialFilters: { ...defaultFilters, q: 'import' } });
+    renderPage({ initialView: BUILTIN_VIEWS[0].id, initialFilters: { ...defaultFilters, q: 'import' } });
     await waitFor(() => expect(screen.getByTestId('view')).toBeEmptyDOMElement());
   });
 
@@ -738,7 +738,6 @@ describe('views, triage and the KPI strip wiring', () => {
   });
 
   it('toggles one status from the KPI strip and clears every status from the total card', async () => {
-    // A non-pristine window, so the console does not land on its default preset first.
     renderPage({ initialFilters: { ...defaultFilters, range: 'all' } });
     await ready();
 
