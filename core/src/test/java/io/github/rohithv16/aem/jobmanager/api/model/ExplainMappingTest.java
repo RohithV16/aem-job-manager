@@ -26,14 +26,14 @@ class ExplainMappingTest {
     @Test
     void readOnlyNamesTheWriteSwitchAndNotTheRole() {
         String check = ExplainModel.failingCheck(JobActionPolicy.READ_ONLY,
-                capabilities("viewer"), settings);
+                capabilities("viewer"));
         assertTrue(check.contains("readOnlyMode"));
     }
 
     @Test
     void roleTooLowNamesTheActualRole() {
         String check = ExplainModel.failingCheck(JobActionPolicy.ROLE_TOO_LOW,
-                capabilities("viewer"), settings);
+                capabilities("viewer"));
         assertTrue(check.contains("viewer"));
         assertTrue(check.contains("below"));
     }
@@ -41,33 +41,33 @@ class ExplainMappingTest {
     @Test
     void actionDisabledNamesThePerActionSwitch() {
         assertTrue(ExplainModel.failingCheck(JobActionPolicy.ACTION_DISABLED,
-                capabilities("operator"), settings).contains("switch"));
+                capabilities("operator")).contains("switch"));
     }
 
     @Test
     void ootbNamesTheConfigurationKey() {
         assertTrue(ExplainModel.failingCheck(JobActionPolicy.OOTB_PROTECTED,
-                capabilities("admin"), settings).contains("allowOotbOperations"));
+                capabilities("admin")).contains("allowOotbOperations"));
     }
 
     @Test
     void jobStateReasonsNameTheJobNotTheUser() {
         String check = ExplainModel.failingCheck(JobActionPolicy.STATE_NOT_STOPPABLE,
-                capabilities("operator"), settings);
+                capabilities("operator"));
         assertTrue(check.contains("job"));
     }
 
     @Test
     void notFoundNamesTheResolutionFailure() {
         assertTrue(ExplainModel.failingCheck(JobActionPolicy.NOT_FOUND,
-                capabilities("admin"), settings).contains("does not resolve"));
+                capabilities("admin")).contains("does not resolve"));
     }
 
     @Test
     void anUnknownReasonIsPassedThroughNeverInvented() {
         assertEquals("the action policy returned SOMETHING_NEW",
-                ExplainModel.failingCheck("SOMETHING_NEW", capabilities("admin"), settings));
-        assertNull(ExplainModel.failingCheck(null, capabilities("admin"), settings));
+                ExplainModel.failingCheck("SOMETHING_NEW", capabilities("admin")));
+        assertNull(ExplainModel.failingCheck(null, capabilities("admin")));
     }
 
     @Test

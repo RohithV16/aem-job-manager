@@ -62,7 +62,9 @@ public class RoleResolver {
         }
         UserManager userManager = resolver.adaptTo(UserManager.class);
         if (userManager == null) {
-            LOG.warn("UserManager is unavailable for {}", userId);
+            if (LOG.isWarnEnabled()) {
+                LOG.warn("UserManager is unavailable for {}", loggable(userId));
+            }
             return Role.NONE;
         }
         if ("admin".equals(userId)) {
@@ -182,12 +184,14 @@ public class RoleResolver {
             }
             for (String groupId : configuredGroups()) {
                 List<String> path = pathTo(userManager, direct, groupId);
-                if (path != null) {
+                if (!path.isEmpty()) {
                     paths.add(new MembershipPath(groupId, roleForGroup(groupId), path));
                 }
             }
         } catch (RepositoryException exception) {
-            LOG.warn("Unable to walk group membership for {}", userId, exception);
+            if (LOG.isWarnEnabled()) {
+                LOG.warn("Unable to walk group membership for {}", loggable(userId), exception);
+            }
         }
         return paths;
     }
@@ -233,7 +237,7 @@ public class RoleResolver {
                 LOG.debug("Unable to read parents of {}", current, exception);
             }
         }
-        return null;
+        return List.of();
     }
 
     private Set<String> configuredGroups() {
@@ -288,8 +292,24 @@ public class RoleResolver {
                 }
             }
         } catch (RepositoryException exception) {
-            LOG.warn("Unable to resolve group membership for {}", userId, exception);
+            if (LOG.isWarnEnabled()) {
+                LOG.warn("Unable to resolve group membership for {}", loggable(userId), exception);
+            }
         }
         return false;
+    }
+    /**
+     * A user id safe to put in a log line.
+     *
+     * <p>The id can come from a request (impersonation headers, a {@code su} parameter), so a newline
+     * in it would let a caller forge extra log entries. Control characters are dropped and the value
+     * is capped: this is for the log, not for authorisation, which uses the raw id.</p>
+     */
+    private static String loggable(String userId) {
+        if (userId == null) {
+            return "unknown";
+        }
+        String cleaned = userId.replaceAll("[\\p{Cntrl}]", "");
+        return cleaned.length() <= 120 ? cleaned : cleaned.substring(0, 120) + "…";
     }
 }

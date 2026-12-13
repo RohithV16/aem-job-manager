@@ -12,6 +12,7 @@ import io.github.rohithv16.aem.jobmanager.audit.AuditChain;
 import io.github.rohithv16.aem.jobmanager.audit.AuditKeyService;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.audit.AuditDates;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.osgi.service.component.annotations.Component;
@@ -72,7 +73,7 @@ public class AuditVerifyServlet extends ApiServlet {
             if (!capabilities.canViewAudit()) {
                 throw ApiException.forbidden("Verifying the audit chain requires the administrator role.");
             }
-            LocalDate to = date(param(request, "to", null), LocalDate.now());
+            LocalDate to = date(param(request, "to", null), AuditDates.today());
             LocalDate from = date(param(request, "from", null), to.minusDays(7));
             JobDtos.AuditVerify verify = auditService.verify(from, to);
             noStore(response);
@@ -136,7 +137,7 @@ public class AuditVerifyServlet extends ApiServlet {
                         "The console is in read-only mode. The audit chain cannot be sealed.");
             }
             RequestGuard.requireWrite(request);
-            LocalDate to = date(param(request, "to", null), LocalDate.now());
+            LocalDate to = date(param(request, "to", null), AuditDates.today());
             LocalDate from = date(param(request, "from", null), to);
             boolean intent = record(request, context, capabilities, "AUDIT_SEAL", null, null,
                     "INTENT", "Seal requested for " + from + ".." + to + ".", started,

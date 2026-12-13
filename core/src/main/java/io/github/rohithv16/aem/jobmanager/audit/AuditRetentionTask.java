@@ -2,6 +2,7 @@ package io.github.rohithv16.aem.jobmanager.audit;
 
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.audit.AuditDates;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
@@ -41,7 +42,7 @@ public class AuditRetentionTask implements Runnable {
     public void run() {
         try {
             if (settings.auditSeal()) {
-                AuditChain.Seal seal = auditService.seal(LocalDate.now().minusDays(1));
+                AuditChain.Seal seal = auditService.seal(AuditDates.today().minusDays(1));
                 LOG.info("Audit seal for yesterday: {}", seal == null ? "none (no chained rows or "
                         + "already sealed)" : seal.day() + " / " + seal.count() + " records");
             }

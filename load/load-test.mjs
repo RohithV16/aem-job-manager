@@ -30,7 +30,9 @@ const RATE = Number(args.get('rate') ?? 5);
 const DURATION = parseDuration(args.get('duration') ?? '30s');
 const CONCURRENCY = Number(args.get('concurrency') ?? 16);
 const API = '/apps/aem-job-manager/content/dashboard/jcr:content/api';
-const AUTH = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`;
+// Encode first, then interpolate: one value per template literal, no nesting.
+const AUTH_BASE64 = Buffer.from(`${USER}:${PASS}`).toString('base64');
+const AUTH = `Basic ${AUTH_BASE64}`;
 const ORIGIN = new URL(BASE).origin;
 
 const THRESHOLDS = {
@@ -167,6 +169,10 @@ async function main() {
       const scheduledAt = start + (index / RATE) * 1000;
       if (scheduledAt > start + DURATION) return;
       const wait = scheduledAt - Date.now();
+      // Both awaits are sequential on purpose: this worker owns one request slot at a time — it waits
+      // until the slot's scheduled instant, then issues exactly one request. Throughput comes from the
+      // CONCURRENCY worker count, not from batching here, so parallelising this loop would break the
+      // pacing (and the latency numbers it reports). Requests already fail individually inside one().
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
       await one(operations[index % operations.length], token, jobId);
       issued += 1;
@@ -218,7 +224,10 @@ async function main() {
   process.exitCode = violations.length === 0 ? 0 : 1;
 }
 
-main().catch((error) => {
+// Top-level await (this is ESM). main() sets 0/1 on its own; an unexpected throw is 2.
+try {
+  await main();
+} catch (error) {
   console.error(error);
   process.exitCode = 2;
-});
+}

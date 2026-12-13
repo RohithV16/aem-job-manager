@@ -5,6 +5,7 @@ import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.util.Json;
+import io.github.rohithv16.aem.jobmanager.audit.AuditDates;
 import org.apache.jackrabbit.JcrConstants;
 import org.apache.sling.api.resource.ModifiableValueMap;
 import org.apache.sling.api.resource.Resource;
@@ -377,7 +378,7 @@ public class AuditServiceImpl implements AuditService {
     @Override
     public JobDtos.PurgeOutcome purge(int olderThanDays, String actor) {
         int days = Math.max(settings.auditRetentionDays(), olderThanDays);
-        LocalDate cutoff = LocalDate.now().minusDays(days);
+        LocalDate cutoff = AuditDates.today().minusDays(days);
         ResourceResolver resolver = retentionResolver();
         if (resolver == null) {
             return new JobDtos.PurgeOutcome(0, 0, 0, List.of(), null, null, false);
@@ -600,7 +601,7 @@ public class AuditServiceImpl implements AuditService {
 
     @Override
     public String headHash() {
-        LocalDate day = LocalDate.now();
+        LocalDate day = AuditDates.today();
         for (int index = 0; index < 400; index++) {
             ResourceResolver resolver = auditResolver();
             if (resolver == null) {
@@ -629,7 +630,7 @@ public class AuditServiceImpl implements AuditService {
         }
         Map<String, Long> found = new LinkedHashMap<>();
         int days = Math.max(1, Math.min(90, maxDays));
-        LocalDate day = LocalDate.now();
+        LocalDate day = AuditDates.today();
         for (int index = 0; index < days && found.size() < userIds.size(); index++) {
             ResourceResolver resolver = auditResolver();
             if (resolver == null) {
@@ -693,7 +694,7 @@ public class AuditServiceImpl implements AuditService {
 
     @Override
     public JobDtos.AuditVerify verify(LocalDate from, LocalDate to) {
-        LocalDate end = to == null ? LocalDate.now() : to;
+        LocalDate end = to == null ? AuditDates.today() : to;
         LocalDate start = from == null ? end.minusDays(7) : from;
         if (start.isAfter(end)) {
             LocalDate swap = start;

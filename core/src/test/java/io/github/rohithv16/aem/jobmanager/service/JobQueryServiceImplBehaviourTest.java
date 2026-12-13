@@ -1,7 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.util.FailureFingerprint;
-
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
@@ -33,6 +31,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -108,9 +108,10 @@ class JobQueryServiceImplBehaviourTest {
     @Test
     void everyReadRefusesACallerWhoCannotViewTheConsole() {
         JobDtos.Capabilities none = JobDtos.Capabilities.none();
+        JobQuery all = query("all");
 
         assertEquals(403, assertThrows(ApiException.class,
-                () -> service.list(query("all"), none)).status());
+                () -> service.list(all, none)).status());
         assertEquals(403, assertThrows(ApiException.class,
                 () -> service.detail("job-1", none)).status());
         assertEquals(403, assertThrows(ApiException.class,
@@ -119,16 +120,18 @@ class JobQueryServiceImplBehaviourTest {
 
     @Test
     void detailRefusesABlankIdAMissingJobAndAHiddenTopic() {
+        JobDtos.Capabilities admin = admin();
+
         assertEquals("BAD_REQUEST", assertThrows(ApiException.class,
-                () -> service.detail("  ", admin())).code());
+                () -> service.detail("  ", admin)).code());
         assertEquals("NOT_FOUND", assertThrows(ApiException.class,
-                () -> service.detail("job-1", admin())).code());
+                () -> service.detail("job-1", admin)).code());
 
         Job hidden = job("job-2", TOPIC, Job.JobState.ERROR, null);
         when(catalog.isHidden(TOPIC)).thenReturn(true);
         when(jobManager.getJobById("job-2")).thenReturn(hidden);
         assertEquals("NOT_FOUND", assertThrows(ApiException.class,
-                () -> service.detail("job-2", admin())).code(),
+                () -> service.detail("job-2", admin)).code(),
                 "a hidden topic must not be readable through the detail path");
     }
 
@@ -142,7 +145,7 @@ class JobQueryServiceImplBehaviourTest {
         when(lineage.cloneOf(job)).thenReturn(clone);
         JobDtos.QueueState state = queueState(true);
         when(queues.inspect(job)).thenReturn(state);
-        when(ownership.forTopic(eq(TOPIC), eq(true)))
+        when(ownership.forTopic(TOPIC, true))
                 .thenReturn(new OwnershipRegistry.Ownership("site-a", "Team A", "", "", "", 15,
                         "com/acme/*", false));
         JobDtos.Job dto = service.detail("job-1", admin());
@@ -211,9 +214,11 @@ class JobQueryServiceImplBehaviourTest {
     void aQueryWhoseEveryCallFailsIsReportedAsUnavailable() {
         when(jobManager.findJobs(any(), any(), anyLong(), any()))
                 .thenThrow(new IllegalStateException("job manager down"));
+        JobQuery all = query("all");
+        JobDtos.Capabilities admin = admin();
 
         ApiException failure = assertThrows(ApiException.class,
-                () -> service.list(query("all"), admin()));
+                () -> service.list(all, admin));
 
         assertEquals(503, failure.status());
         assertEquals("UNAVAILABLE", failure.code());
@@ -233,6 +238,63 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals(1, response.jobs().size());
         assertTrue(response.warnings().stream().anyMatch(line -> line.startsWith("Unable to load all ")),
                 response.warnings().toString());
+    }
+
+    @Test
+    void theStateCountsIgnoreTheStateFilterSoTheChipsDoNotCollapse() {
+        // The reported bug: selecting Failed made every other chip read 0, because the strip was fed
+        // the filtered summary. stateCounts is the same window counted before the state filter.
+        Job failed = job("job-1", TOPIC, Job.JobState.ERROR, null);
+        Job succeeded = job("job-2", TOPIC, Job.JobState.SUCCEEDED, null);
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(failed, succeeded));
+
+        JobDtos.ListResponse response = service.list(queryWithStates("all", Set.of("FAILED")), admin());
+
+        assertEquals(1, response.jobs().size(), "the table is still filtered");
+        assertEquals(1, response.summary().failed());
+        assertEquals(0, response.summary().succeeded(), "summary counts the returned rows only");
+        assertEquals(1, response.stateCounts().failed());
+        assertEquals(1, response.stateCounts().succeeded(),
+                "a chip must report what selecting Succeeded would show");
+        assertEquals(2, response.stateCounts().total());
+    }
+
+    @Test
+    void aPlatformScopeOffersTheTopicsItIsActuallyShowing() {
+        // The reported bug: scope=all showed platform rows (ref-updater/delete) while the topic
+        // filter still offered only the application's configured topics, so those rows could not be
+        // selected at all.
+        when(catalog.topics()).thenReturn(List.of(
+                new JobDtos.Topic("com/acme/import", "Payments import", null)));
+        when(catalog.label("ref-updater/delete")).thenReturn("Delete");
+        Job platform = job("job-1", "ref-updater/delete", Job.JobState.SUCCEEDED, null);
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(platform));
+
+        JobDtos.ListResponse response = service.list(query("all"), admin());
+
+        List<String> offered = response.topics().stream().map(JobDtos.Topic::topic).toList();
+        assertTrue(offered.contains("ref-updater/delete"),
+                "a row the table shows must be selectable in the filter: " + offered);
+        assertTrue(offered.contains("com/acme/import"), "configured topics stay listed: " + offered);
+        assertEquals("Delete", response.topics().stream()
+                .filter(topic -> "ref-updater/delete".equals(topic.topic()))
+                .findFirst().orElseThrow().label());
+    }
+
+    @Test
+    void anApplicationScopeOffersOnlyTheApplicationTopics() {
+        when(catalog.topics()).thenReturn(List.of(
+                new JobDtos.Topic("com/acme/import", "Payments import", "acme")));
+        when(catalog.resolveTopics(eq("vendor:acme"), any(), any()))
+                .thenReturn(List.of("com/acme/import"));
+        Job own = job("job-1", "com/acme/import", Job.JobState.SUCCEEDED, null);
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(own));
+
+        JobDtos.ListResponse response = service.list(query("vendor:acme"), admin());
+
+        assertEquals(List.of("com/acme/import"),
+                response.topics().stream().map(JobDtos.Topic::topic).toList(),
+                "a vendor scope must not offer platform topics it is not scanning");
     }
 
     @Test
@@ -620,6 +682,11 @@ class JobQueryServiceImplBehaviourTest {
                 null, "created", "desc", false);
     }
 
+    private static JobQuery queryWithStates(String scope, Set<String> states) {
+        return new JobQuery(scope, Set.of(), states, Set.of(), null, null, "", null, null, 10,
+                null, "created", "desc", false);
+    }
+
     private static JobDtos.QueueState queueState(boolean suspended) {
         return new JobDtos.QueueState("queue", suspended, List.of(TOPIC), 2, 0, false, null, null,
                 1, 3, 1000L, "Not processing now: the queue is suspended.");
@@ -786,7 +853,7 @@ class JobQueryServiceImplBehaviourTest {
 
         assertEquals(2, response.jobs().size());
         assertNotNull(response.jobs().get(0).queueState());
-        org.mockito.Mockito.verify(queues, org.mockito.Mockito.times(1)).inspect(any());
+        verify(queues, times(1)).inspect(any());
     }
 
     @Test

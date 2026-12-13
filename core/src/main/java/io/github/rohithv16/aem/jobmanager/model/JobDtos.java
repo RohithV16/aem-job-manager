@@ -141,7 +141,11 @@ public final class JobDtos {
                                String group,
                                // A served-but-empty answer with a reason. Null when there is nothing
                                // to explain; never an error (the request succeeded).
-                               Notice notice) {
+                               Notice notice,
+                               // Per-state counts over the same window BEFORE the state filter is
+                               // applied, so a chip can say how many jobs selecting it would show.
+                               // `summary` stays the counts of the rows actually returned.
+                               Summary stateCounts) {
 
         /** Additive-compatible form: a response written before notices existed. */
         public ListResponse(List<Job> jobs, Summary summary,
@@ -151,7 +155,20 @@ public final class JobDtos {
                             List<String> validStates, Capabilities capabilities, String generatedAt,
                             List<Issue> issues, String group) {
             this(jobs, summary, topicGroups, topics, vendors, topicStatistics, pagination, warnings,
-                    partial, validStates, capabilities, generatedAt, issues, group, null);
+                    partial, validStates, capabilities, generatedAt, issues, group, null,
+                    Summary.empty());
+        }
+
+        /** Form used before per-state counts existed. */
+        public ListResponse(List<Job> jobs, Summary summary,
+                            Map<String, Map<String, String>> topicGroups, List<Topic> topics,
+                            List<Vendor> vendors, List<Map<String, Object>> topicStatistics,
+                            Pagination pagination, List<String> warnings, boolean partial,
+                            List<String> validStates, Capabilities capabilities, String generatedAt,
+                            List<Issue> issues, String group, Notice notice) {
+            this(jobs, summary, topicGroups, topics, vendors, topicStatistics, pagination, warnings,
+                    partial, validStates, capabilities, generatedAt, issues, group, notice,
+                    Summary.empty());
         }
     }
 
@@ -377,6 +394,13 @@ public final class JobDtos {
     }
 
     /**
+     * A page of schedules plus how many were withheld as outside this console's topics. A count that
+     * excludes rows must say so, or the tab looks like it lost work.
+     */
+    public record ScheduledPage(List<ScheduledJob> items, int filteredOut, boolean scopedToConsole) {
+    }
+
+    /**
      * The Parked list: one row per stored record, newest first.
      *
      * <p>{@code canRedrive} is the effective write verdict for the caller: it is true only when
@@ -385,13 +409,6 @@ public final class JobDtos {
      * applies, so the Parked tab can render the Redrive control from the payload instead of
      * guessing from {@code /meta}.</p>
      */
-    /**
-     * A page of schedules plus how many were withheld as outside this console's topics. A count that
-     * excludes rows must say so, or the tab looks like it lost work.
-     */
-    public record ScheduledPage(List<ScheduledJob> items, int filteredOut, boolean scopedToConsole) {
-    }
-
     public record QuarantinePage(List<QuarantineRecord> records, int total, boolean truncated,
                                  List<String> fingerprints, String generatedAt, boolean canRedrive,
                                  int filteredOut) {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { MOTION_KEY, writeStored } from './storage';
 
 /**
  * Motion grammar (F4.1).
@@ -45,6 +46,10 @@ export function readMotionParam(search: string = window.location.search): Motion
 }
 
 export function readStoredMotion(instanceId: string | undefined): MotionLevel | undefined {
+  const global = readGlobalMotion();
+  if (global) {
+    return global;
+  }
   try {
     const value = window.localStorage.getItem(motionStorageKey(instanceId));
     return isMotionLevel(value) ? value : undefined;
@@ -52,6 +57,28 @@ export function readStoredMotion(instanceId: string | undefined): MotionLevel | 
     // Private mode / disabled storage: fall through to the default.
     return undefined;
   }
+}
+
+/** The instance-independent preference, which is what a fresh session reads first. */
+export function readGlobalMotion(): MotionLevel | undefined {
+  try {
+    const raw = window.localStorage.getItem(MOTION_KEY);
+    if (!raw) {
+      return undefined;
+    }
+    const parsed = JSON.parse(raw) as { v?: number; value?: unknown } | null;
+    if (!parsed || parsed.v !== 1 || !isMotionLevel(parsed.value)) {
+      return undefined;
+    }
+    return parsed.value;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Persists the choice for this browser. The address bar is not touched: it carries the open job. */
+export function writeGlobalMotion(level: MotionLevel): void {
+  writeStored(MOTION_KEY, level);
 }
 
 export function writeStoredMotion(instanceId: string | undefined, level: MotionLevel): void {
@@ -204,18 +231,15 @@ export interface MotionPreference {
  */
 export function useMotionPreference(instanceId: string | undefined): MotionPreference {
   const osReduce = useOsReducedMotion();
-  const [requested, setRequested] = useState<MotionLevel>(() => resolveRequestedMotion(readMotionParam(), undefined).level);
-  const [source, setSource] = useState<MotionSource>(() => (readMotionParam() ? 'url' : 'default'));
+  const [requested, setRequested] = useState<MotionLevel>(
+    () => resolveRequestedMotion(undefined, readGlobalMotion()).level);
+  const [source, setSource] = useState<MotionSource>(
+    () => (readGlobalMotion() ? 'stored' : 'default'));
   const instance = useRef(instanceId);
 
   useEffect(() => {
     instance.current = instanceId;
     if (!instanceId) return;
-    if (source === 'url') {
-      // A shared link carries the choice: remember it for the next visit.
-      writeStoredMotion(instanceId, requested);
-      return;
-    }
     if (source !== 'default') return;
     const stored = readStoredMotion(instanceId);
     if (stored && stored !== requested) {
@@ -227,8 +251,9 @@ export function useMotionPreference(instanceId: string | undefined): MotionPrefe
   const set = useCallback((level: MotionLevel) => {
     setRequested(level);
     setSource('user');
+    // Persisted, not put in the address bar: the URL carries the open job only.
+    writeGlobalMotion(level);
     if (instance.current) writeStoredMotion(instance.current, level);
-    writeMotionParam(level);
   }, []);
 
   const effective = resolveEffectiveMotion(requested, osReduce);

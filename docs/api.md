@@ -15,11 +15,16 @@ Where the code lives — grouped by class type, so an endpoint is always the sam
 
 | Package | Contains |
 | --- | --- |
+| `…jobmanager.api` | `ApiResources` (the endpoint catalogue) and `PhaseLog` — the **published** class other bundles compile against |
 | `…jobmanager.api.model` | every Sling Models exporter — reads |
 | `…jobmanager.api.servlet` | every servlet — the write endpoints and the CSV/Prometheus/attestation exports |
-| `…jobmanager.api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy` |
+| `…jobmanager.api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy` |
 | `…jobmanager.api.service` | `ConsoleContext` and `ConsoleContextImpl` |
 | `…jobmanager.service` | every service interface and its implementation, side by side |
+
+The `api` package plus `model`, `audit`, `config`, `security` and `service` are what the bundle
+exports (`core/pom.xml`); `api` is the only package documented as supported API for other bundles —
+see [docs/library-consumers.md](library-consumers.md).
 
 There is no request filter on this tree: the verb split is expressed in each endpoint's own
 registration, and the endpoint's servlet or exporter answers the request.
@@ -195,7 +200,7 @@ The page resource `jcr:content/api/list` has resource type `aem-job-manager/comp
 
 | Parameter | Meaning |
 | --- | --- |
-| `scope` | `custom` (default), `ootb`, `all`, `vendor:<id>`, `site:<id>` (F5.6). `custom` means this console's configured topics only; with no `topicPrefixes`, `topicMappings` or vendor patterns it is **empty on purpose** and says so in `notice` — it never falls through to scanning every topic. `all` is the explicit everything scope and does scan. |
+| `scope` | `custom` (default), `ootb`, `all`, `vendor:<id>`, `site:<id>` (F5.6). `custom` means this console's configured topics only; with no `topicPrefixes`, `topicMappings` or vendor patterns it is **empty on purpose** and says so in `notice` — it never falls through to scanning every topic. `all` is the explicit everything scope and does scan. The `topics[]` array in the response follows the scope: under `all` it lists every topic the job manager reports (plus anything configured), so a platform row can always be selected in the filter; under `custom` and `vendor:` it lists only the topics that scope scans. |
 | `topic` | Exact topic; repeatable |
 | `state` | Normalised bucket: `ACTIVE`, `QUEUED`, `SUCCEEDED`, `FAILED`, `STOPPED`; repeatable. `GIVEN_UP` and `DROPPED` are accepted as **raw-state** filters that narrow the `FAILED` bucket. `states` is accepted as an alias. Any other value is a `400` listing the valid values — it is never silently dropped. |
 | `vendor` | Vendor id filter |
@@ -216,6 +221,7 @@ Response:
 {
   "jobs": [ { "id": "...", "topic": "com/mandg/import", "state": "FAILED", "slingState": "GIVEN_UP", "progressPercent": 25, "...": "..." } ],
   "summary": { "total": 12, "active": 2, "queued": 1, "succeeded": 5, "failed": 3, "stopped": 1 },
+  "stateCounts": { "total": 34, "active": 4, "queued": 2, "succeeded": 19, "failed": 6, "stopped": 3 },
   "topicGroups": { "custom": { "com/mandg/import": "Import" }, "ootb": {} },
   "topics": [],
   "vendors": [],
@@ -229,11 +235,22 @@ Response:
   "notice": null,
   "warnings": [],
   "partial": false,
-  "validStates": ["ACTIVE", "QUEUED", "SUCCEEDED", "FAILED", "STOPPED"],
+  "validStates": ["ACTIVE", "QUEUED", "FAILED", "STOPPED", "SUCCEEDED", "GIVEN_UP", "DROPPED"],
   "capabilities": { "...": "..." },
   "generatedAt": "..."
 }
 ```
+
+`summary` counts **what this response returned** — it is computed after every filter, including
+`state`. `stateCounts` is the opposite: per-state totals for the same request with the `state`
+filter removed, so the status chips can show `12 failed` next to `19 succeeded` instead of zeroing
+every other bucket. When no `state` filter is applied the two are equal. The extra pass that fills
+`stateCounts` runs only when a state filter is present.
+
+`from` and `to` are inclusive; an inverted range (`to` before `from`) is a `400`
+"to must not be before from." — the same answer comes from the CSV export. The audit endpoints are
+the deliberate exception: they swap an inverted range instead of refusing it
+(`GET …/api/audit.model.json?from=…&to=…` with `from > to` returns the range reversed).
 
 ### `notice`: a served-but-empty answer
 
@@ -405,7 +422,9 @@ Every job carries `createdInstance`, `targetInstance` and (when the platform can
 `suspended` is `queue.isSuspended()`, `empty` queues report `pending`/`active` from the queue
 statistics, and `noHandler` is true only when handler discovery is enabled and no registered
 `JobConsumer`/`JobExecutor` claims the topic. The wording is deliberately "not processing now" plus
-a cause - the console never calls a job broken. `REQUEUE` into a suspended queue is refused with
+a cause - the console never calls a job broken. The detail page shows that banner **only for a job
+that is still live**: a `SUCCEEDED`/`FAILED`/`STOPPED` job has left the queue, and the API's
+explanation would describe a queue it is no longer in. `REQUEUE` into a suspended queue is refused with
 `QUEUE_SUSPENDED`.
 
 ### Ownership annotations (F5.6)
@@ -429,16 +448,25 @@ vendorId,site,owner,slaBreached,environment
 
 ## `GET …/api/detail.model.json?id=<jobId>`
 
-Exporter for one job. Returns `phases` (markers from the progress log, plus one card per step from the job's step counter, capped at 40), `progressLog`, `properties`, `duration`, `retryCount`, state
+Exporter for one job. Returns `phases` (markers from the progress log, plus one card per step from
+the job's step counter, capped at 40), `progressLog`, `properties`, `duration`, `retryCount`, state
 flags and `topicLabel`, plus the same `allowedActions` / `blockedReasons` verdict as the list
 endpoint — evaluated for the requesting user, so the detail header and the endpoint agree on which
 buttons exist. A missing or hidden job returns `404` JSON. Opening a detail records a `VIEW`
 audit event when `auditReadOperations` is enabled (off by default).
 
+The line format those phase markers use, and how a job writes one, is documented in
+[phase-log-format.md](phase-log-format.md).
+
 ## `GET …/api/stats.model.json`
 
 Returns `overall` counters, `topics`, `history` snapshots and a small `health` block. Used by the KPI
 band and the 24-hour trend strip.
+
+`overall` is `JobManager`'s instance-wide statistics — it carries
+`{"scope": "instance", …, "note": "…"}` because scope, topic and vendor filters **do not** apply to
+it: the platform reports totals for the whole instance, so a filtered console still shows the
+instance total in that block. The list response's `summary`/`stateCounts` are the filtered view.
 
 ## `GET …/api/audit.model.json`
 
@@ -452,7 +480,7 @@ Administrator only.
 | `jobId` | Exact job id |
 | `outcome` | `OK`, `INTENT`, `PARTIAL`, `BLOCKED`, `STOPPED`, `STOP_REQUESTED`, `RETRIED`, `REMOVED`, `REQUEUED`, `CONFLICT`, `FORBIDDEN`, `ERROR`, `NOT_FOUND` |
 | `requestId` | Exact match on the correlation id carried in `metadata.requestId` (P6-18) |
-| `limit` | 1–5000, default 500 |
+| `limit` | 1–5000, default 500. A non-integer is a `400`, not a silently ignored parameter. |
 
 The range is clamped to 90 days and records are read from newest to oldest.
 
@@ -472,7 +500,8 @@ The response also carries the integrity state (F7.2/F7.3):
   "records": [], "total": 0, "truncated": false,
   "chainHead": "3cecb8e27c3b",
   "chain": { "head": "3cecb8e27c3b", "sealedDay": "2026-12-10", "sealStatus": "SEALED",
-             "sealKeyId": "k-1a2b3c4d", "verifyEndpoint": "…/api/auditverify.model.json?from=&to=" },
+             "sealKeyId": "k-1a2b3c4d",
+             "verifyEndpoint": "/apps/aem-job-manager/content/dashboard/jcr:content/api/auditverify.model.json?from=2026-09-01&bucket=day" },
   "receipts": [ { "id": "…", "buckets": 2, "records": 44, "actor": "admin",
                   "requestedFrom": "2026-09-12", "purgedTo": "2026-09-11",
                   "chainHead": "…", "blocked": 0, "blockedDays": [], "receiptHash": "…" } ],
@@ -603,7 +632,7 @@ Answers "why was this refused" from the **real** gate: the verdict is produced b
 | Parameter | Meaning |
 | --- | --- |
 | `action` | `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE` |
-| `jobId` | The job to judge |
+| `jobId` | The job to judge. `id` is accepted as an alias, so a job id copied out of a URL works. |
 | `user` | Optional. Explain another principal; requires the administrator role |
 
 ```json
@@ -849,8 +878,14 @@ WARN; the `console` check can be CRITICAL, the `platform` check cannot.
 
 ## `GET …/api/metrics.model.json` and `…/api/metrics.prom` (F6.1)
 
-The console's own counters, recorded by a Sling request filter around every endpoint under
-`jcr:content/api`.
+The console's own counters. What is recorded today: audit sink deliveries
+(`aem_jobmanager_sink_events_total`), audit writes, the webhook queue rejections and the
+sampler/snapshot freshness gauges — each incremented by the component that does the work.
+
+**Not recorded today:** `aem_jobmanager_api_calls_total{operation,outcome,tier}` and the
+`aem_jobmanager_api_duration_seconds_*` summary. `ConsoleMetrics.api(...)` has no caller since the
+Sling request filter was removed, so those series render at zero. The label allowlists and
+cardinality limits are in place for when it is re-wired (see `docs/operations.md` §Observability).
 
 - `metrics.model.json` — JSON, viewer role. `series[]` carries one row per non-zero
   `(operation, outcome, tier)` cell plus the fixed counters, with `calls`, `totalMs` and `maxMs`.
@@ -930,15 +965,19 @@ with `checks[]` rows (`PASS` / `WARN` / `FAIL` / `UNKNOWN`, each with a `fix`), 
 - `redaction` — every emitted string goes through the same `JobMapper.redactText` the job detail
   uses. OSGi configuration is not dumped.
 
-## Response header: `X-AJM-Request-Id` (F6.2)
+## Request id `X-AJM-Request-Id` (F6.2)
 
-Every response under `jcr:content/api` carries it, including 401/403. The value is either a UUID or
-the client's `X-AJM-Request-Id` when that value matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`;
-anything else is discarded and replaced. The same id is in the access-log line and in the audit
-record's `metadata.requestId` — including every action row (`STOP`, `RETRY`, `REMOVE`, `REQUEUE`,
-`SCHEDULE`), the `FORBIDDEN` refusal and the SIEM/webhook record — so one grep connects the console
-row, the log and the audit trail. The client idempotency key is recorded alongside it as
-`metadata.idempotencyKey`.
+A request id is resolved for every write and stamped into the audit record's
+`metadata.requestId` — every action row (`STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE`), the
+`FORBIDDEN` refusal and the SIEM/webhook record — so one grep connects the console row to the audit
+trail. The value is either the client's `X-AJM-Request-Id` when it matches
+`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`, or a fresh UUID; anything else is discarded and replaced. The
+client's idempotency key is recorded alongside it as `metadata.idempotencyKey`.
+
+**Not implemented in 1.0:** the same id is *not* returned as a response header and there is no
+access-log line. `RequestCorrelation.begin()`/`complete()` exist for that purpose but nothing calls
+them since the Sling request filter was removed; the correlation that does work is the audit
+metadata. Reading a response's id therefore means reading the audit row, not the header.
 
 ## CSRF
 

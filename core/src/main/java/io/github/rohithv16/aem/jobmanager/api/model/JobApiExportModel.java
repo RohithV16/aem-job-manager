@@ -157,29 +157,23 @@ public class JobApiExportModel {
         Set<String> states = ApiParams.states(request);
         Set<String> rawStates = ApiParams.rawStates(request);
         Integer requested = optionalInt("limit");
-        int effectiveLimit = Math.max(1, Math.min(
+        // Math.clamp (JDK 21) states the intent: one floor, one ceiling, in that order.
+        int effectiveLimit = Math.clamp(
                 requested == null || requested <= 0 ? settings.defaultLimit() : requested,
-                settings.maxLimit()));
+                1, settings.maxLimit());
+        java.time.Instant from = ApiParams.instant(request, "from");
+        java.time.Instant to = ApiParams.instant(request, "to");
+        if (from != null && to != null && to.isBefore(from)) {
+            throw ApiException.badRequest("to must not be before from.");
+        }
         return new JobQuery(scope, topics, states, rawStates, vendor, queue, search,
-                ApiParams.instant(request, "from"), ApiParams.instant(request, "to"),
+                from, to,
                 effectiveLimit, cursor, sort, order, includeDetails, group, fingerprint);
     }
 
     private String param(String name, String fallback) {
         String value = request.getParameter(name);
         return value == null || value.isBlank() ? fallback : value.trim();
-    }
-
-    private int intParam(String name, int fallback) {
-        String value = request.getParameter(name);
-        if (value == null || value.isBlank()) {
-            return fallback;
-        }
-        try {
-            return Integer.parseInt(value.trim());
-        } catch (NumberFormatException exception) {
-            throw ApiException.badRequest(name + " must be an integer.");
-        }
     }
 
     /** M1: null when the caller did not send the parameter, so the server default can apply. */

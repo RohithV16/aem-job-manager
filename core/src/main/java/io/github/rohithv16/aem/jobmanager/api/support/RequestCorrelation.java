@@ -2,6 +2,7 @@ package io.github.rohithv16.aem.jobmanager.api.support;
 
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.api.resource.ResourceResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -39,6 +40,11 @@ public final class RequestCorrelation {
 
     private static final Logger LOG = LoggerFactory.getLogger("io.github.rohithv16.aem.jobmanager.access");
 
+    /** The label used when a value is not known yet: before authentication, before a tier probe. */
+    private static final String UNKNOWN = "unknown";
+    /** The operation label for the CSV export, whether it arrives as an extension or a selector. */
+    private static final String EXPORT = "export";
+
     static final String MDC_REQUEST_ID = "ajmRequestId";
     static final String MDC_ACTOR = "ajmActor";
     static final String MDC_OPERATION = "ajmOperation";
@@ -63,7 +69,9 @@ public final class RequestCorrelation {
     }
 
     static String resolve(SlingHttpServletRequest request) {
-        String supplied = sanitize(request.getHeader(HEADER));
+        // A null request is possible in a unit test or a non-servlet dispatch; no header means a
+        // fresh id, which is the same answer an absent header gets.
+        String supplied = request == null ? null : sanitize(request.getHeader(HEADER));
         return supplied != null ? supplied : UUID.randomUUID().toString();
     }
 
@@ -115,10 +123,10 @@ public final class RequestCorrelation {
             MDC.put(MDC_ACTOR, actor);
             MDC.put(MDC_OUTCOME, outcome);
             MDC.put(MDC_DURATION, Long.toString(duration));
-            MDC.put(MDC_TIER, tier == null ? "unknown" : tier);
-            MDC.put(MDC_INSTANCE, instanceId == null ? "unknown" : instanceId);
-            String line = line(id, actor, operation, outcome, status, duration, tier,
-                    instanceId, path(request));
+            MDC.put(MDC_TIER, tier == null ? UNKNOWN : tier);
+            MDC.put(MDC_INSTANCE, instanceId == null ? UNKNOWN : instanceId);
+            String line = line(new Access(id, actor, operation, outcome, status, duration, tier,
+                    instanceId, path(request)));
             accessLogger().info(line);
         } catch (RuntimeException exception) {
             // Logging must never fail a request. This is the only place that could throw.
@@ -147,7 +155,7 @@ public final class RequestCorrelation {
         if (status >= 400) {
             return "client_error";
         }
-        return "unknown";
+        return UNKNOWN;
     }
 
     /** The operation label, derived from the last path segment and never from a query string. */
@@ -178,14 +186,14 @@ public final class RequestCorrelation {
             String extension = request.getRequestPathInfo() == null ? null
                     : request.getRequestPathInfo().getExtension();
             if ("csv".equalsIgnoreCase(extension)) {
-                return "export";
+                return EXPORT;
             }
             String[] selectors = request.getRequestPathInfo() == null ? null
                     : request.getRequestPathInfo().getSelectors();
             if (selectors != null) {
                 for (String selector : selectors) {
-                    if ("export".equalsIgnoreCase(selector)) {
-                        return "export";
+                    if (EXPORT.equalsIgnoreCase(selector)) {
+                        return EXPORT;
                     }
                 }
             }
@@ -199,23 +207,30 @@ public final class RequestCorrelation {
         return LOG;
     }
 
-    static String line(String requestId, String actor, String operation, String outcome, int status,
-                       long durationMs, String tier, String instanceId, String path) {
+    /**
+     * One access-log line, as a value. Nine positional strings on a call site invite the actor and
+     * the tier to be swapped without a compile error; a record cannot be read in the wrong order.
+     */
+    record Access(String requestId, String actor, String operation, String outcome, int status,
+                  long durationMs, String tier, String instanceId, String path) {
+    }
+
+    static String line(Access access) {
         StringBuilder json = new StringBuilder(320);
         json.append('{');
         field(json, "ts", Instant.now().toString(), true);
         field(json, "level", "INFO", false);
         field(json, "logger", "io.github.rohithv16.aem.jobmanager.access", false);
         field(json, "msg", "api.request", false);
-        field(json, "requestId", requestId, false);
-        field(json, "actor", actor, false);
-        field(json, "operation", operation, false);
-        field(json, "outcome", outcome, false);
-        json.append(",\"status\":").append(status);
-        json.append(",\"durationMs\":").append(durationMs);
-        field(json, "tier", tier, false);
-        field(json, "instanceId", instanceId, false);
-        field(json, "path", path, false);
+        field(json, "requestId", access.requestId(), false);
+        field(json, "actor", access.actor(), false);
+        field(json, "operation", access.operation(), false);
+        field(json, "outcome", access.outcome(), false);
+        json.append(",\"status\":").append(access.status());
+        json.append(",\"durationMs\":").append(access.durationMs());
+        field(json, "tier", access.tier(), false);
+        field(json, "instanceId", access.instanceId(), false);
+        field(json, "path", access.path(), false);
         json.append('}');
         return json.toString();
     }
@@ -274,10 +289,14 @@ public final class RequestCorrelation {
 
     private static String actor(SlingHttpServletRequest request) {
         try {
-            String user = request.getResourceResolver().getUserID();
-            return user == null || user.isBlank() ? "unknown" : user;
+            // getResourceResolver() is null for a request that has not been bound to a repository
+            // resource — a unit-test stand-in, or a dispatch that never reached Sling. The catch
+            // below would not see it: the NPE was on the call, not on the id lookup.
+            ResourceResolver resolver = request.getResourceResolver();
+            String user = resolver == null ? null : resolver.getUserID();
+            return user == null || user.isBlank() ? UNKNOWN : user;
         } catch (RuntimeException exception) {
-            return "unknown";
+            return UNKNOWN;
         }
     }
 

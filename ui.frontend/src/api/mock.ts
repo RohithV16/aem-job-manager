@@ -244,7 +244,7 @@ export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
     },
     warnings: [],
     partial: false,
-    validStates: ['ACTIVE', 'QUEUED', 'FAILED', 'STOPPED', 'SUCCEEDED'],
+    validStates: ['ACTIVE', 'QUEUED', 'FAILED', 'STOPPED', 'SUCCEEDED', 'GIVEN_UP', 'DROPPED'],
     capabilities,
     generatedAt: new Date().toISOString(),
   };

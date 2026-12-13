@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -42,25 +43,42 @@ public class ElevationServiceImpl implements ElevationService {
     @Reference
     private JobManagerSettings settings;
 
-    private volatile State cached;
-    private volatile long checkedAt;
+    /**
+     * One immutable pair, published as a unit. Two volatile fields would let a reader observe a
+     * fresh state next to a stale timestamp - the cache would answer "not expired yet" about a
+     * record it just read.
+     */
+    private record Snapshot(State state, long readAt) {
+        static final Snapshot EMPTY = new Snapshot(null, 0L);
+    }
+
+    private volatile Snapshot cache = Snapshot.EMPTY;
 
     @Override
     public State active() {
+        Snapshot snapshot = cache;
         long now = System.currentTimeMillis();
-        if (now - checkedAt < CACHE_MS) {
-            State value = cached;
-            return value != null && value.active() ? value : null;
+        if (now - snapshot.readAt() < CACHE_MS) {
+            return activeOrNull(snapshot.state());
         }
         State read = read();
-        cached = read;
-        checkedAt = now;
-        return read != null && read.active() ? read : null;
+        cache = new Snapshot(read, now);
+        return activeOrNull(read);
+    }
+
+    private static State activeOrNull(State value) {
+        return value != null && value.active() ? value : null;
+    }
+
+    /** Publishes a freshly read state, or an empty cache after a write invalidated it. */
+    private void remember(State state) {
+        cache = new Snapshot(state, System.currentTimeMillis());
     }
 
     @Override
     public State grant(String actor, String reason, String ticket, int minutes) {
-        int bounded = Math.max(MIN_MINUTES, Math.min(minutes, Math.min(MAX_MINUTES, settings.maxElevationMinutes())));
+        int ceiling = Math.clamp(settings.maxElevationMinutes(), MIN_MINUTES, MAX_MINUTES);
+        int bounded = Math.clamp(minutes, MIN_MINUTES, ceiling);
         Instant now = Instant.now();
         Instant expires = now.plusSeconds(bounded * 60L);
         ResourceResolver resolver = serviceResolver();
@@ -95,8 +113,7 @@ public class ElevationServiceImpl implements ElevationService {
             }
             resolver.commit();
             State state = new State(id, actor, reason, ticket, now, expires);
-            cached = state;
-            checkedAt = System.currentTimeMillis();
+            remember(state);
             return state;
         } catch (PersistenceException exception) {
             resolver.revert();
@@ -124,8 +141,7 @@ public class ElevationServiceImpl implements ElevationService {
             values.put("revokedAt", Date.from(Instant.now()));
             values.put("revokedBy", actor == null ? "" : actor);
             resolver.commit();
-            cached = null;
-            checkedAt = System.currentTimeMillis();
+            remember(null);
             return true;
         } catch (PersistenceException exception) {
             resolver.revert();
@@ -151,22 +167,16 @@ public class ElevationServiceImpl implements ElevationService {
             Date expiresAt = values.get("expiresAt", Date.class);
             Date revokedAt = values.get("revokedAt", Date.class);
             if (revokedAt != null) {
-                // Revoked early: the record is history, not state. Remove it so a later grant starts
+                // Revoked early: the record is history, not state. Clear it so a later grant starts
                 // from a clean node.
-                resolver.delete(node);
-                resolver.commit();
-                cached = null;
-                checkedAt = System.currentTimeMillis();
+                clearRecord(resolver, node);
                 return null;
             }
             if (expiresAt == null || expiresAt.toInstant().isAfter(Instant.now())) {
                 return null;
             }
             State lapsed = state(values, expiresAt.toInstant());
-            resolver.delete(node);
-            resolver.commit();
-            cached = null;
-            checkedAt = System.currentTimeMillis();
+            clearRecord(resolver, node);
             return lapsed;
         } catch (PersistenceException exception) {
             resolver.revert();
@@ -197,6 +207,31 @@ public class ElevationServiceImpl implements ElevationService {
         } finally {
             resolver.close();
         }
+    }
+
+    /**
+     * Empties the elevation record without removing the node.
+     *
+     * <p>Deleting it needs {@code jcr:removeChildNodes} on {@code /var/aem-job-manager}, i.e. the
+     * right to delete <em>any</em> child of the store — the audit and receipt trees included. The
+     * service users deliberately do not have that, so a delete fails with
+     * {@code OakAccess0000: Access denied} and the record is never expired. Clearing the properties
+     * empties the record with the write permission the user already holds on the node itself, and
+     * {@link #readState} already treats a record with no {@code expiresAt} as "no elevation".</p>
+     */
+    private void clearRecord(ResourceResolver resolver, Resource node) throws PersistenceException {
+        ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
+        if (values == null) {
+            throw new PersistenceException("The elevation record is not modifiable.");
+        }
+        for (String name : new ArrayList<>(values.keySet())) {
+            // jcr:primaryType and mixins are protected; the record is the other properties.
+            if (!name.startsWith("jcr:") && !name.startsWith("rep:")) {
+                values.remove(name);
+            }
+        }
+        resolver.commit();
+        remember(null);
     }
 
     private State readState(Resource node) {

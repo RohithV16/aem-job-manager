@@ -67,6 +67,13 @@ public class ExplainModel {
     @OSGiService
     private JobControlService controlService;
 
+    private static final String KEY_FACTS_ONLY = "factsOnly";
+    private static final String KEY_ALLOWED = "allowed";
+    private static final String KEY_REASON = "reason";
+    private static final String KEY_FAILING_CHECK = "failingCheck";
+    private static final String KEY_MESSAGE = "message";
+    private static final String KEY_SOURCE = "source";
+
     private Map<String, Object> data = Map.of();
 
     @PostConstruct
@@ -138,7 +145,7 @@ public class ExplainModel {
             body.put("generatedAt", Instant.now().toString());
             body.put("subject", subjectBody);
             body.put("context", contextBody);
-            body.put("verdict", verdict(capabilities, request, settings));
+            body.put("verdict", verdict(capabilities, request));
             response.setStatus(200);
             data = body;
         } catch (ApiException exception) {
@@ -153,20 +160,15 @@ public class ExplainModel {
      * object that refuses the action - not a second opinion.
      */
     private Map<String, Object> verdict(JobDtos.Capabilities capabilities,
-                                        SlingHttpServletRequest request, JobManagerSettings settings) {
+                                        SlingHttpServletRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
         String action = ApiSupport.param(request, "action", null);
-        String jobId = ApiSupport.param(request, "jobId", null);
+        // `id` is what /detail takes; accepting it here keeps one job identifier across the API.
+        String jobId = ApiSupport.param(request, "jobId", ApiSupport.param(request, "id", null));
         body.put("action", action);
         body.put("jobId", jobId);
         if (action == null || jobId == null) {
-            body.put("factsOnly", true);
-            body.put("allowed", null);
-            body.put("reason", null);
-            body.put("failingCheck", null);
-            body.put("message", "Supply action and jobId to derive a verdict; the facts above are "
-                    + "everything this endpoint can state without running the gate.");
-            return body;
+            return factsOnly(body, null, missingParameterMessage(action, jobId));
         }
         try {
             JobDtos.ActionRequest actionRequest = new JobDtos.ActionRequest(action,
@@ -175,44 +177,64 @@ public class ExplainModel {
             JobDtos.ActionPlanItem item = plan.items().isEmpty() ? null : plan.items().get(0);
             boolean allowed = item != null && item.allowed();
             String reason = item == null ? null : item.reason();
-            body.put("factsOnly", false);
-            body.put("allowed", allowed);
-            body.put("reason", reason);
-            body.put("failingCheck", allowed ? null : failingCheck(reason, capabilities, settings));
-            body.put("message", allowed
+            body.put(KEY_FACTS_ONLY, false);
+            body.put(KEY_ALLOWED, allowed);
+            body.put(KEY_REASON, reason);
+            body.put(KEY_FAILING_CHECK, allowed ? null : failingCheck(reason, capabilities));
+            body.put(KEY_MESSAGE, allowed
                     ? "The gate allows this action; if the request still failed, the refusal happened "
                     + "after the gate (job state changed, queue suspended, or the write itself)."
                     : message(reason, action));
             body.put("previousState", item == null ? null : item.previousState());
             body.put("slingState", item == null ? null : item.slingState());
-            body.put("source", "JobControlService.plan (the same gate POST /api/action applies)");
+            body.put(KEY_SOURCE, "JobControlService.plan (the same gate POST /api/action applies)");
             return body;
         } catch (ApiException exception) {
-            body.put("factsOnly", true);
-            body.put("allowed", null);
-            body.put("reason", null);
-            body.put("failingCheck", "INVALID_REQUEST");
-            body.put("message", "The gate could not be run: " + exception.getMessage());
-            body.put("source", "none");
-            return body;
+            return factsOnly(body, "INVALID_REQUEST",
+                    "The gate could not be run: " + exception.getMessage());
         } catch (RuntimeException exception) {
-            body.put("factsOnly", true);
-            body.put("allowed", null);
-            body.put("reason", null);
-            body.put("failingCheck", "GATE_UNAVAILABLE");
-            body.put("message", "The gate could not be run: " + exception.getClass().getSimpleName()
+            return factsOnly(body, "GATE_UNAVAILABLE",
+                    "The gate could not be run: " + exception.getClass().getSimpleName()
                     + ". No verdict is stated.");
-            body.put("source", "none");
-            return body;
         }
+    }
+
+    /**
+     * Names exactly what the caller still has to send. Answering "supply action and jobId" to a
+     * request that already supplied the job reads as a bug in the endpoint, not as guidance.
+     */
+    private static String missingParameterMessage(String action, String jobId) {
+        if (action == null && jobId == null) {
+            return "Supply action and jobId to derive a verdict; the facts above are everything this "
+                    + "endpoint can state without running the gate.";
+        }
+        if (action == null) {
+            return "Supply action to derive a verdict for job " + jobId + "; without it there is "
+                    + "nothing for the gate to decide.";
+        }
+        return "Supply jobId to derive a verdict for action " + action + ".";
+    }
+
+    /**
+     * The no-verdict shape: the facts stay, and every verdict field says explicitly that none was
+     * derived. One writer for that shape means the three refusal paths cannot drift apart.
+     */
+    private static Map<String, Object> factsOnly(Map<String, Object> body, String failingCheck,
+                                                 String message) {
+        body.put(KEY_FACTS_ONLY, true);
+        body.put(KEY_ALLOWED, null);
+        body.put(KEY_REASON, null);
+        body.put(KEY_FAILING_CHECK, failingCheck);
+        body.put(KEY_MESSAGE, message);
+        body.put(KEY_SOURCE, "none");
+        return body;
     }
 
     /**
      * Maps the policy's own reason code to the fact that produced it, so the answer names the input
      * rather than only the verdict.
      */
-    static String failingCheck(String reason, JobDtos.Capabilities capabilities,
-                               JobManagerSettings settings) {
+    static String failingCheck(String reason, JobDtos.Capabilities capabilities) {
         if (reason == null) {
             return null;
         }

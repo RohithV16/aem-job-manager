@@ -254,6 +254,11 @@ export interface RedriveResponse {
 export interface ListResponse {
   jobs: Job[];
   summary: Summary;
+  /**
+   * Counts per state over the same window before the state filter, so a KPI chip can say how many
+   * jobs selecting it would show. `summary` counts only the rows this response returned.
+   */
+  stateCounts?: Summary;
   topicGroups: Record<string, Record<string, string>>;
   topics: Topic[];
   vendors: Vendor[];
@@ -261,7 +266,8 @@ export interface ListResponse {
   pagination: Pagination;
   warnings: string[];
   partial: boolean;
-  validStates: JobState[];
+  /** Seven values: the five normalised buckets plus the raw states FAILED folds together. */
+  validStates: StateFilter[];
   capabilities: Capabilities;
   generatedAt: string;
   /** F2.4: present when group=fingerprint. */

@@ -1,4 +1,5 @@
 import type { StateFilter } from '../api/types';
+import { FILTERS_KEY, readStored, writeStored } from './storage';
 
 export type Range = '1h' | '6h' | '24h' | '7d' | 'all';
 
@@ -137,16 +138,90 @@ export function filtersFromQuery(query: string): Filters {
   return parseFilters(new URLSearchParams(query));
 }
 
+/**
+ * Canonicalise anything that claims to be filters — a stored object, a hand-edited value, an older
+ * shape. Round-tripping through the same parameter bag the URL used means there is exactly one
+ * validator (`parseFilters`): an unknown state, a bad range or a negative page size falls back to
+ * its default instead of reaching the query.
+ */
+export function coerceFilters(value: unknown): Filters {
+  if (!value || typeof value !== 'object') {
+    return defaultFilters;
+  }
+  const source = value as Record<string, unknown>;
+  const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const flags = (v: unknown): boolean => v === true;
+  const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  const many = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((item): item is string => typeof item === 'string' && item !== '') : [];
+
+  const params = new URLSearchParams();
+  applyFilters(params, {
+    scope: text(source.scope) || defaultFilters.scope,
+    topics: many(source.topics),
+    states: many(source.states) as StateFilter[],
+    rawStates: many(source.rawStates) as StateFilter[],
+    vendor: text(source.vendor),
+    q: text(source.q),
+    range: (text(source.range) || defaultFilters.range) as Range,
+    from: text(source.from),
+    to: text(source.to),
+    site: text(source.site),
+    owner: text(source.owner),
+    slaOnly: flags(source.slaOnly),
+    group: text(source.group),
+    sort: text(source.sort) || defaultFilters.sort,
+    order: (text(source.order) || defaultFilters.order) as Filters['order'],
+    pageSize: count(source.pageSize),
+    triage: text(source.triage),
+  });
+  return parseFilters(params);
+}
+
+/**
+ * The filters to show on load: what this browser last had, otherwise the pristine defaults.
+ *
+ * There is deliberately no "first run looks nice" branch — an operator's first visit has no state
+ * filters, which is the behaviour the console is expected to open with. Persistence is what makes a
+ * *returning* visit land where it left off.
+ */
 export function readFilters(): Filters {
-  return parseFilters(new URLSearchParams(window.location.search));
+  const stored = readStored<unknown>(FILTERS_KEY);
+  return stored === null ? defaultFilters : coerceFilters(stored);
 }
 
 export function writeFilters(filters: Filters): void {
+  writeStored(FILTERS_KEY, filters);
+  stripFiltersFromUrl();
+}
+
+/** Filters carried by a link written before state moved to storage. */
+export function legacyFiltersFromUrl(search: string): Filters | null {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const present = FILTER_KEYS.some((key) => params.has(key));
+  return present ? parseFilters(params) : null;
+}
+
+/**
+ * Removes every console-owned parameter from the address bar, leaving anything else alone —
+ * `mock` and a link's other flags survive. The console's state is in storage; the URL carries the
+ * open job, so filters, the triage view and the motion preference have no business in it.
+ */
+export function stripFiltersFromUrl(): void {
   const params = new URLSearchParams(window.location.search);
-  applyFilters(params, filters);
+  let changed = false;
+  [...FILTER_KEYS, 'view', 'motion'].forEach((key) => {
+    if (params.has(key)) {
+      params.delete(key);
+      changed = true;
+    }
+  });
+  if (!changed) {
+    return;
+  }
   const query = params.toString();
-  const url = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-  window.history.replaceState(null, '', url);
+  window.history.replaceState(null, '',
+    `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
 }
 
 export function rangeStart(range: Range): string | undefined {

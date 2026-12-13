@@ -12,6 +12,7 @@ import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.audit.LegalHold;
 import io.github.rohithv16.aem.jobmanager.audit.LegalHoldService;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.audit.AuditDates;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.models.annotations.Exporter;
@@ -80,7 +81,7 @@ public class AuditModel {
             // F7.2: the head is truncated on purpose - the full value is on the verify endpoint.
             String head = auditService.headHash();
             body.put("chainHead", AuditChain.shortHash(head));
-            LocalDate today = LocalDate.now();
+            LocalDate today = AuditDates.today();
             LocalDate yesterday = today.minusDays(1);
             AuditChain.Seal seal = auditService.sealOf(yesterday);
             Map<String, Object> chain = new LinkedHashMap<>();
@@ -88,7 +89,12 @@ public class AuditModel {
             chain.put("sealedDay", yesterday.toString());
             chain.put("sealStatus", seal == null ? "UNSEALED" : "SEALED");
             chain.put("sealKeyId", seal == null ? null : seal.keyId());
-            chain.put("verifyEndpoint", "…/api/auditverify.model.json?from=&to=");
+            // A caller must be able to follow this, so it is a path it can actually request - not a
+            // display string with an ellipsis in it.
+            String selfPath = request.getResource().getPath();
+            String verifyPath = selfPath.substring(0, selfPath.lastIndexOf('/') + 1)
+                    + "auditverify.model.json?from=&to=";
+            chain.put("verifyEndpoint", verifyPath);
             body.put("chain", chain);
             body.put("receipts", auditService.receipts(10));
             List<JobDtos.LegalHoldView> holdViews = new ArrayList<>();

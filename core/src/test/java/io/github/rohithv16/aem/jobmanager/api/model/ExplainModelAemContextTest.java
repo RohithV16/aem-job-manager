@@ -129,12 +129,26 @@ class ExplainModelAemContextTest {
         Map<String, Object> first = (Map<String, Object>) noAction.getData().get("verdict");
         assertEquals(Boolean.TRUE, first.get("factsOnly"));
         assertNull(first.get("allowed"));
-        assertTrue(first.get("message").toString().contains("Supply action and jobId"));
+        // Name what is missing. Telling a caller who supplied jobId to supply jobId reads as a bug.
+        assertTrue(first.get("message").toString().contains("Supply action to derive a verdict for job job-1"),
+                first.get("message").toString());
 
         ExplainModel noJob = request(Map.of("action", "STOP")).adaptTo(ExplainModel.class);
         @SuppressWarnings("unchecked")
         Map<String, Object> second = (Map<String, Object>) noJob.getData().get("verdict");
         assertEquals(Boolean.TRUE, second.get("factsOnly"));
+        assertTrue(second.get("message").toString().contains("Supply jobId to derive a verdict for action STOP"),
+                second.get("message").toString());
+    }
+
+    @Test
+    void theIdParameterIsAcceptedLikeTheDetailEndpoint() {
+        ExplainModel model = request(Map.of("id", "2026/12/13/job-9", "action", "STOP"))
+                .adaptTo(ExplainModel.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> verdict = (Map<String, Object>) model.getData().get("verdict");
+        assertEquals("2026/12/13/job-9", verdict.get("jobId"));
+        assertEquals(Boolean.FALSE, verdict.get("factsOnly"));
     }
 
     @Test
@@ -309,22 +323,22 @@ class ExplainModelAemContextTest {
     @Test
     void everyReasonCodeMapsToTheInputThatProducedIt() {
         assertEquals("readOnlyMode (and no live elevation)",
-                ExplainModel.failingCheck(JobActionPolicy.READ_ONLY, admin(), settings));
+                ExplainModel.failingCheck(JobActionPolicy.READ_ONLY, admin()));
         assertEquals("role operator is below the role this action needs",
-                ExplainModel.failingCheck(JobActionPolicy.ROLE_TOO_LOW, operator(), settings));
+                ExplainModel.failingCheck(JobActionPolicy.ROLE_TOO_LOW, operator()));
         assertEquals("the per-action switch for this action is off",
-                ExplainModel.failingCheck(JobActionPolicy.ACTION_DISABLED, admin(), settings));
+                ExplainModel.failingCheck(JobActionPolicy.ACTION_DISABLED, admin()));
         assertEquals("allowOotbOperations=false and the topic is not custom",
-                ExplainModel.failingCheck(JobActionPolicy.OOTB_PROTECTED, admin(), settings));
+                ExplainModel.failingCheck(JobActionPolicy.OOTB_PROTECTED, admin()));
         assertEquals("the job's own state / queue",
-                ExplainModel.failingCheck(JobActionPolicy.STATE_NOT_STOPPABLE, admin(), settings));
+                ExplainModel.failingCheck(JobActionPolicy.STATE_NOT_STOPPABLE, admin()));
         assertEquals("the job's own state / queue",
-                ExplainModel.failingCheck(JobActionPolicy.QUEUE_SUSPENDED, admin(), settings));
+                ExplainModel.failingCheck(JobActionPolicy.QUEUE_SUSPENDED, admin()));
         assertEquals("the job id does not resolve on this instance",
-                ExplainModel.failingCheck(JobActionPolicy.NOT_FOUND, admin(), settings));
+                ExplainModel.failingCheck(JobActionPolicy.NOT_FOUND, admin()));
         assertEquals("the action policy returned SOMETHING_NEW",
-                ExplainModel.failingCheck("SOMETHING_NEW", admin(), settings));
-        assertNull(ExplainModel.failingCheck(null, admin(), settings));
+                ExplainModel.failingCheck("SOMETHING_NEW", admin()));
+        assertNull(ExplainModel.failingCheck(null, admin()));
     }
 
     @Test

@@ -36,11 +36,13 @@ import java.util.Set;
 })
 public class ListCsvServlet extends ApiServlet {
 
+    // The servlet base class is Serializable; these are container-provided references, not state
+    // that belongs in that stream.
     @Reference
-    private JobQueryService queryService;
+    private transient JobQueryService queryService;
 
     @Reference
-    private ConsoleContext context;
+    private transient ConsoleContext context;
 
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
@@ -60,8 +62,7 @@ public class ListCsvServlet extends ApiServlet {
             StringBuilder csv = new StringBuilder();
             csv.append("id,topic,topicLabel,state,slingState,created,finished,durationMs,queue,retryCount,"
                     + "vendorId,site,owner,slaBreached,environment\n");
-            String environment = context.environment().unresolved() ? "unresolved"
-                    : context.environment().configured() ? context.environment().label() : "unconfigured";
+            String environment = environmentLabel();
             for (JobDtos.Job job : page.jobs()) {
                 csv.append(escape(job.id())).append(',')
                         .append(escape(job.topic())).append(',')
@@ -104,9 +105,13 @@ public class ListCsvServlet extends ApiServlet {
         int limit = requested == null || requested <= 0 ? maxRows : requested;
         Set<String> topics = ApiParams.values(request, "topic");
         ApiParams.requireKnownStates(request);
+        java.time.Instant from = ApiParams.instant(request, "from");
+        java.time.Instant to = ApiParams.instant(request, "to");
+        if (from != null && to != null && to.isBefore(from)) {
+            throw ApiException.badRequest("to must not be before from.");
+        }
         return new JobQuery(scope, topics, ApiParams.states(request), ApiParams.rawStates(request),
-                vendor, queue, search, ApiParams.instant(request, "from"),
-                ApiParams.instant(request, "to"), limit, null,
+                vendor, queue, search, from, to, limit, null,
                 ApiSupport.param(request, "sort", "created"), ApiSupport.param(request, "order", "desc"),
                 false, ApiSupport.param(request, "group", null),
                 ApiSupport.param(request, "fingerprint", null));
@@ -122,5 +127,17 @@ public class ListCsvServlet extends ApiServlet {
         }
         String escaped = safe.replace("\"", "\"\"");
         return escaped.contains(",") || escaped.contains("\"") ? "\"" + escaped + "\"" : escaped;
+    }
+
+    /**
+     * The stamp every row carries: the configured label, or why there is not one. Three states, so
+     * a reader of the CSV can tell "this instance has no environment configured" from "the stamp
+     * could not be resolved".
+     */
+    private String environmentLabel() {
+        if (context.environment().unresolved()) {
+            return "unresolved";
+        }
+        return context.environment().configured() ? context.environment().label() : "unconfigured";
     }
 }

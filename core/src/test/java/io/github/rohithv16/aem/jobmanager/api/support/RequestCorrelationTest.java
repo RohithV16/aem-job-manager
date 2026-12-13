@@ -104,8 +104,8 @@ class RequestCorrelationTest {
 
     @Test
     void theLogLineIsValidJsonAndEscapesHostilePaths() throws Exception {
-        String line = RequestCorrelation.line("id-1", "admin", "meta", "success", 200, 12,
-                "author", "pod-a", "/api/\"weird\"\\path");
+        String line = RequestCorrelation.line(new RequestCorrelation.Access(
+                "id-1", "admin", "meta", "success", 200, 12, "author", "pod-a", "/api/\"weird\"\\path"));
         assertTrue(line.startsWith("{") && line.endsWith("}"));
         @SuppressWarnings("unchecked")
         Map<String, Object> parsed = Json.MAPPER.readValue(line, Map.class);

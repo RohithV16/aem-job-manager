@@ -158,7 +158,8 @@
         "generatedAt",
         "issues",
         "group",
-        "notice"
+        "notice",
+        "stateCounts"
       ]
     },
     {

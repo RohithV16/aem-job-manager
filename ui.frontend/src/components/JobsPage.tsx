@@ -252,6 +252,13 @@ export function JobsPage({
 
   const data = feed.data;
   const summary = data?.summary ?? emptySummary;
+  /**
+   * The KPI chips are facet counts, not the result of the current query: selecting Failed must not
+   * blank out Succeeded/Queued, or the strip can no longer be used to navigate between states.
+   * `stateCounts` is the same window counted before the state filter; `summary` stays the footer's
+   * "showing N matching jobs".
+   */
+  const chipCounts = data?.stateCounts && data.stateCounts.total > 0 ? data.stateCounts : summary;
   // The flattened pages — every row loaded so far, not just page 0.
   const jobs = feed.jobs;
   const capabilities: Capabilities = data?.capabilities ?? meta.capabilities;
@@ -899,7 +906,7 @@ export function JobsPage({
 
         {segment === 'now' ? (<>
         <KpiStrip
-          summary={summary}
+          summary={chipCounts}
           states={filters.states}
           onToggleState={toggleState}
           onClearStates={() => onFilters({ ...filters, states: [] })}
@@ -1271,7 +1278,7 @@ export function JobsPage({
                   <div role="columnheader" aria-label="Actions" />
                 </div>
                 {(scheduledQuery.data?.items ?? []).map((item) => (
-                  <div key={item.id} className="ajm-table__row" role="row" style={{ gridTemplateColumns: 'minmax(220px, 1fr) 200px 120px 120px' }}>
+                  <div key={item.id} className="ajm-table__row ajm-table__row--static" role="row" style={{ gridTemplateColumns: 'minmax(220px, 1fr) 200px 120px 120px' }}>
                     <div role="cell" className="ajm-table__topic">
                       <strong>{item.topicLabel}</strong>
                       <span className="ajm-mono" title={item.topic}>{item.topic}</span>
@@ -1328,7 +1335,7 @@ export function JobsPage({
                   <div role="columnheader" aria-label="Actions" />
                 </div>
                 {(parkedQuery.data?.records ?? []).map((record) => (
-                  <div key={record.id} className="ajm-table__row" role="row" style={{ gridTemplateColumns: 'minmax(220px, 1fr) 180px 150px 120px' }}>
+                  <div key={record.id} className="ajm-table__row ajm-table__row--static" role="row" style={{ gridTemplateColumns: 'minmax(220px, 1fr) 180px 150px 120px' }}>
                     <div role="cell" className="ajm-table__topic">
                       <strong>{record.topicLabel || record.topic}</strong>
                       <span className="ajm-mono" title={record.id}>{shortId(record.jobId)} · {record.fingerprint}</span>

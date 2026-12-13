@@ -276,7 +276,8 @@ export function JobDetailPage({
             ) : null}
           </header>
 
-          {job.queueState && (job.queueState.suspended || job.queueState.noHandler || job.queueState.explanation) ? (
+          {!job.terminal && job.queueState
+            && (job.queueState.suspended || job.queueState.noHandler || job.queueState.explanation) ? (
             <div className="ajm-banner ajm-banner--warning" role="status" data-queue-state={job.queueState.name}>
               <AlertTriangle size={16} />
               <div>

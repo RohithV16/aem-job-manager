@@ -12,6 +12,7 @@ import io.github.rohithv16.aem.jobmanager.audit.LegalHold;
 import io.github.rohithv16.aem.jobmanager.audit.LegalHoldService;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.util.Json;
+import io.github.rohithv16.aem.jobmanager.audit.AuditDates;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.osgi.service.component.annotations.Component;
@@ -69,7 +70,7 @@ public class HoldServlet extends ApiServlet {
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
             requireAdmin(capabilities);
-            LocalDate today = LocalDate.now();
+            LocalDate today = AuditDates.today();
             List<JobDtos.LegalHoldView> views = new ArrayList<>();
             for (LegalHold hold : holds.holds()) {
                 views.add(view(hold, today));
@@ -137,7 +138,7 @@ public class HoldServlet extends ApiServlet {
                         "Scope " + hold.scope())), ApiSupport.consoleUrl(request, context));
             }
             noStore(response);
-            writeJson(response, 200, Map.of("hold", view(hold, LocalDate.now()),
+            writeJson(response, 200, Map.of("hold", view(hold, AuditDates.today()),
                     "auditRecorded", true));
         } catch (ApiException exception) {
             writeError(response, exception);

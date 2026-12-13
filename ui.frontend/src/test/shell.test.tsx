@@ -409,7 +409,10 @@ describe('the address bar owns the view', () => {
     expect(screen.getByText('No application topics are registered on this instance.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all topics' }));
-    await waitFor(() => expect(window.location.search).toContain('scope=all'));
+    // Scope is console state now: it is persisted, not put in the address bar.
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters'))
+      .toContain('"scope":"all"'));
+    expect(window.location.search).toBe('');
   });
 
   it('reports a failed list request with a retry', async () => {

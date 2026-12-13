@@ -52,8 +52,8 @@
       <h1 id="hero-title">See every Sling job, know why it is stuck, and act on it without&nbsp;opening five browser tabs.</h1>
       <p class="lead">AEM Job Manager is one page inside AEM that makes the Sling job queue visible, explainable and controllable: the asynchronous work behind asset processing, replication, workflows and vendor integrations.</p>
       <div class="actions">
-        <a class="btn btn--primary" href="../docs/architecture.md">Read the docs</a>
-        <a class="btn" href="../docs/api.md">See the API</a>
+        <a class="btn btn--primary" href="#capabilities">What it does</a>
+        <a class="btn" href="#integrate">How it installs</a>
       </div>
       <p class="fineprint">Read-only on a fresh install. Ships as an OSGi bundle and a content package. No external service at runtime.</p>
     </div>
@@ -95,7 +95,7 @@
       <header class="section__head">
         <p class="eyebrow">What you get</p>
         <h2 id="capabilities-title">The whole console, in four verbs.</h2>
-        <p class="section__lead">All 57 planned features across eight phases are built. They group the way an operator works: see the queue, act on it once, prove what happened, and run the console as a service.</p>
+        <p class="section__lead">54 of the 57 planned features shipped across eight phases; three were cut before release (federation, the extension SPI, tenant profiles). The ones that shipped group the way an operator works: see the queue, act on it once, prove what happened, and run the console as a service.</p>
       </header>
       <div class="grid grid--2">
         <article class="card card--numbered">
@@ -103,11 +103,12 @@
           <h3>Read the queue without guessing</h3>
           <ul class="checklist">
             <li>A <strong>triage lane</strong> over the loaded window: Failed, Retries exhausted, No progress observed, Queued too long. One click applies the server preset and refines the loaded rows.</li>
-            <li><strong>Saved views</strong> stored per instance: a view restores every filter dimension it was saved with, and the URL is shareable.</li>
+            <li><strong>A scope selector</strong> — Application jobs, Platform jobs, All jobs or one vendor — plus the status chips and the Scheduled and Parked tabs, so "platform" rows can be isolated from yours.</li>
+            <li><strong>Saved views</strong> stored per instance: a view restores every filter dimension it was saved with. The address bar names only the open job, not the filters.</li>
             <li><strong>Keyset pagination</strong>: the opaque <code>nextCursorToken</code> seeks past the last row instead of slicing an offset, and an expired cursor resets the list with a notice.</li>
             <li><strong>Failure clustering</strong> by fingerprint: topic + exception class + normalised message + queue collapse into one issue row with a sample job and a count.</li>
             <li>A <strong>keyboard model</strong>: roving tabindex, arrows, Home/End, PageUp/PageDown, Enter to open, Space to select, <code>/</code> for search and <kbd>⌘K</kbd> for the command palette.</li>
-            <li>A <strong>full-page detail</strong> with phase cards derived from the job's own step counter, the progress log, properties and a metadata sidebar.</li>
+            <li>A <strong>full-page detail</strong> with phase cards from the progress log and the job's step counter, plus properties and a metadata sidebar.</li>
             <li><strong>Ownership annotations</strong> from a registry: <code>site</code>, <code>owner</code> and <code>slaBreached</code>, resolved by longest topic prefix. Annotation only — it never gates a write.</li>
           </ul>
         </article>
@@ -146,11 +147,9 @@
             <li>A <strong>diagnostics</strong> endpoint with role derivation, 15 <code>hasPermission</code> probes run as each split service user, and a sandboxed audit-write probe that leaves no residue.</li>
             <li><strong>Prometheus metrics</strong> at <code>metrics.prom</code> plus the same counters as JSON, from a fixed-size label allowlist.</li>
             <li><strong>Pluggable sinks</strong>: JCR (default), NDJSON logger and an HMAC-signed webhook; the durable JCR commit — not a sink — gates the write.</li>
-            <li><strong>Read-only federation</strong> across named peers with per-peer timeouts and a circuit breaker; a dead peer degrades to a labelled partial page.</li>
             <li><strong>An outbound chat-ops relay</strong> that posts a signed, redacted summary card after an applied batch, capped per interval, with no inbound endpoint.</li>
             <li><strong>Topology and tier awareness</strong>: <code>aemaacs</code>, <code>sdk</code>, <code>ams</code> or <code>unknown</code>, and a publish tier whose writes answer <code>TIER_READ_ONLY</code> before a job is resolved.</li>
-            <li><strong>Tenant profiles</strong> via CA-Config: a label, topic prefixes and page limits, chosen by <code>?tenant=</code> only when the caller can read the tenant.</li>
-            <li><strong>Bring-your-own groups</strong>: shipped managed groups work out of the box, and <code>managedGroups=false</code> points at existing groups with no repoinit edit.</li>
+            <li><strong>Bring-your-own groups</strong>: the add-on ships no principals and creates no groups. Point <code>viewerGroups</code>, <code>operatorGroups</code> and <code>adminGroups</code> at groups you already manage; with none configured the console is read-only for everyone but <code>admin</code>.</li>
             <li>A <strong>readiness doctor</strong> — About panel and Sling health check — returning named PASS/WARN/FAIL/SKIP rows; a check that cannot run is SKIP, never PASS.</li>
           </ul>
         </article>
@@ -171,14 +170,14 @@
         <article class="feature">
           <div class="feature__text">
             <p class="feature__index">Job detail</p>
-            <h3>Phases come from the job, not from its log</h3>
-            <p class="feature__claim">A phase card is built from the job's own progress step counter, capped at 40 steps, so a job that never writes a phase line to its log still shows where it is.</p>
+            <h3>Phases come from the log, with the step counter as the fallback</h3>
+            <p class="feature__claim">A job that writes <code>Phase N: text</code> lines gets that text on the cards. A job that only calls <code>initProgress</code> still gets one card per step — empty message, capped at 40 — so the view is never blank.</p>
             <p>The detail page keeps the progress log with copy and download, a properties table, and a metadata sidebar with queue, created, started, finished, duration and retries. The header carries the same action verdict as the list, evaluated for the requesting user.</p>
           </div>
           <figure class="feature__media">
             <img src="assets/job-detail.png" width="1440" height="900" loading="eager" decoding="async"
                  alt="The job detail page: an ACTIVE job at 40 percent, four phase cards completed, the fifth marked in progress, and the metadata sidebar showing queue, timestamps, duration and retry count.">
-            <figcaption>One job, ten steps, one in progress. Nothing here is inferred from log text.</figcaption>
+            <figcaption>One job, ten steps, one in progress. This capture's job wrote no phase lines, so every card here comes from the step counter.</figcaption>
           </figure>
         </article>
 
@@ -240,7 +239,7 @@
           <article class="fcard fcard--wide">
             <p class="feature__index">Navigation</p>
             <h3>A link to a job is a link to a job</h3>
-            <p class="feature__claim"><code>?job=&lt;id&gt;</code> opens that job, and Back restores the list with its filters and scroll position.</p>
+            <p class="feature__claim"><code>?job=&lt;id&gt;</code> opens that job; filters, triage view and motion are remembered per browser, so Back returns to the previous window rather than to a URL that no longer carries it.</p>
             <p>An unknown id degrades to a recoverable panel instead of an empty page. Every surface has an empty state that says what is missing and what to do next.</p>
           </article>
 
@@ -283,7 +282,7 @@
         </article>
         <article class="text-col">
           <h3>Roles from AEM groups</h3>
-          <p>Viewer, operator and administrator come from group membership on the request resolver. The console tree denies <code>jcr:read</code> for everyone and allows the three groups, so the API resources are not readable by the general authoring population.</p>
+          <p>Viewer, operator and administrator come from the three configured group lists on the request resolver. The page and client library are readable by everyone so the console can explain what to configure; job data is gated in Java, not by an ACL on the console tree.</p>
         </article>
       </div>
 
@@ -309,6 +308,10 @@
             <tr>
               <td><code>REMOVE</code></td><td>administrator</td>
               <td><code>TERMINAL</code>, <code>ROLE_TOO_LOW</code> below administrator, plus the shared codes</td>
+            </tr>
+            <tr>
+              <td><code>SCHEDULE</code></td><td>operator</td>
+              <td>The shared codes, plus a required future instant and a token that is not already in flight</td>
             </tr>
           </tbody>
         </table>
@@ -346,21 +349,20 @@
           </thead>
           <tbody>
             <tr><td><code>…/api/meta.model.json</code></td><td>Role, capability set, topology and tier, topics, limits and the read-only flag, before any query.</td></tr>
-            <tr><td><code>…/api/list.model.json</code></td><td>Jobs with <code>allowedActions</code> and <code>blockedReasons</code>, a summary, per-topic statistics, keyset pagination and truncation warnings.</td></tr>
+            <tr><td><code>…/api/list.model.json</code> / <code>list.csv</code></td><td>Jobs with <code>allowedActions</code> and <code>blockedReasons</code>, a summary, per-state facet counts, per-topic statistics, keyset pagination and truncation warnings; the same rows as CSV (and JSON) up to <code>maxExportRows</code>.</td></tr>
             <tr><td><code>…/api/detail.model.json?id=…</code></td><td>Phases, progress log, properties, duration, retry count and the same action verdict as the list.</td></tr>
             <tr><td><code>…/api/stats.model.json</code></td><td>Counters, per-topic figures and the history snapshots behind the trend strip.</td></tr>
             <tr><td><code>…/api/queue.model.json</code> / <code>.csv</code></td><td>Queue depth, arrival/completion rates, wait p50/p95, drain ETA and the wait SLO.</td></tr>
             <tr><td><code>…/api/health.model.json</code></td><td>Liveness, <code>JobManager</code> availability, readiness rows and the edge probe.</td></tr>
             <tr><td><code>…/api/diagnostics.model.json</code></td><td>Administrator-only self-diagnosis, including service-user permission probes.</td></tr>
             <tr><td><code>…/api/metrics.model.json</code> / <code>metrics.prom</code></td><td>The console's own counters as JSON or Prometheus text.</td></tr>
-            <tr><td><code>…/api/audit.model.json</code> / <code>audit.csv</code></td><td>Audit records, administrator only, newest first, clamped to the retention window.</td></tr>
+            <tr><td><code>…/api/audit.model.json</code> / <code>audit.csv</code></td><td>Audit records, administrator only, newest first, clamped to the retention window; <code>POST …/api/audit</code> purges a range behind an intent record.</td></tr>
             <tr><td><code>…/api/auditverify.model.json</code></td><td>Chain verification over a date range; <code>POST</code> seals the range (administrator).</td></tr>
             <tr><td><code>…/api/hold</code></td><td><code>GET</code> lists holds, <code>POST</code> creates one, <code>DELETE</code> releases early (administrator).</td></tr>
             <tr><td><code>…/api/explain.model.json</code></td><td>Why an action would be refused, derived from the same gate the action uses.</td></tr>
             <tr><td><code>…/api/attestation.model.json</code> / <code>.csv</code></td><td>Point-in-time access attestation with membership paths and a config hash (administrator).</td></tr>
             <tr><td><code>…/api/quarantine</code></td><td><code>GET</code> lists/reads stored failures (administrator); <code>POST</code> redrives or redacts.</td></tr>
             <tr><td><code>…/api/scheduled.model.json</code></td><td>One-shot scheduled retries with redacted properties; <code>POST</code> cancels.</td></tr>
-            <tr><td><code>…/api/federation.model.json</code></td><td>Read-only rows merged from configured peers, with per-peer status.</td></tr>
             <tr><td><code>POST …/api/action</code></td><td>Per-job outcomes for stop, retry, requeue, remove and schedule, with <code>dryRun</code> and <code>requestId</code>.</td></tr>
             <tr><td><code>POST / DELETE …/api/elevation</code></td><td>Open or close a break-glass window and return the recomputed capabilities.</td></tr>
           </tbody>
@@ -437,18 +439,13 @@ CSRF-Token: &lt;granite token&gt;
         <p class="section__lead">The honest edges of the implementation. None of them is a missing feature; each is a boundary on what the evidence supports.</p>
       </header>
 
-      <p class="limits-banner"><span class="badge badge--limits">State of the build</span> All 57 planned features are implemented. The six limits below are the places a careful reader should not over-read the claim.</p>
+      <p class="limits-banner"><span class="badge badge--limits">State of the build</span> 54 of the 57 planned features shipped; three were cut before release. The limits below are the places a careful reader should not over-read the claim.</p>
 
       <div class="grid grid--2">
         <article class="card card--limit">
           <p class="card__kicker">Limit</p>
           <h3>Tamper-evident, not tamper-proof</h3>
           <p>The audit chain detects casual edits, but a principal who can write <code>/var/aem-job-manager/audit</code> can recompute it. The HMAC seal or an off-instance copy is what makes forgery infeasible — the chain alone does not.</p>
-        </article>
-        <article class="card card--limit">
-          <p class="card__kicker">Limit</p>
-          <h3>Tenancy is filtering, not isolation</h3>
-          <p>A tenant profile filters topic prefixes and clamps page limits. It does not partition the repository, the Sling <code>JobManager</code> or the audit store; two tenants in one instance still share all of them.</p>
         </article>
         <article class="card card--limit">
           <p class="card__kicker">Limit</p>
@@ -486,11 +483,11 @@ CSRF-Token: &lt;granite token&gt;
       <div>
         <h2 class="footer__head">Documentation</h2>
         <ul class="footer__links">
-          <li><a href="../docs/api.md">HTTP API</a></li>
-          <li><a href="../docs/permissions.md">Permissions and roles</a></li>
-          <li><a href="../docs/operations.md">Operations</a></li>
-          <li><a href="../docs/architecture.md">Architecture</a></li>
-          <li><a href="../docs/plans/">Plans</a></li>
+          <li>HTTP API — <code>docs/api.md</code></li>
+          <li>Permissions and roles — <code>docs/permissions.md</code></li>
+          <li>Operations — <code>docs/operations.md</code></li>
+          <li>Architecture — <code>docs/architecture.md</code></li>
+          <li>Plans — <code>docs/plans/</code></li>
         </ul>
       </div>
       <div>

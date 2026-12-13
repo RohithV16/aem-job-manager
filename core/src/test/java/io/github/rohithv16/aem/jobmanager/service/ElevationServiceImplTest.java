@@ -27,7 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,7 +79,7 @@ class ElevationServiceImplTest {
     @Test
     void aLiveRecordIsTheActiveGrantAndIsCachedForTheNextRead() {
         Date expires = Date.from(Instant.now().plusSeconds(600));
-        record(expires, null);
+        recordNode(expires, null);
 
         ElevationService.State state = service.active();
 
@@ -94,14 +96,14 @@ class ElevationServiceImplTest {
 
     @Test
     void aLapsedOrRevokedRecordIsNotAGrantEvenWhenCached() {
-        record(Date.from(Instant.now().minusSeconds(60)), null);
+        recordNode(Date.from(Instant.now().minusSeconds(60)), null);
         assertNull(service.active(), "an expired record must not permit writes");
         assertNull(service.active(), "and the cached copy must not either");
     }
 
     @Test
     void aRevokedRecordIsNotAGrant() {
-        record(Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
+        recordNode(Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
 
         assertNull(service.active());
     }
@@ -137,7 +139,7 @@ class ElevationServiceImplTest {
 
         ElevationService.State state = service.grant("admin", "incident", "TICKET-1", 15);
 
-        ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.captor();
         verify(values).putAll(written.capture());
         assertEquals("admin", written.getValue().get("actor"));
         assertEquals("incident", written.getValue().get("reason"));
@@ -152,7 +154,7 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void grantDefaultsMissingFieldsToEmptyStrings() throws Exception {
+    void grantDefaultsMissingFieldsToEmptyStrings() {
         Resource node = mock(Resource.class);
         ModifiableValueMap values = mock(ModifiableValueMap.class);
         when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
@@ -160,7 +162,7 @@ class ElevationServiceImplTest {
 
         ElevationService.State state = service.grant(null, null, null, 10);
 
-        ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.captor();
         verify(values).putAll(written.capture());
         assertEquals("", written.getValue().get("actor"), "a missing actor is recorded as empty");
         assertEquals("", written.getValue().get("reason"));
@@ -205,8 +207,9 @@ class ElevationServiceImplTest {
     void aCommitFailureRevertsAndRefusesTheGrant() throws Exception {
         Resource node = mock(Resource.class);
         when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(mock(ModifiableValueMap.class));
-        org.mockito.Mockito.doThrow(new PersistenceException("commit failed"))
+        ModifiableValueMap values = mock(ModifiableValueMap.class);
+        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
+        doThrow(new PersistenceException("commit failed"))
                 .when(resolver).commit();
 
         assertThrows(IllegalStateException.class, () -> service.grant("admin", "r", null, 5));
@@ -222,13 +225,13 @@ class ElevationServiceImplTest {
 
         assertTrue(service.revoke("operator"));
 
-        verify(values).put(eq("revokedBy"), eq("operator"));
+        verify(values).put("revokedBy", "operator");
         verify(values).put(eq("revokedAt"), any(Date.class));
         verify(resolver).commit();
     }
 
     @Test
-    void revokeDefaultsTheActorAndRefusesAnUnmodifiableRecord() throws Exception {
+    void revokeDefaultsTheActorAndRefusesAnUnmodifiableRecord() {
         Resource node = mock(Resource.class);
         ModifiableValueMap values = mock(ModifiableValueMap.class);
         when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
@@ -245,24 +248,35 @@ class ElevationServiceImplTest {
     void aRevocationThatCannotBeCommittedIsReportedAsNotRevoked() throws Exception {
         Resource node = mock(Resource.class);
         when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(mock(ModifiableValueMap.class));
-        org.mockito.Mockito.doThrow(new PersistenceException("locked")).when(resolver).commit();
+        ModifiableValueMap values = mock(ModifiableValueMap.class);
+        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
+        doThrow(new PersistenceException("locked")).when(resolver).commit();
 
         assertFalse(service.revoke("admin"));
         verify(resolver).revert();
     }
 
     @Test
-    void aRevokedRecordIsDeletedSoTheNextGrantStartsClean() throws Exception {
-        ValueMap values = mock(ValueMap.class);
+    void aRevokedRecordIsClearedSoTheNextGrantStartsClean() throws Exception {
+        ModifiableValueMap values = mock(ModifiableValueMap.class);
+        when(values.get("revokedAt", Date.class)).thenReturn(new Date());
+        when(values.keySet()).thenReturn(new java.util.LinkedHashSet<>(
+                java.util.List.of("jcr:primaryType", "id", "actor", "revokedAt", "expiresAt")));
         Resource node = mock(Resource.class);
         when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
         when(node.getValueMap()).thenReturn(values);
-        when(values.get("revokedAt", Date.class)).thenReturn(new Date());
+        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
 
         assertNull(service.expireIfDue());
-        verify(resolver).delete(node);
+
+        verify(values).remove("id");
+        verify(values).remove("revokedAt");
+        verify(values).remove("expiresAt");
+        verify(values, never()).remove("jcr:primaryType");
         verify(resolver).commit();
+        // A delete needs jcr:removeChildNodes on /var/aem-job-manager, which the service users do
+        // not have - that is why the expiry used to fail with OakAccess0000 on every tick.
+        verify(resolver, never()).delete(any());
     }
 
     @Test
@@ -274,15 +288,18 @@ class ElevationServiceImplTest {
         when(values.get("expiresAt", Date.class)).thenReturn(Date.from(Instant.now().plusSeconds(600)));
 
         assertNull(service.expireIfDue());
-        verify(resolver, org.mockito.Mockito.never()).delete(any());
+        verify(resolver, never()).delete(any());
     }
 
     @Test
-    void aLapsedRecordIsReturnedAndDeleted() throws Exception {
-        ValueMap values = mock(ValueMap.class);
+    void aLapsedRecordIsReturnedAndCleared() throws Exception {
+        ModifiableValueMap values = mock(ModifiableValueMap.class);
         Resource node = mock(Resource.class);
         when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
         when(node.getValueMap()).thenReturn(values);
+        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
+        when(values.keySet()).thenReturn(new java.util.LinkedHashSet<>(
+                java.util.List.of("jcr:primaryType", "id", "actor", "expiresAt")));
         Date granted = Date.from(Instant.now().minusSeconds(3_600));
         when(values.get("expiresAt", Date.class)).thenReturn(Date.from(Instant.now().minusSeconds(60)));
         when(values.get("grantedAt", Date.class)).thenReturn(granted);
@@ -295,15 +312,18 @@ class ElevationServiceImplTest {
         assertEquals("grant-1", lapsed.id());
         assertEquals("admin", lapsed.actor());
         assertFalse(lapsed.active());
-        verify(resolver).delete(node);
+        verify(resolver).commit();
+        verify(resolver, never()).delete(any());
     }
 
     @Test
-    void aLapsedRecordWithoutAnIdFallsBackToTheGrantInstant() throws Exception {
-        ValueMap values = mock(ValueMap.class);
+    void aLapsedRecordWithoutAnIdFallsBackToTheGrantInstant() {
+        ModifiableValueMap values = mock(ModifiableValueMap.class);
         Resource node = mock(Resource.class);
         when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
         when(node.getValueMap()).thenReturn(values);
+        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
+        when(values.keySet()).thenReturn(new java.util.LinkedHashSet<>(java.util.List.of("expiresAt")));
         Date granted = Date.from(Instant.parse("2026-12-11T10:00:00Z"));
         when(values.get("expiresAt", Date.class)).thenReturn(Date.from(Instant.now().minusSeconds(60)));
         when(values.get("grantedAt", Date.class)).thenReturn(granted);
@@ -322,7 +342,7 @@ class ElevationServiceImplTest {
         when(node.getValueMap()).thenReturn(values);
         when(values.get("expiresAt", Date.class)).thenReturn(Date.from(Instant.now().minusSeconds(60)));
         when(values.get("grantedAt", Date.class)).thenReturn(new Date());
-        org.mockito.Mockito.doThrow(new PersistenceException("locked")).when(resolver).commit();
+        doThrow(new PersistenceException("locked")).when(resolver).commit();
 
         assertNull(service.expireIfDue());
         verify(resolver).revert();
@@ -337,7 +357,7 @@ class ElevationServiceImplTest {
 
     // --- fixtures -------------------------------------------------------------------------------
 
-    private void record(Date expiresAt, Date revokedAt) {
+    private void recordNode(Date expiresAt, Date revokedAt) {
         ValueMap values = mock(ValueMap.class);
         Resource node = mock(Resource.class);
         when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
@@ -355,7 +375,7 @@ class ElevationServiceImplTest {
         when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
         when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
         service.grant("admin", "r", null, requested);
-        ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.captor();
         verify(values, org.mockito.Mockito.atLeastOnce()).putAll(written.capture());
         return ((Long) written.getValue().get("minutes")).intValue();
     }

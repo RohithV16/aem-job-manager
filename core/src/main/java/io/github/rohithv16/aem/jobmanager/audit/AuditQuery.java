@@ -1,6 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.audit.AuditDates;
 
 import java.time.LocalDate;
 
@@ -11,12 +12,12 @@ public record AuditQuery(LocalDate from, LocalDate to, String action, String act
                          String jobId, String outcome, String requestId, int limit) {
 
     public static AuditQuery defaults() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = AuditDates.today();
         return new AuditQuery(today.minusDays(6), today, null, null, null, null, null, 500);
     }
 
     public AuditQuery normalized() {
-        LocalDate end = to == null ? LocalDate.now() : to;
+        LocalDate end = to == null ? AuditDates.today() : to;
         LocalDate start = from == null ? end.minusDays(6) : from;
         if (start.isAfter(end)) {
             LocalDate swap = start;

@@ -197,8 +197,8 @@ export default function App() {
     });
     commands.push({
       id: 'command:copy-link',
-      label: 'Copy link to this view',
-      hint: 'the address bar, filters and all',
+      label: 'Copy link to this job',
+      hint: 'the address bar names the open job only',
       keywords: 'copy link share url',
       group: 'Commands',
       kind: 'command',

@@ -3,6 +3,7 @@ package io.github.rohithv16.aem.jobmanager.api.support;
 import io.github.rohithv16.aem.jobmanager.audit.AuditQuery;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
+import io.github.rohithv16.aem.jobmanager.audit.AuditDates;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 
@@ -16,11 +17,15 @@ import java.time.LocalDate;
  */
 public final class AuditRequest {
 
+    /** The label a row or file name carries when no environment stamp is configured. */
+    private static final String UNCONFIGURED = "unconfigured";
+
     private AuditRequest() {
     }
 
     public static AuditQuery parse(SlingHttpServletRequest request) {
-        return parse(request, ApiSupport.intParam(request, "limit", 500));
+        Integer requested = ApiParams.strictInt(request, "limit");
+        return parse(request, requested == null ? 500 : requested);
     }
 
     /**
@@ -33,8 +38,8 @@ public final class AuditRequest {
 
     private static AuditQuery parse(SlingHttpServletRequest request, int limit) {
         return new AuditQuery(
-                date(request, "from", LocalDate.now().minusDays(6)),
-                date(request, "to", LocalDate.now()),
+                date(request, "from", AuditDates.today().minusDays(6)),
+                date(request, "to", AuditDates.today()),
                 ApiSupport.param(request, "action", null),
                 ApiSupport.param(request, "actor", null),
                 ApiSupport.param(request, "jobId", null),
@@ -44,7 +49,7 @@ public final class AuditRequest {
     }
 
     static void writeCsv(SlingHttpServletResponse response, JobDtos.AuditPage page) throws IOException {
-        writeCsv(response, page, "unconfigured");
+        writeCsv(response, page, UNCONFIGURED);
     }
 
     /**
@@ -55,26 +60,26 @@ public final class AuditRequest {
     public static void writeCsv(SlingHttpServletResponse response, JobDtos.AuditPage page, String environmentStamp)
             throws IOException {
         String stamp = environmentStamp == null || environmentStamp.isBlank()
-                ? "unconfigured" : environmentStamp;
+                ? UNCONFIGURED : environmentStamp;
         response.setStatus(200);
         response.setCharacterEncoding("UTF-8");
         response.setContentType("text/csv");
         response.setHeader("Content-Disposition", "attachment; filename=\"aem-job-manager-audit-"
-                + fileStamp(stamp) + "-" + LocalDate.now() + ".csv\"");
+                + fileStamp(stamp) + "-" + AuditDates.today() + ".csv\"");
         StringBuilder csv = new StringBuilder();
         csv.append("created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,environment\n");
-        for (JobDtos.AuditRecord record : page.records()) {
-            String environment = record.metadata() == null ? null : record.metadata().get("environment");
-            csv.append(record.created()).append(',')
-                    .append(escape(record.action())).append(',')
-                    .append(escape(record.actor())).append(',')
-                    .append(escape(record.role())).append(',')
-                    .append(escape(record.jobId())).append(',')
-                    .append(escape(record.topic())).append(',')
-                    .append(escape(record.outcome())).append(',')
-                    .append(escape(record.message())).append(',')
-                    .append(escape(record.remoteIp())).append(',')
-                    .append(record.durationMs()).append(',')
+        for (JobDtos.AuditRecord auditRecord : page.records()) {
+            String environment = auditRecord.metadata() == null ? null : auditRecord.metadata().get("environment");
+            csv.append(auditRecord.created()).append(',')
+                    .append(escape(auditRecord.action())).append(',')
+                    .append(escape(auditRecord.actor())).append(',')
+                    .append(escape(auditRecord.role())).append(',')
+                    .append(escape(auditRecord.jobId())).append(',')
+                    .append(escape(auditRecord.topic())).append(',')
+                    .append(escape(auditRecord.outcome())).append(',')
+                    .append(escape(auditRecord.message())).append(',')
+                    .append(escape(auditRecord.remoteIp())).append(',')
+                    .append(auditRecord.durationMs()).append(',')
                     .append(escape(environment == null || environment.isBlank() ? stamp : environment))
                     .append('\n');
         }
@@ -89,7 +94,7 @@ public final class AuditRequest {
      */
     static String fileStamp(String environment) {
         if (environment == null || environment.isBlank()) {
-            return "unconfigured";
+            return UNCONFIGURED;
         }
         String trimmed = environment.trim();
         if (EnvironmentIdentity.isPlaceholder(trimmed) || trimmed.contains("$[")) {
@@ -97,7 +102,7 @@ public final class AuditRequest {
         }
         String cleaned = trimmed.replaceAll("[^A-Za-z0-9._-]", "_").replaceAll("^\\.+", "");
         if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned)) {
-            return "unconfigured";
+            return UNCONFIGURED;
         }
         return cleaned.length() > 60 ? cleaned.substring(0, 60) : cleaned;
     }

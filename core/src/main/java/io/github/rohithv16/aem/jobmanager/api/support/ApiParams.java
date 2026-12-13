@@ -115,4 +115,20 @@ public final class ApiParams {
             throw ApiException.badRequest(name + " must be an ISO-8601 instant.");
         }
     }
+
+    /**
+     * A whole number, or a 400. {@code /list} already refuses a non-integer {@code limit}; the audit
+     * endpoints silently ignored it, so the same parameter name had two contracts.
+     */
+    public static Integer strictInt(SlingHttpServletRequest request, String name) {
+        String value = request.getParameter(name);
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException exception) {
+            throw ApiException.badRequest(name + " must be an integer.");
+        }
+    }
 }

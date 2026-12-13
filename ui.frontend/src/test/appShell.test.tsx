@@ -226,7 +226,7 @@ describe('toasts and the clipboard fallback', () => {
     await jobsReady();
 
     const dialog = await openPalette();
-    await runPaletteEntry(dialog, /Copy link to this view/);
+    await runPaletteEntry(dialog, /Copy link to this job/);
 
     const toast = await screen.findByText('Copy is unavailable on this origin');
     expect(toast.closest('[data-toast-tone]')).toHaveAttribute('data-toast-tone', 'info');
@@ -330,7 +330,9 @@ describe('the command palette’s commands', () => {
     dialog = await openPalette();
     await runPaletteEntry(dialog, /Motion · off/);
     await waitFor(() => expect(shell()).toHaveAttribute('data-motion', 'off'));
-    expect(window.location.search).toContain('motion=off');
+    // The choice is persisted, not written into the address bar any more.
+    expect(window.localStorage.getItem('aem.jobmanager.motion')).toContain('off');
+    expect(window.location.search).toBe('');
   });
 
   it('applies a saved view from the palette and can be refreshed after a new one is saved', async () => {
@@ -343,7 +345,10 @@ describe('the command palette’s commands', () => {
 
     let dialog = await openPalette();
     await runPaletteEntry(dialog, /View · Vendor incident/);
-    await waitFor(() => expect(window.location.search).toContain('q=import'));
+    // Applying a view writes its filters to storage; the address bar stays job-only.
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters'))
+      .toContain('"q":"import"'));
+    expect(window.location.search).toBe('');
 
     // Saving a new view bumps the shell's cache, so the palette offers it immediately.
     fireEvent.click(screen.getByRole('button', { name: /Save view/ }));

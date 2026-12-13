@@ -1,5 +1,21 @@
 # AEM Job Manager
 
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=coverage)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
+[![Duplicated Lines](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=duplicated_lines_density)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
+[![Bugs](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=bugs)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
+[![Vulnerabilities](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=vulnerabilities)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
+[![Code Smells](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=code_smells)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
+[![Lines of Code](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=ncloc)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
+
+[![Maven Central](https://img.shields.io/badge/maven%20central-not%20yet%20published-lightgrey)](#release-and-distribution)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![AEM as a Cloud Service](https://img.shields.io/badge/AEM-as%20a%20Cloud%20Service-red)](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service)
+
+> The badges read SonarCloud for the `main` branch. A verified local run of the same code measures
+> **0 issues and 0.8% duplicated lines** (`scripts/sonar-local.sh`); the gate badge turns green as
+> those analyses land on `main`.
+
 An operations console for Apache Sling jobs on AEM as a Cloud Service. It turns the read-only
 M&G jobs dashboard into a permission-aware control surface: inspect jobs, stop or retry them,
 remove history, requeue work, attribute work to a vendor and review an audit trail.
@@ -53,7 +69,7 @@ The table below summarises by phase and names the evidence for each area, becaus
 - **Quarantine lives under `requests/quarantine`** (`/var/aem-job-manager/requests/quarantine/…`),
   not in a top-level `quarantine` tree.
 - **IMS claims are trusted from headers.** The org/email binding is sound only when the edge strips
-  client-supplied `x-ims-*` copies; with the shipped empty `allowImsOrg`, no binding is enforced.
+  client-supplied `x-ims-*` copies; with the shipped empty `allowedImsOrg`, no binding is enforced.
 
 The UI is deliberately a **console**, not a marketing dashboard: flat surfaces, one accent colour,
 tabular numbers, 13 px type, a full-width data table and a full-page job detail view.
@@ -77,8 +93,8 @@ tabular numbers, 13 px type, a full-width data table and a full-page job detail 
 2. In AEM, open **Tools → Deployment → Packages** and upload/install the zip.
 3. Open **Tools → Jobs** (`/apps/aem-job-manager/content/dashboard.html`).
 
-`ui.config` creates the service user, the three role groups and the `/var/aem-job-manager` stores.
-It does **not** add anyone to those groups.
+`ui.config` creates the five service users and the `/var/aem-job-manager` stores. It creates **no
+groups**: the role groups are yours, named in configuration (see *First-run setup*).
 
 ### Cloud Manager / Maven
 
@@ -172,8 +188,10 @@ history to open. A job detail is fetched from:
 ```
 
 The dashboard must be installed as `aem-job-manager.all` so the page has the `jcr:content/api`
-resources (`meta`, `health`, `stats`, `audit`, `action`, `elevation`, `list`, `detail`). Reinstalling
-only the core bundle leaves the UI without those resources.
+resources. There are 17 of them: `meta`, `health`, `stats`, `metrics`, `diagnostics`, `queue`,
+`list`, `detail`, `explain`, `audit`, `auditverify`, `attestation`, `action`, `elevation`, `hold`,
+`quarantine`, `scheduled` (listed with verbs in [docs/api.md](docs/api.md)). Reinstalling only the
+core bundle leaves the UI without those resources.
 
 ## Permissions
 
@@ -251,24 +269,36 @@ Write requests must be `application/json`, carry a Granite `CSRF-Token` header, 
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25
 mvn clean install
 
-# Frontend only
+# Frontend only — node/ is gitignored and downloaded by Maven, so put it on PATH first
+mvn -pl ui.frontend generate-resources
 cd ui.frontend
+export PATH="$PWD/node:$PATH"
 npm ci
 npm run typecheck
 npm test
+npm run test:coverage
 npm run build
 ```
 
 `mvn clean install` runs the frontend build, copies the client library into `ui.apps`, packages the
 bundle and produces `all/target/aem-job-manager.all-<version>.zip`.
 
+A green reactor does not cover everything. It runs the Java suites, the JaCoCo floors, the
+architecture rules, the DTO contract and the SPA's `test`, `typecheck` and `build` — but **not**
+`npm run test:coverage`, so the Vitest thresholds only fail when you run them explicitly. The
+Playwright/axe/visual specs are outside it too. See [docs/development.md](docs/development.md) for
+the day-one setup and [docs/testing.md](docs/testing.md) for what each suite proves.
+
 ## Release and distribution
 
 - **GitHub Releases** carry the `all` zip and the core bundle. This is the supported way to install
   the console into an AEM project or upload it manually.
-- **Maven Central** carries the parent POM and the core bundle; see
-  [docs/release.md](docs/release.md). Content packages are also attached to the GitHub release
-  because AEM projects normally consume a single `all` zip, not a set of library jars.
+- **Maven Central** is the release target for the parent POM and the core bundle
+  (`io.github.rohithv16:aem-job-manager.core`) — see [docs/release.md](docs/release.md). It is not
+  published yet: the coordinates and the publishing workflow exist, the first upload happens with
+  the 1.0.0 release. Until then, install the bundle from a local build. Content packages are also
+  attached to the GitHub release because AEM projects normally consume a single `all` zip, not a
+  set of library jars.
 - **GitHub Packages** can host snapshots if a team wants a Maven-repository dependency before a
   Central release.
 
@@ -298,12 +328,25 @@ upgrading the frontend toolchain.
 
 ## Documentation
 
-- [Architecture](docs/architecture.md) and [editable diagram](docs/diagrams/architecture.drawio)
+Start with the [documentation index](docs/README.md), then:
+
+- **Building and contributing** — [Development setup](docs/development.md),
+  [CONTRIBUTING](CONTRIBUTING.md), [Testing](docs/testing.md)
+- **Recipes** — [Add an API endpoint](docs/adding-an-api-endpoint.md),
+  [Add a service](docs/adding-a-service.md)
+- [Architecture](docs/architecture.md), [modules](docs/modules.md) and the
+  [editable diagram](docs/diagrams/architecture.drawio)
+- [HTTP API](docs/api.md) and [library consumers](docs/library-consumers.md)
 - [Permissions and roles](docs/permissions.md)
-- [Vendor mapping](docs/vendor.md)
-- [HTTP API](docs/api.md)
+- [Console state](docs/console-state.md) — what lives in the URL (`?job=`) and what lives in `localStorage`
+- [Frontend](docs/frontend.md), [motion](docs/motion.md)
+- [Phase log format](docs/phase-log-format.md) — how a job reports stages and what the console renders
 - [Operations, build and logs](docs/operations.md)
-- [Release and Maven Central](docs/release.md)
+- [Vendor mapping](docs/vendor.md)
+- [Release and Maven Central](docs/release.md), [release readiness](docs/release-readiness.md)
+- [CHANGELOG](CHANGELOG.md) — per-feature detail behind each release
+
+`docs/plans/` and `docs/reviews/` are append-only history, not current documentation.
 
 ## License
 

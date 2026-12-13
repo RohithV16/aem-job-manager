@@ -273,8 +273,9 @@ window without editing configuration:
   epoch millis and is copied into the audit metadata of every write made while it is live.
 - Both grant and revoke are audited (`ELEVATION` INTENT/OK) and the grant is visible in the header
   as "Writes on until 14:35 · admin" with a Disable action.
-- The grant lapses on its own; `ElevationExpiryTask` runs every five minutes, deletes the record and
-  audits `EXPIRED`. A lapsed record is also refused on read, so a late task cannot extend it.
+- The grant lapses on its own; `ElevationExpiryTask` runs every five minutes, clears the record's
+  properties (the node stays — deleting it would need a permission the service users must not hold)
+  and audits `EXPIRED`. A lapsed record is also refused on read, so a late task cannot extend it.
 - `allowElevation: false` in the configuration makes the read-only switch a hard lock that nothing in
   the console can lift — use it where change control forbids in-console elevation.
 - Role: administrators only. The effective write mode is exposed as `capabilities.writable`; every
