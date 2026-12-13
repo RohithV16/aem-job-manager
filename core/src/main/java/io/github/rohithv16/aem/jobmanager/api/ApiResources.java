@@ -32,6 +32,8 @@ public final class ApiResources {
     public static final String EXPLAIN = BASE + "/explain";
     /** F7.4: the access attestation export (JSON or CSV). */
     public static final String ATTESTATION = BASE + "/attestation";
+    /** Gap #2: team-wide saved views. GET lists, POST saves, DELETE removes. */
+    public static final String VIEWS = BASE + "/views";
 
     private ApiResources() {
     }

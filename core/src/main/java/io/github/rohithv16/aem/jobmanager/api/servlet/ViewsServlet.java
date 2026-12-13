@@ -1,0 +1,227 @@
+package io.github.rohithv16.aem.jobmanager.api.servlet;
+
+import io.github.rohithv16.aem.jobmanager.api.ApiResources;
+import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
+import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.service.SharedViewStore;
+import org.apache.sling.api.SlingHttpServletRequest;
+import org.apache.sling.api.SlingHttpServletResponse;
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
+
+import javax.servlet.Servlet;
+import javax.servlet.ServletException;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * {@code …/api/views} — team-wide saved filter views (Gap #2), bound to the
+ * {@link ApiResources#VIEWS} resource type.
+ *
+ * <pre>
+ * GET                     → {"views":[{"id","name","filters","createdBy","savedAt"}]}
+ * POST  {"id","name","filters"}  → upsert; audited VIEW_SAVE
+ * DELETE ?id=&lt;id&gt;      → remove; audited VIEW_DELETE
+ * </pre>
+ *
+ * <p>The same line the console draws everywhere else: a <em>viewer</em> may use a shared view but
+ * not create one (POST needs the operator tier, i.e. {@code canStop()}), the creator or an
+ * administrator may remove one, and every write is audited INTENT-first through the one
+ * {@link ApiSupport#record} path. {@code filters} is the serialised filter object the address bar
+ * uses, capped at {@link SharedViewStore#MAX_FILTERS_LENGTH} characters.
+ * </p>
+ */
+@Component(service = Servlet.class, property = {
+        "sling.servlet.resourceTypes=" + ApiResources.VIEWS,
+        "sling.servlet.methods=GET,POST,DELETE",
+        "sling.servlet.extensions=json",
+        "sling.servlet.description=AEM Job Manager - team-wide saved views"
+})
+public class ViewsServlet extends ApiServlet {
+
+    @Reference
+    private SharedViewStore views;
+
+    @Reference
+    private ConsoleContext context;
+
+    @Override
+    protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
+            throws ServletException, IOException {
+        try {
+            // Any role at or above viewer: reading the team's saved views is reading the list.
+            requireView(request, context);
+            List<Map<String, Object>> body = new ArrayList<>();
+            for (SharedViewStore.View view : views.list()) {
+                body.add(map(view));
+            }
+            noStore(response);
+            writeJson(response, 200, Map.of("views", body));
+        } catch (ApiException exception) {
+            writeError(response, exception);
+        } catch (Exception exception) {
+            handle(response, exception);
+        }
+    }
+
+    @Override
+    protected void doPost(SlingHttpServletRequest request, SlingHttpServletResponse response)
+            throws ServletException, IOException {
+        long started = System.currentTimeMillis();
+        try {
+            JobDtos.Capabilities capabilities = requireView(request, context);
+            // F5.4: the tier gate is a property of the instance, so it runs before CSRF and before
+            // any payload is read; a publish instance never looks like a permission problem.
+            context.requireWriteTier();
+            RequestGuard.requirePost(request);
+            if (!capabilities.canStop()) {
+                // Saving a view the whole instance will see is an operator action, exactly like
+                // every other write in this console.
+                throw new ApiException(403, "ROLE_TOO_LOW",
+                        "Saving a shared view requires the operator role.");
+            }
+            Map<String, Object> payload = ApiSupport.readPayload(request);
+            String id = string(payload.get("id"));
+            String name = string(payload.get("name"));
+            String filters = string(payload.get("filters"));
+            if (id == null || name == null || filters == null) {
+                throw ApiException.badRequest("A view id, name and filter payload are required.");
+            }
+            if (filters.length() > SharedViewStore.MAX_FILTERS_LENGTH) {
+                // Flagged before the store is touched, because the operator's fix is a narrower
+                // filter (usually a smaller `q`), not a repository repair.
+                throw new ApiException(400, "VIEW_TOO_LARGE",
+                        "The filter payload is " + filters.length() + " characters; the limit is "
+                                + SharedViewStore.MAX_FILTERS_LENGTH + ".");
+            }
+            String actor = ApiSupport.userId(request);
+            String owner = views.owner(normalize(id));
+            if (owner != null && !owner.equals(actor) && !capabilities.canViewAudit()) {
+                throw ApiException.forbidden(
+                        "This view belongs to another operator. Only an administrator may replace it.");
+            }
+            Map<String, String> metadata = new LinkedHashMap<>();
+            metadata.put("viewId", id);
+            metadata.put("viewName", name);
+            record(request, context, capabilities, "VIEW_SAVE", null, null, "INTENT",
+                    "Shared view '" + name + "' save requested.", started, metadata);
+            SharedViewStore.View saved;
+            try {
+                saved = views.save(id, name, filters, actor);
+            } catch (IllegalArgumentException exception) {
+                throw refused(exception);
+            } catch (IllegalStateException exception) {
+                throw new ApiException(503, "VIEW_STORE_UNAVAILABLE",
+                        "The shared view could not be written, so nothing changed.");
+            }
+            record(request, context, capabilities, "VIEW_SAVE", null, null, "OK",
+                    "Shared view '" + saved.name() + "' saved as " + saved.id() + ".", started,
+                    metadata);
+            noStore(response);
+            writeJson(response, 200, map(saved));
+        } catch (ApiException exception) {
+            writeError(response, exception);
+        } catch (Exception exception) {
+            handle(response, exception);
+        }
+    }
+
+    @Override
+    protected void doDelete(SlingHttpServletRequest request, SlingHttpServletResponse response)
+            throws ServletException, IOException {
+        long started = System.currentTimeMillis();
+        try {
+            JobDtos.Capabilities capabilities = requireView(request, context);
+            context.requireWriteTier();
+            // A body-less write has no JSON content type to check, so it uses the CSRF/origin guard.
+            RequestGuard.requireWrite(request);
+            String id = param(request, "id", null);
+            if (id == null) {
+                throw new ApiException(400, "VIEW_ID_REQUIRED", "A view id is required.");
+            }
+            String viewId = normalize(id);
+            String owner = views.owner(viewId);
+            if (owner == null) {
+                throw ApiException.notFound("No shared view with that id exists.");
+            }
+            String actor = ApiSupport.userId(request);
+            if (!owner.equals(actor) && !capabilities.canViewAudit()) {
+                throw ApiException.forbidden(
+                        "Only the operator who saved this view, or an administrator, may remove it.");
+            }
+            Map<String, String> metadata = new LinkedHashMap<>();
+            metadata.put("viewId", viewId);
+            metadata.put("viewOwner", owner);
+            record(request, context, capabilities, "VIEW_DELETE", null, null, "INTENT",
+                    "Shared view " + viewId + " removal requested.", started, metadata);
+            boolean removed;
+            try {
+                removed = views.delete(viewId);
+            } catch (IllegalArgumentException exception) {
+                throw refused(exception);
+            } catch (IllegalStateException exception) {
+                throw new ApiException(503, "VIEW_STORE_UNAVAILABLE",
+                        "The shared view could not be removed, so nothing changed.");
+            }
+            record(request, context, capabilities, "VIEW_DELETE", null, null, removed ? "OK" : "NOT_FOUND",
+                    removed ? "Shared view " + viewId + " removed." : "Shared view " + viewId + " was gone.",
+                    started, metadata);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("id", viewId);
+            body.put("deleted", removed);
+            noStore(response);
+            writeJson(response, 200, body);
+        } catch (ApiException exception) {
+            writeError(response, exception);
+        } catch (Exception exception) {
+            handle(response, exception);
+        }
+    }
+
+    /** The wire shape; {@code filters} stays a JSON string so the client parses one format. */
+    private static Map<String, Object> map(SharedViewStore.View view) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("id", view.id());
+        body.put("name", view.name());
+        body.put("filters", view.filtersJson());
+        body.put("createdBy", view.createdBy());
+        body.put("savedAt", view.savedAt());
+        return body;
+    }
+
+    /** Maps the store's stable reason codes to the endpoint's HTTP answers. */
+    private static ApiException refused(IllegalArgumentException exception) {
+        String code = exception.getMessage();
+        if ("VIEW_TOO_LARGE".equals(code)) {
+            return new ApiException(400, "VIEW_TOO_LARGE",
+                    "The filter payload is too large; the limit is "
+                            + SharedViewStore.MAX_FILTERS_LENGTH + " characters.");
+        }
+        if ("VIEW_ID_INVALID".equals(code)) {
+            return new ApiException(400, "VIEW_ID_INVALID",
+                    "A view id is lowercase letters, digits and dashes, at most 32 characters.");
+        }
+        if ("VIEW_NAME_INVALID".equals(code)) {
+            return new ApiException(400, "VIEW_NAME_INVALID",
+                    "A view name is required and may not exceed "
+                            + SharedViewStore.MAX_NAME_LENGTH + " characters.");
+        }
+        return new ApiException(400, "VIEW_INVALID", "The view is not valid.");
+    }
+
+    /** Ids are lowercase by contract; normalising here means a link and a save agree on one id. */
+    private static String normalize(String value) {
+        return value == null ? null : value.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String string(Object value) {
+        return value instanceof String text && !text.isBlank() ? text.trim() : null;
+    }
+}
