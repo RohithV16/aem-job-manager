@@ -3,11 +3,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
-  ActionResponse, Job, ListResponse, Meta, QuarantineRecord, ScheduledJob, Summary,
+  ActionResponse, ListResponse, Meta, QuarantineRecord, ScheduledJob, Summary,
 } from '../api/types';
 import { JobsPage } from '../components/JobsPage';
 import { BUILTIN_VIEWS } from '../lib/views';
 import { defaultFilters, type Filters } from '../lib/urlState';
+import { capabilities, job } from './fixtures';
 
 /**
  * The short-circuit paths `JobsPage` takes when the payload is unusual: a capped window, a refused
@@ -15,69 +16,18 @@ import { defaultFilters, type Filters } from '../lib/urlState';
  * wider than the loaded window. Assertions are on what the operator sees.
  */
 
-vi.mock('../api/client', () => ({
-  fetchMeta: vi.fn(),
-  fetchJobs: vi.fn(),
-  fetchJob: vi.fn(),
-  fetchStats: vi.fn(),
-  fetchAudit: vi.fn(),
-  fetchScheduled: vi.fn(),
-  fetchQuarantine: vi.fn(),
-  fetchQueue: vi.fn(),
-  fetchDiagnostics: vi.fn(),
-  fetchHealth: vi.fn(),
-  postAction: vi.fn(),
-  planAction: vi.fn(),
-  purgeAudit: vi.fn(),
-  redrive: vi.fn(),
-  cancelSchedule: vi.fn(),
-  grantElevation: vi.fn(),
-  revokeElevation: vi.fn(),
-  newRequestId: () => 'req-bulk',
-  auditCsvUrl: () => '/api/audit.csv',
-  apiBase: '/api',
-  exportBase: '/api',
-  isMockMode: () => false,
-  JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
-  ApiError: class ApiError extends Error {},
-}));
+// One shared client mock (src/test/apiClientMock.ts); the factory is hoisted, so the
+// module is imported dynamically.
+vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/api', auditCsvUrl: () => '/api/audit.csv', newRequestId: () => 'req-bulk' }));
 
 import {
   cancelSchedule, fetchJob, fetchJobs, fetchQuarantine, fetchScheduled, fetchStats, planAction,
   postAction, redrive,
 } from '../api/client';
 
-const capabilities = {
-  role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
-  canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
-};
 
 const summary: Summary = { total: 3, active: 1, queued: 0, succeeded: 1, failed: 1, stopped: 0 };
 
-function job(index: number, over: Partial<Job> = {}): Job {
-  return {
-    id: `job-${index}`,
-    topic: 'com/acme/payments/import',
-    topicLabel: `Payments Import ${index}`,
-    state: 'FAILED',
-    slingState: 'ERROR',
-    created: new Date(Date.now() - index * 60_000).toISOString(),
-    progressStep: 1,
-    progressSteps: 4,
-    queue: 'payments',
-    retryCount: 1,
-    numberOfRetries: 3,
-    terminal: true,
-    stoppable: false,
-    retryable: true,
-    removable: true,
-    requeueable: true,
-    allowedActions: ['RETRY', 'REQUEUE', 'REMOVE'],
-    blockedReasons: {},
-    phases: [],
-    ...over,
-  };
-}
 
 const jobs = [job(1), job(2), job(3)];
 

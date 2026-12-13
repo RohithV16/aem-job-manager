@@ -7,6 +7,7 @@ import type {
 } from '../api/types';
 import { JobsPage } from '../components/JobsPage';
 import { defaultFilters, type Filters } from '../lib/urlState';
+import { capabilities } from './fixtures';
 
 /**
  * `JobsPage` on its own: selection, the confirm dialog and its dry-run plan, the segments, the
@@ -14,45 +15,15 @@ import { defaultFilters, type Filters } from '../lib/urlState';
  * the hooks and the query cache are the real ones.
  */
 
-vi.mock('../api/client', () => ({
-  fetchMeta: vi.fn(),
-  fetchJobs: vi.fn(),
-  fetchJob: vi.fn(),
-  fetchStats: vi.fn(),
-  fetchAudit: vi.fn(),
-  fetchScheduled: vi.fn(),
-  fetchQuarantine: vi.fn(),
-  fetchQueue: vi.fn(),
-  fetchDiagnostics: vi.fn(),
-  fetchHealth: vi.fn(),
-  postAction: vi.fn(),
-  planAction: vi.fn(),
-  purgeAudit: vi.fn(),
-  redrive: vi.fn(),
-  cancelSchedule: vi.fn(),
-  grantElevation: vi.fn(),
-  revokeElevation: vi.fn(),
-  newRequestId: () => 'req-bulk',
-  auditCsvUrl: (params: Record<string, unknown>) =>
-    `/api/audit.csv?${new URLSearchParams(
-      Object.entries(params).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]),
-    ).toString()}`,
-  apiBase: '/api',
-  exportBase: '/api',
-  isMockMode: () => false,
-  JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
-  ApiError: class ApiError extends Error {},
-}));
+// One shared client mock (src/test/apiClientMock.ts); the factory is hoisted, so the
+// module is imported dynamically.
+vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/api', newRequestId: () => 'req-bulk' }));
 
 import {
   cancelSchedule, fetchJob, fetchJobs, fetchQuarantine, fetchScheduled, fetchStats, planAction,
   postAction, redrive,
 } from '../api/client';
 
-const capabilities = {
-  role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
-  canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
-};
 
 const summary: Summary = { total: 3, active: 1, queued: 0, succeeded: 1, failed: 1, stopped: 0 };
 

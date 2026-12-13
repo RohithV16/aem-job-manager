@@ -32,23 +32,9 @@ import {
   useStats,
 } from '../hooks';
 
-vi.mock('../api/client', () => ({
-  fetchMeta: vi.fn(),
-  fetchJobs: vi.fn(),
-  fetchJob: vi.fn(),
-  fetchStats: vi.fn(),
-  fetchAudit: vi.fn(),
-  fetchScheduled: vi.fn(),
-  fetchQuarantine: vi.fn(),
-  fetchQueue: vi.fn(),
-  fetchDiagnostics: vi.fn(),
-  fetchHealth: vi.fn(),
-  postAction: vi.fn(),
-  planAction: vi.fn(),
-  purgeAudit: vi.fn(),
-  redrive: vi.fn(),
-  cancelSchedule: vi.fn(),
-}));
+// One shared client mock (src/test/apiClientMock.ts); the factory is hoisted, so the
+// module is imported dynamically.
+vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock());
 
 /* ── fixtures ─────────────────────────────────────────────────────────────── */
 

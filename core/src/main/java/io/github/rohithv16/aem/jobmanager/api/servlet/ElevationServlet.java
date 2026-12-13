@@ -67,7 +67,7 @@ public class ElevationServlet extends ApiServlet {
                         "Break-glass elevation is disabled in the AEM Job Manager configuration.");
             }
             RequestGuard.requirePost(request);
-            Map<String, Object> payload = readPayload(request);
+            Map<String, Object> payload = ApiSupport.readPayload(request);
             String reason = string(payload.get("reason"));
             String ticket = string(payload.get("ticket"));
             int minutes = number(payload.get("minutes"), 30);
@@ -123,18 +123,6 @@ public class ElevationServlet extends ApiServlet {
         body.put("capabilities", context.capabilities(request.getResourceResolver()));
         body.put("readOnlyMode", settings(context).readOnlyMode());
         return body;
-    }
-
-    private static Map<String, Object> readPayload(SlingHttpServletRequest request) {
-        try {
-            String raw = RequestGuard.readBody(request);
-            if (raw == null || raw.isBlank()) {
-                return Map.of();
-            }
-            return Json.MAPPER.readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
-        } catch (IOException exception) {
-            throw ApiException.badRequest("The request body is not valid JSON.");
-        }
     }
 
     private static String string(Object value) {

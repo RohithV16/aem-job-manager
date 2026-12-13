@@ -51,7 +51,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
     public static final long STALE_CLAIM_MS = 120_000L;
 
     /** The multi-value property that carries per-item completion markers. */
-    public static final String APPLIED = "applied";
+    public static final String APPLIED_PROPERTY = "applied";
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -212,7 +212,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 return;
             }
             Map<String, Object> properties = new LinkedHashMap<>();
-            properties.put(APPLIED, applied.toArray(new String[0]));
+            properties.put(APPLIED_PROPERTY, applied.toArray(new String[0]));
             modify(node, properties);
             resolver.commit();
         } catch (Exception exception) {
@@ -315,7 +315,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
 
     private static Set<String> readApplied(ValueMap properties) {
         Set<String> ids = new LinkedHashSet<>();
-        Object value = properties.get(APPLIED);
+        Object value = properties.get(APPLIED_PROPERTY);
         if (value instanceof String[] array) {
             Collections.addAll(ids, array);
         } else if (value instanceof Collection<?> collection) {

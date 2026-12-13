@@ -102,6 +102,26 @@ public final class ApiSupport {
         response.setHeader("X-Content-Type-Options", "nosniff");
     }
 
+    /**
+     * The write endpoints' JSON body, parsed once.
+     *
+     * <p>Four servlets had their own copy of this ten-line block; a copy that drifts changes what
+     * "invalid body" means per endpoint. An absent or blank body is an empty map, not an error,
+     * because several writes legitimately send none.</p>
+     */
+    public static Map<String, Object> readPayload(SlingHttpServletRequest request) {
+        try {
+            String raw = RequestGuard.readBody(request);
+            if (raw == null || raw.isBlank()) {
+                return Map.of();
+            }
+            return Json.MAPPER.readValue(raw,
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+        } catch (IOException exception) {
+            throw ApiException.badRequest("The request body is not valid JSON.");
+        }
+    }
+
     public static String userId(SlingHttpServletRequest request) {
         String userId = request.getResourceResolver().getUserID();
         return userId == null ? "unknown" : userId;

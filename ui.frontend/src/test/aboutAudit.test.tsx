@@ -14,35 +14,9 @@ import { AuditView } from '../components/AuditView';
  * rows a purge left behind.
  */
 
-vi.mock('../api/client', () => ({
-  fetchMeta: vi.fn(),
-  fetchJobs: vi.fn(),
-  fetchJob: vi.fn(),
-  fetchStats: vi.fn(),
-  fetchAudit: vi.fn(),
-  fetchScheduled: vi.fn(),
-  fetchQuarantine: vi.fn(),
-  fetchQueue: vi.fn(),
-  fetchDiagnostics: vi.fn(),
-  fetchHealth: vi.fn(),
-  postAction: vi.fn(),
-  planAction: vi.fn(),
-  purgeAudit: vi.fn(),
-  redrive: vi.fn(),
-  cancelSchedule: vi.fn(),
-  grantElevation: vi.fn(),
-  revokeElevation: vi.fn(),
-  newRequestId: () => 'req-1',
-  auditCsvUrl: (params: Record<string, unknown>) =>
-    `/apps/content/jcr:content/api/audit.csv?${new URLSearchParams(
-      Object.entries(params).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]),
-    ).toString()}`,
-  apiBase: '/apps/content/jcr:content/api',
-  exportBase: '/apps/content/jcr:content/api',
-  isMockMode: () => false,
-  JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
-  ApiError: class ApiError extends Error {},
-}));
+// One shared client mock (src/test/apiClientMock.ts); the factory is hoisted, so the
+// module is imported dynamically.
+vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/apps/content/jcr:content/api' }));
 
 import { fetchAudit, fetchDiagnostics, fetchHealth, fetchQueue, purgeAudit } from '../api/client';
 

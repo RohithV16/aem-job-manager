@@ -64,7 +64,7 @@ public class ScheduledServlet extends ApiServlet {
             // TIER_READ_ONLY and never looks like a CSRF or permission problem.
             context.requireWriteTier();
             RequestGuard.requirePost(request);
-            Map<String, Object> payload = readPayload(request);
+            Map<String, Object> payload = ApiSupport.readPayload(request);
             String id = string(payload.get("id"));
             String topic = string(payload.get("topic"));
             String reason = string(payload.get("reason"));
@@ -127,18 +127,6 @@ public class ScheduledServlet extends ApiServlet {
         return Role.NONE;
     }
 
-    private static Map<String, Object> readPayload(SlingHttpServletRequest request) {
-        try {
-            String raw = RequestGuard.readBody(request);
-            if (raw == null || raw.isBlank()) {
-                return Map.of();
-            }
-            return Json.MAPPER.readValue(raw,
-                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
-        } catch (IOException exception) {
-            throw ApiException.badRequest("The request body is not valid JSON.");
-        }
-    }
 
     private static String string(Object value) {
         return value instanceof String text && !text.isBlank() ? text.trim() : null;

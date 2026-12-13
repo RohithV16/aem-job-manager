@@ -1,0 +1,69 @@
+import { vi } from 'vitest';
+
+/**
+ * One definition of the `api/client` module mock.
+ *
+ * Six test files each carried their own copy of this 24-key block — identical except for the API
+ * base, one CSV url and (needlessly) the `ApiError` shape. Copies drift: a new client export had to
+ * be added to all six or the test that used it failed at runtime with an undefined function, and
+ * Sonar counted the block as duplicated lines six times over.
+ *
+ * `vi.mock` factories are hoisted above imports, so tests import this module dynamically inside the
+ * factory (`vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock())`).
+ */
+export interface ApiClientMockOptions {
+  /** Defaults to the console's real page path. */
+  apiBase?: string;
+  /** Defaults to the query-building implementation the real client uses. */
+  auditCsvUrl?: (params: Record<string, unknown>) => string;
+  /** Defaults to a fixed id; a test that asserts on it overrides this. */
+  newRequestId?: () => string;
+}
+
+export function apiClientMock(options: ApiClientMockOptions = {}) {
+  const apiBase = options.apiBase ?? '/apps/x/jcr:content/api';
+  return {
+    fetchMeta: vi.fn(),
+    fetchJobs: vi.fn(),
+    fetchJob: vi.fn(),
+    fetchStats: vi.fn(),
+    fetchAudit: vi.fn(),
+    fetchScheduled: vi.fn(),
+    fetchQuarantine: vi.fn(),
+    fetchQueue: vi.fn(),
+    fetchDiagnostics: vi.fn(),
+    fetchHealth: vi.fn(),
+    postAction: vi.fn(),
+    planAction: vi.fn(),
+    purgeAudit: vi.fn(),
+    redrive: vi.fn(),
+    cancelSchedule: vi.fn(),
+    grantElevation: vi.fn(),
+    revokeElevation: vi.fn(),
+    newRequestId: options.newRequestId ?? (() => 'req-1'),
+    auditCsvUrl:
+      options.auditCsvUrl ??
+      ((params: Record<string, unknown>) =>
+        `${apiBase}/audit.csv?${new URLSearchParams(
+          Object.entries(params)
+            .filter(([, value]) => value !== undefined)
+            .map(([key, value]) => [key, String(value)]),
+        ).toString()}`),
+    apiBase,
+    exportBase: apiBase,
+    isMockMode: () => false,
+    JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
+    // The richer shape: a test that constructs `new ApiError(status, code, message)` needs the
+    // fields, and one that constructs it bare is unaffected.
+    ApiError: class ApiError extends Error {
+      status: number;
+      code: string;
+
+      constructor(status = 0, code = 'ERROR', message = '') {
+        super(message);
+        this.status = status;
+        this.code = code;
+      }
+    },
+  };
+}
