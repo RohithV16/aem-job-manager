@@ -137,7 +137,8 @@
         "canViewAudit",
         "canPurgeAudit",
         "readOnlyMode",
-        "writable"
+        "writable",
+        "topicPrefixes"
       ]
     },
     {

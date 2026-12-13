@@ -117,9 +117,24 @@ public final class JobDtos {
                                // Effective write mode: read-only mode is on but a live break-glass
                                // elevation makes writes possible, so the flags above and this value
                                // are what every write path must consult - never readOnlyMode alone.
-                               boolean writable) {
+                               boolean writable,
+                               // Phase 7 (Gap #3): the topic prefixes this caller may act on.
+                               // null = unrestricted (nothing configured, or an administrator);
+                               // an empty list = scoped to nothing, which denies rather than widens.
+                               List<String> topicPrefixes) {
+
+        /** The pre-scope shape: no topic rules configured means unrestricted, which is null. */
+        public Capabilities(String role, boolean canView, boolean canStop, boolean canRetry,
+                            boolean canRemove, boolean canRequeue, boolean canViewAudit,
+                            boolean canPurgeAudit, boolean readOnlyMode, boolean writable) {
+            this(role, canView, canStop, canRetry, canRemove, canRequeue, canViewAudit,
+                    canPurgeAudit, readOnlyMode, writable, null);
+        }
+
         public static Capabilities none() {
-            return new Capabilities("none", false, false, false, false, false, false, false, false, false);
+            // Nobody: the scope is closed as well, so a caller that ignores the role cannot widen it.
+            return new Capabilities("none", false, false, false, false, false, false, false, false,
+                    false, List.of());
         }
     }
 

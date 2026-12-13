@@ -117,6 +117,67 @@ groups either.
 broken thing and its fix. The same rows are the `AEM Job Manager readiness` Sling health check, so
 the platform health console and a monitoring probe see them too.
 
+## Topic scope (Phase 7, Gap #3)
+
+`operatorGroups` is global: an operator can act on every job the console lists. On an instance shared
+by several teams that is too broad — Team A can stop Team B's jobs. `topicOperatorGroups` narrows the
+*operators* by topic prefix, one entry per prefix:
+
+```text
+com/acme|acme-operators,acme-support
+com/other-vendor|other-operators
+```
+
+- The left of the `|` is a **Sling topic prefix**; the right is a comma-separated list of group ids.
+  Prefix matching is on the topic and respects the separator: `com/acme` covers `com/acme` and
+  `com/acme/import`, and never `com/acmex/import`. A prefix ending in `/` is the same rule as one
+  without.
+- When at least one entry is configured, an operator may only act on topics that match one of their
+  entries. An operator in none of the listed groups is scoped to **nothing** — every write is
+  refused with `TOPIC_NOT_PERMITTED`. That is deliberate: an unmapped operator must not fall back to
+  the global permission.
+- `adminGroups` members are unrestricted. Read access is not narrowed: topic scope limits *actions*,
+  not visibility, so an operator still sees every job and the refusal is per action.
+- No entries (the shipped default) keeps the previous global behaviour. The scope is carried in
+  `meta.model.json` as `capabilities.topicPrefixes`: `null` means unrestricted, and an empty array
+  means "scoped to nothing".
+- The entry format is strict on purpose. A line without `|`, without a prefix or without a group is
+  ignored rather than guessed at, so a typo cannot widen the scope.
+
+The refusal is the same decision the console renders: `blockedReasons.TOPIC_NOT_PERMITTED` on the
+job, HTTP `403` with `TOPIC_NOT_PERMITTED` from `POST /api/action`. Because the check lives in the one
+authorization path, a bulk request (or any other caller) cannot route around it.
+
+## Redacting sensitive job properties (Phase 9, Gap #5)
+
+Sling job properties regularly carry tokens, customer data or whole payloads. The console replaces the
+**values** of property names that match `redactPropertyPatterns` with `[REDACTED]` and keeps the
+**names**, so support can see which keys a job carried without seeing what they held.
+
+```json
+{ "redactPropertyPatterns": ["*token*", "*secret*", "*password*", "*passwd*", "*auth*",
+  "*credential*", "*apikey*", "*api_key*", "*private*", "*customer*"] }
+```
+
+- Patterns are case-insensitive globs; `*` is the only wildcard and a `.` is a literal dot. The whole
+  name must match the pattern, so `*token*` matches anything containing "token" (including
+  `tokenCountHint`), `apiToken` matches that exact name only, and `*api*` is broader than either.
+- The listed defaults ship in the component and are replaced — not extended — when the key is set.
+  The built-in credential rule (password/secret/token/key/authorization/cookie/session/DSN and
+  similar) applies **on top of** the list, so an empty list does not start printing tokens.
+- The list is where the console writes. Redaction happens in the mapper, before the DTO exists, so
+  the job popup, `detail.model.json`, the CSV export and the quarantine (Parked) snapshot all show
+  `[REDACTED]`. There is no per-endpoint switch to forget.
+- Note that `*auth*` also matches ordinary names that begin with "author" (for example `authorEmail`).
+  Drop `*auth*` from the list, or add the specific names you need, if that field is support-relevant.
+- Restart-free: change the configuration in `/system/console/configMgr`; the next request uses it.
+- A quarantine **redrive** re-creates a job from the stored properties, so a redacted value is sent as
+  the literal `[REDACTED]`. Redaction is a display guarantee, not a reversible mask: a job whose
+  required credential was redacted cannot be redriven faithfully, and that is the intended trade-off.
+- Redaction does not reach a repository backup, a TarMK segment still holding the old value, or a
+  quarantine record captured before the pattern was configured. The quarantine `redact` endpoint is
+  what removes stored evidence.
+
 ## Environment identity (F5.3)
 
 `environmentId`, `regionId` and `environmentLabel` label the deployment:

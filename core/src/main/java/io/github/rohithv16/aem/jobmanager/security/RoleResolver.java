@@ -18,6 +18,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -40,6 +41,10 @@ public class RoleResolver {
 
     @Reference
     private ElevationService elevation;
+
+    /** Phase 7 (Gap #3): turns the configured prefix → groups rules into this caller's scope. */
+    @Reference
+    private TopicPolicy topicPolicy;
 
     /**
      * Optional so a harness (and an instance whose service mapping is broken) still resolves the
@@ -173,7 +178,96 @@ public class RoleResolver {
                 role.atLeast(Role.ADMIN),
                 role.atLeast(Role.ADMIN) && writable,
                 settings.readOnlyMode(),
-                writable);
+                writable,
+                topicPrefixesFor(role, resolver, userId));
+    }
+
+    /**
+     * Phase 7 (Gap #3): the topic scope this caller carries, or null when unrestricted.
+     *
+     * <p>The group lookup is skipped entirely when no rules are configured or the caller is an
+     * administrator - the two cases that keep the global behaviour. When rules <em>are</em>
+     * configured, an unresolvable group set yields the empty list: a broken membership read must
+     * tighten the scope, never widen it back to "every topic".</p>
+     */
+    private List<String> topicPrefixesFor(Role role, ResourceResolver resolver, String userId) {
+        Map<String, Set<String>> rules = settings.topicOperatorGroups();
+        if (rules == null || rules.isEmpty() || role.atLeast(Role.ADMIN)) {
+            return null;
+        }
+        if (topicPolicy == null) {
+            // The policy component is absent (a harness, or a broken wiring): with rules configured
+            // and no way to evaluate them, deny rather than fall back to the global permission.
+            return List.of();
+        }
+        return topicPolicy.prefixesFor(role, groupsOf(resolver, userId));
+    }
+
+    /**
+     * Every group id {@code userId} belongs to, direct and inherited.
+     *
+     * <p>Same two-step read as {@link #roleOf}: the request resolver first, then the read-only
+     * service user, because AEM's per-group {@code /home/groups} ACLs can hide a membership from the
+     * member's own session. Naming memberships grants nothing - the user id always comes from the
+     * request resolver.</p>
+     *
+     * <p>An empty set means "could not read any membership", which the caller must treat as a
+     * denial when topic rules are configured.</p>
+     */
+    public Set<String> groupsOf(ResourceResolver resolver, String userId) {
+        if (resolver == null || userId == null || userId.isBlank() || "anonymous".equals(userId)) {
+            return Set.of();
+        }
+        Set<String> direct = groupsWith(resolver.adaptTo(UserManager.class), userId);
+        if (!direct.isEmpty()) {
+            return direct;
+        }
+        ResourceResolver service = openReadResolver();
+        if (service == null) {
+            return Set.of();
+        }
+        try {
+            return groupsWith(service.adaptTo(UserManager.class), userId);
+        } finally {
+            service.close();
+        }
+    }
+
+    /** Direct groups plus their ancestors, breadth-first, with a visited set against cycles. */
+    private Set<String> groupsWith(UserManager userManager, String userId) {
+        Set<String> groups = new LinkedHashSet<>();
+        if (userManager == null) {
+            return groups;
+        }
+        try {
+            Authorizable authorizable = userManager.getAuthorizable(userId);
+            if (authorizable == null) {
+                return groups;
+            }
+            java.util.ArrayDeque<Group> queue = new java.util.ArrayDeque<>();
+            Iterator<Group> parents = authorizable.memberOf();
+            while (parents.hasNext()) {
+                Group parent = parents.next();
+                if (groups.add(parent.getID())) {
+                    queue.add(parent);
+                }
+            }
+            while (!queue.isEmpty()) {
+                Group current = queue.removeFirst();
+                Iterator<Group> ancestors = current.memberOf();
+                while (ancestors.hasNext()) {
+                    Group ancestor = ancestors.next();
+                    if (groups.add(ancestor.getID())) {
+                        queue.add(ancestor);
+                    }
+                }
+            }
+        } catch (RepositoryException exception) {
+            if (LOG.isWarnEnabled()) {
+                LOG.warn("Unable to read group membership for {}", loggable(userId), exception);
+            }
+        }
+        return groups;
     }
 
     /**

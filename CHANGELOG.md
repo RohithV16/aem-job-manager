@@ -152,6 +152,25 @@ First enterprise release of AEM Job Manager.
   as a subset of Failed, and the app clientlib no longer declares a Coral dependency (it is served
   through `/etc.clientlibs`).
 
+### Topic-scoped RBAC and property redaction
+
+- **Operators can be scoped to topic prefixes.** `topicOperatorGroups` takes `prefix|group1,group2`
+  entries; when at least one is configured, an operator may only act on jobs whose Sling topic
+  matches one of their entries, and an operator in none of the mapped groups is scoped to nothing
+  (every write is refused with `TOPIC_NOT_PERMITTED`) rather than falling back to the global
+  operator permission. Administrators stay unrestricted, read access is unchanged, and prefix
+  matching respects the separator, so `com/acme` covers `com/acme/import` and never
+  `com/acmex/import`. The decision lives in `JobActionPolicy`, so the console's buttons, the DTO's
+  `allowedActions`/`blockedReasons` and the write endpoint agree by construction;
+  `capabilities.topicPrefixes` (`null` = unrestricted, `[]` = nothing) carries the scope to the SPA.
+- **Sensitive job properties are redacted before the DTO exists.** `redactPropertyPatterns` holds
+  case-insensitive globs (defaults: token, secret, password, passwd, auth, credential, apikey,
+  api_key, private); a matching property keeps its **name** and its value becomes `[REDACTED]`. It
+  is applied in `JobMapper` and in the quarantine snapshot, so the job popup, `detail.model.json`,
+  the scheduled view and the CSV/JSON exports all show the placeholder and none can bypass it. The
+  built-in credential rule still applies on top of the configured list, so an empty list cannot
+  start printing tokens.
+
 ### Documentation and site — corrected against the code
 
 - **New developer documentation.** `docs/development.md` (day-one setup, deploy matrix, fast loops),

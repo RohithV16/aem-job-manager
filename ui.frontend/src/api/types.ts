@@ -34,6 +34,12 @@ export interface Capabilities {
   readOnlyMode: boolean;
   /** Effective write mode: false in read-only mode unless a live elevation lifted it. */
   writable: boolean;
+  /**
+   * Topic scope (Phase 7). `null` means unrestricted — no rules configured, or the caller is an
+   * administrator. An empty array means "scoped to nothing", which denies every write; absent (an
+   * older server) is read the same way as `null`.
+   */
+  topicPrefixes?: string[] | null;
 }
 
 export interface Elevation {

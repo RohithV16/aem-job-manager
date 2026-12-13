@@ -3,6 +3,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import org.apache.sling.event.jobs.JobManager;
 import org.apache.sling.event.jobs.ScheduledJobInfo;
 import org.apache.sling.event.jobs.ScheduleInfo;
@@ -117,8 +118,9 @@ class ScheduledJobsTest {
 
         JobDtos.ScheduledJob row = scheduledJobs.listPage().items().get(0);
 
-        assertEquals(Map.of("payload", "keep me"), row.properties(),
-                "platform bookkeeping and credential-shaped keys never reach the page");
+        assertEquals(Map.of("payload", "keep me", "password", JobMapper.REDACTED), row.properties(),
+                "platform bookkeeping never reaches the page; a credential keeps its name and loses "
+                        + "its value");
     }
 
     @Test

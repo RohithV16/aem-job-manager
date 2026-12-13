@@ -7,6 +7,7 @@ import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import org.apache.sling.event.jobs.Job;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -239,5 +240,78 @@ class JobActionPolicyTest {
                 caps("admin", false), catalog(true), settings());
 
         assertTrue(JobActionPolicy.message(decision).contains("active or queued"));
+    }
+
+    // --- topic scope (Phase 7) -------------------------------------------------------------------
+
+    private static JobDtos.Capabilities scoped(String role, List<String> topicPrefixes) {
+        return new JobDtos.Capabilities(role, true, true, true, true, true, true, true, false, true,
+                topicPrefixes);
+    }
+
+    @Test
+    void aJobOutsideTheCallersTopicScopeIsRefusedByTheMatrix() {
+        JobDtos.Capabilities scopedToOther = scoped("admin", List.of("com/other"));
+        Job stopped = job(Job.JobState.STOPPED);
+
+        for (JobActionPolicy.Action action : JobActionPolicy.Action.values()) {
+            JobActionPolicy.Decision decision = JobActionPolicy.decide(action, stopped, scopedToOther,
+                    catalog(true), settings());
+            assertFalse(decision.allowed(), action + " must be refused outside the topic scope");
+            assertEquals(JobActionPolicy.TOPIC_NOT_PERMITTED, decision.reason(),
+                    action + " must report the scope, not the role or the state");
+        }
+    }
+
+    @Test
+    void aJobInsideTheCallersTopicScopeIsJudgedNormally() {
+        JobDtos.Capabilities scopedToAcme = scoped("admin", List.of("com/mandg"));
+        Job stopped = job(Job.JobState.STOPPED);
+
+        assertEquals(JobActionPolicy.OK, reason(stopped, JobActionPolicy.Action.REMOVE,
+                scopedToAcme, catalog(true), settings()));
+        assertEquals(JobActionPolicy.OK, reason(stopped, JobActionPolicy.Action.RETRY,
+                scopedToAcme, catalog(true), settings()));
+    }
+
+    @Test
+    void anUnrestrictedCallerSeesNoTopicReason() {
+        Job active = job(Job.JobState.ACTIVE);
+
+        assertEquals(JobActionPolicy.OK, reason(active, JobActionPolicy.Action.STOP,
+                scoped("admin", null), catalog(true), settings()),
+                "null capabilities mean unrestricted: every topic passes the scope check");
+    }
+
+    @Test
+    void anUnreadableStateIsReportedBeforeTheTopicScope() {
+        Job unreadable = job(null);
+
+        assertEquals(JobActionPolicy.UNKNOWN_STATE, reason(unreadable,
+                JobActionPolicy.Action.STOP, scoped("admin", List.of("com/other")), catalog(true),
+                settings()), "the job's own facts are read before the scope is blamed");
+    }
+
+    @Test
+    void theTopicRefusalIsExplainedInTheOperatorsWords() {
+        Job stopped = job(Job.JobState.STOPPED);
+        JobActionPolicy.Decision decision = JobActionPolicy.decide(JobActionPolicy.Action.REMOVE,
+                stopped, scoped("admin", List.of("com/other")), catalog(true), settings());
+
+        String message = JobActionPolicy.message(decision);
+        assertTrue(message.contains("not scoped to the topic"),
+                "the message must name the scope: " + message);
+        assertTrue(message.contains("remove"), "and the action: " + message);
+    }
+
+    @Test
+    void dtoBlockedReasonsCarryTheTopicReasonForTheConsole() {
+        Job stopped = job(Job.JobState.STOPPED);
+        JobDtos.Job dto = JobMapper.toDto(stopped, catalog(true), false,
+                scoped("admin", List.of("com/other")), settings());
+
+        assertTrue(dto.allowedActions().isEmpty());
+        assertEquals(JobActionPolicy.TOPIC_NOT_PERMITTED, dto.blockedReasons().get("STOP"));
+        assertEquals(5, dto.blockedReasons().size());
     }
 }
