@@ -135,22 +135,43 @@ options:
 
 ## GitHub Actions
 
-A minimal CI workflow belongs in `.github/workflows/ci.yml`:
+Two workflows, and the build happens **once**:
+
+- **`.github/workflows/sonarcloud.yml`** — the gate. Job *Build and analyze* runs
+  `mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar`, so the full reactor
+  (frontend `npm ci`, typecheck, Vitest, JaCoCo ratchet, ArchUnit, DTO contract) and the Sonar
+  analysis come from the same build, then uploads the installable `all` zip. It runs on every pull
+  request and on pushes to `main`.
+- **`.github/workflows/release.yml`** — the release. A tag (or a manual dispatch naming one) runs
+  its own gate and publishes the `all` package, so a release never depends on a green PR run.
+
+There is deliberately no separate plain `mvn clean verify` workflow: it re-ran the same reactor a
+second time per commit and analysed nothing. A runner starts from a fresh checkout, so the Sonar
+job needs no `clean` either.
 
 ```yaml
-name: ci
-on: [push, pull_request]
+name: SonarQube
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
 jobs:
   build:
+    name: Build and analyze
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: maven
-      - run: mvn -B -ntp clean verify
+        with: { distribution: temurin, java-version: '25' }
+      - uses: SonarSource/sonarqube-auth-action@v1.2
+        id: auth
+      - run: >-
+          mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          -Dsonar.organization=${{ steps.auth.outputs.organization }}
+          -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
 ```
 
 A release workflow should be `workflow_dispatch` only, with a `version` input, and should require
