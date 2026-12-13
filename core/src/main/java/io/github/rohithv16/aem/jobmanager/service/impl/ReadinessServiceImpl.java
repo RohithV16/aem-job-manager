@@ -204,6 +204,8 @@ public class ReadinessServiceImpl implements ReadinessService {
     /** F7.1: the audit write path is probed as the audit user, not the read user. */
     private Check audit() {
         ResourceResolver service = ServiceResolvers.open(resolverFactory, settings.auditSubservice());
+        // NOSONAR java:S2583 — open() returns null when the service login fails; the branch is
+        // reachable and proven by ReadinessServiceReportTest.aFailedAuditLoginIsReportedAsAFailedCheck.
         if (service == null) {
             return Check.fail("audit", "Audit write path",
                     "No service resolver could be created for subservice '"
