@@ -22,6 +22,7 @@ import javax.annotation.PostConstruct;
 import java.lang.management.ManagementFactory;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 
 /**
  * {@code GET …/api/health.model.json} — liveness and {@code JobManager} availability.
@@ -187,11 +188,6 @@ public class HealthModel {
     }
 
     private String instanceId() {
-        try {
-            String id = slingSettings.getSlingId();
-            return id == null || id.isBlank() ? "unknown" : id;
-        } catch (RuntimeException exception) {
-            return "unknown";
-        }
+        return InstanceId.stamp(slingSettings);
     }
 }

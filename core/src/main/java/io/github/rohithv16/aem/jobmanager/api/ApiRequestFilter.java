@@ -7,7 +7,6 @@ import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.settings.SlingSettingsService;
-import org.osgi.framework.FrameworkUtil;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
@@ -24,6 +23,7 @@ import javax.servlet.ServletResponse;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 
 /**
  * F6.2 / F6.1: the one place a console API request is measured and logged.
@@ -167,19 +167,6 @@ public class ApiRequestFilter implements Filter {
     }
 
     private String instanceId() {
-        try {
-            SlingSettingsService settings = slingSettings;
-            if (settings != null) {
-                String id = settings.getSlingId();
-                if (id != null && !id.isBlank()) {
-                    return id;
-                }
-            }
-            var context = FrameworkUtil.getBundle(ApiRequestFilter.class).getBundleContext();
-            Object id = context == null ? null : context.getProperty("sling.id");
-            return id instanceof String text && !text.isBlank() ? text : "unknown";
-        } catch (RuntimeException exception) {
-            return "unknown";
-        }
+        return InstanceId.stamp(slingSettings);
     }
 }

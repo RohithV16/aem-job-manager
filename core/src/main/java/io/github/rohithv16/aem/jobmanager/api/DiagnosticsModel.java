@@ -36,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 
 /**
  * F6.5: {@code GET …/api/diagnostics.model.json} — the console explaining itself.
@@ -644,12 +645,7 @@ public class DiagnosticsModel {
     }
 
     private String instanceId() {
-        try {
-            String id = slingSettings.getSlingId();
-            return id == null || id.isBlank() ? "unknown" : id;
-        } catch (RuntimeException exception) {
-            return "unknown";
-        }
+        return InstanceId.stamp(slingSettings);
     }
 
     private String version() {
