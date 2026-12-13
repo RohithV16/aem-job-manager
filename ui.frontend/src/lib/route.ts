@@ -1,22 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  FILTER_KEYS, defaultFilters, filtersToQuery, legacyFiltersFromUrl, readFilters, writeFilters,
+  FILTER_KEYS, defaultFilters, filtersFromQuery, filtersToQuery, hasFilterParams, readFilters,
+  writeFilters,
   type Filters,
 } from './urlState';
 import { VIEW_KEY, readStored, writeStored } from './storage';
 
 /**
- * The route (F3.1).
+ * The route (F3.1, G6.1).
  *
  * One object owns every piece of navigation state the console has: the tab, the
  * job filters, the open job and a named triage view. It is read from the address
  * bar on load, kept in sync on `popstate`, and written back with `pushState` for a
  * deliberate move that changes the address bar (open a job, switch tab) and
- * `replaceState` for everything else — a filter change rewrites the current entry,
- * because filters are stored and the URL would not change (see docs/console-state.md).
+ * `replaceState` for everything else — typing in a filter rewrites the current
+ * entry rather than adding fifty history entries.
+ *
+ * Filters are **in the address bar**, because that is what makes "commerce jobs, last
+ * 6 hours, failed" a link an L2 engineer can paste into Slack. `localStorage` keeps the
+ * last filter state as the fallback for a URL that names no filter at all, so a returning
+ * visit still lands where it left off; the personal view list is the only other thing
+ * stored (see `docs/shared-views.md`).
  *
  * URL contract:
- *   `?scope=&topic=&state=&q=&range=&sort=&order=`   filters (defaults omitted)
+ *   `?scope=&topic=&state=&q=&range=&sort=&order=…`   filters (defaults omitted)
  *   `?job=<encoded job id>`                          the open job
  *   `?view=<name>`                                   a triage view (F3.2)
  *   `#/audit`, `#/about`                             the tab (omitted for jobs)
@@ -95,15 +102,16 @@ function tabFromHash(hash: string): string {
  * Read a route out of a `search` + `hash` pair. Pure: the caller passes
  * `window.location.search` / `window.location.hash` (or a fixture).
  *
- * Filters and the triage view come from storage — the address bar carries the open job and, for a
- * link written before that move, the filters it was created with. A link wins over stored state,
- * because someone who pasted it asked for exactly that view.
+ * **A link wins over stored state**, as one unit: a search string that names any filter is the
+ * operator's whole filter state (a dimension it omits is that dimension's default), and only a URL
+ * that names none falls back to what this browser last had. Merging the two — the link's `q` over
+ * the stored `state` — would show rows neither the sender nor the recipient asked for.
  */
 export function parseRoute(search: string, hash = ''): RouteState {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
   return {
     tab: normalizeTab(tabFromHash(hash)),
-    filters: legacyFiltersFromUrl(search) ?? readFilters(),
+    filters: hasFilterParams(search) ? filtersFromQuery(search) : readFilters(),
     // Decoded exactly once, by `URLSearchParams` itself. Adding a `decodeURIComponent` here would
     // be a second pass and would turn a `%2F` that belongs to an id into a path separator.
     jobId: normalizeJobId(params.get(JOB_PARAM)),
@@ -112,24 +120,25 @@ export function parseRoute(search: string, hash = ''): RouteState {
 }
 
 /**
- * Adopt a legacy link once: persist what it asked for, then take those parameters out of the
- * address bar so the URL contract holds from the next render on. Safe to call on every load — with
- * nothing to adopt it does nothing.
+ * Adopt a link that names a view: remember the id for a later bare URL, then leave the address bar
+ * alone.
+ *
+ * Filters are **not** moved out of the URL any more (G6.1). A link written before this change
+ * carries its filters and keeps them, which is what makes it shareable from the first load; nothing
+ * is copied into storage, because the URL is now the record. Safe to call on every load — with
+ * nothing to adopt it does nothing but canonicalise the job id.
  */
 export function adoptStoredState(search = window.location.search,
                                  hash = window.location.hash): RouteState {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-  const legacyFilters = legacyFiltersFromUrl(search);
-  if (legacyFilters) {
-    writeFilters(legacyFilters);          // persists, and strips the filter parameters
-  }
   const urlView = normalizeView(params.get(VIEW_PARAM));
   if (urlView) {
     writeStored(VIEW_KEY, urlView);
-    dropFromUrl(VIEW_PARAM);
   }
   canonicalizeJobParam();
-  return parseRoute(search, hash);
+  // Read back what `canonicalizeJobParam` may have rewritten, so the caller sees the address bar
+  // that is actually in force rather than the pre-canonical string it was passed.
+  return parseRoute(window.location.search, hash);
 }
 
 /**
@@ -152,17 +161,6 @@ function canonicalizeJobParam(): void {
   }
   window.history.replaceState(null, '',
     `${window.location.pathname}${search}${window.location.hash}`);
-}
-
-function dropFromUrl(name: string): void {
-  const params = new URLSearchParams(window.location.search);
-  if (!params.has(name)) {
-    return;
-  }
-  params.delete(name);
-  const query = params.toString();
-  window.history.replaceState(null, '',
-    `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
 }
 
 /** The selected triage view, or null when none is stored or the value is unreadable. */
@@ -189,19 +187,23 @@ export function encodeJobId(id: string): string {
  * the current search, so unrelated parameters — `mock` — survive a filter change or a job open.
  * Returns `?…` or `''` when everything is default.
  *
- * The console's own state is not in here on purpose: filters and the triage view live in
- * `localStorage` (see `lib/storage.ts`), and the address bar keeps the open job. Motion is not a
- * preference at all — it follows `prefers-reduced-motion` (`lib/motion.ts`).
+ * Filters and the view **are** written (G6.1): they are the console's state and the address bar is
+ * where an operator hands that state to a colleague. Only the default filter dimensions are omitted,
+ * so a pristine list keeps a clean URL. `motion` is not console state at all — it follows
+ * `prefers-reduced-motion` (`lib/motion.ts`) — so a stale parameter is dropped rather than carried.
  */
 export function serializeRoute(route: RouteState, base = ''): string {
   const params = new URLSearchParams(base.startsWith('?') ? base.slice(1) : base);
   FILTER_KEYS.forEach((key) => params.delete(key));
   params.delete(JOB_PARAM);
   params.delete(VIEW_PARAM);
-  // A link written when motion was still a preference may carry a `motion` parameter. It is no
-  // longer read, so drop it rather than let a dead parameter ride along (`stripFiltersFromUrl`
-  // does the same).
   params.delete('motion');
+  const filters = new URLSearchParams(filtersToQuery(route.filters));
+  filters.forEach((value, key) => params.append(key, value));
+  const view = normalizeView(route.view);
+  if (view) {
+    params.set(VIEW_PARAM, view);
+  }
   const jobId = normalizeJobId(route.jobId);
   const kept = params.toString();
   // The job id is appended by hand so it keeps `encodeJobId`'s encoding instead of the form
@@ -318,8 +320,9 @@ export function useRoute(initial?: RouteState): RouteController {
     if (sameRoute(current, next)) return;
     routeRef.current = next;
     setRoute(next);
-    // Persist first: the console's state lives in storage, so a reload must land here even if the
-    // history write below is refused (e.g. a sandboxed frame).
+    // Persist first: the URL is the record, but storage is the fallback for a bare URL, so a reload
+    // that loses the query string still lands here. Both writes are best-effort; a refused history
+    // write (a sandboxed frame) must not stop the state update above.
     writeFilters(next.filters);
     writeStored(VIEW_KEY, next.view);
     const url = routeUrl(window.location.pathname, next, window.location.search);
@@ -370,16 +373,17 @@ export function useRoute(initial?: RouteState): RouteController {
   );
 
   const setView = useCallback(
-    // The view name lives in storage, so the address bar does not change: a pushed entry would be a
-    // Back step that re-renders the same view. Same reason as a filter change.
+    // The view id is written into the current entry (not pushed): it names the preset the visible
+    // filters came from, so a pushed entry would be a Back step that renders the same list.
     (view: string | null) => commit({ ...routeRef.current, view: normalizeView(view) }, 'replace'),
     [commit],
   );
 
   const applyView = useCallback(
     (filters: Filters, view: string | null, options?: { replace?: boolean }) => {
-      // Filters and the view name are both stored, not in the URL, so applying a view modifies no
-      // address and must not push an entry: Back has to leave the view, not step through presets.
+      // Applying a view rewrites the current entry by default: Back has to leave the view, not step
+      // through the presets. Filters and the view name land together, so one entry carries the whole
+      // shareable state.
       const replace = options?.replace ?? true;
       commit(
         { ...routeRef.current, filters, view: normalizeView(view) },

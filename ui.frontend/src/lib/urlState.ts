@@ -181,47 +181,37 @@ export function coerceFilters(value: unknown): Filters {
 /**
  * The filters to show on load: what this browser last had, otherwise the pristine defaults.
  *
+ * <p>Storage is the **fallback**, not the home, of the filter state: the address bar carries the
+ * filters (see `lib/route.ts`), and this only answers "what did this operator look at last" for a
+ * bare URL that names no filter at all. That is what keeps a returning visit landing where it left
+ * off without making a pasted link depend on the recipient's own history.</p>
+ *
  * There is deliberately no "first run looks nice" branch — an operator's first visit has no state
- * filters, which is the behaviour the console is expected to open with. Persistence is what makes a
- * *returning* visit land where it left off.
+ * filters, which is the behaviour the console is expected to open with.
  */
 export function readFilters(): Filters {
   const stored = readStored<unknown>(FILTERS_KEY);
   return stored === null ? defaultFilters : coerceFilters(stored);
 }
 
+/**
+ * Persist the filters for a later bare visit. Deliberately does not touch the address bar: the URL
+ * is written by the route (`serializeRoute`), and stripping the filter parameters here — as this
+ * did while storage was the home of the state — would erase the shareable link the operator is
+ * looking at.
+ */
 export function writeFilters(filters: Filters): void {
   writeStored(FILTERS_KEY, filters);
-  stripFiltersFromUrl();
-}
-
-/** Filters carried by a link written before state moved to storage. */
-export function legacyFiltersFromUrl(search: string): Filters | null {
-  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-  const present = FILTER_KEYS.some((key) => params.has(key));
-  return present ? parseFilters(params) : null;
 }
 
 /**
- * Removes every console-owned parameter from the address bar, leaving anything else alone —
- * `mock` and a link's other flags survive. The console's state is in storage; the URL carries the
- * open job, so filters, the triage view and the motion preference have no business in it.
+ * True when the search string names at least one filter, i.e. the link carries a whole filter
+ * state. A link wins over stored filters as a unit: merging (URL `q` over stored `state`) would
+ * show rows neither the sender nor the recipient asked for.
  */
-export function stripFiltersFromUrl(): void {
-  const params = new URLSearchParams(window.location.search);
-  let changed = false;
-  [...FILTER_KEYS, 'view', 'motion'].forEach((key) => {
-    if (params.has(key)) {
-      params.delete(key);
-      changed = true;
-    }
-  });
-  if (!changed) {
-    return;
-  }
-  const query = params.toString();
-  window.history.replaceState(null, '',
-    `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+export function hasFilterParams(search: string): boolean {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  return FILTER_KEYS.some((key) => params.has(key));
 }
 
 export function rangeStart(range: Range): string | undefined {
