@@ -270,6 +270,12 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
         int skipped = 0;
         int failed = 0;
         List<JobDtos.ActionOutcome> results = response.results() == null ? List.of() : response.results();
+        if (results.isEmpty()) {
+            // A response that carries neither a summary nor a per-job outcome proves nothing was
+            // applied, but it does not prove nothing was attempted: count the slice as skipped, so
+            // `processed` still reaches `total` and the batch cannot report DONE with progress 0.
+            return new int[] { 0, sliceSize, 0, sliceSize };
+        }
         for (JobDtos.ActionOutcome result : results) {
             switch (outcomeKind(result.outcome())) {
                 case "applied" -> applied++;

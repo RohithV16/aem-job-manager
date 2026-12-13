@@ -175,7 +175,7 @@ public final class JobActionPolicy {
         // Phase 7 (Gap #3): topic scope. It sits here, inside the one decision path, so the button
         // the console renders, the DTO's allowedActions and the write endpoint's refusal cannot
         // disagree. A null list is "unrestricted"; an empty one is "scoped to nothing" and denies.
-        if (!TopicPolicy.allows(capabilities.topicPrefixes(), job.getTopic())) {
+        if (capabilities == null || !TopicPolicy.allows(capabilities.topicPrefixes(), job.getTopic())) {
             return Decision.deny(action, TOPIC_NOT_PERMITTED);
         }
         if (settings != null && !settings.allowOotbOperations()

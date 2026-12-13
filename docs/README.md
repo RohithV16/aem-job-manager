@@ -25,6 +25,25 @@ overview; everything here goes one level deeper.
   views, components) and where a new view or control belongs. Motion is the OS query only; the
   240 ms budget is enforced by `motion-budget.test.ts`.
 
+## Security and operations
+
+- [elevation.md](./elevation.md) — per-user break-glass: who may grant, the ticket pattern, the record
+  layout, expiry, and why a grant is not instance-wide.
+- [topic-permissions.md](./topic-permissions.md) — `prefix|groups` topic scope for operators, what
+  administrators bypass, and the `TOPIC_NOT_PERMITTED` refusal.
+- [audit-trail.md](./audit-trail.md) — the append-only store, the NDJSON sink as the SIEM path,
+  retention, and what was deliberately removed.
+- [property-redaction.md](./property-redaction.md) — which job properties are masked before the DTO
+  exists, and how to add a pattern.
+- [notifications.md](./notifications.md) — the one outbound pipeline: OSGi Slack/Teams URLs, email as
+  the default channel, caps, queue behaviour and the refusal codes.
+- [bulk-recovery.md](./bulk-recovery.md) — chunked background recovery: endpoint, progress record,
+  cancellation and pod-recycle behaviour.
+- [shared-views.md](./shared-views.md) — filters in the URL, team views under `/conf`, and the RBAC on
+  saving one.
+- [orphan-detection.md](./orphan-detection.md) — the instance heartbeat, the `ORPHAN` flag and its
+  limits.
+
 ## Recipes
 
 - [adding-an-api-endpoint.md](./adding-an-api-endpoint.md) — the checklist for a new read or write
