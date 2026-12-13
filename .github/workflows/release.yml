@@ -1,43 +1,49 @@
 name: release
 
-# Publishes the installable `all` package — the only artifact anyone deploys.
+# Manual only — nothing here runs on a push or a tag. One dispatch publishes **both** channels:
+#   * the staged upload to Maven Central (the Portal still needs an explicit Publish click;
+#     `autoPublish` is false in the `release` profile), and
+#   * the GitHub Release carrying the installable `all` package with checksums.
 #
-# Two entry points, deliberately:
-#   * a version tag, which is the normal path: the tag is the release;
-#   * a manual dispatch naming an existing tag, for a re-run after a flaky runner.
+# `bump` is relative to the last `v*` tag, not to the POM: `main` carries a `-SNAPSHOT` development
+# number that is never published by itself, so "patch" after v1.0.0 always means 1.0.1. The first
+# release has no tag to move and ships the POM's own base version (1.0.0).
 #
-# The gate runs in full (tests, JaCoCo ratchet, ArchUnit, DTO contract, frontend coverage) BEFORE
-# a release is created. A red gate must never produce a green release page: that is why the build
-# and the publication are separate jobs, with `release` depending on `gate`.
+# Ordering is deliberate: the package is built and inspected, then committed and tagged, and only
+# then does anything land on `main`, a tag or GitHub. A failed build leaves all three untouched.
+# Central's upload is a *stage*, not a publication — a mistake there is recoverable by not pressing
+# Publish in the Portal.
 
 on:
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
     inputs:
-      tag:
-        description: Existing tag to release (for example v1.0.0)
+      bump:
+        description: Version bump relative to the last v* tag
         required: true
-        type: string
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: release
   cancel-in-progress: false
 
 jobs:
   gate:
-    name: Gate (tests, coverage, contracts)
+    name: Gate (frontend, tests, coverage, contracts)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Check out the tagged commit
+      - name: Check out main
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: main
           fetch-depth: 0
 
       - name: Set up JDK 25
@@ -66,26 +72,101 @@ jobs:
       - name: Maven gate
         run: mvn -B -ntp clean verify
 
-      - name: Fail if the tag and the POM version disagree
-        id: version
+  publish:
+    name: Publish (Maven Central + GitHub Release)
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      # `secrets` may not appear in a step-level `if:` — GitHub rejects the whole workflow file as
+      # unparseable. Resolved once here instead; until the Central token is added the run degrades
+      # to a GitHub-only release and says so, rather than failing at the upload.
+      CENTRAL_ENABLED: ${{ secrets.MAVEN_CENTRAL_USERNAME != '' }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Identify the release
+        id: release
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          set -euo pipefail
+          LAST_TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          LAST_TAG="${LAST_TAG#v}"
           POM="$(mvn -B -ntp -q help:evaluate -Dexpression=project.version -DforceStdout)"
-          echo "tag=$TAG pom=$POM"
-          if [ "v$POM" != "$TAG" ]; then
-            echo "::error::Tag $TAG does not match project version $POM. Bump the POM and re-tag."
+          VERSION="$(python3 scripts/next-version.py release "$LAST_TAG" "$POM" "$BUMP")"
+          test -n "$VERSION" || { echo "::error::No version was computed"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::Tag v$VERSION already exists. Nothing was built or published; delete the stale tag or pick another bump."
             exit 1
           fi
-          case "$POM" in
-            *-SNAPSHOT) echo "::error::Refusing to release a SNAPSHOT ($POM)."; exit 1 ;;
-          esac
-          echo "version=$POM" >> "$GITHUB_OUTPUT"
+          echo "last tag: ${LAST_TAG:-<none>} · pom: $POM · bump: $BUMP → v$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          # Written into ~/.m2/settings.xml for the `central` server the publishing plugin reads.
+          # An unset pair still creates the entry, which is why the deploy itself is gated below.
+          server-id: central
+          server-username: MAVEN_CENTRAL_USERNAME
+          server-password: MAVEN_CENTRAL_PASSWORD
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui.frontend/package-lock.json
+
+      - name: Move the POMs to the release version
+        run: mvn -B -ntp versions:set -DnewVersion=${{ steps.release.outputs.version }} -DgenerateBackupPoms=false
+
+      - name: Import the signing key
+        if: env.CENTRAL_ENABLED == 'true'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --list-secret-keys --keyid-format=long
+
+      # One build either way: `deploy` under the `release` profile (signs, stages on Central) when
+      # the credentials exist, a plain `package` when they do not. The tests ran in the gate, so
+      # they are skipped here — this build exists to produce the signed, publishable set.
+      - name: Build (and stage on Maven Central)
+        env:
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ "$CENTRAL_ENABLED" = "true" ]; then
+            mvn -B -ntp -Prelease -DskipTests clean deploy
+          else
+            echo "::warning::MAVEN_CENTRAL_USERNAME is not set — this run publishes the GitHub Release only."
+            mvn -B -ntp -DskipTests clean package
+          fi
 
       # A release whose zip does not actually contain the three deployable pieces is worse than no
       # release, and it is the failure mode you cannot see from a green Maven build.
-      - name: Verify the all package contents
+      - name: Verify the all package and write checksums
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
-          ZIP="all/target/aem-job-manager.all-${{ steps.version.outputs.version }}.zip"
+          set -euo pipefail
+          ZIP="all/target/aem-job-manager.all-${VERSION}.zip"
           test -f "$ZIP" || { echo "::error::No all package at $ZIP"; exit 1; }
           unzip -l "$ZIP" > /tmp/all-list.txt
           # Paths as the package actually builds them: the bundle lands in
@@ -107,50 +188,46 @@ jobs:
               || { echo "::error::Not embedded in the all package: $embedded"; exit 1; }
           done
           printf '%s\n' "--- contents ---"; sed -n '1,20p' /tmp/all-list.txt
+          ( cd all/target && sha256sum "aem-job-manager.all-${VERSION}.zip" > SHA256SUMS && cat SHA256SUMS )
 
-      - name: Write checksums
-        run: |
-          cd all/target
-          sha256sum "aem-job-manager.all-${{ steps.version.outputs.version }}.zip" > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Upload the package and its checksums
-        uses: actions/upload-artifact@v4
-        with:
-          name: all-package-${{ steps.version.outputs.version }}
-          path: |
-            all/target/aem-job-manager.all-${{ steps.version.outputs.version }}.zip
-            all/target/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 90
-
-  release:
-    name: Publish the GitHub release
-    needs: gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - name: Download the verified package
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-
-      - name: Create the release with the package attached
+      - name: Commit and tag the release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          ZIP="$(find dist -name 'aem-job-manager.all-*.zip' -print -quit)"
-          SUMS="$(find dist -name SHA256SUMS -print -quit)"
-          test -n "$ZIP" && test -n "$SUMS" || { echo "::error::Artifacts missing"; exit 1; }
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m "release: v${VERSION}"
+          git tag -a "v${VERSION}" -m "AEM Job Manager v${VERSION}"
+          # No skip token anywhere in this pipeline: the message describes the work, and
+          # suppressing CI would also skip everything derived from the release commit.
+          git push origin HEAD:main
+          git push origin "v${VERSION}"
 
-          # `--generate-notes` uses the commit range since the previous tag; the CHANGELOG in the
-          # repository is the authoritative per-feature record and is linked, not copied.
-          gh release create "$TAG" "$ZIP" "$SUMS" \
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release create "v${VERSION}" \
+            "all/target/aem-job-manager.all-${VERSION}.zip" \
+            "all/target/SHA256SUMS" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "AEM Job Manager $TAG" \
+            --verify-tag \
+            --title "AEM Job Manager v${VERSION}" \
             --generate-notes \
-            --notes "Installable package: **$(basename "$ZIP")**. Verify with \`shasum -a 256 -c SHA256SUMS\` before installing. See CHANGELOG.md for the per-feature record and docs/release-readiness.md for what is proven and what is not."
+            --notes "Installable package: **aem-job-manager.all-${VERSION}.zip**. Verify with \`shasum -a 256 -c SHA256SUMS\` before installing. Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` (staged by this run; the Portal Publish click may still be pending). See CHANGELOG.md for the per-feature record and docs/release-readiness.md for what is proven and what is not."
+
+      - name: Begin the next development version
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          NEXT="$(python3 scripts/next-version.py snapshot "$VERSION")"
+          mvn -B -ntp versions:set -DnewVersion="$NEXT" -DgenerateBackupPoms=false
+          git add -A
+          git commit -m "chore: begin ${NEXT}"
+          git push origin HEAD:main
+          echo "main now carries ${NEXT}"

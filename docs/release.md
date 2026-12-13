@@ -15,60 +15,74 @@ the parent POM so other AEM projects can compile against the API and inherit the
 
 ## Versioning
 
-- `1.0.0-SNAPSHOT` on `main` while developing.
-- Release versions are immutable tags: `1.0.0`, `1.0.1`, `1.1.0`.
-- A release changes the POM version, builds with the `release` profile, creates a git tag and a
-  GitHub Release, then moves `main` back to the next `-SNAPSHOT`.
+- `main` carries a `-SNAPSHOT` development version (`1.0.0-SNAPSHOT`) that is never published by
+  itself.
+- Release versions are immutable tags: `v1.0.0`, `v1.0.1`, `v1.1.0`.
+- The `bump` input moves the **last released tag**, not the POM: after `v1.0.0`, `patch` → `1.0.1`,
+  `minor` → `1.1.0`, `major` → `2.0.0`, whatever development number `main` happens to carry. The
+  first release has no tag to move and ships the POM's own base version (`1.0.0`).
+- After publishing, `main` is moved to the next `-SNAPSHOT` (`1.0.1` → `1.0.2-SNAPSHOT`).
 
 Do not deploy a `-SNAPSHOT` to Maven Central. Staging repositories reject it.
 
-## GitHub Release
+## Releasing: one dispatch, both channels
 
-1. Set the version:
+Releases are **manual only** — no push and no tag starts one. One dispatch publishes both channels:
+the staged upload to Maven Central and the GitHub Release with the installable `all` package.
 
-   ```bash
-   mvn -B versions:set -DnewVersion=1.0.0 -DgenerateBackupPoms=false
-   ```
+```bash
+gh workflow run release.yml -f bump=patch     # or minor / major
+gh run watch "$(gh run list --workflow=release.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+```
 
-2. Build and verify:
+What the run does, in order (and why in that order):
 
-   ```bash
-   export JAVA_HOME=/opt/homebrew/opt/openjdk@25
-   mvn -B clean verify
-   ```
+1. **Gate** — `npm ci`, typecheck, `test:coverage`, then `mvn -B -ntp clean verify` on `main`.
+2. **Identify** — `scripts/next-version.py release <last-tag> <pom> <bump>`; refuses a tag that
+   already exists, before anything is built.
+3. **Version POMs** — `mvn versions:set`, so every module and the parent reference move together.
+4. **Build** — `mvn -Prelease -DskipTests clean deploy` when the Central credentials exist
+   (signs, then stages on the Portal), otherwise `mvn -DskipTests clean package` with a warning.
+   The tests already ran in the gate; this build only has to produce the publishable set.
+5. **Inspect** — the `all` zip must contain the install containers, the vault filter, and the three
+   deployables *embedded* (not merely referenced); `SHA256SUMS` is written over it.
+6. **Commit and tag** — `release: vX.Y.Z` + annotated tag, pushed to `main`.
+7. **GitHub Release** — the zip and `SHA256SUMS` attached (`--verify-tag`, `--generate-notes`).
+8. **Next snapshot** — `chore: begin X.Y.Z+1-SNAPSHOT` pushed to `main`.
 
-3. Commit, tag, push:
+A failure in steps 1–5 leaves `main`, the tags and GitHub untouched. A failed Central upload is
+recoverable: `autoPublish` is `false`, so nothing is public until someone presses Publish in the
+Portal.
 
-   ```bash
-   git add -A
-   git commit -m "Release 1.0.0"
-   git tag -a v1.0.0 -m "AEM Job Manager 1.0.0"
-   git push origin main v1.0.0
-   ```
+### Required repository secrets
 
-4. Create the GitHub Release and attach:
+| Secret | Used for |
+| --- | --- |
+| `MAVEN_CENTRAL_USERNAME` | Central Portal user token name — also the switch that enables the upload |
+| `MAVEN_CENTRAL_PASSWORD` | Central Portal user token |
+| `GPG_PRIVATE_KEY` | armoured private key that signs every artifact and POM |
+| `GPG_PASSPHRASE` | passphrase for that key (`MAVEN_GPG_PASSPHRASE` for the plugin) |
 
-   - `all/target/aem-job-manager.all-1.0.0.zip`
-   - `core/target/aem-job-manager.core-1.0.0.jar`
-   - a `SHA256SUMS` file
+Missing `MAVEN_CENTRAL_USERNAME` does not fail the run: the workflow degrades to a GitHub-only
+release and prints a `::warning::` saying so.
 
-   ```bash
-   sha256sum all/target/aem-job-manager.all-1.0.0.zip \
-             core/target/aem-job-manager.core-1.0.0.jar > SHA256SUMS
-   gh release create v1.0.0 \
-     all/target/aem-job-manager.all-1.0.0.zip \
-     core/target/aem-job-manager.core-1.0.0.jar \
-     SHA256SUMS \
-     --title "AEM Job Manager 1.0.0" --notes-file CHANGELOG.md
-   ```
+### Manual fallback
 
-5. Move `main` to the next snapshot:
+If the workflow cannot run, the same steps by hand:
 
-   ```bash
-   mvn -B versions:set -DnewVersion=1.0.1-SNAPSHOT -DgenerateBackupPoms=false
-   git commit -am "Start 1.0.1-SNAPSHOT"
-   git push
-   ```
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@25
+mvn -B versions:set -DnewVersion=1.0.1 -DgenerateBackupPoms=false
+mvn -B clean verify
+mvn -B -Prelease -DskipTests clean deploy     # signs and stages on Central
+git add -A && git commit -m "release: v1.0.1"
+git tag -a v1.0.1 -m "AEM Job Manager v1.0.1"
+git push origin main v1.0.1
+gh release create v1.0.1 all/target/aem-job-manager.all-1.0.1.zip all/target/SHA256SUMS \
+  --verify-tag --title "AEM Job Manager v1.0.1" --generate-notes
+mvn -B versions:set -DnewVersion=1.0.2-SNAPSHOT -DgenerateBackupPoms=false
+git commit -am "chore: begin 1.0.2-SNAPSHOT" && git push
+```
 
 ## Maven Central
 
@@ -82,7 +96,11 @@ Do not deploy a `-SNAPSHOT` to Maven Central. Staging repositories reject it.
    gpg --keyserver keyserver.ubuntu.com --send-keys <KEY_ID>
    ```
 
-3. Add a `central` server to `~/.m2/settings.xml`:
+3. Add the four repository secrets from the table above (`gh secret set NAME < file`). The workflow
+   writes `~/.m2/settings.xml` itself through `actions/setup-java` (`server-id: central`), so no
+   settings file is committed and no credentials live in the repository.
+
+   For local manual runs, the equivalent settings entry is:
 
    ```xml
    <settings>
@@ -100,19 +118,24 @@ Do not deploy a `-SNAPSHOT` to Maven Central. Staging repositories reject it.
 
 4. Put the GPG passphrase in `MAVEN_GPG_PASSPHRASE` (or configure `gpg.passphrase`).
 
-### Deploy
+### What gets published
 
-The release profile attaches the GPG signature and the Central publishing extension. To publish a
-resolvable `all` package as a Maven dependency, deploy the **whole reactor**:
+The release profile attaches the GPG signature and the Central publishing extension, and the core
+module's own `release` profile attaches `-sources.jar` and `-javadoc.jar` (Central rejects a jar
+artifact without them; `doclint` is off because a record component without `@param` is an error and
+the jar only has to exist).
+
+The workflow deploys the **whole reactor** so `aem-job-manager.all` stays resolvable as a Maven
+dependency:
 
 ```bash
 mvn -B -Prelease clean deploy
 ```
 
-That publishes the parent POM, the core bundle with sources/javadoc, and the content-package zips.
-If you only need the core API on Central, `mvn -B -Prelease -pl core -am clean deploy` is enough,
-but then `aem-job-manager.all` is not resolvable as a Maven dependency and consumers must use the
-GitHub release zip.
+That publishes the parent POM, the core bundle (with sources/javadoc) and the content-package zips.
+`mvn -B -Prelease -pl core -am clean deploy` is enough if only the core API is wanted — but then
+`aem-job-manager.all` is not resolvable as a Maven dependency and consumers must use the GitHub
+release zip.
 
 The Central plugin is configured with `autoPublish=false`: the deployment is uploaded to the
 Central Portal and must be reviewed and published there. That extra click is intentional — it
