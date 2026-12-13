@@ -1,0 +1,107 @@
+import { useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Maximize2, X } from 'lucide-react';
+
+/**
+ * The job popup: the same detail component the route renders, over the list it was opened from.
+ *
+ * It is a real modal: Escape closes, a click on the backdrop closes, Tab cannot walk out of the
+ * panel, the page behind does not scroll, and focus returns to the row that opened it. The list
+ * stays mounted underneath, so closing lands back on the same scroll offset.
+ *
+ * It is portalled to `document.body` on purpose. AEM wraps the console in a Granite layout panel
+ * that carries a transform, and a transformed ancestor makes `position: fixed` resolve against the
+ * panel instead of the viewport — the backdrop then stopped at the content area and the AEM header
+ * stayed bright. At the body there is no such ancestor, so the backdrop covers the whole viewport.
+ */
+export function JobDetailDialog({
+  children,
+  onClose,
+  onOpenFullPage,
+}: {
+  children: ReactNode;
+  onClose: () => void;
+  /** Hand the same job to the route's full-page view; the address bar does not change. */
+  onOpenFullPage?: () => void;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const opener = useRef<Element | null>(null);
+
+  useEffect(() => {
+    opener.current = document.activeElement;
+    const body = document.body;
+    const previousOverflow = body.style.overflow;
+    body.style.overflow = 'hidden';
+    // The panel, not the first control: a screen reader announces the dialog's label before the
+    // reader starts walking its buttons.
+    panel.current?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A confirm dialog opened from the popup owns the keyboard: it renders above this one and
+      // traps its own focus, so Escape must close it rather than the popup underneath.
+      if (document.querySelector('.ajm-modal[role="dialog"][aria-modal="true"]')) return;
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !panel.current) return;
+      const focusable = Array.from(
+        panel.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((node) => node.offsetParent !== null || node === document.activeElement);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      body.style.overflow = previousOverflow;
+      const target = opener.current as HTMLElement | null;
+      // `preventScroll` keeps the list at the offset it was left at.
+      target?.focus?.({ preventScroll: true });
+    };
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      className="ajm-dialog ajm-portal"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="ajm-dialog__panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Job detail"
+        ref={panel}
+        tabIndex={-1}
+      >
+        <div className="ajm-dialog__bar">
+          {onOpenFullPage ? (
+            <button type="button" className="ajm-button ajm-button--ghost ajm-dialog__fullpage" onClick={onOpenFullPage}>
+              <Maximize2 size={14} aria-hidden="true" /> Open full page
+            </button>
+          ) : null}
+          <button type="button" className="ajm-dialog__close" onClick={onClose} aria-label="Close">
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}

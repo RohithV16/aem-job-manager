@@ -12,6 +12,7 @@ export type ColumnId =
   | 'status'
   | 'sling'
   | 'job'
+  | 'topic'
   | 'vendor'
   | 'queue'
   | 'created'
@@ -40,6 +41,7 @@ export const COLUMNS: readonly ColumnDef[] = [
   { id: 'status', label: 'Status', width: '116px', sort: 'state', required: true },
   { id: 'sling', label: 'Sling state', width: '104px', conditional: 'sling' },
   { id: 'job', label: 'Job', width: 'minmax(250px, 1fr)', sort: 'topic', required: true },
+  { id: 'topic', label: 'Topic', width: 'minmax(180px, 320px)' },
   { id: 'vendor', label: 'Vendor', width: '140px' },
   { id: 'queue', label: 'Queue', width: '110px' },
   { id: 'created', label: 'Created', width: '160px', sort: 'created' },

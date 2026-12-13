@@ -142,10 +142,13 @@ describe('remembered preferences', () => {
 
     await jobsReady();
     expect(shell()).toHaveAttribute('data-theme', 'dark');
+
+    // Theme and cadence are preferences behind one popover in the topbar.
+    fireEvent.click(screen.getByText('Preferences'));
     const cadence = screen.getByRole('combobox', { name: 'Auto-refresh' }) as HTMLSelectElement;
     expect(cadence.value).toBe('5');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle theme' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Light' }));
     expect(shell()).toHaveAttribute('data-theme', 'light');
     expect(window.localStorage.getItem('aem.jobmanager.theme')).toBe('light');
 
@@ -175,7 +178,7 @@ describe('remembered preferences', () => {
     }
   });
 
-  it('names an environment, a run-mode pair and a publish tier in the header', async () => {
+  it('names an environment, a run-mode pair and a publish tier on Admin', async () => {
     vi.mocked(fetchMeta).mockResolvedValue(meta({
       runModes: 'author',
       environment: { id: 'prod', region: 'eu', label: 'prod-publish', configured: true, unresolved: false, detail: '' },
@@ -184,18 +187,22 @@ describe('remembered preferences', () => {
     renderShell();
 
     await jobsReady();
-    expect(screen.getByText('prod-publish')).toHaveAttribute('data-environment', 'prod-publish');
-    // Only 'author' was listed: the fallback still names the run mode.
-    expect(screen.getByText('author', { selector: '.ajm-brand__meta span' })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'System' })).getByRole('button', { name: 'Admin' }));
+
+    expect(await screen.findByRole('heading', { name: 'Admin' })).toBeInTheDocument();
+    expect(screen.getByText('prod-publish · eu')).toHaveAttribute('data-environment', 'prod-publish');
+    expect(screen.getByText('author')).toBeInTheDocument();
     expect(screen.getByText(/publish · read-only/)).toHaveAttribute('data-tier', 'publish');
   });
 
-  it('calls out an unresolved environment in the header', async () => {
+  it('calls out an unresolved environment on Admin', async () => {
     vi.mocked(fetchMeta).mockResolvedValue(meta({
       environment: { id: 'dev', region: '', label: '', configured: false, unresolved: true, detail: '' },
     }));
     renderShell();
 
+    await jobsReady();
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'System' })).getByRole('button', { name: 'Admin' }));
     expect(await screen.findByText('environment unresolved')).toHaveAttribute('data-environment-unresolved', 'true');
   });
 
@@ -277,7 +284,7 @@ describe('the break-glass dialog', () => {
     expect(await screen.findByText('Writes enabled')).toBeInTheDocument();
     expect(await screen.findByText(/Recorded in the audit trail/)).toBeInTheDocument();
     // The banner outlives the reload of meta and names the remaining window.
-    expect(await screen.findByText(/min left/)).toHaveAttribute('data-elevation-minutes');
+    expect(await screen.findByText(/min until/)).toHaveAttribute('data-elevation-minutes');
     expect(screen.getByText(/CHG-7/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Disable' }));

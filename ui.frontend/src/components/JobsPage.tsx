@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUp, FilterX, RefreshCw, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { AlertTriangle, ArrowUp, ChevronLeft, ChevronRight, FilterX, RefreshCw, X } from 'lucide-react';
 import type {
   ActionPlan,
   ActionReason,
   ActionResponse,
   Capabilities,
-  Issue,
   Job,
   JobActionName,
   Meta,
@@ -29,28 +29,8 @@ import {
 } from '../lib/selection';
 import type { Filters } from '../lib/urlState';
 import { jobQueryFor } from '../lib/query';
-import { bucketNow, formatDate, shortId } from '../lib/format';
+import { formatDate, shortId } from '../lib/format';
 import { captureTableReturn, returnFocusTarget, type TableReturn } from '../lib/route';
-import {
-  allViews,
-  applyViewFilters,
-  findView,
-  readSavedViews,
-  removeSavedView,
-  saveView,
-  viewIsActive,
-  writeSavedViews,
-  type SavedView,
-  type ViewDef,
-} from '../lib/views';
-import {
-  attentionJobs,
-  computeTriageCounts,
-  jobsInTriage,
-  recordProgress,
-  type ProgressMap,
-  type TriageId,
-} from '../lib/triage';
 import {
   useCancelSchedule,
   useJob,
@@ -60,44 +40,25 @@ import {
   useQuarantine,
   useRedrive,
   useScheduled,
-  useStats,
 } from '../hooks';
-import { loadMoreLabel } from '../lib/cursor';
 import { canAnimate, MOTION_MS } from '../lib/motion';
-import {
-  ALL_COLUMN_IDS,
-  availableColumns,
-  normaliseColumns,
-  readColumns,
-  readDensity,
-  toggleColumn,
-  writeColumns,
-  writeDensity,
-  type ColumnId,
-  type Density,
-  type SortKey,
-} from '../lib/columns';
-import { TableSettings } from './TableSettings';
+import { type ColumnId, type SortKey } from '../lib/columns';
 import { TableSkeleton } from './TableSkeleton';
-import {
-  diffJobStates,
-  readAnnounceEnabled,
-  shouldAnnounce,
-  summarizeChanges,
-  writeAnnounceEnabled,
-} from '../lib/announce';
+import { diffJobStates, shouldAnnounce, summarizeChanges } from '../lib/announce';
 import { KpiStrip } from './KpiStrip';
-import { TrendChart } from './Charts';
 import { FiltersBar } from './Filters';
 import { JobTable } from './JobTable';
 import { JobDetailPage } from './JobDetailPage';
+import { JobDetailDialog } from './JobDetailDialog';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
-import { TriageLane } from './TriageLane';
-import { ViewBar } from './ViewBar';
 
 type Action = JobActionName;
 type Segment = 'now' | 'scheduled' | 'parked';
+
+/** The console's fixed column set: what the mockup shows, and what the operator reads first. */
+const TABLE_COLUMNS: ColumnId[] = ['select', 'job', 'status', 'topic', 'queue', 'duration', 'progress', 'actions'];
+
 
 interface PendingAction {
   action: Action;
@@ -131,12 +92,11 @@ export function JobsPage({
   meta,
   filters,
   onFilters,
-  view,
-  onApplyView,
+  segment = 'now',
+  onCounts = () => {},
+  announceChanges = true,
   /** F3.6: report the loaded rows so the palette can search them without a second query. */
   onJobs,
-  /** L5: bump the shell's view cache after a save/delete, so the palette sees it. */
-  onViewsChanged,
   /** F3.7: the shell's polite live region. */
   onAnnounce,
   jobId,
@@ -150,12 +110,13 @@ export function JobsPage({
   meta: Meta;
   filters: Filters;
   onFilters: (filters: Filters) => void;
-  /** The named view from the route (`?view=`). */
-  view: string | null;
-  /** Apply a view's filters and its name in one history entry. */
-  onApplyView: (filters: Filters, viewId: string | null, options?: { replace?: boolean }) => void;
+  /** The sidebar's selection: the list, the schedules or the parked failures. */
+  segment?: Segment;
+  /** The sidebar's counts, fed from the same facets the list renders. */
+  onCounts?: (counts: { jobs: number; scheduled: number; parked: number }) => void;
+  /** Owned by the shell's preferences menu; the list only obeys it. */
+  announceChanges?: boolean;
   onJobs: (jobs: Job[]) => void;
-  onViewsChanged: () => void;
   onAnnounce: (message: string) => void;
   /** The open job comes from the route (`?job=`), not from local state. */
   jobId: string | null;
@@ -166,44 +127,32 @@ export function JobsPage({
   onStatus: (status: { lastUpdated?: string; busy: number; refreshing: boolean }) => void;
   notify: (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }) {
-  const [segment, setSegment] = useState<Segment>('now');
-  /**
-   * F2.4/F3.2: grouping and the triage refinement are filters, not component state, so they land in
-   * the URL and in a saved view. A view that restored the rows but not the grouping was showing a
-   * different table than the one that was saved.
-   */
-  const grouped = filters.group === 'fingerprint';
-  const triageFocus = (filters.triage || null) as TriageId | null;
   /** F2.6: the scheduled instant, local datetime-local value. */
   const [at, setAt] = useState('');
   const [pendingSchedule, setPendingSchedule] = useState<ScheduledJob | null>(null);
   const [pendingRedrive, setPendingRedrive] = useState<QuarantineRecord | null>(null);
-  /** F3.2: views saved in this browser, keyed by instance id. */
-  const [savedViews, setSavedViews] = useState<SavedView[]>([]);
-  /** F3.2: last poll's progress observations, for "no progress observed". */
-  const [progress, setProgress] = useState<ProgressMap>({});
   /** M9: the reset that forced the banner, dismissed by its timestamp. */
   const [dismissedResetAt, setDismissedResetAt] = useState(0);
   /** M1: the last batch's outcome, kept until dismissed — the selection bar is not the record. */
   const [actionResult, setActionResult] = useState<ActionResult | null>(null);
-  /** F3.8: visible columns and row density, both persisted per instance. */
-  const [columns, setColumns] = useState<ColumnId[]>(() => readColumns(meta.instanceId));
-  const [density, setDensity] = useState<Density>(() => readDensity(meta.instanceId));
+  /** The pager: which loaded page is on screen. Previous re-uses a page already held. */
+  const [pageIndex, setPageIndex] = useState(0);
+  /**
+   * How the open job is shown. A row click opens the popup over the list; arriving on a `?job=`
+   * link opens the full page, because a link is a request for the page, not for a dialog.
+   */
+  const [detailMode, setDetailMode] = useState<'popup' | 'page'>(jobId ? 'page' : 'popup');
+
   /** F4.6/F4.7: the skeleton is for the *first* load only; it then crossfades out. */
   const loadedOnce = useRef(false);
   const [skeleton, setSkeleton] = useState(true);
   const [skeletonLeaving, setSkeletonLeaving] = useState(false);
-  const vendorId = filters.vendor
-    || (filters.scope.startsWith('vendor:') ? filters.scope.slice('vendor:'.length) : undefined);
-  // One mapping, shared with the saved-view round-trip test, so the request a restored view sends
-  // cannot drift from the request the view was saved from.
   const query = useMemo(
     () => jobQueryFor(filters, meta.limits.maxLimit),
     [filters, meta.limits.maxLimit],
   );
 
   const feed = useJobs(query, autoRefresh);
-  const statsQuery = useStats({ scope: query.scope, topics: filters.topics, vendor: vendorId }, autoRefresh);
 
   // F4.6/F4.7 — the skeleton predicts the layout on the first load and is then removed for the
   // rest of the session. `keepPreviousData` means a poll or a filter change already has rows to
@@ -255,69 +204,56 @@ export function JobsPage({
   /**
    * The KPI chips are facet counts, not the result of the current query: selecting Failed must not
    * blank out Succeeded/Queued, or the strip can no longer be used to navigate between states.
-   * `stateCounts` is the same window counted before the state filter; `summary` stays the footer's
-   * "showing N matching jobs".
+   * `stateCounts` is the same window counted before the state filter.
    */
   const chipCounts = data?.stateCounts && data.stateCounts.total > 0 ? data.stateCounts : summary;
-  // The flattened pages — every row loaded so far, not just page 0.
+  // The flattened pages — every row loaded so far, not just the page on screen.
   const jobs = feed.jobs;
   const capabilities: Capabilities = data?.capabilities ?? meta.capabilities;
-  const history = statsQuery.data?.history ?? [];
   const busy = summary.active + summary.queued;
+  // The rail's counts are these same numbers (plus the other two views), so the sidebar cannot
+  // show a total the list disagrees with.
+  useEffect(() => {
+    onCounts({
+      jobs: summary.total,
+      scheduled: scheduledQuery.data?.total ?? 0,
+      parked: parkedQuery.data?.total ?? 0,
+    });
+  }, [onCounts, parkedQuery.data?.total, scheduledQuery.data?.total, summary.total]);
   // The scroll/focus restore below runs two frames later; it must read the *current*
   // row list, not the one captured when the detail opened.
   jobsRef.current = jobs;
 
-  // F3.2 — views and triage. Counts and refinement are derived from the loaded window only;
-  // the lane labels itself that way rather than implying a repository-wide total.
-  //
-  // M7: one clock per poll (bucketed), and every derivation memoised on it. A fresh `Date.now()`
-  // per render made every memo below recompute on any state change — typing a reason in the
-  // dialog re-ran four passes over the whole loaded window.
-  const seedNow = useRef(Date.now());
-  const now = useMemo(() => bucketNow(data?.generatedAt, undefined, seedNow.current), [data?.generatedAt]);
-  const views = useMemo(() => allViews(savedViews), [savedViews]);
-  const activeView = useMemo(() => findView(view, savedViews), [savedViews, view]);
-  const triageCounts = useMemo(() => computeTriageCounts(jobs, progress, now), [jobs, progress, now]);
-  const visibleJobs = useMemo(
-    () => (triageFocus ? jobsInTriage(triageFocus, jobs, progress, now) : jobs),
-    [triageFocus, jobs, progress, now],
-  );
-  const attentionCount = useMemo(() => attentionJobs(jobs, progress, now).length, [jobs, progress, now]);
-
-  // The saved views belong to this instance and this browser.
-  useEffect(() => {
-    setSavedViews(readSavedViews(meta.instanceId));
-    setColumns(readColumns(meta.instanceId));
-    setDensity(readDensity(meta.instanceId));
-  }, [meta.instanceId]);
-
-  // F3.8: the Sling column is only offered when the payload actually differs from the bucket.
-  const hasSlingState = useMemo(
-    () => jobs.some((job) => job.slingState && job.slingState !== job.state),
-    [jobs],
-  );
-  const availableIds = useMemo(() => availableColumns(hasSlingState), [hasSlingState]);
-  const visibleColumns = useMemo(() => normaliseColumns(columns, availableIds), [columns, availableIds]);
-
   /**
-   * M10: persist the *preference*, not the render-time projection. Normalising against the
-   * currently available columns wrote `sling` out of storage the first time the operator toggled
-   * any other column while no row had a differing raw state — a permanent, invisible loss.
+   * The pager walks the pages the infinite query already holds. A page that is not loaded yet
+   * clamps to the last one, so "Next" shows the current page until the next arrives instead of an
+   * empty table.
    */
-  const changeColumn = (id: ColumnId, checked: boolean) => {
-    const preference = checked
-      ? toggleColumn(columns, id, ALL_COLUMN_IDS)
-      : columns.filter((value) => value !== id);
-    const next = normaliseColumns(preference, ALL_COLUMN_IDS);
-    setColumns(next);
-    writeColumns(meta.instanceId, next);
-  };
+  const pageSize = Math.max(1, query.limit ?? meta.limits.maxLimit);
+  const pageCount = Math.max(1, feed.pages.length);
+  const page = Math.min(pageIndex, pageCount - 1);
+  const pageJobs = feed.pages[page]?.jobs ?? jobs;
+  const matching = data?.pagination.available ?? feed.available ?? jobs.length;
+  const firstRow = page * pageSize + 1;
+  const lastRow = firstRow + Math.max(0, pageJobs.length - 1);
+  const hasNextPage = page < pageCount - 1 || feed.hasMore;
 
-  const changeDensity = (next: Density) => {
-    setDensity(next);
-    writeDensity(meta.instanceId, next);
+  /** A filter change starts at page 1 again: page 3 of the old window means nothing in the new one. */
+  useEffect(() => {
+    setPageIndex(0);
+  }, [filters]);
+
+  const nextPage = () => {
+    if (page < pageCount - 1) {
+      setPageIndex(page + 1);
+      return;
+    }
+    if (feed.hasMore && !feed.isLoadingMore) {
+      feed.fetchNextPage();
+      setPageIndex(page + 1);
+    }
   };
+  const previousPage = () => setPageIndex(Math.max(0, page - 1));
 
   /** M7: a stable sort handler, so `memo(JobTable)` is not defeated by an inline arrow. */
   const sortBy = useCallback((key: SortKey) => {
@@ -339,13 +275,9 @@ export function JobsPage({
   //
   // L1: a change seen inside a closed window is queued, not swallowed. The baseline only advances
   // when the batch is actually announced, so nothing can be folded away unseen.
-  const [announceChanges, setAnnounceChanges] = useState(true);
   const lastStates = useRef<Map<string, string> | null>(null);
   const lastAnnounceAt = useRef(0);
   const pendingChanges = useRef<Map<string, { id: string; label: string; from: string; to: string }>>(new Map());
-  useEffect(() => {
-    setAnnounceChanges(readAnnounceEnabled(meta.instanceId));
-  }, [meta.instanceId]);
   useEffect(() => {
     const next = new Map(jobs.map((job) => [job.id, job.state]));
     const previous = lastStates.current;
@@ -376,83 +308,16 @@ export function JobsPage({
   // the list (the hook does that) instead of leaving pages 1..n under a banner that says otherwise.
   const cursorReset = feed.cursorReset && feed.cursorReset.at > dismissedResetAt ? feed.cursorReset : null;
 
-  // One observation per poll: the counts compare *this* window with the previous one. Recording
-  // after render is what makes a first sighting of an ACTIVE job not count as "no progress".
-  useEffect(() => {
-    setProgress((previous) => recordProgress(previous, jobsRef.current, Date.now()));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data?.generatedAt]);
-
   // A pristine URL keeps no selection: the console shows the instance's default window (the last
   // 24 hours, every state) and the operator narrows it. It deliberately does not apply a triage
   // preset on arrival — that pre-selected `state=FAILED&range=7d&view=needs-triage` in the address
   // bar and hid everything else before the operator had asked for anything.
 
-  // Changing the window, the view or the refinement is a deliberate move — the old selection no
+  // Changing the window, the scope or the states is a deliberate move — the old selection no
   // longer describes what is on screen. A poll that merely drops a row does not clear it (F3.5).
   useEffect(() => {
     setSelection(EMPTY_SELECTION);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters, view, triageFocus]);
-
-  // A view name in the URL only means something while the list still shows that preset. Editing a
-  // filter drops the name (the filters themselves stay exactly as the operator set them), so the
-  // address bar never claims a view the table is not showing.
-  useEffect(() => {
-    if (!view) return;
-    const found = findView(view, savedViews);
-    if (!found || viewIsActive(found, filters)) return;
-    onApplyView(filters, null, { replace: true });
-  }, [filters, onApplyView, savedViews, view]);
-
-  const applyView = (next: ViewDef) => {
-    // The view's own filters carry its triage refinement and grouping; nothing is reset here.
-    onApplyView(applyViewFilters(next, filters), next.id, { replace: true });
-  };
-
-  const saveCurrentView = (name: string): string | undefined => {
-    const result = saveView(savedViews, name, filters, Date.now());
-    if (result.error || !result.view) return result.error ?? 'The view could not be saved.';
-    setSavedViews(result.views);
-    writeSavedViews(meta.instanceId, result.views);
-    onViewsChanged();
-    onApplyView(filters, result.view.id, { replace: true });
-    notify('success', 'View saved', `“${result.view.name}” is stored in this browser.`);
-    return undefined;
-  };
-
-  const deleteView = (id: string) => {
-    const next = removeSavedView(savedViews, id);
-    setSavedViews(next);
-    writeSavedViews(meta.instanceId, next);
-    onViewsChanged();
-    if (view === id) onApplyView(filters, null, { replace: true });
-  };
-
-  /**
-   * One click on the lane applies the server-side preset, then — when the bucket is finer than
-   * that preset (retries exhausted, no progress, queued too long) — refines the loaded rows. The
-   * refinement is a client-side view of the same window and is labelled as such above the table.
-   */
-  const focusTriage = (id: TriageId) => {
-    if (triageFocus === id) {
-      onFilters({ ...filters, triage: '' });
-      return;
-    }
-    const bucket = triageCounts.find((count) => count.id === id);
-    if (!bucket) return;
-    // The refinement and the server-side preset land in one update, so the URL never names a
-    // refinement over the wrong state set (and a saved view captures both).
-    onFilters({
-      ...filters,
-      triage: id,
-      states: filters.states.length > 0 && filters.states.join(',') === bucket.bucket.states.join(',')
-        ? filters.states
-        : [...bucket.bucket.states],
-      order: bucket.bucket.order,
-      sort: 'created',
-    });
-  };
+  }, [filters]);
 
   const toggleState = (state: StateFilter) => {
     onFilters({
@@ -472,6 +337,8 @@ export function JobsPage({
   const [restoreToken, setRestoreToken] = useState(0);
 
   const openJob = useCallback((job: Job) => {
+    // A row click is a request for the popup; only a `?job=` link opens the full page.
+    setDetailMode('popup');
     // Remember where the list was before the route changes: the offset is restored
     // on the way back and the row is re-focused if it is still on screen.
     const scroll = document.querySelector<HTMLElement>('.ajm-table__scroll');
@@ -515,23 +382,20 @@ export function JobsPage({
     [preparePending],
   );
 
-  // F3.5 — honest selection. `visibleJobs` is the only thing any request can carry; ids a poll
-  // removed stay in the selection and are counted as skipped instead of disappearing.
-  const loadedIds = useMemo(() => visibleJobs.map((job) => job.id), [visibleJobs]);
+  // F3.5 — honest selection. The rows loaded so far are the only thing any request can carry; ids
+  // a poll removed stay in the selection and are counted as skipped instead of disappearing.
+  const loadedIds = useMemo(() => jobs.map((job) => job.id), [jobs]);
   const selectedIds = selection.mode === 'allMatching' ? loadedIds : selection.ids;
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedJobs = useMemo(
-    () => visibleJobs.filter((job) => selectedSet.has(job.id)),
-    [visibleJobs, selectedSet],
+    () => jobs.filter((job) => selectedSet.has(job.id)),
+    [jobs, selectedSet],
   );
   const orphanedIds = useMemo(
     () => (selection.mode === 'explicit' ? selection.ids.filter((id) => !loadedIds.includes(id)) : []),
     [loadedIds, selection],
   );
-  // M2: the count "Select all N matching" promises is the count the *current view* matches.
-  // With a triage refinement active, the server total describes rows this view can never reach,
-  // so the refined loaded window is the only honest denominator.
-  const matchingTotal = triageFocus ? visibleJobs.length : feed.available;
+  const matchingTotal = feed.available;
   const selectionSummary = summarizeSelection(selection, loadedIds, matchingTotal);
   // Counts and the first blocking reason come from the server's per-job matrix, one call per
   // action, so the bar and the button can never disagree.
@@ -698,7 +562,6 @@ export function JobsPage({
 
   const refreshAll = () => {
     void feed.refetch();
-    void statsQuery.refetch();
     if (jobId) void detailQuery.refetch();
   };
 
@@ -723,9 +586,9 @@ export function JobsPage({
     onStatus({
       lastUpdated: data?.generatedAt,
       busy,
-      refreshing: feed.isFetching || statsQuery.isFetching,
+      refreshing: feed.isFetching,
     });
-  }, [busy, data?.generatedAt, feed.isFetching, onStatus, statsQuery.isFetching]);
+  }, [busy, data?.generatedAt, feed.isFetching, onStatus]);
 
   // A poll that drops rows does not touch the selection: the ids stay, and anything whose row is
   // gone is reported as skipped with its reason (F3.5).
@@ -772,61 +635,113 @@ export function JobsPage({
     };
   }, [jobId]);
 
+  // A `?job=` link is a request for the page, not for a dialog.
+  /** The confirm dialogs render with the detail page too: an action taken from the full
+   *  page opens them, and they used to live only in the list branch. */
+  const actionDialogs = (
+    <>
+      <ConfirmDialog
+        open={Boolean(pendingSchedule)}
+        title={pendingSchedule ? `Cancel schedule for ${pendingSchedule.topicLabel}` : ''}
+        description="The scheduled announcement is removed. If it already fired, cancel has no effect on the running job."
+        confirmLabel="Cancel schedule"
+        tone="danger"
+        reason={reason}
+        onReason={setReason}
+        requireReason={meta.features.requireReason !== false}
+        minReasonLength={meta.limits.minReasonLength}
+        busy={cancelScheduleAction.isPending}
+        onCancel={() => setPendingSchedule(null)}
+        onConfirm={() => {
+          if (!pendingSchedule) return;
+          cancelScheduleAction.mutate({ id: pendingSchedule.id, reason }, {
+            onSuccess: (result) => {
+              notify(result.cancelled ? 'success' : 'info', result.message);
+              setPendingSchedule(null);
+            },
+            onError: (error: Error) => notify('error', 'Cancel failed', error.message),
+          });
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingRedrive)}
+        title={pendingRedrive ? `Redrive ${pendingRedrive.topicLabel || pendingRedrive.topic}` : ''}
+        description="A new job is created from the stored payload. This repeats the work that failed, and is audited."
+        confirmLabel="Redrive"
+        reason={reason}
+        onReason={setReason}
+        requireReason={meta.features.requireReason !== false}
+        minReasonLength={meta.limits.minReasonLength}
+        busy={redriveAction.isPending}
+        onCancel={() => setPendingRedrive(null)}
+        onConfirm={() => {
+          if (!pendingRedrive) return;
+          redriveAction.mutate({ id: pendingRedrive.id, reason }, {
+            onSuccess: (result) => {
+              notify(result.jobId ? 'success' : 'error', result.message);
+              setPendingRedrive(null);
+            },
+            onError: (error: Error) => notify('error', 'Redrive failed', error.message),
+          });
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pending)}
+        title={pending ? `${labelFor(pending.action)} ${pending.jobs.length} job${pending.jobs.length === 1 ? '' : 's'}` : ''}
+        description={pending ? descriptionFor(pending.action, pending.jobs) : ''}
+        confirmLabel={pending ? labelFor(pending.action) : 'Confirm'}
+        tone={pending?.action === 'STOP' || pending?.action === 'REMOVE' ? 'danger' : 'primary'}
+        reason={reason}
+        onReason={setReason}
+        requireReason={meta.features.requireReason !== false}
+        minReasonLength={meta.limits.minReasonLength}
+        plan={plan}
+        planLoading={planMutation.isPending}
+        busy={action.isPending}
+        error={actionError}
+        at={pending?.action === 'SCHEDULE' ? at : undefined}
+        onAt={pending?.action === 'SCHEDULE' ? setAt : undefined}
+        minAt={new Date(Date.now() + 60_000).toISOString().slice(0, 16)}
+        onCancel={() => { setPending(null); setPlan(null); }}
+        onConfirm={runAction}
+      />
+    </>
+  );
+
+  if (jobId && detailMode === 'page') {
+    return (
+      <>
+      <JobDetailPage
+        jobId={jobId}
+        job={detailQuery.data}
+        loading={detailQuery.isLoading}
+        busy={detailQuery.isFetching}
+        missing={!detailQuery.isLoading && !detailQuery.data}
+        error={detailQuery.error?.message}
+        capabilities={capabilities}
+        onBack={onCloseJob}
+        onOpenJob={onOpenJob}
+        onAction={openAction}
+        onRefresh={() => detailQuery.refetch()}
+        onNotify={notify}
+      />
+
+      {/* Portalled to the body like the job popup: AEM's transformed layout panel would otherwise
+          put these behind it, whatever their z-index (a transformed ancestor is its own stacking
+          context). On the body, `.ajm-modal-backdrop` (1100) sits above the popup (1000). */}
+      {createPortal(
+        <div className="ajm-portal ajm-portal--bare">{actionDialogs}</div>,
+        document.body,
+      )}
+      </>
+    );
+  }
+
   return (
     <>
-      {jobId ? (
-        <JobDetailPage
-          jobId={jobId}
-          job={detailQuery.data}
-          loading={detailQuery.isLoading}
-          busy={detailQuery.isFetching}
-          missing={!detailQuery.isLoading && !detailQuery.data}
-          error={detailQuery.error?.message}
-          capabilities={capabilities}
-          onBack={onCloseJob}
-          onOpenJob={onOpenJob}
-          onAction={openAction}
-          onRefresh={() => detailQuery.refetch()}
-          onNotify={notify}
-        />
-      ) : (
       <main className="ajm-main" id="ajm-main" tabIndex={-1}>
-        <div className="ajm-page-heading">
-          <div>
-            <h1>Jobs</h1>
-            <p>
-              Sling jobs on this instance. Stop, retry or requeue work, and open a job for its phases,
-              log and properties.
-            </p>
-          </div>
-        </div>
-
-        {/* M5: these navigate between views, not between in-page panels, so they are navigation
-            links (aria-current), not a half-implemented tablist. The ARIA tabs pattern would
-            promise arrow keys and aria-controls that this markup never provided. */}
-        <nav className="ajm-segments" aria-label="Console sections">
-          {([
-            ['now', 'Jobs'],
-            ['scheduled', 'Scheduled'],
-            ...(meta.features?.quarantine ? [['parked', 'Parked'] as [Segment, string]] : []),
-          ] as Array<[Segment, string]>).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              aria-current={segment === key ? 'page' : undefined}
-              className={`ajm-segment${segment === key ? ' ajm-segment--active' : ''}`}
-              onClick={() => setSegment(key)}
-            >
-              {label}
-              {key === 'scheduled' && scheduledQuery.data?.total ? (
-                <span className="ajm-segment__count">{scheduledQuery.data.total}</span>
-              ) : null}
-              {key === 'parked' && parkedQuery.data?.total ? (
-                <span className="ajm-segment__count">{parkedQuery.data.total}</span>
-              ) : null}
-            </button>
-          ))}
-        </nav>
 
         {feed.error ? (
           <div className="ajm-banner ajm-banner--error" role="alert">
@@ -909,39 +824,8 @@ export function JobsPage({
           onClearStates={() => onFilters({ ...filters, states: [] })}
         />
 
-        <details className="ajm-trends">
-          <summary>
-            <span>24-hour trends</span>
-            <small>Active, queued and failed jobs from the metrics snapshots</small>
-          </summary>
-          <div className="ajm-trends__grid">
-            <TrendChart history={history} metric="active" label="Active" />
-            <TrendChart history={history} metric="queued" label="Queued" />
-            <TrendChart history={history} metric="failed" label="Failed" />
-          </div>
-        </details>
-
         <div className="ajm-workspace">
           <div className="ajm-workspace__main">
-            <ViewBar
-              views={views}
-              activeId={activeView?.id ?? null}
-              canSave={Boolean(meta.instanceId)}
-              onApply={applyView}
-              onSave={saveCurrentView}
-              onDelete={deleteView}
-            />
-
-            <TriageLane
-              counts={triageCounts}
-              total={attentionCount}
-              loaded={jobs.length}
-              available={data?.pagination.available ?? jobs.length}
-              active={triageFocus}
-              onFocus={focusTriage}
-              onClear={() => onFilters({ ...filters, triage: '' })}
-            />
-
             <FiltersBar
               filters={filters}
               onChange={onFilters}
@@ -949,26 +833,6 @@ export function JobsPage({
               vendors={data?.vendors ?? meta.vendors}
               capabilities={capabilities}
             />
-
-            {triageFocus ? (
-              <p className="ajm-refinement" role="status">
-                <strong>
-                  Refined to {triageCounts.find((count) => count.id === triageFocus)?.label.toLowerCase()}
-                </strong>
-                <span>
-                  {visibleJobs.length} of {jobs.length} loaded jobs match. The server filter is
-                  {' '}
-                  {triageCounts
-                    .find((count) => count.id === triageFocus)
-                    ?.bucket.states.map((state) => state.toLowerCase())
-                    .join(' or ')}
-                  ; this narrower rule is applied in the browser.
-                </span>
-                <button type="button" className="ajm-link" onClick={() => onFilters({ ...filters, triage: '' })}>
-                  <X size={13} aria-hidden="true" /> Show all
-                </button>
-              </p>
-            ) : null}
 
             {selectionSummary.selected > 0 ? (
               <div className="ajm-bulkbar" role="group" aria-label="Selection actions">
@@ -991,9 +855,8 @@ export function JobsPage({
                     data-select-all-matching=""
                     onClick={() => setSelection({ mode: 'allMatching', ids: [] })}
                   >
-                    {/* M2: the number is the count this view actually matches, not the server's
-                        unrefined total (which a refinement can never reach). */}
-                    Select all {matchingTotal} {triageFocus ? 'loaded ' : ''}matching
+                    {/* M2: the number is the count this view actually matches. */}
+                    Select all {matchingTotal} matching
                   </button>
                 ) : null}
 
@@ -1073,25 +936,8 @@ export function JobsPage({
               </div>
             ) : null}
 
-            <div className="ajm-table-tools">
-              <label className="ajm-toggle">
-                <input
-                  type="checkbox"
-                  checked={grouped}
-                  onChange={(event) => {
-                    onFilters({ ...filters, group: event.target.checked ? 'fingerprint' : '' });
-                    setSelection(EMPTY_SELECTION);
-                  }}
-                />
-                Group identical failures
-              </label>
-              <TableSettings
-                available={availableIds}
-                visible={visibleColumns}
-                density={density}
-                onColumn={changeColumn}
-                onDensity={changeDensity}
-              />
+            <div className="ajm-list-head">
+              <h2>All jobs <span className="ajm-list-head__count">{matching} matching</span></h2>
             </div>
 
             {/* F3.3: jobs that arrived after the list opened. The pill jumps to them and
@@ -1105,131 +951,78 @@ export function JobsPage({
               </div>
             ) : null}
 
-            {grouped && (data?.issues?.length ?? 0) > 0 ? (
-              <div className="ajm-issues" role="table" aria-label="Failure groups">
-                <div className="ajm-issues__head" role="row">
-                  <span role="columnheader">Issue</span>
-                  <span role="columnheader">Jobs</span>
-                  <span role="columnheader">First seen</span>
-                  <span role="columnheader">Last seen</span>
-                  <span role="columnheader" aria-label="Open" />
-                </div>
-                {(data?.issues ?? []).map((issue: Issue) => (
-                  <div key={issue.fingerprint} className="ajm-issues__row" role="row">
-                    <div role="cell">
-                      <strong>{issue.topicLabel}</strong>
-                      <span className="ajm-mono" title={issue.sampleMessage ?? ''}>
-                        {issue.sampleMessage || issue.fingerprint}
-                      </span>
-                    </div>
-                    <div role="cell">
-                      <span className="ajm-chip ajm-chip--warn">{issue.count}</span>
-                      {issue.retained < issue.count ? (
-                        <span className="ajm-muted"> {issue.retained} of {issue.count} retained</span>
-                      ) : null}
-                    </div>
-                    <div role="cell">{formatDate(issue.firstSeen)}</div>
-                    <div role="cell">{formatDate(issue.lastSeen)}</div>
-                    <div role="cell">
-                      <button
-                        type="button"
-                        className="ajm-button ajm-button--ghost"
-                        onClick={() => {
-                          const sample = jobs.find((job) => job.id === issue.sampleJobId);
-                          if (sample) openJob(sample);
-                        }}
-                      >
-                        Open sample
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
             <div className="ajm-table-slot" data-skeleton={skeleton ? 'true' : 'false'}>
               {data ? (
                 <div className={skeleton ? 'ajm-table-reveal' : undefined}>
                   <JobTable
-                    jobs={visibleJobs}
+                    jobs={pageJobs}
                     capabilities={capabilities}
                     selected={selectedSet}
                     onSelect={toggleSelected}
                     onToggleAll={selectAllVisible}
                     onOpen={openJob}
                     onAction={openAction}
-                    available={feed.available}
-                    hasMore={feed.hasMore}
-                    isLoadingMore={feed.isLoadingMore}
-                    onLoadMore={feed.fetchNextPage}
+                    available={matching}
                     sort={filters.sort}
                     order={filters.order}
                     onSort={sortBy}
                     focusJobId={restoreJobId}
                     focusToken={restoreToken}
-                    columns={visibleColumns}
-                    density={density}
+                    columns={TABLE_COLUMNS}
+                    density="comfortable"
                   />
                 </div>
               ) : null}
               {/* First load only: shape-matched rows, covered by the live table as it fades. */}
               {skeleton ? (
                 <div className={`ajm-table-skel${skeletonLeaving ? ' ajm-table-skel--leaving' : ''}`} aria-hidden={skeletonLeaving ? 'true' : undefined}>
-                  <TableSkeleton columns={visibleColumns} density={density} />
+                  <TableSkeleton columns={TABLE_COLUMNS} density="comfortable" />
                 </div>
               ) : null}
             </div>
-            )}
 
             <div className="ajm-table-footer">
-              <span>
+              <span data-page-range="">
                 {data
-                  ? `${feed.loaded} of ${feed.available} jobs loaded`
+                  ? pageJobs.length > 0
+                    ? `Showing ${firstRow}–${lastRow} of ${matching}`
+                    : `Showing 0 of ${matching}`
                   : 'Loading jobs…'}
                 {data?.pagination.truncated ? ' · result window truncated' : ''}
-                {feed.pages.length > 1 ? ` · ${feed.pages.length} pages` : ''}
               </span>
               <div className="ajm-table-footer__actions">
-                <span className="ajm-muted">Auto-refresh {autoRefresh > 0 ? `every ${autoRefresh}s` : 'off'}</span>
-                <label className="ajm-toggle ajm-toggle--inline" title="Announce job state changes politely to a screen reader">
-                  <input
-                    type="checkbox"
-                    checked={announceChanges}
-                    onChange={(event) => {
-                      setAnnounceChanges(event.target.checked);
-                      writeAnnounceEnabled(meta.instanceId, event.target.checked);
-                    }}
-                  />
-                  Announce changes
-                </label>
-                {feed.hasMore || feed.loaded > 0 ? (
-                  <button
-                    type="button"
-                    className="ajm-button ajm-button--ghost"
-                    data-load-more=""
-                    disabled={!feed.hasMore || feed.isLoadingMore}
-                    onClick={feed.fetchNextPage}
-                    aria-describedby="ajm-loaded-count"
-                  >
-                    {feed.isLoadingMore ? 'Loading…' : loadMoreLabel(meta.limits.maxLimit, feed.available, feed.loaded)}
-                  </button>
-                ) : null}
-                <span id="ajm-loaded-count" className="ajm-sr-only">
-                  {feed.loaded} of {feed.available} matching jobs are loaded.
-                </span>
+                <button
+                  type="button"
+                  className="ajm-button ajm-button--ghost"
+                  data-page-previous=""
+                  disabled={page === 0}
+                  onClick={previousPage}
+                >
+                  <ChevronLeft size={14} aria-hidden="true" /> Previous
+                </button>
+                <button
+                  type="button"
+                  className="ajm-button ajm-button--ghost"
+                  data-page-next=""
+                  disabled={!hasNextPage || feed.isLoadingMore}
+                  onClick={nextPage}
+                >
+                  {feed.isLoadingMore ? 'Loading…' : 'Next'} <ChevronRight size={14} aria-hidden="true" />
+                </button>
               </div>
             </div>
           </div>
         </div>
 
-        {!feed.isLoading && !feed.error && !data?.notice && visibleJobs.length === 0 ? (
+        {!feed.isLoading && !feed.error && !data?.notice && jobs.length === 0 ? (
           <EmptyState
-            title={triageFocus ? 'Nothing in this bucket' : 'No jobs in this window'}
-            message={triageFocus
-              ? 'No loaded job matches this refinement. Clear it, or widen the time window.'
-              : 'Try a wider time window, a different scope, or clear the filters.'}
-            action={triageFocus
-              ? <button type="button" className="ajm-button ajm-button--secondary" onClick={() => onFilters({ ...filters, triage: '' })}><X size={14} /> Clear refinement</button>
-              : <button type="button" className="ajm-button ajm-button--secondary" onClick={() => onFilters({ ...filters, states: [], topics: [], q: '', range: '7d' })}><FilterX size={14} /> Reset filters</button>}
+            title="No jobs in this window"
+            message="Try a wider time window, a different scope, or clear the filters."
+            action={
+              <button type="button" className="ajm-button ajm-button--secondary" onClick={() => onFilters({ ...filters, states: [], topics: [], q: '', range: '7d' })}>
+                <FilterX size={14} /> Reset filters
+              </button>
+            }
           />
         ) : null}
         </>) : segment === 'scheduled' ? (
@@ -1364,75 +1157,34 @@ export function JobsPage({
           </section>
         )}
       </main>
+
+      {createPortal(
+        <div className="ajm-portal ajm-portal--bare">{actionDialogs}</div>,
+        document.body,
       )}
 
-      <ConfirmDialog
-        open={Boolean(pendingSchedule)}
-        title={pendingSchedule ? `Cancel schedule for ${pendingSchedule.topicLabel}` : ''}
-        description="The scheduled announcement is removed. If it already fired, cancel has no effect on the running job."
-        confirmLabel="Cancel schedule"
-        tone="danger"
-        reason={reason}
-        onReason={setReason}
-        requireReason={meta.features.requireReason !== false}
-        minReasonLength={meta.limits.minReasonLength}
-        busy={cancelScheduleAction.isPending}
-        onCancel={() => setPendingSchedule(null)}
-        onConfirm={() => {
-          if (!pendingSchedule) return;
-          cancelScheduleAction.mutate({ id: pendingSchedule.id, reason }, {
-            onSuccess: (result) => {
-              notify(result.cancelled ? 'success' : 'info', result.message);
-              setPendingSchedule(null);
-            },
-            onError: (error: Error) => notify('error', 'Cancel failed', error.message),
-          });
-        }}
-      />
-
-      <ConfirmDialog
-        open={Boolean(pendingRedrive)}
-        title={pendingRedrive ? `Redrive ${pendingRedrive.topicLabel || pendingRedrive.topic}` : ''}
-        description="A new job is created from the stored payload. This repeats the work that failed, and is audited."
-        confirmLabel="Redrive"
-        reason={reason}
-        onReason={setReason}
-        requireReason={meta.features.requireReason !== false}
-        minReasonLength={meta.limits.minReasonLength}
-        busy={redriveAction.isPending}
-        onCancel={() => setPendingRedrive(null)}
-        onConfirm={() => {
-          if (!pendingRedrive) return;
-          redriveAction.mutate({ id: pendingRedrive.id, reason }, {
-            onSuccess: (result) => {
-              notify(result.jobId ? 'success' : 'error', result.message);
-              setPendingRedrive(null);
-            },
-            onError: (error: Error) => notify('error', 'Redrive failed', error.message),
-          });
-        }}
-      />
-
-      <ConfirmDialog
-        open={Boolean(pending)}
-        title={pending ? `${labelFor(pending.action)} ${pending.jobs.length} job${pending.jobs.length === 1 ? '' : 's'}` : ''}
-        description={pending ? descriptionFor(pending.action, pending.jobs) : ''}
-        confirmLabel={pending ? labelFor(pending.action) : 'Confirm'}
-        tone={pending?.action === 'STOP' || pending?.action === 'REMOVE' ? 'danger' : 'primary'}
-        reason={reason}
-        onReason={setReason}
-        requireReason={meta.features.requireReason !== false}
-        minReasonLength={meta.limits.minReasonLength}
-        plan={plan}
-        planLoading={planMutation.isPending}
-        busy={action.isPending}
-        error={actionError}
-        at={pending?.action === 'SCHEDULE' ? at : undefined}
-        onAt={pending?.action === 'SCHEDULE' ? setAt : undefined}
-        minAt={new Date(Date.now() + 60_000).toISOString().slice(0, 16)}
-        onCancel={() => { setPending(null); setPlan(null); }}
-        onConfirm={runAction}
-      />
+      {/* A row click opens the popup over the list it came from; a `?job=` link renders the page
+          above instead, so a shared link still lands on a real page. The popup's "Open full page"
+          control hands the same job to that page without touching the route. */}
+      {jobId ? (
+        <JobDetailDialog onClose={onCloseJob} onOpenFullPage={() => setDetailMode('page')}>
+          <JobDetailPage
+            jobId={jobId}
+            job={detailQuery.data}
+            loading={detailQuery.isLoading}
+            busy={detailQuery.isFetching}
+            missing={!detailQuery.isLoading && !detailQuery.data}
+            error={detailQuery.error?.message}
+            capabilities={capabilities}
+            onBack={onCloseJob}
+            onOpenJob={onOpenJob}
+            onAction={openAction}
+            onRefresh={() => detailQuery.refetch()}
+            onNotify={notify}
+            embedded
+          />
+        </JobDetailDialog>
+      ) : null}
     </>
   );
 }

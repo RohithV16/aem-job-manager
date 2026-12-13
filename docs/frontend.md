@@ -18,7 +18,7 @@ IIFE bundle that ships inside an AEM clientlib.
 | `src/api/mock.ts` | Hand-written responses used when the URL has `?mock` | Lazily imported, so it is not in the production path |
 | `src/hooks.ts` | **All** query and mutation hooks, in one file (there is no `hooks/` directory) | ~375 lines; query keys, polling policies and invalidation all live here |
 | `src/lib/*` | Pure logic, one concern per module: `route`, `urlState`, `views`, `motion`, `columns`, `triage`, `format`, `cursor`, `selection`, `palette`, `actions`, `storage`, `announce`, `clipboard`, `keyboard`, `observability`, `rowmarks`, `topology`, `query` | Each has a co-located `*.test.ts` (except `query.ts` and `storage.ts`, covered indirectly) |
-| `src/components/*` | One component per file, `.ajm-` class names | `App.tsx` is the shell; `JobsPage.tsx` (1.4k lines) owns the list, filters, triage lane, views and the drawer mount |
+| `src/components/*` | One component per file, `.ajm-` class names | `App.tsx` composes the shell: `Sidebar` (navigation and counts), `Topbar` (views, preferences, writes, identity), the page (`JobsPage`, `AuditView`, `AboutView`, `AdminView`) and `JobDetailDialog` |
 | `src/styles.css` | The single stylesheet, tokens included | 3.5k lines, ~550 rule blocks |
 | `src/test/*` | Vitest suites, `setup.ts`, `fixtures.ts`, `apiClientMock.ts` | See [testing.md](./testing.md) |
 
@@ -181,7 +181,7 @@ Four places, and one of them is automatic:
 4. **Nothing else** — the command palette iterates `TABS`, so "Go to <tab>" appears for free.
 
 A new *section inside* the jobs tab is different: `JobsPage.tsx` owns the table, the filters, the
-triage lane and the drawer; `JobDetailPage.tsx` owns the detail tabs (`phases`, `logs`, `properties`)
+the filters, the paged table and the drawer mount; `JobDetailPage.tsx` owns the detail tabs (`phases`, `logs`, `properties`) and renders either as the route's page or inside `JobDetailDialog`
 and holds them in local `useState`, because that choice is not worth a URL entry.
 
 ## Storage rules

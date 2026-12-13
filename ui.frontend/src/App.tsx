@@ -7,14 +7,18 @@ import type { Filters } from './lib/urlState';
 import { TABS, useRoute } from './lib/route';
 import { MOTION_LEVELS, useMotionPreference, type MotionLevel } from './lib/motion';
 import { focusJobSearch, useShellShortcuts } from './lib/keyboard';
-import { allViews, applyViewFilters, readSavedViews } from './lib/views';
+import { allViews, applyViewFilters, readSavedViews, removeSavedView, saveView, viewIsActive, writeSavedViews, type ViewDef } from './lib/views';
 import { copyText } from './lib/clipboard';
+import { readAnnounceEnabled, writeAnnounceEnabled } from './lib/announce';
 import type { PaletteEntry } from './lib/palette';
-import { Header } from './components/Header';
+import { Sidebar, type Segment } from './components/Sidebar';
+import { Topbar } from './components/Topbar';
+import { ViewBar } from './components/ViewBar';
 import { ElevationDialog } from './components/ElevationDialog';
 import { JobsPage } from './components/JobsPage';
 import { AuditView } from './components/AuditView';
 import { AboutView } from './components/AboutView';
+import { AdminView } from './components/AdminView';
 import { CommandPalette } from './components/CommandPalette';
 import { LiveRegions, useLiveRegion } from './components/LiveRegion';
 import { TOAST_LIMIT, ToastViewport, type ToastMessage, type ToastTone } from './components/Toast';
@@ -62,6 +66,14 @@ export default function App() {
   const loadedJobs = useRef<Job[]>([]);
   /** L5: bumped when a view is saved/deleted, so the palette re-reads this browser's views. */
   const [viewsVersion, setViewsVersion] = useState(0);
+  /** The rail's second axis: which jobs view the sidebar selected. */
+  const [segment, setSegment] = useState<Segment>('now');
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  /** The sidebar's counts come from the list's own facets, so they cannot disagree with it. */
+  const [jobCounts, setJobCounts] = useState({ jobs: 0, scheduled: 0, parked: 0 });
+  /** This browser's saved views, shared by the topbar menu and the palette. */
+  const [savedViews, setSavedViews] = useState(() => readSavedViews(instanceId));
+  const [announceChanges, setAnnounceChanges] = useState(() => readAnnounceEnabled(instanceId));
   /** M8: the URL as selectable text when neither clipboard path works on this origin. */
   const [copyFallback, setCopyFallback] = useState<string | null>(null);
   /** F3.7: the shell's one polite region and one assertive region. */
@@ -242,6 +254,51 @@ export default function App() {
     router.setFilters(next, { replace: true });
   };
 
+  // The saved views belong to this instance and this browser; both the topbar menu and the palette
+  // read the one copy, so a save in one is visible in the other on the next render.
+  useEffect(() => {
+    setSavedViews(readSavedViews(instanceId));
+    setAnnounceChanges(readAnnounceEnabled(instanceId));
+  }, [instanceId]);
+
+  const views = useMemo(() => allViews(savedViews), [savedViews]);
+  const activeView = useMemo(
+    () => views.find((view) => viewIsActive(view, filters)) ?? null,
+    [filters, views],
+  );
+
+  const applySavedView = useCallback((view: ViewDef) => {
+    applyView(applyViewFilters(view, filters), view.id);
+  }, [applyView, filters]);
+
+  const saveCurrentView = useCallback((name: string) => {
+    const result = saveView(savedViews, name, filters);
+    if (result.error) return result.error;
+    writeSavedViews(instanceId, result.views);
+    setSavedViews(result.views);
+    setViewsVersion((value) => value + 1);
+    if (result.view) applyView(filters, result.view.id);
+    return undefined;
+  }, [applyView, filters, instanceId, savedViews]);
+
+  const deleteView = useCallback((id: string) => {
+    const next = removeSavedView(savedViews, id);
+    writeSavedViews(instanceId, next);
+    setSavedViews(next);
+    setViewsVersion((value) => value + 1);
+    if (route.view === id) applyView(filters, null);
+  }, [applyView, filters, instanceId, route.view, savedViews]);
+
+  const onAnnounceChanges = useCallback((enabled: boolean) => {
+    setAnnounceChanges(enabled);
+    writeAnnounceEnabled(instanceId, enabled);
+  }, [instanceId]);
+
+  const changeSegment = useCallback((next: Segment) => {
+    setSegment(next);
+    if (tab !== 'jobs') setTab('jobs');
+  }, [setTab, tab]);
+
   if (metaQuery.isLoading) {
     return <LoadingScreen motion={motion.effective} />;
   }
@@ -264,12 +321,21 @@ export default function App() {
           navigation in one press. The target is the main region on both layouts — the list and the
           open job — because the table only exists on one tab with grouping off. */}
       <a className="ajm-skip-link" href="#ajm-main">Skip to the main content</a>
-      <Header
+
+      <Sidebar
         meta={meta}
         tab={tab}
+        segment={segment}
+        counts={jobCounts}
+        collapsed={railCollapsed}
+        onToggle={() => setRailCollapsed((value) => !value)}
         onTab={changeTab}
-        onRefresh={() => setRefreshSignal((value) => value + 1)}
-        refreshing={status.refreshing}
+        onSegment={changeSegment}
+      />
+
+      <div className="ajm-app">
+      <Topbar
+        meta={meta}
         autoRefresh={autoRefresh}
         onAutoRefresh={setAutoRefresh}
         theme={theme}
@@ -277,15 +343,28 @@ export default function App() {
         motion={motion.requested}
         motionOsOverride={motion.osOverride}
         onMotion={motion.set}
+        refreshing={status.refreshing}
         lastUpdated={status.lastUpdated}
-        busy={status.busy}
-        elevationBusy={elevationBusy}
+        announceChanges={announceChanges}
+        onAnnounceChanges={onAnnounceChanges}
+        onRefresh={() => setRefreshSignal((value) => value + 1)}
         onPalette={() => setPaletteOpen(true)}
         onEnableWrites={() => {
           setElevationError(undefined);
           setElevationOpen(true);
         }}
         onDisableWrites={disableWrites}
+        elevationBusy={elevationBusy}
+        views={tab === 'jobs' ? (
+          <ViewBar
+            views={views}
+            activeId={activeView?.id ?? null}
+            canSave={Boolean(meta.instanceId)}
+            onApply={applySavedView}
+            onSave={saveCurrentView}
+            onDelete={deleteView}
+          />
+        ) : undefined}
       />
 
       {edgeFailed ? (
@@ -323,15 +402,16 @@ export default function App() {
 
       {tab === 'audit' ? <AuditView meta={meta} notify={notify} /> : null}
       {tab === 'about' ? <AboutView meta={meta} /> : null}
-      {tab === 'jobs' || !['audit', 'about'].includes(tab) ? (
+      {tab === 'admin' ? <AdminView meta={meta} /> : null}
+      {tab === 'jobs' || !['audit', 'about', 'admin'].includes(tab) ? (
         <JobsPage
           meta={meta}
           filters={filters}
           onFilters={changeFilters}
-          view={route.view}
-          onApplyView={router.applyView}
+          segment={segment}
+          onCounts={setJobCounts}
+          announceChanges={announceChanges}
           onJobs={registerJobs}
-          onViewsChanged={() => setViewsVersion((value) => value + 1)}
           onAnnounce={live.announce}
           jobId={jobId}
           onOpenJob={(id) => router.openJob(id)}
@@ -342,13 +422,7 @@ export default function App() {
           notify={notify}
         />
       ) : null}
-
-      <footer className="ajm-footer">
-        <span>AEM Job Manager {meta.version}</span>
-        <span>
-          Author-tier operations console · <a href="/system/console/bundles" target="_blank" rel="noreferrer">OSGi</a>
-        </span>
-      </footer>
+      </div>
 
       <ElevationDialog
         open={elevationOpen}

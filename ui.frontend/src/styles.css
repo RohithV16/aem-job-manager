@@ -2,7 +2,11 @@
    Enterprise operations surface: one neutral system, dense data, flat surfaces,
    1px rules, tabular numbers and one accent. Every rule is scoped to .ajm-shell. */
 
-.ajm-shell {
+/* The tokens live on the shell, so anything portalled to <body> (the job popup, the confirm
+   dialogs) sits outside their inheritance and would paint unstyled. `.ajm-portal` repeats the
+   token scope for exactly those nodes; the layout below stays on the shell. */
+.ajm-shell,
+.ajm-portal {
   --ajm-bg: #f7f8fa;
   --ajm-surface: #ffffff;
   --ajm-surface-2: #fbfcfd;
@@ -52,7 +56,10 @@
 
   /* The row height the density control writes; the virtualizer measures the result. */
   --ajm-row-h: 3.5rem;
+}
 
+/* The console's own card. Layout only — the tokens above already apply to `.ajm-shell`. */
+.ajm-shell {
   box-sizing: border-box;
   min-height: 100vh;
   padding: 0 0 32px;
@@ -65,7 +72,24 @@
   -webkit-font-smoothing: antialiased;
 }
 
-.ajm-shell--dark {
+/* Portalled nodes get the console's type as well as its tokens: AEM's own font must not leak in. */
+.ajm-portal {
+  color: var(--ajm-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  font-feature-settings: "tnum" 1, "cv05" 1;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* A wrapper that only carries the tokens: `display: contents` keeps it out of the layout so the
+   fixed dialogs inside it still size against the viewport. */
+.ajm-portal--bare {
+  display: contents;
+}
+
+.ajm-shell--dark,
+html:has(.ajm-shell--dark) .ajm-portal {
   --ajm-bg: #0b0e14;
   --ajm-surface: #11151c;
   --ajm-surface-2: #151a22;
@@ -92,13 +116,19 @@
 
 .ajm-shell *,
 .ajm-shell *::before,
-.ajm-shell *::after {
+.ajm-shell *::after,
+.ajm-portal *,
+.ajm-portal *::before,
+.ajm-portal *::after {
   box-sizing: border-box;
 }
 
 .ajm-shell h1,
 .ajm-shell h2,
-.ajm-shell h3 {
+.ajm-shell h3,
+.ajm-portal h1,
+.ajm-portal h2,
+.ajm-portal h3 {
   margin: 0;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -1535,7 +1565,8 @@
 .ajm-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  /* Above the job popup (1000): a confirm opened from the popup must cover it, not sit behind. */
+  z-index: 1100;
   display: grid;
   place-items: center;
   padding: 20px;
@@ -1802,7 +1833,8 @@
   position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 120;
+  /* Above every layer, so a result announced from the popup is still visible over its backdrop. */
+  z-index: 1200;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3109,7 +3141,8 @@
   cursor: default;
   position: fixed;
   inset: 0;
-  z-index: 60;
+  /* Above the job popup (1000) so ⌘K still opens over it, below the confirm dialogs (1100). */
+  z-index: 1050;
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -3611,4 +3644,792 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 /* The card should sit flush to the shell's content edge: a gap here reads as a stray band. */
 .foundation-layout-panel-content > .ajm-shell {
   margin-top: 0;
+}
+
+/* ==========================================================================
+   Console shell — the rail, the topbar and the page they frame.
+
+   The console ships with a fixed sidebar that owns the navigation, one toolbar
+   row that owns the preferences, and a content column that starts at the
+   counts. Nothing here changes the job table's own rules.
+   ========================================================================== */
+
+.ajm-shell {
+  display: flex;
+  align-items: stretch;
+  padding: 0;
+  min-height: 100vh;
+}
+
+.ajm-app {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 100vh;
+}
+
+/* Rail -------------------------------------------------------------------- */
+
+.ajm-rail {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 232px;
+  width: 232px;
+  background: var(--ajm-surface);
+  border-right: 1px solid var(--ajm-border);
+  /* The document keeps scrolling; the rail does not. `align-self: flex-start` lets it stick
+     instead of stretching to the column's full height. The height subtracts the console's own
+     offset from the viewport top (`--ajm-console-top`, measured in Sidebar): embedded under AEM's
+     48px Granite header, a plain `100dvh` overhangs and puts the last nav item below the fold with
+     nothing to scroll. The rail scrolls itself when its nav outgrows what is left. */
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: calc(100vh - var(--ajm-console-top, 0px));
+  height: calc(100dvh - var(--ajm-console-top, 0px));
+  max-height: calc(100dvh - var(--ajm-console-top, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.ajm-rail--collapsed {
+  flex-basis: 56px;
+  width: 56px;
+}
+
+.ajm-rail__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--ajm-border);
+  flex: none;
+}
+
+.ajm-rail__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--ajm-muted);
+  cursor: pointer;
+}
+
+.ajm-rail__toggle:hover {
+  background: var(--ajm-surface-3);
+  color: var(--ajm-text);
+}
+
+.ajm-rail__avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--ajm-accent-soft);
+  color: var(--ajm-accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex: none;
+}
+
+.ajm-rail__brand {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.ajm-rail__brand small {
+  color: var(--ajm-faint);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ajm-rail__brand b {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ajm-rail__tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 8px 0;
+}
+
+.ajm-rail__tree--foot {
+  margin-top: auto;
+  padding-bottom: 12px;
+}
+
+.ajm-rail__label {
+  padding: 0 8px;
+  margin: 4px 0 6px;
+  color: var(--ajm-faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ajm-rail__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ajm-muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ajm-rail__item:hover {
+  background: var(--ajm-surface-3);
+  color: var(--ajm-text);
+}
+
+.ajm-rail__item.is-active {
+  background: var(--ajm-accent-soft);
+  color: var(--ajm-accent);
+  font-weight: 600;
+}
+
+.ajm-rail__item.is-active svg {
+  color: var(--ajm-accent);
+}
+
+.ajm-rail__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ajm-rail__count {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ajm-surface-3);
+  color: var(--ajm-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.ajm-rail__item.is-active .ajm-rail__count {
+  background: var(--ajm-accent);
+  color: var(--ajm-accent-ink);
+}
+
+.ajm-rail--collapsed .ajm-rail__brand,
+.ajm-rail--collapsed .ajm-rail__label,
+.ajm-rail--collapsed .ajm-rail__text,
+.ajm-rail--collapsed .ajm-rail__count,
+.ajm-rail--collapsed .ajm-rail__avatar {
+  display: none;
+}
+
+.ajm-rail--collapsed .ajm-rail__head {
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+}
+
+.ajm-rail--collapsed .ajm-rail__tree {
+  padding: 12px 6px 0;
+  align-items: center;
+}
+
+.ajm-rail--collapsed .ajm-rail__item {
+  justify-content: center;
+  width: 40px;
+  padding: 0;
+}
+
+/* Topbar ------------------------------------------------------------------ */
+
+.ajm-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 52px;
+  padding: 0 16px;
+  background: var(--ajm-surface);
+  border-bottom: 1px solid var(--ajm-border);
+  flex: none;
+}
+
+.ajm-crumbs {
+  color: var(--ajm-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.ajm-crumbs b {
+  color: var(--ajm-text);
+  font-weight: 600;
+}
+
+.ajm-crumbs span {
+  margin: 0 4px;
+  color: var(--ajm-faint);
+}
+
+.ajm-topbar__spacer {
+  flex: 1 1 auto;
+}
+
+.ajm-writes {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--ajm-border);
+  border-radius: 6px;
+  background: var(--ajm-surface-2);
+  color: var(--ajm-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.ajm-writes--on {
+  border-color: var(--ajm-warning);
+  background: var(--ajm-warning-soft);
+  color: var(--ajm-warning);
+}
+
+.ajm-writes .ajm-link {
+  margin-left: 2px;
+  font-size: 11.5px;
+}
+
+.ajm-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--ajm-muted);
+  cursor: pointer;
+}
+
+.ajm-icon-button:hover:not(:disabled) {
+  background: var(--ajm-surface-3);
+  color: var(--ajm-text);
+}
+
+.ajm-icon-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ajm-icon-button:focus-visible,
+.ajm-rail__toggle:focus-visible,
+.ajm-menu__summary:focus-visible,
+.ajm-who:focus-visible,
+.ajm-rail__item:focus-visible {
+  outline: 2px solid var(--ajm-accent);
+  outline-offset: 1px;
+}
+
+.ajm-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: 4px;
+  padding-left: 10px;
+  border-left: 1px solid var(--ajm-border);
+  color: var(--ajm-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ajm-who__avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ajm-surface-3);
+  color: var(--ajm-text);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* Menus (native details: no focus trap needed for two small panels) --------- */
+
+.ajm-menu {
+  position: relative;
+}
+
+.ajm-menu__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--ajm-muted);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.ajm-menu__summary::-webkit-details-marker {
+  display: none;
+}
+
+.ajm-menu__summary:hover,
+.ajm-menu[open] > .ajm-menu__summary {
+  background: var(--ajm-surface-3);
+  color: var(--ajm-text);
+}
+
+.ajm-menu__chev {
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translateY(-1px);
+}
+
+.ajm-menu__body {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  min-width: 280px;
+  max-width: min(420px, 92vw);
+  padding: 10px;
+  border: 1px solid var(--ajm-border);
+  border-radius: 8px;
+  background: var(--ajm-surface);
+  box-shadow: 0 16px 40px rgb(16 24 40 / 16%);
+}
+
+.ajm-menu__body .ajm-views {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.ajm-menu__body .ajm-views__list {
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+}
+
+.ajm-menu__body .ajm-views__save {
+  margin-top: 6px;
+}
+
+.ajm-prefs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ajm-prefs__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ajm-prefs__label {
+  color: var(--ajm-muted);
+  font-size: 12px;
+}
+
+.ajm-prefs__note {
+  margin-top: 8px;
+  color: var(--ajm-faint);
+  font-size: 11.5px;
+}
+
+/* Counts row -------------------------------------------------------------- */
+
+.ajm-kpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  border: 1px solid var(--ajm-border);
+  border-radius: var(--ajm-radius);
+  background: var(--ajm-surface);
+  overflow: hidden;
+  /* Inside .ajm-main: the page padding is the only inset, so the row lines up with the cards. */
+  margin: 0 0 2px;
+}
+
+.ajm-kpi {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-left: 1px solid var(--ajm-border);
+  background: var(--ajm-surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ajm-kpi:first-child {
+  border-left: 0;
+}
+
+.ajm-kpi:hover {
+  background: var(--ajm-surface-2);
+}
+
+.ajm-kpi--selected {
+  background: var(--ajm-accent-soft);
+  box-shadow: inset 0 -2px 0 var(--ajm-accent);
+}
+
+.ajm-kpi__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ajm-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ajm-kpi__value {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.ajm-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ajm-faint);
+  flex: none;
+}
+
+.ajm-dot--active { background: var(--ajm-accent); }
+.ajm-dot--queued { background: var(--ajm-warning); }
+.ajm-dot--succeeded { background: var(--ajm-success); }
+.ajm-dot--failed { background: var(--ajm-danger); }
+.ajm-dot--stopped { background: var(--ajm-stopped); }
+
+/* Page furniture ---------------------------------------------------------- */
+
+/* Full width in the app column: `margin: 0 auto` from the old shell stopped the flex item from
+   stretching, which narrowed the table below its card-mode breakpoint at 1440px. */
+.ajm-main {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: 16px 20px 24px;
+}
+
+.ajm-list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 2px 0;
+}
+
+.ajm-list-head h2 {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.ajm-list-head__count {
+  margin-left: 8px;
+  color: var(--ajm-faint);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ajm-workspace,
+.ajm-workspace__main {
+  gap: 10px;
+}
+
+.ajm-filters {
+  padding: 10px 12px;
+}
+
+.ajm-table-footer {
+  border-top: 1px solid var(--ajm-border);
+  padding: 8px 12px;
+}
+
+/* Job popup --------------------------------------------------------------- */
+
+/*
+ * Portalled to <body> (see JobDetailDialog): AEM's Granite layout panel carries a transform, and a
+ * transformed ancestor turns `position: fixed` into a positioned box inside that panel. At the body
+ * the backdrop is viewport-sized again, so it dims the AEM header too, and the z-index has to clear
+ * the shell's own chrome instead of sitting inside it.
+ */
+.ajm-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  /* The console sits under AEM's fixed header, which the backdrop covers but the panel must not
+     hide behind: pad by the measured offset so the popup's own bar is never clipped at the top. */
+  padding: calc(var(--ajm-console-top, 0px) + 16px) 24px 24px;
+  background: rgb(16 24 40 / 45%);
+  overflow: auto;
+  animation: ajm-fade-in var(--ajm-t-base) var(--ajm-ease);
+}
+
+.ajm-dialog__panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(1080px, 100%);
+  max-width: 1080px;
+  max-height: calc(100vh - var(--ajm-console-top, 0px) - 40px);
+  max-height: calc(100dvh - var(--ajm-console-top, 0px) - 40px);
+  overflow: hidden;
+  border: 1px solid var(--ajm-border);
+  border-radius: 10px;
+  background: var(--ajm-surface);
+  box-shadow: 0 24px 60px rgb(16 24 40 / 28%);
+}
+
+/* The bar stays put and the detail scrolls under it: a 30-phase job must not push the way out
+   off the top of the panel. */
+.ajm-dialog__panel > .ajm-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px 18px;
+}
+
+/* The popup's own controls: the way out to the full page, and close. Outside the scrolling
+   detail, so they never move. */
+.ajm-dialog__bar {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ajm-border);
+  border-radius: 10px 10px 0 0;
+  background: var(--ajm-surface);
+}
+
+.ajm-dialog__fullpage {
+  font-size: 12px;
+}
+
+.ajm-dialog__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--ajm-border);
+  border-radius: 6px;
+  background: var(--ajm-surface);
+  color: var(--ajm-muted);
+  cursor: pointer;
+}
+
+.ajm-dialog__close:hover {
+  background: var(--ajm-surface-3);
+  color: var(--ajm-text);
+}
+
+@keyframes ajm-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Admin ------------------------------------------------------------------- */
+
+.ajm-admin__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+}
+
+.ajm-card {
+  border: 1px solid var(--ajm-border);
+  border-radius: var(--ajm-radius);
+  background: var(--ajm-surface);
+  padding: 14px 16px;
+}
+
+.ajm-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ajm-admin__facts {
+  display: grid;
+  grid-template-columns: minmax(120px, 40%) 1fr;
+  gap: 6px 14px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.ajm-admin__facts--wide {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ajm-admin__facts dt {
+  color: var(--ajm-muted);
+}
+
+.ajm-admin__facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ajm-admin__checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ajm-admin__check {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  font-size: 12.5px;
+}
+
+.ajm-admin__check > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.ajm-admin__check strong {
+  font-weight: 600;
+}
+
+.ajm-admin__check span {
+  color: var(--ajm-muted);
+}
+
+.ajm-admin__check--pass > svg { color: var(--ajm-success); }
+.ajm-admin__check--warn > svg { color: var(--ajm-warning); }
+.ajm-admin__check--fail > svg { color: var(--ajm-danger); }
+.ajm-admin__check--skip > svg { color: var(--ajm-faint); }
+
+.ajm-admin__fix {
+  margin-top: 2px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--ajm-surface-3);
+  font-family: var(--ajm-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.ajm-admin__tools {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+
+.ajm-admin__tools a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ajm-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ajm-surface-3);
+  color: var(--ajm-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ajm-badge--pass { background: var(--ajm-success-soft); color: var(--ajm-success); }
+.ajm-badge--warn { background: var(--ajm-warning-soft); color: var(--ajm-warning); }
+.ajm-badge--fail { background: var(--ajm-danger-soft); color: var(--ajm-danger); }
+
+/* Tablet: the counts reflow, the rail keeps its width. */
+@media (max-width: 1100px) {
+  .ajm-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ajm-kpi:nth-child(4) {
+    border-left: 0;
+  }
+
+  .ajm-kpi:nth-child(n + 4) {
+    border-top: 1px solid var(--ajm-border);
+  }
 }

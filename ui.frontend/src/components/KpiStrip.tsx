@@ -38,9 +38,12 @@ export function KpiStrip({
             title={`${card.label}: ${value} — ${note}`}
             onClick={() => (card.state ? onToggleState(card.state) : onClearStates())}
           >
-            <span className="ajm-kpi__label">{card.label}</span>
+            <span className="ajm-kpi__label">
+              {card.state ? <span className={`ajm-dot ajm-dot--${card.state.toLowerCase()}`} aria-hidden="true" /> : null}
+              {card.label}
+            </span>
             <span className="ajm-kpi__value">{value}</span>
-            <span className="ajm-kpi__note">{note}</span>
+            <span className="ajm-sr-only">{note}</span>
           </button>
         );
       })}

@@ -50,6 +50,7 @@ export function JobDetailPage({
   onAction,
   onRefresh,
   onNotify,
+  embedded = false,
 }: {
   /** The id from the route (`?job=`); shown when the job cannot be resolved. */
   jobId?: string;
@@ -67,8 +68,15 @@ export function JobDetailPage({
   onAction: (job: Job, action: Action) => void;
   onRefresh: () => void;
   onNotify: (tone: 'success' | 'error' | 'info', title: string, detail?: string) => void;
+  /**
+   * Rendered inside the popup rather than as the route's page. A `<main>` cannot be nested in the
+   * list's `<main>`, and there is already a page landmark on screen.
+   */
+  embedded?: boolean;
 }) {
   const [tab, setTab] = useState<Tab>('phases');
+  /** A `<main>` cannot nest inside the list's `<main>`; the popup gets a plain container. */
+  const Wrapper = (embedded ? 'div' : 'main') as 'div';
   /** The list's title, captured on the way in and put back on the way out. */
   const previousTitle = useRef(document.title);
 
@@ -147,7 +155,7 @@ export function JobDetailPage({
   };
 
   return (
-    <main className="ajm-main ajm-jobdetail" id="ajm-main" tabIndex={-1}>
+    <Wrapper className="ajm-main ajm-jobdetail" id={embedded ? undefined : 'ajm-main'} tabIndex={-1}>
       <div className="ajm-jobdetail__bar">
         <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack} data-autofocus>
           <ArrowLeft size={15} aria-hidden /> Back to jobs
@@ -461,6 +469,6 @@ export function JobDetailPage({
           </div>
         </>
       )}
-    </main>
+    </Wrapper>
   );
 }
