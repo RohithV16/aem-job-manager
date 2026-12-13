@@ -163,10 +163,11 @@ Two workflows, and the build happens **once**:
 - **`.github/workflows/sonarcloud.yml`** — the gate. Job *Build and analyze* runs
   `mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar`, so the full reactor
   (frontend `npm ci`, typecheck, Vitest, JaCoCo ratchet, ArchUnit, DTO contract) and the Sonar
-  analysis come from the same build, then uploads the installable `all` zip. It runs on every pull
-  request and on pushes to `main`.
-- **`.github/workflows/release.yml`** — the release. A tag (or a manual dispatch naming one) runs
-  its own gate and publishes the `all` package, so a release never depends on a green PR run.
+  analysis come from the same build, then uploads the installable `all` zip. It runs on **pull
+  requests only**: a merge to `main` starts nothing, because the code it would rebuild was just
+  built and analysed on the PR, and `release.yml` gates every commit it pushes to `main`.
+- **`.github/workflows/release.yml`** — the release. One manual dispatch with a `bump` input gates,
+  versions, publishes both channels and moves `main` on; a release never depends on a green PR run.
 
 There is deliberately no separate plain `mvn clean verify` workflow: it re-ran the same reactor a
 second time per commit and analysed nothing. A runner starts from a fresh checkout, so the Sonar
