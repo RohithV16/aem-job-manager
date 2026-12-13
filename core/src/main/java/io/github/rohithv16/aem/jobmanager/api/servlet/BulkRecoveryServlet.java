@@ -100,7 +100,8 @@ public class BulkRecoveryServlet extends ApiServlet {
                 throw refused(exception);
             } catch (IllegalStateException exception) {
                 throw new ApiException(503, "BULK_UNAVAILABLE",
-                        "The recovery batch could not be recorded, so nothing was started.");
+                        "The recovery batch could not be recorded, so nothing was started.",
+                        exception);
             }
             record(request, context, capabilities, "BULK_START", null, null, "OK",
                     "Batch " + status.id() + " accepted: " + status.total() + " job(s) will run in "

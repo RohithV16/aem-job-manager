@@ -119,7 +119,7 @@ public class ViewsServlet extends ApiServlet {
                 throw refused(exception);
             } catch (IllegalStateException exception) {
                 throw new ApiException(503, "VIEW_STORE_UNAVAILABLE",
-                        "The shared view could not be written, so nothing changed.");
+                        "The shared view could not be written, so nothing changed.", exception);
             }
             record(request, context, capabilities, "VIEW_SAVE", null, null, "OK",
                     "Shared view '" + saved.name() + "' saved as " + saved.id() + ".", started,
@@ -168,7 +168,7 @@ public class ViewsServlet extends ApiServlet {
                 throw refused(exception);
             } catch (IllegalStateException exception) {
                 throw new ApiException(503, "VIEW_STORE_UNAVAILABLE",
-                        "The shared view could not be removed, so nothing changed.");
+                        "The shared view could not be removed, so nothing changed.", exception);
             }
             record(request, context, capabilities, "VIEW_DELETE", null, null, removed ? "OK" : "NOT_FOUND",
                     removed ? "Shared view " + viewId + " removed." : "Shared view " + viewId + " was gone.",
