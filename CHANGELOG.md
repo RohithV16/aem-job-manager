@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Removed — the three-way motion toggle
+
+An ops console should not spend topbar space on an animation preference.
+
+- **Motion follows `prefers-reduced-motion` and nothing else.** The `full | subtle | off` control in
+  the Preferences popover, the three `Motion · …` command-palette entries, the
+  `aem.jobmanager.motion` / `ajm.<instanceId>.motion` storage keys and the shareable `?motion=`
+  parameter are gone. `resolveEffectiveMotion(osReduce)` now answers `full` or `off`, and
+  `data-motion` on `.ajm-shell` carries exactly those two values to CSS.
+- **The `subtle` level is deleted.** The `[data-motion="subtle"]` rules went with it, so the CSS
+  reads one switch: full grammar, or no motion at all apart from the loading pulse that keeps
+  "working" visible under reduced motion, which the `prefers-reduced-motion: reduce` block still
+  provides.
+- **The motion budget is unchanged.** `MOTION_BUDGET_MS`, `AFFORDANCE_TOKENS`, `assertMotionBudget`,
+  `canAnimate` and `resolvedMotionFromDom` stay, and the budget test still enforces the 240 ms
+  ceiling against `styles.css`.
+- A link that still carries `?motion=off` keeps working: the parameter is ignored and stripped from
+  the address bar on the next route write. An old stored motion key is simply never read.
+
 ## 1.0.0 — unreleased
 
 First enterprise release of AEM Job Manager.
@@ -8,8 +29,8 @@ First enterprise release of AEM Job Manager.
 
 - **The console is a rail, not a tab strip.** `Sidebar` owns the navigation: `VIEW` holds Jobs,
   Scheduled and Parked with the counts the list reports, `SYSTEM` holds Audit, About and the new
-  Admin page. `Topbar` owns the breadcrumb, the saved views, the preferences (theme, cadence,
-  motion, announcements) and the writes chip, so the jobs page starts at the counts instead of
+  Admin page. `Topbar` owns the breadcrumb, the saved views, the preferences (theme, cadence and
+  announcements) and the writes chip, so the jobs page starts at the counts instead of
   spending the fold on chrome.
 - **Admin is a page, not a link.** It lists the instance id, version, profile, tier, run modes and
   environment, this identity's capabilities and elevation state, the readiness rows, the AEM tool
