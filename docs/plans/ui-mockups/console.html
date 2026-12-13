@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AEM Job Manager — console</title>
+<!--
+  Sidebar plus one jobs view that fits a 900px screen. Audit, About and Admin sit at the bottom of
+  the rail: the three things you look at after the queue, not beside it.
+
+  Filters are multi-select. States are chips you can pile up (Active + Queued), topics are a checkbox
+  list; groups are ANDed, selections inside a group ORed. That answers "the failed and dropped ones,
+  for these two topics" in one pass. Clear filters resets both groups and the search.
+
+  Rows, counts and chips read one array, so a count cannot disagree with the rows beneath it.
+-->
+<link rel="stylesheet" href="console-shell.css">
+<link rel="stylesheet" href="detail-modal.css">
+<link rel="stylesheet" href="phase-cards.css">
+<link rel="stylesheet" href="log-lines.css">
+<link rel="stylesheet" href="mock-motion.css">
+</head>
+<body class="ajm-console">
+
+<div class="shell">
+
+  <!-- ============================================================ sidebar -->
+  <aside class="nav" aria-label="Console sections">
+    <div class="nav__head">
+      <button class="nav__toggle" type="button" id="navToggle"
+              aria-label="Collapse sidebar" aria-expanded="true" aria-controls="navTree">
+        <span class="ico" data-icon="menu"></span>
+      </button>
+      <span class="nav__avatar">AJM</span>
+      <span class="nav__brand">
+        <small>Tools</small>
+        <b>AEM Job Manager</b>
+      </span>
+    </div>
+
+    <nav class="nav__tree" id="navTree" aria-label="Views">
+      <p class="nav__label">View</p>
+      <button class="nav__item is-active" type="button" data-view="jobs" aria-current="page">
+        <span class="ico" data-icon="jobs"></span>
+        <span class="nav__text">Jobs</span>
+        <span class="nav__count" data-count="all">14</span>
+      </button>
+    </nav>
+
+    <nav class="nav__tree nav__tree--foot" aria-label="System">
+      <p class="nav__label">System</p>
+      <button class="nav__item" type="button" data-view="audit">
+        <span class="ico" data-icon="audit"></span><span class="nav__text">Audit</span>
+      </button>
+      <button class="nav__item" type="button" data-view="about">
+        <span class="ico" data-icon="info"></span><span class="nav__text">About</span>
+      </button>
+      <button class="nav__item" type="button" data-view="admin">
+        <span class="ico" data-icon="shield"></span><span class="nav__text">Admin</span>
+      </button>
+    </nav>
+  </aside>
+
+  <!-- ============================================================ main -->
+  <main class="main">
+    <header class="topbar">
+      <div class="crumbs">Tools · <b>AEM Job Manager</b></div>
+      <span class="topbar__spacer"></span>
+      <span class="writes-off" title="This instance cannot write: every action is refused">
+        Writes are off (read-only mode)
+      </span>
+      <div class="who">
+        <span class="who__avatar">RV</span>
+        <span>rvenat01</span>
+      </div>
+    </header>
+
+    <!-- ---------------------------------------------------------- jobs -->
+    <section class="panel" data-panel="jobs">
+      <section class="counts" aria-label="Job counts">
+        <div class="counts__cell">
+          <span class="counts__label">Total</span>
+          <span class="counts__value" data-count="all">14</span>
+        </div>
+        <div class="counts__cell">
+          <span class="counts__label">Active</span>
+          <span class="counts__value counts__value--active" data-count="ACTIVE">1</span>
+        </div>
+        <div class="counts__cell">
+          <span class="counts__label">Queued</span>
+          <span class="counts__value counts__value--queued" data-count="QUEUED">3</span>
+        </div>
+        <div class="counts__cell">
+          <span class="counts__label">Succeeded</span>
+          <span class="counts__value counts__value--succeeded" data-count="SUCCEEDED">6</span>
+        </div>
+        <div class="counts__cell">
+          <span class="counts__label">Failed</span>
+          <span class="counts__value counts__value--failed" data-count="FAILED">3</span>
+        </div>
+        <div class="counts__cell">
+          <span class="counts__label">Stopped</span>
+          <span class="counts__value counts__value--stopped" data-count="STOPPED">1</span>
+        </div>
+      </section>
+
+      <section class="filters" aria-label="Filters">
+        <div class="filters__row">
+          <label class="field field--scope">
+            <span class="field__label"><span class="ico" data-icon="filter"></span> Scope</span>
+            <select id="scope">
+              <option value="all">All jobs</option>
+              <option value="custom">Configured topics</option>
+              <option value="vendor">Vendor</option>
+            </select>
+          </label>
+
+          <div class="field field--topics">
+            <span class="field__label">Topics</span>
+            <button class="msel__toggle" type="button" id="topicsToggle"
+                    aria-expanded="false" aria-controls="topicsMenu">
+              <span id="topicsLabel">All topics</span>
+              <span class="ico msel__chevron" data-icon="chevron"></span>
+            </button>
+            <div class="msel" id="topicsMenu" hidden>
+              <label class="msel__row">
+                <input type="checkbox" name="topic" value="all" checked>
+                <span>All topics</span>
+              </label>
+              <div class="msel__sep" role="presentation"></div>
+              <label class="msel__row">
+                <input type="checkbox" name="topic" value="com/mandg/dam/rename">
+                <span class="msel__mono">com/mandg/dam/rename</span>
+              </label>
+              <label class="msel__row">
+                <input type="checkbox" name="topic" value="com/mandg/vendor/sync">
+                <span class="msel__mono">com/mandg/vendor/sync</span>
+              </label>
+              <label class="msel__row">
+                <input type="checkbox" name="topic" value="com/mandg/reports/export">
+                <span class="msel__mono">com/mandg/reports/export</span>
+              </label>
+              <label class="msel__row">
+                <input type="checkbox" name="topic" value="ref-updater/delete">
+                <span class="msel__mono">ref-updater/delete</span>
+              </label>
+              <div class="msel__sep" role="presentation"></div>
+              <button class="msel__clear" type="button" id="topicsClear">Clear topics</button>
+            </div>
+          </div>
+
+          <label class="field field--search">
+            <span class="ico" data-icon="search"></span>
+            <input id="search" type="search" placeholder="Search id, topic, queue or result…"
+                   aria-label="Search id, topic, queue or result">
+          </label>
+
+          <label class="field field--window">
+            <span class="field__label">Window</span>
+            <select id="window">
+              <option value="1h">Last hour</option>
+              <option value="24h" selected>Last 24 hours</option>
+              <option value="7d">Last 7 days</option>
+              <option value="all">All time</option>
+            </select>
+          </label>
+
+          <label class="field field--sort">
+            <span class="field__label">Sort</span>
+            <select id="sort">
+              <option value="oldest" selected>Oldest first</option>
+              <option value="newest">Newest first</option>
+              <option value="longest">Longest first</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="filters__row filters__row--states">
+          <div class="chips" id="chips" role="group" aria-label="States, several allowed">
+            <button class="chip" type="button" data-chip="ALL" aria-pressed="true">All</button>
+            <button class="chip" type="button" data-chip="ACTIVE" aria-pressed="false">Active</button>
+            <button class="chip" type="button" data-chip="QUEUED" aria-pressed="false">Queued</button>
+            <button class="chip" type="button" data-chip="SUCCEEDED" aria-pressed="false">Succeeded</button>
+            <button class="chip" type="button" data-chip="FAILED" aria-pressed="false">Failed</button>
+            <button class="chip" type="button" data-chip="STOPPED" aria-pressed="false">Stopped</button>
+            <span class="chips__divider" aria-hidden="true"></span>
+            <span class="chips__group">Failed family</span>
+            <button class="chip" type="button" data-chip="GIVEN_UP" aria-pressed="false">Given up</button>
+            <button class="chip" type="button" data-chip="DROPPED" aria-pressed="false">Dropped</button>
+          </div>
+          <span class="topbar__spacer"></span>
+          <button class="linkbtn" type="button" id="clearFilters">Clear filters</button>
+        </div>
+      </section>
+
+      <section class="listwrap">
+        <div class="listwrap__head">
+          <h1 id="viewTitle">All jobs</h1>
+          <span id="viewCount">14 matching</span>
+        </div>
+
+        <div class="tablecard">
+          <table class="jobs">
+            <colgroup>
+              <col style="width:30%">
+              <col style="width:11%">
+              <col style="width:26%">
+              <col style="width:13%">
+              <col style="width:9%">
+              <col style="width:8%">
+              <col style="width:3%">
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Job</th>
+                <th scope="col">State</th>
+                <th scope="col">Topic</th>
+                <th scope="col">Queue</th>
+                <th scope="col">Duration</th>
+                <th scope="col" title="Progress"><span class="visually-hidden">Progress</span>
+                  <span aria-hidden="true">%</span></th>
+                <th scope="col"><span class="visually-hidden">Open</span></th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <div class="pager">
+            <span id="pagerText">Showing 1–14 of 14</span>
+            <span class="topbar__spacer"></span>
+            <button class="btn" type="button" disabled>Previous</button>
+            <button class="btn" type="button" disabled>Next</button>
+          </div>
+        </div>
+
+        <p class="hint">Click a job to open it. The popup carries the same detail as the full page.</p>
+      </section>
+    </section>
+
+    <!-- ---------------------------------------------------------- audit -->
+    <section class="panel" data-panel="audit" hidden>
+      <div class="listwrap">
+        <div class="listwrap__head"><h1>Audit</h1><span>Every control action, including the refusals</span></div>
+        <div class="tablecard">
+          <table class="jobs">
+            <colgroup>
+              <col style="width:12%"><col style="width:14%"><col style="width:16%">
+              <col style="width:24%"><col style="width:18%"><col style="width:16%">
+            </colgroup>
+            <thead>
+              <tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Actor</th>
+                <th scope="col">Outcome</th><th scope="col">Job</th><th scope="col">Request</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="dur">14:36:11</td><td>STOP</td><td>rvenat</td><td>OK</td>
+                <td class="job__topic">d3aa8c05</td><td class="job__id">r-4b11</td></tr>
+              <tr><td class="dur">14:31:07</td><td>REQUEUE</td><td>jsmith</td><td>OK</td>
+                <td class="job__topic">91be4470</td><td class="job__id">r-8f21</td></tr>
+              <tr><td class="dur">14:26:03</td><td>RETRY</td><td>rvenat</td><td>RETRIES_EXHAUSTED</td>
+                <td class="job__topic">8a3d17b2</td><td class="job__id">r-9c07</td></tr>
+              <tr><td class="dur">14:12:40</td><td>REMOVE</td><td>rvenat</td><td>ROLE_TOO_LOW</td>
+                <td class="job__topic">6f1c2a9e</td><td class="job__id">r-1a02</td></tr>
+            </tbody>
+          </table>
+          <div class="pager"><span>Refusals are written too: an action that did nothing is still a fact.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------------------------------------------------- about -->
+    <section class="panel" data-panel="about" hidden>
+      <div class="listwrap">
+        <div class="listwrap__head"><h1>About</h1><span>What this instance is, verbatim</span></div>
+        <div class="tablecard tablecard--pad">
+          <table class="kv">
+            <tr><th>Version</th><td>1.0.10</td></tr>
+            <tr><th>Instance id</th><td><code>author-a1b2</code></td></tr>
+            <tr><th>Writable</th><td>no — this instance is read-only</td></tr>
+            <tr><th>Elevation</th><td>allowed, max 30 minutes, currently inactive</td></tr>
+            <tr><th>Readiness</th><td>PASS — queue readable, audit readable, sampler running</td></tr>
+            <tr><th>Configured topics</th>
+              <td class="job__topic">com/mandg/dam/rename, com/mandg/vendor/sync, com/mandg/reports/export, ref-updater/delete</td></tr>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------------------------------------------------- admin -->
+    <section class="panel" data-panel="admin" hidden>
+      <div class="listwrap">
+        <div class="listwrap__head"><h1>Admin</h1><span>Service user, roles and elevation</span></div>
+        <div class="tablecard tablecard--pad">
+          <table class="kv">
+            <tr><th>Service user</th><td><code>aem-job-manager-service</code></td></tr>
+            <tr><th>Viewer groups</th><td class="job__topic">aem-job-manager-viewers</td></tr>
+            <tr><th>Operator groups</th><td class="job__topic">aem-job-manager-operators</td></tr>
+            <tr><th>Admin groups</th><td class="job__topic">aem-job-manager-admins</td></tr>
+            <tr><th>Unconfigured</th><td>read-only for every principal but <code>admin</code></td></tr>
+            <tr><th>Elevation maximum</th><td>30 minutes</td></tr>
+            <tr><th>Active grant</th><td>none — the expiry task clears a grant, it never deletes the record</td></tr>
+          </table>
+          <p class="note">The add-on creates no principals of its own: these groups are yours to populate.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="mock-data.js"></script>
+<script src="detail-modal.js"></script>
+<script src="mock-motion.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ---------------------------------------------------------------- icons */
+
+  var PATHS = {
+    jobs: ['M3.2 5.6 6.4 2.4l2.2 2.2-1.4 1.4 3.2 3.2 1.4-1.4 2.2 2.2-3.2 3.2z', 'M2.6 13.4l3-1.2'],
+    audit: ['M4 2.4h5.6L12 4.8v8.8H4z', 'M9.4 2.6v2.4H12', 'M5.8 8h4.4', 'M5.8 10.4h3'],
+    info: ['M8 1.8a6.2 6.2 0 1 0 0 12.4A6.2 6.2 0 0 0 8 1.8z', 'M8 7.2v4', 'M8 5h.01'],
+    shield: ['M8 1.8 3 3.8v4.4c0 3 2.1 5.2 5 6 2.9-.8 5-3 5-6V3.8z'],
+    chevron: ['M6 3.6 10.4 8 6 12.4'],
+    menu: ['M2.5 4h11', 'M2.5 8h11', 'M2.5 12h11'],
+    filter: ['M2.4 3h11.2l-4.2 5v4.4L6.6 14V8z'],
+    search: ['M7 2.4a4.6 4.6 0 1 0 0 9.2 4.6 4.6 0 0 0 0-9.2z', 'M10.4 10.4 13.6 13.6']
+  };
+
+  Array.prototype.forEach.call(document.querySelectorAll('.ico[data-icon]'), function (holder) {
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.5');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    (PATHS[holder.getAttribute('data-icon')] || []).forEach(function (d) {
+      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    });
+    holder.appendChild(svg);
+  });
+
+  /* ---------------------------------------------------------------- rows */
+
+  /* `job` links a row to the shared mock detail. `family` is the failed sub-state the platform
+     distinguishes: given up after retries, dropped. */
+  var ROWS = [
+    { label: 'Bulk asset rename', state: 'ACTIVE', topic: 'com/mandg/dam/rename', queue: 'dam-bulk',
+      duration: '2m 24s', progress: 40, job: '91be4470' },
+    { label: 'Report export', state: 'QUEUED', topic: 'com/mandg/reports/export', queue: 'reports',
+      duration: '—', progress: 0, job: 'b5c81e04' },
+    { label: 'Vendor sync', state: 'FAILED', family: 'GIVEN_UP', topic: 'com/mandg/vendor/sync',
+      queue: 'vendor-default', duration: '0 ms', progress: 0, job: '8a3d17b2' },
+    { label: 'Asset renditions', state: 'SUCCEEDED', topic: 'com/mandg/dam/renditions',
+      queue: 'default', duration: '4.2 s', progress: 100, job: '6f1c2a9e' },
+    { label: 'Workflow purge', state: 'STOPPED', topic: 'com/adobe/granite/workflow/payloadcache/job',
+      queue: 'granite-workflow', duration: '5.0 s', progress: 50, job: 'd3aa8c05' },
+    { label: 'Reference cleanup', state: 'QUEUED', topic: 'ref-updater/delete', queue: 'default',
+      duration: '—', progress: 0 },
+    { label: 'Feed import', state: 'QUEUED', topic: 'com/mandg/feeds/import', queue: 'feeds',
+      duration: '—', progress: 0 },
+    { label: 'Payments import', state: 'SUCCEEDED', topic: 'com/mandg/payments/import', queue: 'default',
+      duration: '11.4 s', progress: 100 },
+    { label: 'Thumbnail generation', state: 'SUCCEEDED', topic: 'com/mandg/dam/thumbnails',
+      queue: 'dam-bulk', duration: '32.8 s', progress: 100 },
+    { label: 'Index rebuild', state: 'SUCCEEDED', topic: 'com/mandg/search/reindex', queue: 'default',
+      duration: '1m 04s', progress: 100 },
+    { label: 'Sitemap generation', state: 'SUCCEEDED', topic: 'com/mandg/site/sitemap', queue: 'default',
+      duration: '2.1 s', progress: 100 },
+    { label: 'Taxonomy reindex', state: 'SUCCEEDED', topic: 'com/mandg/taxonomy/reindex',
+      queue: 'default', duration: '8.7 s', progress: 100 },
+    { label: 'Webhook dispatch', state: 'FAILED', family: 'DROPPED', topic: 'com/mandg/webhooks/dispatch',
+      queue: 'webhooks', duration: '1.9 s', progress: 0 },
+    { label: 'Collection update', state: 'FAILED', family: 'GIVEN_UP',
+      topic: 'com/adobe/cq/dam/assetmove/collectionUpdate', queue: 'dam-bulk',
+      duration: '0.4 s', progress: 0 }
+  ];
+
+  /* Multi-select: states, failed sub-states and topics are sets. Empty means "nothing excluded". */
+  var state = { states: new Set(), families: new Set(), topics: new Set(), search: '', sort: 'oldest' };
+
+  var tbody = document.getElementById('rows');
+
+  /* ---------------------------------------------------------------- filtering */
+
+  function matches(row) {
+    /* A selected family and a selected state are the same kind of choice, so they union: Failed +
+       Dropped shows every failed row, not only the dropped ones. */
+    if (state.states.size || state.families.size) {
+      var stateHit = state.states.has(row.state) || (row.family && state.families.has(row.family));
+      if (!stateHit) { return false; }
+    }
+    if (state.topics.size && !state.topics.has(row.topic)) { return false; }
+
+    if (state.search) {
+      var needle = state.search.toLowerCase();
+      var haystack = [row.label, row.topic, row.queue, row.state, row.job || ''].join(' ').toLowerCase();
+      if (haystack.indexOf(needle) === -1) { return false; }
+    }
+    return true;
+  }
+
+  function ordered(rows) {
+    var copy = rows.slice();
+    if (state.sort === 'newest') { copy.reverse(); }
+    return copy;
+  }
+
+  function tally() {
+    var out = { all: ROWS.length };
+    ROWS.forEach(function (row) { out[row.state] = (out[row.state] || 0) + 1; });
+    return out;
+  }
+
+  function paintCounts() {
+    var counts = tally();
+    Array.prototype.forEach.call(document.querySelectorAll('[data-count]'), function (node) {
+      var key = node.getAttribute('data-count');
+      node.textContent = String(counts[key] === undefined ? 0 : counts[key]);
+    });
+  }
+
+  /* ---------------------------------------------------------------- render */
+
+  function render() {
+    var rows = ordered(ROWS.filter(matches));
+    tbody.textContent = '';
+
+    if (!rows.length) {
+      var blank = document.createElement('tr');
+      var cell = document.createElement('td');
+      cell.colSpan = 7;
+      cell.className = 'empty';
+      cell.textContent = 'No job matches this filter. Clear the filters to see the queue again.';
+      blank.appendChild(cell);
+      tbody.appendChild(blank);
+    }
+
+    rows.forEach(function (row) {
+      var tr = document.createElement('tr');
+      tr.className = 'row';
+      tr.tabIndex = row.job ? 0 : -1;
+      if (row.job) { tr.setAttribute('data-job', row.job); }
+
+      var jobCell = document.createElement('td');
+      var label = document.createElement('div');
+      label.className = 'job__label';
+      label.textContent = row.label;
+      /* One line per job: the id is in the tooltip and in the popup, and a second line costs a row of
+         height that the table needs to show all fourteen without scrolling. */
+      jobCell.appendChild(label);
+      tr.title = row.label + (row.job ? ' · ' + row.job : '');
+
+      var stateCell = document.createElement('td');
+      var pill = document.createElement('span');
+      pill.className = 'state state--' + row.state;
+      pill.textContent = row.state.toLowerCase().replace('_', ' ');
+      stateCell.appendChild(pill);
+
+      var topicCell = document.createElement('td');
+      topicCell.className = 'job__topic';
+      topicCell.title = row.topic;
+      topicCell.textContent = row.topic;
+
+      var queueCell = document.createElement('td');
+      queueCell.className = 'cell--clip';
+      queueCell.title = row.queue;
+      queueCell.textContent = row.queue;
+
+      var durationCell = document.createElement('td');
+      durationCell.className = 'dur';
+      durationCell.textContent = row.duration;
+
+      var progressCell = document.createElement('td');
+      var bar = document.createElement('span');
+      bar.className = 'bar';
+      var fill = document.createElement('i');
+      fill.style.width = row.progress + '%';
+      bar.appendChild(fill);
+      progressCell.appendChild(bar);
+
+      tr.append(jobCell, stateCell, topicCell, queueCell, durationCell, progressCell,
+        document.createElement('td'));
+
+      if (row.job) {
+        tr.addEventListener('click', function () { window.AJMDetail.open(row.job); });
+        tr.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            window.AJMDetail.open(row.job);
+          }
+        });
+      } else {
+        tr.classList.add('row--flat');
+        tr.title = 'Detail is mocked for five jobs; this one shows its row only';
+      }
+
+      tbody.appendChild(tr);
+    });
+
+    var title = 'All jobs';
+    if (state.states.size === 1) { title = [...state.states][0].toLowerCase(); }
+    else if (state.states.size > 1) { title = 'Selected states'; }
+    else if (state.families.size) { title = 'Failed family'; }
+    document.getElementById('viewTitle').textContent = title;
+    document.getElementById('viewCount').textContent = rows.length + ' matching';
+    document.getElementById('pagerText').textContent = 'Showing 1–' + rows.length + ' of ' + rows.length;
+  }
+
+  /* ---------------------------------------------------------------- state chips */
+
+  var chipGroup = document.getElementById('chips');
+
+  function syncChips() {
+    Array.prototype.forEach.call(chipGroup.querySelectorAll('.chip'), function (chip) {
+      var key = chip.getAttribute('data-chip');
+      var on = key === 'ALL'
+        ? (state.states.size === 0 && state.families.size === 0)
+        : (key === 'GIVEN_UP' || key === 'DROPPED' ? state.families.has(key) : state.states.has(key));
+      chip.classList.toggle('is-on', on);
+      chip.setAttribute('aria-pressed', String(on));
+    });
+  }
+
+  chipGroup.addEventListener('click', function (event) {
+    var chip = event.target.closest('[data-chip]');
+    if (!chip) { return; }
+    var key = chip.getAttribute('data-chip');
+
+    if (key === 'ALL') {
+      state.states.clear();
+      state.families.clear();
+    } else if (key === 'GIVEN_UP' || key === 'DROPPED') {
+      if (state.families.has(key)) { state.families.delete(key); } else { state.families.add(key); }
+    } else if (state.states.has(key)) {
+      state.states.delete(key);
+    } else {
+      state.states.add(key);
+    }
+
+    syncChips();
+    render();
+  });
+
+  /* ---------------------------------------------------------------- topics menu */
+
+  var topicsToggle = document.getElementById('topicsToggle');
+  var topicsMenu = document.getElementById('topicsMenu');
+  var topicsLabel = document.getElementById('topicsLabel');
+
+  function closeTopics() {
+    topicsMenu.hidden = true;
+    topicsToggle.setAttribute('aria-expanded', 'false');
+  }
+
+  topicsToggle.addEventListener('click', function (event) {
+    event.stopPropagation();
+    var opening = topicsMenu.hidden;
+    topicsMenu.hidden = !opening;
+    topicsToggle.setAttribute('aria-expanded', String(opening));
+  });
+
+  document.addEventListener('click', function (event) {
+    if (!topicsMenu.hidden && !event.target.closest('.field--topics')) { closeTopics(); }
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && !topicsMenu.hidden) { closeTopics(); topicsToggle.focus(); }
+  });
+
+  function syncTopics() {
+    topicsMenu.querySelector('input[value="all"]').checked = state.topics.size === 0;
+    Array.prototype.forEach.call(topicsMenu.querySelectorAll('input[name="topic"]'), function (box) {
+      if (box.value !== 'all') { box.checked = state.topics.has(box.value); }
+    });
+    var count = state.topics.size;
+    topicsLabel.textContent = count === 0 ? 'All topics'
+      : count === 1 ? [...state.topics][0]
+      : count + ' topics';
+    topicsToggle.title = count === 0 ? 'All topics' : [...state.topics].join(', ');
+  }
+
+  topicsMenu.addEventListener('change', function (event) {
+    var box = event.target;
+    if (!box.matches('input[name="topic"]')) { return; }
+
+    if (box.value === 'all') {
+      state.topics.clear();
+    } else if (box.checked) {
+      state.topics.add(box.value);
+    } else {
+      state.topics.delete(box.value);
+    }
+    syncTopics();
+    render();
+  });
+
+  document.getElementById('topicsClear').addEventListener('click', function () {
+    state.topics.clear();
+    syncTopics();
+    render();
+  });
+
+  /* ---------------------------------------------------------------- other controls */
+
+  document.getElementById('search').addEventListener('input', function () {
+    state.search = this.value.trim();
+    render();
+  });
+
+  document.getElementById('sort').addEventListener('change', function () {
+    state.sort = this.value;
+    render();
+  });
+
+  document.getElementById('scope').addEventListener('change', function () {
+    /* The mocked data is a single scope; the control says so rather than pretending. */
+    this.title = 'The mocked data is a single scope';
+  });
+
+  document.getElementById('window').addEventListener('change', function () {
+    this.title = 'The mocked data covers a single day';
+  });
+
+  document.getElementById('clearFilters').addEventListener('click', function () {
+    state.states.clear();
+    state.families.clear();
+    state.topics.clear();
+    state.search = '';
+    state.sort = 'oldest';
+    document.getElementById('search').value = '';
+    document.getElementById('sort').value = 'oldest';
+    syncChips();
+    syncTopics();
+    render();
+  });
+
+  /* ---------------------------------------------------------------- sidebar collapse */
+
+  var shellNav = document.querySelector('.nav');
+  var navToggle = document.getElementById('navToggle');
+
+  function setCollapsed(collapsed) {
+    document.body.classList.toggle('nav-collapsed', collapsed);
+    navToggle.setAttribute('aria-expanded', String(!collapsed));
+    navToggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    navToggle.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+    try { localStorage.setItem('ajm.console.nav', collapsed ? 'collapsed' : 'open'); } catch (e) {}
+  }
+
+  navToggle.addEventListener('click', function () {
+    setCollapsed(!document.body.classList.contains('nav-collapsed'));
+  });
+
+  /* The rail is icons only, so each item carries its own name as a tooltip; and a keyboard user can
+     fold the rail with the same key the browser already uses for that idea. */
+  Array.prototype.forEach.call(document.querySelectorAll('.nav__item'), function (item) {
+    var label = item.querySelector('.nav__text');
+    if (label) { item.title = label.textContent.trim(); }
+    if (item.hasAttribute('data-count')) { /* nothing: the count is not part of the name */ }
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key === '[' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      setCollapsed(!document.body.classList.contains('nav-collapsed'));
+    }
+  });
+
+  try { setCollapsed(localStorage.getItem('ajm.console.nav') === 'collapsed'); } catch (e) {}
+
+  /* ---------------------------------------------------------------- sections */
+
+  var navItems = Array.prototype.slice.call(document.querySelectorAll('[data-view]'));
+
+  navItems.forEach(function (item) {
+    item.addEventListener('click', function () {
+      var view = item.getAttribute('data-view');
+      navItems.forEach(function (other) {
+        other.classList.toggle('is-active', other === item);
+        if (other === item) { other.setAttribute('aria-current', 'page'); }
+        else { other.removeAttribute('aria-current'); }
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.panel'), function (panel) {
+        panel.hidden = panel.getAttribute('data-panel') !== view;
+      });
+    });
+  });
+
+  /* ---------------------------------------------------------------- boot */
+
+  paintCounts();
+  syncChips();
+  syncTopics();
+  render();
+
+  var deepLink = (location.hash || '').replace(/^#/, '');
+  if (deepLink && window.AJMDetail) { window.AJMDetail.open(deepLink); }
+})();
+</script>
+</body>
+</html>

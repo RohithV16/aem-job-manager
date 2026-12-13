@@ -343,7 +343,7 @@ Start with the [documentation index](docs/README.md), then:
 - [HTTP API](docs/api.md) and [library consumers](docs/library-consumers.md)
 - [Permissions and roles](docs/permissions.md)
 - [Console state](docs/console-state.md) — what lives in the URL (`?job=`) and what lives in `localStorage`
-- [Frontend](docs/frontend.md), [motion](docs/motion.md)
+- [Frontend](docs/frontend.md)
 - [Phase log format](docs/phase-log-format.md) — how a job reports stages and what the console renders
 - [Operations, build and logs](docs/operations.md)
 - [Vendor mapping](docs/vendor.md)

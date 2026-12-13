@@ -240,12 +240,14 @@ no utility framework.
   (`#GraniteShell`, `coral-shell`, `foundation-layout-panel`) — that bridge is the one place the
   console is allowed to touch the page around it.
 * **State is attributes, not classes**, where a stylesheet needs to branch: `data-theme="dark"` and
-  `data-motion="full|subtle|off"` are set on `.ajm-shell` by `App.tsx`, and the shell also gets
+  `data-motion="full|off"` are set on `.ajm-shell` by `App.tsx`, and the shell also gets
   `ajm-shell--dark` for the token override.
-* **Motion is gated twice**: decorative animation is declared only inside
-  `@media (prefers-reduced-motion: no-preference)`, and the resolved preference
-  (`[data-motion='off']`, `[data-motion='subtle']`) narrows it further. Never animate outside that
-  media query — see [motion.md](./motion.md).
+* **Motion follows the operating system and nothing else.** Decorative animation is declared only
+  inside `@media (prefers-reduced-motion: no-preference)`, and `[data-motion='off']` — set when the
+  OS asks for reduced motion — narrows it further. There is no stored preference, no URL parameter
+  and no topbar control: the console cannot override what the operator's machine already asked for.
+  The motion budget (`lib/motion.ts`, enforced by `motion-budget.test.ts`) still caps every
+  hand-written duration at 240 ms.
 * **The row is a CSS grid** whose template comes from `lib/columns.ts` (`gridFor(ids)`), so hiding a
   column removes its track instead of leaving a gap.
 

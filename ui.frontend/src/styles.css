@@ -301,48 +301,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-role--viewer { background: var(--ajm-surface-3); color: var(--ajm-muted); }
 .ajm-role--none { background: var(--ajm-danger-soft); color: var(--ajm-danger); }
 
-/* Motion preference: a quiet segmented control, the last thing in the header. */
-.ajm-motion {
-  display: inline-flex;
-  align-items: stretch;
-  border: 1px solid var(--ajm-border);
-  border-radius: 5px;
-  background: var(--ajm-surface-2);
-  overflow: hidden;
-}
-
-.ajm-motion button {
-  border: 0;
-  background: transparent;
-  color: var(--ajm-muted);
-  padding: 3px 7px;
-  font: inherit;
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1.3;
-  cursor: pointer;
-}
-
-.ajm-motion button + button {
-  border-left: 1px solid var(--ajm-border);
-}
-
-.ajm-motion button:hover {
-  color: var(--ajm-text);
-  background: var(--ajm-surface-3);
-}
-
-.ajm-motion button[aria-pressed='true'] {
-  background: var(--ajm-accent-soft);
-  color: var(--ajm-accent);
-  font-weight: 650;
-}
-
-.ajm-motion button:focus-visible {
-  outline: 2px solid var(--ajm-accent);
-  outline-offset: -2px;
-}
-
 .ajm-tabs {
   display: flex;
   gap: 2px;
@@ -4059,12 +4017,6 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 .ajm-prefs__label {
   color: var(--ajm-muted);
   font-size: 12px;
-}
-
-.ajm-prefs__note {
-  margin-top: 8px;
-  color: var(--ajm-faint);
-  font-size: 11.5px;
 }
 
 /* Counts row -------------------------------------------------------------- */

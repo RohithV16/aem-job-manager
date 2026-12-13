@@ -21,10 +21,9 @@ overview; everything here goes one level deeper.
   console to render a phase card, and how a malformed line is treated.
 - [console-state.md](./console-state.md) — which console state is allowed in the URL, which lives in
   `localStorage`, and what happens to a link written under the old contract.
-- [motion.md](./motion.md) — when the console is allowed to animate, which three questions motion
-  answers, and why no animation library may be added.
 - [frontend.md](./frontend.md) — how the React console is organised (data fetching, filter state,
-  views, components) and where a new view or control belongs.
+  views, components) and where a new view or control belongs. Motion is the OS query only; the
+  240 ms budget is enforced by `motion-budget.test.ts`.
 
 ## Recipes
 
