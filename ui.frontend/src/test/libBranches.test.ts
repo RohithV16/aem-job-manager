@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import type { Job } from '../api/types';
 import {
   bucketNow,
@@ -41,15 +41,11 @@ import { copyText } from '../lib/clipboard';
 import {
   assertMotionBudget,
   canAnimate,
-  motionStorageKey,
   osPrefersReducedMotion,
-  readMotionParam,
   resolveEffectiveMotion,
   resolvedMotionFromDom,
   useMotionPreference,
   useOsReducedMotion,
-  writeMotionParam,
-  writeStoredMotion,
 } from '../lib/motion';
 import {
   focusJobSearch,
@@ -59,7 +55,6 @@ import {
   useShellShortcuts,
 } from '../lib/keyboard';
 import {
-  adoptStoredState,
   jobDocumentTitle,
   normalizeTab,
   normalizeView,
@@ -301,28 +296,15 @@ describe('clipboard: environments that only have one of the two paths', () => {
   });
 });
 
-describe('motion: preferences and the DOM is the truth', () => {
+describe('motion: the OS is the only policy and the DOM is the truth', () => {
   beforeEach(() => {
     window.localStorage.clear();
     window.history.replaceState(null, '', '/');
   });
 
-  it('scopes the storage key and drops the default from the URL', () => {
-    expect(motionStorageKey(undefined)).toBe('ajm.unknown.motion');
-    writeMotionParam('full');
-    expect(window.location.search).toBe('');
-    writeMotionParam('off');
-    expect(window.location.search).toBe('?motion=off');
-    expect(readMotionParam('?motion=off')).toBe('off');
-    expect(readMotionParam('?motion=loud')).toBeUndefined();
-    writeStoredMotion(undefined, 'off');
-    expect(window.localStorage.getItem('ajm.unknown.motion')).toBe('off');
-  });
-
-  it('caps at subtle when the OS asks for reduced motion, but never raises off', () => {
-    expect(resolveEffectiveMotion('full', true)).toBe('subtle');
-    expect(resolveEffectiveMotion('off', true)).toBe('off');
-    expect(resolveEffectiveMotion('full', false)).toBe('full');
+  it('maps the OS reduce query to full or off, and nothing else', () => {
+    expect(resolveEffectiveMotion(true)).toBe('off');
+    expect(resolveEffectiveMotion(false)).toBe('full');
   });
 
   it('validates a declared duration only in development', () => {
@@ -340,13 +322,13 @@ describe('motion: preferences and the DOM is the truth', () => {
   it('reads the level from the shell element itself or from an ancestor', () => {
     const shell = document.createElement('div');
     shell.className = 'ajm-shell';
-    shell.setAttribute('data-motion', 'subtle');
+    shell.setAttribute('data-motion', 'off');
     const child = document.createElement('span');
     shell.appendChild(child);
     document.body.append(shell);
 
-    expect(resolvedMotionFromDom(shell)).toBe('subtle');
-    expect(resolvedMotionFromDom(child)).toBe('subtle');
+    expect(resolvedMotionFromDom(shell)).toBe('off');
+    expect(resolvedMotionFromDom(child)).toBe('off');
     expect(resolvedMotionFromDom(null)).toBeUndefined();
     expect(canAnimate(shell)).toBe(false);
 
@@ -362,34 +344,18 @@ describe('motion: preferences and the DOM is the truth', () => {
     delete (window as unknown as Record<string, unknown>).matchMedia;
   });
 
-  it('adopts a level a shared link carries and remembers it for the instance', async () => {
-    // A link written before motion moved to storage: adopting it is `adoptStoredState`'s job, and
-    // afterwards the preference is read from storage like any other.
-    window.history.replaceState(null, '', '/?motion=off');
-    const route = adoptStoredState();
-    expect(route.filters).toBeDefined();
-    expect(window.location.search).toBe('');
-
-    const { result } = renderHook(() => useMotionPreference('instance-1'));
-    expect(result.current.requested).toBe('off');
-    expect(result.current.source).toBe('stored');
-  });
-
-  it('adopts the stored level once the instance is known', async () => {
+  it('reports the OS-resolved level and never a stored one', () => {
+    // A preference written by an older build must not change the outcome.
     window.localStorage.setItem('ajm.instance-1.motion', 'subtle');
-    const { result } = renderHook(() => useMotionPreference('instance-1'));
-    await waitFor(() => expect(result.current.requested).toBe('subtle'));
-    expect(result.current.source).toBe('stored');
-  });
-
-  it('persists a deliberate choice to storage, not the address bar', () => {
-    const { result } = renderHook(() => useMotionPreference('instance-1'));
-    act(() => result.current.set('off'));
-    expect(result.current.requested).toBe('off');
-    expect(result.current.source).toBe('user');
-    expect(window.localStorage.getItem('ajm.instance-1.motion')).toBe('off');
-    // The URL contract keeps only the open job, so a preference must not leak into it.
-    expect(window.location.search).toBe('');
+    const reduce = () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }) as unknown as MediaQueryList;
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: reduce });
+    try {
+      const { result } = renderHook(() => useMotionPreference());
+      expect(result.current.osReduce).toBe(true);
+      expect(result.current.effective).toBe('off');
+    } finally {
+      delete (window as unknown as Record<string, unknown>).matchMedia;
+    }
   });
 });
 

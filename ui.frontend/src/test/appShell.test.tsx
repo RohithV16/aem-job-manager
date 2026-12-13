@@ -206,7 +206,7 @@ describe('remembered preferences', () => {
     expect(await screen.findByText('environment unresolved')).toHaveAttribute('data-environment-unresolved', 'true');
   });
 
-  it('caps motion at subtle when the OS asks for reduced motion', async () => {
+  it('turns motion off when the OS asks for reduced motion, and offers no control', async () => {
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       value: () => ({
@@ -218,9 +218,10 @@ describe('remembered preferences', () => {
     try {
       renderShell();
       await jobsReady();
-      expect(shell()).toHaveAttribute('data-motion', 'subtle');
-      // The header explains the cap in words, not only in the tooltip.
-      expect(screen.getByText(/operating system requests reduced motion/)).toBeInTheDocument();
+      expect(shell()).toHaveAttribute('data-motion', 'off');
+      // No Motion row in the preferences popover: the OS is the only policy. (`<details>` keeps its
+      // children in the DOM while closed, so this is a real assertion, not a hidden-state one.)
+      expect(screen.queryByText('Motion')).not.toBeInTheDocument();
     } finally {
       delete (window as unknown as Record<string, unknown>).matchMedia;
     }
@@ -322,7 +323,7 @@ describe('the break-glass dialog', () => {
 });
 
 describe('the command palette’s commands', () => {
-  it('runs refresh, the theme switch and the motion choice', async () => {
+  it('runs refresh and the theme switch', async () => {
     renderShell();
     await jobsReady();
 
@@ -333,12 +334,7 @@ describe('the command palette’s commands', () => {
     dialog = await openPalette();
     await runPaletteEntry(dialog, /Switch to the dark theme/);
     await waitFor(() => expect(shell()).toHaveAttribute('data-theme', 'dark'));
-
-    dialog = await openPalette();
-    await runPaletteEntry(dialog, /Motion · off/);
-    await waitFor(() => expect(shell()).toHaveAttribute('data-motion', 'off'));
-    // The choice is persisted, not written into the address bar any more.
-    expect(window.localStorage.getItem('aem.jobmanager.motion')).toContain('off');
+    // The theme is a preference, so it stays out of the address bar.
     expect(window.location.search).toBe('');
   });
 

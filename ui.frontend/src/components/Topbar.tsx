@@ -2,9 +2,6 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Moon, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Sun } from 'lucide-react';
 import type { Meta } from '../api/types';
 import { formatTime, relativeTime } from '../lib/format';
-import { MOTION_LEVELS, type MotionLevel } from '../lib/motion';
-
-const MOTION_LABELS: Record<MotionLevel, string> = { full: 'Full', subtle: 'Subtle', off: 'Off' };
 
 /**
  * A topbar popover on `<details>`: keyboard-reachable without a focus trap, and Escape closes it.
@@ -43,7 +40,8 @@ function Menu({ label, icon, children, className }: {
 
 /**
  * The console topbar: where you are, what is writable, who you are, and the controls that are a
- * preference rather than a workflow step (views, motion, theme, refresh cadence).
+ * preference rather than a workflow step (views, theme, refresh cadence). Motion is not one of them:
+ * it follows the operating system (`lib/motion.ts`).
  */
 export function Topbar({
   meta,
@@ -51,9 +49,6 @@ export function Topbar({
   onAutoRefresh,
   theme,
   onTheme,
-  motion,
-  motionOsOverride,
-  onMotion,
   refreshing,
   lastUpdated,
   announceChanges,
@@ -70,9 +65,6 @@ export function Topbar({
   onAutoRefresh: (seconds: number) => void;
   theme: 'light' | 'dark';
   onTheme: () => void;
-  motion: MotionLevel;
-  motionOsOverride: boolean;
-  onMotion: (level: MotionLevel) => void;
   refreshing: boolean;
   lastUpdated?: string;
   announceChanges: boolean;
@@ -150,17 +142,6 @@ export function Topbar({
             </select>
           </div>
           <div className="ajm-prefs__row">
-            <span className="ajm-prefs__label">Motion</span>
-            <span className="ajm-motion" role="group" aria-label="Motion"
-              title={motionOsOverride ? 'Your OS requests reduced motion — capped at subtle' : undefined}>
-              {MOTION_LEVELS.map((level) => (
-                <button key={level} type="button" aria-pressed={motion === level} onClick={() => onMotion(level)}>
-                  {MOTION_LABELS[level]}
-                </button>
-              ))}
-            </span>
-          </div>
-          <div className="ajm-prefs__row">
             <span className="ajm-prefs__label">Announce changes</span>
             <label className="ajm-toggle ajm-toggle--inline">
               <input
@@ -172,11 +153,6 @@ export function Topbar({
             </label>
           </div>
         </div>
-        {motionOsOverride ? (
-          <p className="ajm-prefs__note" role="note">
-            Your operating system requests reduced motion, so animation is capped at subtle.
-          </p>
-        ) : null}
       </Menu>
 
       <button

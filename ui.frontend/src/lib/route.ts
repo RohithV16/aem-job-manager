@@ -3,8 +3,7 @@ import {
   FILTER_KEYS, defaultFilters, filtersToQuery, legacyFiltersFromUrl, readFilters, writeFilters,
   type Filters,
 } from './urlState';
-import { MOTION_KEY, VIEW_KEY, readStored, writeStored } from './storage';
-import { MOTION_PARAM } from './motion';
+import { VIEW_KEY, readStored, writeStored } from './storage';
 
 /**
  * The route (F3.1).
@@ -20,7 +19,6 @@ import { MOTION_PARAM } from './motion';
  *   `?scope=&topic=&state=&q=&range=&sort=&order=`   filters (defaults omitted)
  *   `?job=<encoded job id>`                          the open job
  *   `?view=<name>`                                   a triage view (F3.2)
- *   `?motion=full|subtle|off`                        owned by `lib/motion.ts`
  *   `#/audit`, `#/about`                             the tab (omitted for jobs)
  *
  * Unknown values never throw: an unreadable tab is `jobs`, an unreadable view or
@@ -130,11 +128,6 @@ export function adoptStoredState(search = window.location.search,
     writeStored(VIEW_KEY, urlView);
     dropFromUrl(VIEW_PARAM);
   }
-  const urlMotion = params.get(MOTION_PARAM);
-  if (urlMotion) {
-    writeStored(MOTION_KEY, urlMotion);
-    dropFromUrl(MOTION_PARAM);
-  }
   canonicalizeJobParam();
   return parseRoute(search, hash);
 }
@@ -196,14 +189,18 @@ export function encodeJobId(id: string): string {
  * the current search, so unrelated parameters — `mock` — survive a filter change or a job open.
  * Returns `?…` or `''` when everything is default.
  *
- * The console's own state is not in here on purpose: filters, the triage view and the motion
- * preference live in `localStorage` (see `lib/storage.ts`), and the address bar keeps the open job.
+ * The console's own state is not in here on purpose: filters and the triage view live in
+ * `localStorage` (see `lib/storage.ts`), and the address bar keeps the open job. Motion is not a
+ * preference at all — it follows `prefers-reduced-motion` (`lib/motion.ts`).
  */
 export function serializeRoute(route: RouteState, base = ''): string {
   const params = new URLSearchParams(base.startsWith('?') ? base.slice(1) : base);
   FILTER_KEYS.forEach((key) => params.delete(key));
   params.delete(JOB_PARAM);
   params.delete(VIEW_PARAM);
+  // A link written when motion was still a preference may carry a `motion` parameter. It is no
+  // longer read, so drop it rather than let a dead parameter ride along (`stripFiltersFromUrl`
+  // does the same).
   params.delete('motion');
   const jobId = normalizeJobId(route.jobId);
   const kept = params.toString();

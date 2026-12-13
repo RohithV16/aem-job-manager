@@ -19,9 +19,6 @@ export const FILTERS_KEY = `${STORAGE_PREFIX}filters`;
 /** The selected triage view id, or absent for none. */
 export const VIEW_KEY = `${STORAGE_PREFIX}view`;
 
-/** Motion preference, shared across instances (the per-instance key stays readable). */
-export const MOTION_KEY = `${STORAGE_PREFIX}motion`;
-
 export const STORAGE_VERSION = 1;
 
 interface Envelope<T> {

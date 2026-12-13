@@ -5,7 +5,7 @@ import type { Job, Meta } from './api/types';
 import { useHealth, useMeta } from './hooks';
 import type { Filters } from './lib/urlState';
 import { TABS, useRoute } from './lib/route';
-import { MOTION_LEVELS, useMotionPreference, type MotionLevel } from './lib/motion';
+import { useMotionPreference, type MotionLevel } from './lib/motion';
 import { focusJobSearch, useShellShortcuts } from './lib/keyboard';
 import { allViews, applyViewFilters, readSavedViews, removeSavedView, saveView, viewIsActive, writeSavedViews, type ViewDef } from './lib/views';
 import { copyText } from './lib/clipboard';
@@ -38,7 +38,8 @@ export default function App() {
   const { tab, filters, jobId } = route;
   const { applyView, setTab } = router;
   const instanceId = (metaQuery.data as Meta | undefined)?.instanceId;
-  const motion = useMotionPreference(instanceId);
+  /** F4.1: one motion policy — the OS query. Nothing is stored and nothing is offered as a control. */
+  const { effective: motion } = useMotionPreference();
   /**
    * Light is the console's own default, and the OS appearance is deliberately not consulted: a
    * dark desktop must not hand an operator a dark table unasked. Only an explicit choice made with
@@ -196,17 +197,6 @@ export default function App() {
       kind: 'command',
       run: () => setTheme((value) => (value === 'dark' ? 'light' : 'dark')),
     });
-    MOTION_LEVELS.forEach((level) => {
-      commands.push({
-        id: `motion:${level}`,
-        label: `Motion · ${level}`,
-        hint: motion.requested === level ? 'current' : undefined,
-        keywords: 'motion animation reduce',
-        group: 'Appearance',
-        kind: 'command',
-        run: () => motion.set(level),
-      });
-    });
     commands.push({
       id: 'command:copy-link',
       label: 'Copy link to this job',
@@ -230,7 +220,7 @@ export default function App() {
       },
     });
     return commands;
-  }, [applyView, filters, instanceId, metaQuery.data, motion.requested, motion.set, notify, setTab, theme, viewsVersion]);
+  }, [applyView, filters, instanceId, metaQuery.data, notify, setTab, theme, viewsVersion]);
 
   const registerJobs = useCallback((jobs: Job[]) => {
     loadedJobs.current = jobs;
@@ -300,11 +290,11 @@ export default function App() {
   }, [setTab, tab]);
 
   if (metaQuery.isLoading) {
-    return <LoadingScreen motion={motion.effective} />;
+    return <LoadingScreen motion={motion} />;
   }
 
   if (metaQuery.error) {
-    return <AccessScreen error={metaQuery.error} motion={motion.effective} />;
+    return <AccessScreen error={metaQuery.error} motion={motion} />;
   }
 
   const meta = metaQuery.data as Meta;
@@ -315,7 +305,7 @@ export default function App() {
     <div
       className={`ajm-shell ${theme === 'dark' ? 'ajm-shell--dark' : ''}`}
       data-theme={theme}
-      data-motion={motion.effective}
+      data-motion={motion}
     >
       {/* M6: the first focusable element on the page, so a keyboard user can jump the header
           navigation in one press. The target is the main region on both layouts — the list and the
@@ -340,9 +330,6 @@ export default function App() {
         onAutoRefresh={setAutoRefresh}
         theme={theme}
         onTheme={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))}
-        motion={motion.requested}
-        motionOsOverride={motion.osOverride}
-        onMotion={motion.set}
         refreshing={status.refreshing}
         lastUpdated={status.lastUpdated}
         announceChanges={announceChanges}
