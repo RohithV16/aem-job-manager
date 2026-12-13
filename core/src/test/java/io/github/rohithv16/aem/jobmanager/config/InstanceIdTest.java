@@ -12,6 +12,9 @@ import org.junit.jupiter.api.Test;
 /**
  * The two outcomes are deliberately different and both are load-bearing: a payload must show
  * {@code "unknown"} rather than null, while a stored value must not persist a placeholder.
+ *
+ * <p>The framework fallback is injected, so its success path is covered here instead of being
+ * unreachable behind a static {@code FrameworkUtil} call.
  */
 class InstanceIdTest {
 
@@ -52,4 +55,39 @@ class InstanceIdTest {
         assertEquals(InstanceId.UNKNOWN, InstanceId.stamp(settings));
     }
 
+    @Test
+    @DisplayName("an unbound settings service still resolves from the framework property")
+    void fallsBackToTheFrameworkProperty() {
+        assertEquals("from-framework", InstanceId.orNull(null, () -> "from-framework"));
+    }
+
+    @Test
+    @DisplayName("a settings service that returns nothing defers to the framework property")
+    void blankServiceDefersToTheFallback() {
+        assertEquals("from-framework", InstanceId.orNull(settingsReturning(""), () -> "from-framework"));
+    }
+
+    @Test
+    @DisplayName("a blank or absent framework property yields no id, never a blank string")
+    void fallbackEdgeCases() {
+        assertNull(InstanceId.orNull(null, () -> "  "));
+        assertNull(InstanceId.orNull(null, () -> null));
+        assertNull(InstanceId.orNull(null, null));
+    }
+
+    @Test
+    @DisplayName("a failing fallback is swallowed like a failing service")
+    void failingFallback() {
+        assertNull(InstanceId.orNull(null, () -> {
+            throw new IllegalStateException("no bundle context");
+        }));
+    }
+
+    @Test
+    @DisplayName("outside OSGi the real framework lookup degrades to no id")
+    void noOsgiContext() {
+        // Exercises the real frameworkProperty(): there is no bundle context under surefire, so
+        // this is the path that made every endpoint say "unknown" without a settings service.
+        assertNull(InstanceId.orNull(null));
+    }
 }

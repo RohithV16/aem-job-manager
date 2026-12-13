@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.config;
 
+import java.util.function.Supplier;
+
 import org.apache.sling.settings.SlingSettingsService;
 import org.osgi.framework.FrameworkUtil;
 
@@ -39,6 +41,15 @@ public final class InstanceId {
      * service that is absent or not yet bound.
      */
     public static String orNull(SlingSettingsService settings) {
+        return orNull(settings, InstanceId::frameworkProperty);
+    }
+
+    /**
+     * The fallback is a parameter rather than a call so both branches are reachable from a test:
+     * {@code FrameworkUtil} is static and cannot be stubbed, and an untestable branch is how this
+     * class got a coverage hole in the first place.
+     */
+    static String orNull(SlingSettingsService settings, Supplier<String> fallback) {
         try {
             if (settings != null) {
                 String id = settings.getSlingId();
@@ -50,12 +61,18 @@ public final class InstanceId {
             // A diagnostic must not fail because the thing it diagnoses is failing; fall through.
         }
         try {
-            var context = FrameworkUtil.getBundle(InstanceId.class).getBundleContext();
-            Object id = context == null ? null : context.getProperty(FRAMEWORK_PROPERTY);
-            return id instanceof String text && !text.isBlank() ? text : null;
+            String id = fallback == null ? null : fallback.get();
+            return id == null || id.isBlank() ? null : id;
         } catch (RuntimeException exception) {
             return null;
         }
+    }
+
+    /** The id as the framework knows it; survives a settings service that is absent or unbound. */
+    private static String frameworkProperty() {
+        var context = FrameworkUtil.getBundle(InstanceId.class).getBundleContext();
+        Object id = context == null ? null : context.getProperty(FRAMEWORK_PROPERTY);
+        return id instanceof String text ? text : null;
     }
 
     /** The instance id for a reported payload: {@link #UNKNOWN} when it cannot be resolved. */
