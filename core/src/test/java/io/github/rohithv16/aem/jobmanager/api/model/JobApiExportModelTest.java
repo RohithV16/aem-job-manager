@@ -320,7 +320,7 @@ class JobApiExportModelTest {
         return new JobDtos.Job("job-1", "com/acme/import", "Import", null, "FAILED", "ERROR",
                 null, null, null, null, null, 0, 0, null, null, "queue", "boom", 0, 3, true,
                 false, false, false, false, List.of(), null, null, List.of(), Map.of(),
-                null, null, null, null, null, null, null, null, null, null, false);
+                null, null, null, null, null, null, null, null, null, null, false, false);
     }
 
     private static JobDtos.ListResponse emptyPage() {

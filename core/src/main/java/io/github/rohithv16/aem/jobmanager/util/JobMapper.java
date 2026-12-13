@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -141,6 +142,20 @@ public final class JobMapper {
                                     JobDtos.Capabilities capabilities, JobManagerSettings settings,
                                     JobDtos.QueueState queueState, boolean queueSuspended,
                                     String requeuedAs, Annotations annotations) {
+        return toDto(job, catalog, includeDetails, capabilities, settings, queueState, queueSuspended,
+                requeuedAs, annotations, null);
+    }
+
+    /**
+     * @param activeInstances T8.2: the {@code slingId}s the heartbeat registry reports as live.
+     *                        {@code null} means the topology is unknown, in which case nothing is
+     *                        flagged - see {@link #orphaned(Job, Set)}.
+     */
+    public static JobDtos.Job toDto(Job job, TopicCatalog catalog, boolean includeDetails,
+                                    JobDtos.Capabilities capabilities, JobManagerSettings settings,
+                                    JobDtos.QueueState queueState, boolean queueSuspended,
+                                    String requeuedAs, Annotations annotations,
+                                    Set<String> activeInstances) {
         Annotations notes = annotations == null ? Annotations.NONE : annotations;
         String state = state(job);
         String slingState = rawState(job);
@@ -215,7 +230,34 @@ public final class JobMapper {
                 requeuedAs,
                 notes.site(),
                 notes.owner(),
-                slaBreached(notes.slaMinutes(), created, finished, state));
+                slaBreached(notes.slaMinutes(), created, finished, state),
+                orphaned(job, activeInstances));
+    }
+
+    /**
+     * T8.2: true when the job is non-terminal and the instance executing it is not in the
+     * heartbeat registry.
+     *
+     * <p>Three rules, each of which exists because the alternative lies:</p>
+     * <ul>
+     *   <li>A {@code null} active set means the topology is unknown, so nothing is flagged. Treating
+     *       an unreadable registry as "no instance is alive" would flag every active job at once.</li>
+     *   <li>A terminal job is never flagged: its instance no longer matters, and flagging finished
+     *       work trains operators to ignore the pill.</li>
+     *   <li>The executing instance is {@code targetInstance} when the job is pinned, the creating
+     *       instance otherwise. A job with neither fact carries nothing to judge and is not
+     *       flagged.</li>
+     * </ul>
+     */
+    public static boolean orphaned(Job job, Set<String> activeInstances) {
+        if (activeInstances == null || job == null || terminal(job)) {
+            return false;
+        }
+        String instance = job.getTargetInstance();
+        if (instance == null) {
+            instance = job.getCreatedInstance();
+        }
+        return instance != null && !instance.isBlank() && !activeInstances.contains(instance);
     }
 
     /**

@@ -92,6 +92,13 @@ public class JobQueryServiceImpl implements JobQueryService {
     @Reference
     private OwnershipRegistry ownership;
 
+    /**
+     * T8.2: the heartbeat registry. Optional so the query path keeps working without it; a missing
+     * or unreadable registry is "topology unknown", which flags nothing.
+     */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
+    private ReadinessService readiness;
+
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 
     @Override
@@ -140,7 +147,8 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
         JobDtos.QueueState queueState = queueState(job, new java.util.HashMap<>());
         return JobMapper.toDto(job, catalog, true, capabilities, settings, queueState,
-                queueState != null && queueState.suspended(), cloneOf(job), annotations(job));
+                queueState != null && queueState.suspended(), cloneOf(job), annotations(job),
+                activeInstances());
     }
 
     @Override
@@ -341,9 +349,11 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
         int to = Math.min(from + query.limit(), sorted.size());
         Map<String, JobDtos.QueueState> queueCache = new HashMap<>();
+        // T8.2: one registry read for the page, never one per row.
+        Set<String> active = activeInstances();
         List<JobDtos.Job> jobs = new ArrayList<>(Math.max(0, to - from));
         for (Observed item : sorted.subList(Math.min(from, sorted.size()), to)) {
-            jobs.add(toDto(item.job, query, capabilities, queueCache));
+            jobs.add(toDto(item.job, query, capabilities, queueCache, active));
         }
 
         boolean hasMore = to < sorted.size();
@@ -427,10 +437,11 @@ public class JobQueryServiceImpl implements JobQueryService {
                         java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())));
         int available = issues.size();
         int to = Math.min(query.limit(), available);
+        Set<String> active = activeInstances();
         for (JobDtos.Issue issue : issues.subList(0, to)) {
             for (Observed item : sorted) {
                 if (item.job.getId().equals(issue.sampleJobId())) {
-                    samples.add(toDto(item.job, query, capabilities, queueCache));
+                    samples.add(toDto(item.job, query, capabilities, queueCache, active));
                     break;
                 }
             }
@@ -469,10 +480,28 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     private JobDtos.Job toDto(Job job, JobQuery query, JobDtos.Capabilities capabilities,
-                              Map<String, JobDtos.QueueState> cache) {
+                              Map<String, JobDtos.QueueState> cache, Set<String> activeInstances) {
         JobDtos.QueueState state = queueState(job, cache);
         return JobMapper.toDto(job, catalog, query.includeDetails(), capabilities, settings, state,
-                state != null && state.suspended(), null, annotations(job));
+                state != null && state.suspended(), null, annotations(job), activeInstances);
+    }
+
+    /**
+     * T8.2: the heartbeat registry, or {@code null} when it cannot be read.
+     *
+     * <p>{@code null} is passed down as "topology unknown", which suppresses the orphan flag. A
+     * query must never fail because an observation could not be made.</p>
+     */
+    private Set<String> activeInstances() {
+        if (readiness == null) {
+            return null;
+        }
+        try {
+            return readiness.activeInstances(ReadinessService.ORPHAN_WINDOW_MS);
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to read the instance registry; orphan flags are suppressed", exception);
+            return null;
+        }
     }
 
     /**

@@ -125,6 +125,11 @@ export interface Job {
   /** F2.2: Sling's own placement facts. */
   createdInstance?: string | null;
   targetInstance?: string | null;
+  /**
+   * T8.2: the executing instance is not in the heartbeat registry. An observation, never an action —
+   * Sling reassigns the job; the console only says so. Absent on an older server.
+   */
+  orphaned?: boolean;
   queueState?: QueueState | null;
   /** F5.6 ownership annotation (never a gate). */
   site?: string | null;
@@ -431,6 +436,28 @@ export interface ActionSummary {
   applied: number;
   skipped: number;
   failed: number;
+}
+
+/**
+ * T10.2: a background recovery batch (`POST /api/bulk`).
+ *
+ * `processed` counts the jobs the chunks have reported on; `applied + skipped + failed` partition
+ * it. A batch abandoned by a pod recycle stays `RUNNING` with its last honest counts — nothing
+ * resumes it, so start a new batch for the remainder.
+ */
+export interface BulkStatus {
+  id: string;
+  action: string;
+  status: 'QUEUED' | 'RUNNING' | 'DONE' | 'CANCELLED' | 'FAILED';
+  total: number;
+  processed: number;
+  applied: number;
+  skipped: number;
+  failed: number;
+  createdBy: string;
+  createdAt: number;
+  finishedAt?: number | null;
+  message?: string | null;
 }
 
 export interface ActionResponse {
