@@ -8,6 +8,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +40,10 @@ public class JobManagerSettings {
     private volatile Set<String> viewerGroups = Set.of();
     private volatile Set<String> operatorGroups = Set.of();
     private volatile Set<String> adminGroups = Set.of();
+    // Phase 7: prefix -> the groups allowed to operate on it. Empty keeps the global behaviour.
+    private volatile Map<String, Set<String>> topicOperatorGroups = Map.of();
+    // Phase 9: compiled glob patterns for sensitive property names, applied before the DTO exists.
+    private volatile List<java.util.regex.Pattern> redactPropertyPatterns = List.of();
     private volatile boolean managedGroups;
     private volatile boolean topicPrefixesAbsent;
     private volatile boolean ootbOperationsAbsent;
@@ -123,6 +129,8 @@ public class JobManagerSettings {
         viewerGroups = set(config.viewerGroups());
         operatorGroups = set(config.operatorGroups());
         adminGroups = set(config.adminGroups());
+        topicOperatorGroups = parseTopicRules(config.topicOperatorGroups());
+        redactPropertyPatterns = parseRedactPatterns(config.redactPropertyPatterns());
         // H3: absent key != annotation default that changes behaviour. Record which of the two
         // upgrade-sensitive keys the PID did not set so the doctor can name them instead of
         // silently changing which jobs are in scope or operable.
@@ -211,6 +219,67 @@ public class JobManagerSettings {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    /**
+     * Parses {@code prefix|group1,group2} entries into a prefix → groups map.
+     *
+     * <p>An entry without a separator, a prefix or at least one group is not a rule and is dropped:
+     * a malformed line must never turn into a rule that matches every topic. The map is empty when
+     * nothing usable was configured, which is the "no scope, global behaviour" case.</p>
+     */
+    static Map<String, Set<String>> parseTopicRules(String[] entries) {
+        Map<String, Set<String>> rules = new LinkedHashMap<>();
+        if (entries == null) {
+            return rules;
+        }
+        for (String entry : entries) {
+            if (entry == null || entry.isBlank()) {
+                continue;
+            }
+            int bar = entry.indexOf('|');
+            if (bar <= 0 || bar == entry.length() - 1) {
+                continue;
+            }
+            String prefix = entry.substring(0, bar).trim();
+            Set<String> groups = new LinkedHashSet<>();
+            for (String group : entry.substring(bar + 1).split(",")) {
+                if (!group.isBlank()) {
+                    groups.add(group.trim());
+                }
+            }
+            if (!prefix.isEmpty() && !groups.isEmpty()) {
+                rules.put(prefix, groups);
+            }
+        }
+        return Map.copyOf(rules);
+    }
+
+    /**
+     * Compiles glob patterns ({@code *} only, matched case-insensitively against the whole name).
+     *
+     * <p>A pattern that does not compile is skipped with one warning rather than being turned into
+     * a wildcard: a typo in the redaction list must not quietly stop redacting.</p>
+     */
+    static List<java.util.regex.Pattern> parseRedactPatterns(String[] globs) {
+        if (globs == null || globs.length == 0) {
+            return List.of();
+        }
+        List<java.util.regex.Pattern> patterns = new java.util.ArrayList<>();
+        for (String glob : globs) {
+            if (glob == null || glob.isBlank()) {
+                continue;
+            }
+            String regex = glob.trim().replace(".", "\\.").replace("*", ".*");
+            try {
+                patterns.add(java.util.regex.Pattern.compile(regex,
+                        java.util.regex.Pattern.CASE_INSENSITIVE));
+            } catch (java.util.regex.PatternSyntaxException exception) {
+                LOG.warn("AEM Job Manager: the redaction pattern '{}' is not valid and was ignored.",
+                        glob);
+            }
+        }
+        return List.copyOf(patterns);
+    }
+
     public String consoleTitle() { return consoleTitle; }
     public String[] topicMappings() { return topicMappings.clone(); }
     public Set<String> topicPrefixes() { return topicPrefixes; }
@@ -224,6 +293,10 @@ public class JobManagerSettings {
     public Set<String> viewerGroups() { return viewerGroups; }
     public Set<String> operatorGroups() { return operatorGroups; }
     public Set<String> adminGroups() { return adminGroups; }
+    /** Phase 7: prefix → the groups allowed to operate on it. Empty means no topic scope. */
+    public Map<String, Set<String>> topicOperatorGroups() { return topicOperatorGroups; }
+    /** Phase 9: compiled, case-insensitive glob patterns for sensitive property names. */
+    public List<java.util.regex.Pattern> redactPropertyPatterns() { return redactPropertyPatterns; }
     public boolean managedGroups() { return managedGroups; }
     /** H3: true when the PID did not set {@code topicPrefixes}; empty then means "no custom topics". */
     public boolean topicPrefixesAbsent() { return topicPrefixesAbsent; }

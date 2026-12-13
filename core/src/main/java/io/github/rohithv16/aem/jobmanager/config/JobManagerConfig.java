@@ -36,6 +36,18 @@ public @interface JobManagerConfig {
     String[] topicMappings() default {};
 
     @AttributeDefinition(
+            name = "Redacted property patterns",
+            description = "Case-insensitive glob patterns. A property whose name matches has its value "
+                    + "replaced with [REDACTED] in the detail view, JSON and CSV exports. The property "
+                    + "name is kept, so an operator can still see which payload keys a job carried. "
+                    + "The built-in credential rule applies on top of this list."
+    )
+    String[] redactPropertyPatterns() default {
+            "*token*", "*secret*", "*password*", "*passwd*", "*auth*", "*credential*", "*apikey*",
+            "*api_key*", "*private*"
+    };
+
+    @AttributeDefinition(
             name = "Hidden topics",
             description = "Topics that must never be listed or operated on, even when discovered.",
             type = AttributeType.STRING
@@ -63,6 +75,14 @@ public @interface JobManagerConfig {
             description = "Groups allowed to stop, retry and requeue jobs (plus everything viewers can do)."
     )
     String[] operatorGroups() default {};
+
+    @AttributeDefinition(
+            name = "Topic operator groups",
+            description = "One entry per topic prefix: prefix|group1,group2. When at least one entry is "
+                    + "configured, an operator may only act on topics that match one of their entries. "
+                    + "Administrators are unrestricted. Empty keeps the current global behaviour."
+    )
+    String[] topicOperatorGroups() default {};
 
     @AttributeDefinition(
             name = "Administrator groups",

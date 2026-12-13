@@ -178,6 +178,88 @@ class JobManagerSettingsTest {
         assertFalse(settings.allowElevation());
     }
 
+    @Test
+    void topicOperatorRulesAreParsedFromPrefixBarGroupsEntries() {
+        JobManagerSettings settings = settings(Map.of("topicOperatorGroups", new String[] {
+                "com/acme|team-a,team-b",
+                "  com/other  |  team-c  ",
+                "com/no-separator",
+                "|only-groups",
+                "com/no-groups|",
+                "com/blank-groups| , ",
+                "   ",
+                null }));
+
+        assertEquals(Map.of(
+                        "com/acme", Set.of("team-a", "team-b"),
+                        "com/other", Set.of("team-c")),
+                settings.topicOperatorGroups(),
+                "an entry without a prefix, a separator or a group is not a rule");
+    }
+
+    @Test
+    void noTopicOperatorRulesKeepsTheGlobalOperatorBehaviour() {
+        JobManagerSettings settings = settings(EXPLICIT);
+
+        assertTrue(settings.topicOperatorGroups().isEmpty(),
+                "no rules means an operator is unrestricted, which is what the phase preserves");
+    }
+
+    @Test
+    void aLaterEntryForTheSamePrefixReplacesTheEarlierOne() {
+        assertEquals(Map.of("com/acme", Set.of("team-b")),
+                settings(Map.of("topicOperatorGroups", new String[] {
+                        "com/acme|team-a", "com/acme|team-b" })).topicOperatorGroups());
+    }
+
+    @Test
+    void redactionPatternsDefaultToTheShippedCredentialGlobs() {
+        JobManagerSettings settings = settings(EXPLICIT);
+
+        List<java.util.regex.Pattern> patterns = settings.redactPropertyPatterns();
+        assertEquals(9, patterns.size(), "the nine documented defaults ship in the config");
+        assertTrue(matches(patterns, "apiToken"));
+        assertTrue(matches(patterns, "DB_PASSWORD"));
+        assertTrue(matches(patterns, "clientSecret"));
+        assertTrue(matches(patterns, "privateKey"));
+        assertTrue(matches(patterns, "credentials"));
+        assertFalse(matches(patterns, "orderId"), "an ordinary name is not redacted");
+        assertFalse(matches(patterns, "com/acme/import"));
+    }
+
+    @Test
+    void aConfiguredPatternListReplacesTheDefaults() {
+        JobManagerSettings settings = settings(cfg("redactPropertyPatterns",
+                new String[] { "*payload*", "*card*" }));
+
+        List<java.util.regex.Pattern> patterns = settings.redactPropertyPatterns();
+        assertEquals(2, patterns.size());
+        assertTrue(matches(patterns, "customerPayload"));
+        assertTrue(matches(patterns, "CARD_NUMBER"));
+        assertFalse(matches(patterns, "apiToken"), "the operator's list is the list");
+    }
+
+    @Test
+    void aGlobIsAGlobAndNotARegularExpression() {
+        List<java.util.regex.Pattern> patterns = settings(cfg("redactPropertyPatterns",
+                new String[] { "a.c" })).redactPropertyPatterns();
+
+        assertTrue(matches(patterns, "a.c"), "a dot matches a literal dot");
+        assertFalse(matches(patterns, "abc"), "a dot is not a wildcard");
+    }
+
+    @Test
+    void anEmptyPatternListTurnsConfiguredRedactionOffButNotTheBuiltInRule() {
+        JobManagerSettings settings = settings(cfg("redactPropertyPatterns", new String[] { }));
+
+        assertTrue(settings.redactPropertyPatterns().isEmpty(),
+                "the built-in credential rule still applies in JobMapper");
+    }
+
+    private static boolean matches(List<java.util.regex.Pattern> patterns, String name) {
+        return patterns.stream().anyMatch(pattern -> pattern.matcher(name).matches());
+    }
+
     private static Map<String, Object> cfg(Object... pairs) {
         Map<String, Object> values = new LinkedHashMap<>();
         for (int index = 0; index < pairs.length; index += 2) {
