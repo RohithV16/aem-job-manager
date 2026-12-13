@@ -166,6 +166,21 @@ public @interface JobManagerConfig {
     int quarantineRetentionDays() default 14;
 
     @AttributeDefinition(
+            name = "Bulk recovery maximum jobs",
+            description = "Largest background batch a single request may start. Above this the "
+                    + "endpoint refuses with BULK_TOO_LARGE before anything is claimed.",
+            type = AttributeType.INTEGER
+    )
+    int bulkRecoveryMaxJobs() default 2000;
+
+    @AttributeDefinition(
+            name = "Bulk recovery pause (ms)",
+            description = "Pause between chunks, so a recovery batch cannot saturate the job manager.",
+            type = AttributeType.INTEGER
+    )
+    int bulkRecoveryPauseMs() default 250;
+
+    @AttributeDefinition(
             name = "Audit successful reads",
             description = "Record a LIST/VIEW event for every successful list and detail read. Off by default.",
             type = AttributeType.BOOLEAN

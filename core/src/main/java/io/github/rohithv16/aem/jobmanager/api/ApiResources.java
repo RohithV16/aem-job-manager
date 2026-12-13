@@ -32,6 +32,8 @@ public final class ApiResources {
     public static final String EXPLAIN = BASE + "/explain";
     /** F7.4: the access attestation export (JSON or CSV). */
     public static final String ATTESTATION = BASE + "/attestation";
+    /** T10.4: background bulk recovery. POST starts, GET polls, DELETE cancels. */
+    public static final String BULK = BASE + "/bulk";
 
     private ApiResources() {
     }

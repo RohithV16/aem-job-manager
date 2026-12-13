@@ -68,6 +68,9 @@
                      sling:resourceType="aem-job-manager/components/api/explain"/>
             <attestation jcr:primaryType="nt:unstructured"
                          sling:resourceType="aem-job-manager/components/api/attestation"/>
+            <!-- T10.4: background recovery. POST starts (202), GET polls, DELETE cancels. -->
+            <bulk jcr:primaryType="nt:unstructured"
+                  sling:resourceType="aem-job-manager/components/api/bulk"/>
         </api>
     </jcr:content>
 </jcr:root>
