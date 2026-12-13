@@ -9,8 +9,8 @@ import org.osgi.framework.FrameworkUtil;
  * The single answer to "which instance is this?", shared by every surface that reports it.
  *
  * <p>This question used to be answered in nine places: five Sling Models and servlets built the id
- * themselves, {@code InstanceRegistration}, {@code JobQueryServiceImpl}, {@code MetricsSamplerTask}
- * and {@code ApiRequestFilter} each had their own copy with a framework-property fallback, and
+ * themselves, {@code InstanceRegistration}, {@code JobQueryServiceImpl} and {@code MetricsSamplerTask}
+ * each had their own copy with a framework-property fallback, and
  * {@code AuditKeyService} and {@code QueueInspector} had a third, shorter variant. They drifted —
  * {@code health} reported the real Sling id while {@code stats} reported {@code "unknown"} for the
  * same instance, because only some copies fell through to the {@code sling.id} framework property.

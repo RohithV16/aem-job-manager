@@ -39,7 +39,7 @@ class QueueInspectorTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        inspector = new QueueInspector();
+        inspector = new QueueInspectorImpl();
         jobManager = mock(JobManager.class);
         catalog = mock(TopicCatalog.class);
         slingSettings = mock(SlingSettingsService.class);
@@ -330,7 +330,7 @@ class QueueInspectorTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = QueueInspector.class.getDeclaredField(field);
+        Field declared = QueueInspectorImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(inspector, value);
     }

@@ -1,6 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.util;
 
-import io.github.rohithv16.aem.jobmanager.api.JobActionPolicy;
+import io.github.rohithv16.aem.jobmanager.api.PhaseLog;
+import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
@@ -19,8 +20,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Maps Sling {@link Job} instances to the console transport model.
@@ -30,10 +29,6 @@ public final class JobMapper {
     private static final DateTimeFormatter ISO = DateTimeFormatter
             .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
             .withZone(ZoneOffset.UTC);
-    /** Bounded separators instead of overlapping \\s* groups: no path backtracks over the tail. */
-    private static final Pattern PHASE = Pattern.compile(
-            "^Phase[ \\t]+(\\d{1,9})[ \\t]{0,8}(?:[:\\-][ \\t]{0,8})?(.*)$",
-            Pattern.CASE_INSENSITIVE);
     private static final int MAX_PROPERTIES = 200;
     private static final int MAX_PHASES = 40;
     private static final int MAX_PROPERTY_LENGTH = 4000;
@@ -41,17 +36,21 @@ public final class JobMapper {
     private JobMapper() {
     }
 
+        /** Normalised buckets, named once: they are compared against in six places. */
+    private static final String ACTIVE = "ACTIVE";
+    private static final String QUEUED = "QUEUED";
+    private static final String SUCCEEDED = "SUCCEEDED";
+    private static final String FAILED = "FAILED";
+
     public static String state(Job job) {
         Job.JobState state = job.getJobState();
         if (state == null) {
-            return "FAILED";
+            return FAILED;
         }
         return switch (state) {
-            case ACTIVE -> "ACTIVE";
-            case QUEUED -> "QUEUED";
-            case SUCCEEDED -> "SUCCEEDED";
-            case STOPPED -> "STOPPED";
-            case GIVEN_UP, ERROR, DROPPED -> "FAILED";
+            // Four buckets are the platform's own names; the failure family collapses into one.
+            case GIVEN_UP, ERROR, DROPPED -> FAILED;
+            default -> state.name();
         };
     }
 
@@ -148,7 +147,11 @@ public final class JobMapper {
         Instant created = instant(job.getCreated());
         Instant started = instant(job.getProcessingStarted());
         Instant finished = instant(job.getFinishedDate());
-        Instant end = finished != null ? finished : ("ACTIVE".equals(state) ? Instant.now() : null);
+        Instant end = finished;
+        if (end == null && ACTIVE.equals(state)) {
+            // A running job has no finish date; its duration is measured to now.
+            end = Instant.now();
+        }
         Long durationMs = started != null && end != null ? Math.max(0, end.toEpochMilli() - started.toEpochMilli()) : null;
         int step = Math.max(0, job.getFinishedProgressStep());
         int steps = Math.max(0, job.getProgressStepCount());
@@ -224,8 +227,10 @@ public final class JobMapper {
         if (slaMinutes <= 0 || created == null) {
             return false;
         }
-        java.time.Instant end = finished != null ? finished
-                : ("ACTIVE".equals(state) || "QUEUED".equals(state) ? java.time.Instant.now() : null);
+        java.time.Instant end = finished;
+        if (end == null && (ACTIVE.equals(state) || QUEUED.equals(state))) {
+            end = java.time.Instant.now();
+        }
         if (end == null) {
             return false;
         }
@@ -256,26 +261,19 @@ public final class JobMapper {
     public static List<JobDtos.Phase> phases(String[] progressLog, int completedStep, int stepCount, String state) {
         Map<Integer, JobDtos.Phase> phases = new TreeMap<>();
         if (progressLog != null) {
+            // One parser for the format: the same class a producing bundle calls to write the line.
             for (String line : progressLog) {
-                if (line == null || line.isBlank()) {
-                    continue;
+                // Blank lines and lines that are not phase markers are both "nothing to add": one
+                // guard keeps the loop to a single continue.
+                PhaseLog.Parsed parsed = line == null || line.isBlank()
+                        ? null : PhaseLog.parse(line).orElse(null);
+                if (parsed != null) {
+                    phases.put(parsed.number(), new JobDtos.Phase(parsed.number(), parsed.line(),
+                            parsed.text(), phaseStatus(parsed.number(), completedStep, state)));
                 }
-                Matcher matcher = PHASE.matcher(line.trim());
-                if (!matcher.matches()) {
-                    continue;
-                }
-                int number;
-                try {
-                    number = Integer.parseInt(matcher.group(1));
-                } catch (NumberFormatException exception) {
-                    continue;
-                }
-                String detail = matcher.group(2) == null ? "" : matcher.group(2).trim();
-                phases.put(number, new JobDtos.Phase(number, line.trim(), detail,
-                        phaseStatus(number, completedStep, state)));
             }
         }
-        int steps = Math.min(Math.max(stepCount, 0), MAX_PHASES);
+        int steps = Math.clamp(stepCount, 0, MAX_PHASES);
         for (int number = 1; number <= steps; number++) {
             phases.putIfAbsent(number, new JobDtos.Phase(number, "",
                     "Step " + number + " of " + steps, phaseStatus(number, completedStep, state)));
@@ -284,26 +282,26 @@ public final class JobMapper {
     }
 
     private static String phaseStatus(int number, int completedStep, String state) {
-        if ("SUCCEEDED".equals(state) || completedStep >= number) {
+        if (SUCCEEDED.equals(state) || completedStep >= number) {
             return "COMPLETED";
         }
-        if ("ACTIVE".equals(state) && completedStep == number - 1) {
+        if (ACTIVE.equals(state) && completedStep == number - 1) {
             return "IN_PROGRESS";
         }
-        if ("FAILED".equals(state) && completedStep == number - 1) {
+        if (FAILED.equals(state) && completedStep == number - 1) {
             return "FAILED";
         }
         return "PENDING";
     }
 
     private static Integer percent(int step, int steps, String state) {
-        if ("SUCCEEDED".equals(state)) {
+        if (SUCCEEDED.equals(state)) {
             return 100;
         }
         if (steps <= 0) {
             return null;
         }
-        return Math.max(0, Math.min(100, Math.round((step * 100f) / steps)));
+        return Math.clamp(Math.round((step * 100f) / steps), 0, 100);
     }
 
     public static String duration(Long durationMs) {
@@ -430,7 +428,7 @@ public final class JobMapper {
 
     /** Redacts every line of a job progress log. */
     private static List<String> redactAll(String[] lines) {
-        return Arrays.stream(lines).map(JobMapper::redactText).collect(java.util.stream.Collectors.toList());
+        return Arrays.stream(lines).map(JobMapper::redactText).toList();
     }
 
     public static String format(Object value) {

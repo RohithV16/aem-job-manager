@@ -63,6 +63,27 @@ Portal.
 | `GPG_PRIVATE_KEY` | armoured private key that signs every artifact and POM |
 | `GPG_PASSPHRASE` | passphrase for that key (`MAVEN_GPG_PASSPHRASE` for the plugin) |
 
+### Local analysis
+
+`scripts/sonar-local.sh` does the whole local loop in one command: it starts the SonarQube
+distribution if it is not already up, runs `mvn verify` and `vitest --coverage` to produce the two
+reports the scan consumes, runs `sonar-scanner`, waits for the compute engine, prints the verdict and
+**exits non-zero when any issue is open**.
+
+```bash
+scripts/sonar-local.sh              # start if needed, rebuild reports, scan, gate
+scripts/sonar-local.sh --no-tests   # reuse the existing reports
+scripts/sonar-local.sh --no-start   # use a server that is already running
+scripts/sonar-local.sh --stop       # shut the server down afterwards
+```
+
+`MAVEN_OFFLINE=1` (the default) passes `-o` to Maven, so the scan works without network access; set
+`MAVEN_OFFLINE=0` when a dependency is not in `~/.m2` yet.
+
+Configuration is optional: `SONAR_HOME` (defaults to the first `*/sonar/sonarqube-*` under
+`~/Documents/AEM`), `SONAR_TOKEN` (defaults to line 1 of `~/.sonar-token`, mode `600`), and
+`SONAR_HOST_URL` (default `http://localhost:9000`).
+
 Missing `MAVEN_CENTRAL_USERNAME` does not fail the run: the workflow degrades to a GitHub-only
 release and prints a `::warning::` saying so.
 
@@ -158,7 +179,7 @@ options:
 
 ## GitHub Actions
 
-Two workflows, and the build happens **once**:
+Three workflows, and the build happens **once**:
 
 - **`.github/workflows/sonarcloud.yml`** — the gate. Job *Build and analyze* runs
   `mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar`, so the full reactor
@@ -168,6 +189,9 @@ Two workflows, and the build happens **once**:
   built and analysed on the PR, and `release.yml` gates every commit it pushes to `main`.
 - **`.github/workflows/release.yml`** — the release. One manual dispatch with a `bump` input gates,
   versions, publishes both channels and moves `main` on; a release never depends on a green PR run.
+- **`.github/workflows/deploy-site.yml`** — the static product site in `site/`, deployed to Vercel
+  on a push to `main` that touches `site/`. It needs `VERCEL_TOKEN`; without it the job skips with a
+  notice instead of failing every push.
 
 There is deliberately no separate plain `mvn clean verify` workflow: it re-ran the same reactor a
 second time per commit and analysed nothing. A runner starts from a fresh checkout, so the Sonar
@@ -176,8 +200,6 @@ job needs no `clean` either.
 ```yaml
 name: SonarQube
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened]
 jobs:
@@ -205,10 +227,10 @@ Required secrets for a Central release:
 
 | Secret | Purpose |
 | --- | --- |
-| `CENTRAL_USERNAME` | Central Portal token user |
-| `CENTRAL_PASSWORD` | Central Portal token |
-| `MAVEN_GPG_PRIVATE_KEY` | Armoured signing key |
-| `MAVEN_GPG_PASSPHRASE` | Key passphrase |
+| `MAVEN_CENTRAL_USERNAME` | Central Portal token name. Also the switch: when it is empty the workflow degrades to a GitHub-only release |
+| `MAVEN_CENTRAL_PASSWORD` | Central Portal token value |
+| `GPG_PRIVATE_KEY` | Armoured signing key |
+| `GPG_PASSPHRASE` | Key passphrase |
 
 ## Checksums
 
@@ -235,22 +257,25 @@ The gate is scripted, and each stage fails independently so a broken verify cann
 broken publish does not hide a green build:
 
 ```bash
-scripts/release-gate.sh build     # clean install, no deploy
-scripts/release-gate.sh verify    # full reactor: tests, coverage ratchet, ArchUnit, contract, axe-free unit gate
-scripts/release-gate.sh publish   # SHA256SUMS + manifest into target/release/
+scripts/release-gate.sh --stage build     # mvn clean package + the analyser strict (zero warnings)
+scripts/release-gate.sh --stage verify    # SPA typecheck + Vitest coverage, quarantine list, DTO fixture
+scripts/release-gate.sh --stage publish   # version check + SHA-256 manifest; uploads only with AJM_PUBLISH=1
+scripts/release-gate.sh --stage all       # the three in order, stopping at the first failure
 ```
 
-Stages are sequential and each writes its own log under `target/release-gate/`. `publish` refuses to
-run unless `verify` produced a receipt for the same commit, so a hand-run publish after a failed
-verify is not possible by accident.
+Each stage writes its own log to `target/release-gate/<stage>.log` and appends to
+`target/release-gate/stages.jsonl`. There is **no receipt mechanism between stages**: running
+`--stage all` is what guarantees the order, and `--stage publish` refuses a `-SNAPSHOT` when
+`AJM_PUBLISH=1`. The upload itself stays outside the script (`mvn -Prelease deploy`), because it
+needs the Central profile and the GPG key.
 
 ### What each stage proves
 
 | Stage | Proves | Does not prove |
 | --- | --- | --- |
-| `build` | The reactor compiles and packages every module offline | That behaviour is correct |
-| `verify` | Tests pass, coverage is at or above the measured floor, no `sling.servlet.paths` exists, DTO↔TS agree | That the UI renders on a real instance |
-| `publish` | Artifacts, checksums and a manifest are produced | That a consumer can install them |
+| `build` | The reactor compiles and packages every module offline, and the analyser reports no warnings | That the SPA type-checks or its coverage gates pass |
+| `verify` | The SPA type-checks, Vitest coverage meets `vitest.config.ts`, no test is quarantined, the DTO fixture exists | That the Java suites ran — `build` does that |
+| `publish` | Artifacts, checksums and a manifest are produced; a `-SNAPSHOT` is refused when publishing | That a consumer can install them |
 
 The UI gates that need a browser (`npm run e2e`, axe, visual snapshots) are deliberately **not** in
 `mvn verify`: they need a running instance and a browser build. Run them before a release and paste

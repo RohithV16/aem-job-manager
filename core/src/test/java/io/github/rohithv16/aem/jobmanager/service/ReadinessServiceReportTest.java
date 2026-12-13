@@ -1,10 +1,10 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.config.JobManagerConfig;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.jackrabbit.api.security.user.Authorizable;
 import org.apache.jackrabbit.api.security.user.Group;
 import org.apache.jackrabbit.api.security.user.UserManager;
+import org.apache.sling.api.resource.LoginException;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
@@ -15,8 +15,6 @@ import org.junit.jupiter.api.Test;
 import javax.jcr.RepositoryException;
 import javax.jcr.Session;
 import java.lang.reflect.Field;
-import java.util.Iterator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -87,7 +85,7 @@ class ReadinessServiceReportTest {
         resolverFactory = mock(ResourceResolverFactory.class);
         when(resolverFactory.getServiceResourceResolver(any())).thenReturn(resolver);
 
-        service = new ReadinessService();
+        service = new ReadinessServiceImpl();
         set("settings", settings);
         set("environment", environment);
         set("deployment", deployment);
@@ -375,6 +373,28 @@ class ReadinessServiceReportTest {
 
     // --- fixtures -------------------------------------------------------------------------------
 
+    /**
+     * The audit probe must fail, not NPE, when the audit service user cannot log in. This is the
+     * branch Sonar's symbolic execution reads as unreachable; here it is a two-line fact.
+     */
+    @Test
+    void aFailedAuditLoginIsReportedAsAFailedCheck() throws Exception {
+        when(resolverFactory.getServiceResourceResolver(any())).thenAnswer(invocation -> {
+            Map<String, Object> params = invocation.getArgument(0);
+            if ("audit".equals(params.get(ResourceResolverFactory.SUBSERVICE))) {
+                throw new LoginException("no service user mapping for the audit subservice");
+            }
+            return resolver;
+        });
+
+        ReadinessService.Report report = service.report(null);
+
+        ReadinessService.Check audit = check(report, "audit");
+        assertEquals("FAIL", audit.status());
+        assertTrue(audit.detail().contains("No service resolver could be created"), audit.detail());
+        assertEquals("FAIL", report.status());
+    }
+
     private static ReadinessService.Check check(ReadinessService.Report report, String id) {
         return report.checks().stream().filter(row -> id.equals(row.id())).findFirst()
                 .orElseThrow(() -> new AssertionError("no check " + id + " in " + report.checks()));
@@ -390,7 +410,7 @@ class ReadinessServiceReportTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = ReadinessService.class.getDeclaredField(field);
+        Field declared = ReadinessServiceImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(service, value);
     }

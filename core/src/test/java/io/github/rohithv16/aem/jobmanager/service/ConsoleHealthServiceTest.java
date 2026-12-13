@@ -31,8 +31,8 @@ class ConsoleHealthServiceTest {
 
     @BeforeEach
     void setUp() {
-        health = new ConsoleHealthService();
-        metrics = new ConsoleMetrics();
+        health = new ConsoleHealthServiceImpl();
+        metrics = new ConsoleMetricsImpl();
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.metricsEnabled()).thenReturn(true);
         when(settings.metricsIntervalSeconds()).thenReturn(60);
@@ -190,7 +190,7 @@ class ConsoleHealthServiceTest {
 
     private static void inject(Object target, String field, Object value) {
         try {
-            Field handle = ConsoleHealthService.class.getDeclaredField(field);
+            Field handle = ConsoleHealthServiceImpl.class.getDeclaredField(field);
             handle.setAccessible(true);
             handle.set(target, value);
         } catch (ReflectiveOperationException exception) {

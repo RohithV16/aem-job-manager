@@ -1,7 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import io.github.rohithv16.aem.jobmanager.api.ApiException;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.audit.LegalHold;
 import io.github.rohithv16.aem.jobmanager.audit.LegalHoldService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
@@ -31,6 +31,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * JCR-backed failure quarantine.
@@ -57,7 +58,7 @@ public class QuarantineServiceImpl implements QuarantineService {
     /** Reuses the writable requests subtree; see the class comment for why. */
     static final String BASE_PATH = "/var/aem-job-manager/requests/quarantine";
 
-    static final int MAX_MESSAGE_BYTES = 1024;
+    public static final int MAX_MESSAGE_BYTES = 1024;
     static final int MAX_PROPERTY_BYTES = 32 * 1024;
     static final int MAX_STACK_BYTES = 16 * 1024;
     static final int MAX_LOG_BYTES = 8 * 1024;
@@ -132,7 +133,7 @@ public class QuarantineServiceImpl implements QuarantineService {
      * Bounded snapshot of one failure. This is the whole point of the feature: after this runs the
      * payload is safe even if Sling, or an operator with Remove, deletes the job.
      */
-    Map<String, Object> snapshot(Job job, String fingerprint, String id) {
+    public Map<String, Object> snapshot(Job job, String fingerprint, String id) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("id", id);
         payload.put("jobId", job.getId());
@@ -465,7 +466,7 @@ public class QuarantineServiceImpl implements QuarantineService {
     // --- eviction -------------------------------------------------------------------------------
 
     /** TTL first, then oldest-first until the total is under the ceiling. */
-    void evict() {
+    public void evict() {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return;
@@ -648,7 +649,7 @@ public class QuarantineServiceImpl implements QuarantineService {
         return builder.length() == 0 ? null : truncate(builder.toString().trim(), MAX_LOG_BYTES);
     }
 
-    static String truncate(String value, int maxBytes) {
+    public static String truncate(String value, int maxBytes) {
         if (value == null) {
             return null;
         }
@@ -693,12 +694,12 @@ public class QuarantineServiceImpl implements QuarantineService {
     }
 
     private ResourceResolver serviceResolver() {
-        try {
-            return resolverFactory.getServiceResourceResolver(
-                    Map.of(ResourceResolverFactory.SUBSERVICE, settings.writeSubservice()));
-        } catch (Exception exception) {
-            LOG.warn("The quarantine store has no service resolver", exception);
+        Optional<ResourceResolver> opened =
+                ServiceResolvers.tryOpen(resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
+            LOG.warn("The quarantine store has no service resolver");
             return null;
         }
+        return opened.get();
     }
 }

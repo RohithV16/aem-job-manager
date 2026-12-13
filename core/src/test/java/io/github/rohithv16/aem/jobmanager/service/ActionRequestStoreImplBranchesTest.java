@@ -15,7 +15,6 @@ import org.mockito.ArgumentCaptor;
 
 import java.lang.reflect.Field;
 import java.util.Date;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -272,19 +271,19 @@ class ActionRequestStoreImplBranchesTest {
         when(resolver.getResource(PATH)).thenReturn(node);
         when(node.getValueMap()).thenReturn(values);
 
-        when(values.get(ActionRequestStoreImpl.APPLIED)).thenReturn(new String[] {"a", "b"});
+        when(values.get(ActionRequestStoreImpl.APPLIED_PROPERTY)).thenReturn(new String[] {"a", "b"});
         assertEquals(Set.of("a", "b"), store.applied(ID));
 
-        when(values.get(ActionRequestStoreImpl.APPLIED)).thenReturn(List.of("c", "c", "d"));
+        when(values.get(ActionRequestStoreImpl.APPLIED_PROPERTY)).thenReturn(List.of("c", "c", "d"));
         assertEquals(Set.of("c", "d"), store.applied(ID), "the markers are a set");
 
-        when(values.get(ActionRequestStoreImpl.APPLIED)).thenReturn("e");
+        when(values.get(ActionRequestStoreImpl.APPLIED_PROPERTY)).thenReturn("e");
         assertEquals(Set.of("e"), store.applied(ID));
 
-        when(values.get(ActionRequestStoreImpl.APPLIED)).thenReturn("  ");
+        when(values.get(ActionRequestStoreImpl.APPLIED_PROPERTY)).thenReturn("  ");
         assertEquals(Set.of(), store.applied(ID), "a blank scalar is not a job id");
 
-        when(values.get(ActionRequestStoreImpl.APPLIED)).thenReturn(42);
+        when(values.get(ActionRequestStoreImpl.APPLIED_PROPERTY)).thenReturn(42);
         assertEquals(Set.of(), store.applied(ID), "an unexpected shape yields nothing, not a crash");
     }
 
@@ -307,7 +306,7 @@ class ActionRequestStoreImplBranchesTest {
         when(resolver.getResource(PATH)).thenReturn(node);
         when(node.getValueMap()).thenReturn(values);
         when(node.adaptTo(ModifiableValueMap.class)).thenReturn(writable);
-        when(values.get(ActionRequestStoreImpl.APPLIED)).thenReturn(new String[] {"done"});
+        when(values.get(ActionRequestStoreImpl.APPLIED_PROPERTY)).thenReturn(new String[] {"done"});
 
         store.markApplied(ID, " ");
         verify(writable, never()).putAll(any());
@@ -319,7 +318,7 @@ class ActionRequestStoreImplBranchesTest {
         ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.forClass(Map.class);
         verify(writable).putAll(written.capture());
         assertEquals(Set.of("done", "new"),
-                Set.of((String[]) written.getValue().get(ActionRequestStoreImpl.APPLIED)));
+                Set.of((String[]) written.getValue().get(ActionRequestStoreImpl.APPLIED_PROPERTY)));
         verify(resolver).commit();
     }
 

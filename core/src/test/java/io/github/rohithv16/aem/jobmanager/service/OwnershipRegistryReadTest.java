@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -41,7 +40,7 @@ class OwnershipRegistryReadTest {
         when(settings.readSubservice()).thenReturn("read");
         when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
 
-        registry = new OwnershipRegistry();
+        registry = new OwnershipRegistryImpl();
         set("settings", settings);
         set("resolverFactory", factory);
     }
@@ -176,7 +175,7 @@ class OwnershipRegistryReadTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = OwnershipRegistry.class.getDeclaredField(field);
+        Field declared = OwnershipRegistryImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(registry, value);
     }

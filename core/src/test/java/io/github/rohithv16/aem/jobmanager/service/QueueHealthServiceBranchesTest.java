@@ -12,14 +12,12 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -64,9 +62,9 @@ class QueueHealthServiceBranchesTest {
         when(jobManager.getQueues()).thenReturn(List.of(queue));
 
         metrics = mock(ConsoleMetrics.class);
-        service = new QueueHealthService() {
+        service = new QueueHealthServiceImpl() {
             @Override
-            long now() {
+            public long now() {
                 return clock.get();
             }
         };
@@ -441,7 +439,7 @@ class QueueHealthServiceBranchesTest {
     }
 
     private void inject(String field, Object value) throws Exception {
-        Field handle = QueueHealthService.class.getDeclaredField(field);
+        Field handle = QueueHealthServiceImpl.class.getDeclaredField(field);
         handle.setAccessible(true);
         handle.set(service, value);
     }

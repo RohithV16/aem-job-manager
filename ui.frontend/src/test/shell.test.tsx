@@ -6,6 +6,7 @@ import type {
 } from '../api/types';
 import App from '../App';
 import { rangeStart } from '../lib/urlState';
+import { capabilities } from './fixtures';
 
 /**
  * The console shell, mounted whole: `App` -> `Header` -> `JobsPage` -> the table, the detail page,
@@ -15,54 +16,15 @@ import { rangeStart } from '../lib/urlState';
  * tab, the job and the filters, and every view reads the same meta.
  */
 
-vi.mock('../api/client', () => ({
-  fetchMeta: vi.fn(),
-  fetchJobs: vi.fn(),
-  fetchJob: vi.fn(),
-  fetchStats: vi.fn(),
-  fetchAudit: vi.fn(),
-  fetchScheduled: vi.fn(),
-  fetchQuarantine: vi.fn(),
-  fetchQueue: vi.fn(),
-  fetchDiagnostics: vi.fn(),
-  fetchHealth: vi.fn(),
-  postAction: vi.fn(),
-  planAction: vi.fn(),
-  purgeAudit: vi.fn(),
-  redrive: vi.fn(),
-  cancelSchedule: vi.fn(),
-  grantElevation: vi.fn(),
-  revokeElevation: vi.fn(),
-  newRequestId: () => 'req-1',
-  auditCsvUrl: (params: Record<string, unknown>) =>
-    `/apps/x/jcr:content/api/audit.csv?${new URLSearchParams(
-      Object.entries(params).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]),
-    ).toString()}`,
-  apiBase: '/apps/x/jcr:content/api',
-  exportBase: '/apps/x/jcr:content/api',
-  isMockMode: () => false,
-  JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
-  ApiError: class ApiError extends Error {
-    status: number;
-    code: string;
-
-    constructor(status: number, code: string, message: string) {
-      super(message);
-      this.status = status;
-      this.code = code;
-    }
-  },
-}));
+// One shared client mock (src/test/apiClientMock.ts); the factory is hoisted, so the
+// module is imported dynamically.
+vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock());
 
 import {
   ApiError, fetchAudit, fetchDiagnostics, fetchHealth, fetchJob, fetchJobs, fetchMeta,
   fetchQueue, fetchQuarantine, fetchScheduled, fetchStats, purgeAudit,
 } from '../api/client';
 
-const capabilities = {
-  role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
-  canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
-};
 
 const summary: Summary = { total: 4, active: 1, queued: 1, succeeded: 1, failed: 1, stopped: 0 };
 
@@ -447,7 +409,10 @@ describe('the address bar owns the view', () => {
     expect(screen.getByText('No application topics are registered on this instance.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all topics' }));
-    await waitFor(() => expect(window.location.search).toContain('scope=all'));
+    // Scope is console state now: it is persisted, not put in the address bar.
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters'))
+      .toContain('"scope":"all"'));
+    expect(window.location.search).toBe('');
   });
 
   it('reports a failed list request with a retry', async () => {

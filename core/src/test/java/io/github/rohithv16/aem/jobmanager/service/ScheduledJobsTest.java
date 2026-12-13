@@ -1,6 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.api.ApiException;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.event.jobs.JobManager;
@@ -44,7 +44,7 @@ class ScheduledJobsTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        scheduledJobs = new ScheduledJobs();
+        scheduledJobs = new ScheduledJobsImpl();
         jobManager = mock(JobManager.class);
         catalog = mock(TopicCatalog.class);
         settings = mock(JobManagerSettings.class);
@@ -299,7 +299,7 @@ class ScheduledJobsTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = ScheduledJobs.class.getDeclaredField(field);
+        Field declared = ScheduledJobsImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(scheduledJobs, value);
     }

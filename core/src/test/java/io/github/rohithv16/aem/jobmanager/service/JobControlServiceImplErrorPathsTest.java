@@ -1,7 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.api.ApiException;
-import io.github.rohithv16.aem.jobmanager.api.JobActionPolicy;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
+import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
@@ -17,7 +17,6 @@ import org.mockito.ArgumentCaptor;
 import java.lang.reflect.Field;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;

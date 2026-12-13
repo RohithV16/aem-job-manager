@@ -63,7 +63,7 @@ jobs:
       - name: Frontend gate
         working-directory: ui.frontend
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm run typecheck
           npm run test:coverage
 

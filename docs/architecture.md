@@ -43,6 +43,48 @@ The editable diagram is [architecture.drawio](diagrams/architecture.drawio). Ope
 | `ui.apps.structure` | Empty package that defines the repository filter structure |
 | `all` | Deployable package that embeds the bundle and the content packages (not `dispatcher`) |
 
+## Package layout
+
+The bundle groups classes by **what they are**, not by what they do — all servlets together, all
+model exporters together, services and their implementations together. `core` is one module, and
+the package is the unit of ownership.
+
+| Package | Holds |
+| --- | --- |
+| `…jobmanager.api` | `ApiResources` — the endpoint catalogue, one constant per resource type — and `PhaseLog`, the **published** phase-line writer/parser other bundles compile against |
+| `…api.servlet` | every servlet: the 7 write endpoints plus the CSV, Prometheus and attestation exports — bound with `sling.servlet.resourceTypes` |
+| `…api.model` | every Sling Models exporter (`MetaModel`, `JobApiExportModel`, …) — reads |
+| `…api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy` — plumbing and pure statics |
+| `…api.service` | `ConsoleContext` and `ConsoleContextImpl` — the servlet layer's dependency holder |
+| `…service` | every service interface and its implementation side by side (`JobQueryService` + `JobQueryServiceImpl`, `ScheduledJobs` + `ScheduledJobsImpl`, …), plus value types |
+| `…audit` | the audit store, chain/seal, retention, holds, purge receipts and the sinks |
+| `…config` | `JobManagerConfig` (the OSGi component) and `JobManagerSettings` (the resolved snapshot) |
+| `…model` | `JobDtos` — the JSON DTOs, one nested record per response block |
+| `…security` | `RoleResolver`, `Identity`, `Role`, `ElevationService` |
+| `…util` | `JobMapper`, `Json`, `CursorCodec`, `FailureFingerprint`, `TopicLabels` — pure helpers |
+| `…relay` | `ChatOpsRelay` implementations (Slack, Teams, email) |
+
+The layer graph is enforced, not suggested: `ArchitectureRulesTest` scans the sources and fails the
+build on a new edge between packages, and a servlet outside `api` or a `sling.servlet.paths`
+registration fails the same test.
+
+### Exported packages
+
+`core/pom.xml` exports `api`, `audit`, `config`, `model`, `security` and `service`. Only `api` is
+documented as supported API for other bundles — in practice `PhaseLog`; see
+[library-consumers.md](library-consumers.md). The rest are exported because the bundle's own
+subservices reference them, not because they are a compatibility promise.
+
+Reads are GET through a model exporter; writes are POST (and, where the thing can be released,
+DELETE) through a resource-type servlet. There is no request filter on the API tree: the verb split
+is expressed in each endpoint's own registration, and the endpoint's servlet or exporter answers
+the request.
+
+One pair is deliberately split: `security.ElevationService` (the interface) stays in `security` and
+`service.ElevationServiceImpl` lives with the implementations, because `RoleResolver` — in
+`security` — holds an `ElevationService`, so moving the interface into `service` would make
+`security` depend on `service` and invert the layer rule the build enforces.
+
 ## Endpoints
 
 All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound to resource type
@@ -59,10 +101,10 @@ All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound
 | `metrics` | GET | Sling Models exporter (`metrics.prom` is a servlet) |
 | `queue` | GET | Sling Models exporter (`queue.csv` is a servlet) |
 | `diagnostics` | GET | Sling Models exporter (administrator) |
-| `auditverify` | GET / POST | exporter + resource-type servlet (verify / seal) |
+| `auditverify` | GET / POST | resource-type servlet (verify / seal) |
 | `hold` | GET / POST / DELETE | resource-type servlet (legal holds) |
 | `explain` | GET | Sling Models exporter |
-| `attestation` | GET | Sling Models exporter (JSON / CSV) |
+| `attestation` | GET | resource-type servlet (JSON / CSV) |
 | `quarantine` | GET / POST | resource-type servlet: Parked list/detail, redrive and redact |
 | `scheduled` | GET / POST | exporter + resource-type servlet (list / cancel a schedule) |
 | `action` | POST | resource-type servlet |
@@ -102,9 +144,10 @@ unit tests.
 `GET …/api/meta` reports the elevation state; `POST …/api/elevation` (administrator only, CSRF,
 reason required) writes `INTENT`/`OK`, then records `{actor, reason, ticket, grantedAt, expiresAt}`
 at `/var/aem-job-manager/elevation`. `DELETE` revokes early. `ElevationService` caches the record for
-two seconds per JVM, and `ElevationExpiryTask` deletes a lapsed record and audits `EXPIRED` every
-five minutes. `allowElevation:false` makes the endpoint answer `403 ELEVATION_DISABLED` and keeps
-read-only a hard lock.
+two seconds per JVM, and `ElevationExpiryTask` clears a lapsed record's properties (keeping the node —
+deleting it needs `jcr:removeChildNodes`, which the service users do not hold) and audits `EXPIRED`
+every five minutes. `allowElevation:false` makes the endpoint answer `403 ELEVATION_DISABLED` and
+keeps read-only a hard lock.
 
 ## Why reads and writes use different resolvers
 
@@ -140,7 +183,7 @@ administrators, not by the general authoring population, and the audit user is a
   sort key, job id and mint time). The next page seeks past the key; an integer offset is refused.
   `maxLimit` and `maxQueryLimit` cap the work. A cursor minted under different filters or sort order
   reports `cursorExpired` and starts at the top rather than shifting the page.
-- `sort`, `order`: `created`, `started`, `finished`, `duration`, `state`; `asc`/`desc`
+- `sort`, `order`: `created`, `started`, `finished`, `duration`, `state`, `topic`; `asc`/`desc`
 
 Sling's `JobManager.findJobs` is called per topic/state bucket; results are merged, de-duplicated
 and filtered. A short cache (`queryCacheSeconds`) absorbs auto-refresh bursts. When the number of

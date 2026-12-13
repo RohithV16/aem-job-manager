@@ -17,7 +17,7 @@ class ConsoleMetricsTest {
 
     @Test
     void unknownLabelValuesFoldIntoTheReservedBucket() {
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         metrics.api("not-an-operation", "not-a-tier", "not-an-outcome", 5);
 
         Map<String, Object> row = metrics.snapshot().get(0);
@@ -29,7 +29,7 @@ class ConsoleMetricsTest {
 
     @Test
     void aBurstOfDistinctOperationNamesCannotGrowTheStore() {
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         int cardinality = ConsoleMetrics.apiCardinality();
         for (int i = 0; i < 10_000; i++) {
             metrics.api("op-" + i, "author", "success", 1);
@@ -47,7 +47,7 @@ class ConsoleMetricsTest {
 
     @Test
     void aBurstOfDistinctSinkNamesCannotGrowTheStore() {
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         for (int i = 0; i < 5_000; i++) {
             metrics.sink("sink-" + i, "result-" + i);
         }
@@ -62,7 +62,7 @@ class ConsoleMetricsTest {
 
     @Test
     void aShippedSinkKeepsItsOwnLabel() {
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         metrics.sink("webhook", "dropped");
         Map<String, Object> row = metrics.snapshot().get(0);
         assertEquals("webhook", row.get("sink"));
@@ -71,7 +71,7 @@ class ConsoleMetricsTest {
 
     @Test
     void aNeverRunSamplerDoesNotPublishTheEpochAsItsTimestamp() {
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         String prom = metrics.prometheus("1.0", "author", "i-1");
         assertTrue(prom.contains("aem_jobmanager_sampler_present 0"));
         assertFalse(prom.contains("aem_jobmanager_sampler_last_success_timestamp_seconds"));
@@ -80,7 +80,7 @@ class ConsoleMetricsTest {
 
     @Test
     void timerKeepsCountSumAndMax() {
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         metrics.api("meta", "author", "success", 10);
         metrics.api("meta", "author", "success", 30);
 
@@ -92,14 +92,14 @@ class ConsoleMetricsTest {
 
     @Test
     void negativeDurationsAreClampedToZero() {
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         metrics.api("meta", "author", "success", -50);
         assertEquals(0L, metrics.snapshot().get(0).get("totalMs"));
     }
 
     @Test
     void prometheusExposesAllowlistedLabelsAndRealValues() {
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         metrics.api("meta", "author", "success", 12);
         metrics.api("action", "author", "denied", 4);
         metrics.increment(ConsoleMetrics.Named.AUDIT_WRITE_OK);
@@ -119,7 +119,7 @@ class ConsoleMetricsTest {
 
     @Test
     void resetClearsEveryCell() {
-        ConsoleMetrics metrics = new ConsoleMetrics();
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
         metrics.api("meta", "author", "success", 1);
         metrics.auditResult(false, 5);
         metrics.reset();

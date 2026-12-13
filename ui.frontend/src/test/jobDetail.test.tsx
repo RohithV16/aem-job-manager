@@ -162,6 +162,10 @@ describe('the job header', () => {
   it('explains why a queue is not processing, with its numbers', () => {
     renderDetail({
       job: job({
+        state: 'QUEUED',
+        slingState: 'QUEUED',
+        terminal: false,
+        stoppable: true,
         queueState: {
           name: 'payments', suspended: true, topics: ['com/acme/payments/import'], pending: 4,
           active: 0, noHandler: false, maxParallel: 2, maxRetries: 3, retryDelayMs: 1000,
@@ -177,6 +181,25 @@ describe('the job header', () => {
     expect(within(banner).getByText(/max 2 parallel/)).toBeInTheDocument();
     expect(within(banner).getByText(/3 retries/)).toBeInTheDocument();
     expect(within(banner).getByText(/assigned to author-2/)).toBeInTheDocument();
+  });
+
+  it('does not tell a finished job that it is waiting to be processed', () => {
+    // The API sends a queue explanation for terminal jobs too. Saying "Not processing now /
+    // waiting behind N jobs" about a job that already finished reads as a live queue problem.
+    renderDetail({
+      job: job({
+        state: 'SUCCEEDED',
+        slingState: 'SUCCEEDED',
+        terminal: true,
+        queueState: {
+          name: 'demo jobs', suspended: false, topics: ['com/rohithaem/demo/*'], pending: 5,
+          active: 2, noHandler: false, maxParallel: 2, maxRetries: 10, retryDelayMs: 1000,
+          explanation: 'Waiting behind 5 other jobs in the queue.',
+        },
+      }),
+    });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Waiting behind/)).not.toBeInTheDocument();
   });
 
   it('does not raise a queue banner when the queue is healthy', () => {

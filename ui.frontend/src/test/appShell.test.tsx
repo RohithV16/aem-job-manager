@@ -1,9 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Health, Job, ListResponse, Meta, QueueBoard, Summary } from '../api/types';
+import type { Health, ListResponse, Meta, QueueBoard, Summary } from '../api/types';
 import App from '../App';
 import { defaultFilters } from '../lib/urlState';
+import { capabilities, job } from './fixtures';
 
 /**
  * The shell's own wiring: the theme and cadence it remembers, the toasts it can dismiss, the
@@ -11,78 +12,18 @@ import { defaultFilters } from '../lib/urlState';
  * which is a callback in `App` that no other test opens.
  */
 
-vi.mock('../api/client', () => ({
-  fetchMeta: vi.fn(),
-  fetchJobs: vi.fn(),
-  fetchJob: vi.fn(),
-  fetchStats: vi.fn(),
-  fetchAudit: vi.fn(),
-  fetchScheduled: vi.fn(),
-  fetchQuarantine: vi.fn(),
-  fetchQueue: vi.fn(),
-  fetchDiagnostics: vi.fn(),
-  fetchHealth: vi.fn(),
-  postAction: vi.fn(),
-  planAction: vi.fn(),
-  purgeAudit: vi.fn(),
-  redrive: vi.fn(),
-  cancelSchedule: vi.fn(),
-  grantElevation: vi.fn(),
-  revokeElevation: vi.fn(),
-  newRequestId: () => 'req-1',
-  auditCsvUrl: () => '/apps/x/jcr:content/api/audit.csv',
-  apiBase: '/apps/x/jcr:content/api',
-  exportBase: '/apps/x/jcr:content/api',
-  isMockMode: () => false,
-  JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
-  ApiError: class ApiError extends Error {
-    status: number;
-    code: string;
-
-    constructor(status: number, code: string, message: string) {
-      super(message);
-      this.status = status;
-      this.code = code;
-    }
-  },
-}));
+// One shared client mock (src/test/apiClientMock.ts); the factory is hoisted, so the
+// module is imported dynamically.
+vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ auditCsvUrl: () => '/apps/x/jcr:content/api/audit.csv' }));
 
 import {
   fetchAudit, fetchHealth, fetchJob, fetchJobs, fetchMeta, fetchQueue, fetchQuarantine,
   fetchScheduled, fetchStats, grantElevation, revokeElevation,
 } from '../api/client';
 
-const capabilities = {
-  role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
-  canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
-};
 
 const summary: Summary = { total: 2, active: 1, queued: 0, succeeded: 0, failed: 1, stopped: 0 };
 
-function job(index: number, over: Partial<Job> = {}): Job {
-  return {
-    id: `job-${index}`,
-    topic: 'com/acme/payments/import',
-    topicLabel: `Payments Import ${index}`,
-    state: 'FAILED',
-    slingState: 'ERROR',
-    created: new Date(Date.now() - index * 60_000).toISOString(),
-    progressStep: 1,
-    progressSteps: 4,
-    queue: 'payments',
-    retryCount: 1,
-    numberOfRetries: 3,
-    terminal: true,
-    stoppable: false,
-    retryable: true,
-    removable: true,
-    requeueable: true,
-    allowedActions: ['RETRY', 'REQUEUE', 'REMOVE'],
-    blockedReasons: {},
-    phases: [],
-    ...over,
-  };
-}
 
 const jobs = [job(1), job(2)];
 
@@ -285,7 +226,7 @@ describe('toasts and the clipboard fallback', () => {
     await jobsReady();
 
     const dialog = await openPalette();
-    await runPaletteEntry(dialog, /Copy link to this view/);
+    await runPaletteEntry(dialog, /Copy link to this job/);
 
     const toast = await screen.findByText('Copy is unavailable on this origin');
     expect(toast.closest('[data-toast-tone]')).toHaveAttribute('data-toast-tone', 'info');
@@ -389,7 +330,9 @@ describe('the command palette’s commands', () => {
     dialog = await openPalette();
     await runPaletteEntry(dialog, /Motion · off/);
     await waitFor(() => expect(shell()).toHaveAttribute('data-motion', 'off'));
-    expect(window.location.search).toContain('motion=off');
+    // The choice is persisted, not written into the address bar any more.
+    expect(window.localStorage.getItem('aem.jobmanager.motion')).toContain('off');
+    expect(window.location.search).toBe('');
   });
 
   it('applies a saved view from the palette and can be refreshed after a new one is saved', async () => {
@@ -402,7 +345,10 @@ describe('the command palette’s commands', () => {
 
     let dialog = await openPalette();
     await runPaletteEntry(dialog, /View · Vendor incident/);
-    await waitFor(() => expect(window.location.search).toContain('q=import'));
+    // Applying a view writes its filters to storage; the address bar stays job-only.
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters'))
+      .toContain('"q":"import"'));
+    expect(window.location.search).toBe('');
 
     // Saving a new view bumps the shell's cache, so the palette offers it immediately.
     fireEvent.click(screen.getByRole('button', { name: /Save view/ }));

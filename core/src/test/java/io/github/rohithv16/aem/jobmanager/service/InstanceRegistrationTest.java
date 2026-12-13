@@ -14,10 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.lang.reflect.Field;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -56,7 +54,7 @@ class InstanceRegistrationTest {
         when(slingSettings.getSlingId()).thenReturn("instance-1");
         when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
 
-        registration = new InstanceRegistration();
+        registration = new InstanceRegistrationImpl();
         set("settings", settings);
         set("resolverFactory", factory);
         set("deployment", deployment);
@@ -217,7 +215,7 @@ class InstanceRegistrationTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = InstanceRegistration.class.getDeclaredField(field);
+        Field declared = InstanceRegistrationImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(registration, value);
     }

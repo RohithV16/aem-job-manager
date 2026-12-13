@@ -34,8 +34,12 @@ fi
 }
 
 cd "$ROOT"
+# -Dsonar.scm.disabled: this clone can be a partial clone (promisor), and jgit then fails with
+# MissingObjectException while computing blame. Blame only feeds new-code attribution on the
+# dashboard; the analysis itself does not need it.
 sonar-scanner \
   -Dsonar.host.url="$HOST" \
+  -Dsonar.scm.disabled=true \
   -Dsonar.coverage.jacoco.xmlReportPaths="$ROOT/core/target/site/jacoco/jacoco.xml" \
   -Dsonar.javascript.lcov.reportPaths="$ROOT/ui.frontend/coverage/lcov.info" \
   "$@"

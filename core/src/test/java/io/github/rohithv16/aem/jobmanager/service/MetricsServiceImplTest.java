@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -167,13 +166,13 @@ class MetricsServiceImplTest {
     private MetricsServiceImpl service() {
         MetricsServiceImpl service = new MetricsServiceImpl() {
             @Override
-            long now() {
+            public long now() {
                 return clock.get();
             }
         };
         inject(service, "settings", settings);
         inject(service, "resolverFactory", factory);
-        inject(service, "consoleMetrics", new ConsoleMetrics());
+        inject(service, "consoleMetrics", new ConsoleMetricsImpl());
         return service;
     }
 

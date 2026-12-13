@@ -43,6 +43,13 @@ So a deployment is: **one package (`all`) carrying one bundle and two content pa
 three modules are build steps, and removing any of them from the build breaks something even though
 none of them is deployed.
 
+Two directories sit beside the modules and are also not part of a deployment:
+
+| Directory | What it is |
+| --- | --- |
+| `load/` | The load-test harness and its own README; run it against a throwaway instance |
+| `ci/` | Helper scripts for CI (for example `quarantine-list.sh`); nothing here is packaged |
+
 ## Building only what the package needs
 
 ```bash
@@ -71,7 +78,10 @@ silently drops relative coverage paths.
 ## The website
 
 `site/` is the product page: static HTML, CSS and two PNGs, no build step and no external requests.
-It is deployed to Vercel by `.github/workflows/deploy-site.yml` on any change under `site/`.
+It is deployed to Vercel by `.github/workflows/deploy-site.yml` on any change under `site/`. The
+served URL is the Vercel project's domain (it is not recorded in this repository); the page itself
+links to `../docs/*`, which only resolves when the docs are served from the same root, so those
+links are intentionally kept in-page — the docs ship with the repository.
 
 GitHub Pages is not used: it does not serve **private** repositories on the Free plan. The Pages
 deployment would succeed, the artifact would be correct, and the URL would still 404 — a plan limit,

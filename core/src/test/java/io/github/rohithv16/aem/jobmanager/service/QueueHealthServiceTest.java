@@ -11,9 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.util.Calendar;
-import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -59,15 +57,15 @@ class QueueHealthServiceTest {
         when(queue.getConfiguration()).thenReturn(configuration);
         when(jobManager.getQueues()).thenReturn(List.of(queue));
 
-        service = new QueueHealthService() {
+        service = new QueueHealthServiceImpl() {
             @Override
-            long now() {
+            public long now() {
                 return clock.get();
             }
         };
         inject(service, "jobManager", jobManager);
         inject(service, "settings", settings);
-        inject(service, "metrics", new ConsoleMetrics());
+        inject(service, "metrics", new ConsoleMetricsImpl());
     }
 
     @Test
@@ -284,7 +282,7 @@ class QueueHealthServiceTest {
 
     private static void inject(Object target, String field, Object value) {
         try {
-            Field handle = QueueHealthService.class.getDeclaredField(field);
+            Field handle = QueueHealthServiceImpl.class.getDeclaredField(field);
             handle.setAccessible(true);
             handle.set(target, value);
         } catch (ReflectiveOperationException exception) {

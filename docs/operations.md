@@ -50,7 +50,7 @@ lockfile, so the frontend is reproducible without a global Node install.
 ## Local deployment
 
 ```bash
-# whole package
+# whole package — the profile lives in the `all` module, so run it from the repository root
 mvn clean install -PautoInstallSinglePackage
 
 # only the bundle
@@ -58,10 +58,17 @@ mvn clean install -PautoInstallBundle
 
 # only a content package
 mvn clean install -pl ui.apps -PautoInstallPackage
+
+# the same package into a local publish instance (port 4503 by default)
+mvn clean install -PautoInstallPackagePublish
 ```
 
 The default target is `http://localhost:4502`, user `admin`. Override with `-Daem.host=...` and
 `-Daem.port=...`. Never commit local credentials.
+
+Only the `all` package creates the `jcr:content/api` child nodes. A `-PautoInstallBundle` install
+updates the Java code and leaves the page without its endpoints — reinstall `all` when the console
+answers 404 for every `.model.json`.
 
 Manual upload:
 
@@ -184,7 +191,7 @@ There are five scheduled tasks. Four are registered **programmatically** with
 | --- | --- | --- | --- |
 | `audit.AuditRetentionTask` | Sling Scheduler whiteboard | `0 30 3 * * ?`, `runOn=SINGLE` | Purges audit day buckets older than `auditRetentionDays` |
 | `service.MetricsSamplerTask` | Programmatic (`scheduler.NOW(-1, interval)`) | `metricsIntervalSeconds` (default 60, clamped ≥ 15) | Calls `MetricsService.recordIfDue` so snapshots land without console traffic |
-| `service.ElevationExpiryTask` | Programmatic (`scheduler.NOW(300, 300)`) | Every 300 s | Deletes a lapsed elevation record and audits `EXPIRED` |
+| `service.ElevationExpiryTask` | Programmatic (`scheduler.NOW(300, 300)`) | Every 300 s | Clears a lapsed elevation record (properties only, the node stays) and audits `EXPIRED` |
 | `service.QuarantineSamplerTask` | Programmatic (`scheduler.NOW(-1, 60)`) | Every 60 s | Captures terminal failures into quarantine and evicts expired / over-ceiling records (F2.5) |
 | `service.InstanceRegistration` | Programmatic (`scheduler.NOW(5, 900)`) | Every 900 s | Writes this instance's bundle version and tier to `/var/aem-job-manager/instances/<slingId>`; the doctor compares them to detect author/publish version skew |
 
@@ -247,39 +254,33 @@ schedule` means the bundle is up but nothing samples — the charts freeze at th
 
 ## Observability (F6)
 
-### One line per API request
+### One line per API request — not implemented in 1.0
 
-Every request under `/content/.../jcr:content/api` (and the `/apps/aem-job-manager/content/...`
-form) passes through the request filter and produces exactly one JSON line on the
-`io.github.rohithv16.aem.jobmanager.access` logger. Bulk actions produce one line for the request
-plus the audit rows; job payloads are never logged.
+The design was one JSON line per request under `/content/.../jcr:content/api` on the
+`io.github.rohithv16.aem.jobmanager.access` logger. **The Sling request filter that produced it was
+removed**, and `RequestCorrelation.begin()`/`complete()` have no caller, so nothing is written to
+that logger today: `grep 'api.request' error.log` finds nothing.
 
-| Field | Meaning |
-| --- | --- |
-| `ts` | ISO-8601 instant |
-| `msg` | always `api.request` |
-| `requestId` | correlation id, also in the `X-AJM-Request-Id` response header and `audit.metadata.requestId` |
-| `actor` | request user id (`unknown` before authentication) |
-| `operation` | endpoint label from the fixed allowlist (`meta`, `list`, `action`, `queue`, `diagnostics`, …); `other` for anything unregistered |
-| `outcome` | `success` (2xx/3xx), `denied` (401/403), `client_error` (other 4xx), `error` (5xx), `unknown` |
-| `status` | HTTP status |
-| `durationMs` | wall time for the request |
-| `tier` | `author` / `publish` / `unknown` from the deployment probe |
-| `instanceId` | Sling instance id |
-| `path` | resource path only — the query string is not logged |
+What does still identify a request:
 
-The same values are in the MDC while the request runs (`ajmRequestId`, `ajmActor`,
-`ajmOperation`, `ajmOutcome`, `ajmDurationMs`, `ajmTier`, `ajmInstanceId`), so an application line
-logged during the request carries the id automatically.
+- `audit.metadata.requestId` on every audit row — the action rows (`STOP`, `RETRY`, `REMOVE`,
+  `REQUEUE`, `SCHEDULE`), the `FORBIDDEN` refusal and the SIEM/webhook record. This is the only
+  correlation id that exists in 1.0.
+- `audit.metadata.idempotencyKey`, when the client sent one.
 
 Client-supplied ids are accepted only as `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`; an unsafe value is
 replaced by a UUID (never echoed, never used as a path or node name).
 
 ```bash
-grep 'api.request' crx-quickstart/logs/error.log | tail -5
-# One request, three places:
+# The correlation that exists: audit rows for one request id
 grep '"requestId":"<id>"' crx-quickstart/logs/error.log
 ```
+
+Re-wiring this is confined to two places: call `RequestCorrelation.begin(request, response)` at the
+start of the servlet/exporter and `complete(...)` when it answers, and let the filter feed
+`ConsoleMetrics.api(...)`. Until then the `aem_jobmanager_api_calls_total` /
+`aem_jobmanager_api_duration_seconds_*` series stay at zero — see
+[docs/api.md](api.md#get-apimetricsmodelson-and-apimetricspron-f61).
 
 ### Metric store and the Prometheus endpoint
 
@@ -469,7 +470,7 @@ Two small stores live under `/var/aem-job-manager`, both written only by the ser
 | Path | Purpose |
 | --- | --- |
 | `/var/aem-job-manager/requests/<requestId>` | Idempotency record for `POST …/api/action`. Claimed `IN_PROGRESS` before the batch, completed `COMPLETED` with the serialised response. A replay returns the stored result; a claim older than 120 s is treated as abandoned so a dead pod cannot block the operator forever |
-| `/var/aem-job-manager/elevation` | The single break-glass record (`actor`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). `ElevationExpiryTask` removes it after the deadline and audits `EXPIRED` |
+| `/var/aem-job-manager/elevation` | The single break-glass record (`actor`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). `ElevationExpiryTask` clears its properties after the deadline and audits `EXPIRED`; the node is kept because deleting it needs `jcr:removeChildNodes` on `/var/aem-job-manager`, which the service users deliberately do not hold |
 | `/var/aem-job-manager/requests/quarantine/<fingerprint>/<jobId>` | Parked failure evidence (F2.5). `QuarantineSamplerTask` captures terminal failures every 60 s; `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records. It sits under `requests`, so the existing requests ACE covers it |
 
 Scheduled jobs have no store: `GET …/api/scheduled.model.json` reads
@@ -549,7 +550,7 @@ The author SDK writes to `crx-quickstart/logs/error.log`. The package logs under
 | Logger | What it tells you |
 | --- | --- |
 | `io.github.rohithv16.aem.jobmanager.api` | Servlet errors, request failures |
-| `io.github.rohithv16.aem.jobmanager.access` | One JSON line per API request (see the field table above); filter/audit failures at debug |
+| `io.github.rohithv16.aem.jobmanager.access` | Reserved for the per-request line; nothing writes to it in 1.0 (see §Observability) |
 | `io.github.rohithv16.aem.jobmanager.audit.sink` | One NDJSON audit record per line when the `logger` sink is enabled |
 | `...service.JobQueryServiceImpl` | JobManager query failures |
 | `...service.JobControlServiceImpl` | Stop/retry/remove/requeue failures |

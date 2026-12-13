@@ -32,7 +32,7 @@ class EdgeProbeTest {
     @BeforeEach
     void setUp() throws Exception {
         settings = mock(JobManagerSettings.class);
-        probe = new EdgeProbe();
+        probe = new EdgeProbeImpl();
         set("settings", settings);
     }
 
@@ -165,7 +165,7 @@ class EdgeProbeTest {
     private void reset() {
         server.stop(0);
         server = null;
-        probe = new EdgeProbe();
+        probe = new EdgeProbeImpl();
         try {
             set("settings", settings);
         } catch (Exception exception) {
@@ -174,7 +174,7 @@ class EdgeProbeTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = EdgeProbe.class.getDeclaredField(field);
+        Field declared = EdgeProbeImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(probe, value);
     }

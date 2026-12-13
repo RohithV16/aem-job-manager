@@ -59,6 +59,7 @@ import {
   useShellShortcuts,
 } from '../lib/keyboard';
 import {
+  adoptStoredState,
   jobDocumentTitle,
   normalizeTab,
   normalizeView,
@@ -363,11 +364,16 @@ describe('motion: preferences and the DOM is the truth', () => {
   });
 
   it('adopts a level a shared link carries and remembers it for the instance', async () => {
+    // A link written before motion moved to storage: adopting it is `adoptStoredState`'s job, and
+    // afterwards the preference is read from storage like any other.
     window.history.replaceState(null, '', '/?motion=off');
+    const route = adoptStoredState();
+    expect(route.filters).toBeDefined();
+    expect(window.location.search).toBe('');
+
     const { result } = renderHook(() => useMotionPreference('instance-1'));
     expect(result.current.requested).toBe('off');
-    expect(result.current.source).toBe('url');
-    await waitFor(() => expect(window.localStorage.getItem('ajm.instance-1.motion')).toBe('off'));
+    expect(result.current.source).toBe('stored');
   });
 
   it('adopts the stored level once the instance is known', async () => {
@@ -377,13 +383,14 @@ describe('motion: preferences and the DOM is the truth', () => {
     expect(result.current.source).toBe('stored');
   });
 
-  it('persists a deliberate choice to storage and the address bar', () => {
+  it('persists a deliberate choice to storage, not the address bar', () => {
     const { result } = renderHook(() => useMotionPreference('instance-1'));
     act(() => result.current.set('off'));
     expect(result.current.requested).toBe('off');
     expect(result.current.source).toBe('user');
     expect(window.localStorage.getItem('ajm.instance-1.motion')).toBe('off');
-    expect(window.location.search).toBe('?motion=off');
+    // The URL contract keeps only the open job, so a preference must not leak into it.
+    expect(window.location.search).toBe('');
   });
 });
 

@@ -4,6 +4,84 @@
 
 First enterprise release of AEM Job Manager.
 
+### Documentation and site — corrected against the code
+
+- **New developer documentation.** `docs/development.md` (day-one setup, deploy matrix, fast loops),
+  `docs/adding-an-api-endpoint.md`, `docs/adding-a-service.md`, `docs/testing.md`,
+  `docs/frontend.md`, `docs/library-consumers.md`, plus `CONTRIBUTING.md`, `SECURITY.md`,
+  `CODE_OF_CONDUCT.md` and a `docs/README.md` index. Before this, nothing explained how to add an
+  endpoint, a service or a UI view without reading the code.
+- **Claims that described removed machinery are gone.** `X-AJM-Request-Id` as a response header,
+  the `api.request` access-log line and the per-endpoint `api_calls_total` series were attributed to
+  a Sling request filter that no longer exists; the docs now say what is recorded (audit metadata,
+  sink and sampler counters) and what is not. The metric store keeps the label allowlists for the day
+  it is re-wired.
+- **`stateCounts`, `overall.scope`, the `id` alias, the inverted-range `400`, the non-integer audit
+  `limit`, and the scope-aware `topics[]`** are documented; `validStates` now shows all seven values
+  in the docs and in the SPA type (`StateFilter[]`), not five.
+- **Smaller corrections:** repoinit creates five service users and **no groups** (README said
+  "three role groups"); `allowedImsOrg` (README said `allowImsOrg`); elevation expiry **clears** the
+  record instead of deleting it (three docs said "deletes"); the dashboard has 17 `api` resources,
+  not 8; motion resolves from storage first and never mirrors into the URL; phase cards have a
+  fourth status (`FAILED`); `sort` accepts `topic`; the release workflow table names the real
+  secrets; `sonar-local.sh --no-start` and `MAVEN_OFFLINE` are documented.
+- **The product site lost its false claims.** Federation, tenant profiles and "shipped managed
+  groups" were described on `site/index.html` after being cut; the page now says 54 of 57 shipped and
+  why. The five `../docs/*` links 404ed on the deployed site (only `site/` is published) and are now
+  plain text pointing at the repository paths; the hero CTAs are in-page anchors. The scope selector,
+  status chips and Scheduled/Parked tabs are named, and the action table has its `SCHEDULE` row.
+- **Two code defects the review surfaced:** `topicsToOffer` seeded from the whole configured
+  catalogue before narrowing, so a `vendor:` scope could offer other vendors' topics; the frontend
+  `validStates` type could not express `GIVEN_UP`/`DROPPED`. Both fixed.
+
+### Changed — console state lives in storage; the URL carries the open job
+
+- Filters (all 17 dimensions), the triage view and the motion preference moved from the query string
+  to `localStorage` (`aem.jobmanager.filters`, `…view`, `…motion`), so the address bar keeps exactly
+  one console-owned parameter — `?job=<id>` — plus the tab hash. A filter set is a working preference,
+  not a linkable fact; opening a job still is.
+- Values are stored as `{ v, value }` and validated by round-tripping through `parseFilters`, so a
+  hand-edited or older value falls back per field instead of poisoning the query. Storage that throws
+  (private mode, quota) degrades to defaults without an error.
+- A link written under the old contract is adopted once — its filters, view and motion are persisted,
+  then removed from the address bar — so existing bookmarks keep working and the new contract holds
+  from the second render on.
+- The first visit stays pristine (no state chips pre-selected); persistence only changes a returning
+  visit. Documented in [docs/console-state.md](docs/console-state.md).
+
+### Fixed — scope, elevation and the queue banner
+
+- **`scope=all` now offers the topics it is showing.** The topic filter was built from the configured
+  catalogue only, so selecting "platform" listed the application's topics while the table showed
+  platform rows (`ref-updater/delete`, `com/adobe/...`) that could not be selected. `topics[]` now
+  follows the scope: everything the job manager reports under `all`, only the scanned topics under
+  `custom`/`vendor:`.
+- **Elevation expiry no longer fails with `OakAccess0000`.** `expireIfDue()` deleted the record node,
+  which needs `jcr:removeChildNodes` on `/var/aem-job-manager` — a permission the service users
+  deliberately do not have (it would allow deleting the audit tree). It now clears the record's
+  properties, which the existing write permission on the node covers; `readState` already reads an
+  empty record as "no elevation".
+- **A finished job is no longer told it is queued.** The detail banner ("Not processing now · waiting
+  behind N jobs") is suppressed for terminal jobs, where the API's `queueState.explanation` describes
+  a queue the job has already left.
+
+### Added — `PhaseLog`, the phase line as a published contract
+
+- The `Phase N: text` format a job writes into its progress log and the console reads back now lives
+  in one exported class, `io.github.rohithv16.aem.jobmanager.api.PhaseLog`: `line(int, String)`
+  writes a conforming line, `parse(String)` reads one with the rules the console applies, and
+  `JobMapper.phases(...)` uses that same parser instead of its own copy of the regex.
+- Because it is in the exported `api` package, a producing bundle depends on it like any other API
+  (`io.github.rohithv16:aem-job-manager.core`, `provided`) rather than re-implementing the format or
+  guessing at it.
+- Parsing is stricter where it was wrong: `Phase 1234567890: …` no longer parses as phase 123456789,
+  and `Phase 0` is not a phase (a card numbered 0 sorts before every real stage). En/em dashes are
+  accepted as separators. Newlines are folded onto one line when writing.
+- Documented in [docs/phase-log-format.md](docs/phase-log-format.md): the grammar, accepted and
+  ignored examples, status derivation, the two card sources (log lines vs synthesised `Step N of M`),
+  the `JobExecutionContext.log` API-generation split and the reflective fallback, and how to verify
+  with `includeDetails=true`.
+
 ### Changed — owner corrections (scope, groups, audit, views)
 
 - **Scope honesty.** `scope=custom` now means *this console's configured topics*, nothing more. With
@@ -49,6 +127,21 @@ First enterprise release of AEM Job Manager.
   browser: the OS `prefers-color-scheme` is no longer consulted, so a dark desktop does not hand
   the console a dark table unasked. An explicit choice with the header toggle is still remembered
   per browser and still wins.
+
+### Changed — package layout and interfaces
+
+- **One concern per package, every collaborator behind an interface.** The `api` package held 34
+  classes in one flat namespace — models, servlets, plumbing and the endpoint catalogue — while 22
+  of the 28 `service` types were concrete classes the endpoints injected directly. Classes are now
+  grouped by **type**: `api.servlet` (every servlet), `api.model` (every Sling Models exporter),
+  `api.support` (`ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`,
+  `RequestCorrelation`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy`), `api.service`
+  (`ConsoleContext` and its implementation), and `service` holding every service interface beside
+  its implementation. Elevation grant and revoke are one `ElevationServlet` (POST, DELETE). Tests
+  live beside what they test. Callers kept their names, so no consumer code changed.
+- **`ApiRequestFilter` is gone.** Its three behaviours — the `X-Request-Id` correlation header,
+  the per-request metric increments and the audit row for every 401/403 refusal — are removed:
+  refusals are recorded by the endpoint that refuses, and metrics now come only from the sampler.
 
 ### Changed — release engineering
 

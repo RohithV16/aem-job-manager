@@ -122,15 +122,15 @@ class QueueHealthServiceBoardTest {
 
     private QueueHealthService service(JobManager jobManager, JobManagerSettings settings)
             throws Exception {
-        QueueHealthService service = new QueueHealthService() {
+        QueueHealthService service = new QueueHealthServiceImpl() {
             @Override
-            long now() {
+            public long now() {
                 return clock.get();
             }
         };
         inject(service, "jobManager", jobManager);
         inject(service, "settings", settings);
-        inject(service, "metrics", new ConsoleMetrics());
+        inject(service, "metrics", new ConsoleMetricsImpl());
         return service;
     }
 

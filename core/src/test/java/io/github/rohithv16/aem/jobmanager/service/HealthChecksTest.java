@@ -55,7 +55,7 @@ class HealthChecksTest {
 
     @Test
     void aPlatformReportThatThrowsIsAHealthCheckError() throws Exception {
-        PlatformHealthCheck check = new PlatformHealthCheck();
+        PlatformHealthCheck check = new PlatformHealthCheckImpl();
         ConsoleHealthService health = mock(ConsoleHealthService.class);
         when(health.report()).thenThrow(new IllegalStateException("bundle stopping"));
         inject(check, "health", health);
@@ -95,7 +95,7 @@ class HealthChecksTest {
 
     @Test
     void aReadinessCheckThatCannotRunIsAHealthCheckError() throws Exception {
-        ReadinessHealthCheck check = new ReadinessHealthCheck();
+        ReadinessHealthCheck check = new ReadinessHealthCheckImpl();
         ReadinessService readiness = mock(ReadinessService.class);
         when(readiness.report(any())).thenThrow(new IllegalStateException("no resolver"));
         inject(check, "readiness", readiness);
@@ -112,7 +112,7 @@ class HealthChecksTest {
 
     @Test
     void theReadinessCheckOpensItsResolverThroughTheReadSubservice() throws Exception {
-        ReadinessHealthCheck check = new ReadinessHealthCheck();
+        ReadinessHealthCheck check = new ReadinessHealthCheckImpl();
         ReadinessService readiness = mock(ReadinessService.class);
         when(readiness.report(any())).thenReturn(new ReadinessService.Report("PASS", 0, 0, 0,
                 "2026-12-11T00:00:00Z", List.of()));
@@ -132,7 +132,7 @@ class HealthChecksTest {
     // --- fixtures -------------------------------------------------------------------------------
 
     private static PlatformHealthCheck platform(List<ConsoleHealthService.Row> rows) throws Exception {
-        PlatformHealthCheck check = new PlatformHealthCheck();
+        PlatformHealthCheck check = new PlatformHealthCheckImpl();
         ConsoleHealthService health = mock(ConsoleHealthService.class);
         when(health.report()).thenReturn(new ConsoleHealthService.Report("FAIL", 0, 1, 0,
                 "2026-12-11T00:00:00Z", rows));
@@ -141,7 +141,7 @@ class HealthChecksTest {
     }
 
     private static ReadinessHealthCheck readiness(ReadinessService.Report report) throws Exception {
-        ReadinessHealthCheck check = new ReadinessHealthCheck();
+        ReadinessHealthCheck check = new ReadinessHealthCheckImpl();
         ReadinessService readiness = mock(ReadinessService.class);
         when(readiness.report(any())).thenReturn(report);
         JobManagerSettings settings = mock(JobManagerSettings.class);

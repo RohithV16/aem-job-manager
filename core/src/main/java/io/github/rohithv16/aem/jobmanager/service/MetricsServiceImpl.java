@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.Optional;
 
 /**
  * Writes at most one snapshot per configured interval, driven by {@link MetricsSamplerTask}
@@ -175,7 +176,7 @@ public class MetricsServiceImpl implements MetricsService {
      * Test seam: the current time in epoch millis. Unit tests override this to move the clock
      * without sleeping.
      */
-    long now() {
+    public long now() {
         return System.currentTimeMillis();
     }
 
@@ -260,12 +261,12 @@ public class MetricsServiceImpl implements MetricsService {
     }
 
     private ResourceResolver serviceResolver() {
-        try {
-            return resolverFactory.getServiceResourceResolver(
-                    Map.of(ResourceResolverFactory.SUBSERVICE, settings.writeSubservice()));
-        } catch (Exception exception) {
-            LOG.debug("Metrics service resolver unavailable", exception);
+        Optional<ResourceResolver> opened =
+                ServiceResolvers.tryOpen(resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
+            LOG.debug("Metrics service resolver unavailable");
             return null;
         }
+        return opened.get();
     }
 }

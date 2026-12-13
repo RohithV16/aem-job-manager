@@ -1,6 +1,8 @@
 # Release readiness
 
-Written after the last feature landed and the full gate was re-run on a quiet tree. Every number
+A **dated snapshot** of one full gate run on a quiet tree, kept as evidence rather than as a live
+dashboard: the counts below are from that run, not from today. Current figures come from the
+badges in the README and from `mvn -o -B -ntp clean verify` / `npm run test:coverage`. Every number
 below comes from a command that was actually executed; every limitation is one that was observed or
 could not be exercised in this environment.
 
@@ -8,12 +10,12 @@ could not be exercised in this environment.
 
 | | |
 | --- | --- |
-| Features | **57 of 57** across 8 phases (`docs/plans/`, all rows DONE) |
+| Features | **54 of 57** across 8 phases — federation (F8.10), the extension SPI (F8.9) and tenant profiles (F5.5) were removed before release (`docs/plans/`) |
 | Core tests | **876**, 0 failures, 0 errors (`mvn -o -B -ntp -pl core clean verify`) |
 | Frontend tests | **427** across 35 files, `tsc --noEmit` clean (`vitest run --coverage`) |
-| Coverage | Java **90.1%** lines (8,194/9,095); frontend **90.2%** lines / 88.1% statements / 80.5% branches. JaCoCo floors in `coverage-baseline.properties`, vitest thresholds in `vitest.config.ts`. |
+| Coverage | Java **90.1%** lines (8,194/9,095); frontend **90.2%** lines / 88.1% statements / 80.5% branches. The enforced JaCoCo floors are in `core/pom.xml` (not in `coverage-baseline.properties`, which is the written record); vitest thresholds are in `vitest.config.ts`. |
 | Architecture | `ArchitectureRulesTest` 4/4 in **0.2 s** — source scans: no `sling.servlet.paths`, servlets declare resource types, resolver access confined, layer-dependency allowlist |
-| Contract | `DtoContractTest` + `dtoContract.test.ts` agree on 23 mapped fields |
+| Contract | `DtoContractTest` + `dtoContract.test.ts` agree on every field pair in `contract/dto-contract.json` (the test asserts per-DTO equality, so the file is the count) |
 | Working tree | **Uncommitted, by design.** Nothing was committed at any point in this work. |
 
 ## Review trail

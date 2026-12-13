@@ -32,7 +32,7 @@ class PeriodicTasksTest {
 
     @Test
     void theElevationExpiryAuditsTheLapsedGrant() throws Exception {
-        ElevationExpiryTask task = new ElevationExpiryTask();
+        ElevationExpiryTask task = new ElevationExpiryTaskImpl();
         ElevationService elevation = mock(ElevationService.class);
         AuditService audit = mock(AuditService.class);
         ElevationService.State lapsed = new ElevationService.State("grant-1", "admin", "incident",
@@ -53,7 +53,7 @@ class PeriodicTasksTest {
 
     @Test
     void anElevationThatHasNotLapsedWritesNothingAndAFailureIsSwallowed() throws Exception {
-        ElevationExpiryTask task = new ElevationExpiryTask();
+        ElevationExpiryTask task = new ElevationExpiryTaskImpl();
         ElevationService elevation = mock(ElevationService.class);
         AuditService audit = mock(AuditService.class);
         when(elevation.expireIfDue()).thenReturn(null);
@@ -69,7 +69,7 @@ class PeriodicTasksTest {
 
     @Test
     void theExpiryTaskSchedulesItselfAndUnschedulesOnlyWhenScheduled() throws Exception {
-        ElevationExpiryTask task = new ElevationExpiryTask();
+        ElevationExpiryTask task = new ElevationExpiryTaskImpl();
         Scheduler scheduler = mock(Scheduler.class);
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(ElevationExpiryTask.JOB_NAME)).thenReturn(options);
@@ -87,7 +87,7 @@ class PeriodicTasksTest {
 
     @Test
     void aSchedulerThatRefusesOrThrowsDoesNotStopTheExpiryTask() throws Exception {
-        ElevationExpiryTask task = new ElevationExpiryTask();
+        ElevationExpiryTask task = new ElevationExpiryTaskImpl();
         Scheduler scheduler = mock(Scheduler.class);
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(any())).thenReturn(options);
@@ -108,7 +108,7 @@ class PeriodicTasksTest {
 
     @Test
     void theQuarantineSamplerSweepsAndReportsTheCount() throws Exception {
-        QuarantineSamplerTask task = new QuarantineSamplerTask();
+        QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
         QuarantineService quarantine = mock(QuarantineService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.quarantineRetentionDays()).thenReturn(14);
@@ -123,7 +123,7 @@ class PeriodicTasksTest {
 
     @Test
     void theSamplerDoesNothingWhenRetentionIsOffOrTheSettingsAreMissing() throws Exception {
-        QuarantineSamplerTask task = new QuarantineSamplerTask();
+        QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
         QuarantineService quarantine = mock(QuarantineService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.quarantineRetentionDays()).thenReturn(0);
@@ -140,7 +140,7 @@ class PeriodicTasksTest {
 
     @Test
     void aFailingSweepIsLoggedNotThrown() throws Exception {
-        QuarantineSamplerTask task = new QuarantineSamplerTask();
+        QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
         QuarantineService quarantine = mock(QuarantineService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.quarantineRetentionDays()).thenReturn(14);
@@ -156,7 +156,7 @@ class PeriodicTasksTest {
 
     @Test
     void theSamplerSchedulesMinutelyAndUnschedulesOnlyWhenScheduled() throws Exception {
-        QuarantineSamplerTask task = new QuarantineSamplerTask();
+        QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
         Scheduler scheduler = mock(Scheduler.class);
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(QuarantineSamplerTask.JOB_NAME)).thenReturn(options);
@@ -174,7 +174,7 @@ class PeriodicTasksTest {
 
     @Test
     void aRejectedOrBrokenScheduleIsAWarnNotAFailure() throws Exception {
-        QuarantineSamplerTask task = new QuarantineSamplerTask();
+        QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
         Scheduler scheduler = mock(Scheduler.class);
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(eq(QuarantineSamplerTask.JOB_NAME))).thenReturn(options);

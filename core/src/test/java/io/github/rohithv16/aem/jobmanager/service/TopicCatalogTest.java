@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.util.TopicLabels;
+
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.event.jobs.consumer.JobConsumer;
@@ -21,7 +23,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -40,7 +41,7 @@ class TopicCatalogTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        catalog = new TopicCatalog();
+        catalog = new TopicCatalogImpl();
         settings = mock(JobManagerSettings.class);
         vendors = mock(VendorRegistry.class);
         bundleContext = mock(BundleContext.class);
@@ -329,7 +330,7 @@ class TopicCatalogTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = TopicCatalog.class.getDeclaredField(field);
+        Field declared = TopicCatalogImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(catalog, value);
     }

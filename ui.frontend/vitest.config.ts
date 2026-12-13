@@ -13,7 +13,8 @@ export default defineConfig({
     // never aspirational. A regression below these fails `npx vitest run --coverage`.
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'json-summary', 'html'],
+      // `lcov` is what scripts/sonar.sh feeds to SonarQube; without it the local scan aborts.
+      reporter: ['text', 'json-summary', 'html', 'lcov'],
       reportsDirectory: 'coverage',
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/test/**', 'src/**/*.test.{ts,tsx}', 'src/main.tsx', 'src/api/mock.ts'],

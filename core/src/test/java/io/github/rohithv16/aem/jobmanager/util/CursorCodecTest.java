@@ -1,6 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.util;
 
-import io.github.rohithv16.aem.jobmanager.api.ApiException;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.service.JobQuery;
 import org.junit.jupiter.api.Test;
 

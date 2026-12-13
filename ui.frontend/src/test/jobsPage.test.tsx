@@ -7,6 +7,7 @@ import type {
 } from '../api/types';
 import { JobsPage } from '../components/JobsPage';
 import { defaultFilters, type Filters } from '../lib/urlState';
+import { capabilities } from './fixtures';
 
 /**
  * `JobsPage` on its own: selection, the confirm dialog and its dry-run plan, the segments, the
@@ -14,45 +15,15 @@ import { defaultFilters, type Filters } from '../lib/urlState';
  * the hooks and the query cache are the real ones.
  */
 
-vi.mock('../api/client', () => ({
-  fetchMeta: vi.fn(),
-  fetchJobs: vi.fn(),
-  fetchJob: vi.fn(),
-  fetchStats: vi.fn(),
-  fetchAudit: vi.fn(),
-  fetchScheduled: vi.fn(),
-  fetchQuarantine: vi.fn(),
-  fetchQueue: vi.fn(),
-  fetchDiagnostics: vi.fn(),
-  fetchHealth: vi.fn(),
-  postAction: vi.fn(),
-  planAction: vi.fn(),
-  purgeAudit: vi.fn(),
-  redrive: vi.fn(),
-  cancelSchedule: vi.fn(),
-  grantElevation: vi.fn(),
-  revokeElevation: vi.fn(),
-  newRequestId: () => 'req-bulk',
-  auditCsvUrl: (params: Record<string, unknown>) =>
-    `/api/audit.csv?${new URLSearchParams(
-      Object.entries(params).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]),
-    ).toString()}`,
-  apiBase: '/api',
-  exportBase: '/api',
-  isMockMode: () => false,
-  JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
-  ApiError: class ApiError extends Error {},
-}));
+// One shared client mock (src/test/apiClientMock.ts); the factory is hoisted, so the
+// module is imported dynamically.
+vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/api', newRequestId: () => 'req-bulk' }));
 
 import {
   cancelSchedule, fetchJob, fetchJobs, fetchQuarantine, fetchScheduled, fetchStats, planAction,
   postAction, redrive,
 } from '../api/client';
 
-const capabilities = {
-  role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
-  canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
-};
 
 const summary: Summary = { total: 3, active: 1, queued: 0, succeeded: 1, failed: 1, stopped: 0 };
 
@@ -241,6 +212,27 @@ const ready = () => screen.findByRole('checkbox', { name: 'Select all visible jo
 const bulkBar = () => screen.getByRole('group', { name: 'Selection actions' });
 
 describe('selecting rows', () => {
+  it('keeps the other state counts when one chip is selected', async () => {
+    // Reported bug: selecting Failed reset Succeeded/Queued to 0 in the KPI strip, because the strip
+    // was fed the filtered summary. The chips are facets — each must keep saying what selecting it
+    // would show, while the footer still reports the filtered total.
+    jobsMock.mockResolvedValue(listResponse({
+      jobs: [jobs[0]],
+      summary: { total: 1, active: 0, queued: 0, succeeded: 0, failed: 1, stopped: 0 },
+      stateCounts: { total: 9, active: 2, queued: 3, succeeded: 1, failed: 1, stopped: 2 },
+    }));
+
+    renderPage();
+    await ready();
+
+    const strip = screen.getByRole('region', { name: 'Job summary' });
+    expect(within(strip).getByRole('button', { name: /Succeeded: 1\./ })).toBeInTheDocument();
+    expect(within(strip).getByRole('button', { name: /Queued: 3\./ })).toBeInTheDocument();
+    expect(within(strip).getByRole('button', { name: /Active: 2\./ })).toBeInTheDocument();
+    // The footer keeps describing the query that was actually run.
+    expect(screen.getByText(/Showing/).parentElement?.textContent).toContain('1');
+  });
+
   it('shows the bulk bar only once something is selected', async () => {
     renderPage();
     await ready();
@@ -523,6 +515,13 @@ describe('the scheduled and parked segments', () => {
     expect(await screen.findByText('Two jobs are waiting.')).toBeInTheDocument();
     expect(await screen.findByRole('table', { name: 'Scheduled jobs' })).toBeInTheDocument();
 
+    // Regression: .ajm-table__row is position:absolute for the virtualised job list, so a plain row
+    // in this table paints outside the 34px box and the tab looks empty. Only the --static modifier
+    // puts a row back in flow.
+    const scheduledRow = screen.getAllByRole('row').find((row) => row.textContent?.includes('Payments Import'));
+    expect(scheduledRow).toBeDefined();
+    expect(scheduledRow?.className).toContain('ajm-table__row--static');
+
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     const dialog = await screen.findByRole('dialog', { name: /Cancel schedule for Payments Import/ });
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'no longer needed' } });
@@ -552,6 +551,9 @@ describe('the scheduled and parked segments', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Parked/ }));
     expect(await screen.findByText('redriven')).toBeInTheDocument();
+    // Same regression as the scheduled table: parked rows must be in flow to be visible at all.
+    const parkedRow = screen.getAllByRole('row').find((row) => row.textContent?.includes('redriven'));
+    expect(parkedRow?.className).toContain('ajm-table__row--static');
     expect(screen.getByRole('table', { name: 'Parked failures' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Redrive' }));

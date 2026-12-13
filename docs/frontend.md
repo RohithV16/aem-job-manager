@@ -1,0 +1,291 @@
+# Frontend
+
+The React console: how it is organised, where data comes from, where state lives, and where a new
+field, hook, view or tab belongs. One sentence to hold onto: **the address bar names what you are
+looking at, `localStorage` remembers how you got there** (the full split is in
+[console-state.md](./console-state.md)).
+
+React 19 + TypeScript, TanStack Query for all server state, TanStack Virtual for the job table, no
+router library (routing is `lib/route.ts` over `history`), no CSS framework. The build is a single
+IIFE bundle that ships inside an AEM clientlib.
+
+## Directory roles
+
+| Path | Contains | Notes |
+| --- | --- | --- |
+| `src/api/client.ts` | Every HTTP call, the `ApiError` class, `jobQueryString`, the CSV/export URL builders | The only module that calls `fetch` |
+| `src/api/types.ts` | The TypeScript mirror of `JobDtos` — interfaces consumed by the contract fixture | Renames here fail `src/test/dtoContract.test.ts` |
+| `src/api/mock.ts` | Hand-written responses used when the URL has `?mock` | Lazily imported, so it is not in the production path |
+| `src/hooks.ts` | **All** query and mutation hooks, in one file (there is no `hooks/` directory) | ~375 lines; query keys, polling policies and invalidation all live here |
+| `src/lib/*` | Pure logic, one concern per module: `route`, `urlState`, `views`, `motion`, `columns`, `triage`, `format`, `cursor`, `selection`, `palette`, `actions`, `storage`, `announce`, `clipboard`, `keyboard`, `observability`, `rowmarks`, `topology`, `query` | Each has a co-located `*.test.ts` (except `query.ts` and `storage.ts`, covered indirectly) |
+| `src/components/*` | One component per file, `.ajm-` class names | `App.tsx` is the shell; `JobsPage.tsx` (1.4k lines) owns the list, filters, triage lane, views and the drawer mount |
+| `src/styles.css` | The single stylesheet, tokens included | 3.5k lines, ~550 rule blocks |
+| `src/test/*` | Vitest suites, `setup.ts`, `fixtures.ts`, `apiClientMock.ts` | See [testing.md](./testing.md) |
+
+`src/lib` is where logic goes, `src/components` is where it is rendered. A piece of behaviour that a
+test should be able to call without React belongs in `lib/`: this is why `columns.ts` owns the grid
+template, `triage.ts` owns the lane definitions and `query.ts` owns the single `Filters` →
+`JobQueryParams` mapping.
+
+## Data flow
+
+```
+window.location ──lib/route.ts──► RouteState {tab, filters, jobId, view}
+                                        │
+App.tsx ──useMeta/useHealth─────────────┤
+    └──► JobsPage ──useJobs(filters)──► hooks.ts ──► api/client.ts ──► .model.json / POST servlets
+                          └── JobsPage renders JobTable, Filters, TriageLane, ViewBar, JobDetailPage
+```
+
+* **Route state** is parsed once by `useRoute()` (`lib/route.ts`) and passed down as props; components
+  never read `window.location` themselves except through `lib/route.ts` and `lib/motion.ts`.
+* **Server state** is TanStack Query only. There is no Redux/Zustand, and no component keeps a copy of
+  a server response in `useState` except as a derived, memoised projection.
+* **Preferences** (filters, triage view, motion, theme, refresh interval, columns, density, announcer)
+  live in `localStorage` behind helpers, never inline in a component.
+
+## Adding an API field
+
+Five files, in this order. The Java side is in [testing.md](./testing.md#worked-example-add-a-field-to-topic);
+the frontend half is steps 3–4 here.
+
+1. **`src/api/types.ts`** — add the field to the interface, optional (`field?: T`) unless the server
+   always sends it. `Capabilities`, `Job`, `ListResponse`, `Meta`, `Stats` are the big ones.
+2. **`src/api/client.ts`** — only if the field needs a new request parameter or a new endpoint. For a
+   response-only field there is nothing to do: `request<T>()` returns the parsed JSON body typed as
+   `T`, so the interface is the contract.
+3. **`src/hooks.ts`** — if the field affects caching or polling, change the query key or the
+   `refetchInterval` function there, not in a component.
+4. **Component** — read it. Guard derived UI on the capability/flags the server already sends rather
+   than re-deriving rules: `lib/actions.ts` renders `allowedActions` and `blockedReasons` and never
+   recomputes them, because a second copy of the policy is how the console used to show a button the
+   endpoint would refuse.
+5. **`contract/dto-contract.json`** — if the field is on a DTO, the fixture entry changes too, or
+   `dtoContract.test.ts` fails.
+
+`?mock` mode exists for frontend work without an instance: `api/mock.ts` returns shaped responses for
+every fetch. It is excluded from coverage, and `isMockMode()` is exported so a component can tell.
+
+## Adding a hook
+
+Hooks live in `src/hooks.ts`, one per endpoint plus one per mutation. Conventions:
+
+* **Query key = resource + parameters.** `['meta']`, `['health']`, `['queue']`, `['diagnostics']`,
+  `['scheduled']`, `['quarantine']` are singletons; `['jobs', params]`, `['stats', params]`,
+  `['audit', params]`, `['job', id]` carry the parameters in the key so a filter change is a new cache
+  entry. A mutation invalidates by the *first* key element, so `['jobs']` covers every parameter set.
+* **`retry: 0` on reads.** A failed poll must not add latency to the next one; the UI shows the error.
+* **Polling is a function of visibility and of what the payload says**, never a fixed timer:
+
+```ts
+export function useQueue() {
+  return useQuery({
+    queryKey: ['queue'],
+    queryFn: fetchQueue,
+    staleTime: 15_000,
+    refetchInterval: () => (document.hidden ? false : 30_000),
+    retry: 0,
+  });
+}
+
+export function useJob(id: string | null, autoRefresh = 0) {
+  return useQuery({
+    queryKey: ['job', id],
+    queryFn: () => fetchJob(id as string),
+    enabled: Boolean(id),
+    // No keepPreviousData here on purpose: carrying the previous job into the drawer would show
+    // another job's actions while the next detail loads.
+    refetchInterval: (query) => {
+      if (autoRefresh <= 0 || document.hidden) return false;
+      const job = query.state.data;
+      if (!job || job.terminal) return false;
+      return 4_000;
+    },
+    refetchIntervalInBackground: false,
+  });
+}
+```
+
+  `useMeta` polls at 30 s *only while an elevation grant is live*;
+  `useJobs` does not use the query's own interval at all — it runs a page-chain refresh in an effect so
+  every loaded page is refreshed with its own cursor (see the `useJobs` javadoc);
+  `useDiagnostics` is `enabled`-gated because it is an administrator-only probe.
+* **Mutations invalidate; they do not patch the cache.**
+
+```ts
+export function useJobAction() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ action, jobIds, reason, at, requestId }) =>
+      postAction(action, jobIds, reason, at, { requestId }),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      void queryClient.invalidateQueries({ queryKey: ['stats'] });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+      variables.jobIds.forEach((id) => { void queryClient.invalidateQueries({ queryKey: ['job', id] }); });
+    },
+  });
+}
+```
+
+* **Errors are `ApiError`.** `request()` throws `new ApiError(status, code, message)` with the server's
+  `error.code` (or `HTTP_<status>` when the body has none), so a caller branches on `status` and
+  `code`, not on message text. `App.tsx` maps 401 to the sign-in screen and shows `message` for 5xx;
+  the elevation dialog shows `error instanceof ApiError ? error.message : "The elevation failed."`.
+* **Mutating requests carry CSRF.** `request()` fetches `/libs/granite/csrf/token.json`, caches the
+  token for ten minutes, retries once on a 403 for a non-GET, and never retries a GET.
+
+## Adding a filter dimension
+
+`lib/urlState.ts` owns the `Filters` interface, `defaultFilters` and `FILTER_KEYS`; `lib/query.ts`
+owns the mapping to the request. To add `dimension`:
+
+1. `Filters` + `defaultFilters` in `lib/urlState.ts`.
+2. `filtersToQuery` / `filtersFromQuery` so it round-trips through the address bar and a saved view.
+3. `FILTER_KEYS` so the delete-and-rewrite pass clears it.
+4. `jobQueryFor` in `lib/query.ts` — and only if the endpoint accepts it. Dimensions the endpoint
+   cannot filter on (`owner`, `slaOnly`, `site`) deliberately stay client-side refinements of the
+   loaded window; inventing a server parameter for them would be a filter that does nothing.
+5. A control in `Filters.tsx` that calls `onFilters`.
+
+`sameFilters` compares the *serialised* query, so a new dimension automatically counts as a change —
+that is why the comparison is not a hand-written field list.
+
+## Adding a view
+
+A **view** is a named filter preset, not a server object. Two kinds:
+
+* **Built-in** — add an entry to `BUILTIN_VIEWS` in `lib/views.ts`. The id must match the route's
+  `VIEW_PATTERN` (`^[a-z0-9][a-z0-9-]{0,31}$`); `applyViewFilters` keeps the current scope, so a view
+  applied while looking at one vendor stays on that vendor.
+* **Saved** — created by the operator and stored in this browser under `ajm.<instanceId>.views`
+  (`readSavedViews`/`writeSavedViews`, cap `MAX_SAVED_VIEWS = 12`, name cap 40 chars). Nothing to add
+  in code.
+
+`ViewBar` renders `allViews(saved)` and marks one `aria-current="page"`; the command palette picks the
+same list up from `allViews` in `App.tsx`, so a new built-in appears in both places with no extra
+wiring. The route carries `?view=<id>` alongside the expanded filters: the id names the view, the
+filters do the work, so a shared link shows the same rows for someone who never saved it.
+
+## Adding a tab
+
+Four places, and one of them is automatic:
+
+1. **`lib/route.ts`** — add the id to `TABS` (`['jobs', 'audit', 'about'] as const`). `Tab`,
+   `normalizeTab` and `hashForTab` derive from it, so `#/your-tab` starts parsing immediately.
+2. **`components/Header.tsx`** — the `tabs` array (line ~59) with its label, plus the capability gate
+   if only some roles may see it (`audit` is gated on `meta.capabilities.canViewAudit`).
+3. **`App.tsx`** — the render branch (`tab === 'audit' ? <AuditView .../> : ...`). The default branch
+   renders `JobsPage`.
+4. **Nothing else** — the command palette iterates `TABS`, so "Go to <tab>" appears for free.
+
+A new *section inside* the jobs tab is different: `JobsPage.tsx` owns the table, the filters, the
+triage lane and the drawer; `JobDetailPage.tsx` owns the detail tabs (`phases`, `logs`, `properties`)
+and holds them in local `useState`, because that choice is not worth a URL entry.
+
+## Storage rules
+
+Two namespaces, and which one you use depends on the lifetime of the value.
+
+| Key | Encoding | Written by | Read by |
+| --- | --- | --- | --- |
+| `aem.jobmanager.filters` | `{ v: 1, value: <Filters> }` | `lib/urlState.ts` via `lib/storage.ts` | `lib/urlState.ts` |
+| `aem.jobmanager.view` | `{ v: 1, value: "<view id>" }` | `lib/route.ts` | `lib/route.ts` |
+| `aem.jobmanager.motion` | `{ v: 1, value: "full" \| "subtle" \| "off" }` | `lib/motion.ts` | `lib/motion.ts` |
+| `aem.jobmanager.theme` | plain `light` \| `dark` | `App.tsx` | `App.tsx` |
+| `aem.jobmanager.refresh` | plain integer seconds | `App.tsx` | `App.tsx` |
+| `ajm.<instanceId>.motion` | plain level string | `lib/motion.ts` | `lib/motion.ts` |
+| `ajm.<instanceId>.views` | JSON array of saved views | `lib/views.ts` | `lib/views.ts` |
+| `ajm.<instanceId>.columns` | JSON array of column ids | `lib/columns.ts` | `lib/columns.ts` |
+| `ajm.<instanceId>.density` | plain `comfortable` \| `compact` | `lib/columns.ts` | `lib/columns.ts` |
+| `ajm.<instanceId>.announce` | plain `on` \| `off` | `lib/announce.ts` | `lib/announce.ts` |
+
+Rules that follow from that table:
+
+* **The `{v, value}` envelope belongs to `lib/storage.ts`** (`readStored`/`writeStored`/`removeStored`,
+  `STORAGE_VERSION = 1`). It is used for the three console-wide preferences that can be re-read by
+  more than one module. A value from a different version is ignored, not half-read.
+* **Theme and refresh are the exceptions**: `App.tsx` reads and writes them as plain strings directly
+  (`window.localStorage.getItem(THEME_KEY)`), because they are shell state with a single scalar value
+  and an explicit whitelist — `[0, 5, 10, 30, 60].includes(stored) ? stored : 30` for the refresh
+  interval, `=== 'dark' ? 'dark' : 'light'` for the theme. There is no shape to version.
+* **Anything that can differ between two consoles on one origin is instance-scoped**, keyed
+  `ajm.<instanceId>.…` and defaulting to `unknown` when meta has not loaded. Saved views, column
+  layout, density, the announcer and the per-instance motion preference are in this family.
+* **Never throw.** Every accessor is wrapped in `try/catch` and falls back to a default: Safari private
+  mode, a full disk and a hand-edited value all throw from `localStorage`, and none of them is a reason
+  for the console to stop loading.
+* **No `storage` events.** A change in one tab does not re-filter another: an operator watching a live
+  queue should not have it move underneath them.
+
+A new preference: if it can differ per instance, add a `…StorageKey(instanceId)` helper next to its
+owner (the `ajm.` family); if it is console-wide and structured, add a key to `lib/storage.ts`. Do not
+invent a third pattern.
+
+## Styling rules
+
+One stylesheet, `src/styles.css`, imported once from `src/main.tsx`. No CSS modules, no runtime CSS-in-JS,
+no utility framework.
+
+* **Design tokens are custom properties declared on `.ajm-shell`**, and the dark variant is the same
+  block re-declared under `.ajm-shell--dark`. `--ajm-bg`, `--ajm-surface{,-2,-3}`, `--ajm-border{,-strong}`,
+  `--ajm-text/-muted/-faint`, `--ajm-accent{,-soft,-ink}`, `--ajm-success/-warning/-danger/-stopped`
+  (each with a `-soft`, the ink colours for filled badges), `--ajm-radius`, `--ajm-shadow`, `--ajm-mono`,
+  the timing tokens `--ajm-t-*`/`--ajm-ease*`/`--ajm-d-*` and `--ajm-row-h`. A component rule uses
+  `var(--ajm-…)`; a new colour is added to **both** blocks, never inlined.
+* **Scoping**: every selector is `.ajm-`-prefixed and lives under the shell, so the clientlib cannot
+  restyle Granite. The only unprefixed rules are at the end of the file: the `html, body` background
+  reset and the `html:has(.ajm-shell--dark) …` bridge that darkens the AEM chrome
+  (`#GraniteShell`, `coral-shell`, `foundation-layout-panel`) — that bridge is the one place the
+  console is allowed to touch the page around it.
+* **State is attributes, not classes**, where a stylesheet needs to branch: `data-theme="dark"` and
+  `data-motion="full|subtle|off"` are set on `.ajm-shell` by `App.tsx`, and the shell also gets
+  `ajm-shell--dark` for the token override.
+* **Motion is gated twice**: decorative animation is declared only inside
+  `@media (prefers-reduced-motion: no-preference)`, and the resolved preference
+  (`[data-motion='off']`, `[data-motion='subtle']`) narrows it further. Never animate outside that
+  media query — see [motion.md](./motion.md).
+* **The row is a CSS grid** whose template comes from `lib/columns.ts` (`gridFor(ids)`), so hiding a
+  column removes its track instead of leaving a gap.
+
+## Build and publish
+
+```bash
+npm run build        # tsc --noEmit && vite build && node scripts/publish-clientlib.mjs
+npm run dev          # vite on :5173, proxying the API and CSRF endpoint to localhost:4502
+npm run preview      # serve dist/
+```
+
+`vite.config.ts` builds one IIFE with stable names — `js/app.js`, `css/app.css`, `base: './'`,
+`cssCodeSplit: false`, `inlineDynamicImports: true`, `target: 'es2022'`. Dynamic entry points are not
+supported: adding one means editing `js.txt` by hand.
+
+`scripts/publish-clientlib.mjs` then copies `dist/js/app.js` and `dist/css/app.css` into
+`ui.apps/src/main/content/jcr_root/apps/aem-job-manager/clientlibs/jobmanager-dashboard/`,
+regenerates `js.txt` (`#base=js\napp.js`) and `css.txt` (`#base=css\napp.css`), and prints the raw and
+gzip size of each. It deletes `js/`, `css/` and `assets/` first, so a removed asset does not linger.
+
+The clientlib descriptor sets `categories="[aem.jobmanager.dashboard]"`,
+`dependencies="[granite.ui.coral.foundation]"`, `jsProcessor="[min:none]"` and
+`allowProxy="{Boolean}false"`. `min:none` is deliberate: the bundle is already minified by Vite, and a
+second pass through the clientlib minifier would rewrite it. `allowProxy` false means the assets are
+served from `/apps/aem-job-manager/clientlibs/jobmanager-dashboard`, not from `/etc.clientlibs`, which is
+consistent with this being an author-tier tool — the console page itself lives under
+`/apps/aem-job-manager/content/dashboard`.
+
+In the Maven build, `ui.frontend/pom.xml` runs `npm ci` and `npm run build` at `generate-resources`
+and `npm run typecheck` plus `npm run test` at `test`, so `mvn clean install` regenerates the clientlib
+and fails on a red test. A frontend change therefore never needs a separate deploy step: build the
+`all` package.
+
+## Before you open the PR
+
+```bash
+npm run typecheck
+npm test
+npm run test:coverage    # must clear the thresholds in vitest.config.ts
+```
+
+The contract fixture check is part of `npm test` (`src/test/dtoContract.test.ts`), and the Java half runs
+in `mvn -o -B -ntp -pl core test`. [testing.md](./testing.md) explains which layer should carry a new
+behaviour.

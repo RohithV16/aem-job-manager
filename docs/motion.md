@@ -78,11 +78,16 @@ still visible, and every value still updates. It means "do not move without me a
 
 Requested level, highest precedence first:
 
-1. `?motion=off` in the URL — a link carries the choice, so a runbook can say
-   "open this with `?motion=off`".
-2. `localStorage` under an instance-scoped key: `ajm.<instanceId>.motion`, using `meta.instanceId`.
-   Two dashboards on the same origin do not share a setting.
+1. `localStorage` under the shared key `aem.jobmanager.motion` (`{v:1,value:"off"|"subtle"|"full"}`),
+   which every console on the origin shares.
+2. `localStorage` under the instance-scoped key `ajm.<instanceId>.motion`, using `meta.instanceId`.
+   Two dashboards on the same origin do not share this one; it is the key older builds wrote, so it
+   is still read when the shared key is absent.
 3. `full`.
+
+A `?motion=` in the URL is **not** resolved live: a link carrying it is adopted once at startup into
+the shared key and then stripped from the address bar, so an old runbook link still works but the
+URL never becomes the source of truth. Filters are treated the same way — only `?job=` stays.
 
 The **effective** level is then computed:
 
@@ -115,7 +120,8 @@ per-component state, so a component never needs to know about the preference.
 `aria-label="Motion"`, each button `aria-pressed`) as the last item in the header actions — after
 refresh, auto-refresh and theme. It is a preference, not a workflow action: it must remain
 keyboard-reachable, but it does not sit in the tab row or next to the job actions. Changing it
-persists to `localStorage`, mirrors the value into the URL, and takes effect immediately.
+persists to `localStorage` and takes effect immediately. It is **not** mirrored into the URL: the
+address bar carries the open job only, so a per-browser preference never ends up in a shared link.
 
 ---
 

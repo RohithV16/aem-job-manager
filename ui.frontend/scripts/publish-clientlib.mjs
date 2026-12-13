@@ -33,13 +33,17 @@ await rm(path.join(target, 'assets'), { recursive: true, force: true });
 await copy(path.join('js', 'app.js'), path.join('js', 'app.js'));
 await copy(path.join('css', 'app.css'), path.join('css', 'app.css'));
 
-for (const dir of ['assets']) {
+// Optional copies only: each dir owns its own destination subtree (js/, css/ and assets/ were cleared
+// above) and nothing per-iteration is shared — so order cannot matter and they can run together. Each
+// keeps its own catch so one missing optional dir never aborts the rest.
+const optionalDirs = ['assets'];
+await Promise.all(optionalDirs.map(async (dir) => {
   try {
     await cp(path.join(dist, dir), path.join(target, dir), { recursive: true });
   } catch {
     // optional
   }
-}
+}));
 
 await writeFile(path.join(target, 'js.txt'), '#base=js\napp.js\n');
 await writeFile(path.join(target, 'css.txt'), '#base=css\napp.css\n');

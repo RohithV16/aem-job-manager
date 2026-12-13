@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { applyFilters, defaultFilters, filtersToQuery, parseFilters, type Filters } from './urlState';
+import {
+  FILTER_KEYS, defaultFilters, filtersToQuery, legacyFiltersFromUrl, readFilters, writeFilters,
+  type Filters,
+} from './urlState';
+import { MOTION_KEY, VIEW_KEY, readStored, writeStored } from './storage';
+import { MOTION_PARAM } from './motion';
 
 /**
  * The route (F3.1).
@@ -90,31 +95,79 @@ function tabFromHash(hash: string): string {
 /**
  * Read a route out of a `search` + `hash` pair. Pure: the caller passes
  * `window.location.search` / `window.location.hash` (or a fixture).
+ *
+ * Filters and the triage view come from storage — the address bar carries the open job and, for a
+ * link written before that move, the filters it was created with. A link wins over stored state,
+ * because someone who pasted it asked for exactly that view.
  */
 export function parseRoute(search: string, hash = ''): RouteState {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
   return {
     tab: normalizeTab(tabFromHash(hash)),
-    filters: parseFilters(params),
+    filters: legacyFiltersFromUrl(search) ?? readFilters(),
     jobId: normalizeJobId(params.get(JOB_PARAM)),
-    view: normalizeView(params.get(VIEW_PARAM)),
+    view: normalizeView(params.get(VIEW_PARAM)) ?? readStoredView(),
   };
 }
 
 /**
- * Write a route back to a query string, replacing only the parameters the console
- * owns. `base` is the current search, so unrelated parameters — `mock`, `motion` —
- * survive a filter change or a job open. Returns `?…` or `''` when everything is default.
+ * Adopt a legacy link once: persist what it asked for, then take those parameters out of the
+ * address bar so the URL contract holds from the next render on. Safe to call on every load — with
+ * nothing to adopt it does nothing.
+ */
+export function adoptStoredState(search = window.location.search,
+                                 hash = window.location.hash): RouteState {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const legacyFilters = legacyFiltersFromUrl(search);
+  if (legacyFilters) {
+    writeFilters(legacyFilters);          // persists, and strips the filter parameters
+  }
+  const urlView = normalizeView(params.get(VIEW_PARAM));
+  if (urlView) {
+    writeStored(VIEW_KEY, urlView);
+    dropFromUrl(VIEW_PARAM);
+  }
+  const urlMotion = params.get(MOTION_PARAM);
+  if (urlMotion) {
+    writeStored(MOTION_KEY, urlMotion);
+    dropFromUrl(MOTION_PARAM);
+  }
+  return parseRoute(search, hash);
+}
+
+function dropFromUrl(name: string): void {
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has(name)) {
+    return;
+  }
+  params.delete(name);
+  const query = params.toString();
+  window.history.replaceState(null, '',
+    `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+}
+
+/** The selected triage view, or null when none is stored or the value is unreadable. */
+export function readStoredView(): string | null {
+  const stored = readStored<unknown>(VIEW_KEY);
+  return normalizeView(typeof stored === 'string' ? stored : null);
+}
+
+/**
+ * Write a route back to a query string, replacing only the parameters the console owns. `base` is
+ * the current search, so unrelated parameters — `mock` — survive a filter change or a job open.
+ * Returns `?…` or `''` when everything is default.
+ *
+ * The console's own state is not in here on purpose: filters, the triage view and the motion
+ * preference live in `localStorage` (see `lib/storage.ts`), and the address bar keeps the open job.
  */
 export function serializeRoute(route: RouteState, base = ''): string {
   const params = new URLSearchParams(base.startsWith('?') ? base.slice(1) : base);
-  applyFilters(params, route.filters);
+  FILTER_KEYS.forEach((key) => params.delete(key));
   params.delete(JOB_PARAM);
   params.delete(VIEW_PARAM);
+  params.delete('motion');
   const jobId = normalizeJobId(route.jobId);
   if (jobId) params.set(JOB_PARAM, jobId);
-  const view = normalizeView(route.view);
-  if (view) params.set(VIEW_PARAM, view);
   const query = params.toString();
   return query ? `?${query}` : '';
 }
@@ -227,9 +280,18 @@ export function useRoute(initial?: RouteState): RouteController {
     if (sameRoute(current, next)) return;
     routeRef.current = next;
     setRoute(next);
+    // Persist first: the console's state lives in storage, so a reload must land here even if the
+    // history write below is refused (e.g. a sandboxed frame).
+    writeFilters(next.filters);
+    writeStored(VIEW_KEY, next.view);
     const url = routeUrl(window.location.pathname, next, window.location.search);
     if (mode === 'push') window.history.pushState({ ajmRoute: true }, '', url);
     else window.history.replaceState({ ajmRoute: true }, '', url);
+  }, []);
+
+  useEffect(() => {
+    // One-time: adopt a link written before state moved to storage, then drop those parameters.
+    adoptStoredState();
   }, []);
 
   useEffect(() => {

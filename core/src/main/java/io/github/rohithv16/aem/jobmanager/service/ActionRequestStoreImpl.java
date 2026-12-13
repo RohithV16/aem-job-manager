@@ -16,7 +16,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
@@ -24,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.Optional;
 
 /**
  * JCR-backed idempotency store, one small node per request id.
@@ -48,10 +48,10 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
     private static final Logger LOG = LoggerFactory.getLogger(ActionRequestStoreImpl.class);
 
     /** A claim older than this is treated as abandoned by a dead caller. */
-    static final long STALE_CLAIM_MS = 120_000L;
+    public static final long STALE_CLAIM_MS = 120_000L;
 
     /** The multi-value property that carries per-item completion markers. */
-    static final String APPLIED = "applied";
+    public static final String APPLIED_PROPERTY = "applied";
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -212,7 +212,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 return;
             }
             Map<String, Object> properties = new LinkedHashMap<>();
-            properties.put(APPLIED, applied.toArray(new String[0]));
+            properties.put(APPLIED_PROPERTY, applied.toArray(new String[0]));
             modify(node, properties);
             resolver.commit();
         } catch (Exception exception) {
@@ -315,7 +315,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
 
     private static Set<String> readApplied(ValueMap properties) {
         Set<String> ids = new LinkedHashSet<>();
-        Object value = properties.get(APPLIED);
+        Object value = properties.get(APPLIED_PROPERTY);
         if (value instanceof String[] array) {
             Collections.addAll(ids, array);
         } else if (value instanceof Collection<?> collection) {
@@ -365,13 +365,13 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
     }
 
     private ResourceResolver serviceResolver() {
-        try {
-            return resolverFactory.getServiceResourceResolver(
-                    Map.of(ResourceResolverFactory.SUBSERVICE, settings.writeSubservice()));
-        } catch (Exception exception) {
-            LOG.warn("The action request store has no service resolver", exception);
+        Optional<ResourceResolver> opened =
+                ServiceResolvers.tryOpen(resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
+            LOG.warn("The action request store has no service resolver");
             return null;
         }
+        return opened.get();
     }
 
     private static String path(String requestId) {

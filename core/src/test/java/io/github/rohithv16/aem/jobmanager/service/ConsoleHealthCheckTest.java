@@ -74,10 +74,10 @@ class ConsoleHealthCheckTest {
 
     @Test
     void aHealthServiceThatThrowsIsAHealthCheckError() throws Exception {
-        ConsoleHealthCheck check = new ConsoleHealthCheck();
+        ConsoleHealthCheck check = new ConsoleHealthCheckImpl();
         ConsoleHealthService health = mock(ConsoleHealthService.class);
         when(health.report()).thenThrow(new IllegalStateException("bundle stopping"));
-        Field field = ConsoleHealthCheck.class.getDeclaredField("health");
+        Field field = ConsoleHealthCheckImpl.class.getDeclaredField("health");
         field.setAccessible(true);
         field.set(check, health);
 
@@ -94,11 +94,11 @@ class ConsoleHealthCheckTest {
     }
 
     private static ConsoleHealthCheck check(List<ConsoleHealthService.Row> rows) throws Exception {
-        ConsoleHealthCheck check = new ConsoleHealthCheck();
+        ConsoleHealthCheck check = new ConsoleHealthCheckImpl();
         ConsoleHealthService health = mock(ConsoleHealthService.class);
         when(health.report()).thenReturn(new ConsoleHealthService.Report("FAIL", 1, 0, 0,
                 "2026-12-11T00:00:00Z", rows));
-        Field field = ConsoleHealthCheck.class.getDeclaredField("health");
+        Field field = ConsoleHealthCheckImpl.class.getDeclaredField("health");
         field.setAccessible(true);
         field.set(check, health);
         return check;

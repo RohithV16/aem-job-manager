@@ -68,7 +68,7 @@ class MetricsServiceImplBranchesTest {
 
         service = new MetricsServiceImpl() {
             @Override
-            long now() {
+            public long now() {
                 return NOW;
             }
         };

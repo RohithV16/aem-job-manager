@@ -59,7 +59,7 @@ class ConsoleHealthServiceReportTest {
         when(queueHealth.board()).thenReturn(board("PASS", false, 300_000L, 0L, 180_000L));
         when(queueHealth.healthRows()).thenReturn(List.of());
 
-        service = new ConsoleHealthService();
+        service = new ConsoleHealthServiceImpl();
         set("settings", settings);
         set("metrics", metrics);
         set("queueHealth", queueHealth);
@@ -315,7 +315,7 @@ class ConsoleHealthServiceReportTest {
     }
 
     private void set(String field, Object value) throws Exception {
-        Field declared = ConsoleHealthService.class.getDeclaredField(field);
+        Field declared = ConsoleHealthServiceImpl.class.getDeclaredField(field);
         declared.setAccessible(true);
         declared.set(service, value);
     }

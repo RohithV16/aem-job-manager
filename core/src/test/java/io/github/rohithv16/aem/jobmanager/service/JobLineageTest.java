@@ -135,8 +135,8 @@ class JobLineageTest {
     }
 
     private static JobLineage lineage(JobManager jobManager) throws Exception {
-        JobLineage lineage = new JobLineage();
-        Field field = JobLineage.class.getDeclaredField("jobManager");
+        JobLineage lineage = new JobLineageImpl();
+        Field field = JobLineageImpl.class.getDeclaredField("jobManager");
         field.setAccessible(true);
         field.set(lineage, jobManager);
         return lineage;

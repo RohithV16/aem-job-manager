@@ -1,9 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
-import org.osgi.service.component.annotations.Component;
-import org.osgi.service.component.annotations.Reference;
-
 import java.util.regex.Pattern;
 
 /**
@@ -15,22 +11,18 @@ import java.util.regex.Pattern;
  * {@code unresolved} and the shell shows a banner instead of quietly printing the placeholder
  * as if it were an environment name.</p>
  */
-@Component(service = EnvironmentIdentity.class, immediate = true)
-public class EnvironmentIdentity {
+public interface EnvironmentIdentity {
 
     /** AEM substitutes this shape at config-install time; seeing it at runtime is an error. */
     /** Unanchored on purpose: {@code find()} answers "does one appear", with no leading .* to backtrack. */
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\[env:[^\\]]{1,200}]");
-
-    @Reference
-    private JobManagerSettings settings;
+    Pattern PLACEHOLDER = Pattern.compile("\\$\\[env:[^\\]]{1,200}]");
 
     /**
      * @param configured   an id or label was actually set (empty is a valid "not configured")
      * @param unresolved   a placeholder survived substitution
      */
-    public record Identity(String id, String region, String label, boolean configured,
-                           boolean unresolved, String detail) {
+    record Identity(String id, String region, String label, boolean configured,
+                    boolean unresolved, String detail) {
 
         /**
          * The single environment stamp every audit row and export carries. A literal placeholder
@@ -46,12 +38,10 @@ public class EnvironmentIdentity {
         }
     }
 
-    public Identity current() {
-        return of(settings.environmentId(), settings.regionId(), settings.environmentLabel());
-    }
+    Identity current();
 
     /** Pure, so placeholder detection can be unit-tested without OSGi. */
-    public static Identity of(String environmentId, String regionId, String environmentLabel) {
+    static Identity of(String environmentId, String regionId, String environmentLabel) {
         String id = trim(environmentId);
         String region = trim(regionId);
         String label = trim(environmentLabel);
@@ -70,7 +60,7 @@ public class EnvironmentIdentity {
         return new Identity(id, region, display, configured, unresolved, detail);
     }
 
-    public static boolean isPlaceholder(String value) {
+    static boolean isPlaceholder(String value) {
         return value != null && PLACEHOLDER.matcher(value).find();
     }
 
