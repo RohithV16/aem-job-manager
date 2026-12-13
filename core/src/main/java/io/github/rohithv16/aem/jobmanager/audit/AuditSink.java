@@ -12,7 +12,7 @@ import java.util.Map;
  */
 public interface AuditSink {
 
-    /** Stable id, one of {@code jcr}, {@code logger}, {@code webhook} for the shipped sinks. */
+    /** Stable id, one of {@code jcr} or {@code logger} for the shipped sinks. */
     String id();
 
     /** False when configuration excludes this sink; disabled sinks are not called. */

@@ -240,7 +240,7 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
         for (String unknown : current.unregisteredSinkIds()) {
             rows.add(new Row("sink-unknown-" + unknown, "Audit sink: " + unknown, "WARN",
                     "'" + unknown + "' is configured in auditSinks but no sink answers to that id "
-                            + "(ids are case-sensitive: jcr, logger, webhook).",
+                            + "(ids are case-sensitive: jcr, logger).",
                     "Correct the id or remove it; an unmapped id receives no record.", "console"));
         }
         if (rows.isEmpty()) {
