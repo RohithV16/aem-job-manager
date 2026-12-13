@@ -1,4 +1,5 @@
 import {
+  coerceFilters,
   defaultFilters,
   filtersFromQuery,
   filtersToQuery,
@@ -6,18 +7,17 @@ import {
   type Filters,
   type Range,
 } from './urlState';
-import type { StateFilter } from '../api/types';
+import type { SharedView, StateFilter } from '../api/types';
 import { sameFilters } from './route';
 
 /**
- * Triage views (F3.2).
+ * Triage views (F3.2, Gap #2).
  *
- * A *view* is a named filter preset. Three are built in and always available;
- * the operator can save their own, which live in this browser under the
- * instance id (two consoles on one origin do not share them). The route carries
- * the view id in `?view=` alongside the expanded filters, so a link still shows
- * the same rows for someone who has never saved that view — the id only names
- * it, the filters do the work.
+ * A *view* is a named filter preset. Three are built in and always available; the team's shared
+ * views live in the repository (`/conf/aem-job-manager/views`) and this browser's personal views
+ * live under the instance id in `localStorage`. The route carries the view id in `?view=` alongside
+ * the expanded filters, so a link still shows the same rows for someone who has never saved that
+ * view — the id only names it, the filters do the work.
  *
  * Everything except the localStorage accessors is pure and unit-tested.
  */
@@ -27,6 +27,11 @@ export interface ViewDef {
   name: string;
   description: string;
   builtin: boolean;
+  /**
+   * Where a non-built-in view lives: `shared` is the team-wide store, `personal` is this browser.
+   * The bar says which, because "where did my view go" is a different question on another machine.
+   */
+  kind?: 'shared' | 'personal';
   filters: Filters;
 }
 
@@ -283,22 +288,70 @@ export function removeSavedView(views: readonly SavedView[], id: string): SavedV
   return views.filter((view) => view.id !== id);
 }
 
-export function allViews(saved: readonly SavedView[]): ViewDef[] {
+/**
+ * A shared view's stored filter string as filters.
+ *
+ * The server keeps the payload as the serialised filter object, so this reuses `coerceFilters` —
+ * the same validator a stored personal view and a link go through. A payload that cannot be parsed
+ * is the pristine default rather than an exception: one bad record must not empty the bar.
+ */
+export function parseSharedFilters(json: string | null | undefined): Filters {
+  if (!json) return defaultFilters;
+  try {
+    return coerceFilters(JSON.parse(json));
+  } catch {
+    return defaultFilters;
+  }
+}
+
+/** The team's shared views as bar entries. Ids the route could not carry are dropped. */
+export function sharedViewDefs(views: readonly SharedView[] | undefined): ViewDef[] {
+  if (!Array.isArray(views)) return [];
+  return views
+    .filter((view) => view && typeof view.id === 'string' && VIEW_ID_PATTERN.test(view.id))
+    .map((view) => ({
+      id: view.id,
+      name: normalizeViewName(typeof view.name === 'string' ? view.name : '') || view.id,
+      description: view.createdBy
+        ? `Shared view · saved by ${view.createdBy}`
+        : 'Shared view · saved for this instance',
+      builtin: false,
+      kind: 'shared' as const,
+      filters: parseSharedFilters(view.filters),
+    }));
+}
+
+/**
+ * Built-in presets, then the team's shared views, then this browser's personal ones.
+ *
+ * A personal view whose id or name is already taken by a shared one is dropped: two buttons reading
+ * the same thing in one bar are indistinguishable to an operator, and the shared record is the one
+ * the rest of the team sees.
+ */
+export function allViews(saved: readonly SavedView[], team: readonly ViewDef[] = []): ViewDef[] {
+  const takenIds = new Set([...BUILTIN_VIEWS, ...team].map((view) => view.id));
+  const takenNames = new Set([...BUILTIN_VIEWS, ...team]
+    .map((view) => view.name.trim().toLowerCase()));
+  const personal = saved.filter((view) => !takenIds.has(view.id)
+    && !takenNames.has(normalizeViewName(view.name).toLowerCase()));
   return [
     ...BUILTIN_VIEWS,
-    ...saved.map((view) => ({
+    ...team,
+    ...personal.map((view) => ({
       id: view.id,
       name: view.name,
       description: 'Saved view · this browser',
       builtin: false,
+      kind: 'personal' as const,
       filters: view.filters,
     })),
   ];
 }
 
-export function findView(id: string | null | undefined, saved: readonly SavedView[]): ViewDef | undefined {
+export function findView(id: string | null | undefined, saved: readonly SavedView[],
+                         team: readonly ViewDef[] = []): ViewDef | undefined {
   if (!id) return undefined;
-  return allViews(saved).find((view) => view.id === id);
+  return allViews(saved, team).find((view) => view.id === id);
 }
 
 /**

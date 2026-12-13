@@ -14,6 +14,7 @@ import type {
   QueueBoard,
   RedriveResponse,
   ScheduledResponse,
+  SharedView,
   Stats,
 } from './types';
 import { rangeStart, type Range } from '../lib/urlState';
@@ -348,6 +349,44 @@ export async function revokeElevation(): Promise<{ changed: boolean }> {
     return { changed: true };
   }
   return request('/elevation', { method: 'DELETE' });
+}
+
+/**
+ * The team-wide saved views (Gap #2).
+ *
+ * <p>`.json` is explicit because the servlet is registered with `sling.servlet.extensions=json`;
+ * the response is the whole list, so a caller never has to merge pages. A failure is a failure —
+ * the console degrades to this browser's personal views and says so, rather than pretending the
+ * instance has none.</p>
+ */
+export async function listSharedViews(): Promise<SharedView[]> {
+  if (mockMode) {
+    return (await import('./mock')).mockSharedViews();
+  }
+  const payload = await request<{ views?: SharedView[] }>('/views.json');
+  return Array.isArray(payload?.views) ? payload.views : [];
+}
+
+/** Upsert by id. The server refuses a viewer, and a save over another operator's view. */
+export async function saveSharedView(view: {
+  id: string;
+  name: string;
+  /** The serialised filter object (`JSON.stringify(filters)`), capped at 4096 characters. */
+  filters: string;
+}): Promise<SharedView> {
+  if (mockMode) {
+    return (await import('./mock')).mockSaveSharedView(view);
+  }
+  return request<SharedView>('/views.json', { method: 'POST', body: JSON.stringify(view) });
+}
+
+/** Remove a shared view: the creator or an administrator only. */
+export async function deleteSharedView(id: string): Promise<{ id: string; deleted: boolean }> {
+  if (mockMode) {
+    return (await import('./mock')).mockDeleteSharedView(id);
+  }
+  return request<{ id: string; deleted: boolean }>(`/views.json?id=${encodeURIComponent(id)}`,
+    { method: 'DELETE' });
 }
 
 export async function fetchHealth(): Promise<Health> {

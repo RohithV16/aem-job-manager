@@ -17,8 +17,8 @@ import { capabilities, job } from './fixtures';
 vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ auditCsvUrl: () => '/apps/x/jcr:content/api/audit.csv' }));
 
 import {
-  fetchAudit, fetchHealth, fetchJob, fetchJobs, fetchMeta, fetchQueue, fetchQuarantine,
-  fetchScheduled, fetchStats, grantElevation, revokeElevation,
+  ApiError, fetchAudit, fetchHealth, fetchJob, fetchJobs, fetchMeta, fetchQueue, fetchQuarantine,
+  fetchScheduled, fetchStats, grantElevation, listSharedViews, revokeElevation, saveSharedView,
 } from '../api/client';
 
 
@@ -343,23 +343,52 @@ describe('the command palette’s commands', () => {
       id: 'vendor-incident', name: 'Vendor incident', savedAt: 1,
       filters: { ...defaultFilters, states: ['FAILED'], q: 'import', range: '7d' },
     }]));
+    // The second list call is the refetch after the save, which is where the new view comes from.
+    vi.mocked(listSharedViews).mockResolvedValueOnce([]).mockResolvedValue([{
+      id: 'fresh-look', name: 'Fresh look', filters: JSON.stringify({ ...defaultFilters, q: 'fresh' }),
+      createdBy: 'admin', savedAt: 2,
+    }]);
+    vi.mocked(saveSharedView).mockResolvedValue({
+      id: 'fresh-look', name: 'Fresh look', filters: '{}', createdBy: 'admin', savedAt: 2,
+    });
     renderShell();
     await jobsReady();
 
     let dialog = await openPalette();
     await runPaletteEntry(dialog, /View · Vendor incident/);
-    // Applying a view writes its filters to storage; the address bar stays job-only.
-    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters'))
-      .toContain('"q":"import"'));
-    expect(window.location.search).toBe('');
+    // Applying a view writes its filters into the address bar *and* store them for a bare URL.
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe('import'));
+    expect(window.localStorage.getItem('aem.jobmanager.filters')).toContain('"q":"import"');
+    expect(new URLSearchParams(window.location.search).get('view')).toBe('vendor-incident');
 
-    // Saving a new view bumps the shell's cache, so the palette offers it immediately.
+    // Saving posts the team view; the bar and the palette are re-read from the server's answer.
     fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
     fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Fresh look' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
+    await waitFor(() => expect(vi.mocked(saveSharedView)).toHaveBeenCalled());
+    expect(vi.mocked(saveSharedView).mock.calls[0][0]).toMatchObject({
+      id: 'fresh-look', name: 'Fresh look',
+    });
+
     dialog = await openPalette();
     expect(await within(dialog).findByRole('option', { name: /View · Fresh look/ })).toBeInTheDocument();
+  });
+
+  it('keeps the personal views and says so when the shared store is unreachable', async () => {
+    window.localStorage.setItem('ajm.test-instance.views', JSON.stringify([{
+      id: 'vendor-incident', name: 'Vendor incident', savedAt: 1,
+      filters: { ...defaultFilters, q: 'import' },
+    }]));
+    vi.mocked(listSharedViews).mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'The views store is down.'));
+    renderShell();
+    await jobsReady();
+
+    // Degrade, don't block: the personal view is still offered and the failure is named once.
+    expect(await screen.findByRole('button', { name: 'Vendor incident' })).toBeInTheDocument();
+    const toast = await screen.findByText('Shared views are unavailable');
+    expect(toast).toBeInTheDocument();
+    expect(screen.getByText(/The views store is down\./)).toBeInTheDocument();
   });
 
   it('opens a job from the palette without a second request', async () => {

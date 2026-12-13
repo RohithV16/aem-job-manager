@@ -72,6 +72,21 @@ export interface Vendor {
   topicPatterns: string[];
 }
 
+/**
+ * A view saved for the whole instance (Gap #2), as the `/api/views` endpoint returns it.
+ *
+ * `filters` is the serialised filter object as a string, so the server never has to know what a
+ * filter is and the console parses exactly one format (`coerceFilters` validates it). Personal
+ * views stay in `localStorage`; only these are shared.
+ */
+export interface SharedView {
+  id: string;
+  name: string;
+  filters: string;
+  createdBy?: string | null;
+  savedAt?: number | null;
+}
+
 export interface Phase {
   number: number;
   message: string;
