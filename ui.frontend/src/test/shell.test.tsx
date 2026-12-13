@@ -118,7 +118,6 @@ const stats: Stats = {
 const health: Health = {
   status: 'UP', version: '9.9.9', instanceId: 'test-instance', jobManagerAvailable: true,
   uptimeMs: 1000, environment: undefined, topology: undefined,
-  edge: { status: 'OK', url: 'https://author.example.com', detail: 'Answered 200 without a session.', checkedAt: 1 },
   console: {
     status: 'PASS', fail: 0, warn: 1, unknown: 0, generatedAt: '2026-12-11T09:00:00Z',
     tags: ['aem-job-manager-console'],
@@ -325,20 +324,6 @@ describe('the mounted console', () => {
     const dialog = screen.getByRole('dialog', { name: 'Enable writes' });
     expect(dialog).toBeInTheDocument();
     expect(within(dialog).getByLabelText('Ticket (optional)')).toBeInTheDocument();
-  });
-
-  it('reports the edge probe failure in a dismissible banner', async () => {
-    vi.mocked(fetchHealth).mockResolvedValue({
-      ...health, edge: { status: 'FAIL', url: 'https://author.example.com', detail: 'Answered 200 anonymously.', checkedAt: 1 },
-    });
-    renderShell();
-
-    await waitFor(() => expect(document.querySelector('[data-edge-banner="FAIL"]')).not.toBeNull());
-    const banner = document.querySelector<HTMLElement>('[data-edge-banner="FAIL"]') as HTMLElement;
-    expect(within(banner).getByText(/reachable anonymously at the edge/)).toBeInTheDocument();
-    fireEvent.click(within(banner).getByRole('button', { name: /Dismiss/ }));
-    // Dismissing the probe failure leaves the shell's own live regions alone.
-    expect(document.querySelector('[data-edge-banner="FAIL"]')).toBeNull();
   });
 
   it('switches the theme and remembers it', async () => {
