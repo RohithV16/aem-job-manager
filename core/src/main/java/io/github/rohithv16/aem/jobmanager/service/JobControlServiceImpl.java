@@ -346,7 +346,8 @@ public class JobControlServiceImpl implements JobControlService {
         if (!decision.allowed()) {
             String outcome = switch (decision.reason()) {
                 case JobActionPolicy.OOTB_PROTECTED, JobActionPolicy.READ_ONLY,
-                     JobActionPolicy.ROLE_TOO_LOW, JobActionPolicy.ACTION_DISABLED -> "FORBIDDEN";
+                     JobActionPolicy.ROLE_TOO_LOW, JobActionPolicy.ACTION_DISABLED,
+                     JobActionPolicy.TOPIC_NOT_PERMITTED -> "FORBIDDEN";
                 default -> "CONFLICT";
             };
             return new Prepared(job, finish(action.name(), jobId, job, outcome,

@@ -130,6 +130,14 @@ export function AdminView({ meta }: { meta: Meta }) {
                 .map((key) => `${key.replace('can', '').toLowerCase()} ${meta.capabilities[key as keyof typeof meta.capabilities] ? '✓' : '✗'}`)
                 .join(' · ')}
             </dd>
+            <dt>Topic scope</dt>
+            <dd className="ajm-mono">
+              {meta.capabilities.topicPrefixes == null
+                ? 'all topics'
+                : meta.capabilities.topicPrefixes.length === 0
+                  ? 'none — no topic is in scope'
+                  : meta.capabilities.topicPrefixes.join(' · ')}
+            </dd>
             <dt>Audit</dt>
             <dd>
               {meta.capabilities.canViewAudit ? 'read' : 'no read'}
