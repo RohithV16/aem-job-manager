@@ -63,6 +63,23 @@ Portal.
 | `GPG_PRIVATE_KEY` | armoured private key that signs every artifact and POM |
 | `GPG_PASSPHRASE` | passphrase for that key (`MAVEN_GPG_PASSPHRASE` for the plugin) |
 
+### Local analysis
+
+`scripts/sonar-local.sh` does the whole local loop in one command: it starts the SonarQube
+distribution if it is not already up, runs `mvn verify` and `vitest --coverage` to produce the two
+reports the scan consumes, runs `sonar-scanner`, waits for the compute engine, prints the verdict and
+**exits non-zero when any issue is open**.
+
+```bash
+scripts/sonar-local.sh              # start if needed, rebuild reports, scan, gate
+scripts/sonar-local.sh --no-tests   # reuse the existing reports
+scripts/sonar-local.sh --stop       # shut the server down afterwards
+```
+
+Configuration is optional: `SONAR_HOME` (defaults to the first `*/sonar/sonarqube-*` under
+`~/Documents/AEM`), `SONAR_TOKEN` (defaults to line 1 of `~/.sonar-token`, mode `600`), and
+`SONAR_HOST_URL` (default `http://localhost:9000`).
+
 Missing `MAVEN_CENTRAL_USERNAME` does not fail the run: the workflow degrades to a GitHub-only
 release and prints a `::warning::` saying so.
 
