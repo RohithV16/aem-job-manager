@@ -45,24 +45,23 @@ The editable diagram is [architecture.drawio](diagrams/architecture.drawio). Ope
 
 ## Package layout
 
-The bundle keeps one concern per package. `core` is one module, and its packages are the unit of
-ownership — a servlet never sits next to a model exporter, and no endpoint reaches into another
-endpoint's code.
+The bundle groups classes by **what they are**, not by what they do — all servlets together, all
+model exporters together, services and their implementations together. `core` is one module, and
+the package is the unit of ownership.
 
-| Package | Holds | Rule |
-| --- | --- | --- |
-| `…jobmanager.api` | `ApiResources` only | The endpoint catalogue: one constant per resource type |
-| `…api.read` | 10 Sling Models exporters (`MetaModel`, `JobApiExportModel`, …) | **GET only.** Sling's exporter is safe-methods-only, so a read cannot mutate by construction |
-| `…api.write` | 7 resource-type servlets (`JobActionServlet`, `HoldServlet`, `ElevationServlet`, `ScheduledServlet`, `QuarantineServlet`, `AuditPurgeServlet`, `AuditVerifyServlet`) | **POST/DELETE only**, bound with `sling.servlet.resourceTypes`; one servlet per endpoint |
-| `…api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy` | Shared plumbing and pure statics — never a service, never stateful |
-| `…api.service` / `…api.service.impl` | `ConsoleContext` + `ConsoleContextImpl` | The servlet layer's dependency holder, behind an interface |
-| `…service` | Interfaces (`JobQueryService`, `ScheduledJobs`, `TopicCatalog`, `ConsoleMetrics`, …) plus value types (`JobQuery`) | What endpoints and tests depend on |
-| `…service.impl` | Every implementation (`…ServiceImpl`, `…Impl`, scheduled tasks) | OSGi `@Component`s; the only place `@Reference` fields live |
+| Package | Holds |
+| --- | --- |
+| `…jobmanager.api` | `ApiResources` — the endpoint catalogue, one constant per resource type |
+| `…api.servlet` | every servlet: the 7 write endpoints plus the CSV, Prometheus and attestation exports — bound with `sling.servlet.resourceTypes` |
+| `…api.model` | every Sling Models exporter (`MetaModel`, `JobApiExportModel`, …) — reads |
+| `…api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy` — plumbing and pure statics |
+| `…api.service` | `ConsoleContext` and `ConsoleContextImpl` — the servlet layer's dependency holder |
+| `…service` | every service interface and its implementation side by side (`JobQueryService` + `JobQueryServiceImpl`, `ScheduledJobs` + `ScheduledJobsImpl`, …), plus value types |
 
-Every collaborator an endpoint uses is an interface: the servlet or model declares the contract it
-needs, and `service.impl` is the only package that knows which class provides it. There is no
-request filter on the API tree — the verb split above is expressed in the registrations, and the
-endpoint's own servlet or exporter answers the request.
+Reads are GET through a model exporter; writes are POST (and, where the thing can be released,
+DELETE) through a resource-type servlet. There is no request filter on the API tree: the verb split
+is expressed in each endpoint's own registration, and the endpoint's servlet or exporter answers
+the request.
 
 ## Endpoints
 

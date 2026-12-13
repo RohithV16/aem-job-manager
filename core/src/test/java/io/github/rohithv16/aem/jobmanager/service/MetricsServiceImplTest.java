@@ -1,8 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
-import io.github.rohithv16.aem.jobmanager.service.impl.MetricsServiceImpl;
-
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
@@ -14,7 +11,6 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;

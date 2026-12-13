@@ -11,8 +11,8 @@ import java.time.LocalDate;
 
 /**
  * Audit trail request parsing and CSV rendering, shared by the
- * {@link io.github.rohithv16.aem.jobmanager.api.read.AuditModel} exporter and the
- * {@link io.github.rohithv16.aem.jobmanager.api.write.AuditCsvServlet}.
+ * {@link io.github.rohithv16.aem.jobmanager.api.model.AuditModel} exporter and the
+ * {@link io.github.rohithv16.aem.jobmanager.api.servlet.AuditCsvServlet}.
  */
 public final class AuditRequest {
 

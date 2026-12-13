@@ -1,8 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.service.impl.PlatformHealthCheckImpl;
-import io.github.rohithv16.aem.jobmanager.service.impl.ReadinessHealthCheckImpl;
-
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;

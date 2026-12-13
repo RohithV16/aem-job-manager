@@ -1,6 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.api.support;
 
-import io.github.rohithv16.aem.jobmanager.api.read.DiagnosticsModel;
+import io.github.rohithv16.aem.jobmanager.api.model.DiagnosticsModel;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 
 import io.github.rohithv16.aem.jobmanager.util.Json;

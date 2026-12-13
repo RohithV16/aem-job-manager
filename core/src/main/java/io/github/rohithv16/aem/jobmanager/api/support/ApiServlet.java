@@ -16,11 +16,11 @@ import java.util.Map;
  * path.
  *
  * <p>Read endpoints are Sling Models exporters (see
- * {@link io.github.rohithv16.aem.jobmanager.api.read.JobApiExportModel},
- * {@link io.github.rohithv16.aem.jobmanager.api.read.MetaModel},
- * {@link io.github.rohithv16.aem.jobmanager.api.read.StatsModel},
- * {@link io.github.rohithv16.aem.jobmanager.api.read.AuditModel},
- * {@link io.github.rohithv16.aem.jobmanager.api.read.HealthModel}). Only requests that mutate state
+ * {@link io.github.rohithv16.aem.jobmanager.api.model.JobApiExportModel},
+ * {@link io.github.rohithv16.aem.jobmanager.api.model.MetaModel},
+ * {@link io.github.rohithv16.aem.jobmanager.api.model.StatsModel},
+ * {@link io.github.rohithv16.aem.jobmanager.api.model.AuditModel},
+ * {@link io.github.rohithv16.aem.jobmanager.api.model.HealthModel}). Only requests that mutate state
  * need a servlet, and those are bound with {@code sling.servlet.resourceTypes} so no path-based
  * servlet remains in the bundle.</p>
  *

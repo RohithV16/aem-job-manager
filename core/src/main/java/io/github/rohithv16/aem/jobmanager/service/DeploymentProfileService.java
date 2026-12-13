@@ -71,7 +71,6 @@ public interface DeploymentProfileService {
      */
     record CallerAccess(boolean console, boolean configManager, boolean crxDe, boolean packages) {
 
-        /** Cross-package since the implementation moved to {@code service.impl}. */
         public static CallerAccess none() {
             return new CallerAccess(false, false, false, false);
         }

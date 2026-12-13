@@ -11,15 +11,15 @@ Every endpoint is a resource under that tree. Reads are **Sling Models exporters
 resource types**. The bundle registers no `sling.servlet.paths` endpoints, so nothing is reachable
 under `/bin/`.
 
-Where the code lives, so an endpoint is always the same three files:
+Where the code lives — grouped by class type, so an endpoint is always the same three files:
 
 | Package | Contains |
 | --- | --- |
-| `…jobmanager.api.read` | the Sling Models exporters — GET only, safe methods only |
-| `…jobmanager.api.write` | the resource-type servlets — POST and, where the thing can be released, DELETE |
+| `…jobmanager.api.model` | every Sling Models exporter — reads |
+| `…jobmanager.api.servlet` | every servlet — the write endpoints and the CSV/Prometheus/attestation exports |
 | `…jobmanager.api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy` |
-| `…jobmanager.api.service` / `.impl` | `ConsoleContext` and its one implementation |
-| `…jobmanager.service` / `.impl` | every collaborator the endpoints use, as an interface plus implementation |
+| `…jobmanager.api.service` | `ConsoleContext` and `ConsoleContextImpl` |
+| `…jobmanager.service` | every service interface and its implementation, side by side |
 
 There is no request filter on this tree: the verb split is expressed in each endpoint's own
 registration, and the endpoint's servlet or exporter answers the request.

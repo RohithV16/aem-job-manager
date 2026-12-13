@@ -1,7 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.service.impl.EdgeProbeImpl;
-
 import com.sun.net.httpserver.HttpServer;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.junit.jupiter.api.AfterEach;

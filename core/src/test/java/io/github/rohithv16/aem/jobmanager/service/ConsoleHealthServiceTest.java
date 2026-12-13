@@ -1,8 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleHealthServiceImpl;
-import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
-
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.JobManager;

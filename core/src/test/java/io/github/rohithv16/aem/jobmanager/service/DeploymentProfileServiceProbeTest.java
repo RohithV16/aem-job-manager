@@ -1,7 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.service.impl.DeploymentProfileServiceImpl;
-
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.api.resource.LoginException;
 import org.apache.sling.api.resource.Resource;

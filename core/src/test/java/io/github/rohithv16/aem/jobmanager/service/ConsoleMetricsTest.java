@@ -1,7 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
-
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;

@@ -1,8 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleMetricsImpl;
-import io.github.rohithv16.aem.jobmanager.service.impl.MetricsSamplerTaskImpl;
-
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.commons.scheduler.ScheduleOptions;
 import org.apache.sling.commons.scheduler.Scheduler;

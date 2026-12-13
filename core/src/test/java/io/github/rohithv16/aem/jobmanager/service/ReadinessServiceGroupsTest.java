@@ -1,5 +1,4 @@
 package io.github.rohithv16.aem.jobmanager.service;
-import io.github.rohithv16.aem.jobmanager.service.impl.ReadinessServiceImpl;
 
 import org.junit.jupiter.api.Test;
 

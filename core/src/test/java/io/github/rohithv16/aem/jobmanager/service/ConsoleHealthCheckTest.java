@@ -1,7 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleHealthCheckImpl;
-
 import org.apache.sling.hc.api.Result;
 import org.junit.jupiter.api.Test;
 

@@ -1,7 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.service.impl.JobQueryServiceImpl;
-
 import org.apache.sling.event.jobs.JobManager;
 import org.junit.jupiter.api.Test;
 

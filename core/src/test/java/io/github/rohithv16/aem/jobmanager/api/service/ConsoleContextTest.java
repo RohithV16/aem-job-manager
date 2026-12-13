@@ -1,7 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.api.service;
 
-import io.github.rohithv16.aem.jobmanager.api.service.impl.ConsoleContextImpl;
-
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 
 import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;

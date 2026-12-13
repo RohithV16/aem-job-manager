@@ -1,6 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.security;
 
-import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.jackrabbit.api.security.user.Authorizable;

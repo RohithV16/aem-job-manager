@@ -1,8 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.service.impl.ReadinessServiceImpl;
-
-import io.github.rohithv16.aem.jobmanager.config.JobManagerConfig;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.jackrabbit.api.security.user.Authorizable;
 import org.apache.jackrabbit.api.security.user.Group;
@@ -18,8 +15,6 @@ import org.junit.jupiter.api.Test;
 import javax.jcr.RepositoryException;
 import javax.jcr.Session;
 import java.lang.reflect.Field;
-import java.util.Iterator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
