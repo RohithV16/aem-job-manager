@@ -191,6 +191,15 @@ class RequestCorrelationTest {
     }
 
     @Test
+    void aNullRequestIsToleratedByEveryHelperThatReadsOne() {
+        // The null-tolerant contract is what Sonar used to prove the dereferences: it must hold for
+        // the whole chain `begin` -> `putMdc` -> `operationFor`, not just for `resolve`.
+        assertDoesNotThrow(() -> RequestCorrelation.begin(null, null));
+        assertEquals("other", RequestCorrelation.operationFor(null));
+        assertDoesNotThrow(() -> RequestCorrelation.stamp(null, null));
+    }
+
+    @Test
     void completingARequestWithNoResponseStillLogsWithStatusZero() {
         SlingHttpServletRequest request = mock(SlingHttpServletRequest.class);
         org.apache.sling.api.resource.ResourceResolver resolver =

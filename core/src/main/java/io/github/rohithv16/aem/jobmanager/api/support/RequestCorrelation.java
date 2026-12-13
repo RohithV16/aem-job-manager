@@ -85,9 +85,15 @@ public final class RequestCorrelation {
             return existing;
         }
         String id = resolve(request);
-        request.setAttribute(ATTRIBUTE, id);
+        // `resolve` tolerates a null request (a unit test or a non-servlet dispatch), so `begin` must
+        // not assume one is there: the id is still worth returning.
+        if (request != null) {
+            request.setAttribute(ATTRIBUTE, id);
+        }
         // Set before anything else can fail, so even a 401 carries the id.
-        response.setHeader(HEADER, id);
+        if (response != null) {
+            response.setHeader(HEADER, id);
+        }
         putMdc(id, request);
         return id;
     }
@@ -182,6 +188,11 @@ public final class RequestCorrelation {
      * {@code list}, so the {@code export} bucket could never be incremented.
      */
     static String operationFor(SlingHttpServletRequest request) {
+        if (request == null) {
+            // The null-tolerant path in `begin()`/`resolve()` reaches here with no request; there is
+            // no selector to read, so the label is the neutral one.
+            return "other";
+        }
         try {
             String extension = request.getRequestPathInfo() == null ? null
                     : request.getRequestPathInfo().getExtension();
@@ -288,10 +299,12 @@ public final class RequestCorrelation {
     }
 
     private static String actor(SlingHttpServletRequest request) {
+        if (request == null) {
+            return UNKNOWN;
+        }
         try {
             // getResourceResolver() is null for a request that has not been bound to a repository
-            // resource — a unit-test stand-in, or a dispatch that never reached Sling. The catch
-            // below would not see it: the NPE was on the call, not on the id lookup.
+            // resource — a unit-test stand-in, or a dispatch that never reached Sling.
             ResourceResolver resolver = request.getResourceResolver();
             String user = resolver == null ? null : resolver.getUserID();
             return user == null || user.isBlank() ? UNKNOWN : user;
@@ -301,6 +314,9 @@ public final class RequestCorrelation {
     }
 
     private static String path(SlingHttpServletRequest request) {
+        if (request == null) {
+            return "";
+        }
         try {
             String path = request.getRequestPathInfo() == null ? null
                     : request.getRequestPathInfo().getResourcePath();
