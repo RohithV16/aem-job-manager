@@ -286,7 +286,7 @@ class JobControlServiceImplErrorPathsTest {
     @Test
     void aLiveElevationIsStampedOnTheIntentAndOutcomeRows() throws Exception {
         ElevationService elevation = mock(ElevationService.class);
-        when(elevation.active()).thenReturn(new ElevationService.State("17", "incident-bot",
+        when(elevation.active(any())).thenReturn(new ElevationService.State("17", "incident-bot",
                 "incident", "INC-1", Instant.now().minusSeconds(60),
                 Instant.now().plusSeconds(600)));
         set("elevation", elevation);
@@ -307,7 +307,7 @@ class JobControlServiceImplErrorPathsTest {
     @Test
     void aGrantWithoutAnIdOrActorStampsNothingRatherThanBlanks() throws Exception {
         ElevationService elevation = mock(ElevationService.class);
-        when(elevation.active()).thenReturn(new ElevationService.State("  ", " ", "incident",
+        when(elevation.active(any())).thenReturn(new ElevationService.State("  ", " ", "incident",
                 "INC-1", Instant.now(), Instant.now().plusSeconds(60)));
         set("elevation", elevation);
         Job failed = job(JOB_ID, Job.JobState.ERROR);
@@ -326,7 +326,7 @@ class JobControlServiceImplErrorPathsTest {
     @Test
     void anInactiveElevationAddsNothingToTheRows() throws Exception {
         ElevationService elevation = mock(ElevationService.class);
-        when(elevation.active()).thenReturn(null);
+        when(elevation.active(any())).thenReturn(null);
         set("elevation", elevation);
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);

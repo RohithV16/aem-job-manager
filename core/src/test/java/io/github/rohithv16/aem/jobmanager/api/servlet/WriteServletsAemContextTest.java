@@ -52,6 +52,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -123,7 +125,7 @@ class WriteServletsAemContextTest {
                 .thenReturn(new ElevationService.State("17", "admin", "incident", "INC-1",
                         Instant.now().minusSeconds(60), Instant.now().plusSeconds(3600)));
         when(elevation.revoke(any())).thenReturn(true);
-        when(elevation.active()).thenReturn(null);
+        when(elevation.active(any())).thenReturn(null);
         when(console.elevation()).thenReturn(elevation);
 
         scheduledJobs = mock(ScheduledJobs.class);
@@ -381,6 +383,21 @@ class WriteServletsAemContextTest {
         Map<String, Object> state = (Map<String, Object>) body.get("elevation");
         assertEquals("17", state.get("id"));
         assertEquals(Boolean.TRUE, state.get("active"));
+        assertEquals("admin", state.get("userId"), "the grant is written for the caller, and says so");
+        verify(elevation).grant(eq("admin"), eq("incident"), eq("INC-1"), eq(30));
+    }
+
+    @Test
+    void aTicketThatDoesNotMatchTheConfiguredPatternIsA400() throws Exception {
+        when(elevation.grant(any(), any(), any(), any(Integer.class).intValue()))
+                .thenThrow(new IllegalArgumentException("TICKET_INVALID"));
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\",\"ticket\":\"oops\"}", Map.of("CSRF-Token", "token"));
+
+        assertEquals(400, response.getStatus());
+        assertEquals("TICKET_INVALID", errorCode(response));
     }
 
     @Test
@@ -417,6 +434,19 @@ class WriteServletsAemContextTest {
         assertEquals(200, response.getStatus());
         assertEquals(Boolean.TRUE, body(response).get("changed"));
         assertEquals(null, body(response).get("elevation"));
+        verify(elevation).revoke("admin");
+    }
+
+    @Test
+    void anAdministratorMayRevokeAnotherUsersElevation() throws Exception {
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "DELETE", Map.of("user", "bob"), null, null,
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(200, response.getStatus());
+        verify(elevation).revoke("bob");
+        verify(elevation, never()).revoke("admin");
     }
 
     // --- exports and cancellations -------------------------------------------------------------

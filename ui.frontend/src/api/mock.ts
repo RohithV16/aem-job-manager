@@ -161,7 +161,7 @@ export async function mockMeta(): Promise<Meta> {
     },
     features: { stop: true, retry: true, remove: true, requeue: true, audit: true, metrics: true },
     readOnlyMode: false,
-    elevation: { allowElevation: true, maxMinutes: 120, active: false, actor: null,
+    elevation: { allowElevation: true, maxMinutes: 120, active: false, userId: null,
       reason: null, ticket: null, expiresAt: null },
     runModes: 'author,dev',
     environment: {

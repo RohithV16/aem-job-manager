@@ -42,6 +42,9 @@ export interface Elevation {
   active: boolean;
   /** Stable id of the grant; every write made under it records this id in the audit metadata. */
   id?: string | null;
+  /** The grant holder. Elevation is per user, so this is always the caller. */
+  userId?: string | null;
+  /** @deprecated the server no longer sends this; kept so an older server still type-checks. */
   actor?: string | null;
   reason?: string | null;
   ticket?: string | null;

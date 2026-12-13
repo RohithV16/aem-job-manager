@@ -142,9 +142,11 @@ public final class ApiSupport {
 
     /**
      * H3: every servlet-layer write made while a break-glass grant was live names that grant, so an
-     * auditor can attribute it without correlating timestamps. Elevation is instance-wide.
+     * auditor can attribute it without correlating timestamps. The grant is the caller's own: it is
+     * read for the session user, never for "whoever holds one".
      */
-    private static Map<String, String> withElevation(ConsoleContext context, Map<String, String> metadata) {
+    private static Map<String, String> withElevation(String userId, ConsoleContext context,
+                                                     Map<String, String> metadata) {
         Map<String, String> copy = metadata == null
                 ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(metadata);
         if (context != null) {
@@ -152,13 +154,14 @@ public final class ApiSupport {
             copy.putIfAbsent("tier", context.tierName());
         }
         ElevationService elevation = context == null ? null : context.elevation();
-        ElevationService.State state = elevation == null ? null : elevation.active();
+        ElevationService.State state = elevation == null || userId == null || userId.isBlank()
+                ? null : elevation.active(userId);
         if (state != null) {
             if (state.id() != null && !state.id().isBlank()) {
                 copy.putIfAbsent("elevation", state.id());
             }
-            if (state.actor() != null && !state.actor().isBlank()) {
-                copy.putIfAbsent("elevationActor", state.actor());
+            if (state.userId() != null && !state.userId().isBlank()) {
+                copy.putIfAbsent("elevationActor", state.userId());
             }
         }
         return copy;
@@ -240,8 +243,9 @@ public final class ApiSupport {
             identity.metadata().forEach(stampedMetadata::putIfAbsent);
             // F6.2: the audit row and the access log line must carry the same id, or neither
             // correlates with the other. Stamped here so every write path gets it for free.
+            String sessionUser = request == null ? null : request.getResourceResolver().getUserID();
             Map<String, String> stamped = RequestCorrelation.stamp(request,
-                    withElevation(context, stampedMetadata));
+                    withElevation(sessionUser, context, stampedMetadata));
             return context.record(new AuditEvent(action, identity.actor(),
                     capabilities == null ? "none" : capabilities.role(),
                     jobId, topic, outcome, message, remoteIp(request), userAgent(request),

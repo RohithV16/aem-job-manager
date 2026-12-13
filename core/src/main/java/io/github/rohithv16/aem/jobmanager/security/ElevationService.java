@@ -1,22 +1,27 @@
 package io.github.rohithv16.aem.jobmanager.security;
 
 import java.time.Instant;
+import java.util.List;
 
 /**
- * Time-boxed break-glass elevation of the console's write mode.
+ * Time-boxed break-glass elevation of the console's write mode, held per user.
  *
  * <p>Read-only mode is the shipped default and is meant to be changed deliberately. A config change
  * is neither attributable, nor time-boxed, nor tied to a change window — so the moment writes are
  * enabled is the highest-risk transition the product has. This service makes it an auditable,
- * expiring act instead: an administrator grants writes for a bounded number of minutes with a
- * reason and an optional ticket, and the grant lapses on its own.</p>
+ * expiring act instead: an administrator grants <em>their own session</em> writes for a bounded
+ * number of minutes with a reason and an optional ticket, and the grant lapses on its own.</p>
+ *
+ * <p>A grant belongs to exactly one user. The store keeps one record per user under
+ * {@link #BASE_PATH}, and every read verifies the id stored on the record against the id it was
+ * asked about, so a grant for one person can never elevate another.</p>
  *
  * <p>The config remains the ceiling: elevation is only possible when {@code allowElevation} is on,
  * and it never overrides a config-level lock.</p>
  */
 public interface ElevationService {
 
-    /** Base path of the single elevation record; written by the service user only. */
+    /** Base path of the per-user elevation records; written by the service user only. */
     String BASE_PATH = "/var/aem-job-manager/elevation";
 
     /** Shortest and longest grant accepted, regardless of configuration. */
@@ -27,10 +32,11 @@ public interface ElevationService {
      * @param id        stable identifier of this grant (epoch millis, as a string). Carried into the
      *                  audit metadata of every write made while the grant was live, so an auditor can
      *                  attribute a write to the break-glass request that permitted it.
-     * @param grantedAt when writes were enabled
+     * @param userId    the grant holder. A record is only ever returned to this user.
+     * @param grantedAt when writes were enabled for {@code userId}
      * @param expiresAt when they lapse without any further action
      */
-    record State(String id, String actor, String reason, String ticket, Instant grantedAt,
+    record State(String id, String userId, String reason, String ticket, Instant grantedAt,
                  Instant expiresAt) {
 
         public boolean active() {
@@ -38,20 +44,20 @@ public interface ElevationService {
         }
     }
 
-    /** The live grant, or {@code null} when there is none, it was revoked, or it has lapsed. */
-    State active();
+    /** The live grant for this user, or {@code null}. A grant never applies to anyone else. */
+    State active(String userId);
 
-    /** Grants (or replaces) the elevation and returns the new state. */
-    State grant(String actor, String reason, String ticket, int minutes);
+    /** Grants (or replaces) the caller's own elevation and returns the new state. */
+    State grant(String userId, String reason, String ticket, int minutes);
 
-    /** Revokes early; returns false when there was nothing to revoke. */
-    boolean revoke(String actor);
+    /** Revokes this user's grant early; false when there was nothing to revoke. */
+    boolean revoke(String userId);
 
     /**
-     * Deletes a record that has lapsed, so the expiry is a fact in the audit trail rather than
-     * something inferred from a timestamp.
+     * Expires every lapsed record, so the end of a write window is a fact in the audit trail rather
+     * than something inferred from a timestamp.
      *
-     * @return the state that lapsed, or {@code null} when nothing did
+     * @return the grants that lapsed in this run, empty when none did
      */
-    State expireIfDue();
+    List<State> expireIfDue();
 }

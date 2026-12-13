@@ -1,7 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import org.apache.jackrabbit.JcrConstants;
 import org.apache.sling.api.resource.ModifiableValueMap;
 import org.apache.sling.api.resource.PersistenceException;
@@ -14,28 +14,46 @@ import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
- * JCR-backed elevation record.
+ * JCR-backed elevation records, one per user.
  *
- * <p>The record lives in the repository rather than in a field because the author tier runs several
+ * <p>The records live in the repository rather than in a field because the author tier runs several
  * pods and every one of them has to agree on whether writes are currently allowed; a per-JVM flag
- * would let one pod keep writing after the grant lapsed elsewhere. The record is a single node, so
- * the write is a set of properties on a known path — no traversal and no search.</p>
+ * would let one pod keep writing after the grant lapsed elsewhere. The store is a container node
+ * with one child per holder, so a read is a lookup on a known path — no traversal and no search.</p>
+ *
+ * <p>The child name is a hash of the user id. AEM user ids legitimately contain {@code /}, {@code @}
+ * and spaces, none of which are legal in a JCR node name, so the name cannot be the id; the real id
+ * is stored as the {@code userId} property and every read compares it before trusting the record.
+ * That comparison is what keeps a grant with its holder — it is not a nicety.</p>
  */
 @Component(service = ElevationService.class, immediate = true)
 public class ElevationServiceImpl implements ElevationService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ElevationServiceImpl.class);
 
-    /** A read of the record per request would be wasteful; a grant cannot be missed for 2 s. */
+    /** A read of a record per request would be wasteful; a grant cannot be missed for 2 s. */
     private static final long CACHE_MS = 2_000L;
+
+    /** One entry per distinct user read. The key comes from a request, so the map is bounded. */
+    private static final int CACHE_MAX = 256;
+
+    /** SHA-256 in hex, truncated: 160 bits is far more than a collision needs and keeps names short. */
+    private static final int NAME_LENGTH = 40;
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -52,17 +70,24 @@ public class ElevationServiceImpl implements ElevationService {
         static final Snapshot EMPTY = new Snapshot(null, 0L);
     }
 
-    private volatile Snapshot cache = Snapshot.EMPTY;
+    /**
+     * Per user, because the answer is now per user. A single slot would let one caller's read
+     * answer another caller's question — the exact defect this phase removes.
+     */
+    private final ConcurrentHashMap<String, Snapshot> cache = new ConcurrentHashMap<>();
 
     @Override
-    public State active() {
-        Snapshot snapshot = cache;
+    public State active(String userId) {
+        if (isBlank(userId)) {
+            return null;
+        }
+        Snapshot snapshot = cache.get(userId);
         long now = System.currentTimeMillis();
-        if (now - snapshot.readAt() < CACHE_MS) {
+        if (snapshot != null && now - snapshot.readAt() < CACHE_MS) {
             return activeOrNull(snapshot.state());
         }
-        State read = read();
-        cache = new Snapshot(read, now);
+        State read = read(userId);
+        remember(userId, read);
         return activeOrNull(read);
     }
 
@@ -70,13 +95,26 @@ public class ElevationServiceImpl implements ElevationService {
         return value != null && value.active() ? value : null;
     }
 
-    /** Publishes a freshly read state, or an empty cache after a write invalidated it. */
-    private void remember(State state) {
-        cache = new Snapshot(state, System.currentTimeMillis());
+    /** Publishes a freshly read state for one user, or an empty entry after a write invalidated it. */
+    private void remember(String userId, State state) {
+        if (!cache.containsKey(userId) && cache.size() >= CACHE_MAX) {
+            // A grant is re-read within 2 s anyway, so dropping the whole cache is safe and keeps
+            // an id supplied by a caller from growing this map without bound.
+            cache.clear();
+        }
+        cache.put(userId, new Snapshot(state, System.currentTimeMillis()));
     }
 
     @Override
-    public State grant(String actor, String reason, String ticket, int minutes) {
+    public State grant(String userId, String reason, String ticket, int minutes) {
+        if (isBlank(userId)) {
+            throw new IllegalArgumentException("USER_REQUIRED");
+        }
+        String trimmedTicket = ticket == null ? "" : ticket.trim();
+        Pattern required = settings.elevationTicketPattern();
+        if (required != null && !required.matcher(trimmedTicket).matches()) {
+            throw new IllegalArgumentException("TICKET_INVALID");
+        }
         int ceiling = Math.clamp(settings.maxElevationMinutes(), MIN_MINUTES, MAX_MINUTES);
         int bounded = Math.clamp(minutes, MIN_MINUTES, ceiling);
         Instant now = Instant.now();
@@ -86,24 +124,30 @@ public class ElevationServiceImpl implements ElevationService {
             throw new IllegalStateException("No service resolver for the elevation record.");
         }
         try {
-            Resource node = resolver.getResource(BASE_PATH);
             String id = Long.toString(now.toEpochMilli());
             Map<String, Object> properties = new LinkedHashMap<>();
             properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
             properties.put("id", id);
-            properties.put("actor", actor == null ? "" : actor);
+            properties.put("userId", userId);
             properties.put("reason", reason == null ? "" : reason);
-            properties.put("ticket", ticket == null ? "" : ticket);
+            properties.put("ticket", trimmedTicket);
             properties.put("grantedAt", Date.from(now));
             properties.put("expiresAt", Date.from(expires));
             properties.put("minutes", (long) bounded);
+            Resource node = resolver.getResource(path(userId));
             if (node == null) {
-                Resource parent = resolver.getResource(BASE_PATH.substring(0, BASE_PATH.lastIndexOf('/')));
-                if (parent == null) {
-                    throw new IllegalStateException("The elevation store has no parent path.");
+                Resource store = resolver.getResource(BASE_PATH);
+                if (store == null) {
+                    throw new IllegalStateException("The elevation store has no path.");
                 }
-                node = resolver.create(parent, BASE_PATH.substring(BASE_PATH.lastIndexOf('/') + 1), properties);
+                resolver.create(store, nodeName(userId), properties);
             } else {
+                String stored = node.getValueMap().get("userId", String.class);
+                if (stored != null && !stored.equals(userId)) {
+                    // A cleared record has no owner and is reused; a record owned by someone else
+                    // must never be overwritten, however the name collided.
+                    throw new IllegalStateException("The elevation record for this user is occupied.");
+                }
                 ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
                 if (values == null) {
                     throw new IllegalStateException("The elevation record is not modifiable.");
@@ -112,8 +156,8 @@ public class ElevationServiceImpl implements ElevationService {
                 values.remove("revokedAt");
             }
             resolver.commit();
-            State state = new State(id, actor, reason, ticket, now, expires);
-            remember(state);
+            State state = new State(id, userId, reason, trimmedTicket, now, expires);
+            remember(userId, state);
             return state;
         } catch (PersistenceException exception) {
             resolver.revert();
@@ -124,28 +168,32 @@ public class ElevationServiceImpl implements ElevationService {
     }
 
     @Override
-    public boolean revoke(String actor) {
+    public boolean revoke(String userId) {
+        if (isBlank(userId)) {
+            return false;
+        }
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return false;
         }
         try {
-            Resource node = resolver.getResource(BASE_PATH);
-            if (node == null) {
+            Resource node = resolver.getResource(path(userId));
+            if (node == null || !belongsTo(node, userId)) {
                 return false;
             }
             ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
             if (values == null) {
                 return false;
             }
+            // Marked rather than wiped: the record is the evidence that a window existed, and the
+            // expiry task clears it later. Who revoked it is named in the audit row of the request.
             values.put("revokedAt", Date.from(Instant.now()));
-            values.put("revokedBy", actor == null ? "" : actor);
             resolver.commit();
-            remember(null);
+            remember(userId, null);
             return true;
         } catch (PersistenceException exception) {
             resolver.revert();
-            LOG.warn("Unable to revoke the elevation", exception);
+            LOG.warn("Unable to revoke the elevation for {}", userId, exception);
             return false;
         } finally {
             resolver.close();
@@ -153,56 +201,71 @@ public class ElevationServiceImpl implements ElevationService {
     }
 
     @Override
-    public State expireIfDue() {
+    public List<State> expireIfDue() {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return null;
+            return List.of();
         }
         try {
-            Resource node = resolver.getResource(BASE_PATH);
-            if (node == null) {
-                return null;
+            Resource store = resolver.getResource(BASE_PATH);
+            if (store == null) {
+                return List.of();
             }
-            ValueMap values = node.getValueMap();
-            Date expiresAt = values.get("expiresAt", Date.class);
-            Date revokedAt = values.get("revokedAt", Date.class);
-            if (revokedAt != null) {
-                // Revoked early: the record is history, not state. Clear it so a later grant starts
-                // from a clean node.
-                clearRecord(resolver, node);
-                return null;
+            List<State> lapsed = new ArrayList<>();
+            List<String> cleared = new ArrayList<>();
+            for (Resource node : store.getChildren()) {
+                ValueMap values = node.getValueMap();
+                String owner = values.get("userId", String.class);
+                if (owner == null || owner.isBlank()) {
+                    // A node this service did not write, or one already cleared. Never touch it.
+                    continue;
+                }
+                Date revokedAt = values.get("revokedAt", Date.class);
+                Date expiresAt = values.get("expiresAt", Date.class);
+                boolean revoked = revokedAt != null;
+                boolean due = expiresAt != null && !expiresAt.toInstant().isAfter(Instant.now());
+                if (!revoked && !due) {
+                    continue;
+                }
+                if (!revoked) {
+                    lapsed.add(state(values, owner, expiresAt.toInstant()));
+                }
+                clearRecord(node);
+                cleared.add(owner);
             }
-            if (expiresAt == null || expiresAt.toInstant().isAfter(Instant.now())) {
-                return null;
+            if (cleared.isEmpty()) {
+                return lapsed;
             }
-            State lapsed = state(values, expiresAt.toInstant());
-            clearRecord(resolver, node);
+            resolver.commit();
+            for (String owner : cleared) {
+                remember(owner, null);
+            }
             return lapsed;
         } catch (PersistenceException exception) {
             resolver.revert();
-            LOG.warn("Unable to expire the elevation record", exception);
-            return null;
+            LOG.warn("Unable to expire the elevation records", exception);
+            return List.of();
         } finally {
             resolver.close();
         }
     }
 
-    private State read() {
+    private State read(String userId) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return null;
         }
         try {
-            Resource node = resolver.getResource(BASE_PATH);
+            Resource node = resolver.getResource(path(userId));
             if (node == null) {
                 return null;
             }
-            return readState(node);
+            return readState(node, userId);
         } catch (RuntimeException exception) {
             // An unreadable record is not a grant. Failing the request instead would turn a
             // repository hiccup into a 500 on every write attempt, and answering "granted"
             // would be worse: the only safe direction is closed.
-            LOG.warn("Unable to read the elevation record", exception);
+            LOG.warn("Unable to read the elevation record for {}", userId, exception);
             return null;
         } finally {
             resolver.close();
@@ -210,19 +273,20 @@ public class ElevationServiceImpl implements ElevationService {
     }
 
     /**
-     * Empties the elevation record without removing the node.
+     * Empties one elevation record without removing the node.
      *
      * <p>Deleting it needs {@code jcr:removeChildNodes} on {@code /var/aem-job-manager}, i.e. the
      * right to delete <em>any</em> child of the store — the audit and receipt trees included. The
      * service users deliberately do not have that, so a delete fails with
      * {@code OakAccess0000: Access denied} and the record is never expired. Clearing the properties
      * empties the record with the write permission the user already holds on the node itself, and
-     * {@link #readState} already treats a record with no {@code expiresAt} as "no elevation".</p>
+     * {@link #readState} already treats a record with no {@code userId} or no {@code expiresAt} as
+     * "no elevation".</p>
      */
-    private void clearRecord(ResourceResolver resolver, Resource node) throws PersistenceException {
+    private void clearRecord(Resource node) throws PersistenceException {
         ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
         if (values == null) {
-            throw new PersistenceException("The elevation record is not modifiable.");
+            throw new PersistenceException("An elevation record is not modifiable.");
         }
         for (String name : new ArrayList<>(values.keySet())) {
             // jcr:primaryType and mixins are protected; the record is the other properties.
@@ -230,12 +294,15 @@ public class ElevationServiceImpl implements ElevationService {
                 values.remove(name);
             }
         }
-        resolver.commit();
-        remember(null);
     }
 
-    private State readState(Resource node) {
+    private State readState(Resource node, String userId) {
         ValueMap values = node.getValueMap();
+        // The node name is a hash, so the stored id is the only proof that this record is *this*
+        // user's. A missing or different id is not a grant — the failure direction is closed.
+        if (!userId.equals(values.get("userId", String.class))) {
+            return null;
+        }
         if (values.get("revokedAt", Date.class) != null) {
             return null;
         }
@@ -243,25 +310,58 @@ public class ElevationServiceImpl implements ElevationService {
         if (expiresAt == null) {
             return null;
         }
-        return state(values, expiresAt.toInstant());
+        return state(values, userId, expiresAt.toInstant());
+    }
+
+    private boolean belongsTo(Resource node, String userId) {
+        return userId.equals(node.getValueMap().get("userId", String.class));
     }
 
     /**
      * The grant id is the grantedAt instant in millis, so a record written before this field existed
      * still resolves to a stable id instead of an empty string.
      */
-    private static State state(ValueMap values, Instant expiresAt) {
+    private static State state(ValueMap values, String userId, Instant expiresAt) {
         Instant grantedAt = instant(values.get("grantedAt", Date.class));
         String id = values.get("id", String.class);
         if (id == null || id.isBlank()) {
             id = grantedAt == null ? "" : Long.toString(grantedAt.toEpochMilli());
         }
-        return new State(id, values.get("actor", String.class), values.get("reason", String.class),
+        return new State(id, userId, values.get("reason", String.class),
                 values.get("ticket", String.class), grantedAt, expiresAt);
     }
 
     private static Instant instant(Date value) {
         return value == null ? null : value.toInstant();
+    }
+
+    private static String path(String userId) {
+        return BASE_PATH + "/" + nodeName(userId);
+    }
+
+    /**
+     * The child name for a user: the first 40 hex characters of {@code sha256(userId)}.
+     *
+     * <p>An AEM user id may contain {@code /}, {@code @} or a space — none of which a JCR node name
+     * accepts — so the id cannot be the name. The id itself is stored on the record and checked on
+     * every read; the hash only picks the slot.</p>
+     */
+    static String nodeName(String userId) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(userId.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte value : digest) {
+                hex.append(String.format(Locale.ROOT, "%02x", value));
+            }
+            return hex.substring(0, NAME_LENGTH);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private ResourceResolver serviceResolver() {

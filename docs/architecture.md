@@ -160,13 +160,16 @@ unit tests.
 
 `GET …/api/meta` reports **the caller's own** elevation state; `POST …/api/elevation` (administrator,
 CSRF, reason required, optional ticket pattern) writes `INTENT`/`OK` and then records
-`{userId, reason, ticket, grantedAt, expiresAt}` under
-`/var/aem-job-manager/elevation/<sha256(userId)>`. `DELETE` revokes the caller's grant early; an
-administrator may revoke another user with `?user=<id>`. `ElevationService` caches per user for two
-seconds, and `ElevationExpiryTask` clears lapsed records' properties (keeping the node — deleting it
-needs `jcr:removeChildNodes`, which the service users do not hold) and audits `EXPIRED`.
-`allowElevation:false` makes the endpoint answer `403 ELEVATION_DISABLED` and keeps read-only a hard
-lock. Full detail: [elevation.md](elevation.md).
+`{userId, reason, ticket, grantedAt, expiresAt}` at `/var/aem-job-manager/elevation/<sha256(userId)>`
+truncated to 40 hex characters. The name is a hash because a user id may contain `/`, `@` or a space;
+the `userId` property is compared on every read, so a record can only answer for its holder —
+`active(bob)` is null while alice holds a grant. `DELETE` revokes the caller's window early
+(`?user=<id>` for an administrator acting on someone else's). `ElevationService` caches each user's
+record for two seconds per JVM, and `ElevationExpiryTask` clears every lapsed record's properties
+(keeping the nodes — deleting them needs `jcr:removeChildNodes`, which the service users do not
+hold) and audits one `EXPIRED` row per holder every five minutes. `allowElevation:false` makes the
+endpoint answer `403 ELEVATION_DISABLED` and keeps read-only a hard lock; an optional
+`elevationTicketPattern` regex gates the ticket. Full detail: [elevation.md](elevation.md).
 
 ## Why reads and writes use different resolvers
 

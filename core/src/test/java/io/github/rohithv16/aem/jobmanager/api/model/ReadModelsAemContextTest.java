@@ -375,7 +375,7 @@ class ReadModelsAemContextTest {
     @Test
     void aLiveElevationIsDescribedFieldByFieldSoTheBannerCanNameIt() {
         ElevationService live = mock(ElevationService.class);
-        when(live.active()).thenReturn(new ElevationService.State("1700000000000", "alice",
+        when(live.active(any())).thenReturn(new ElevationService.State("1700000000000", "alice",
                 "change window", "CHG-1", java.time.Instant.parse("2026-12-12T10:00:00Z"),
                 java.time.Instant.parse("2026-12-12T12:00:00Z")));
         override(ElevationService.class, live);
@@ -386,7 +386,7 @@ class ReadModelsAemContextTest {
         Map<String, Object> elevation = (Map<String, Object>) model.getData().get("elevation");
         assertEquals(Boolean.TRUE, elevation.get("active"));
         assertEquals("1700000000000", elevation.get("id"));
-        assertEquals("alice", elevation.get("actor"));
+        assertEquals("alice", elevation.get("userId"), "the block names the caller, not the old actor");
         assertEquals("CHG-1", elevation.get("ticket"));
         assertEquals("2026-12-12T12:00:00Z", elevation.get("expiresAt"));
     }
@@ -394,7 +394,7 @@ class ReadModelsAemContextTest {
     @Test
     void aGrantWithoutAnExpiryReportsNoExpiryRatherThanAnEmptyString() {
         ElevationService live = mock(ElevationService.class);
-        when(live.active()).thenReturn(new ElevationService.State("1", "alice", "r", "t", null, null));
+        when(live.active(any())).thenReturn(new ElevationService.State("1", "alice", "r", "t", null, null));
         override(ElevationService.class, live);
 
         MetaModel model = request(ApiResources.META, Map.of()).adaptTo(MetaModel.class);

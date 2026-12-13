@@ -72,11 +72,15 @@ public class ElevationExpiryTaskImpl implements ElevationExpiryTask {
     @Override
     public void run() {
         try {
-            ElevationService.State lapsed = elevation.expireIfDue();
-            if (lapsed != null) {
-                LOG.info("Write mode elevation for {} lapsed at {}", lapsed.actor(), lapsed.expiresAt());
-                audit.record(new AuditEvent("ELEVATION", lapsed.actor(), "system", null, null, "EXPIRED",
-                        "Write mode elevation lapsed at " + lapsed.expiresAt() + ".", null, null, 0,
+            java.util.List<ElevationService.State> lapsed = elevation.expireIfDue();
+            if (lapsed == null || lapsed.isEmpty()) {
+                return;
+            }
+            for (ElevationService.State state : lapsed) {
+                LOG.info("Write mode elevation for {} lapsed at {}", state.userId(), state.expiresAt());
+                // One row per holder: the audit trail names who lost the window, not "someone did".
+                audit.record(new AuditEvent("ELEVATION", state.userId(), "system", null, null, "EXPIRED",
+                        "Write mode elevation lapsed at " + state.expiresAt() + ".", null, null, 0,
                         java.util.Map.of(), System.currentTimeMillis()));
             }
         } catch (RuntimeException exception) {

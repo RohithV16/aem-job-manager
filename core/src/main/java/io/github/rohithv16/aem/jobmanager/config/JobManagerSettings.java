@@ -70,6 +70,8 @@ public class JobManagerSettings {
     private volatile int metricsRetentionHours = 168;
     private volatile boolean allowElevation = true;
     private volatile int maxElevationMinutes = 120;
+    /** Null when no pattern is configured (or the configured one does not compile). */
+    private volatile java.util.regex.Pattern elevationTicketPattern;
     private volatile boolean vendorEnabled;
     private volatile String vendorId = "";
     private volatile String vendorName = "";
@@ -132,6 +134,7 @@ public class JobManagerSettings {
         auditRetentionDays = Math.max(1, config.auditRetentionDays());
         auditReadOperations = config.auditReadOperations();
         allowElevation = config.allowElevation();
+        elevationTicketPattern = ticketPattern(config.elevationTicketPattern());
         auditSinks = set(config.auditSinks());
         allowedImsOrg = trim(config.allowedImsOrg());
         allowedEmailDomains = set(config.allowedEmailDomains());
@@ -186,6 +189,28 @@ public class JobManagerSettings {
 
     private static String trim(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    /**
+     * Compiles the optional ticket pattern, or returns null when the check is off.
+     *
+     * <p>A pattern that does not compile disables the check instead of deactivating this component:
+     * taking the settings down would take the whole console down, and a broken regex must not be
+     * able to lock an operator out of break-glass during the incident it exists for. The warning is
+     * the signal; the grant still needs the administrator role, a reason and an audit row.</p>
+     */
+    static java.util.regex.Pattern ticketPattern(String value) {
+        String pattern = trim(value);
+        if (pattern.isEmpty()) {
+            return null;
+        }
+        try {
+            return java.util.regex.Pattern.compile(pattern);
+        } catch (java.util.regex.PatternSyntaxException exception) {
+            LOG.warn("AEM Job Manager: the elevation ticket pattern '{}' is not a valid regular "
+                    + "expression, so the ticket check is disabled.", pattern);
+            return null;
+        }
     }
 
     private static String name(String value, String fallback) {
@@ -248,6 +273,8 @@ public class JobManagerSettings {
     public int metricsRetentionHours() { return metricsRetentionHours; }
     public boolean allowElevation() { return allowElevation; }
     public int maxElevationMinutes() { return maxElevationMinutes; }
+    /** The optional ticket pattern a grant must match, or null when the check is off. */
+    public java.util.regex.Pattern elevationTicketPattern() { return elevationTicketPattern; }
     public boolean vendorEnabled() { return vendorEnabled; }
     public String vendorId() { return vendorId; }
     public String vendorName() { return vendorName; }
