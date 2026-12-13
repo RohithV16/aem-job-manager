@@ -271,7 +271,7 @@ that logger today: `grep 'api.request' error.log` finds nothing.
 What does still identify a request:
 
 - `audit.metadata.requestId` on every audit row — the action rows (`STOP`, `RETRY`, `REMOVE`,
-  `REQUEUE`, `SCHEDULE`), the `FORBIDDEN` refusal and the SIEM/webhook record. This is the only
+  `REQUEUE`, `SCHEDULE`), the `FORBIDDEN` refusal and the SIEM logger line. This is the only
   correlation id that exists in 1.0.
 - `audit.metadata.idempotencyKey`, when the client sent one.
 
@@ -302,7 +302,7 @@ those arrays. An unmapped sink or result folds into the reserved `other`/`unknow
 | `aem_jobmanager_api_calls_total` | counter | `operation`, `outcome`, `tier` |
 | `aem_jobmanager_api_duration_seconds_{sum,count,max}` | summary | `operation`, `outcome`, `tier` |
 | `aem_jobmanager_audit_writes_total` | counter | `result` = `ok` / `failed` |
-| `aem_jobmanager_sink_events_total` | counter | `sink` = `jcr`/`logger`/`webhook`/`other`, `result` = `sent` / `failed` / `dropped` / `unknown` |
+| `aem_jobmanager_sink_events_total` | counter | `sink` = `jcr`/`logger`/`other` (the retired `webhook` label is kept so existing series keep their cardinality), `result` = `sent` / `failed` / `dropped` / `unknown` |
 | `aem_jobmanager_sampler_present` | gauge | — (1 once the sampler has ticked; the timestamp series below is omitted while it has never run) |
 | `aem_jobmanager_sampler_last_success_timestamp_seconds` | gauge | — |
 | `aem_jobmanager_snapshot_last_write_timestamp_seconds` | gauge | — |
@@ -370,35 +370,23 @@ write.
 | --- | --- |
 | `jcr` | the existing `/var/aem-job-manager/audit` store, one commit per record |
 | `logger` | one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink` |
-| `webhook` | HMAC-signed POST, bounded queue + short retries, dropped counter |
 
 Write-ahead semantics: **the durable JCR commit is the record of truth.** When `jcr` is enabled (the
 shipped default), an action is refused if the `INTENT` row cannot be committed, whatever the side
-sinks said; a logger line or an enqueued webhook record is not a durable audit row and is never
-allowed to satisfy the gate. Sinks fan out strictly **after** a successful commit; their failures
-are counted per sink and surface as a health WARN, but they cannot change an action's outcome.
-Removing `jcr` from `auditSinks` is an explicit sink-only deployment: the surviving sinks become the
-only acknowledgement, and the console health check reports the durable store as FAIL while it is
-missing.
+sinks said; a logger line is not a durable audit row and is never allowed to satisfy the gate. Sinks
+fan out strictly **after** a successful commit; their failures are counted per sink and surface as a
+health WARN, but they cannot change an action's outcome. Removing `jcr` from `auditSinks` is an
+explicit sink-only deployment: the surviving sinks become the only acknowledgement, and the console
+health check reports the durable store as FAIL while it is missing.
 
-Webhook details:
+SIEM forwarding is the `logger` sink plus the platform's log forwarder: enable it, ship
+`io.github.rohithv16.aem.jobmanager.audit.sink` to Splunk/Sentinel, and keep `jcr` on for the
+durable store. There is no HTTP audit transport — the only outbound HTTP in this bundle is the
+notification relay (§Outbound notifications below).
 
-- Body: the audit JSON (`schemaVersion`, `created`, `action`, `actor`, `role`, `jobId`, `topic`,
-  `outcome`, `message`, `remoteIp`, `userAgent`, `durationMs`, `requestId`, `tier`, `regionId`,
-  `metadata`).
-- Headers: `X-AJM-Event: audit`, `X-AJM-Signature: sha256=<hex HMAC-SHA256 of the body>`,
-  and `X-AJM-Request-Id` when known.
-- The HMAC secret is **not** an OSGi property. Set the `AJM_WEBHOOK_SECRET` deployment variable (or
-  the `ajm.webhook.secret` framework/system property). Without a secret the sink refuses to send
-  and reports WARN; records are never posted unsigned.
-- `webhookTimeoutMs` (3 s), `webhookQueueSize` (500) and `webhookRetries` (2) bound the side channel.
-  A full queue increments `aem_jobmanager_sink_events_total{result="dropped"}` and the action still
-  completes. A sink that throws is caught by the dispatcher and never fails the action.
-- `auditSinkTimeoutMs` (default 2000) is enforced by the dispatcher: each `accept()` runs on a
-  bounded pool and a sink that exceeds the budget is counted `failed` and interrupted, so a
-  third-party synchronous sink cannot stall an action.
-- The health URL is reported as `scheme://host:port` only. Slack/Teams-style webhook URLs carry the
-  credential in the path, so the path is elided (`/…`), not echoed.
+`auditSinkTimeoutMs` (default 2000) is enforced by the dispatcher: each `accept()` runs on a
+bounded pool and a sink that exceeds the budget is counted `failed` and interrupted, so a
+third-party synchronous sink cannot stall an action.
 
 Sink health and last error are visible in `/api/diagnostics.model.json` (`sinks[]`) and in the
 console health rows.
@@ -467,8 +455,8 @@ by a GET), JobManager bounds, catalog size, snapshot freshness, an audit write p
 hints and the allowlisted effective settings. The audit probe is the same
 `session.hasPermission(ADD_NODE|SET_PROPERTY)` check the readiness doctor uses — it writes nothing,
 reports `residue: null`, and cannot PASS for a service user that would fail a real commit. The emitted key list is part of the response (`settingsKeys`);
-credential-bearing settings and the webhook secret are excluded by construction. Every string is
-redacted with the job-detail redactor.
+credential-bearing settings (Slack/Teams webhook URLs, notification recipient addresses) are
+excluded by construction. Every string is redacted with the job-detail redactor.
 
 ## Request store and elevation record
 
@@ -491,20 +479,21 @@ store cannot be written, the action is refused with `503 REQUEST_STORE_UNAVAILAB
 
 ## Outbound notifications (F8.11)
 
-Notifications are **off by default**. When enabled, every successful write - an action batch, a
-schedule cancel, a redrive, a legal hold, an elevation grant or revocation, an audit purge or seal -
-posts one redacted summary to each configured transport:
+There is **one** outbound pipeline — `ChatOpsRelay`. It is **on by default**, and **email is the
+default channel**; Slack and Teams are opt-in by filling in their webhook URL. Every successful
+write — an action batch, a schedule cancel, a redrive, an elevation grant or revocation, an audit
+purge — posts one redacted summary to each configured transport:
 
 | Transport | Configuration | What is sent |
 | --- | --- | --- |
-| Slack | `relaySlackWebhookEnv` names the deployment variable holding an incoming-webhook URL | `{"text": "..."}` |
-| Microsoft Teams | `relayTeamsWebhookEnv` names the deployment variable holding a **Workflows** incoming-webhook URL | the Workflows message envelope with one adaptive card |
-| Email | `relayEmailRecipients` lists addresses | a plain-text summary through the Day CQ Mail Service |
+| Email (**default**) | `relayEmailRecipients` lists addresses | a plain-text summary through the Day CQ Mail Service |
+| Slack | `relaySlackWebhookUrl` holds the incoming-webhook URL | `{"text": "..."}` |
+| Microsoft Teams | `relayTeamsWebhookUrl` holds a **Workflows** (Power Automate) URL | the Workflows message envelope with one adaptive card |
 
 ```json
 "relayEnabled": true,
-"relaySlackWebhookEnv": "AJO_RELAY_SLACK_WEBHOOK",
-"relayTeamsWebhookEnv": "AJO_RELAY_TEAMS_WEBHOOK",
+"relaySlackWebhookUrl": "",
+"relayTeamsWebhookUrl": "",
 "relayEmailRecipients": ["jobs-oncall@example.com"],
 "relayConsoleUrl": "",
 "relayTimeoutMs": 3000,
@@ -513,11 +502,16 @@ posts one redacted summary to each configured transport:
 "relayQueueSize": 100
 ```
 
-- **Slack.** Create an incoming webhook in the target channel and put its URL in the deployment
-  variable named by `relaySlackWebhookEnv`. The URL is a secret (the token is in the path) and is
-  never stored in OSGi configuration or returned by the API.
+Note: **Email is the default channel; set recipients to enable it.** Slack/Teams are opt-in.
+Webhook URLs belong in the OSGi config, preferably as `$[secret:NAME]` so the value comes from the
+Cloud secret and never appears in the config package.
+
+- **Slack.** Create an incoming webhook in the target channel and put its URL in
+  `relaySlackWebhookUrl`. The URL is a credential: the token is in the path. It is never returned by
+  the API — `relay.status()` reports presence only. Empty (or a value that still starts with `$[`,
+  meaning the placeholder was not substituted) leaves the transport off.
 - **Teams.** Office 365 connectors are retired. In the channel choose **Workflows → Post card in a
-  chat or channel**, copy the workflow's incoming-webhook URL into `relayTeamsWebhookEnv`, and use
+  chat or channel**, copy the workflow's incoming-webhook URL into `relayTeamsWebhookUrl`, and use
   that. The card is plain text: Workflows does not render interactive buttons reliably, so the
   console link is a line of text, not a button.
 - **Email.** Configure the **Day CQ Mail Service** (`com.day.cq.mailer.DefaultMailService`) with
@@ -528,6 +522,8 @@ posts one redacted summary to each configured transport:
 - **Link.** `relayConsoleUrl` sets the absolute console URL used in every summary. When it is
   empty, the URL is derived from the write request (scheme, host and the dashboard path), so a
   notification never points at another tier.
+- **HTTPS only.** A webhook URL is used only when it is `https`. `http` is accepted only for
+  `127.0.0.1`/`localhost` (tests). Anything else is logged once and the transport stays off.
 
 Delivery mechanics:
 
@@ -565,7 +561,6 @@ The author SDK writes to `crx-quickstart/logs/error.log`. The package logs under
 | `...service.MetricsServiceImpl` | Metric snapshot failures |
 | `...service.MetricsSamplerTask` | Sampling scheduled / rejected by the Sling Scheduler, sampler run failures |
 | `...service.ElevationExpiryTask` | Elevation expiry scheduled, and the `EXPIRED` transition |
-| `...service.EdgeProbe` | Anonymous-reachability probe failures (debug level) |
 
 Useful commands:
 
@@ -715,17 +710,17 @@ Every API response also sets `Cache-Control: no-store, private` and
 `X-Content-Type-Options: nosniff`. Headers protect users from a shared cache; they are not a
 substitute for the deny rules.
 
-### Anonymous reachability probe
+### Anonymous reachability, checked from outside
 
-Set `edgeProbeUrl` to the public URL of the API (for example
-`https://www.example.com/content/aem-job-manager/dashboard/jcr:content/api/list.model.json`) and the
-health endpoint reports what an unauthenticated caller would get:
+This console does **not** probe its own public URL. An Author JVM curling the CDN URL proves nothing
+behind IMS, a VPN or egress rules — the request may never leave the network, or may be refused by
+something other than the Dispatcher. Verify anonymity from outside AEM: a CI job or a synthetic
+check curls the Dispatcher URL without a session and expects a login redirect or a 401/403. A 2xx
+means the API is being served anonymously and the dispatcher filters need fixing.
 
-| Status | Meaning |
-|---|---|
-| `OK` | redirected to a login page, or refused (401/403) — the edge is protecting it |
-| `FAIL` | a 2xx: the API is being served anonymously. Fix the dispatcher filters |
-| `WARN` | unreachable, unconfigured, or a 5xx — proves neither protection nor exposure |
-| `SKIPPED` | no `edgeProbeUrl` configured |
-
-The probe never reports `OK` for an unreachable URL; "I could not check" is reported as `WARN`.
+```bash
+# CI: the only trustworthy check
+curl -s -o /dev/null -w '%{http_code}\n' \
+  https://www.example.com/content/aem-job-manager/dashboard/jcr:content/api/list.model.json
+# 200 = exposed; 302/401/403 = protected
+```

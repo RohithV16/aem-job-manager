@@ -207,9 +207,9 @@ contains the action, actor, role, job id, topic, outcome, message, remote IP, us
 
 Job control is **write-ahead audited**: an `INTENT` record is written before the Sling mutation. If
 the durable audit store cannot be written, the action is refused, so an unaudited mutation cannot
-occur. The final outcome is written after the operation. Sinks (JCR, NDJSON logger, HMAC webhook)
-fan out only after that commit; a sink failure is counted and surfaced as health WARN, and cannot
-change the action's answer.
+occur. The final outcome is written after the operation. Sinks (JCR, NDJSON logger) fan out only
+after that commit; a sink failure is counted and surfaced as health WARN, and cannot change the
+action's answer.
 
 Each record also carries `prevHash`/`recordHash` (SHA-256 over a canonical field set plus the
 previous hash), chained inside its day bucket (F7.2). `GET …/api/auditverify.model.json` verifies a

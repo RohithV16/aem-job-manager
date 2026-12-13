@@ -86,10 +86,10 @@ configuration and include it **before** `default_filters.any`; the fragment is n
 content package and the `dispatcher/` module is `packaging=pom`, so adding the module to your reactor
 protects nothing by itself. See `dispatcher/README.md`.
 
-Set `edgeProbeUrl` to the public URL of the API and the health endpoint reports what an
-unauthenticated caller gets: `2xx` is `FAIL` (the API is being served anonymously), a redirect or
-401/403 is `OK`, and an unreachable URL is `WARN` — never `OK`, because "I could not check" is not
-"protected". `edgeProbeUrl` is empty by default, so the probe reports `SKIPPED` until you set it.
+Verify anonymity from outside AEM — a CI job or a synthetic check curling the Dispatcher URL, not
+this bundle probing its own public URL. Expect a login redirect or a 401/403 for an unauthenticated
+request; a `2xx` means the API is being served anonymously. An Author JVM behind IMS, a VPN or
+egress rules cannot prove anything about the edge, which is why the console has no probe of its own.
 
 **IMS header trust is opt-in and off by default.** `allowedImsOrg` (with optional
 `allowedEmailDomains`) binds the console to an IMS organisation claim when set: a mismatched claim is

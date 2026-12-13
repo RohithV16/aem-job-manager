@@ -27,7 +27,7 @@ Verified against the built manifest (`core/target/classes/META-INF/MANIFEST.MF`)
 | --- | --- | --- |
 | `…jobmanager.api` | 2 | `PhaseLog` (the progress-log contract) and `ApiResources` (the resource-type constants) |
 | `…jobmanager.model` | 1 | `JobDtos` — every nested record the API serialises |
-| `…jobmanager.audit` | 15 | `AuditService`, the chain, seals, legal holds, webhook sink |
+| `…jobmanager.audit` | 15 | `AuditService`, the chain, seals, legal holds |
 | `…jobmanager.config` | 3 | `InstanceId`, `JobManagerConfig` (the OSGi configuration interface), `JobManagerSettings` |
 | `…jobmanager.security` | 4 | `Identity`, `Role`, `RoleResolver`, `ElevationService` |
 | `…jobmanager.service` | 53 | The service interfaces and their implementations (job query, control, queue health, metrics, readiness, quarantine, scheduled jobs, vendor registry, deployment profile, ...) |

@@ -4,6 +4,25 @@
 
 First enterprise release of AEM Job Manager.
 
+### Enterprise hardening — one notification pipeline, no edge probe
+
+- **One outbound pipeline.** `WebhookAuditSink` and the `webhook` audit sink are deleted. SIEM
+  forwarding is `LoggerAuditSink` NDJSON plus the platform's log forwarder; the durable store stays
+  `jcr`. There is no HTTP audit transport any more.
+- **Notifications are on by default, and email is the default channel.** `relayEnabled` defaults to
+  true and `relayEmailRecipients` is the channel to configure first. **Upgrade note:** an instance
+  that fills in recipients starts emailing after a write without any further change; set
+  `relayEnabled=false` to opt out.
+- **Slack and Teams URLs are OSGi properties.** `relaySlackWebhookUrl` and `relayTeamsWebhookUrl`
+  replace the `AJM_RELAY_SLACK_WEBHOOK`/`AJM_RELAY_TEAMS_WEBHOOK` environment-variable indirection,
+  so the transports are visible in the OSGi console. Both support `$[secret:NAME]`; a value that
+  still starts with `$[` is treated as "not configured", never posted to as a literal URL. URLs are
+  never returned: `status()`/`meta.relay` report presence only, plus `emailDefault: true`.
+- **The in-AEM edge probe is gone.** `EdgeProbe`/`EdgeProbeImpl` and `edgeProbeUrl` are deleted, and
+  `/api/health` no longer carries an `edge` block. An Author JVM curling its own Dispatcher URL breaks
+  behind IMS/VPN/egress rules; verify anonymity from outside AEM (a CI job or synthetic check
+  against the Dispatcher URL) and keep the shipped dispatcher deny fragment.
+
 ### Console shell — sidebar, paged table, job popup
 
 - **The console is a rail, not a tab strip.** `Sidebar` owns the navigation: `VIEW` holds Jobs,
