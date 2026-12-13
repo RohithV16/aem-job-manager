@@ -807,19 +807,24 @@ The response carries the new state and the recomputed capabilities, because enab
 
 ```json
 { "changed": true,
-  "elevation": { "active": true, "id": "1765423999000", "actor": "admin", "reason": "...",
+  "elevation": { "active": true, "id": "1765423999000", "userId": "admin", "reason": "...",
                  "ticket": "CHG-1234", "grantedAt": "2026-12-11T02:46:39Z",
                  "expiresAt": "2026-12-11T03:16:39Z" },
   "capabilities": { "role": "admin", "canStop": true, "writable": true, "readOnlyMode": true } }
 ```
 
-`DELETE` answers `{"changed": true|false, "elevation": null, "capabilities": {…}}`. Both are audited
-as `ELEVATION` with `INTENT` and `OK` records. With `allowElevation=false` both answer
-`403 ELEVATION_DISABLED`.
+With `elevationTicketPattern` configured, a ticket that does not match is refused with
+`400 TICKET_INVALID` and writes stay off.
 
-The grant is instance-wide: while it is live, every operator may write. Every write made in that
-window carries the grant's `id` as `elevation` and the granting user as `elevationActor` in its audit
-metadata, so a break-glass write is attributable without correlating timestamps.
+`DELETE` answers `{"changed": true|false, "elevation": null, "capabilities": {…}}` and revokes the
+**caller's** grant. An administrator may revoke a colleague's window with `DELETE …?user=<id>`; any
+other caller asking for another user is `403 FORBIDDEN`. Both methods are audited as `ELEVATION` with
+`INTENT` and `OK` records. With `allowElevation=false` both answer `403 ELEVATION_DISABLED`.
+
+The grant belongs to the caller: while it is live **that user** may write, and no other session
+becomes writable. Every write made in the window carries the grant's `id` as `elevation` and the
+holder as `elevationActor` in its audit metadata, so a break-glass write is attributable without
+correlating timestamps.
 
 ## `GET …/api/scheduled.model.json` (F2.6)
 

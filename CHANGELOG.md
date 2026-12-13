@@ -4,6 +4,24 @@
 
 First enterprise release of AEM Job Manager.
 
+### Break-glass elevation is per user
+
+- **A grant elevates its holder, not the instance.** The single
+  `/var/aem-job-manager/elevation` record that lifted read-only mode for everybody is replaced by one
+  record per user under that path, named `sha256(userId)` truncated to 40 hex characters because an
+  AEM user id may contain `/`, `@` or a space. The real id is stored as `userId` and verified on every
+  read, so `active(bob)` is `null` while alice holds a grant — `capabilities()` for a colleague no
+  longer reports `writable`. The per-JVM cache is keyed per user for the same reason.
+- **Revocation is self-service, and auditable either way.** `DELETE …/api/elevation` ends the
+  caller's window; an administrator may end another user's with `?user=<id>`.
+- **An optional ticket pattern.** `elevationTicketPattern` takes a regex such as `^(INC|CHG)-[0-9]+$`
+  and a ticket that does not match is `400 TICKET_INVALID`. Empty (the default) keeps the old
+  behaviour; an expression that does not compile is logged and disables the check rather than
+  taking the settings component — and with it the console — down.
+- **Upgrade note.** A grant written by the previous release lives on the store node itself, carries no
+  `userId`, and therefore no longer elevates anyone; re-grant after upgrading. The expiry task never
+  deletes a record (the write service user has no `jcr:removeChildNodes`), it clears its properties.
+
 ### Console shell — sidebar, paged table, job popup
 
 - **The console is a rail, not a tab strip.** `Sidebar` owns the navigation: `VIEW` holds Jobs,

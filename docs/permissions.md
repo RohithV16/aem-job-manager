@@ -21,8 +21,9 @@ impersonation and no service-resolver shortcut for user-facing reads or writes.
 `/meta` returns `canStop`, `canRetry`, `canRemove`, `canRequeue`, `canViewAudit`, `canPurgeAudit`,
 `readOnlyMode` and `writable`. `writable` is the effective write mode: it is true when read-only is
 off **or** a live elevation is active, and every write path consults it rather than `readOnlyMode`
-alone. `/meta` also returns an `elevation` object with `allowElevation`, `maxMinutes`, `active`,
-`actor`, `reason`, `ticket` and `expiresAt`. The UI uses the capability set to hide controls; the
+alone. `/meta` also returns the caller's **own** `elevation` object with `allowElevation`,
+`maxMinutes`, `active`, `userId`, `reason`, `ticket` and `expiresAt` — another user's grant is never
+described here. The UI uses the capability set to hide controls; the
 servlet re-checks each one before acting.
 
 ## Groups come from your configuration, not from us
@@ -268,11 +269,17 @@ window without editing configuration:
 - `POST …/api/elevation` with `{"reason": "...", "ticket": "CHG-1234", "minutes": 30}` grants writes
   until `now + minutes`. The duration is clamped to at least 5 minutes and to
   `min(240, maxElevationMinutes)`; `maxElevationMinutes` defaults to 120.
-- `DELETE …/api/elevation` ends the window early.
-- The grant is a single record at `/var/aem-job-manager/elevation`
-  (`id`, `actor`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`), written by the service
-  user, so every author pod agrees on the current write mode. `id` is the grant's `grantedAt` in
-  epoch millis and is copied into the audit metadata of every write made while it is live.
+- `elevationTicketPattern` (OSGi, empty by default) is an optional regular expression the ticket
+  must match, for example `^(INC|CHG)-[0-9]+$`. A non-matching ticket is `400 TICKET_INVALID`; an
+  invalid expression is logged and disables the check rather than breaking the settings component.
+- `DELETE …/api/elevation` ends **your** window early; an administrator may end someone else's with
+  `DELETE …?user=<id>`.
+- The grant is one record per user under `/var/aem-job-manager/elevation/<sha256(userId)[0..40]>`
+  (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`), written by the service user,
+  so every author pod agrees on the current write mode. The child name is a hash because a user id
+  may contain `/`, `@` or a space; the `userId` property is compared on every read, so a record can
+  only ever answer for its holder. `id` is the grant's `grantedAt` in epoch millis and is copied into
+  the audit metadata of every write made while it is live.
 - Both grant and revoke are audited (`ELEVATION` INTENT/OK) and the grant is visible in the header
   as "Writes on until 14:35 · admin" with a Disable action.
 - The grant lapses on its own; `ElevationExpiryTask` runs every five minutes, clears the record's
@@ -282,8 +289,9 @@ window without editing configuration:
   the console can lift — use it where change control forbids in-console elevation.
 - Role: administrators only. The effective write mode is exposed as `capabilities.writable`; every
   write path (policy matrix, action executor, audit purge) consults that, never `readOnlyMode` alone.
-- Elevation is instance-wide: while a grant is live, every operator may write; each write records
-  the elevation id in its audit metadata.
+- Elevation is **per user**: a grant makes exactly one session writable. `capabilitiesFor(user)` is
+  evaluated against that user's own record, so a colleague's live grant leaves everyone else in
+  read-only mode. Each write records the elevation id in its audit metadata.
 
 ## Read-only mode
 

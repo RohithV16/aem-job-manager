@@ -198,7 +198,7 @@ There are six scheduled tasks. Four are registered **programmatically** with
 | `audit.AuditRetentionTask` | Sling Scheduler whiteboard | `0 30 3 * * ?`, `runOn=SINGLE` | Purges audit day buckets older than `auditRetentionDays` |
 | `service.RequestRetentionTask` | Sling Scheduler whiteboard | `0 15 * * * ?`, `runOn=SINGLE` | Deletes action idempotency records older than `requestRetentionHours` (default 24) |
 | `service.MetricsSamplerTask` | Programmatic (`scheduler.NOW(-1, interval)`) | `metricsIntervalSeconds` (default 60, clamped ≥ 15) | Calls `MetricsService.recordIfDue` so snapshots land without console traffic |
-| `service.ElevationExpiryTask` | Programmatic (`scheduler.NOW(300, 300)`) | Every 300 s | Clears a lapsed elevation record (properties only, the node stays) and audits `EXPIRED` |
+| `service.ElevationExpiryTask` | Programmatic (`scheduler.NOW(300, 300)`) | Every 300 s | Clears every lapsed per-user elevation record (properties only, the node stays) and audits one `EXPIRED` row per holder |
 | `service.QuarantineSamplerTask` | Programmatic (`scheduler.NOW(-1, 60)`) | Every 60 s | Captures terminal failures into quarantine and evicts expired / over-ceiling records (F2.5) |
 | `service.InstanceRegistration` | Programmatic (`scheduler.NOW(5, 900)`) | Every 900 s | Writes this instance's bundle version and tier to `/var/aem-job-manager/instances/<slingId>`; the doctor compares them to detect author/publish version skew |
 
@@ -220,7 +220,7 @@ The two newer tasks avoid the trap entirely by scheduling themselves with
 Use the programmatic form whenever the period is a runtime configuration value.
 
 Both programmatic tasks run on every pod; the single-writer guarantees live in the services
-(interval bucket for metrics, a single record node for elevation), not in the scheduler.
+(an interval bucket for metrics, one record node per user for elevation), not in the scheduler.
 
 ## Metrics sampling
 
@@ -477,7 +477,7 @@ Two small stores live under `/var/aem-job-manager`, both written only by the ser
 | Path | Purpose |
 | --- | --- |
 | `/var/aem-job-manager/requests/<requestId>` | Idempotency record for `POST …/api/action`. Claimed `IN_PROGRESS` before the batch, completed `COMPLETED` with the serialised response. A replay returns the stored result; a claim older than 120 s is treated as abandoned so a dead pod cannot block the operator forever. `RequestRetentionTask` (hourly) deletes records older than `requestRetentionHours` (24) |
-| `/var/aem-job-manager/elevation` | The single break-glass record (`actor`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). `ElevationExpiryTask` clears its properties after the deadline and audits `EXPIRED`; the node is kept because deleting it needs `jcr:removeChildNodes` on `/var/aem-job-manager`, which the service users deliberately do not hold |
+| `/var/aem-job-manager/elevation/<sha256(userId)[0..40]>` | One break-glass record **per user** (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is the `userId` property and every read compares it, so a grant never applies to anyone else. `ElevationExpiryTask` clears each lapsed record's properties and audits one `EXPIRED` row per holder; the node is kept because deleting it needs `jcr:removeChildNodes` on `/var/aem-job-manager`, which the service users deliberately do not hold |
 | `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence (F2.5). `QuarantineSamplerTask` captures terminal failures every 60 s; `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records. The dedicated `quarantine` subtree is created and granted to the write service user by repoinit |
 
 Scheduled jobs have no store: `GET …/api/scheduled.model.json` reads
@@ -488,6 +488,24 @@ A request id that is reused for a different action or job set is refused with
 `409 REQUEST_ID_REUSED`, not replayed; a live concurrent claim is `409 REQUEST_IN_PROGRESS`. If the
 store cannot be written, the action is refused with `503 REQUEST_STORE_UNAVAILABLE` and nothing runs
 — an unguarded batch is worse than a refused one.
+
+### Break-glass elevation is per user
+
+`readOnlyMode` is the ceiling, and the elevation endpoint lifts it for one person, not for the
+instance. `POST …/api/elevation` writes a record under `/var/aem-job-manager/elevation/<hash of the
+user id>`; `/meta` and every capability matrix then answer for the caller's own record, so a
+colleague's live grant leaves everyone else in read-only mode. `DELETE …/api/elevation` ends your
+window; an administrator may end another user's with `DELETE …/api/elevation?user=<id>`.
+
+Two settings shape the grant:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `allowElevation` | `true` | `false` makes the endpoint answer `403 ELEVATION_DISABLED` and read-only a hard lock |
+| `elevationTicketPattern` | empty | Optional regex the ticket must match (`^(INC|CHG)-[0-9]+$`). Empty is no check; a non-matching ticket is `400 TICKET_INVALID`; an expression that does not compile is logged and disables the check |
+
+A record whose stored `userId` does not match the id being asked about is treated as no grant, and an
+unreadable store is never a grant either: the failure direction is closed.
 
 ## Outbound notifications (F8.11)
 

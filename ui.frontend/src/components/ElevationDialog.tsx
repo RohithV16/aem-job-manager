@@ -54,7 +54,9 @@ export function ElevationDialog({
         </header>
         <div className="ajm-modal__body">
           <p className="ajm-muted">
-            Read-only mode is on. Enabling writes is recorded in the audit trail and lapses on its own.
+            Read-only mode is on. This enables writes for <strong>you</strong> — and only you — until the
+            window ends; a colleague&apos;s grant never lifts yours. The grant and its end are recorded in
+            the audit trail.
           </p>
           <label htmlFor={`${fieldId}-reason`}>Reason</label>
           <textarea

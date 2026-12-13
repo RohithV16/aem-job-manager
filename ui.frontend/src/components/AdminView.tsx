@@ -140,9 +140,9 @@ export function AdminView({ meta }: { meta: Meta }) {
             <p className="ajm-muted">
               Elevation is available{meta.elevation.maxMinutes ? ` for up to ${meta.elevation.maxMinutes} minutes` : ''}
               {meta.elevation.active && meta.elevation.expiresAt
-                ? ` — active until ${formatTime(meta.elevation.expiresAt)}`
-                : ' — off right now'}
-              .
+                ? ` — your grant is active until ${formatTime(meta.elevation.expiresAt)}`
+                : ' — you have no grant right now'}
+              . A grant applies to your user only, never to the whole instance.
             </p>
           ) : (
             <p className="ajm-muted">Elevation is disabled on this instance; writes require a writable role.</p>
