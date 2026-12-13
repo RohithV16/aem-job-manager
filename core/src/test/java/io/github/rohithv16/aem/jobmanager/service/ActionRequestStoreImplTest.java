@@ -15,12 +15,14 @@ import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -108,6 +110,62 @@ class ActionRequestStoreImplTest {
                 () -> store.claim("6f1e0c64-2f3e-4c62-9d6a-8a1f0f0e1234", "fp", "STOP", "admin", 1),
                 "a store that cannot be created is an outage, not a conflict");
         verify(resolver).revert();
+    }
+
+    // --- retention ------------------------------------------------------------------------------
+
+    @Test
+    void purgeOlderThanDeletesOnlyStampedRecordsPastTheWindow() throws Exception {
+        Resource base = mock(Resource.class);
+        when(resolver.getResource(ActionRequestStore.BASE_PATH)).thenReturn(base);
+
+        long now = System.currentTimeMillis();
+        Resource expired = recorded("COMPLETED", new java.util.Date(now - 2 * 3_600_000L));
+        Resource fresh = recorded("COMPLETED", new java.util.Date(now - 60_000L));
+        Resource noStamp = recorded("COMPLETED", null);
+        Resource foreign = mock(Resource.class);
+        when(foreign.getValueMap()).thenReturn(mock(org.apache.sling.api.resource.ValueMap.class));
+        when(base.getChildren()).thenReturn(List.of(expired, fresh, noStamp, foreign));
+
+        assertEquals(1, store.purgeOlderThan(3_600_000L), "only the stamped, expired record goes");
+        verify(resolver).delete(expired);
+        verify(resolver, never()).delete(fresh);
+        verify(resolver, never()).delete(noStamp);
+        verify(resolver, never()).delete(foreign);
+        verify(resolver).commit();
+    }
+
+    @Test
+    void purgeOlderThanOnAMissingStoreRemovesNothingAndWritesNothing() throws Exception {
+        assertEquals(0, store.purgeOlderThan(3_600_000L));
+        verify(resolver, never()).commit();
+    }
+
+    @Test
+    void purgeOlderThanRevertsAndReportsNothingWhenADeleteFails() throws Exception {
+        Resource base = mock(Resource.class);
+        when(resolver.getResource(ActionRequestStore.BASE_PATH)).thenReturn(base);
+        Resource expired = recorded("COMPLETED",
+                new java.util.Date(System.currentTimeMillis() - 2 * 3_600_000L));
+        when(base.getChildren()).thenReturn(List.of(expired));
+        doThrow(new PersistenceException("denied")).when(resolver).delete(expired);
+
+        assertEquals(0, store.purgeOlderThan(3_600_000L));
+        verify(resolver).revert();
+        verify(resolver, never()).commit();
+    }
+
+    private static Resource recorded(String status, java.util.Date created) {
+        Resource node = mock(Resource.class);
+        org.apache.sling.api.resource.ValueMap values =
+                mock(org.apache.sling.api.resource.ValueMap.class);
+        when(node.getValueMap()).thenReturn(values);
+        when(values.containsKey("status")).thenReturn(true);
+        when(values.get("status", String.class)).thenReturn(status);
+        if (created != null) {
+            when(values.get("created", java.util.Date.class)).thenReturn(created);
+        }
+        return node;
     }
 
     private static JobDtos.ActionResponse response() {
