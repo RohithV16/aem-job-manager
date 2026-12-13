@@ -400,7 +400,7 @@ export interface Meta {
   topology?: Topology;
   environment?: EnvironmentIdentity;
   /** F8.11: which outbound transports are on; URLs are never returned. */
-  relay?: { enabled: boolean; slack: boolean; teams: boolean; email: boolean };
+  relay?: { enabled: boolean; slack: boolean; teams: boolean; email: boolean; emailDefault?: boolean };
 }
 
 export interface ActionOutcome {
@@ -456,21 +456,12 @@ export interface ActionPlan {
   blocked: number;
 }
 
-/** The anonymous-reachability probe result (F1.8). */
-export interface EdgeProbeResult {
-  status: 'OK' | 'FAIL' | 'WARN' | 'SKIPPED';
-  url?: string | null;
-  detail?: string | null;
-  checkedAt?: number;
-}
-
 export interface Health {
   status: 'UP' | 'DEGRADED';
   version: string;
   instanceId: string;
   jobManagerAvailable: boolean;
   uptimeMs: number;
-  edge?: EdgeProbeResult;
   /** F5.1/F5.2/F5.3: the doctor's rows, the instance kind and the environment stamp. */
   readiness?: ReadinessReport;
   topology?: Topology;

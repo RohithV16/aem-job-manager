@@ -180,7 +180,7 @@ export async function mockMeta(): Promise<Meta> {
         packageManager: { enabled: true, href: '/crx/packmgr/index.jsp' },
       },
     },
-    relay: { enabled: false, slack: false, teams: false, email: false },
+    relay: { enabled: true, slack: false, teams: false, email: true, emailDefault: true },
   };
 }
 
@@ -410,7 +410,7 @@ export async function mockDiagnostics(): Promise<Diagnostics> {
     topics: { catalogSize: 6, handlersKnown: true, hiddenTopics: 0 },
     snapshot: { lastWrite: Date.now() - 30_000, ageSeconds: 30, metricsEnabled: true },
     audit: { path: '/var/aem-job-manager/audit', probe: { status: 'PASS', residue: false, detail: 'Created, deleted and committed a probe node; no residue.', sandboxed: true } },
-    sinks: [{ id: 'logger', enabled: false }, { id: 'webhook', enabled: false }],
+    sinks: [{ id: 'logger', enabled: false }],
     settings: { readOnlyMode: true, metricsEnabled: true },
     settingsKeys: ['readOnlyMode', 'metricsEnabled'],
     redaction: { applied: true, rule: 'JobMapper.redactText on every emitted string.' },

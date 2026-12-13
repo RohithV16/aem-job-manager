@@ -44,7 +44,9 @@ class JobManagerSettingsTest {
         assertTrue(settings.auditSeal());
         assertEquals("aem-job-manager-audit", settings.auditSubservice());
         assertEquals("x-ims-org", settings.imsOrgHeader());
-        assertEquals("AJM_RELAY_SLACK_WEBHOOK", settings.relaySlackWebhookEnv());
+        assertEquals("", settings.relaySlackWebhookUrl());
+        assertEquals("", settings.relayTeamsWebhookUrl());
+        assertTrue(settings.relayEnabled(), "notifications are on by default, with email as the channel");
     }
 
     @Test
@@ -63,8 +65,8 @@ class JobManagerSettingsTest {
                 "environmentId", "   ",
                 "regionId", "  eu-west  ",
                 "environmentLabel", "   ",
-                "edgeProbeUrl", "   ",
-                "webhookUrl", "   ",
+                "relaySlackWebhookUrl", "   ",
+                "relayTeamsWebhookUrl", "   ",
                 "auditKeySecret", "  key  ",
                 "allowedImsOrg", "  ORG@Adobe.Org  ",
                 "relayConsoleUrl", "  https://author.example.com  "));
@@ -72,8 +74,8 @@ class JobManagerSettingsTest {
         assertEquals("", settings.environmentId());
         assertEquals("eu-west", settings.regionId());
         assertEquals("", settings.environmentLabel());
-        assertEquals("", settings.edgeProbeUrl());
-        assertEquals("", settings.webhookUrl());
+        assertEquals("", settings.relaySlackWebhookUrl());
+        assertEquals("", settings.relayTeamsWebhookUrl());
         assertEquals("key", settings.auditKeySecret());
         assertEquals("ORG@Adobe.Org", settings.allowedImsOrg());
         assertEquals("https://author.example.com", settings.relayConsoleUrl());

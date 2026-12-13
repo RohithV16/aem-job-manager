@@ -10,7 +10,6 @@ import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.commons.mail.SimpleEmail;
-import org.osgi.framework.BundleContext;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
@@ -66,7 +65,6 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     @Reference(cardinality = ReferenceCardinality.OPTIONAL)
     private MessageGatewayService mailer;
 
-    private volatile BundleContext bundleContext;
     private volatile ThreadPoolExecutor executor;
 
     private final AtomicLong posted = new AtomicLong();
@@ -82,8 +80,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     private volatile long lastErrorAt;
 
     @Activate
-    void activate(BundleContext context) {
-        this.bundleContext = context;
+    void activate() {
         int queueSize = Math.max(1, settings.relayQueueSize());
         this.executor = new ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(queueSize), runnable -> {
@@ -156,7 +153,8 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         Targets targets = targets();
         if (targets.none()) {
             return finish(Outcome.NOT_CONFIGURED,
-                    "No notification transport is configured (Slack URL, Teams URL or email recipients).",
+                    "No notification transport is configured (no Slack URL, no Teams URL, and no "
+                            + "email recipients).",
                     notification, true);
         }
         int remaining = reserveSlot();
@@ -388,30 +386,32 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     /** Resolves the configured transports. Webhook URLs must be HTTPS; loopback HTTP is test-only. */
     private Targets targets() {
-        return new Targets(webhook(settings.relaySlackWebhookEnv(), "Slack"),
-                webhook(settings.relayTeamsWebhookEnv(), "Teams"),
+        return new Targets(webhook(settings.relaySlackWebhookUrl(), "Slack"),
+                webhook(settings.relayTeamsWebhookUrl(), "Teams"),
                 settings.relayEmailRecipients());
     }
 
-    private String webhook(String variable, String name) {
-        return webhook(variable, name, true);
+    /** A configured URL, or null when it is empty, an unresolved placeholder, or not HTTPS. */
+    private String webhook(String url, String name) {
+        return webhook(url, name, true);
     }
 
-    private String webhook(String variable, String name, boolean warn) {
-        String url = resolve(variable);
-        if (url == null) {
+    private String webhook(String url, String name, boolean warn) {
+        String value = url == null ? "" : url.trim();
+        if (value.isEmpty() || value.startsWith("$[")) {
+            // An unresolved $[secret:NAME] is not a URL, and posting to the literal placeholder
+            // would leak the secret's name to an arbitrary host.
             return null;
         }
         try {
-            URI uri = URI.create(url);
-            String scheme = uri.getScheme();
-            if ("https".equalsIgnoreCase(scheme)) {
-                return url;
+            URI uri = URI.create(value);
+            if ("https".equalsIgnoreCase(uri.getScheme())) {
+                return value;
             }
             String host = uri.getHost();
-            if ("http".equalsIgnoreCase(scheme)
+            if ("http".equalsIgnoreCase(uri.getScheme())
                     && ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host))) {
-                return url;
+                return value;
             }
         } catch (IllegalArgumentException exception) {
             // Fall through to the warning.
@@ -459,39 +459,14 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         }
     }
 
-    /**
-     * Resolves a deployment variable: process environment, then the framework property of the same
-     * name, then the system property. Returns null when unset - the transport then stays off rather
-     * than falling back to an insecure default.
-     */
-    private String resolve(String name) {
-        if (name == null || name.isBlank()) {
-            return null;
-        }
-        try {
-            String env = System.getenv(name);
-            if (env != null && !env.isBlank()) {
-                return env.trim();
-            }
-            BundleContext context = bundleContext;
-            Object framework = context == null ? null : context.getProperty(name);
-            if (framework instanceof String value && !value.isBlank()) {
-                return value.trim();
-            }
-            String property = System.getProperty(name);
-            return property == null || property.isBlank() ? null : property.trim();
-        } catch (RuntimeException exception) {
-            return null;
-        }
-    }
-
     private Delivery finish(Outcome outcome, String detail, Notification notification, boolean auditIt) {
         lastOutcome = outcome.name();
         if (outcome == Outcome.CAP_REACHED || outcome == Outcome.QUEUE_FULL) {
             refused.incrementAndGet();
         }
-        // DISABLED is the shipped default: auditing "relay is off" after every write would fill the
-        // audit trail with noise that says nothing about the write. Every other outcome is audited.
+        // DISABLED is an explicit operator choice: auditing "relay is off" after every write would
+        // fill the audit trail with noise that says nothing about the write. Every other outcome is
+        // audited.
         if (auditIt) {
             auditCode(notification, "all", "RELAY_" + outcome.name(), detail);
         }
@@ -522,9 +497,10 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     public Map<String, Object> status() {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("enabled", settings.relayEnabled());
-        row.put("slackConfigured", webhook(settings.relaySlackWebhookEnv(), "Slack", false) != null);
-        row.put("teamsConfigured", webhook(settings.relayTeamsWebhookEnv(), "Teams", false) != null);
+        row.put("slackConfigured", webhook(settings.relaySlackWebhookUrl(), "Slack", false) != null);
+        row.put("teamsConfigured", webhook(settings.relayTeamsWebhookUrl(), "Teams", false) != null);
         row.put("emailConfigured", !settings.relayEmailRecipients().isEmpty());
+        row.put("emailDefault", true);
         row.put("emailRecipients", settings.relayEmailRecipients().size());
         row.put("posted", posted.get());
         row.put("refused", refused.get());

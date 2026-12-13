@@ -29,17 +29,15 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F8.11: the relay delivers to each configured transport once, refuses over the cap, redacts the
- * payload, and is opt-in.
+ * F8.11: the relay delivers to each configured transport once, refuses over the cap and redacts the
+ * payload. Notifications are on by default and email is the default channel; Slack and Teams are
+ * opt-in by setting their webhook URL in OSGi.
  *
  * <p>The webhooks are real local HTTP servers, so the assertions are about bytes that actually
  * left the JVM. Email goes through a mocked Day CQ Mail Service gateway, which is the only seam
  * that keeps the test from needing an SMTP server.</p>
  */
 class ChatOpsRelayImplTest {
-
-    private static final String SLACK_PROPERTY = "AJM_TEST_RELAY_SLACK";
-    private static final String TEAMS_PROPERTY = "AJM_TEST_RELAY_TEAMS";
 
     private final List<String> bodies = Collections.synchronizedList(new ArrayList<>());
     private final List<AuditEvent> audited = new ArrayList<>();
@@ -61,13 +59,11 @@ class ChatOpsRelayImplTest {
         });
         webhook.start();
         String url = "http://127.0.0.1:" + webhook.getAddress().getPort() + "/hook";
-        System.setProperty(SLACK_PROPERTY, url);
-        System.setProperty(TEAMS_PROPERTY, url);
 
         settings = mock(JobManagerSettings.class);
         when(settings.relayEnabled()).thenReturn(true);
-        when(settings.relaySlackWebhookEnv()).thenReturn(SLACK_PROPERTY);
-        when(settings.relayTeamsWebhookEnv()).thenReturn(TEAMS_PROPERTY);
+        when(settings.relaySlackWebhookUrl()).thenReturn(url);
+        when(settings.relayTeamsWebhookUrl()).thenReturn(url);
         when(settings.relayEmailRecipients()).thenReturn(List.of());
         when(settings.relayTimeoutMs()).thenReturn(2000);
         when(settings.relayMaxPerInterval()).thenReturn(1);
@@ -99,8 +95,6 @@ class ChatOpsRelayImplTest {
     @AfterEach
     void tearDown() {
         webhook.stop(0);
-        System.clearProperty(SLACK_PROPERTY);
-        System.clearProperty(TEAMS_PROPERTY);
     }
 
     private void set(String field, Object value) {
@@ -216,7 +210,7 @@ class ChatOpsRelayImplTest {
 
     @Test
     void anUnresolvedWebhookLeavesTheOtherTransportWorking() {
-        System.clearProperty(TEAMS_PROPERTY);
+        when(settings.relayTeamsWebhookUrl()).thenReturn("$[secret:JM_TEAMS_WEBHOOK]");
 
         ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
                 "One job stopped.", List.of(), "https://console.example/dashboard.html");
@@ -229,8 +223,8 @@ class ChatOpsRelayImplTest {
 
     @Test
     void noTransportAtAllIsNotConfiguredRatherThanASilentSuccess() {
-        System.clearProperty(SLACK_PROPERTY);
-        System.clearProperty(TEAMS_PROPERTY);
+        when(settings.relaySlackWebhookUrl()).thenReturn("");
+        when(settings.relayTeamsWebhookUrl()).thenReturn("");
 
         ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
                 "One job stopped.", List.of(), null);
@@ -241,8 +235,8 @@ class ChatOpsRelayImplTest {
 
     @Test
     void plainHttpBeyondLoopbackIsRefused() {
-        System.setProperty(SLACK_PROPERTY, "http://chat.example.com/hook");
-        System.setProperty(TEAMS_PROPERTY, "");
+        when(settings.relaySlackWebhookUrl()).thenReturn("http://chat.example.com/hook");
+        when(settings.relayTeamsWebhookUrl()).thenReturn("");
         when(settings.relayMaxPerInterval()).thenReturn(5);
 
         ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
@@ -251,6 +245,31 @@ class ChatOpsRelayImplTest {
         assertEquals(ChatOpsRelay.Outcome.NOT_CONFIGURED, delivery.outcome(),
                 "a non-loopback HTTP webhook must never be used");
         assertTrue(bodies.isEmpty());
+    }
+
+    @Test
+    void slackIsOffWhenNoUrlIsConfigured() {
+        when(settings.relayEnabled()).thenReturn(true);
+        when(settings.relaySlackWebhookUrl()).thenReturn("");
+        when(settings.relayTeamsWebhookUrl()).thenReturn("");
+        when(settings.relayEmailRecipients()).thenReturn(List.of());
+
+        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "alice", "operator", "INC-1",
+                "1 applied.", List.of(), null);
+
+        assertEquals(ChatOpsRelay.Outcome.NOT_CONFIGURED, delivery.outcome());
+        assertTrue(delivery.detail().contains("email recipients"),
+                "the message must name email, the default channel");
+    }
+
+    @Test
+    void plainHttpSlackUrlIsIgnored() {
+        when(settings.relayEnabled()).thenReturn(true);
+        when(settings.relaySlackWebhookUrl()).thenReturn("http://slack.example.com/services/x");
+        when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com"));
+
+        assertEquals(false, relay.status().get("slackConfigured"));
+        assertEquals(true, relay.status().get("emailConfigured"));
     }
 
     @Test
