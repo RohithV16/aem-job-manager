@@ -48,9 +48,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
   "https://www.example.com/content/aem-job-manager/dashboard/jcr:content/api/list.model.json"
 ```
 
-The console performs the same check itself when `edgeProbeUrl` is configured: a `2xx` is reported as
-**FAIL** (data is reachable), a redirect as **OK**, and an unreachable URL as **WARN** — unreachable
-is not the same as protected, and the console says so rather than claiming success.
+The console does **not** perform this check itself: an Author JVM behind IMS, a VPN or egress rules
+cannot reach its own public URL, so the answer would mean nothing. Run the curl above from CI or a
+synthetic check outside AEM; a `2xx` means the filters are wrong and the API is reachable, and an
+unreachable URL is not the same as protected.
 
 ## Notes
 

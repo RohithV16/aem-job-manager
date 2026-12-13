@@ -152,13 +152,15 @@ public class MetaModel {
             body.put("environment", environmentBody);
             body.put("topology", deployment.topology(request.getResourceResolver()));
             // F8.11: the relay is outbound only; meta reports which transports are actually
-            // configured (a deployment variable may be unset), never a URL or a recipient.
+            // configured (an unresolved $[secret:] may still be in place), never a URL or a recipient.
             Map<String, Object> relayBody = new LinkedHashMap<>();
             Map<String, Object> relayStatus = relay == null ? Map.of() : relay.status();
             relayBody.put("enabled", settings.relayEnabled());
             relayBody.put("slack", Boolean.TRUE.equals(relayStatus.get("slackConfigured")));
             relayBody.put("teams", Boolean.TRUE.equals(relayStatus.get("teamsConfigured")));
             relayBody.put("email", Boolean.TRUE.equals(relayStatus.get("emailConfigured")));
+            // Which channel an operator should configure first: email, unless they opted into chat.
+            relayBody.put("emailDefault", Boolean.TRUE.equals(relayStatus.get("emailDefault")));
             body.put("relay", relayBody);
             response.setStatus(200);
             data = body;

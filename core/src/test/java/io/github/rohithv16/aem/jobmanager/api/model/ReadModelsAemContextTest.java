@@ -16,7 +16,6 @@ import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
-import io.github.rohithv16.aem.jobmanager.service.EdgeProbe;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
@@ -164,7 +163,6 @@ class ReadModelsAemContextTest {
         context.registerService(SlingSettingsService.class, slingSettings);
         context.registerService(EnvironmentIdentity.class, environment());
         context.registerService(ElevationService.class, mock(ElevationService.class));
-        context.registerService(EdgeProbe.class, mock(EdgeProbe.class));
 
         context.addModelsForClasses(QueueModel.class, MetricsModel.class, StatsModel.class,
                 ScheduledModel.class, AuditModel.class, HealthModel.class, MetaModel.class);

@@ -152,13 +152,6 @@ public @interface JobManagerConfig {
     )
     String auditKeySecret() default "$[secret:JM_AUDIT_KEY]";
 
-    @AttributeDefinition(
-            name = "Edge probe URL",
-            description = "Public URL of the console's API, used to check that the dispatcher is not serving "
-                    + "it anonymously. Empty disables the check."
-    )
-    String edgeProbeUrl() default "";
-
     // --- IMS & Identity Binding -----------------------------------------------------------------
 
     @AttributeDefinition(
@@ -184,28 +177,39 @@ public @interface JobManagerConfig {
 
     @AttributeDefinition(
             name = "Audit sinks",
-            description = "Audit sinks receiving each record: jcr (durable default), logger, webhook.",
+            description = "Audit sinks receiving each record: jcr (durable default), logger (NDJSON for "
+                    + "log forwarding).",
             type = AttributeType.STRING
     )
     String[] auditSinks() default { "jcr" };
 
     @AttributeDefinition(
-            name = "Webhook URL",
-            description = "HTTP(S) endpoint for the webhook audit sink (signed with AJM_WEBHOOK_SECRET)."
-    )
-    String webhookUrl() default "";
-
-    @AttributeDefinition(
             name = "Outbound notifications enabled",
-            description = "Notify Slack (AJM_RELAY_SLACK_WEBHOOK), Teams (AJM_RELAY_TEAMS_WEBHOOK), and "
-                    + "email after a successful write. Off by default.",
+            description = "Notify after a successful write. On by default. Email is the default "
+                    + "channel (set recipients below); Slack and Teams are used only when their "
+                    + "webhook URL is set.",
             type = AttributeType.BOOLEAN
     )
-    boolean relayEnabled() default false;
+    boolean relayEnabled() default true;
+
+    @AttributeDefinition(
+            name = "Slack webhook URL",
+            description = "Slack incoming-webhook URL. Supports the $[secret:NAME] placeholder. "
+                    + "Empty disables the Slack transport."
+    )
+    String relaySlackWebhookUrl() default "";
+
+    @AttributeDefinition(
+            name = "Teams webhook URL",
+            description = "Microsoft Teams Workflows (Power Automate) URL. Supports the "
+                    + "$[secret:NAME] placeholder. Empty disables the Teams transport."
+    )
+    String relayTeamsWebhookUrl() default "";
 
     @AttributeDefinition(
             name = "Email recipients",
-            description = "Addresses that receive write summaries via Day CQ Mail Service.",
+            description = "Addresses that receive write summaries through the Day CQ Mail Service. "
+                    + "This is the default notification channel.",
             type = AttributeType.STRING
     )
     String[] relayEmailRecipients() default {};

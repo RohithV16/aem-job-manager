@@ -128,11 +128,14 @@ UI.
 `allowedActions` and every write. A viewer therefore receives `"stop": false` even when read-only
 mode is off. Do not recompute it from `capabilities` and the configuration.
 
-`relay` (F8.11) reports which outbound transports are configured: `slack`, `teams` and `email`.
+`relay` (F8.11) reports which outbound transports are configured: `slack`, `teams` and `email`,
+plus `emailDefault: true` naming the channel an operator should configure first.
 It never returns a webhook URL, a recipient address or a credential — a webhook path carries the
 token. `enabled` is the master switch; a transport is only used when it is also individually
-configured. Delivery is asynchronous and one-way: the response to a write never waits for it, and
-no inbound chat endpoint exists. See [operations.md](operations.md#outbound-notifications-f811).
+configured. Notifications are on by default and **email is the default channel**; Slack and Teams
+are opt-in by setting their URL in OSGi. Delivery is asynchronous and one-way: the response to a
+write never waits for it, and no inbound chat endpoint exists. See
+[operations.md](operations.md#outbound-notifications-f811).
 
 `Cache-Control: no-store, private`.
 
@@ -149,12 +152,6 @@ Monitor on `status` (or the HTTP code); the payload carries
 {
   "status": "UP", "version": "1.0.0", "instanceId": "fb85589d-...",
   "jobManagerAvailable": true, "uptimeMs": 2587141,
-  "edge": {
-    "status": "SKIPPED",
-    "url": null,
-    "detail": "No edgeProbeUrl is configured, so anonymous reachability was not checked.",
-    "checkedAt": 1765424000000
-  },
   "environment": { "id": "prod-eu", "region": "eu", "label": "Prod EU",
                    "configured": true, "unresolved": false, "detail": "..." },
   "topology": { "profile": "sdk", "tier": "author", "...": "..." },
@@ -181,17 +178,10 @@ not prove the platform) and `versions` (author and publish disagree on the bundl
 is `PASS`, `WARN`, `FAIL` or `SKIP`, with a fix for anything that is not `PASS`. The same rows are
 exposed as the `AEM Job Manager readiness` Sling health check.
 
-`edge` is the anonymous-reachability probe (F1.8). `edgeProbeUrl` is empty by default, so the probe
-reports `SKIPPED`. With a URL configured it requests that URL without a session and reports:
-
-| `edge.status` | Meaning |
-| --- | --- |
-| `OK` | a login redirect or a 401/403: the edge is protecting the API |
-| `FAIL` | a 2xx: the API is being served anonymously. The console shows a dismissible banner |
-| `WARN` | unreachable, a 5xx, or a redirect that does not look like a login page: proves neither |
-| `SKIPPED` | no `edgeProbeUrl` configured |
-
-The probe is cached for 60 seconds server-side; the console caches the response for five minutes.
+`edge` is **not reported**. Anonymous reachability is verified from outside AEM — a CI job or a
+synthetic check curls the Dispatcher URL without a session — because an Author JVM behind IMS, a VPN
+or egress rules cannot prove anything about the edge. The About panel explains the check; see
+[operations.md](operations.md#anonymous-reachability-checked-from-outside).
 
 ## `GET …/api/list.model.json`
 
@@ -879,7 +869,7 @@ WARN; the `console` check can be CRITICAL, the `platform` check cannot.
 ## `GET …/api/metrics.model.json` and `…/api/metrics.prom` (F6.1)
 
 The console's own counters. What is recorded today: audit sink deliveries
-(`aem_jobmanager_sink_events_total`), audit writes, the webhook queue rejections and the
+(`aem_jobmanager_sink_events_total`), audit writes, the notification relay's queue rejections and the
 sampler/snapshot freshness gauges — each incremented by the component that does the work.
 
 **Not recorded today:** `aem_jobmanager_api_calls_total{operation,outcome,tier}` and the
@@ -959,9 +949,9 @@ with `checks[]` rows (`PASS` / `WARN` / `FAIL` / `UNKNOWN`, each with a `fix`), 
 - `csrf` is reported as `SKIP` in `checks[]`: enforcement is the Granite filter plus
   `RequestGuard`, and a read-only report does not exercise either.
 - `sinks[]` — per-sink health and last error (no secrets).
-- `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. The
-  webhook HMAC secret is not a configuration value and is never emitted; the sink reports
-  `secretConfigured` instead.
+- `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. Slack
+  and Teams webhook URLs and notification recipient addresses are never emitted; the health rows
+  report presence only.
 - `redaction` — every emitted string goes through the same `JobMapper.redactText` the job detail
   uses. OSGi configuration is not dumped.
 
@@ -969,7 +959,7 @@ with `checks[]` rows (`PASS` / `WARN` / `FAIL` / `UNKNOWN`, each with a `fix`), 
 
 A request id is resolved for every write and stamped into the audit record's
 `metadata.requestId` — every action row (`STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE`), the
-`FORBIDDEN` refusal and the SIEM/webhook record — so one grep connects the console row to the audit
+`FORBIDDEN` refusal and the SIEM logger line — so one grep connects the console row to the audit
 trail. The value is either the client's `X-AJM-Request-Id` when it matches
 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`, or a fresh UUID; anything else is discarded and replaced. The
 client's idempotency key is recorded alongside it as `metadata.idempotencyKey`.

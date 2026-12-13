@@ -20,7 +20,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * F6.6: a sink that throws must not fail the caller, must not stop the next sink, and must be
- * visible in health and metrics. The webhook URL is redacted before it is ever reported.
+ * visible in health and metrics.
  */
 class AuditSinkServiceTest {
 
@@ -31,7 +31,7 @@ class AuditSinkServiceTest {
         boolean acknowledged = service.deliver(record());
 
         assertTrue(acknowledged, "the good sink acknowledged the record");
-        assertNotNull(row(service, "webhook").get("dispatcherLastError"),
+        assertNotNull(row(service, "syslog").get("dispatcherLastError"),
                 "the throwing sink's failure is still reported");
         assertTrue(service.anyFailure());
     }
@@ -57,16 +57,6 @@ class AuditSinkServiceTest {
     void theJcrSinkIsTheDurableDefault() {
         AuditSinkService service = service(List.of(), Set.of("jcr"));
         assertTrue(service.jcrEnabled());
-    }
-
-    @Test
-    void theWebhookUrlIsReportedWithoutUserinfoOrQuery() {
-        // P6-15: the path is elided as well - Slack/Teams webhook URLs carry the secret there.
-        assertEquals("https://example.com/…",
-                WebhookAuditSink.redactUrl("https://user:pass@example.com/hook?token=secret"));
-        assertEquals("https://hooks.slack.com:443/…",
-                WebhookAuditSink.redactUrl("https://hooks.slack.com:443/services/T000/B000/XXXX"));
-        assertEquals("", WebhookAuditSink.redactUrl(null));
     }
 
     @Test
@@ -137,7 +127,7 @@ class AuditSinkServiceTest {
     private static final class ThrowingSink implements AuditSink {
         @Override
         public String id() {
-            return "webhook";
+            return "syslog";
         }
 
         @Override

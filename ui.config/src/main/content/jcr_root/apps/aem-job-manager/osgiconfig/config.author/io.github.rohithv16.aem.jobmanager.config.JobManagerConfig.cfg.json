@@ -8,5 +8,8 @@
   "allowOotbOperations": false,
   "environmentId": "",
   "environmentLabel": "",
-  "auditKeySecret": "$[secret:JM_AUDIT_KEY]"
+  "relayEnabled": true,
+  "relaySlackWebhookUrl": "",
+  "relayTeamsWebhookUrl": "",
+  "relayEmailRecipients": []
 }

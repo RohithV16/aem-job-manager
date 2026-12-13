@@ -359,7 +359,6 @@ export async function fetchHealth(): Promise<Health> {
       instanceId: meta.instanceId,
       jobManagerAvailable: true,
       uptimeMs: 86_400_000,
-      edge: { status: 'SKIPPED', url: null, detail: 'No edgeProbeUrl is configured.', checkedAt: Date.now() },
       environment: meta.environment,
       topology: meta.topology,
       tier: meta.topology?.tier,

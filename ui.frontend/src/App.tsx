@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, LogIn, ShieldAlert, X } from 'lucide-react';
 import { ApiError, fetchJobs, grantElevation, revokeElevation } from './api/client';
 import type { Job, Meta } from './api/types';
-import { useHealth, useMeta } from './hooks';
+import { useMeta } from './hooks';
 import type { Filters } from './lib/urlState';
 import { TABS, useRoute } from './lib/route';
 import { useMotionPreference, type MotionLevel } from './lib/motion';
@@ -28,9 +28,8 @@ const REFRESH_KEY = 'aem.jobmanager.refresh';
 
 export default function App() {
   const metaQuery = useMeta();
-  // F1.8: the probe's FAIL is the one thing an operator must see without opening About.
-  const healthQuery = useHealth();
-  const [edgeDismissed, setEdgeDismissed] = useState(false);
+  // F1.8 removed: anonymous reachability is checked from outside AEM (CI against the Dispatcher
+  // URL), not by the Author JVM probing its own public URL. About explains the external check.
   // Navigation state lives in the URL: one route object, pushState for deliberate
   // moves, replaceState while typing. See `lib/route.ts` for the contract.
   const router = useRoute();
@@ -298,8 +297,6 @@ export default function App() {
   }
 
   const meta = metaQuery.data as Meta;
-  const edge = healthQuery.data?.edge;
-  const edgeFailed = edge?.status === 'FAIL' && !edgeDismissed;
 
   return (
     <div
@@ -353,19 +350,6 @@ export default function App() {
           />
         ) : undefined}
       />
-
-      {edgeFailed ? (
-        <div className="ajm-banner ajm-banner--error ajm-banner--shell" role="alert" data-edge-banner="FAIL">
-          <AlertTriangle size={16} />
-          <div>
-            <strong>The API is reachable anonymously at the edge.</strong>
-            <span>{edge?.detail} ({edge?.url})</span>
-          </div>
-          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => setEdgeDismissed(true)}>
-            <X size={14} /> Dismiss
-          </button>
-        </div>
-      ) : null}
 
       {/* M8: neither clipboard path worked (plain HTTP, denied permission). A read-only input is
           selectable with the keyboard, so the link is still copyable by hand. */}

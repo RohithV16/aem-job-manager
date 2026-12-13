@@ -70,7 +70,6 @@ public class JobManagerSettings {
     private volatile int metricsRetentionHours = 168;
     private volatile boolean allowElevation = true;
     private volatile int maxElevationMinutes = 120;
-    private volatile String edgeProbeUrl = "";
     private volatile boolean vendorEnabled;
     private volatile String vendorId = "";
     private volatile String vendorName = "";
@@ -83,10 +82,6 @@ public class JobManagerSettings {
     private volatile int queueBoardStaleAfterSeconds = 180;
     private volatile Set<String> auditSinks = Set.of("jcr");
     private volatile int auditSinkTimeoutMs = 2000;
-    private volatile String webhookUrl = "";
-    private volatile int webhookTimeoutMs = 3000;
-    private volatile int webhookQueueSize = 500;
-    private volatile int webhookRetries = 2;
     private volatile String readSubservice = "aem-job-manager-read";
     private volatile String writeSubservice = "aem-job-manager-write";
     private volatile String auditSubservice = "aem-job-manager-audit";
@@ -100,11 +95,11 @@ public class JobManagerSettings {
     private volatile String imsEmailHeader = "x-ims-email";
     private volatile String impersonatorHeader = "x-ims-impersonator";
     private volatile boolean blockWritesWhileImpersonating;
-    // F8.11: outbound notifications. Off by default; the Slack and Teams URLs are resolved from
-    // deployment variables whose NAMES are configured here. Email recipients are not secrets.
-    private volatile boolean relayEnabled;
-    private volatile String relaySlackWebhookEnv = "AJM_RELAY_SLACK_WEBHOOK";
-    private volatile String relayTeamsWebhookEnv = "AJM_RELAY_TEAMS_WEBHOOK";
+    // F8.11: outbound notifications. On by default; email is the default channel, and the Slack
+    // and Teams URLs are opt-in OSGi properties. Recipients and URLs are never echoed by status().
+    private volatile boolean relayEnabled = true;
+    private volatile String relaySlackWebhookUrl = "";
+    private volatile String relayTeamsWebhookUrl = "";
     private volatile List<String> relayEmailRecipients = List.of();
     private volatile String relayConsoleUrl = "";
     private volatile int relayTimeoutMs = 3000;
@@ -139,14 +134,14 @@ public class JobManagerSettings {
         auditRetentionDays = Math.max(1, config.auditRetentionDays());
         auditReadOperations = config.auditReadOperations();
         allowElevation = config.allowElevation();
-        edgeProbeUrl = config.edgeProbeUrl() == null ? "" : config.edgeProbeUrl().trim();
         auditSinks = set(config.auditSinks());
-        webhookUrl = config.webhookUrl() == null ? "" : config.webhookUrl().trim();
         auditKeySecret = trim(config.auditKeySecret());
         allowedImsOrg = trim(config.allowedImsOrg());
         allowedEmailDomains = set(config.allowedEmailDomains());
         blockWritesWhileImpersonating = config.blockWritesWhileImpersonating();
         relayEnabled = config.relayEnabled();
+        relaySlackWebhookUrl = trim(config.relaySlackWebhookUrl());
+        relayTeamsWebhookUrl = trim(config.relayTeamsWebhookUrl());
         relayEmailRecipients = List.copyOf(set(config.relayEmailRecipients()));
         relayConsoleUrl = trim(config.relayConsoleUrl());
         warnOnPlaceholders();
@@ -256,7 +251,6 @@ public class JobManagerSettings {
     public int metricsRetentionHours() { return metricsRetentionHours; }
     public boolean allowElevation() { return allowElevation; }
     public int maxElevationMinutes() { return maxElevationMinutes; }
-    public String edgeProbeUrl() { return edgeProbeUrl; }
     public boolean vendorEnabled() { return vendorEnabled; }
     public String vendorId() { return vendorId; }
     public String vendorName() { return vendorName; }
@@ -269,10 +263,6 @@ public class JobManagerSettings {
     public int queueBoardStaleAfterSeconds() { return queueBoardStaleAfterSeconds; }
     public Set<String> auditSinks() { return auditSinks; }
     public int auditSinkTimeoutMs() { return auditSinkTimeoutMs; }
-    public String webhookUrl() { return webhookUrl; }
-    public int webhookTimeoutMs() { return webhookTimeoutMs; }
-    public int webhookQueueSize() { return webhookQueueSize; }
-    public int webhookRetries() { return webhookRetries; }
     public String readSubservice() { return readSubservice; }
     public String writeSubservice() { return writeSubservice; }
     public String auditSubservice() { return auditSubservice; }
@@ -287,8 +277,8 @@ public class JobManagerSettings {
     public String impersonatorHeader() { return impersonatorHeader; }
     public boolean blockWritesWhileImpersonating() { return blockWritesWhileImpersonating; }
     public boolean relayEnabled() { return relayEnabled; }
-    public String relaySlackWebhookEnv() { return relaySlackWebhookEnv; }
-    public String relayTeamsWebhookEnv() { return relayTeamsWebhookEnv; }
+    public String relaySlackWebhookUrl() { return relaySlackWebhookUrl; }
+    public String relayTeamsWebhookUrl() { return relayTeamsWebhookUrl; }
     public List<String> relayEmailRecipients() { return relayEmailRecipients; }
     public String relayConsoleUrl() { return relayConsoleUrl; }
     public int relayTimeoutMs() { return relayTimeoutMs; }

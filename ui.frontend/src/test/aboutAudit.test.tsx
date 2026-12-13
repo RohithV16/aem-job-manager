@@ -100,7 +100,6 @@ const diagnostics: Diagnostics = {
 const health: Health = {
   status: 'DEGRADED', version: '1.2.3', instanceId: 'instance-1', jobManagerAvailable: true,
   uptimeMs: 1_000,
-  edge: { status: 'FAIL', url: 'https://author.example.com/api/health', detail: 'Answered 200 anonymously.', checkedAt: 1 },
   readiness, console: consoleHealth,
 };
 
@@ -211,8 +210,7 @@ describe('About: a fully reported instance', () => {
     expect(screen.getByRole('link', { name: /Package manager/ }))
       .toHaveAttribute('href', '/crx/packmgr/index.jsp');
     expect(screen.getByText(/All write actions are also controlled by OSGi kill switches/)).toBeInTheDocument();
-    expect(screen.getByText(/answered|Answered 200 anonymously/)).toBeInTheDocument();
-    expect(screen.getByText(/https:\/\/author\.example\.com\/api\/health/)).toBeInTheDocument();
+    expect(screen.getByText(/This console does not probe its own public URL/)).toBeInTheDocument();
   });
 
   it('runs the diagnostics only when asked, then offers to run them again', async () => {
