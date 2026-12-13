@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.Set;
 
@@ -203,16 +204,17 @@ public class ReadinessServiceImpl implements ReadinessService {
 
     /** F7.1: the audit write path is probed as the audit user, not the read user. */
     private Check audit() {
-        ResourceResolver service = ServiceResolvers.open(resolverFactory, settings.auditSubservice());
-        // NOSONAR java:S2583 — open() returns null when the service login fails; the branch is
-        // reachable and proven by ReadinessServiceReportTest.aFailedAuditLoginIsReportedAsAFailedCheck.
-        if (service == null) {
+        // The optional form, not a null check: this caller must report a failed login, and
+        // `open()`'s nullable return is what made the branch read as unreachable (java:S2583).
+        Optional<ResourceResolver> opened =
+                ServiceResolvers.tryOpen(resolverFactory, settings.auditSubservice());
+        if (opened.isEmpty()) {
             return Check.fail("audit", "Audit write path",
                     "No service resolver could be created for subservice '"
                             + settings.auditSubservice() + "'.",
                     "Check the ServiceUserMapper amendment and the aem-job-manager-audit service user.");
         }
-        try {
+        try (ResourceResolver service = opened.get()) {
             Session session = service.adaptTo(Session.class);
             boolean canAdd;
             try {
@@ -232,8 +234,6 @@ public class ReadinessServiceImpl implements ReadinessService {
             return Check.pass("audit", "Audit write path",
                     AUDIT_PATH + " is writable by the audit service user ("
                             + service.getUserID() + ").");
-        } finally {
-            service.close();
         }
     }
 
