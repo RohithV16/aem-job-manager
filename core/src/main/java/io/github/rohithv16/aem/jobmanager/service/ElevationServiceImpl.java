@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * JCR-backed elevation record.
@@ -229,10 +230,12 @@ public class ElevationServiceImpl implements ElevationService {
     }
 
     private ResourceResolver serviceResolver() {
-        ResourceResolver resolver = ServiceResolvers.open(resolverFactory, settings.writeSubservice());
-        if (resolver == null) {
+        Optional<ResourceResolver> opened =
+                ServiceResolvers.tryOpen(resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
             LOG.warn("The elevation store has no service resolver");
+            return null;
         }
-        return resolver;
+        return opened.get();
     }
 }

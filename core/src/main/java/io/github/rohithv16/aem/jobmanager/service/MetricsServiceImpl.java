@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.Optional;
 
 /**
  * Writes at most one snapshot per configured interval, driven by {@link MetricsSamplerTask}
@@ -260,10 +261,12 @@ public class MetricsServiceImpl implements MetricsService {
     }
 
     private ResourceResolver serviceResolver() {
-        ResourceResolver resolver = ServiceResolvers.open(resolverFactory, settings.writeSubservice());
-        if (resolver == null) {
+        Optional<ResourceResolver> opened =
+                ServiceResolvers.tryOpen(resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
             LOG.debug("Metrics service resolver unavailable");
+            return null;
         }
-        return resolver;
+        return opened.get();
     }
 }

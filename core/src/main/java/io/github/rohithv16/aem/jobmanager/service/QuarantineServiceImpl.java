@@ -31,6 +31,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * JCR-backed failure quarantine.
@@ -693,10 +694,12 @@ public class QuarantineServiceImpl implements QuarantineService {
     }
 
     private ResourceResolver serviceResolver() {
-        ResourceResolver resolver = ServiceResolvers.open(resolverFactory, settings.writeSubservice());
-        if (resolver == null) {
+        Optional<ResourceResolver> opened =
+                ServiceResolvers.tryOpen(resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
             LOG.warn("The quarantine store has no service resolver");
+            return null;
         }
-        return resolver;
+        return opened.get();
     }
 }

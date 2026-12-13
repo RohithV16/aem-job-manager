@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import javax.jcr.Session;
 import java.util.Locale;
 import java.util.Set;
+import java.util.Optional;
 
 /**
  * F5.2: what kind of instance the console is running on, and what this caller may open.
@@ -211,6 +212,7 @@ public class DeploymentProfileServiceImpl implements DeploymentProfileService {
     }
 
     private ResourceResolver serviceResolver(String subservice) {
-        return ServiceResolvers.open(resolverFactory, subservice);
+        Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(resolverFactory, subservice);
+        return opened.orElse(null);
     }
 }

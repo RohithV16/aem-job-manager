@@ -18,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Records this instance's bundle version and tier under
@@ -128,6 +129,7 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
     }
 
     private ResourceResolver serviceResolver(String subservice) {
-        return ServiceResolvers.open(resolverFactory, subservice);
+        Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(resolverFactory, subservice);
+        return opened.orElse(null);
     }
 }

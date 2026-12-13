@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.Optional;
 
 /**
  * JCR-backed idempotency store, one small node per request id.
@@ -364,11 +365,13 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
     }
 
     private ResourceResolver serviceResolver() {
-        ResourceResolver resolver = ServiceResolvers.open(resolverFactory, settings.writeSubservice());
-        if (resolver == null) {
+        Optional<ResourceResolver> opened =
+                ServiceResolvers.tryOpen(resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
             LOG.warn("The action request store has no service resolver");
+            return null;
         }
-        return resolver;
+        return opened.get();
     }
 
     private static String path(String requestId) {
