@@ -40,6 +40,10 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
     /** Identity on a test's params: the window resolution is covered by the client's own tests. */
     resolveJobWindow: (params: Record<string, unknown>) => params,
     cancelSchedule: vi.fn(),
+    /** T10.6: the background recovery batch. */
+    startBulk: vi.fn(),
+    bulkStatus: vi.fn(),
+    cancelBulk: vi.fn(),
     grantElevation: vi.fn(),
     revokeElevation: vi.fn(),
     // Gap #2: the shared views degrade to an empty team list by default, so a test that does not

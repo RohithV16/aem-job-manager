@@ -25,7 +25,8 @@ say which instance the job belongs to and whether that instance is still reporti
 The console already maintains a heartbeat: `InstanceRegistrationImpl` upserts
 `/var/aem-job-manager/instances/<slingId>` with `version`, `tier` and `lastSeen` every 15 minutes.
 `ReadinessService.activeInstances(withinMillis)` reads those children and returns the ids whose
-`lastSeen` is inside the window.
+`lastSeen` is inside the window. The list and detail paths read it once per response — never once per
+row — and a read that fails is passed down as `null`, not as an empty set.
 
 ## The flag
 

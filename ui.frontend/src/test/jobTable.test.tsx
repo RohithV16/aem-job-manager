@@ -567,3 +567,39 @@ describe('the motion the table may not perform', () => {
     await waitFor(() => expect(container.querySelector('[data-ghost-id="job-2"]')).not.toBeNull());
   });
 });
+
+describe('the orphan pill (T8.4)', () => {
+  it('marks the one job whose instance is no longer registered, and names it', () => {
+    const orphaned = job(1, {
+      state: 'ACTIVE', terminal: false, orphaned: true,
+      createdInstance: 'author-1', targetInstance: 'author-9',
+    });
+    const healthy = job(2, {
+      state: 'ACTIVE', terminal: false, orphaned: false,
+      createdInstance: 'author-1', targetInstance: 'author-1',
+    });
+    // An older server sends no flag at all: absent is not orphaned.
+    const legacy = job(3, { state: 'ACTIVE', terminal: false });
+
+    const { container } = renderTable({ jobs: [orphaned, healthy, legacy], available: 3 });
+
+    const pills = screen.getAllByText('ORPHAN');
+    expect(pills).toHaveLength(1);
+    expect(pills[0]).toHaveAttribute('data-pill', 'orphan');
+    expect(pills[0]).toHaveAttribute('title',
+      'Assigned instance author-9 is no longer registered');
+    expect(pills[0].closest('[data-job-id]')).toHaveAttribute('data-job-id', 'job-1');
+    // The healthy row keeps its status pill and nothing else.
+    expect(container.querySelector('[data-job-id="job-2"]')?.textContent).not.toContain('ORPHAN');
+  });
+
+  it('falls back to the creating instance when the job is not pinned', () => {
+    renderTable({
+      jobs: [job(1, { state: 'QUEUED', terminal: false, orphaned: true, targetInstance: null, createdInstance: 'author-7' })],
+      available: 1,
+    });
+
+    expect(screen.getByText('ORPHAN')).toHaveAttribute('title',
+      'Assigned instance author-7 is no longer registered');
+  });
+});

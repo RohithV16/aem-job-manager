@@ -30,6 +30,41 @@ the on-call rota depends on is stored for the instance instead of one browser.
 - **Tests:** `SharedViewStoreImplTest` (19), `ViewsServletAemContextTest` (18),
   `src/test/viewBar.test.tsx` (11), plus the reworked route/console-state contract tests.
 
+### A job whose instance stopped reporting is flagged ORPHAN
+
+The instance registry was already there; the console just never read it for a job.
+
+- **`ReadinessService.activeInstances(withinMillis)`** returns the `slingId`s that wrote a heartbeat
+  inside the window (30 minutes — two missed beats), read from `/var/aem-job-manager/instances`.
+  A registry that cannot be read is `null`, which means "unknown" and flags nothing; an empty
+  registry is an empty set, which is a real answer.
+- **`JobSummary` gained `orphaned`** (after `createdInstance`/`targetInstance`, which already
+  existed). `JobMapper` sets it only when the job is non-terminal and its executing instance — the
+  target when pinned, the creating instance otherwise — is absent from the snapshot.
+- **The list and the detail view say so.** `JobTable` renders an `ORPHAN` pill whose title names the
+  instance, and the detail page shows both instance ids plus a banner that says Sling will reassign
+  the job. This is an observation: no automatic requeue, no automatic stop, no change to the job.
+
+### Throttled background bulk recovery
+
+`maxBulkActions` (25) is right for a request and wrong for an 800-job outage.
+
+- **`POST …/api/bulk`** (operator and above) claims a batch under `/var/aem-job-manager/bulk` and
+  answers **202** with a `QUEUED` status. `GET ?id=` polls it, `DELETE ?id=` cancels it cooperatively
+  (creator or administrator). Missing id is `400 BULK_ID_REQUIRED`, unknown id is `404`, more than
+  `bulkRecoveryMaxJobs` (2000) ids is `400 BULK_TOO_LARGE`.
+- **One runner per instance, chunked at `maxBulkActions`, with `bulkRecoveryPauseMs` (250) between
+  chunks.** Every chunk goes through `JobControlService.execute` with the caller's captured
+  capabilities, so each job is re-authorized exactly as an interactive action would be — batching is
+  a throughput change, never a permission change.
+- **Progress is durable and cancellation is honest.** Counts live in the batch record, `BULK_START`
+  and `BULK_CANCEL` are written by the endpoint and `BULK_DONE` by the runner, and a cancel stops
+  after the chunk in flight so the caller always knows which ids landed. A batch abandoned by a pod
+  recycle stays `RUNNING` with its last counts; nothing resumes it.
+- **The selection bar offers "Recover in background"** when the eligible selection exceeds
+  `meta.limits.maxBulkActions`, with a progress strip (`processed / total`) and a Cancel button that
+  polls every 2 seconds while the batch runs.
+
 ### Removed — the three-way motion toggle
 
 An ops console should not spend topbar space on an animation preference.

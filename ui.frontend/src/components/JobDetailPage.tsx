@@ -256,6 +256,25 @@ export function JobDetailPage({
             </div>
             <h1>{job.topicLabel || job.topic}</h1>
             <p className="ajm-jobdetail__topic ajm-mono">{job.topic}</p>
+            {/* T8.4: which pod this job is on, and whether that pod is still reporting. */}
+            <p className="ajm-jobdetail__instances ajm-mono ajm-muted" data-instances="">
+              created on {job.createdInstance ?? 'an unrecorded instance'}
+              {job.targetInstance
+                ? ` · assigned to ${job.targetInstance}`
+                : ' · not pinned to an instance'}
+            </p>
+            {job.orphaned ? (
+              <div className="ajm-banner ajm-banner--warning" role="status" data-orphaned="true">
+                <AlertTriangle size={16} />
+                <div>
+                  <strong>This job&apos;s instance is no longer registered</strong>
+                  <span>
+                    {job.targetInstance ?? job.createdInstance} has not written a heartbeat in the last
+                    30 minutes. Sling will reassign the job; this flag is an observation, not an action.
+                  </span>
+                </div>
+              </div>
+            ) : null}
             {job.requeuedFrom ? (
               <p className="ajm-jobdetail__lineage">
                 Requeued from{' '}

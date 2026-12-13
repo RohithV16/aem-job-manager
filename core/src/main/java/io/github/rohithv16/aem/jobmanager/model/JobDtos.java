@@ -69,7 +69,10 @@ public final class JobDtos {
                       // owner, and whether the job has outlived that owner's SLA.
                       String site,
                       String owner,
-                      boolean slaBreached) {
+                      boolean slaBreached,
+                      // T8.2: the executing instance is no longer in the heartbeat registry. An
+                      // observation, never an action - Sling reassigns the job, the console says so.
+                      boolean orphaned) {
     }
 
     /**
@@ -330,6 +333,30 @@ public final class JobDtos {
         public ActionResponse(List<ActionOutcome> results, boolean success, String message) {
             this(results, success, message, null, false);
         }
+    }
+
+    /**
+     * T10.2: a background recovery batch ({@code POST …/api/bulk}).
+     *
+     * <p>{@code requestId} is the caller's own correlation key and is recorded on every chunk's
+     * request id, so a job's history names the batch that touched it. It is not an idempotency key
+     * for the batch: a second identical request starts a second batch, and the per-job policy is
+     * what keeps that honest.</p>
+     */
+    public record BulkRequest(String action, List<String> jobIds, String reason, String requestId) {
+    }
+
+    /**
+     * T10.2: progress of one batch. {@code status} is
+     * {@code QUEUED}, {@code RUNNING}, {@code DONE}, {@code CANCELLED} or {@code FAILED}.
+     *
+     * <p>{@code processed} is the number of jobs the chunks have reported on; {@code applied},
+     * {@code skipped} and {@code failed} partition it. A batch abandoned by a pod recycle stays
+     * {@code RUNNING} with its last honest counts - nothing resumes it.</p>
+     */
+    public record BulkStatus(String id, String action, String status, int total, int processed,
+                             int applied, int skipped, int failed, String createdBy, long createdAt,
+                             Long finishedAt, String message) {
     }
 
     public record Health(String status, String version, String instanceId, boolean jobManagerAvailable,

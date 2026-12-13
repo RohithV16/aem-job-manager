@@ -42,6 +42,12 @@ POST /apps/aem-job-manager/content/dashboard/jcr:content/api/bulk
 - `DELETE …/api/bulk?id=<id>` requests cancellation; only the creator or an administrator may cancel.
 - No `id` on `GET` is `400 BULK_ID_REQUIRED`; an unknown id is `404`.
 
+`action` is `STOP`, `RETRY`, `REQUEUE` or `REMOVE`. `SCHEDULE` is refused with
+`400 BULK_ACTION_UNSUPPORTED`: it needs a per-job timestamp that a batch does not carry. When the
+console requires a reason (`requireReason`), a `POST` without one of the configured minimum length is
+`400`, exactly as the interactive endpoint refuses it — and the reason is stamped on every chunk's
+audit rows.
+
 ## What the server does
 
 ```
@@ -101,17 +107,27 @@ not imply it.
 | `BULK_START` / `INTENT` | Before the record is claimed, with action and count |
 | `BULK_START` / `OK` | After the record is claimed, with the batch id |
 | `BULK_DONE` | When the last chunk finishes — applied / skipped / failed |
-| `BULK_CANCEL` | Cancellation accepted |
+| `BULK_CANCEL` | Cancellation accepted, written by the endpoint that accepted it |
 
-Each chunk's own `JobControlService` rows carry the per-job INTENT and outcome, with the batch id in
-the request-id metadata, so a job's history shows which batch touched it.
+The `POST` and `DELETE` rows are written by the endpoint, so they carry the caller's identity and
+remote address. `BULK_DONE` is written by the runner itself, on its own thread, because that is when
+the batch actually settles — a client that navigated away must still leave a row.
+
+Each chunk's own `JobControlService` rows carry the per-job INTENT and outcome. The batch id travels
+as the prefix of each row's request id (`<batchId>-<offset>`) and the caller's own `requestId` as the
+idempotency metadata, so a job's history shows which batch touched it.
 
 ## In the console
 
-When the selection exceeds `meta.limits.maxBulkActions`, the primary button becomes **Recover in
-background**. A progress strip shows `processed / total` and a Cancel button, polling the status every
-2 seconds while the batch is `QUEUED` or `RUNNING`. The strip is dismissible after the batch leaves a
-running state.
+When the selection exceeds `meta.limits.maxBulkActions`, the selection bar offers **Recover in
+background** beside the interactive actions. The interactive buttons still work and still chunk the
+selection client-side; the background button is the choice that does not hold the tab. It posts the
+ids the policy would let this caller retry, asks for the reason the console requires, and then a
+progress strip shows `processed / total` and a Cancel button, polling the status every 2 seconds while
+the batch is `QUEUED` or `RUNNING`. The strip is dismissible after the batch leaves a running state.
+
+The button is offered only when the caller may retry and the eligible selection is wider than one
+request: a control the endpoint would refuse is not rendered.
 
 ## Failure modes
 
@@ -121,7 +137,7 @@ running state.
 | `403` | The caller is below operator |
 | Status stuck at `QUEUED` | The instance restarted between claim and start, or the runner thread died — start a new batch |
 | `applied` lower than expected | Per-job re-authorization refused some ids; read the per-job audit rows for the reason codes |
-| `409` on a second identical request | A batch with the same `requestId` is already running |
+| A second identical request starts a second batch | `requestId` is a correlation key, not an idempotency key. Check the first batch's progress before starting another; the per-job policy still refuses anything no longer actionable |
 
 ## Testing it
 

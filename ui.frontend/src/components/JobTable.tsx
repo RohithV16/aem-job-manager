@@ -489,6 +489,15 @@ export const JobTable = memo(function JobTable({
                     aria-label={`Status: ${job.state}`}
                   >
                     <StatusPill state={job.state} />
+                    {job.orphaned ? (
+                      // T8.4: an observation, not an action. The title names the instance, because
+                      // "not in the instance registry" is the claim - not "the pod is dead".
+                      <StatusPill
+                        state="ORPHAN"
+                        compact
+                        title={`Assigned instance ${job.targetInstance ?? job.createdInstance ?? 'unknown'} is no longer registered`}
+                      />
+                    ) : null}
                     {job.queueState?.suspended ? (
                       <span
                         className="ajm-chip ajm-chip--warn"

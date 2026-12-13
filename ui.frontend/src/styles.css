@@ -1327,6 +1327,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-pill--succeeded { background: var(--ajm-success-soft); color: var(--ajm-success); }
 .ajm-pill--failed { background: var(--ajm-danger-soft); color: var(--ajm-danger); }
 .ajm-pill--stopped { background: var(--ajm-stopped-soft); color: var(--ajm-stopped); }
+.ajm-pill--orphan { background: var(--ajm-warning-soft); color: var(--ajm-warning); }
 
 .ajm-vendor {
   display: inline-flex;

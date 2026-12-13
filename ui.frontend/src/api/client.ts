@@ -1,6 +1,7 @@
 import type {
   ActionPlan,
   ActionResponse,
+  BulkStatus,
   Capabilities,
   AuditPage,
   Diagnostics,
@@ -436,6 +437,43 @@ export async function fetchDiagnostics(): Promise<Diagnostics> {
     return (await import('./mock')).mockDiagnostics();
   }
   return request<Diagnostics>('/diagnostics.model.json');
+}
+
+/**
+ * T10.6: start a background recovery batch.
+ *
+ * <p>The server answers `202` with the initial `QUEUED` status; the jobs run on its own thread, so
+ * this call returns long before the work is done. Poll {@link bulkStatus} while the status is
+ * `QUEUED` or `RUNNING`.</p>
+ */
+export async function startBulk(
+  action: string,
+  jobIds: string[],
+  reason: string,
+  requestId?: string,
+): Promise<BulkStatus> {
+  if (mockMode) {
+    return (await import('./mock')).mockStartBulk(action, jobIds);
+  }
+  const body: Record<string, unknown> = { action, jobIds, reason };
+  if (requestId) body.requestId = requestId;
+  return request<BulkStatus>('/bulk', { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** T10.6: one poll of a batch's progress. An unknown id is a 404 (the caller stops polling). */
+export async function bulkStatus(id: string): Promise<BulkStatus> {
+  if (mockMode) {
+    return (await import('./mock')).mockBulkStatus(id);
+  }
+  return request<BulkStatus>(`/bulk?id=${encodeURIComponent(id)}`);
+}
+
+/** T10.6: cooperative cancel — the chunk in flight finishes, the next one does not start. */
+export async function cancelBulk(id: string): Promise<{ changed: boolean; batch?: BulkStatus | null }> {
+  if (mockMode) {
+    return (await import('./mock')).mockCancelBulk(id);
+  }
+  return request(`/bulk?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export const JOB_STATES: JobState[] = ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'];

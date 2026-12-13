@@ -34,6 +34,8 @@ public final class ApiResources {
     public static final String ATTESTATION = BASE + "/attestation";
     /** Gap #2: team-wide saved views. GET lists, POST saves, DELETE removes. */
     public static final String VIEWS = BASE + "/views";
+    /** Gap #6: background bulk recovery. POST starts, GET polls, DELETE cancels. */
+    public static final String BULK = BASE + "/bulk";
 
     private ApiResources() {
     }
