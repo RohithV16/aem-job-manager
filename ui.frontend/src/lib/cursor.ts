@@ -78,6 +78,37 @@ export async function refetchLoadedPages(
   return { pages, pageParams: kept, expired: false };
 }
 
+/**
+ * Refresh a bounded set of held pages, leaving the others exactly as they were.
+ *
+ * <p>A poll used to re-walk every loaded page. With eight pages open that was eight sequential
+ * requests every five seconds — a self-inflicted burst that grew with how far the operator
+ * scrolled. The head is refreshed on every tick (it carries the summary and the sort boundary) and
+ * one deeper page is refreshed per tick, round-robin, so the whole chain converges within
+ * {@code pageCount} ticks while each tick costs at most two requests.</p>
+ *
+ * <p>Same refusal contract as {@link #refetchLoadedPages}: a page whose cursor the server refused
+ * means the chain is unusable, so only the head is kept and {@code expired} is reported.</p>
+ */
+export async function refetchSelectedPages(
+  pageParams: readonly (string | undefined)[],
+  previous: readonly ListResponse[],
+  fetchPage: (cursor: string | undefined, index: number) => Promise<ListResponse>,
+  indices: readonly number[],
+): Promise<RefreshedPages> {
+  const pages = [...previous];
+  const kept = [...pageParams];
+  for (const index of indices) {
+    if (index < 0 || index >= previous.length || index >= pageParams.length) continue;
+    const page = await fetchPage(pageParams[index], index);
+    if (page.pagination?.cursorExpired) {
+      return { pages: pages.slice(0, 1), pageParams: kept.slice(0, 1), expired: true };
+    }
+    pages[index] = page;
+  }
+  return { pages, pageParams: kept, expired: false };
+}
+
 /* ── H1: one request per cursor, however many triggers fire in a tick ─────── */
 
 export interface NextPageGuard {

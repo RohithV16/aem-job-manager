@@ -37,13 +37,10 @@ import java.util.Optional;
  * JCR-backed failure quarantine.
  *
  * <p><b>Storage.</b> Records live under
- * {@code /var/aem-job-manager/requests/quarantine/<fingerprint>/<jobId>}. The {@code requests}
- * subtree is reused on purpose: it is the one writable {@code /var/aem-job-manager} subtree this
- * package already ships with an ACL for the service user, and this batch may not change
- * {@code ui.config} repoinit. The consequence is that the bundle's service user can read the
- * quarantine tree; the API still restricts reads to administrators, and no request-user ACL grants
- * it. Moving it to {@code /var/aem-job-manager/quarantine} only needs a repoinit path plus an ACE,
- * and nothing else in this class changes.</p>
+ * {@code /var/aem-job-manager/quarantine/<fingerprint>/<jobId>}. The dedicated {@code quarantine}
+ * subtree is created and granted to the write service user by the shipped repoinit, so the capture
+ * path needs no ACL of its own and the {@code requests} subtree keeps only the idempotency records
+ * it was created for.</p>
  *
  * <p><b>Caps.</b> Every capture is bounded before it is written: message 1 KB, allowlisted
  * properties 32 KB, stack 16 KB, log tail 8 KB. The node stores one JSON payload plus a few
@@ -55,8 +52,8 @@ public class QuarantineServiceImpl implements QuarantineService {
 
     private static final Logger LOG = LoggerFactory.getLogger(QuarantineServiceImpl.class);
 
-    /** Reuses the writable requests subtree; see the class comment for why. */
-    static final String BASE_PATH = "/var/aem-job-manager/requests/quarantine";
+    /** The dedicated quarantine tree; repoinit creates it and grants the service user write. */
+    static final String BASE_PATH = "/var/aem-job-manager/quarantine";
 
     public static final int MAX_MESSAGE_BYTES = 1024;
     static final int MAX_PROPERTY_BYTES = 32 * 1024;

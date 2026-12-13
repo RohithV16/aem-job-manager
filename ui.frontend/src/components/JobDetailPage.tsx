@@ -147,7 +147,7 @@ export function JobDetailPage({
   };
 
   return (
-    <main className="ajm-main ajm-jobdetail">
+    <main className="ajm-main ajm-jobdetail" id="ajm-main" tabIndex={-1}>
       <div className="ajm-jobdetail__bar">
         <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack} data-autofocus>
           <ArrowLeft size={15} aria-hidden /> Back to jobs

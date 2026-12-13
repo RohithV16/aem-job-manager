@@ -217,9 +217,18 @@ public final class Identity {
                     "This console is bound to IMS organisation '" + allowedOrg + "' and the request "
                             + "carried no IMS claim. Sign in through IMS.");
         }
-        if (identity.imsOrg() != null && !allowedOrg.equalsIgnoreCase(identity.imsOrg())) {
+        // `imsBound()` is true when *either* claim arrives. An email-only request must not skip the
+        // organisation comparison: that was a fail-open path where a header set the edge happened
+        // not to strip could satisfy the binding without ever naming the allowed org.
+        String org = identity.imsOrg();
+        if (org == null || org.isBlank()) {
+            return Binding.deny("IMS_CLAIM_MISSING",
+                    "This console is bound to IMS organisation '" + allowedOrg + "' and the request "
+                            + "carried no IMS organisation claim. Sign in through IMS.");
+        }
+        if (!allowedOrg.equalsIgnoreCase(org)) {
             return Binding.deny("IMS_ORG_DENIED",
-                    "Your IMS organisation '" + identity.imsOrg() + "' is not allowed on this "
+                    "Your IMS organisation '" + org + "' is not allowed on this "
                             + "environment.");
         }
         String email = identity.imsEmail();

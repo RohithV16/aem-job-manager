@@ -204,7 +204,7 @@ describe('useJobs — the page chain', () => {
     expect(jobsMock).toHaveBeenCalledTimes(1);
   });
 
-  it('refreshes every loaded page on a poll, so a change below the fold is not frozen', async () => {
+  it('refreshes a held page on its poll turn, so a change below the fold is not frozen', async () => {
     vi.useFakeTimers();
     let pageTwoFetches = 0;
     jobsMock.mockImplementation(async (params) => {
@@ -226,7 +226,8 @@ describe('useJobs — the page chain', () => {
     expect(result.current.jobs.find((row) => row.id === 'job-2')?.state).toBe('FAILED');
     const pageTwoCallsBeforePoll = jobsMock.mock.calls.filter(([params]) => params.cursor === 'c1').length;
 
-    // One poll interval: page 0 *and* the held page are re-fetched.
+    // One poll interval: page 0 every tick plus one deeper page round-robin — with two pages open,
+    // the held page is that one.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });

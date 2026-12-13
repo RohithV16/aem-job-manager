@@ -67,6 +67,11 @@ public class RoleResolver {
             }
             return Role.NONE;
         }
+        // The built-in `admin` is the one principal that is always ADMIN. It is not a bypass of the
+        // configured groups: the id comes from the request's own resolver (never from a header or a
+        // parameter), `admin` is a superuser of the repository anyway, and refusing it would leave a
+        // freshly installed instance with no one able to grant the first role. A customer that wants
+        // BYO-group governance only has to stop using `admin` for the console.
         if ("admin".equals(userId)) {
             return Role.ADMIN;
         }
@@ -86,26 +91,38 @@ public class RoleResolver {
 
     /** The role a membership lookup run as the read service user reports, or NONE. */
     private Role roleViaServiceUser(String userId) {
+        ResourceResolver service = openReadResolver();
+        if (service == null) {
+            return Role.NONE;
+        }
+        try {
+            return roleWith(service.adaptTo(UserManager.class), userId);
+        } finally {
+            service.close();
+        }
+    }
+
+    /**
+     * The read-only service resolver used for membership lookups, or null when it cannot be opened.
+     *
+     * <p>Same contract as {@code ServiceResolvers}: a blank subservice is a configuration fault and
+     * yields no resolver rather than a broad fallback.</p>
+     */
+    private ResourceResolver openReadResolver() {
         ResourceResolverFactory factory = resolverFactory;
         if (factory == null) {
-            return Role.NONE;
+            return null;
         }
         String subservice = settings.readSubservice();
         if (subservice == null || subservice.isBlank()) {
-            subservice = settings.serviceSubservice();
+            return null;
         }
-        if (subservice == null || subservice.isBlank()) {
-            return Role.NONE;
-        }
-        try (ResourceResolver service = factory.getServiceResourceResolver(
-                java.util.Map.of(ResourceResolverFactory.SUBSERVICE, subservice))) {
-            if (service == null) {
-                return Role.NONE;
-            }
-            return roleWith(service.adaptTo(UserManager.class), userId);
+        try {
+            return factory.getServiceResourceResolver(
+                    java.util.Map.of(ResourceResolverFactory.SUBSERVICE, subservice));
         } catch (Exception exception) {
-            LOG.debug("Membership lookup via '{}' failed for {}", subservice, userId, exception);
-            return Role.NONE;
+            LOG.debug("Membership lookup via '{}' failed", subservice, exception);
+            return null;
         }
     }
 
@@ -164,6 +181,29 @@ public class RoleResolver {
      * explainer then says {@code none} rather than inventing a reason.</p>
      */
     public List<MembershipPath> groupPaths(ResourceResolver resolver, String userId) {
+        List<MembershipPath> paths = membershipPaths(resolver, userId);
+        if (!paths.isEmpty()) {
+            return paths;
+        }
+        if (resolver == null || userId == null || userId.isBlank()) {
+            // A missing input is not a visibility problem; there is nothing to look up again.
+            return paths;
+        }
+        // Mirrors roleOf: a customer-named group can be unreadable through the request session while
+        // still granting the role (AEM's /home/groups ACLs are per group). Reading membership as the
+        // read-only service user only names the path; it grants nothing.
+        ResourceResolver service = openReadResolver();
+        if (service == null) {
+            return paths;
+        }
+        try {
+            return membershipPaths(service, userId);
+        } finally {
+            service.close();
+        }
+    }
+
+    private List<MembershipPath> membershipPaths(ResourceResolver resolver, String userId) {
         List<MembershipPath> paths = new ArrayList<>();
         if (resolver == null || userId == null || userId.isBlank()) {
             return paths;

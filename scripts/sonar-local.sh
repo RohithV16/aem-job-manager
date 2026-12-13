@@ -43,8 +43,8 @@ say() { echo; echo "== $*"; }
 
 # ── toolchain ─────────────────────────────────────────────────────────────────────────────────────
 # The reactor's enforcer needs JDK 25; the wrapper below finds Homebrew's install when PATH has none.
-if [ -z "${JAVA_HOME:-}" ] && [ -d /opt/homebrew/opt/openjdk@25 ]; then
-  export JAVA_HOME=/opt/homebrew/opt/openjdk@25
+if [ -z "${JAVA_HOME:-}" ] && [ -d /opt/homebrew/opt/openjdk@21 ]; then
+  export JAVA_HOME=/opt/homebrew/opt/openjdk@21
   export PATH="$JAVA_HOME/bin:$PATH"
 fi
 

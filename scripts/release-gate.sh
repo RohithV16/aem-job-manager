@@ -13,7 +13,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@25}"
+export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}"
 export PATH="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
 case ":$PATH:" in *":/opt/homebrew/opt/node@24/bin:"*) ;; *) export PATH="/opt/homebrew/opt/node@24/bin:$PATH" ;; esac
 

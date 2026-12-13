@@ -55,6 +55,7 @@ public class JobManagerSettings {
     private volatile int scheduleHorizonDays = 30;
     private volatile int quarantineRetentionDays = 14;
     private volatile int quarantineMaxMegabytes = 64;
+    private volatile int requestRetentionHours = 24;
     private volatile boolean allowOotbOperations;
     private volatile int maxBulkActions = 25;
     private volatile boolean requireReason = true;
@@ -86,7 +87,6 @@ public class JobManagerSettings {
     private volatile int webhookTimeoutMs = 3000;
     private volatile int webhookQueueSize = 500;
     private volatile int webhookRetries = 2;
-    private volatile String serviceSubservice = "aem-job-manager-service";
     private volatile String readSubservice = "aem-job-manager-read";
     private volatile String writeSubservice = "aem-job-manager-write";
     private volatile String auditSubservice = "aem-job-manager-audit";
@@ -116,20 +116,13 @@ public class JobManagerSettings {
     @Activate
     @Modified
     void activate(JobManagerConfig config, Map<String, Object> properties) {
-        consoleTitle = config.consoleTitle();
         topicMappings = config.topicMappings() == null ? new String[0] : config.topicMappings().clone();
         topicPrefixes = set(config.topicPrefixes());
         dynamicDiscovery = config.enableDynamicDiscovery();
         hiddenTopics = set(config.hiddenTopics());
-        defaultScope = config.defaultScope();
-        defaultLimit = Math.max(1, config.defaultLimit());
-        maxLimit = Math.max(defaultLimit, config.maxLimit());
-        maxQueryLimit = Math.max(maxLimit, config.maxQueryLimit());
-        queryCacheSeconds = Math.max(0, config.queryCacheSeconds());
         viewerGroups = set(config.viewerGroups());
         operatorGroups = set(config.operatorGroups());
         adminGroups = set(config.adminGroups());
-        managedGroups = config.managedGroups();
         // H3: absent key != annotation default that changes behaviour. Record which of the two
         // upgrade-sensitive keys the PID did not set so the doctor can name them instead of
         // silently changing which jobs are in scope or operable.
@@ -139,69 +132,23 @@ public class JobManagerSettings {
         environmentId = trim(config.environmentId());
         regionId = trim(config.regionId());
         environmentLabel = trim(config.environmentLabel());
-        topologyOverride = trim(config.topologyOverride());
         readOnlyMode = config.readOnlyMode();
-        allowStop = config.allowStop();
-        allowRetry = config.allowRetry();
-        allowRemove = config.allowRemove();
-        allowRequeue = config.allowRequeue();
         allowRerun = config.allowRerun();
-        allowSchedule = config.allowSchedule();
-        scheduleHorizonDays = Math.max(1, config.scheduleHorizonDays());
         quarantineRetentionDays = Math.max(1, config.quarantineRetentionDays());
-        quarantineMaxMegabytes = Math.max(1, config.quarantineMaxMegabytes());
         allowOotbOperations = config.allowOotbOperations();
-        maxBulkActions = Math.max(1, config.maxBulkActions());
-        requireReason = config.requireReason();
-        minReasonLength = Math.max(1, config.minReasonLength());
         auditRetentionDays = Math.max(1, config.auditRetentionDays());
         auditReadOperations = config.auditReadOperations();
-        auditExports = config.auditExports();
-        metricsEnabled = config.metricsEnabled();
-        metricsIntervalSeconds = Math.max(15, config.metricsIntervalSeconds());
-        metricsRetentionHours = Math.max(1, config.metricsRetentionHours());
         allowElevation = config.allowElevation();
-        maxElevationMinutes = Math.max(5, Math.min(240, config.maxElevationMinutes()));
         edgeProbeUrl = config.edgeProbeUrl() == null ? "" : config.edgeProbeUrl().trim();
-        vendorEnabled = config.vendorEnabled();
-        vendorId = config.vendorId() == null ? "" : config.vendorId().trim();
-        vendorName = config.vendorName() == null ? "" : config.vendorName().trim();
-        vendorTopicPatterns = config.vendorTopicPatterns() == null ? new String[0] : config.vendorTopicPatterns().clone();
-        vendorOwner = config.vendorOwner() == null ? "" : config.vendorOwner().trim();
-        vendorContact = config.vendorContact() == null ? "" : config.vendorContact().trim();
-        vendorSlaMinutes = Math.max(0, config.vendorSlaMinutes());
-        maxExportRows = Math.max(1, config.maxExportRows());
-        queueWaitSloMs = Math.max(60_000L, config.queueWaitSloMs());
-        queueBoardStaleAfterSeconds = Math.max(30, config.queueBoardStaleAfterSeconds());
         auditSinks = set(config.auditSinks());
-        auditSinkTimeoutMs = Math.max(100, Math.min(30_000, config.auditSinkTimeoutMs()));
         webhookUrl = config.webhookUrl() == null ? "" : config.webhookUrl().trim();
-        webhookTimeoutMs = Math.max(250, Math.min(30_000, config.webhookTimeoutMs()));
-        webhookQueueSize = Math.max(10, Math.min(10_000, config.webhookQueueSize()));
-        webhookRetries = Math.max(0, Math.min(5, config.webhookRetries()));
-        serviceSubservice = config.serviceSubservice();
-        readSubservice = name(config.readSubservice(), "aem-job-manager-read");
-        writeSubservice = name(config.writeSubservice(), "aem-job-manager-write");
-        auditSubservice = name(config.auditSubservice(), "aem-job-manager-audit");
-        retentionSubservice = name(config.retentionSubservice(), "aem-job-manager-retention");
         auditKeySecret = trim(config.auditKeySecret());
-        auditSeal = config.auditSeal();
         allowedImsOrg = trim(config.allowedImsOrg());
         allowedEmailDomains = set(config.allowedEmailDomains());
-        allowImsBypass = config.allowImsBypass();
-        imsOrgHeader = name(config.imsOrgHeader(), "x-ims-org");
-        imsEmailHeader = name(config.imsEmailHeader(), "x-ims-email");
-        impersonatorHeader = name(config.impersonatorHeader(), "x-ims-impersonator");
         blockWritesWhileImpersonating = config.blockWritesWhileImpersonating();
         relayEnabled = config.relayEnabled();
-        relaySlackWebhookEnv = name(config.relaySlackWebhookEnv(), "AJM_RELAY_SLACK_WEBHOOK");
-        relayTeamsWebhookEnv = name(config.relayTeamsWebhookEnv(), "AJM_RELAY_TEAMS_WEBHOOK");
         relayEmailRecipients = List.copyOf(set(config.relayEmailRecipients()));
         relayConsoleUrl = trim(config.relayConsoleUrl());
-        relayTimeoutMs = Math.max(250, Math.min(30_000, config.relayTimeoutMs()));
-        relayMaxPerInterval = Math.max(1, Math.min(1000, config.relayMaxPerInterval()));
-        relayIntervalSeconds = Math.max(5, Math.min(86_400, config.relayIntervalSeconds()));
-        relayQueueSize = Math.max(1, Math.min(10_000, config.relayQueueSize()));
         warnOnPlaceholders();
         revision.incrementAndGet();
     }
@@ -296,6 +243,7 @@ public class JobManagerSettings {
     public int scheduleHorizonDays() { return scheduleHorizonDays; }
     public int quarantineRetentionDays() { return quarantineRetentionDays; }
     public int quarantineMaxMegabytes() { return quarantineMaxMegabytes; }
+    public int requestRetentionHours() { return requestRetentionHours; }
     public boolean allowOotbOperations() { return allowOotbOperations; }
     public int maxBulkActions() { return maxBulkActions; }
     public boolean requireReason() { return requireReason; }
@@ -325,7 +273,6 @@ public class JobManagerSettings {
     public int webhookTimeoutMs() { return webhookTimeoutMs; }
     public int webhookQueueSize() { return webhookQueueSize; }
     public int webhookRetries() { return webhookRetries; }
-    public String serviceSubservice() { return serviceSubservice; }
     public String readSubservice() { return readSubservice; }
     public String writeSubservice() { return writeSubservice; }
     public String auditSubservice() { return auditSubservice; }

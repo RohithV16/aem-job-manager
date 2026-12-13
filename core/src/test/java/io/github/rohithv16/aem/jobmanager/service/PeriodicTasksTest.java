@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -203,6 +204,34 @@ class PeriodicTasksTest {
         inject(task, "scheduler", unscheduleFails);
         task.activate();
         task.deactivate();
+    }
+
+    @Test
+    void theRequestRetentionTaskPurgesTheConfiguredWindow() throws Exception {
+        RequestRetentionTask task = new RequestRetentionTask();
+        ActionRequestStore store = mock(ActionRequestStore.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(store.purgeOlderThan(anyLong())).thenReturn(3);
+        inject(task, "store", store);
+        inject(task, "settings", settings);
+
+        task.run();
+
+        verify(store).purgeOlderThan(24L * 3_600_000L);
+    }
+
+    @Test
+    void theRequestRetentionTaskSwallowsAStoreFailure() throws Exception {
+        RequestRetentionTask task = new RequestRetentionTask();
+        ActionRequestStore store = mock(ActionRequestStore.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(store.purgeOlderThan(anyLong())).thenThrow(new IllegalStateException("store down"));
+        inject(task, "store", store);
+        inject(task, "settings", settings);
+
+        assertDoesNotThrow(task::run, "the hourly sweep must not take the bundle down");
     }
 
     private static void inject(Object target, String field, Object value) throws Exception {

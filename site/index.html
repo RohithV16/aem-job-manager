@@ -449,8 +449,8 @@ CSRF-Token: &lt;granite token&gt;
         </article>
         <article class="card card--limit">
           <p class="card__kicker">Limit</p>
-          <h3>The publish tier is proven by inspection</h3>
-          <p>No publish instance ran in this build. <code>config.publish</code> was verified by inspecting the packaged paths, and the tier descriptor by unit tests. The install-on-publish claim is reasoned, not exercised live.</p>
+          <h3>The console runs on author only</h3>
+          <p>No publish configuration ships and no publish instance ran in this build. The tier probe and the <code>TIER_READ_ONLY</code> write gate are unit-tested, and a forced tier (<code>topologyOverride=publish</code>) exercises them live.</p>
         </article>
         <article class="card card--limit">
           <p class="card__kicker">Limit</p>
@@ -460,7 +460,7 @@ CSRF-Token: &lt;granite token&gt;
         <article class="card card--limit">
           <p class="card__kicker">Limit</p>
           <h3>Quarantine lives under <code>requests</code></h3>
-          <p>Stored failures are at <code>/var/aem-job-manager/requests/quarantine/&lt;fingerprint&gt;/&lt;jobId&gt;</code>, not a top-level <code>quarantine</code> tree. The top-level path exists only for the doctor's write probe; relying on it as the store is wrong.</p>
+          <p>Stored failures are at <code>/var/aem-job-manager/quarantine/&lt;fingerprint&gt;/&lt;jobId&gt;</code>, a dedicated subtree created and granted by repoinit. The <code>requests</code> tree holds only action idempotency records.</p>
         </article>
         <article class="card card--limit">
           <p class="card__kicker">Limit</p>

@@ -27,6 +27,12 @@ export interface TriageBucketDef {
   detail: string;
   /** The server-side preset the one-click filter applies. */
   states: Array<'ACTIVE' | 'QUEUED' | 'FAILED'>;
+  /**
+   * The bucket whose jobs this one narrows. A subset is counted again in its parent, which is why
+   * the four cards do not sum to the headline: the lane labels the card instead of leaving the
+   * operator to add them up.
+   */
+  subsetOf?: TriageId;
   /** Sort direction that puts the worst offenders first after filtering. */
   order: 'asc' | 'desc';
   tone: 'danger' | 'warning' | 'info' | 'neutral';
@@ -48,6 +54,7 @@ export const TRIAGE_BUCKETS: readonly TriageBucketDef[] = [
     states: ['FAILED'],
     order: 'desc',
     tone: 'danger',
+    subsetOf: 'failed',
   },
   {
     id: 'no-progress',

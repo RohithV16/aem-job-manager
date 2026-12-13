@@ -4,17 +4,18 @@
 
 | Component | Version |
 | --- | --- |
-| Java | 25 (`.cloudmanager/java-version` = `25`) |
+| Java | 21 (`.cloudmanager/java-version` = `21`) |
 | Maven | 3.9+ |
 | AEM SDK | 2026.10+ (Java 21 runtime by default) |
 | Node (frontend only) | 22.14+ |
 | React | 19 |
 | Vite | 6 |
 
-`maven.compiler.release` is `21` by default: the build uses the Java 25 toolchain but emits Java 21
-bytecode so the bundle installs on the AEM SDK and on environments that have not opted into the
-Java 25 runtime. Use the `java25` profile to emit Java 25 bytecode when every target environment is
-on Java 25:
+`maven.compiler.release` is `21`, and the pipeline builds with JDK 21. That is deliberately the
+conservative pair: in Cloud Manager, selecting JDK 25 in `.cloudmanager/java-version` also opts the
+target environment into the Java 25 **runtime**, whatever bytecode is emitted. An add-on installed
+into somebody else's pipeline must not migrate their runtime as a side effect of a build. Use JDK 25
+locally, and the `java25` profile when every target environment has opted in:
 
 ```bash
 mvn clean install -Pjava25
@@ -22,16 +23,18 @@ mvn clean install -Pjava25
 
 The `java21` profile is kept as an explicit alias for the default. The local AEM SDK on this
 machine runs Java 21; a Java 25 bundle fails to resolve with `osgi.ee ... version=25`. That is why
-the shipped artifact stays on Java 21 bytecode even when it is built with JDK 25.
+the shipped artifact stays on Java 21 bytecode; the enforcer accepts any JDK 21 or newer, so a
+JDK 25 build of the default profile still works.
 
-Java 25 is supported by AEM Cloud Service builds and runtime as of the 2026.11 release. The runtime
-opt-in is controlled by the `.cloudmanager/java-version` file in the pipeline branch; the SDK must
-be release 28386 or later.
+Java 25 is supported by AEM Cloud Service builds and runtime as of the 2026.11 release, and the
+AEMaaCS SDK supports it locally since 2026.10. Move `.cloudmanager/java-version` to `25` once you
+*intend* to move the environment's runtime: the file controls the runtime opt-in, not just the
+build image. The SDK must be release 28386 or later.
 
 ## Build
 
 ```bash
-export JAVA_HOME=/opt/homebrew/opt/openjdk@25
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21
 mvn clean install
 ```
 
@@ -59,7 +62,8 @@ mvn clean install -PautoInstallBundle
 # only a content package
 mvn clean install -pl ui.apps -PautoInstallPackage
 
-# the same package into a local publish instance (port 4503 by default)
+# the same package into a local publish instance (port 4503) — the tier is detected there and
+# every write is refused; no separate publish configuration ships
 mvn clean install -PautoInstallPackagePublish
 ```
 
@@ -106,7 +110,8 @@ The add-on creates **no groups**. Permissions come only from `viewerGroups`, `op
 naming the three keys, and the readiness doctor FAILs with the same three keys — that is the
 product, not a defect. Point `viewerGroups` at a group you already manage to open it up. See
 `docs/permissions.md` for the model and why the shell is readable by `everyone` while the data is
-not. The publish tier ships its own config and likewise creates no groups.
+not. No publish configuration ships: a publish instance is detected at runtime and creates no
+groups either.
 
 `health.model.json` also carries the readiness doctor (`readiness.checks[]`). A `FAIL` row names the
 broken thing and its fix. The same rows are the `AEM Job Manager readiness` Sling health check, so
@@ -145,16 +150,16 @@ Cloud Service` when the platform does. The SPA renders the OSGi console, config 
 package manager links from `links[*].enabled` and `links[*].href` alone, so on AEMaaCS the links are
 absent instead of 403ing.
 
-`ui.config` ships `osgiconfig/config.publish/JobManagerConfig.cfg.json`: `readOnlyMode=true`, every
-`allow*` switch off, `allowElevation=false`, `adminGroups=[]`, `operatorGroups=[]`, `viewerGroups=[]`,
-no metrics and a longer interval. Its repoinit creates no groups either; set `viewerGroups` to one
-of your own groups on publish if the publish console should be readable. The shared repoinit and
-service-user mapping live in `osgiconfig/config`, so publish gets them too. On the read-only tier
-the readiness doctor treats an empty `adminGroups`/`operatorGroups` as expected and
-SKIPs those rows rather than failing.
-Every write endpoint additionally refuses with `403 TIER_READ_ONLY` on a publish instance — before
-it resolves a job, and including the elevation-revoke endpoint — so a publish instance cannot write
-even if the configuration were wrong.
+**What ships is author-only.** `ui.config` carries `config.author` (trimmed to the values that
+differ from the component defaults) and the shared `config` tree with the repoinit and
+service-user mapping; there is no `config.publish`, and the container is built with
+`cloudManagerTarget=author`. The tier is still a runtime fact: `DeploymentProfileService` classifies
+a publish instance from the JVM's run modes, and every write endpoint refuses with
+`403 TIER_READ_ONLY` on that tier before it resolves a job — including elevation revoke — so an
+instance that ends up on publish by hand is read-only whatever its configuration says. On that tier
+the readiness doctor treats an empty `adminGroups`/`operatorGroups` as expected and SKIPs those rows
+rather than failing. A manual publish install needs its own `viewerGroups`; nothing in the package
+creates groups.
 
 `topologyOverride` is diagnostics only: `aemaacs`, `sdk`, `ams` or `unknown` forces the profile and
 `publish` forces the publish tier. It is how the link and write gating is verified without a cloud
@@ -184,12 +189,14 @@ than silently matching nothing; use a trailing `*` or an exact topic.
 
 ## Scheduled components
 
-There are five scheduled tasks. Four are registered **programmatically** with
-`ScheduleOptions.canRunConcurrently(false)`; only the audit retention task uses the whiteboard.
+There are six scheduled tasks. Four are registered **programmatically** with
+`ScheduleOptions.canRunConcurrently(false)`; the two retention sweeps use the whiteboard with
+`runOn=SINGLE`, so one pod performs each.
 
 | Task | Registration | Period | What it does |
 | --- | --- | --- | --- |
 | `audit.AuditRetentionTask` | Sling Scheduler whiteboard | `0 30 3 * * ?`, `runOn=SINGLE` | Purges audit day buckets older than `auditRetentionDays` |
+| `service.RequestRetentionTask` | Sling Scheduler whiteboard | `0 15 * * * ?`, `runOn=SINGLE` | Deletes action idempotency records older than `requestRetentionHours` (default 24) |
 | `service.MetricsSamplerTask` | Programmatic (`scheduler.NOW(-1, interval)`) | `metricsIntervalSeconds` (default 60, clamped ≥ 15) | Calls `MetricsService.recordIfDue` so snapshots land without console traffic |
 | `service.ElevationExpiryTask` | Programmatic (`scheduler.NOW(300, 300)`) | Every 300 s | Clears a lapsed elevation record (properties only, the node stays) and audits `EXPIRED` |
 | `service.QuarantineSamplerTask` | Programmatic (`scheduler.NOW(-1, 60)`) | Every 60 s | Captures terminal failures into quarantine and evicts expired / over-ceiling records (F2.5) |
@@ -469,9 +476,9 @@ Two small stores live under `/var/aem-job-manager`, both written only by the ser
 
 | Path | Purpose |
 | --- | --- |
-| `/var/aem-job-manager/requests/<requestId>` | Idempotency record for `POST …/api/action`. Claimed `IN_PROGRESS` before the batch, completed `COMPLETED` with the serialised response. A replay returns the stored result; a claim older than 120 s is treated as abandoned so a dead pod cannot block the operator forever |
+| `/var/aem-job-manager/requests/<requestId>` | Idempotency record for `POST …/api/action`. Claimed `IN_PROGRESS` before the batch, completed `COMPLETED` with the serialised response. A replay returns the stored result; a claim older than 120 s is treated as abandoned so a dead pod cannot block the operator forever. `RequestRetentionTask` (hourly) deletes records older than `requestRetentionHours` (24) |
 | `/var/aem-job-manager/elevation` | The single break-glass record (`actor`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). `ElevationExpiryTask` clears its properties after the deadline and audits `EXPIRED`; the node is kept because deleting it needs `jcr:removeChildNodes` on `/var/aem-job-manager`, which the service users deliberately do not hold |
-| `/var/aem-job-manager/requests/quarantine/<fingerprint>/<jobId>` | Parked failure evidence (F2.5). `QuarantineSamplerTask` captures terminal failures every 60 s; `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records. It sits under `requests`, so the existing requests ACE covers it |
+| `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence (F2.5). `QuarantineSamplerTask` captures terminal failures every 60 s; `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records. The dedicated `quarantine` subtree is created and granted to the write service user by repoinit |
 
 Scheduled jobs have no store: `GET …/api/scheduled.model.json` reads
 `JobManager.getScheduledJobs()` (F2.6), bounded by `scheduleHorizonDays` (default 30). A scheduled job
@@ -662,10 +669,11 @@ only after checking heap and response time.
 
 - Add `aem-job-manager.all` as the deployable package in the `all` module, or upload the release zip
   through the pipeline's package step.
-- Keep `.cloudmanager/java-version` at `25` on the pipeline branch.
-- The `ui.config` package ships both tiers: `config.author` (writes configurable, read-only by
-  default) and `config.publish` (read-only, every action off). Publish does need the console
-  config, and its own `viewerGroups` if a non-admin viewer should read it.
+- Keep `.cloudmanager/java-version` at `21` on the pipeline branch unless you are deliberately
+  moving the environment to the Java 25 runtime (see Toolchain).
+- `ui.config` ships the author configuration only (`config.author` plus the shared `config` tree),
+  and `all` sets `cloudManagerTarget=author`. There is no `config.publish`: a publish instance is
+  detected at runtime and refuses every write.
 - The service users are created by repoinit on install. **No groups are created**: put your own
   group names into `viewerGroups`/`operatorGroups`/`adminGroups`. Grant membership through your
   own config/repoinit, not through this package.

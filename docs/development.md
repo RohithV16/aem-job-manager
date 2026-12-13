@@ -22,9 +22,10 @@ into `ui.frontend/node/` (gitignored) through `frontend-maven-plugin`.
 
 ## Java versions
 
-The build requires a JDK 25 toolchain and emits Java 21 bytecode by default, because that is the
-combination the AEM SDK runs. `.cloudmanager/java-version` is `25`, so Cloud Manager builds with the
-same toolchain.
+The build targets Java 21 — toolchain and bytecode — because that is the combination every AEMaaCS
+environment runs by default. `.cloudmanager/java-version` is `21`, so Cloud Manager builds with the
+same JDK and does not opt the environment into the Java 25 runtime. A JDK 25 installation can build
+the project locally; `.cloudmanager/java-version` is the only thing that decides the pipeline's JDK.
 
 | Property / profile | Effect |
 | --- | --- |
@@ -35,7 +36,7 @@ same toolchain.
 On macOS with a Homebrew JDK:
 
 ```bash
-export JAVA_HOME=/opt/homebrew/opt/openjdk@25
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21
 export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
@@ -45,11 +46,11 @@ Check it before blaming the code:
 mvn -v
 ```
 
-If `JAVA_HOME` points at 21 or older, the build stops before compiling anything:
+If `JAVA_HOME` points at a JDK older than 21, the build stops before compiling anything:
 
 ```
 Rule 1: org.apache.maven.enforcer.rules.version.RequireJavaVersion failed with message:
-AEM Job Manager targets Java 25. Set JAVA_HOME to a JDK 25 installation.
+AEM Job Manager targets Java 21. Set JAVA_HOME to a JDK 21 or newer installation (JDK 25 is fine for a local -Pjava25 build).
 ```
 
 **The local trap:** a bundle built with `-Pjava25` declares `osgi.ee` `version=25`. An SDK running
@@ -304,7 +305,7 @@ a regression fails the build at `package`, which is also the phase Cloud Manager
 | `scripts/release-gate.sh --stage publish` | computes the SHA-256 manifest under `target/release-gate/publish/`; uploads only when `AJM_PUBLISH=1`, and refuses a `-SNAPSHOT` in that case |
 | `scripts/release-gate.sh --stage all` | the three stages in order, stopping at the first failure |
 
-The script defaults `JAVA_HOME` to `/opt/homebrew/opt/openjdk@25` and prepends
+The script defaults `JAVA_HOME` to `/opt/homebrew/opt/openjdk@21` and prepends
 `/opt/homebrew/opt/node@24/bin` when it is present, so it works from a shell with neither set. The
 stage flag is required: `--stage build`, not `build`.
 

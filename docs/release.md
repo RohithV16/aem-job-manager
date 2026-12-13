@@ -92,7 +92,7 @@ release and prints a `::warning::` saying so.
 If the workflow cannot run, the same steps by hand:
 
 ```bash
-export JAVA_HOME=/opt/homebrew/opt/openjdk@25
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21
 mvn -B versions:set -DnewVersion=1.0.1 -DgenerateBackupPoms=false
 mvn -B clean verify
 mvn -B -Prelease -DskipTests clean deploy     # signs and stages on Central
@@ -211,7 +211,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '25' }
+        with: { distribution: temurin, java-version: '21' }
       - uses: SonarSource/sonarqube-auth-action@v1.2
         id: auth
       - run: >-
@@ -245,11 +245,12 @@ shasum -a 256 -c SHA256SUMS
 
 | AEM Job Manager | AEM SDK | Java | React |
 | --- | --- | --- | --- |
-| 1.0.x | 2026.10+ | 25 toolchain, 21 bytecode | 19 |
+| 1.0.x | 2026.10+ | 21 toolchain and bytecode (JDK 25 optional, `-Pjava25`) | 19 |
 
-The default build targets Java 21 bytecode for AEM SDK compatibility while using the Java 25
-toolchain. Use `-Pjava25` when every target environment is on the Java 25 runtime. The 1.x line
-targets the 2026.10+ SDK.
+The default build targets Java 21 on both sides. `.cloudmanager/java-version` is `21`, so installing
+the package does not opt the environment into the Java 25 runtime; use `-Pjava25` (and move that
+file to `25`) only when the environment has deliberately migrated. The 1.x line targets the 2026.10+
+SDK.
 
 ## Three-stage release gate
 

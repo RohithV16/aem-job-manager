@@ -85,7 +85,7 @@ Rules:
 
 ## 2. Pick the narrowest service user
 
-There are five subservices. Choose the one whose ACL is the smallest thing that does the job:
+There are four subservices. Choose the one whose ACL is the smallest thing that does the job:
 
 | Subservice | Use it for | Grant / deny (from the repoinit) |
 | --- | --- | --- |
@@ -93,7 +93,6 @@ There are five subservices. Choose the one whose ACL is the smallest thing that 
 | `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration | read/write those five subtrees with `jcr:nodeTypeManagement`; **deny** the audit tree, `receipts`, `holds` |
 | `aem-job-manager-audit` | appending and reading audit records | `jcr:addChildNodes`/`jcr:modifyProperties` on `/var/aem-job-manager/audit`; **deny** `jcr:removeNode` |
 | `aem-job-manager-retention` | purge, seal, holds, receipts | read/write on `audit`, `receipts`, `holds` |
-| `aem-job-manager-service` | legacy single-user mapping; kept so an older PID resolves | broad read/write; do not target it in new code |
 
 The expectations `DiagnosticsModel` publishes for each are the contract, in the code:
 
@@ -109,14 +108,14 @@ Open it through `ServiceResolvers`, never directly:
 
 ```java
 static ResourceResolver open(ResourceResolverFactory factory, String subservice) {
-    if (factory == null) {
+    // No fallback: a blank name is a configuration fault, and answering it with the old broad
+    // service user would undo the split. Callers degrade; the doctor reports the missing mapping.
+    if (factory == null || subservice == null || subservice.isBlank()) {
         return null;
     }
-    String name = subservice == null || subservice.isBlank()
-            ? "aem-job-manager-service" : subservice.trim();
     try {
         return factory.getServiceResourceResolver(
-                Map.of(ResourceResolverFactory.SUBSERVICE, name));
+                Map.of(ResourceResolverFactory.SUBSERVICE, subservice.trim()));
     } catch (LoginException | RuntimeException exception) {
         return null;
     }
@@ -184,23 +183,12 @@ Add:
 - Oak evaluates `add_node`/`remove` against the **parent**, so an append needs the grant on the
   folder, not on the child.
 
-The publish file,
-`…/osgiconfig/config.publish/org.apache.sling.jcr.repoinit.RepositoryInitializer~aem-job-manager-publish.cfg.json`,
-holds only the public read grant:
-
-```json
-{
-  "scripts": [
-    "set ACL for everyone\n  allow jcr:read on /apps/aem-job-manager/clientlibs\n  allow jcr:read on /apps/aem-job-manager/components\n  allow jcr:read on /apps/aem-job-manager/content/dashboard\nend"
-  ]
-}
-```
-
-It has a distinct factory PID, so it runs **in addition to** the `config` one on publish. Consequence:
-put the path and the store ACE in the `config` file exactly once, and do **not** copy them into
-`config.publish` (they would then not exist on author). The publish file exists for grants that only
-matter on publish — the `everyone` read on `/apps` so the console page and clientlibs load through
-the dispatcher.
+There is **no `config.publish`**: the console is an author tool (`cloudManagerTarget=author`), so
+the shared `config` file is the only repoinit that ships, and the `everyone` read on `/apps` it
+grants covers the console page and clientlibs. Add every path and store ACE there exactly once. The
+publish tier is a runtime fact only: `DeploymentProfileService` detects it and every write endpoint
+refuses with `403 TIER_READ_ONLY` — a hand-installed publish copy gets the shared grants and needs
+its own `viewerGroups`, but nothing extra to maintain in this package.
 
 ### 3.2 The subservice mapping
 
@@ -230,7 +218,7 @@ rights. Add a row for the new path in `DiagnosticsModel.probes(JobManagerSetting
 probe(rows, "write", settings.writeSubservice(), List.of(
         new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
         new String[] { auditYear, "add_node", "deny" },
-        new String[] { "/var/aem-job-manager/requests/quarantine", "add_node", "allow" },
+        new String[] { "/var/aem-job-manager/quarantine", "add_node", "allow" },
         new String[] { "/var/aem-job-manager/elevation", "set_property", "allow" }));
 ```
 
@@ -287,12 +275,12 @@ Four edits. The key name is the **interface method name**, exactly; the file nam
    "io.github.rohithv16.aem.jobmanager.config.JobManagerConfig")` with `@Designate(ocd =
    JobManagerConfig.class)` — the only `@Designate` in the tree, and the only place a key is read.
 
-3. `config.author/io.github.rohithv16.aem.jobmanager.config.JobManagerConfig.cfg.json` and
-   `config.publish/…JobManagerConfig.cfg.json` — add the key only if the shipped value must differ
-   from the annotation default. Both files are partial: keys such as `queueWaitSloMs` and
-   `quarantineRetentionDays` are absent and therefore come from the annotation default, which is what
-   keeps an existing PID valid after an upgrade. A key that is in neither file behaves as its
-   default on both tiers — state in the PR whether that is intended.
+3. `config.author/io.github.rohithv16.aem.jobmanager.config.JobManagerConfig.cfg.json` — add the
+   key only if the shipped value must differ from the annotation default. The file is partial on
+   purpose: keys such as `queueWaitSloMs`, `quarantineRetentionDays` and `requestRetentionHours` are
+   absent and therefore come from the annotation default, which is what keeps an existing PID valid
+   after an upgrade. A key that is not in the file behaves as its default — state in the PR whether
+   that is intended. There is no publish configuration file to update.
 
 4. If the key's **absence** must be distinguishable from its default (an upgrade-sensitive
    behaviour switch), read it from the properties map the way `activate(...)` already does:
@@ -490,5 +478,5 @@ Not enforced, so verify by hand after a deploy:
 
 - the repoinit path and ACE (prove it with the `diagnostics.model.json` probe row);
 - the subservice mapping under the right bundle symbolic name;
-- whether a new configuration key is present in `config.author`/`config.publish` or intentionally
-  left to its default.
+- whether a new configuration key is present in `config.author` or intentionally left to its
+  default.

@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
-import type { Capabilities, Summary, Topic, Vendor } from '../api/types';
+import type { Capabilities, Topic, Vendor } from '../api/types';
 import { FiltersBar } from '../components/Filters';
 import { defaultFilters, filtersToQuery, type Filters } from '../lib/urlState';
 
@@ -9,8 +9,6 @@ const capabilities: Capabilities = {
   role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true, canRequeue: true,
   canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
 };
-
-const summary: Summary = { total: 42, active: 3, queued: 2, succeeded: 30, failed: 7, stopped: 0 };
 
 const topics: Topic[] = [
   { topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' },
@@ -26,11 +24,9 @@ const vendors: Vendor[] = [
 function Harness({
   initial = defaultFilters,
   caps = capabilities,
-  total = summary.total,
 }: {
   initial?: Filters;
   caps?: Capabilities;
-  total?: number;
 }) {
   const [filters, setFilters] = useState<Filters>(initial);
   return (
@@ -40,7 +36,6 @@ function Harness({
         onChange={setFilters}
         topics={topics}
         vendors={vendors}
-        summary={{ ...summary, total }}
         capabilities={caps}
       />
       <output data-testid="state">{filtersToQuery(filters)}</output>
@@ -82,12 +77,15 @@ describe('the status chips', () => {
 describe('the filter summary', () => {
   it('counts the states being filtered, in the singular when there is one', () => {
     render(<Harness initial={{ ...defaultFilters, states: ['FAILED'] }} />);
-    expect(screen.getByText(/Showing/)).toHaveTextContent('Showing 42 matching jobs · 1 state filter');
+    // The matching total is printed by the KPI strip and the table footer; the bar only adds what
+    // neither of them shows.
+    expect(screen.getByText(/state filter/)).toHaveTextContent('1 state filter applied');
+    expect(screen.queryByText(/Showing/)).toBeNull();
   });
 
   it('pluralises the state count and never prints a bare zero', () => {
     const { container } = render(<Harness initial={{ ...defaultFilters, states: ['FAILED', 'ACTIVE'] }} />);
-    expect(screen.getByText(/Showing/)).toHaveTextContent('2 state filters');
+    expect(screen.getByText(/state filters/)).toHaveTextContent('2 state filters applied');
     expect(container.textContent).not.toContain('0 state filters');
   });
 
@@ -137,10 +135,12 @@ describe('scope, search, window and sort', () => {
     expect(query.getAll('topic')).toEqual([]);
   });
 
-  it('writes the search box into `q` and offers a way to clear it', () => {
+  it('writes the search box into `q` after the debounce, and clears it at once', async () => {
     render(<Harness />);
     fireEvent.change(screen.getByPlaceholderText(/Search id, topic/), { target: { value: 'import' } });
-    expect(new URLSearchParams(state()).get('q')).toBe('import');
+    // The input is debounced: no request per keystroke.
+    expect(new URLSearchParams(state()).get('q')).toBeNull();
+    await waitFor(() => expect(new URLSearchParams(state()).get('q')).toBe('import'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
     expect(new URLSearchParams(state()).get('q')).toBeNull();

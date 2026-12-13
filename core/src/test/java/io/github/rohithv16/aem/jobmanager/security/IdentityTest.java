@@ -186,13 +186,17 @@ class IdentityTest {
     }
 
     @Test
-    void anEmailClaimWithoutAnOrgClaimMatchesTheConfiguredOrgByAbsence() {
+    void anEmailClaimWithoutAnOrgClaimIsDenied() {
         JobManagerSettings settings = settings("ORG-1", Set.of(), false);
 
         Identity.Binding binding = Identity.bind(
                 Identity.of("alice", null, "alice@adobe.com", null), settings);
 
-        assertTrue(binding.allowed(), "an absent org claim is not a mismatched org claim");
+        // imsBound() is true when *either* claim arrives, so an email-only request used to skip the
+        // organisation comparison entirely and be allowed: the binding was satisfied without ever
+        // naming the allowed org. Configuring an org now requires that claim.
+        assertFalse(binding.allowed(), "an email claim alone does not satisfy an org binding");
+        assertEquals("IMS_CLAIM_MISSING", binding.code());
     }
 
     @Test

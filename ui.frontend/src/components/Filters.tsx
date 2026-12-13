@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Filter, Search, X } from 'lucide-react';
-import type { Capabilities, StateFilter, Summary, Topic, Vendor } from '../api/types';
+import type { Capabilities, StateFilter, Topic, Vendor } from '../api/types';
 import { defaultFilters, type Filters, type Range } from '../lib/urlState';
 import { JOB_STATES } from '../api/client';
 import { stateLabel } from '../lib/format';
@@ -13,14 +13,12 @@ export function FiltersBar({
   onChange,
   topics,
   vendors,
-  summary,
   capabilities,
 }: {
   filters: Filters;
   onChange: (filters: Filters) => void;
   topics: Topic[];
   vendors: Vendor[];
-  summary: Summary;
   capabilities: Capabilities;
 }) {
   const vendorId = filters.scope.startsWith('vendor:') ? filters.scope.slice('vendor:'.length) : undefined;
@@ -30,6 +28,30 @@ export function FiltersBar({
   );
 
   const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
+
+  /**
+   * The search box is debounced: every keystroke used to fire `/list.model.json`, so typing a
+   * topic name issued a request per character. The input keeps its own draft, and the filter is
+   * committed once 300 ms pass without a keystroke. Filter changes that arrive from elsewhere (a
+   * saved view, Clear filters) win over the draft.
+   */
+  const [draft, setDraft] = useState(filters.q);
+  const committed = useRef(filters.q);
+  const latest = useRef({ filters, onChange });
+  latest.current = { filters, onChange };
+  useEffect(() => {
+    if (filters.q === committed.current) return;
+    committed.current = filters.q;
+    setDraft(filters.q);
+  }, [filters.q]);
+  useEffect(() => {
+    if (draft === committed.current) return undefined;
+    const timer = window.setTimeout(() => {
+      committed.current = draft;
+      latest.current.onChange({ ...latest.current.filters, q: draft });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
 
   const toggleState = (state: StateFilter) => {
     set({
@@ -83,11 +105,20 @@ export function FiltersBar({
           <input
             type="search"
             placeholder="Search id, topic, queue or result…"
-            value={filters.q}
-            onChange={(event) => set({ q: event.target.value })}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
           />
-          {filters.q ? (
-            <button type="button" className="ajm-field__clear" onClick={() => set({ q: '' })} aria-label="Clear search">
+          {draft ? (
+            <button
+              type="button"
+              className="ajm-field__clear"
+              onClick={() => {
+                committed.current = '';
+                setDraft('');
+                set({ q: '' });
+              }}
+              aria-label="Clear search"
+            >
               <X size={14} />
             </button>
           ) : null}
@@ -148,16 +179,27 @@ export function FiltersBar({
           ))}
         </div>
         <div className="ajm-filters__meta">
-          <span>
-            Showing <strong>{summary.total}</strong> matching jobs
-            {filters.states.length > 0 ? ` · ${filters.states.length} state filter${filters.states.length === 1 ? '' : 's'}` : ''}
-          </span>
+          {/* The matching total is printed by the KPI strip and the table footer; repeating it here
+              made three different "133"s on one screen. Only the state-filter count, which neither
+              of those shows, stays. */}
+          {filters.states.length > 0 ? (
+            <span>
+              {filters.states.length} state filter{filters.states.length === 1 ? '' : 's'} applied
+            </span>
+          ) : null}
           {/* Every branch is a boolean: a bare length here renders the number 0 into the page. */}
           {(filters.states.length > 0 || filters.topics.length > 0 || filters.q !== '' || filters.scope !== 'custom' || filters.range !== '24h') && (
             <button
               type="button"
               className="ajm-link"
-              onClick={() => onChange({ ...defaultFilters })}
+              onClick={() => {
+                // Reset the draft as well: when the committed `q` is already empty, the sync effect
+                // sees no change and a pending debounce would re-apply the typed text on top of the
+                // pristine filters 300 ms later.
+                committed.current = defaultFilters.q;
+                setDraft(defaultFilters.q);
+                onChange({ ...defaultFilters });
+              }}
             >
               Clear filters
             </button>

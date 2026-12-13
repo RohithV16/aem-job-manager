@@ -52,9 +52,12 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <project.build.outputTimestamp>2026-12-10T00:00:00Z</project.build.outputTimestamp>
 
-        <!-- Java 25 toolchain, Java 21 bytecode for AEM SDK compatibility.
-             Use -Pjava25 to emit Java 25 bytecode for environments that have opted
-             into the Java 25 runtime. See docs/operations.md. -->
+        <!-- Java 21 toolchain and bytecode: the Cloud Manager default runtime, and the last
+             version every AEMaaCS environment can build and run today. `-Pjava25` emits Java 25
+             bytecode for environments that have opted into the Java 25 runtime; remember that
+             building with JDK 25 in Cloud Manager also opts the target environment into that
+             runtime, so `.cloudmanager/java-version` stays at 21 until the migration is wanted.
+             See docs/operations.md. -->
         <maven.compiler.release>21</maven.compiler.release>
         <maven.compiler.parameters>true</maven.compiler.parameters>
 
@@ -264,8 +267,8 @@
                                     <version>[3.9.0,)</version>
                                 </requireMavenVersion>
                                 <requireJavaVersion>
-                                    <version>[25,)</version>
-                                    <message>AEM Job Manager targets Java 25. Set JAVA_HOME to a JDK 25 installation.</message>
+                                    <version>[21,)</version>
+                                    <message>AEM Job Manager targets Java 21. Set JAVA_HOME to a JDK 21 or newer installation (JDK 25 is fine for a local -Pjava25 build).</message>
                                 </requireJavaVersion>
                             </rules>
                         </configuration>

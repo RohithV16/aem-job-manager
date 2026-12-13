@@ -6,6 +6,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiParams;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
+import io.github.rohithv16.aem.jobmanager.api.support.Csv;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.JobQuery;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
@@ -118,15 +119,9 @@ public class ListCsvServlet extends ApiServlet {
     }
 
     private static String escape(String value) {
-        if (value == null) {
-            return "";
-        }
-        String safe = value.replace('\r', ' ').replace('\n', ' ');
-        if (!safe.isEmpty() && "=+-@".indexOf(safe.charAt(0)) >= 0) {
-            safe = "'" + safe;
-        }
-        String escaped = safe.replace("\"", "\"\"");
-        return escaped.contains(",") || escaped.contains("\"") ? "\"" + escaped + "\"" : escaped;
+        // One escaped-cell implementation for every export: this one carries job ids, topics, queue
+        // names and messages, all of which can start with a spreadsheet formula character.
+        return Csv.cell(value);
     }
 
     /**

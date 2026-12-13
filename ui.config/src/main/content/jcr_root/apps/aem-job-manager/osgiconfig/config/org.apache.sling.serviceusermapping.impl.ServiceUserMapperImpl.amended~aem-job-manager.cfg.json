@@ -1,6 +1,5 @@
 {
   "user.mapping": [
-    "io.github.rohithv16.aem-job-manager.core:aem-job-manager-service=[aem-job-manager-service]",
     "io.github.rohithv16.aem-job-manager.core:aem-job-manager-read=[aem-job-manager-read]",
     "io.github.rohithv16.aem-job-manager.core:aem-job-manager-write=[aem-job-manager-write]",
     "io.github.rohithv16.aem-job-manager.core:aem-job-manager-audit=[aem-job-manager-audit]",

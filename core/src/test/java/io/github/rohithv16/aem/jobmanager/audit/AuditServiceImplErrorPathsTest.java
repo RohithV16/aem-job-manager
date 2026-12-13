@@ -36,6 +36,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -62,7 +63,6 @@ class AuditServiceImplErrorPathsTest {
         settings = mock(JobManagerSettings.class);
         when(settings.auditSubservice()).thenReturn("audit");
         when(settings.retentionSubservice()).thenReturn("retention");
-        when(settings.serviceSubservice()).thenReturn("service");
         when(settings.auditRetentionDays()).thenReturn(30);
         when(settings.auditSeal()).thenReturn(true);
         when(settings.regionId()).thenReturn("eu");
@@ -119,16 +119,13 @@ class AuditServiceImplErrorPathsTest {
     }
 
     @Test
-    void aSubserviceNameThatIsNotConfiguredFallsBackToTheBundleServiceUser() throws Exception {
+    void aBlankSubserviceIsNotReplacedByTheBroadBundleUser() throws Exception {
+        // The old fallback opened aem-job-manager-service, which holds read/write on every store and
+        // undid the four-way split. A blank name is a configuration fault and must fail closed.
         when(settings.auditSubservice()).thenReturn(null);
-        when(settings.serviceSubservice()).thenReturn(null);
 
-        service.record(event("STOP"));
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
-        verify(factory, atLeastOnce()).getServiceResourceResolver(captor.capture());
-        assertEquals("aem-job-manager-service", captor.getValue().get(ResourceResolverFactory.SUBSERVICE));
+        assertFalse(service.record(event("STOP")), "no resolver, no record");
+        verify(factory, never()).getServiceResourceResolver(any());
     }
 
     @Test

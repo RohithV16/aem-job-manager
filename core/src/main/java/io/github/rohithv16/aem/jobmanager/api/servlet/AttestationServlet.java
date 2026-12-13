@@ -4,6 +4,7 @@ import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
+import io.github.rohithv16.aem.jobmanager.api.support.Csv;
 import io.github.rohithv16.aem.jobmanager.audit.AuditChain;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
@@ -261,13 +262,9 @@ public class AttestationServlet extends ApiServlet {
     }
 
     private static String csv(String value) {
-        if (value == null) {
-            return "";
-        }
-        if (value.indexOf(',') < 0 && value.indexOf('"') < 0 && value.indexOf('\n') < 0) {
-            return value;
-        }
-        return '"' + value.replace("\"", "\"\"") + '"';
+        // One escaped-cell implementation for every export: a user name, a group path or an email
+        // that starts with '=' is a spreadsheet formula, and this export carries all three.
+        return Csv.cell(value);
     }
 
     /**

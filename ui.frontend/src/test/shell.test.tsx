@@ -5,7 +5,6 @@ import type {
   AuditPage, Health, Job, ListResponse, Meta, QueueBoard, Stats, Summary,
 } from '../api/types';
 import App from '../App';
-import { rangeStart } from '../lib/urlState';
 import { capabilities } from './fixtures';
 
 /**
@@ -451,7 +450,10 @@ describe('the console’s own defaults', () => {
     // The one request is the untouched default window: every state, the last 24 hours.
     const params = jobsMock.mock.calls[0][0];
     expect(params.states).toEqual([]);
-    expect(Math.abs(Date.parse(params.from as string) - Date.parse(rangeStart('24h') as string))).toBeLessThan(5_000);
+    // The relative window travels unresolved and is turned into `from` per request, so a tab left
+    // open keeps meaning "the last 24 hours" instead of pinning the window to page load.
+    expect(params.range).toBe('24h');
+    expect(params.from).toBeUndefined();
   });
 
   it('shows the view named in a shared link, and only that one', async () => {

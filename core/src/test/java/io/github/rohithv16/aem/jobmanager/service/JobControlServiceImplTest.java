@@ -261,5 +261,11 @@ class JobControlServiceImplTest {
         public void abandon(String requestId) {
             abandoned = true;
         }
+
+        /** Retention is the sweeper's concern; this double has nothing to expire. */
+        @Override
+        public int purgeOlderThan(long maxAgeMillis) {
+            return 0;
+        }
     }
 }

@@ -4,7 +4,7 @@ import { ApiError, fetchJobs, grantElevation, revokeElevation } from './api/clie
 import type { Job, Meta } from './api/types';
 import { useHealth, useMeta } from './hooks';
 import type { Filters } from './lib/urlState';
-import { TABS, filtersEqualExceptQuery, useRoute } from './lib/route';
+import { TABS, useRoute } from './lib/route';
 import { MOTION_LEVELS, useMotionPreference, type MotionLevel } from './lib/motion';
 import { focusJobSearch, useShellShortcuts } from './lib/keyboard';
 import { allViews, applyViewFilters, readSavedViews } from './lib/views';
@@ -234,10 +234,12 @@ export default function App() {
   }, []);
 
   const changeFilters = (next: Filters) => {
-    // Typing in the search box rewrites the current entry so Back does not walk
-    // through every keystroke; every other filter change is a deliberate move and
-    // gets its own entry, so Back returns to the previous window/scope.
-    router.setFilters(next, { replace: filtersEqualExceptQuery(filters, next) });
+    // Filters live in storage, so a filter change does not change the address bar. Pushing a
+    // history entry for it would add a Back step whose URL is identical to the current one: Back
+    // would appear to do nothing, because the re-read filters come from storage and are the ones
+    // still on screen. Rewriting the current entry keeps Back meaning "leave this view" — opening
+    // a job and switching tabs are the moves that add history.
+    router.setFilters(next, { replace: true });
   };
 
   if (metaQuery.isLoading) {
@@ -258,6 +260,10 @@ export default function App() {
       data-theme={theme}
       data-motion={motion.effective}
     >
+      {/* M6: the first focusable element on the page, so a keyboard user can jump the header
+          navigation in one press. The target is the main region on both layouts — the list and the
+          open job — because the table only exists on one tab with grouping off. */}
+      <a className="ajm-skip-link" href="#ajm-main">Skip to the main content</a>
       <Header
         meta={meta}
         tab={tab}

@@ -13,6 +13,11 @@ import java.util.Optional;
  * <p>The single copy: it lives here, beside its callers, because only implementations open a
  * service resolver. The dedicated service subservice is used, never the request resolver, and a
  * failed login yields {@code null} so the caller degrades instead of throwing.</p>
+ *
+ * <p>There is deliberately no fallback to the broad {@code aem-job-manager-service} mapping: a
+ * blank subservice is a configuration fault, and answering it with a resolver that may read and
+ * write every {@code /var/aem-job-manager} subtree would silently undo the read/write/audit/
+ * retention split. Failing closed makes the caller report the missing mapping instead.</p>
  */
 final class ServiceResolvers {
 
@@ -20,14 +25,12 @@ final class ServiceResolvers {
     }
 
     static ResourceResolver open(ResourceResolverFactory factory, String subservice) {
-        if (factory == null) {
+        if (factory == null || subservice == null || subservice.isBlank()) {
             return null;
         }
-        String name = subservice == null || subservice.isBlank()
-                ? "aem-job-manager-service" : subservice.trim();
         try {
             return factory.getServiceResourceResolver(
-                    Map.of(ResourceResolverFactory.SUBSERVICE, name));
+                    Map.of(ResourceResolverFactory.SUBSERVICE, subservice.trim()));
         } catch (LoginException | RuntimeException exception) {
             return null;
         }

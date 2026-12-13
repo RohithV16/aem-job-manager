@@ -299,6 +299,49 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
         }
     }
 
+    // --- retention ------------------------------------------------------------------------------
+
+    @Override
+    public int purgeOlderThan(long maxAgeMillis) {
+        ResourceResolver resolver = serviceResolver();
+        if (resolver == null) {
+            return 0;
+        }
+        try {
+            Resource base = resolver.getResource(BASE_PATH);
+            if (base == null) {
+                return 0;
+            }
+            long cutoff = System.currentTimeMillis() - Math.max(60_000L, maxAgeMillis);
+            int removed = 0;
+            for (Resource child : base.getChildren()) {
+                ValueMap values = child.getValueMap();
+                // A request record always carries a status. A node without one is not ours (an
+                // older build wrote quarantine groups under this tree), so it is left alone.
+                if (!values.containsKey("status")) {
+                    continue;
+                }
+                Date created = values.get("created", Date.class);
+                // No stamp means the age cannot be proven; a human decides, not the sweeper.
+                if (created == null || created.getTime() >= cutoff) {
+                    continue;
+                }
+                resolver.delete(child);
+                removed++;
+            }
+            if (removed > 0) {
+                resolver.commit();
+            }
+            return removed;
+        } catch (Exception exception) {
+            resolver.revert();
+            LOG.warn("Unable to purge old action request records", exception);
+            return 0;
+        } finally {
+            resolver.close();
+        }
+    }
+
     // --- plumbing -------------------------------------------------------------------------------
 
     /**

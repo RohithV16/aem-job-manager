@@ -10,10 +10,11 @@ import { MOTION_PARAM } from './motion';
  * The route (F3.1).
  *
  * One object owns every piece of navigation state the console has: the tab, the
- * job filters, the open job and — reserved for F3.2 — a named triage view. It is
- * read from the address bar on load, kept in sync on `popstate`, and written back
- * with `pushState` for a deliberate move (open a job, change scope/range/sort/tab)
- * and `replaceState` for typing in the search box.
+ * job filters, the open job and a named triage view. It is read from the address
+ * bar on load, kept in sync on `popstate`, and written back with `pushState` for a
+ * deliberate move that changes the address bar (open a job, switch tab) and
+ * `replaceState` for everything else — a filter change rewrites the current entry,
+ * because filters are stored and the URL would not change (see docs/console-state.md).
  *
  * URL contract:
  *   `?scope=&topic=&state=&q=&range=&sort=&order=`   filters (defaults omitted)
@@ -332,15 +333,20 @@ export function useRoute(initial?: RouteState): RouteController {
   );
 
   const setView = useCallback(
-    (view: string | null) => commit({ ...routeRef.current, view: normalizeView(view) }, 'push'),
+    // The view name lives in storage, so the address bar does not change: a pushed entry would be a
+    // Back step that re-renders the same view. Same reason as a filter change.
+    (view: string | null) => commit({ ...routeRef.current, view: normalizeView(view) }, 'replace'),
     [commit],
   );
 
   const applyView = useCallback(
     (filters: Filters, view: string | null, options?: { replace?: boolean }) => {
+      // Filters and the view name are both stored, not in the URL, so applying a view modifies no
+      // address and must not push an entry: Back has to leave the view, not step through presets.
+      const replace = options?.replace ?? true;
       commit(
         { ...routeRef.current, filters, view: normalizeView(view) },
-        options?.replace ? 'replace' : 'push',
+        replace ? 'replace' : 'push',
       );
     },
     [commit],

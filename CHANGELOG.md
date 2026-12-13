@@ -4,6 +4,54 @@
 
 First enterprise release of AEM Job Manager.
 
+### Review fixes — deployment, storage and console ergonomics
+
+- **Cloud Manager builds with JDK 21 again.** `.cloudmanager/java-version` is `21` and the enforcer
+  accepts `[21,)`. Selecting JDK 25 also opts the target environment into the Java 25 **runtime**, so
+  an add-on installed into another team's pipeline must not select it; `-Pjava25` remains for
+  environments that have migrated deliberately.
+- **Configuration trimmed, and the package is author-only.** `config.author` now carries only the
+  values that differ from the component defaults, `config.publish` is gone, and `all` sets
+  `cloudManagerTarget=author`. The publish tier remains a runtime fact: `DeploymentProfileService`
+  detects it and every write endpoint answers `403 TIER_READ_ONLY`, so a hand-installed publish
+  copy is read-only even without the removed config.
+- **Quarantine moved to its own tree**, `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>`.
+  Repoinit already creates it and grants the write user; the `requests` tree now holds only the
+  action idempotency records. Existing records under `requests/quarantine` are not migrated.
+- **Idempotency records expire.** `RequestRetentionTask` (hourly, `runOn=SINGLE`) deletes request
+  records older than the new `requestRetentionHours` (24); before this the tree grew for the life of
+  the instance.
+- **CSV exports neutralise formulas in one place.** `api.support.Csv.cell` prefixes `=`, `+`, `-`,
+  `@`, tab and carriage return, and both `AttestationServlet` and `QueueCsvServlet` use it; the
+  attestation export (user names, emails, group paths) was the one that did not.
+- **The broad `aem-job-manager-service` user is gone, not just unused.** `ServiceResolvers`,
+  `AuditServiceImpl` and `RoleResolver` fail closed on a blank subservice; the repoinit no longer
+  creates the user, the service-user mapping no longer lists it, and the `serviceSubservice`
+  configuration key is removed. What remains is exactly the four-way split.
+- **IMS org binding is fail-closed on an email-only request.** `imsBound()` is true when either
+  claim arrives, so a request carrying `x-ims-email` but no `x-ims-org` skipped the organisation
+  comparison and was allowed; the org claim is now required whenever `allowedImsOrg` is set.
+- **`ListCsvServlet` uses the shared CSV cell writer.** Its private escaper neutralised `= + - @`
+  but not tab or carriage return; all three exports now share `Csv.cell`.
+- **Applying a saved or built-in view no longer pushes a history entry**, and `Clear filters`
+  cancels a search debounce that has not committed yet.
+- **The skip link resolves on every tab**: Audit and About render `<main id="ajm-main">` too.
+- **The permission explainer resolves a group the request session cannot read.** `groupPaths` now
+  falls back to the read service user exactly as `roleOf` does, so "you are an operator" is no longer
+  paired with "no group grants it" for a customer-named group.
+- **Search is debounced (300 ms)** instead of issuing `/list.model.json` per keystroke.
+- **The relative window stays relative.** `filters.range` travels to `fetchJobs`, which resolves it to
+  `from` per request; a tab left open on “last hour” no longer pins the window to page load.
+- **Polling is bounded.** Page 0 every tick plus one deeper page round-robin (two requests per tick),
+  instead of re-walking every loaded page every five seconds.
+- **Filter changes no longer push dead history entries.** Filters live in storage, so the URL did not
+  change; Back appeared to do nothing. Filter changes now `replaceState`.
+- **Console polish:** an `ErrorBoundary` replaces the white screen on a render exception, the skip
+  link is the first focusable element and points at the main region on both layouts, the duplicate
+  “Showing N matching jobs” is gone, the KPI strip is one dense line, “Retries exhausted” is labelled
+  as a subset of Failed, and the app clientlib no longer declares a Coral dependency (it is served
+  through `/etc.clientlibs`).
+
 ### Documentation and site — corrected against the code
 
 - **New developer documentation.** `docs/development.md` (day-one setup, deploy matrix, fast loops),
@@ -341,12 +389,10 @@ First enterprise release of AEM Job Manager.
     column. A literal `$[env:...]` is reported as unresolved (WARN at activation, FAIL in the
     doctor, banner in the console), never printed as an environment name and never used in an
     export file name.
-  - `ui.config` ships `config.publish`: read-only, every action switch off, no admin group, no
-    elevation, and a publish repoinit that creates `aem-job-manager-viewers` and grants it read on
-    `/home/groups`, the dashboard and the clientlibs, so a viewer
-    can read the publish console without shipping membership. Every write endpoint refuses with
-    `403 TIER_READ_ONLY` before it resolves a job — including elevation revoke — and the shared
-    repoinit/service-user mapping runs on publish too.
+  - The publish tier is detected, not shipped: `DeploymentProfileService` classifies a publish
+    instance and every write endpoint refuses with `403 TIER_READ_ONLY` before it resolves a job —
+    including elevation revoke — while reads still work. No `config.publish` is packaged; the
+    gate can be exercised with `topologyOverride=publish`.
   - An ownership registry under `/conf/aem-job-manager/ownership/<site>` annotates jobs with
     `site`, `owner` and `slaBreached` (longest-prefix, then fewest wildcards; nested prefixes are
     a valid hierarchy and only equal-specificity claims are a conflict), adds `scope=site:<id>`,
@@ -504,7 +550,7 @@ First enterprise release of AEM Job Manager.
   queue) into issue rows with counts, first/last seen and a sample job; members on
   `group=fingerprint&fingerprint=<id>`. The summary still counts jobs.
 - Failure quarantine: terminal `FAILED` jobs are snapshotted under
-  `/var/aem-job-manager/requests/quarantine/<fingerprint>/<jobId>` with hard caps (message 1 KB,
+  `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` with hard caps (message 1 KB,
   allowlisted properties 32 KB, stack 16 KB, log tail 8 KB), 14-day TTL, oldest-first eviction and a
   size ceiling. New administrator-only `GET/POST …/api/quarantine` lists/reads (the read is audited
   as `QUARANTINE_READ`) and redrives as a new job (`REDRIVE`) obeying read-only mode and the policy.
