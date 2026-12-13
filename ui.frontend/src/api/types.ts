@@ -307,10 +307,6 @@ export interface AuditRecord {
   /** F7.5: the credential's principal and the repository user the resolver ran as. */
   authenticatedAs?: string;
   effectiveUser?: string;
-  /** F7.2 chain fields. Null/absent on a row written before the chain existed. */
-  prevHash?: string | null;
-  recordHash?: string | null;
-  chainStatus?: 'CHAINED' | 'UNCHAINED';
 }
 
 export interface AuditPage {
