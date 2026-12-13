@@ -109,6 +109,13 @@ public @interface JobManagerConfig {
     boolean allowElevation() default true;
 
     @AttributeDefinition(
+            name = "Elevation ticket pattern",
+            description = "Optional regular expression the grant ticket must match (for example "
+                    + "^(INC|CHG)-[0-9]+$). Empty disables the check."
+    )
+    String elevationTicketPattern() default "";
+
+    @AttributeDefinition(
             name = "Allow operations on out-of-the-box topics",
             description = "When false, stop/retry/remove/requeue are restricted to custom topics.",
             type = AttributeType.BOOLEAN

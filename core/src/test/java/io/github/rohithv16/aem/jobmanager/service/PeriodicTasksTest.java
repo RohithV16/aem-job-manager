@@ -32,24 +32,29 @@ import static org.mockito.Mockito.when;
 class PeriodicTasksTest {
 
     @Test
-    void theElevationExpiryAuditsTheLapsedGrant() throws Exception {
+    void theElevationExpiryAuditsOneRowPerLapsedHolder() throws Exception {
         ElevationExpiryTask task = new ElevationExpiryTaskImpl();
         ElevationService elevation = mock(ElevationService.class);
         AuditService audit = mock(AuditService.class);
-        ElevationService.State lapsed = new ElevationService.State("grant-1", "admin", "incident",
+        ElevationService.State alice = new ElevationService.State("grant-1", "alice", "incident",
                 null, Instant.now().minusSeconds(3600), Instant.now().minusSeconds(60));
-        when(elevation.expireIfDue()).thenReturn(lapsed);
+        ElevationService.State bob = new ElevationService.State("grant-2", "bob", "incident",
+                null, Instant.now().minusSeconds(1800), Instant.now().minusSeconds(30));
+        when(elevation.expireIfDue()).thenReturn(java.util.List.of(alice, bob));
         inject(task, "elevation", elevation);
         inject(task, "audit", audit);
 
         task.run();
 
         ArgumentCaptor<AuditEvent> event = ArgumentCaptor.forClass(AuditEvent.class);
-        verify(audit).record(event.capture());
-        assertEquals("ELEVATION", event.getValue().action());
-        assertEquals("EXPIRED", event.getValue().outcome());
-        assertEquals("admin", event.getValue().actor());
-        assertTrue(event.getValue().message().contains("lapsed at"), event.getValue().message());
+        verify(audit, org.mockito.Mockito.times(2)).record(event.capture());
+        java.util.List<AuditEvent> rows = event.getAllValues();
+        assertEquals("ELEVATION", rows.get(0).action());
+        assertEquals("EXPIRED", rows.get(0).outcome());
+        // One row per holder: the trail names who lost the window, not "someone did".
+        assertEquals("alice", rows.get(0).actor());
+        assertEquals("bob", rows.get(1).actor());
+        assertTrue(rows.get(0).message().contains("lapsed at"), rows.get(0).message());
     }
 
     @Test
@@ -57,7 +62,7 @@ class PeriodicTasksTest {
         ElevationExpiryTask task = new ElevationExpiryTaskImpl();
         ElevationService elevation = mock(ElevationService.class);
         AuditService audit = mock(AuditService.class);
-        when(elevation.expireIfDue()).thenReturn(null);
+        when(elevation.expireIfDue()).thenReturn(java.util.List.of());
         inject(task, "elevation", elevation);
         inject(task, "audit", audit);
 

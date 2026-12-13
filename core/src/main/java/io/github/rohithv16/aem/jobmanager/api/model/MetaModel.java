@@ -121,13 +121,17 @@ public class MetaModel {
             features.put("requireReason", settings.requireReason());
             body.put("features", features);
             body.put("readOnlyMode", settings.readOnlyMode());
-            ElevationService.State elevationState = elevation == null ? null : elevation.active();
+            String caller = request.getResourceResolver() == null
+                    ? null : request.getResourceResolver().getUserID();
+            ElevationService.State elevationState = elevation == null || caller == null
+                    ? null : elevation.active(caller);
             Map<String, Object> elevationBody = new LinkedHashMap<>();
             elevationBody.put("allowElevation", settings.allowElevation());
             elevationBody.put("maxMinutes", settings.maxElevationMinutes());
             elevationBody.put("active", elevationState != null);
             elevationBody.put("id", elevationState == null ? null : elevationState.id());
-            elevationBody.put("actor", elevationState == null ? null : elevationState.actor());
+            // The holder is the caller: elevation is per user, so this block describes *your* grant.
+            elevationBody.put("userId", elevationState == null ? null : elevationState.userId());
             elevationBody.put("reason", elevationState == null ? null : elevationState.reason());
             elevationBody.put("ticket", elevationState == null ? null : elevationState.ticket());
             elevationBody.put("expiresAt", elevationState == null || elevationState.expiresAt() == null

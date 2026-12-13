@@ -187,7 +187,7 @@ class RoleResolverTest {
     @Test
     void aReadOnlyConsoleTurnsEveryWriteCapabilityOffButKeepsTheAuditReads() throws Exception {
         when(settings.readOnlyMode()).thenReturn(true);
-        when(elevation.active()).thenReturn(null);
+        when(elevation.active(any())).thenReturn(null);
 
         JobDtos.Capabilities capabilities =
                 resolver.capabilitiesFor(sessionFor("alice", UserManager("jm-admins")), "alice");
@@ -206,7 +206,7 @@ class RoleResolverTest {
     @Test
     void aLiveElevationLiftsTheReadOnlySwitch() throws Exception {
         when(settings.readOnlyMode()).thenReturn(true);
-        when(elevation.active()).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
+        when(elevation.active(any())).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
                 null, Instant.now(), Instant.now().plusSeconds(600)));
 
         JobDtos.Capabilities capabilities =
@@ -216,6 +216,26 @@ class RoleResolverTest {
         assertTrue(capabilities.canStop());
         assertFalse(capabilities.canRemove(), "remove edits history, so it stays administrator-only");
         assertTrue(capabilities.readOnlyMode(), "the configured switch is still reported as it is");
+    }
+
+    @Test
+    void aGrantMakesOnlyItsHolderWritable() throws Exception {
+        when(settings.readOnlyMode()).thenReturn(true);
+        when(elevation.active("alice")).thenReturn(new ElevationService.State("grant-1", "alice",
+                "incident", null, Instant.now(), Instant.now().plusSeconds(600)));
+        when(elevation.active("bob")).thenReturn(null);
+
+        JobDtos.Capabilities alice = resolver.capabilitiesFor(
+                sessionFor("alice", UserManager("jm-operators", "alice")), "alice");
+        JobDtos.Capabilities bob = resolver.capabilitiesFor(
+                sessionFor("bob", UserManager("jm-operators", "bob")), "bob");
+
+        assertTrue(alice.writable(), "the grant holder is writable");
+        assertTrue(alice.canStop());
+        assertFalse(bob.writable(), "a colleague's grant must never make this session writable");
+        assertFalse(bob.canStop());
+        org.mockito.Mockito.verify(elevation).active("alice");
+        org.mockito.Mockito.verify(elevation).active("bob");
     }
 
     @Test
@@ -446,13 +466,18 @@ class RoleResolverTest {
     }
 
     private UserManager UserManager(String groupId) {
+        return UserManager(groupId, "alice");
+    }
+
+    /** A UserManager where {@code userId} is a direct member of {@code groupId}. */
+    private UserManager UserManager(String groupId, String userId) {
         UserManager userManager = mock(UserManager.class);
         try {
             Authorizable user = mock(Authorizable.class);
             when(user.memberOf()).thenReturn(iterator(List.of()));
             Group group = mock(Group.class);
             when(group.isMember(user)).thenReturn(true);
-            when(userManager.getAuthorizable("alice")).thenReturn(user);
+            when(userManager.getAuthorizable(userId)).thenReturn(user);
             when(userManager.getAuthorizable(groupId)).thenReturn(group);
         } catch (RepositoryException exception) {
             throw new AssertionError(exception);

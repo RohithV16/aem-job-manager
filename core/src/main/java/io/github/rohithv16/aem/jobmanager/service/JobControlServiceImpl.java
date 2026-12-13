@@ -144,7 +144,7 @@ public class JobControlServiceImpl implements JobControlService {
         // without parsing an English sentence.
         JobActionPolicy.Decision gate = JobActionPolicy.gate(action, capabilities, settings);
         if (!gate.allowed()) {
-            Map<String, String> metadata = elevationMetadata(Map.of("policyReason", gate.reason()));
+            Map<String, String> metadata = elevationMetadata(Map.of("policyReason", gate.reason()), context.actor());
             withRequest(metadata, context);
             audit.record(new AuditEvent(action.name(), context.actor(), context.role(), null, null,
                     "FORBIDDEN", JobActionPolicy.message(gate), context.remoteIp(),
@@ -694,7 +694,7 @@ public class JobControlServiceImpl implements JobControlService {
         metadata.put("policyReason", JobActionPolicy.OK);
         // H3: a write made while a break-glass grant was live names that grant, so an auditor can
         // tell it from an ordinary write without correlating timestamps.
-        withElevation(metadata);
+        withElevation(metadata, context.actor());
         withRequest(metadata, context);
         boolean recorded = audit.record(new AuditEvent(action, context.actor(), context.role(), job.getId(),
                 job.getTopic(), "INTENT", "Action accepted for execution.", context.remoteIp(),
@@ -763,7 +763,7 @@ public class JobControlServiceImpl implements JobControlService {
         if (extra != null) {
             extra.forEach(metadata::putIfAbsent);
         }
-        withElevation(metadata);
+        withElevation(metadata, context.actor());
         withRequest(metadata, context);
         boolean recorded = audit.record(new AuditEvent(action, context.actor(), context.role(), jobId,
                 job == null ? null : job.getTopic(), outcome, message, context.remoteIp(), context.userAgent(),
@@ -848,28 +848,28 @@ public class JobControlServiceImpl implements JobControlService {
     }
 
     /**
-     * Adds the live elevation id and actor to a write's audit metadata. Elevation is instance-wide,
-     * so every write during a live grant is attributable to that one grant.
+     * Adds the live elevation id and holder to a write's audit metadata. The grant is read for the
+     * acting user, so a row is only ever attributed to the grant that user actually held.
      */
-    private void withElevation(Map<String, String> metadata) {
-        if (elevation == null || metadata == null) {
+    private void withElevation(Map<String, String> metadata, String userId) {
+        if (elevation == null || metadata == null || userId == null || userId.isBlank()) {
             return;
         }
-        ElevationService.State state = elevation.active();
+        ElevationService.State state = elevation.active(userId);
         if (state == null) {
             return;
         }
         if (state.id() != null && !state.id().isBlank()) {
             metadata.put("elevation", state.id());
         }
-        if (state.actor() != null && !state.actor().isBlank()) {
-            metadata.put("elevationActor", state.actor());
+        if (state.userId() != null && !state.userId().isBlank()) {
+            metadata.put("elevationActor", state.userId());
         }
     }
 
-    private Map<String, String> elevationMetadata(Map<String, String> metadata) {
+    private Map<String, String> elevationMetadata(Map<String, String> metadata, String userId) {
         Map<String, String> copy = new LinkedHashMap<>(metadata);
-        withElevation(copy);
+        withElevation(copy, userId);
         return copy;
     }
 
