@@ -5,6 +5,7 @@ import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
+import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.BulkRecoveryService;
@@ -19,6 +20,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -62,16 +64,12 @@ public class BulkRecoveryServlet extends ApiServlet {
             // TIER_READ_ONLY before any id is resolved or any record is claimed.
             context.requireWriteTier();
             RequestGuard.requirePost(request);
-            if (!capabilities.canRetry()) {
-                // Every batchable action is an operator action; retry is the OPERATOR floor.
-                throw ApiException.forbidden(
-                        "Starting a background recovery requires the operator role.");
-            }
             Map<String, Object> payload = ApiSupport.readPayload(request);
             String action = string(payload.get("action"));
             List<String> jobIds = strings(payload.get("jobIds"));
             String reason = string(payload.get("reason"));
             String requestId = string(payload.get("requestId"));
+            requireBatchPermission(JobActionPolicy.Action.parse(action), capabilities);
             if (settings(context).requireReason()
                     && (reason == null || reason.trim().length() < settings(context).minReasonLength())) {
                 throw ApiException.badRequest("A reason of at least "
@@ -213,6 +211,33 @@ public class BulkRecoveryServlet extends ApiServlet {
 
     private static String string(Object value) {
         return value instanceof String text && !text.isBlank() ? text.trim() : null;
+    }
+
+    /**
+     * The permission each batchable action needs.
+     *
+     * <p>Checking only one flag would mean an operator whose console permits {@code stop} but not
+     * {@code retry} could still batch a retry (or the reverse), because the endpoint would answer
+     * for the wrong action. The runner replays these same capabilities per job, so this check is the
+     * request-level half of the same answer.</p>
+     */
+    private static void requireBatchPermission(JobActionPolicy.Action action,
+                                               JobDtos.Capabilities capabilities) {
+        if (action == null) {
+            throw new ApiException(400, BulkRecoveryService.ACTION_UNSUPPORTED,
+                    "A recovery batch runs STOP, RETRY, REQUEUE or REMOVE.");
+        }
+        boolean allowed = switch (action) {
+            case STOP -> capabilities.canStop();
+            case RETRY -> capabilities.canRetry();
+            case REQUEUE -> capabilities.canRequeue();
+            case REMOVE -> capabilities.canRemove();
+            case SCHEDULE -> false;
+        };
+        if (!allowed) {
+            throw ApiException.forbidden("Your role does not allow "
+                    + action.name().toLowerCase(Locale.ROOT) + " in a recovery batch.");
+        }
     }
 
     /** The id list from the body; anything that is not a non-blank string is dropped. */

@@ -43,8 +43,8 @@ public @interface JobManagerConfig {
                     + "The built-in credential rule applies on top of this list."
     )
     String[] redactPropertyPatterns() default {
-            "*token*", "*secret*", "*password*", "*passwd*", "*auth*", "*credential*", "*apikey*",
-            "*api_key*", "*private*"
+            "*token*", "*secret*", "*password*", "*passwd*", "*auth*token*", "*authorization*",
+            "*credential*", "*apikey*", "*api_key*", "*private*"
     };
 
     @AttributeDefinition(

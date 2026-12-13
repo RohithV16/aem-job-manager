@@ -97,6 +97,25 @@ class BulkRecoveryServletAemContextTest {
     }
 
     @Test
+    void aBatchIsGatedByThePermissionOfTheActionItAsksFor() throws Exception {
+        // stop allowed, retry not: the endpoint must answer for RETRY, not for the console's
+        // strongest or weakest switch.
+        JobDtos.Capabilities stopOnly = new JobDtos.Capabilities("operator", true, true, false,
+                false, true, false, false, false, true);
+        when(console.capabilities(any())).thenReturn(stopOnly);
+        BulkRecoveryServlet servlet = inject();
+
+        var refused = invoke(servlet, "POST", Map.of(), body(3), Map.of("CSRF-Token", "token"));
+        assertEquals(403, refused.getStatus());
+        verify(bulk, never()).start(any(), any(), anyString());
+
+        var accepted = invoke(servlet, "POST", Map.of(),
+                "{\"action\":\"STOP\",\"jobIds\":[\"job-0\"],\"reason\":\"vendor recovered\"}",
+                Map.of("CSRF-Token", "token"));
+        assertEquals(202, accepted.getStatus());
+    }
+
+    @Test
     void aViewerCannotStartABatch() throws Exception {
         when(console.capabilities(any())).thenReturn(viewer());
         BulkRecoveryServlet servlet = inject();

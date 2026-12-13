@@ -162,6 +162,17 @@ class BulkRecoveryServiceImplBranchesTest {
         assertEquals(BulkRecoveryService.ACTION_UNSUPPORTED, refused.getMessage());
     }
 
+    @Test
+    void duplicateIdsAreCountedOnce() {
+        JobDtos.BulkStatus started = service.start(
+                request("RETRY", List.of("job-1", "job-1", " job-1 ", "job-2")), admin(), "alice");
+
+        // The chunk executor deduplicates within a chunk; the batch must not promise a total it can
+        // never reach, so duplicates are dropped before chunking.
+        assertEquals(2, started.total());
+        await(started.id());
+    }
+
     // --- harness ---------------------------------------------------------------------------------
 
     private static JobDtos.ActionOutcome outcome(String kind) {

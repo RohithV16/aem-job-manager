@@ -131,6 +131,18 @@ class ViewsServletAemContextTest {
     }
 
     @Test
+    void aSaveThatCannotBeAuditedIsRefusedBeforeTheStoreIsTouched() throws Exception {
+        when(console.record(any())).thenReturn(false);
+
+        MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
+                saveBody("commerce-failures", "Commerce failures", "{}"), true);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+        verify(store, never()).save(any(), any(), any(), any());
+    }
+
+    @Test
     void anOperatorSavesAViewAndEveryStepIsAudited() throws Exception {
         when(store.save(any(), any(), any(), any())).thenReturn(new SharedViewStore.View(
                 "commerce-failures", "Commerce failures", "{\"q\":\"orders\"}", "alice", 7L));

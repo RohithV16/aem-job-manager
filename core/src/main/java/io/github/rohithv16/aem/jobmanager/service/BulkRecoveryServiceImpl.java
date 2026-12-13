@@ -22,10 +22,12 @@ import org.slf4j.LoggerFactory;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -470,10 +472,16 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
         if (supplied == null || supplied.isEmpty()) {
             throw new IllegalArgumentException(IDS_REQUIRED);
         }
+        // A duplicate id would be counted twice here and deduplicated inside a chunk, so `total`
+        // would never be reached and the progress bar would stall short of 100%.
         List<String> ids = new ArrayList<>(supplied.size());
+        Set<String> seen = new HashSet<>();
         for (String id : supplied) {
             if (id != null && !id.isBlank()) {
-                ids.add(id.trim());
+                String clean = id.trim();
+                if (seen.add(clean)) {
+                    ids.add(clean);
+                }
             }
         }
         if (ids.isEmpty()) {

@@ -110,8 +110,14 @@ public class ViewsServlet extends ApiServlet {
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("viewId", id);
             metadata.put("viewName", name);
-            record(request, context, capabilities, "VIEW_SAVE", null, null, "INTENT",
+            boolean audited = record(request, context, capabilities, "VIEW_SAVE", null, null, "INTENT",
                     "Shared view '" + name + "' save requested.", started, metadata);
+            // INTENT first, the same rule every other write follows: a change that cannot be
+            // audited is not applied.
+            if (!audited) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so the shared view was not saved.");
+            }
             SharedViewStore.View saved;
             try {
                 saved = views.save(id, name, filters, actor);
@@ -159,8 +165,12 @@ public class ViewsServlet extends ApiServlet {
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("viewId", viewId);
             metadata.put("viewOwner", owner);
-            record(request, context, capabilities, "VIEW_DELETE", null, null, "INTENT",
+            boolean audited = record(request, context, capabilities, "VIEW_DELETE", null, null, "INTENT",
                     "Shared view " + viewId + " removal requested.", started, metadata);
+            if (!audited) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so the shared view was not removed.");
+            }
             boolean removed;
             try {
                 removed = views.delete(viewId);

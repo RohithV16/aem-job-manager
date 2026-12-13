@@ -291,7 +291,9 @@ public class JobManagerSettings {
             if (glob == null || glob.isBlank()) {
                 continue;
             }
-            String regex = glob.trim().replace(".", "\\.").replace("*", ".*");
+            String regex = java.util.Arrays.stream(glob.trim().split("\\*", -1))
+                    .map(java.util.regex.Pattern::quote)
+                    .collect(java.util.stream.Collectors.joining(".*"));
             try {
                 patterns.add(java.util.regex.Pattern.compile(regex,
                         java.util.regex.Pattern.CASE_INSENSITIVE));

@@ -216,12 +216,16 @@ class JobManagerSettingsTest {
         JobManagerSettings settings = settings(EXPLICIT);
 
         List<java.util.regex.Pattern> patterns = settings.redactPropertyPatterns();
-        assertEquals(9, patterns.size(), "the nine documented defaults ship in the config");
+        assertEquals(10, patterns.size(), "the ten documented defaults ship in the config");
         assertTrue(matches(patterns, "apiToken"));
         assertTrue(matches(patterns, "DB_PASSWORD"));
         assertTrue(matches(patterns, "clientSecret"));
         assertTrue(matches(patterns, "privateKey"));
         assertTrue(matches(patterns, "credentials"));
+        assertTrue(matches(patterns, "authToken"), "the token rule survives the narrowed auth glob");
+        assertTrue(matches(patterns, "Authorization"), "the header name is still a credential");
+        assertFalse(matches(patterns, "author"), "an author name is attribution, not a secret");
+        assertFalse(matches(patterns, "authorEmail"));
         assertFalse(matches(patterns, "orderId"), "an ordinary name is not redacted");
         assertFalse(matches(patterns, "com/acme/import"));
     }

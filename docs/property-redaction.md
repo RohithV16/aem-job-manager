@@ -18,15 +18,18 @@ sees `[REDACTED]`.
 
 ```json
 "redactPropertyPatterns": [
-  "*token*", "*secret*", "*password*", "*passwd*", "*auth*",
-  "*credential*", "*apikey*", "*api_key*", "*private*"
+  "*token*", "*secret*", "*password*", "*passwd*", "*auth*token*",
+  "*authorization*", "*credential*", "*apikey*", "*api_key*", "*private*"
 ]
 ```
 
 - **Case-insensitive glob**, matched against the property **name**.
-- `*` matches any run of characters; everything else is literal (`.` and other regex metacharacters
-  are escaped, so a pattern is not accidentally a regex).
+- `*` is the only wildcard. Every other character is matched literally (`Pattern.quote` per
+  segment), so a pattern such as `customer+id` matches that exact name instead of acting as a regex.
 - Matching is on the whole name: `*token*` matches `apiToken`, `token` and `my_token_value`.
+- `*auth*token*` deliberately replaces an earlier `*auth*`: that one redacted `author` and
+  `authorEmail`, hiding ordinary attribution while a token named `accessToken` would have been caught
+  by `*token*` anyway.
 - The shipped list is the default when the property is absent; an empty list disables redaction
   entirely (a deliberate, auditable choice — it is not the default).
 
