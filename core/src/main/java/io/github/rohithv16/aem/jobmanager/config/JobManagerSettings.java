@@ -86,8 +86,6 @@ public class JobManagerSettings {
     private volatile String writeSubservice = "aem-job-manager-write";
     private volatile String auditSubservice = "aem-job-manager-audit";
     private volatile String retentionSubservice = "aem-job-manager-retention";
-    private volatile String auditKeySecret = "$[secret:JM_AUDIT_KEY]";
-    private volatile boolean auditSeal = true;
     private volatile String allowedImsOrg = "";
     private volatile Set<String> allowedEmailDomains = Set.of();
     private volatile boolean allowImsBypass;
@@ -135,7 +133,6 @@ public class JobManagerSettings {
         auditReadOperations = config.auditReadOperations();
         allowElevation = config.allowElevation();
         auditSinks = set(config.auditSinks());
-        auditKeySecret = trim(config.auditKeySecret());
         allowedImsOrg = trim(config.allowedImsOrg());
         allowedEmailDomains = set(config.allowedEmailDomains());
         blockWritesWhileImpersonating = config.blockWritesWhileImpersonating();
@@ -267,8 +264,6 @@ public class JobManagerSettings {
     public String writeSubservice() { return writeSubservice; }
     public String auditSubservice() { return auditSubservice; }
     public String retentionSubservice() { return retentionSubservice; }
-    public String auditKeySecret() { return auditKeySecret; }
-    public boolean auditSeal() { return auditSeal; }
     public String allowedImsOrg() { return allowedImsOrg; }
     public Set<String> allowedEmailDomains() { return allowedEmailDomains; }
     public boolean allowImsBypass() { return allowImsBypass; }

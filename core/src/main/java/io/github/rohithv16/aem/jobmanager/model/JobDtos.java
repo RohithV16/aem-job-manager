@@ -214,62 +214,28 @@ public final class JobDtos {
      *                        principal is impersonating.
      * @param effectiveUser   F7.5: the repository user the resolver ran as (the identity whose
      *                        permissions applied).
-     * @param prevHash        F7.2: the previous record's hash in the same day bucket. Null on a
-     *                        legacy row.
-     * @param recordHash      F7.2: SHA-256 over the canonical field set. Null on a legacy row.
-     * @param chainStatus     {@code CHAINED} or {@code UNCHAINED} (written before the chain existed).
      */
     public record AuditRecord(String id, long created, String action, String actor, String role,
                               String jobId, String topic, String outcome, String message,
                               String remoteIp, String userAgent, long durationMs,
                               Map<String, String> metadata,
-                              String authenticatedAs, String effectiveUser,
-                              String prevHash, String recordHash, String chainStatus) {
+                              String authenticatedAs, String effectiveUser) {
 
-        /** Backwards-compatible shape for the pre-F7 audit record. */
+        /** Backwards-compatible shape without the identity columns. */
         public AuditRecord(String id, long created, String action, String actor, String role,
                            String jobId, String topic, String outcome, String message,
                            String remoteIp, String userAgent, long durationMs,
                            Map<String, String> metadata) {
             this(id, created, action, actor, role, jobId, topic, outcome, message, remoteIp,
-                    userAgent, durationMs, metadata, actor, actor, null, null, "UNCHAINED");
+                    userAgent, durationMs, metadata, actor, actor);
         }
     }
 
     public record AuditPage(List<AuditRecord> records, int total, boolean truncated) {
     }
 
-    /**
-     * F7.3: an immutable record of one purge. {@code receiptHash} is SHA-256 over the receipt's own
-     * canonical fields, so a later edit to the receipt is detectable by recomputation even though
-     * the node is writable by the retention user. Receipts live outside the retention tree and are
-     * never purged.
-     */
-    public record PurgeReceipt(String id, String requestedFrom, String purgedTo, int buckets,
-                               long records, String actor, String chainHead, int blocked,
-                               List<String> blockedDays, String createdAt, String receiptHash) {
-    }
-
-    /** What one purge actually did, including what a hold refused. */
-    public record PurgeOutcome(int buckets, long records, int blocked, List<String> blockedDays,
-                               String receiptId, String receiptHash, boolean receiptWritten) {
-    }
-
-    /** One day bucket inside a chain verification report. */
-    public record AuditVerifyBucket(String day, String status, int rows, int chained,
-                                    int unchained, String head, String sealStatus) {
-    }
-
-    /**
-     * F7.2: the result of verifying a range. {@code firstBreak} is the first divergence in storage
-     * order, with the expected and actual hash so the tampering is visible, not merely asserted.
-     */
-    public record AuditVerify(String status, String from, String to, int buckets, int rows,
-                              int chained, int unchained, String firstBreakDay,
-                              Integer firstBreakIndex, String firstBreakId, String firstBreakReason,
-                              String expected, String actual, String keyId, boolean productionKey,
-                              List<AuditVerifyBucket> bucketList, List<String> notes,
-                              String generatedAt) {
+    /** What one purge actually did. */
+    public record PurgeOutcome(int buckets, long records, int failed) {
     }
 
     /**
@@ -435,12 +401,6 @@ public final class JobDtos {
             return new QuarantinePage(records, total, truncated, fingerprints, generatedAt, allowed,
                     filteredOut);
         }
-    }
-
-    /** A legal hold (F7.3), as the Audit tab and the API report it. */
-    public record LegalHoldView(String id, String scope, String from, String to, String reason,
-                                String actor, String createdAt, String until, boolean active,
-                                boolean indefinite, boolean blocksToday) {
     }
 
     /** What a redaction changed, and what it could not reach (F7.3). */

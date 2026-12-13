@@ -1,6 +1,10 @@
 # Cull review — consolidated decision document
 
-**Status:** decision record. The consolidated verdicts were advisory; the owner decisions in §8
+**Status:** decision record, partly superseded. Phase 1 of the enterprise-hardening plan removed the
+audit hash chain, its seals, legal holds and purge receipts outright, so the "keep/simplify" verdicts
+for F7.2 and F7.3 below describe the state at review time, not the shipped state.
+
+**Earlier status:** a decision record. The consolidated verdicts were advisory; the owner decisions in §8
 superseded two of them and were then executed in the working tree (the removals, the relay extension
 and the palette rework). Nothing was removed while the review itself was being written; the only
 change at that time was that the five source reviews were consolidated here and deleted.
@@ -248,8 +252,8 @@ not the first.
 
 - **F7.1 service users — K+F.** Delete the legacy `aem-job-manager-service` ACEs on audit/holds/
   receipts (a standing bypass of append-only) and narrow the read user's `/home/users` grant.
-- **F7.2 audit chain — K+F.** Keep `prevHash`/`recordHash`, day-bucket heads, `UNCHAINED` and
-  `auditverify`; drop the HMAC seal, or at minimum refuse to seal when the key is dev-derived.
+- **F7.2 audit chain — K+F.** Keep `prevHash`/`recordHash`, day-bucket heads, `UNCHAINED` and the chain verification endpoint;
+  drop the HMAC seal, or at minimum refuse to seal when the key is dev-derived.
 - **F7.3 legal hold — SIMPLIFY.** Keep purge, retention, receipts and redaction. Decide explicitly:
   a console feature (give it UI, a release reason and an expiry row) or an API for compliance tooling
   (say so and stop counting it as a feature). Today it is neither.

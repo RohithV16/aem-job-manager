@@ -28,10 +28,6 @@ public final class ApiResources {
     public static final String QUEUE = BASE + "/queue";
     /** F6.5: administrator-only self-diagnosis. */
     public static final String DIAGNOSTICS = BASE + "/diagnostics";
-    /** F7.2: administrator-only chain verification over a date range. */
-    public static final String AUDIT_VERIFY = BASE + "/auditverify";
-    /** F7.3: legal holds. GET lists, POST creates, DELETE releases. */
-    public static final String HOLD = BASE + "/hold";
     /** F7.4: why an action was refused, derived from the same gate the action uses. */
     public static final String EXPLAIN = BASE + "/explain";
     /** F7.4: the access attestation export (JSON or CSV). */

@@ -40,8 +40,6 @@ registration, and the endpoint's servlet or exporter answers the request.
 | `…/api/audit.model.json` | exporter (`AuditModel`) |
 | `…/api/audit.csv` | servlet, `resourceTypes=…/api/audit`, `extensions=csv` |
 | `POST …/api/audit` | servlet, `resourceTypes=…/api/audit`, `methods=POST` (purge) |
-| `…/api/auditverify.model.json` | resource-type servlet (`GET` / `POST`: verify / seal) |
-| `…/api/hold` | resource-type servlet (`GET` / `POST` / `DELETE`) |
 | `…/api/explain.model.json` | exporter (`ExplainModel`) |
 | `…/api/attestation.model.json` / `.csv` | resource-type servlet (`GET`, JSON or CSV) |
 | `…/api/quarantine` | resource-type servlet (`GET` / `POST`) |
@@ -53,8 +51,8 @@ registration, and the endpoint's servlet or exporter answers the request.
 | `…/api/elevation` | resource-type servlet (`POST` / `DELETE`) |
 
 Every endpoint requires an authenticated AEM session. Most require at least the viewer role; the
-audit, hold, attestation, diagnostics, quarantine-read and chain-verify surfaces require the
-administrator role (each section states its gate). All responses are JSON unless stated otherwise.
+audit, attestation, diagnostics and quarantine-read surfaces require the administrator role
+(each section states its gate). All responses are JSON unless stated otherwise.
 Errors use:
 
 ```json
@@ -465,7 +463,7 @@ Administrator only.
 | Parameter | Meaning |
 | --- | --- |
 | `from`, `to` | `yyyy-MM-dd`; defaults to the last 7 days |
-| `action` | `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `HOLD_CREATED`, `HOLD_BLOCKED`, `HOLD_RELEASED`, `REDACT`, `REDACTED`, `AUDIT_VERIFY`, `AUDIT_SEAL` |
+| `action` | `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `REDACT`, `REDACTED` |
 | `actor` | Case-insensitive substring of the actor id |
 | `jobId` | Exact job id |
 | `outcome` | `OK`, `INTENT`, `PARTIAL`, `BLOCKED`, `STOPPED`, `STOP_REQUESTED`, `RETRIED`, `REMOVED`, `REQUEUED`, `CONFLICT`, `FORBIDDEN`, `ERROR`, `NOT_FOUND` |
@@ -474,30 +472,21 @@ Administrator only.
 
 The range is clamped to 90 days and records are read from newest to oldest.
 
-Every record now also carries the F7 fields (additive; an older client ignores them):
+Every record also carries the F7.5 identity fields:
 
 | Field | Meaning |
 | --- | --- |
-| `prevHash`, `recordHash` | F7.2 chain: the previous record's hash in the same day bucket and this record's SHA-256 over the canonical field set. `null` on a row written before the chain existed. |
-| `chainStatus` | `CHAINED` or `UNCHAINED` (a legacy row). |
 | `authenticatedAs` | F7.5: the principal the credential belongs to. |
 | `effectiveUser` | F7.5: the repository user the request ran as. Equal to `authenticatedAs` except while impersonating. |
 
-The response also carries the integrity state (F7.2/F7.3):
+Rows written by an older build may still carry `prevHash`/`recordHash`/`chainStatus` properties in
+the repository; they are not read and not returned.
+
+The response body:
 
 ```json
 {
   "records": [], "total": 0, "truncated": false,
-  "chainHead": "3cecb8e27c3b",
-  "chain": { "head": "3cecb8e27c3b", "sealedDay": "2026-12-10", "sealStatus": "SEALED",
-             "sealKeyId": "k-1a2b3c4d",
-             "verifyEndpoint": "/apps/aem-job-manager/content/dashboard/jcr:content/api/auditverify.model.json?from=2026-09-01&bucket=day" },
-  "receipts": [ { "id": "…", "buckets": 2, "records": 44, "actor": "admin",
-                  "requestedFrom": "2026-09-12", "purgedTo": "2026-09-11",
-                  "chainHead": "…", "blocked": 0, "blockedDays": [], "receiptHash": "…" } ],
-  "holds": [ { "id": "…", "scope": "day", "from": "2026-11-03", "to": "2026-11-05",
-               "reason": "…", "actor": "admin", "until": null, "active": true,
-               "indefinite": true, "blocksToday": false } ],
   "generatedAt": "…"
 }
 ```
@@ -513,8 +502,8 @@ record an `EXPORT` audit event when `auditExports` is enabled.
 Successful reads are **not** audited by default. Opening a job detail writes a `VIEW` event and
 listing jobs writes a `LIST` event only when `auditReadOperations` is `true`; with the shipped
 default (`false`) both are counted in `metrics.prom` and no JCR row is written, because at
-10-1000 operators the read rows bury the writes. Writes, refusals, elevation, purge, holds,
-redrive, schedule/cancel, audit verification and quarantine reads are always recorded.
+10-1000 operators the read rows bury the writes. Writes, refusals, elevation, purge, redrive,
+schedule/cancel and quarantine reads are always recorded.
 
 ## `POST …/api/audit`
 
@@ -528,91 +517,17 @@ window is never shorter than it. The body is optional:
 A `days` value may still be sent for compatibility, but it cannot lower the window: the server takes
 `max(auditRetentionDays, days)`. **The console sends no `days`** and states
 `limits.auditRetentionDays` in the confirmation, so the dialog and the deletion always describe the
-same window. The response reports the number actually used, what a legal hold refused, and the
-receipt that survives retention:
+same window. The response reports the number actually used and any bucket Oak refused to delete:
 
 ```json
 {
   "removedBuckets": 3, "removedRecords": 41,
-  "blockedBuckets": 1, "blockedDays": ["2026-11-03"],
-  "olderThanDays": 90, "auditRecorded": true,
-  "receipt": { "id": "1796987700205-16e4edd5", "hash": "a9fd34304071…" },
-  "receiptWritten": true
+  "failedBuckets": 0,
+  "olderThanDays": 90, "auditRecorded": true
 }
 ```
-
-F7.3: every expired day bucket is checked against the active legal holds **before** it is deleted. A
-held bucket is skipped, the refusal is written as `HOLD_BLOCKED` (with `holdId`, `day`,
-`retentionDays`) and the purge answers `207`-style facts in the body rather than pretending it
-finished. The receipt is written after the delete commits, under
-`/var/aem-job-manager/receipts`, which retention never scans.
 
 Requires `Content-Type: application/json` and `CSRF-Token`.
-
-## `GET …/api/auditverify.model.json` (F7.2)
-
-Administrator only. Verifies the hash chain over a range and reports the first divergence.
-
-| Parameter | Meaning |
-| --- | --- |
-| `from`, `to` | `yyyy-MM-dd`; `to` defaults to today, `from` to 7 days before `to` |
-
-```json
-{
-  "verification": {
-    "status": "OK", "from": "2026-12-10", "to": "2026-12-11",
-    "buckets": 2, "rows": 245, "chained": 10, "unchained": 235,
-    "firstBreakDay": null, "firstBreakIndex": null, "firstBreakReason": null,
-    "keyId": "dev-2b2c7109", "productionKey": false,
-    "bucketList": [ { "day": "2026-12-11", "status": "OK", "rows": 153,
-                      "chained": 10, "unchained": 143, "head": "8ae7508cbc7c",
-                      "sealStatus": "SEALED_PREFIX" } ],
-    "notes": [ "…" ], "generatedAt": "…"
-  },
-  "key": { "configured": true, "resolved": true, "keyId": "dev-2b2c7109",
-           "production": false, "source": "dev-derived" },
-  "whatItProves": "…", "whatItDoesNotProve": "…",
-  "head": "8ae7508cbc7c"
-}
-```
-
-`status` is one of `OK`, `BROKEN`, `UNCHAINED_ONLY` (every row predates the chain — **not**
-tampering), `UNVERIFIABLE` (a seal exists but no key is available) or `EMPTY`. A break reports the
-day, the index inside that bucket, the record id, the reason (`RECORD_HASH_MISMATCH`,
-`PREV_HASH_MISMATCH`, `MISSING_RECORD_HASH`, `SEAL_MISMATCH`, `SEAL_HEAD_MISMATCH`,
-`SEALED_RECORDS_MISSING`) and the expected/actual hash. The verification is itself audited as
-`AUDIT_VERIFY`.
-
-## `POST …/api/auditverify.model.json` (F7.2)
-
-Administrator only. Seals the chained buckets in the range now (the nightly task seals yesterday).
-Same gates as every write: tier, CSRF, effective write mode, and an `AUDIT_SEAL` INTENT row first.
-
-```json
-{ "from": "2026-12-11", "to": "2026-12-11" }
-```
-
-```json
-{ "sealed": [ { "day": "2026-12-11", "sealed": true, "count": 21,
-                "head": "85591f9aa0c6", "keyId": "dev-2b2c7109", "hmac": "d529ee855912…" } ],
-  "auditSealEnabled": true, "key": { "production": false } }
-```
-
-A bucket with no chained rows is reported `sealed:false` rather than sealed empty.
-
-## `…/api/hold` (F7.3)
-
-Administrator only. Legal holds, audited in both directions.
-
-| Method | Effect |
-| --- | --- |
-| `GET` | `{"holds":[…],"blockedToday":false,"environmentHold":false,"generatedAt":"…"}` |
-| `POST` | Create. `{"scope":"environment"\|"day","from":"yyyy-MM-dd","to":"yyyy-MM-dd","reason":"…","days":7}` |
-| `DELETE ?id=…` | Release early. The node is kept with `releasedAt`/`releasedBy`, so the hold having existed stays visible. |
-
-`days` sets an expiry; omit it for an indefinite hold. An environment hold blocks every purge path;
-a day hold blocks the buckets in its range. `POST` and `DELETE` write `HOLD_CREATED` /
-`HOLD_RELEASED` (INTENT then outcome) and obey the read-only switch.
 
 ## `GET …/api/explain.model.json` (F7.4)
 

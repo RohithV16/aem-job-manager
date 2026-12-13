@@ -43,9 +43,8 @@ the same object that makes the decision.
 | --- | --- |
 | Gate chain | JSON POST without CSRF → `403 FORBIDDEN`; with CSRF in read-only → `403 READ_ONLY` with the configured reason |
 | Audit durability | JCR commit alone satisfies the gate; a sink acknowledgement cannot (unit-tested both directions) |
-| Audit chain | mutated middle row → `BROKEN` at the right index; legacy bucket → `UNCHAINED_ONLY`; seal → `SEALED_PREFIX`; unverifiable seal → `UNVERIFIABLE` |
-| Legal hold | three scheduled purges blocked, `removedBuckets:0`; after release `removedBuckets:1` with a receipt hash |
-| Service users | 4 subservices, 15/15 permission probes (`read` denied audit, `audit` denied remove, `retention` allowed remove) |
+| Audit retention | nightly task removes only buckets older than `auditRetentionDays`; a bucket Oak refuses to delete is reported in `failedBuckets`, not silently skipped |
+| Service users | 4 subservices, 13/13 permission probes (`read` denied audit, `audit` denied remove, `retention` allowed remove) |
 | Idempotency | identical `requestId` replays the stored response with one INTENT/OK pair; a store outage returns `503` and executes nothing |
 | Bulk stop | 25 ids in 0.56 s, one observation budget (was 500 ms per job) |
 | Pagination | `nextCursorToken` paging with `hasMore:true, truncated:false` reachable; `cursorExpired` resets to page 1 |
@@ -84,9 +83,9 @@ These are stated as limits, not glossed:
 
 ## Limits of the design, in the product's own words
 
-- The audit chain is **tamper-evident, not tamper-proof**: a principal who can write
-  `/var/aem-job-manager/audit` can recompute it. The seal or an external copy is what makes forgery
-  infeasible.
+- The audit trail is **append-only, not tamper-proof**: a principal who can write
+  `/var/aem-job-manager/audit` can edit a row. An external copy of the NDJSON sink is what makes an
+  edit detectable.
 - IMS claims are read from headers; the edge must strip client-supplied copies.
 - Quarantine lives in the dedicated `/var/aem-job-manager/quarantine` subtree, created and granted
   by repoinit. A store moved to a new path needs the matching repoinit ACE, or the write user

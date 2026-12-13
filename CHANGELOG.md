@@ -44,6 +44,22 @@ First enterprise release of AEM Job Manager.
   behind IMS/VPN/egress rules; verify anonymity from outside AEM (a CI job or synthetic check
   against the Dispatcher URL) and keep the shipped dispatcher deny fragment.
 
+### The audit chain, seals, legal holds and purge receipts are gone
+
+- **Deleted, not deprecated.** `AuditChain`, `AuditKeyService`, the HMAC seals, `LegalHold` /
+  `LegalHoldService`, `/auditverify`, `/hold`, the purge receipts under
+  `/var/aem-job-manager/receipts` and the legal-hold blocks in retention and quarantine eviction are
+  removed, with their DTOs, tests, repoinit paths, ACLs and UI. JCR is not WORM: an in-repo SHA-256
+  chain cannot prove anything to an auditor, and whoever can write a row can recompute the hashes
+  around it.
+- **What replaces it.** The append-only store under `/var/aem-job-manager/audit` (one row per
+  operation, one commit), the NDJSON `logger` sink for forwarding to the platform log store, and the
+  nightly retention purge. `schemaVersion` is now `3`, so a reader can tell chain-era rows from
+  these; old rows keep their `prevHash`/`recordHash` properties, unread.
+- **`PurgeOutcome` shrank to `(buckets, records, failed)`** and `AuditRecord` lost
+  `prevHash`/`recordHash`/`chainStatus`. `POST /api/audit` now reports `failedBuckets` instead of
+  `blockedBuckets`/`receipt`. The `auditKeySecret` OSGi property is removed.
+
 ### Console shell — sidebar, paged table, job popup
 
 - **The console is a rail, not a tab strip.** `Sidebar` owns the navigation: `VIEW` holds Jobs,

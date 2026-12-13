@@ -52,14 +52,14 @@ The table below summarises by phase and names the evidence for each area, becaus
 | 4 — Motion | Motion tokens and preference; changed-since-poll tint; progress interpolation; overlay enter/exit; bulk-bar reveal; non-hijacking log tail | 240 ms motion-budget test that fails on a hard-coded duration; `canAnimate()` false at subtle/off/reduced; visual specs outside the reactor |
 | 5 — Enterprise adoptability | Bring-your-own groups + readiness doctor; topology probe; environment identity; tier detection + capability descriptor; ownership registry | Unit tests for the descriptor, a forced-tier live check (`topologyOverride=publish`), live readiness rows |
 | 6 — Observability | Self-instrumentation; structured logs + correlation id; tagged health checks; queue board + wait SLO; diagnostics endpoint; audit sinks (JCR + NDJSON logger) | Endpoint tests, live mock Slack/Teams delivery, diagnostics probes, health status mapping |
-| 7 — Audit and access hardening | Four-way service-user split; SHA-256 audit chain + HMAC seal; legal holds, purge receipts, redaction; permission explainer + attestation; IMS org binding and impersonation rows | 15 `hasPermission` probes run as each user, tamper test that fails at the edited record, live range verify and seal |
+| 7 — Audit and access hardening | Four-way service-user split; append-only audit store with NDJSON forwarding; redaction; permission explainer + attestation; IMS org binding and impersonation rows | 13 `hasPermission` probes run as each user, retention tests, contract tests for the audit page |
 | 8 — Quality gates and notifications | Coverage ratchet; servlet harness + ArchUnit; DTO↔TS contract; Playwright E2E; axe + visual regression; load/soak profile; determinism and flake quarantine; three-stage release gate + rollback drill; outbound Slack/Teams/email notifications after every write | CI gates, recorded rollback drill `20261211T121426Z-6354`, contract test, notification unit tests |
 
 ### What the build does not claim
 
-- The audit chain is **tamper-evident, not tamper-proof**. The optional HMAC seal or an off-instance
-  copy is what raises the bar; a principal who can write `/var/aem-job-manager/audit` can recompute
-  an unkeyed chain.
+- The audit trail is **append-only, not tamper-proof**. A principal who can write
+  `/var/aem-job-manager/audit` can edit a row in place; forwarding the NDJSON sink to an off-instance
+  log store is what makes an edit detectable.
 - **Notifications are one-way, on by default, and email-first.** Slack, Teams and email are outbound
   only; there is no inbound chat command, and delivery never blocks or fails the write that
   triggered it. Email is the default channel (set `relayEmailRecipients`); Slack and Teams are
@@ -194,9 +194,9 @@ history to open. A job detail is fetched from:
 ```
 
 The dashboard must be installed as `aem-job-manager.all` so the page has the `jcr:content/api`
-resources. There are 17 of them: `meta`, `health`, `stats`, `metrics`, `diagnostics`, `queue`,
-`list`, `detail`, `explain`, `audit`, `auditverify`, `attestation`, `action`, `elevation`, `hold`,
-`quarantine`, `scheduled` (listed with verbs in [docs/api.md](docs/api.md)). Reinstalling only the
+resources. There are 15 of them: `meta`, `health`, `stats`, `metrics`, `diagnostics`, `queue`,
+`list`, `detail`, `explain`, `audit`, `attestation`, `action`, `elevation`, `quarantine`,
+`scheduled` (listed with verbs in [docs/api.md](docs/api.md)). Reinstalling only the
 core bundle leaves the UI without those resources.
 
 ## Permissions
@@ -251,8 +251,6 @@ All endpoints are resources under `/apps/aem-job-manager/content/dashboard/jcr:c
 | GET | `audit.model.json` | Audit records (administrators) |
 | GET | `audit.csv` | Audit export as CSV (administrators) |
 | POST | `audit` | Purge audit buckets (administrators) |
-| GET / POST | `auditverify.model.json` | Verify a chain range; `POST` seals it (administrators) |
-| GET / POST / DELETE | `hold` | List, create or release a legal hold (administrators) |
 | GET | `explain.model.json` | Why an action would be refused, from the same policy gate |
 | GET | `attestation.model.json` / `.csv` | Point-in-time access attestation (administrators) |
 | GET / POST | `quarantine` | List/read the Parked store (administrator); redrive or redact |

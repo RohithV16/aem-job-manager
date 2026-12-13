@@ -82,7 +82,8 @@ Write only these as *available*. Each was exercised against the live instance, n
 - Motion: changed-since-poll row flash, interpolated progress, reduced-motion preference.
 - Adoptability: publish tier, topology probe, ownership registry, BYO groups.
 - Observability: self-instrumentation, structured logs, health checks, queue SLO board, diagnostics.
-- Audit hardening: hash-chained audit, split service users, legal hold, access attestation.
+- Audit hardening: append-only audit with structured-log forwarding, split service users,
+  access attestation.
 - Quality: coverage ratchet, contract tests, E2E, a11y + visual regression, load/soak, release gate.
 
 ## 4. Design language

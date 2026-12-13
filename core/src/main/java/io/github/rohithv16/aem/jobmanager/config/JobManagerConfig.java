@@ -145,13 +145,6 @@ public @interface JobManagerConfig {
     )
     boolean auditReadOperations() default false;
 
-    @AttributeDefinition(
-            name = "Audit chain key",
-            description = "Secret used to HMAC-seal a closed day bucket. Supports $[secret:JM_AUDIT_KEY]. "
-                    + "When unavailable, a non-production development key is used."
-    )
-    String auditKeySecret() default "$[secret:JM_AUDIT_KEY]";
-
     // --- IMS & Identity Binding -----------------------------------------------------------------
 
     @AttributeDefinition(

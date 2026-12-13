@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -106,7 +107,6 @@ class ReadModelsAemContextTest {
 
         auditService = mock(AuditService.class);
         when(auditService.query(any())).thenReturn(new JobDtos.AuditPage(List.of(), 0, false));
-        when(auditService.receipts(10)).thenReturn(List.of());
 
         metrics = mock(ConsoleMetrics.class);
         when(metrics.snapshot()).thenReturn(List.of(Map.of("name", "api.requests", "count", 3)));
@@ -281,20 +281,19 @@ class ReadModelsAemContextTest {
     // --- audit trail ---------------------------------------------------------------------------
 
     @Test
-    void theAuditModelCarriesTheChainHeadReceiptsAndHolds() {
-        when(auditService.headHash()).thenReturn("abcdef0123456789");
-        when(auditService.sealOf(any())).thenReturn(null);
+    void theAuditModelCarriesThePageShapeAndNoChainState() {
         MockSlingHttpServletRequest request = request(ApiResources.AUDIT, Map.of());
 
         AuditModel model = request.adaptTo(AuditModel.class);
 
         assertEquals(200, context.response().getStatus());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> chain = (Map<String, Object>) model.getData().get("chain");
-        assertEquals("UNSEALED", chain.get("sealStatus"), "an unsealed day must not claim a seal");
-        assertEquals(12, chain.get("head").toString().length(), "the head is truncated on purpose");
-        assertEquals(List.of(), model.getData().get("holds"));
-        assertNotNull(chain.get("verifyEndpoint"));
+        assertEquals(List.of(), model.getData().get("records"));
+        assertEquals(0, model.getData().get("total"));
+        assertEquals(Boolean.FALSE, model.getData().get("truncated"));
+        assertFalse(model.getData().containsKey("chain"), "the chain is gone");
+        assertFalse(model.getData().containsKey("receipts"), "purge receipts are gone");
+        assertFalse(model.getData().containsKey("holds"), "legal holds are gone");
+        assertNotNull(model.getData().get("generatedAt"));
     }
 
     @Test

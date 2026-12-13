@@ -1,0 +1,214 @@
+/*
+ * Phase cards + the step timeline — shared by the job popup and the dedicated job page.
+ *
+ *   COMPLETED   green    · check
+ *   IN_PROGRESS blue     · live dot + hairline progress
+ *   FAILED      red      · cross, plus the message that killed it
+ *   SKIPPED     neutral  · dashed, struck text (the step never ran)
+ *   PENDING     neutral  · hollow dot
+ *
+ * Each card also carries what the step cost (duration, attempts), so "which step is slow" is a
+ * question the grid answers without opening the log.
+ *
+ * Plain CSS, no build step.
+ */
+
+/* ---------------------------------------------------------------- timeline */
+
+.ajm-timeline {
+  display: flex;
+  gap: 2px;
+  margin: 0 0 5px;
+}
+
+.ajm-timeline__seg {
+  flex: 1 1 0;
+  height: 6px;
+  min-width: 4px;
+  border-radius: 2px;
+  background: #e6e9ee;
+}
+
+.ajm-timeline__seg--COMPLETED { background: #1a7f4b; }
+.ajm-timeline__seg--IN_PROGRESS { background: #2160c4; }
+.ajm-timeline__seg--FAILED { background: #b3261e; }
+.ajm-timeline__seg--SKIPPED {
+  background: repeating-linear-gradient(135deg, #cbd2da 0 3px, #f2f4f7 3px 6px);
+}
+
+.ajm-timeline__legend {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  color: #6b7280;
+  font-variant-numeric: tabular-nums;
+}
+.ajm-timeline__legend b { color: #3c434d; font-weight: 600; }
+
+/* ---------------------------------------------------------------- grid */
+
+.ajm-phases {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  /* Narrow enough that ten phases fit in two or three rows on a 900px-tall screen: the cards exist
+     to be scanned, and a grid you have to scroll defeats that. */
+  grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
+  gap: 7px;
+}
+
+.ajm-phase-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px 7px;
+  border: 1px solid #e3e6ea;
+  border-left: 3px solid #cfd5dd;
+  border-radius: 8px;
+  background: #fafbfc;
+  min-width: 0;
+}
+
+.ajm-phase-card__head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ajm-phase-card__icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  color: #9aa2ad;
+}
+.ajm-phase-card__icon svg { width: 12px; height: 12px; display: block; }
+
+.ajm-phase-card__n {
+  font-size: 11px;
+  font-weight: 650;
+  color: #6b7280;
+  font-variant-numeric: tabular-nums;
+}
+
+.ajm-phase-card__state {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #8b929c;
+  white-space: nowrap;
+}
+
+.ajm-phase-card__text {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #1e222a;
+  overflow-wrap: anywhere;
+}
+
+.ajm-phase-card__meta {
+  font-size: 10.5px;
+  color: #8b929c;
+  font-variant-numeric: tabular-nums;
+}
+
+.ajm-phase-card__error {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: #8a1c15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ajm-phase-card__bar {
+  display: block;
+  height: 4px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background: #cfdff5;
+  overflow: hidden;
+}
+.ajm-phase-card__bar > i {
+  display: block;
+  height: 100%;
+  background: #2160c4;
+}
+
+/* The pulse lives here rather than reusing .ajm-live-dot, so a card owns its own motion. */
+.ajm-phase-card__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: ajm-pulse 1.9s ease-in-out infinite;
+}
+
+/* ---------------------------------------------------------------- completed */
+
+.ajm-phase-card--COMPLETED {
+  background: #f1faf5;
+  border-color: #bfe3cf;
+  border-left-color: #1a7f4b;
+}
+.ajm-phase-card--COMPLETED .ajm-phase-card__icon,
+.ajm-phase-card--COMPLETED .ajm-phase-card__state,
+.ajm-phase-card--COMPLETED .ajm-phase-card__n { color: #1a7f4b; }
+
+/* ---------------------------------------------------------------- in progress */
+
+.ajm-phase-card--IN_PROGRESS {
+  background: #eef5fd;
+  border-color: #bcd6f3;
+  border-left-color: #2160c4;
+}
+.ajm-phase-card--IN_PROGRESS .ajm-phase-card__icon,
+.ajm-phase-card--IN_PROGRESS .ajm-phase-card__state,
+.ajm-phase-card--IN_PROGRESS .ajm-phase-card__n,
+.ajm-phase-card--IN_PROGRESS .ajm-phase-card__meta { color: #1f6fb2; }
+.ajm-phase-card--IN_PROGRESS .ajm-phase-card__text { font-weight: 600; }
+
+/* ---------------------------------------------------------------- failed */
+
+.ajm-phase-card--FAILED {
+  background: #fdecea;
+  border-color: #f3c4bf;
+  border-left-color: #b3261e;
+}
+.ajm-phase-card--FAILED .ajm-phase-card__icon,
+.ajm-phase-card--FAILED .ajm-phase-card__state,
+.ajm-phase-card--FAILED .ajm-phase-card__n { color: #b3261e; }
+.ajm-phase-card--FAILED .ajm-phase-card__state { font-weight: 700; }
+.ajm-phase-card--FAILED .ajm-phase-card__text { color: #8a1c15; }
+.ajm-phase-card--FAILED .ajm-phase-card__meta { color: #a8544d; }
+
+/* ---------------------------------------------------------------- never ran */
+
+.ajm-phase-card--SKIPPED {
+  background: #fbfcfd;
+  border-style: dashed;
+  border-left-style: dashed;
+  border-left-color: #cfd5dd;
+}
+.ajm-phase-card--SKIPPED .ajm-phase-card__text {
+  color: #9aa2ad;
+  text-decoration: line-through;
+  text-decoration-color: #d5dae1;
+}
+
+.ajm-phase-card--PENDING { background: #fbfcfd; }
+
+/* ---------------------------------------------------------------- motion opt-out */
+
+@media (prefers-reduced-motion: reduce) {
+  .ajm-phase-card__dot { animation: none !important; }
+}

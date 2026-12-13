@@ -41,7 +41,6 @@ class JobManagerSettingsTest {
         assertTrue(settings.adminGroups().isEmpty());
         assertTrue(settings.topicPrefixes().isEmpty());
         assertEquals(Set.of("jcr"), settings.auditSinks(), "the durable store is on by default");
-        assertTrue(settings.auditSeal());
         assertEquals("aem-job-manager-audit", settings.auditSubservice());
         assertEquals("x-ims-org", settings.imsOrgHeader());
         assertEquals("", settings.relaySlackWebhookUrl());
@@ -67,7 +66,6 @@ class JobManagerSettingsTest {
                 "environmentLabel", "   ",
                 "relaySlackWebhookUrl", "   ",
                 "relayTeamsWebhookUrl", "   ",
-                "auditKeySecret", "  key  ",
                 "allowedImsOrg", "  ORG@Adobe.Org  ",
                 "relayConsoleUrl", "  https://author.example.com  "));
 
@@ -76,7 +74,6 @@ class JobManagerSettingsTest {
         assertEquals("", settings.environmentLabel());
         assertEquals("", settings.relaySlackWebhookUrl());
         assertEquals("", settings.relayTeamsWebhookUrl());
-        assertEquals("key", settings.auditKeySecret());
         assertEquals("ORG@Adobe.Org", settings.allowedImsOrg());
         assertEquals("https://author.example.com", settings.relayConsoleUrl());
     }

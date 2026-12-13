@@ -132,8 +132,8 @@ publish) that creates:
 - four service users: `aem-job-manager-read`, `-write`, `-audit` and `-retention`, under
   `/home/users/system/aem-job-manager/<name>`
 - the stores under `/var/aem-job-manager`: `/audit`, `/metrics`, `/requests`, `/elevation`,
-  `/quarantine`, `/instances`, `/receipts`, `/holds`. `/quarantine` holds the captured failure
-  evidence; `/requests` holds only the action idempotency records
+  `/quarantine`, `/instances`. `/quarantine` holds the captured failure evidence; `/requests` holds
+  only the action idempotency records
 - the ownership root `/conf/aem-job-manager/ownership`
 - `deny jcr:read` for `everyone` on `/apps/aem-job-manager`, then `allow jcr:read` for `everyone`
   on `clientlibs`, `components` and `content/dashboard`. The platform grants `jcr:read` on `/apps`
@@ -142,11 +142,11 @@ publish) that creates:
   read and write is authorized by the API, not by the asset ACL.
 - per-principal ACEs, summarised below. The read user can read `/conf/aem-job-manager`,
   `/home/groups`, `/home/users` and `/var/aem-job-manager/instances`, and is denied the audit,
-  requests, elevation, metrics, receipts and holds trees. The write user gets
+  requests, elevation and metrics trees. The write user gets
   `jcr:read,jcr:write,jcr:nodeTypeManagement` on `requests`, `elevation`, `quarantine`, `metrics`
-  and `instances`, and is denied the audit, receipts and holds trees. The audit user is
+  and `instances`, and is denied the audit tree. The audit user is
   append-only on `/audit` (add child, node-type management and modify properties; `removeNode` and
-  `removeChildNodes` denied). The retention user can write `/audit`, `/receipts` and `/holds` and is
+  `removeChildNodes` denied). The retention user can write `/audit` and is
   not used by the record-writing path. There is no broad single-user fallback: a blank subservice
   name is a configuration fault and fails closed (`ServiceResolvers` returns no resolver) instead of
   quietly opening a user that can read and write every store.
@@ -185,10 +185,10 @@ path, and the shipped repoinit gives each the minimum paths it needs:
 
 | Subservice | Used by | Can | Cannot |
 | --- | --- | --- | --- |
-| `aem-job-manager-read` | ownership and deployment profiles; readiness; the instance view | read `/conf/aem-job-manager`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances` | read the audit, requests, elevation, metrics, receipts or holds trees; write anything |
-| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration | read/write those five subtrees (`jcr:write` + `jcr:nodeTypeManagement`, which Oak needs to create a node under a `sling:Folder`) | read or write the audit tree, receipts or holds |
+| `aem-job-manager-read` | ownership and deployment profiles; readiness; the instance view | read `/conf/aem-job-manager`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances` | read the audit, requests, elevation or metrics trees; write anything |
+| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration | read/write those five subtrees (`jcr:write` + `jcr:nodeTypeManagement`, which Oak needs to create a node under a `sling:Folder`) | read or write the audit tree |
 | `aem-job-manager-audit` | appending an audit record | read, add child, node-type management and modify-properties on `/var/aem-job-manager/audit` | delete a node anywhere in the audit tree (`jcr:removeNode`/`jcr:removeChildNodes` denied), and reach any other path |
-| `aem-job-manager-retention` | the nightly retention/seal task, legal holds, purge receipts | `jcr:write` on the audit tree, `/receipts` and `/holds` | append an audit record on the normal path (it is not used by `AuditServiceImpl.record`) |
+| `aem-job-manager-retention` | the nightly retention task and the manual purge | `jcr:write` on the audit tree | append an audit record on the normal path (it is not used by `AuditServiceImpl.record`) |
 
 The plan asked for three (read/write/audit). A fourth, `retention`, exists because ACLs cannot
 express "append a record but delete a whole expired day": the append-only user must not hold
@@ -198,10 +198,10 @@ rather than implying the audit user is both.
 
 **Proof, not config.** `GET …/api/diagnostics.model.json` opens each resolver and asks its own
 `Session.hasPermission` for the paths that must be allowed and the paths that must be denied
-(`serviceUser.probes[]`, 15 checks). On this build all 15 pass: the read user is denied the audit and
+(`serviceUser.probes[]`). On this build all of them pass: the read user is denied the audit and
 quarantine trees and can read `/conf`; the write user is denied the audit tree and can add under
-`quarantine`; the audit user can add and modify but is denied `remove`; retention can remove a
-bucket and add a receipt. The diagnostics `serviceUser` check fails if any of the four does not
+`quarantine`; the audit user can add and modify but is denied `remove`; retention can remove an
+expired bucket. The diagnostics `serviceUser` check fails if any of the four does not
 resolve — a mapping that silently falls back to the system user cannot pass.
 
 The pre-F7.1 `aem-job-manager-service` user is gone: the repoinit no longer creates it, the
@@ -210,29 +210,18 @@ to it. An instance that ran an earlier 1.0.0 snapshot keeps the old principal un
 hand (`delete service user aem-job-manager-service` in a repoinit of your own); nothing maps to it,
 so it can no longer be opened.
 
-## What the audit chain proves, and what it does not
+## What the audit trail proves, and what it does not
 
-F7.2 chains every record inside its day bucket (`prevHash`/`recordHash`, SHA-256 over a canonical
-field set) and can HMAC-seal a closed bucket. **The chain is unkeyed: it detects casual edits,
-accidental corruption and partial tampering, and it enables external anchoring, but a principal with
-write access to `/var/aem-job-manager/audit` can recompute every hash and produce a self-consistent
-forgery — it is not a signature.** The seal narrows that gap only if `JM_AUDIT_KEY` is a real secret
-the JCR writer does not hold; on a local SDK the console derives a development key, marks it
-`production:false`, logs that once, and every verification result says which key was used. Rows
-written before the chain existed are reported as `UNCHAINED` with a count, never as a break.
+The JCR store under `/var/aem-job-manager/audit` is append-only for every principal that writes it
+(`removeNode`/`removeChildNodes` denied for the audit user) and is deleted only in whole expired day
+buckets by the retention user. That makes accidental or quiet edits hard, but **JCR is not WORM**: a
+principal with write access to the tree can edit a row in place, and nothing in the repository can
+prove otherwise. An in-repo SHA-256 chain cannot fix that — whoever can write a row can recompute
+every hash around it.
 
-## Legal holds (F7.3)
-
-A hold is a fact about a time range, not a flag on a record: `scope: environment` blocks every purge,
-`scope: day` blocks the buckets in `from..to`. Every purge path asks the same `blockFor(day)` — the
-nightly retention task, the admin purge endpoint and quarantine eviction — and a refusal is audited
-as `HOLD_BLOCKED` with the hold id. The hold node is never deleted; a release writes
-`releasedAt`/`releasedBy` so the hold having existed stays visible, and both directions are audited
-(`HOLD_CREATED`, `HOLD_RELEASED`).
-
-A hold can therefore make the quarantine exceed its size ceiling. That is deliberate: the hold wins,
-and the eviction logs how many records it held back. An environment hold on the audit tree stops
-retention indefinitely; it is the strongest tool in this section and needs the administrator role.
+Tamper evidence therefore comes from outside the repository: enable the NDJSON `logger` audit sink
+and forward it to the platform log store (Splunk, Sentinel, CloudWatch). That copy is the record an
+auditor checks, and it is the reason the chain, its seals and the purge receipts were removed.
 
 ## Redaction (F7.3)
 
@@ -332,13 +321,9 @@ string, so two operators always get the same owner; a tie is reported as a confl
   not a signed ledger.
 - Purging audit records is floored at `auditRetentionDays`; an administrator cannot erase the recent
   window through the console.
-- The audit chain is tamper-*evident*, not tamper-*proof*: a principal with write access to
-  `/var/aem-job-manager/audit` can recompute the hashes. It detects casual edits and enables external
-  anchoring; only a seal key the JCR writer does not hold makes the forgery expensive, and only an
-  external copy (SIEM, object lock) makes it impossible.
-- Legal holds beat every purge path and are auditable in both directions. They can therefore stop
-  retention and grow the quarantine; an environment hold is the strongest and most dangerous switch
-  in this section.
+- The audit row is tamper-*evident* only outside the repository: a principal with write access to
+  `/var/aem-job-manager/audit` can edit a row in place. An external copy (the NDJSON sink forwarded to
+  your SIEM, or object-locked storage) is what makes tampering detectable.
 - Redaction overwrites the live copy only. A repository backup (or, if the node were versionable, a
   JCR version) taken before it still contains the original value; the API says so instead of implying
   destruction.

@@ -8,11 +8,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import io.github.rohithv16.aem.jobmanager.audit.AuditChain;
-import io.github.rohithv16.aem.jobmanager.audit.AuditKeyService;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
-import io.github.rohithv16.aem.jobmanager.audit.LegalHold;
-import io.github.rohithv16.aem.jobmanager.audit.LegalHoldService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
@@ -63,7 +59,7 @@ import static org.mockito.Mockito.when;
  * dispatch, so the guards run in the order they run in production: view check, tier, CSRF/origin,
  * role, reason, then the store.
  *
- * <p>The refusals are the product here - a hold, a redaction or a purge that is not audited must
+ * <p>The refusals are the product here - a redaction or a purge that is not audited must
  * not happen - so the fail-closed cases assert the status and the code the UI switches on.</p>
  */
 @ExtendWith(AemContextExtension.class)
@@ -74,7 +70,6 @@ class WriteServletsAemContextTest {
     private JobManagerSettings settings;
     private ConsoleContext console;
     private AuditService auditService;
-    private LegalHoldService holds;
     private QuarantineService quarantine;
     private ElevationService elevation;
     private ScheduledJobs scheduledJobs;
@@ -93,7 +88,6 @@ class WriteServletsAemContextTest {
         when(settings.requireReason()).thenReturn(true);
         when(settings.minReasonLength()).thenReturn(3);
         when(settings.auditRetentionDays()).thenReturn(90);
-        when(settings.auditSeal()).thenReturn(true);
         when(settings.allowElevation()).thenReturn(true);
         when(settings.maxElevationMinutes()).thenReturn(120);
         when(settings.readOnlyMode()).thenReturn(false);
@@ -113,18 +107,8 @@ class WriteServletsAemContextTest {
                         "prod", "eu", "Production"));
 
         auditService = mock(AuditService.class);
-        when(auditService.headHash()).thenReturn("abcdef0123456789");
-        when(auditService.verify(any(), any())).thenReturn(verification("OK"));
         when(auditService.purge(any(Integer.class).intValue(), any()))
-                .thenReturn(new JobDtos.PurgeOutcome(2, 40, 1, List.of("2026-01-01"), "receipt-1",
-                        "hash-1", true));
-
-        holds = mock(LegalHoldService.class);
-        when(holds.holds()).thenReturn(List.of(environmentHold()));
-        when(holds.blockFor(any())).thenReturn(environmentHold());
-        when(holds.anyEnvironmentHold()).thenReturn(true);
-        when(holds.hold(any(), any(), any(), any(), any(), any())).thenReturn(environmentHold());
-        when(holds.release(anyString(), any())).thenReturn(true);
+                .thenReturn(new JobDtos.PurgeOutcome(2, 40, 1));
 
         quarantine = mock(QuarantineService.class);
         when(quarantine.list(any(), any(Integer.class).intValue())).thenReturn(page());
@@ -153,148 +137,16 @@ class WriteServletsAemContextTest {
         context.registerService(JobManagerSettings.class, settings);
         context.registerService(ConsoleContext.class, console);
         context.registerService(AuditService.class, auditService);
-        context.registerService(LegalHoldService.class, holds);
         context.registerService(QuarantineService.class, quarantine);
         context.registerService(ElevationService.class, elevation);
         context.registerService(ScheduledJobs.class, scheduledJobs);
         context.registerService(JobQueryService.class, queryService);
-        context.registerService(AuditKeyService.class, keys());
         context.registerService(RoleResolver.class, roleResolver());
         catalog = catalog();
         context.registerService(TopicCatalog.class, catalog);
         context.registerService(ConsoleMetrics.class, metrics());
         context.registerService(DeploymentProfileService.class, deployment());
         context.registerService(SlingSettingsService.class, slingSettings());
-    }
-
-    // --- legal holds ---------------------------------------------------------------------------
-
-    @Test
-    void theHoldListSaysWhichDaysAndWhetherTheEnvironmentIsHeld() throws Exception {
-        HoldServlet servlet = inject(new HoldServlet());
-
-        var response = invoke(servlet, "GET", Map.of(), null, null, null);
-
-        assertEquals(200, response.getStatus());
-        Map<String, Object> body = body(response);
-        assertEquals(Boolean.TRUE, body.get("blockedToday"));
-        assertEquals(Boolean.TRUE, body.get("environmentHold"));
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> views = (List<Map<String, Object>>) body.get("holds");
-        assertEquals(1, views.size());
-        assertEquals("environment", views.get(0).get("scope"));
-    }
-
-    @Test
-    void anOperatorWithoutTheAuditRoleCannotReadOrCreateHolds() throws Exception {
-        when(console.capabilities(any())).thenReturn(operator());
-        HoldServlet servlet = inject(new HoldServlet());
-
-        var response = invoke(servlet, "GET", Map.of(), null, null, null);
-
-        assertEquals(403, response.getStatus());
-        assertEquals("FORBIDDEN", errorCode(response));
-    }
-
-    @Test
-    void creatingAHoldAuditsTheIntentBeforeTheDefaultRetentionIsHonoured() throws Exception {
-        HoldServlet servlet = inject(new HoldServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"scope\":\"day\",\"from\":\"2026-12-01\",\"to\":\"2026-12-05\",\"reason\":\"litigation\"}",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(200, response.getStatus());
-        Map<String, Object> body = body(response);
-        assertEquals(Boolean.TRUE, body.get("auditRecorded"));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> view = (Map<String, Object>) body.get("hold");
-        assertEquals("environment", view.get("scope"));
-    }
-
-    @Test
-    void aHoldWithoutAReasonIsRefusedBeforeAnythingIsWritten() throws Exception {
-        HoldServlet servlet = inject(new HoldServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"scope\":\"day\",\"from\":\"2026-12-01\",\"reason\":\"x\"}",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(400, response.getStatus());
-        assertEquals("BAD_REQUEST", errorCode(response));
-    }
-
-    @Test
-    void aHoldWithAnUnparseableDateIsRefusedRatherThanDefaulted() throws Exception {
-        HoldServlet servlet = inject(new HoldServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"scope\":\"day\",\"from\":\"01/12/2026\",\"reason\":\"litigation\"}",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(400, response.getStatus());
-        assertTrue(message(response).contains("yyyy-MM-dd"), message(response));
-    }
-
-    @Test
-    void aHoldIsNotCreatedWhenTheIntentCannotBeAudited() throws Exception {
-        auditAccepted = false;
-        HoldServlet servlet = inject(new HoldServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"scope\":\"day\",\"from\":\"2026-12-01\",\"reason\":\"litigation\"}",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(503, response.getStatus());
-        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
-    }
-
-    @Test
-    void aHoldPostWithoutACsrfTokenIsRefused() throws Exception {
-        HoldServlet servlet = inject(new HoldServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"scope\":\"day\",\"from\":\"2026-12-01\",\"reason\":\"litigation\"}", Map.of());
-
-        assertEquals(403, response.getStatus());
-        assertTrue(message(response).contains("CSRF"), message(response));
-    }
-
-    @Test
-    void releasingAHoldWithoutAnIdIsABadRequestAndAnUnknownIdIs404() throws Exception {
-        HoldServlet servlet = inject(new HoldServlet());
-
-        var missing = invoke(servlet, "DELETE", Map.of(), null, null, Map.of("CSRF-Token", "token"));
-        assertEquals(400, missing.getStatus());
-
-        when(holds.release(eq("missing"), any())).thenReturn(false);
-        var unknown = invoke(servlet, "DELETE", Map.of("id", "missing"), null, null,
-                Map.of("CSRF-Token", "token"));
-        assertEquals(404, unknown.getStatus());
-    }
-
-    @Test
-    void releasingAHoldReportsThatItChangedAndKeepsTheAuditTrail() throws Exception {
-        HoldServlet servlet = inject(new HoldServlet());
-
-        var response = invoke(servlet, "DELETE", Map.of("id", "hold-1"), null, null,
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(200, response.getStatus());
-        assertEquals(Boolean.TRUE, body(response).get("released"));
-        assertEquals("hold-1", body(response).get("holdId"));
-    }
-
-    @Test
-    void aReadOnlyConsoleRefusesToChangeHoldsWithTheReadOnlyCode() throws Exception {
-        when(console.capabilities(any())).thenReturn(readOnlyAdmin());
-        HoldServlet servlet = inject(new HoldServlet());
-
-        var response = invoke(servlet, "DELETE", Map.of("id", "hold-1"), null, null,
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(403, response.getStatus());
-        assertEquals(JobActionPolicy.READ_ONLY, errorCode(response));
     }
 
     // --- quarantine ----------------------------------------------------------------------------
@@ -473,59 +325,7 @@ class WriteServletsAemContextTest {
         assertEquals("FORBIDDEN", errorCode(response));
     }
 
-    // --- audit verify and purge ----------------------------------------------------------------
-
-    @Test
-    void verifyingTheChainReportsTheStatusAndSaysWhatItCannotProve() throws Exception {
-        AuditVerifyServlet servlet = inject(new AuditVerifyServlet());
-
-        var response = invoke(servlet, "GET", Map.of("from", "2026-12-01", "to", "2026-12-02"),
-                null, null, null);
-
-        assertEquals(200, response.getStatus());
-        Map<String, Object> body = body(response);
-        assertTrue(body.get("whatItDoesNotProve").toString().contains("not a signature"));
-        assertNotNull(body.get("key"));
-    }
-
-    @Test
-    void anUnparseableVerifyDateIsABadRequestNotAWholeWeek() throws Exception {
-        AuditVerifyServlet servlet = inject(new AuditVerifyServlet());
-
-        var response = invoke(servlet, "GET", Map.of("from", "yesterday"), null, null, null);
-
-        assertEquals(400, response.getStatus());
-        assertEquals("BAD_REQUEST", errorCode(response));
-    }
-
-    @Test
-    void sealingIsRefusedWhenTheIntentCannotBeAudited() throws Exception {
-        auditAccepted = false;
-        AuditVerifyServlet servlet = inject(new AuditVerifyServlet());
-
-        var response = invoke(servlet, "POST", Map.of("from", "2026-12-01", "to", "2026-12-01"),
-                null, null, Map.of("CSRF-Token", "token"));
-
-        assertEquals(503, response.getStatus());
-        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
-    }
-
-    @Test
-    void sealingClosesEachDayInTheRangeAndReportsTheHmacPrefixOnly() throws Exception {
-        when(auditService.seal(any())).thenReturn(seal());
-        AuditVerifyServlet servlet = inject(new AuditVerifyServlet());
-
-        var response = invoke(servlet, "POST", Map.of("from", "2026-12-01", "to", "2026-12-02"),
-                null, null, Map.of("CSRF-Token", "token"));
-
-        assertEquals(200, response.getStatus());
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> sealed = (List<Map<String, Object>>) body(response).get("sealed");
-        assertEquals(2, sealed.size());
-        assertEquals(Boolean.TRUE, sealed.get(0).get("sealed"));
-        assertTrue(sealed.get(0).get("hmac").toString().endsWith("…"),
-                "the hmac must be truncated in the response");
-    }
+    // --- audit purge ---------------------------------------------------------------------------
 
     @Test
     void aPurgeRefusesToRunWhenTheIntentCannotBeAudited() throws Exception {
@@ -550,7 +350,7 @@ class WriteServletsAemContextTest {
         assertEquals(90, body(response).get("olderThanDays"),
                 "a caller cannot shorten retention below the configured floor");
         assertEquals(2, body(response).get("removedBuckets"));
-        assertEquals(1, body(response).get("blockedBuckets"));
+        assertEquals(1, body(response).get("failedBuckets"));
     }
 
     @Test
@@ -682,7 +482,7 @@ class WriteServletsAemContextTest {
             String body, Map<String, String> headers) throws Exception {
         context.response().reset();
         Resource resource = context.create().resource("/content/api/test-" + (requestCount++),
-                "sling:resourceType", ApiResources.HOLD);
+                "sling:resourceType", ApiResources.AUDIT);
         MockSlingHttpServletRequest request = new MockSlingHttpServletRequest(
                 adminResolver(), context.bundleContext());
         java.util.Enumeration<String> attributes = context.request().getAttributeNames();
@@ -746,9 +546,7 @@ class WriteServletsAemContextTest {
 
     private <T extends ApiServlet> T inject(T servlet) throws Exception {
         set(servlet, "context", console);
-        set(servlet, "holds", holds);
         set(servlet, "auditService", auditService);
-        set(servlet, "keys", keys());
         set(servlet, "quarantine", quarantine);
         set(servlet, "catalog", catalog);
         set(servlet, "roleResolver", roleResolver());
@@ -776,30 +574,6 @@ class WriteServletsAemContextTest {
     }
 
     // --- fixtures ------------------------------------------------------------------------------
-
-    private static AuditChain.Seal seal() {
-        return new AuditChain.Seal("2026-12-01", 3, "head-1", "hmac-abcdef012345", "key-1",
-                "2026-12-02T00:00:00Z");
-    }
-
-    private static AuditKeyService keys() {
-        AuditKeyService keys = mock(AuditKeyService.class);
-        when(keys.status()).thenReturn(Map.of("keyId", "key-1", "production", true));
-        when(keys.keyId()).thenReturn("key-1");
-        when(keys.production()).thenReturn(true);
-        return keys;
-    }
-
-    private static JobDtos.AuditVerify verification(String status) {
-        return new JobDtos.AuditVerify(status, "2026-12-01", "2026-12-02", 2, 10, 10, 0, null, null,
-                null, null, null, null, "key-1", true, List.of(), List.of(),
-                "2026-12-11T00:00:00Z");
-    }
-
-    private static LegalHold environmentHold() {
-        return new LegalHold("hold-1", LegalHold.SCOPE_ENVIRONMENT, null, null, "litigation", "admin",
-                Instant.parse("2026-12-01T00:00:00Z"), null);
-    }
 
     private static JobDtos.QuarantineRecord record() {
         return new JobDtos.QuarantineRecord("abcdef012345/instance_1", "job-1", "abcdef012345",
