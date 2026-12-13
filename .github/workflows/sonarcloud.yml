@@ -1,8 +1,10 @@
 name: SonarQube
+
+# Pull requests only. A merge to `main` used to start a second full build of the same code that the
+# PR already built and analysed; the merge pipeline (release.yml) gates every commit it pushes, so
+# nothing reaches `main` unbuilt. The trade is that Sonar's main-branch status advances on the next
+# PR rather than on the merge itself.
 on:
-  push:
-    branches:
-      - main
   pull_request:
     types: [opened, synchronize, reopened]
 jobs:
