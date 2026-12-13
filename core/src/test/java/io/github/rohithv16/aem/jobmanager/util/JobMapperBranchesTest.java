@@ -42,6 +42,8 @@ class JobMapperBranchesTest {
         names.add("password");
         names.add("apiKey");
         names.add("sessionData");
+        names.add("authorization");
+        names.add("authorizationHeader");
         names.add("author");
         names.add("counterparty");
         names.add("nullable");
@@ -54,6 +56,11 @@ class JobMapperBranchesTest {
         when(job.getProperty("counterparty")).thenReturn("alice");
         when(job.getProperty("author")).thenReturn("alice");
         when(job.getProperty("nullable")).thenReturn(null);
+        when(job.getProperty("password")).thenReturn("hunter2");
+        when(job.getProperty("apiKey")).thenReturn("abc");
+        when(job.getProperty("sessionData")).thenReturn("s");
+        when(job.getProperty("authorization")).thenReturn("Bearer x");
+        when(job.getProperty("authorizationHeader")).thenReturn("Bearer y");
         for (int index = 0; index < 210; index++) {
             when(job.getProperty(String.format("p%03d", index))).thenReturn(index);
         }
@@ -67,14 +74,18 @@ class JobMapperBranchesTest {
         assertEquals("value", dto.properties().get("aardvark"));
         assertEquals("alice", dto.properties().get("counterparty"));
         // `author` is not a credential: redacting it hid a field support actually needs. The
-        // authorization prefix is still dropped, which is what the rule is for.
+        // authorization prefix is redacted, which is what the rule is for - and the NAME survives,
+        // because an operator must be able to see that the payload carried an Authorization header.
         assertEquals("alice", dto.properties().get("author"),
                 "author is ordinary payload, not a credential");
-        assertFalse(dto.properties().containsKey("authorization"));
-        assertFalse(dto.properties().containsKey("authorizationHeader"));
-        assertFalse(dto.properties().containsKey("password"));
-        assertFalse(dto.properties().containsKey("apiKey"));
-        assertFalse(dto.properties().containsKey("sessionData"));
+        for (String name : new String[] { "authorization", "authorizationHeader", "apiKey" }) {
+            assertEquals(JobMapper.REDACTED, dto.properties().get(name),
+                    name + " keeps its name and loses its value");
+        }
+        // `password` and `sessionData` sort after the p*** names, so the 200-name cap excludes them
+        // from this fixture; their redaction is pinned by
+        // everyCredentialShapedNameIsRedactedAndOrdinaryNamesSurvive.
+        assertFalse(dto.properties().containsKey("password"), "the cap cut it, not the redaction");
         assertFalse(dto.properties().containsKey("event.job.id"));
         assertFalse(dto.properties().containsKey("slingevent:created"));
         assertFalse(dto.properties().containsKey("nullable"), "a null value is not a property");
@@ -151,7 +162,7 @@ class JobMapperBranchesTest {
     // --- sanitize --------------------------------------------------------------------------------
 
     @Test
-    void sanitizeDropsPlatformAndSensitiveKeysWithoutCallingItTruncation() {
+    void sanitizeDropsPlatformKeysAndRedactsSensitiveValuesWithoutCallingItTruncation() {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("event.job.id", "job-1");
         source.put("sling:resourceType", "x");
@@ -166,9 +177,11 @@ class JobMapperBranchesTest {
 
         JobMapper.Sanitized sanitized = JobMapper.sanitize(source, 10_000);
 
-        assertEquals(Map.of("author", "alice", "counterparty", "alice", "count", "42"),
+        assertEquals(Map.of("password", JobMapper.REDACTED, "token", JobMapper.REDACTED,
+                        "author", "alice", "counterparty", "alice", "count", "42"),
                 sanitized.properties(),
-                "author survives: it is payload, not a credential");
+                "the credential keeps its name so support can see the payload's shape, and loses "
+                        + "its value; author survives because it is payload, not a credential");
         assertFalse(sanitized.omitted(), "dropping platform keys is not a truncation");
     }
 
@@ -280,7 +293,7 @@ class JobMapperBranchesTest {
     // --- blocklist breadth ----------------------------------------------------------------------
 
     @Test
-    void everyCredentialShapedNameIsDroppedAndOrdinaryNamesSurvive() {
+    void everyCredentialShapedNameIsRedactedAndOrdinaryNamesSurvive() {
         Map<String, Object> source = new LinkedHashMap<>();
         for (String name : new String[] { "passwd", "pwd", "secret", "token", "apikey", "api_key",
                 "api-key", "credential", "authorization", "auth", "cookie", "session", "privatekey",
@@ -293,8 +306,12 @@ class JobMapperBranchesTest {
 
         JobMapper.Sanitized sanitized = JobMapper.sanitize(source, 10_000);
 
-        assertEquals(Map.of("counterparty", "acme", "owningTeam", "support"),
-                sanitized.properties(), "only the two ordinary names survive the blocklist");
+        assertEquals(24, sanitized.properties().size(),
+                "every name survives; only the two ordinary values are readable");
+        assertEquals("acme", sanitized.properties().get("counterparty"));
+        assertEquals("support", sanitized.properties().get("owningTeam"));
+        assertEquals(22, sanitized.properties().values().stream()
+                .filter(JobMapper.REDACTED::equals).count(), "the credential-shaped names are redacted");
     }
 
     @Test

@@ -161,7 +161,7 @@ public final class JobMapper {
                 ? phases(job.getProgressLog(), step, steps, state) : List.of();
         List<String> log = includeDetails && job.getProgressLog() != null
                 ? redactAll(job.getProgressLog()) : null;
-        Map<String, Object> properties = includeDetails ? properties(job) : null;
+        Map<String, Object> properties = includeDetails ? properties(job, settings) : null;
         boolean terminal = terminal(job);
         Map<JobActionPolicy.Action, JobActionPolicy.Decision> decisions =
                 JobActionPolicy.decide(job, capabilities, catalog, settings, queueSuspended);
@@ -323,15 +323,23 @@ public final class JobMapper {
         return hours + "h " + (minutes % 60) + "m";
     }
 
-    private static Map<String, Object> properties(Job job) {
+    /**
+     * The detail property map: platform bookkeeping is dropped, every payload name is kept and a
+     * sensitive value is replaced with {@link #REDACTED}.
+     *
+     * <p>Names are kept on purpose. Dropping a `token` row left support unable to tell "the token
+     * was wrong" from "there was no token"; a {@code [REDACTED]} placeholder answers the first
+     * question without exposing the value. The map is redacted here, before the DTO exists, so the
+     * JSON, the CSV and the job popup - all of which read the DTO - cannot bypass it.</p>
+     */
+    private static Map<String, Object> properties(Job job, JobManagerSettings settings) {
         Map<String, Object> values = new LinkedHashMap<>();
         List<String> names = new ArrayList<>(job.getPropertyNames());
         names.sort(Comparator.naturalOrder());
         for (String name : names) {
             if (name == null || values.size() >= MAX_PROPERTIES
                     || name.startsWith("event.job.") || name.startsWith("slingevent:")
-                    || name.startsWith("jcr:") || name.startsWith("rep:")
-                    || isSensitive(name)) {
+                    || name.startsWith("jcr:") || name.startsWith("rep:")) {
                 continue;
             }
             Object value = job.getProperty(name);
@@ -339,14 +347,65 @@ public final class JobMapper {
                 values.put(name, format(value));
             }
         }
-        return values;
+        return redactProperties(values, settings == null ? null : settings.redactPropertyPatterns());
+    }
+
+    /** The placeholder a redacted property value is replaced with. The name is never replaced. */
+    public static final String REDACTED = "[REDACTED]";
+
+    /**
+     * Replaces the value of every property whose <em>name</em> is sensitive; the name survives.
+     *
+     * <p>Two rules apply together: the configured glob patterns (Phase 9), and the built-in
+     * credential allowlist, which is the floor. An operator who configures patterns adds to the
+     * floor and cannot switch it off - a typo in the list must not start printing tokens.</p>
+     *
+     * <p>The input map is not mutated, and a map that needs no change is returned as it is, so the
+     * common case costs nothing.</p>
+     */
+    public static Map<String, Object> redactProperties(Map<String, Object> properties,
+                                                       List<java.util.regex.Pattern> patterns) {
+        if (properties == null || properties.isEmpty()) {
+            return properties;
+        }
+        Map<String, Object> redacted = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : properties.entrySet()) {
+            String name = entry.getKey();
+            redacted.put(name, redactName(name, patterns) ? REDACTED : entry.getValue());
+        }
+        return redacted;
+    }
+
+    /** Whether this property name is sensitive by the configured patterns or the built-in rule. */
+    private static boolean redactName(String name, List<java.util.regex.Pattern> patterns) {
+        if (name == null) {
+            return false;
+        }
+        if (isSensitive(name)) {
+            return true;
+        }
+        if (patterns == null || patterns.isEmpty()) {
+            return false;
+        }
+        for (java.util.regex.Pattern pattern : patterns) {
+            if (pattern != null && pattern.matcher(name).matches()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
      * The one allowlist shared by the detail DTO, the scheduled exporter and the quarantine
-     * snapshot: platform keys and credential-shaped names are dropped, values are formatted and the
-     * whole map is capped. {@code omitted} says whether the cap or the allowlist dropped anything a
-     * caller might have expected, so a snapshot never pretends to be complete.
+     * snapshot: platform keys are dropped, values are formatted, sensitive values are replaced with
+     * {@link #REDACTED} (the name survives) and the whole map is capped. {@code omitted} says
+     * whether the cap or the length limit dropped anything a caller might have expected, so a
+     * snapshot never pretends to be complete.
+     *
+     * <p>Dropping a sensitive <em>name</em> used to be the behaviour; keeping it and redacting the
+     * value is what lets an operator see which payload keys a failure carried without seeing their
+     * values. The redaction happens here, before the payload is stored or exported, so no reader can
+     * opt out of it.</p>
      */
     public static Sanitized sanitize(Map<String, Object> source, int maxBytes) {
         Map<String, Object> values = new LinkedHashMap<>();
@@ -359,8 +418,7 @@ public final class JobMapper {
         int bytes = 0;
         for (String name : names) {
             if (name == null || name.startsWith("event.job.") || name.startsWith("slingevent:")
-                    || name.startsWith("sling:") || name.startsWith("jcr:") || name.startsWith("rep:")
-                    || isSensitive(name)) {
+                    || name.startsWith("sling:") || name.startsWith("jcr:") || name.startsWith("rep:")) {
                 // Platform keys are not payload: dropping them is not a truncation, so the flag
                 // stays false and "payload truncated" keeps meaning what it says.
                 continue;
@@ -369,10 +427,11 @@ public final class JobMapper {
             if (value == null) {
                 continue;
             }
-            String text = format(value);
+            String text = redactName(name, null) ? REDACTED : format(value);
             // Size the cap on the value as it exists, not on the already length-limited rendering,
             // or a huge value would slip under the ceiling and lose its tail silently.
-            String raw = value instanceof String string ? string : text;
+            String raw = REDACTED.equals(text) ? REDACTED
+                    : value instanceof String string ? string : text;
             int size = name.length() + raw.length();
             if (values.size() >= MAX_PROPERTIES || bytes + size > maxBytes) {
                 omitted = true;

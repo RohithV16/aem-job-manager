@@ -1,0 +1,167 @@
+package io.github.rohithv16.aem.jobmanager.util;
+
+import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import org.apache.sling.event.jobs.Job;
+import org.junit.jupiter.api.Test;
+
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * Phase 9 (Gap #5): a sensitive property value is replaced, its name is kept.
+ *
+ * <p>Dropping the name hid which payload keys a job carried, so support could not tell "the token
+ * was wrong" from "there was no token". The map that reaches the DTO is redacted, and every export
+ * (JSON, CSV, the job popup) reads that map, so no export path can bypass it.</p>
+ */
+class JobMapperRedactionTest {
+
+    private static final List<Pattern> DEFAULT_PATTERNS = List.of(
+            glob("*token*"), glob("*secret*"), glob("*password*"), glob("*passwd*"), glob("*auth*"),
+            glob("*credential*"), glob("*apikey*"), glob("*api_key*"), glob("*private*"));
+
+    private static Pattern glob(String value) {
+        return Pattern.compile(value.replace(".", "\\.").replace("*", ".*"),
+                Pattern.CASE_INSENSITIVE);
+    }
+
+    private static JobManagerSettings settings(List<Pattern> patterns) {
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.redactPropertyPatterns()).thenReturn(patterns);
+        return settings;
+    }
+
+    private static JobDtos.Capabilities admin() {
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+    }
+
+    private static Job job(Map<String, Object> properties) {
+        Job job = mock(Job.class);
+        when(job.getId()).thenReturn("job-1");
+        when(job.getTopic()).thenReturn("com/acme/import");
+        when(job.getJobState()).thenReturn(Job.JobState.ERROR);
+        when(job.getPropertyNames()).thenReturn(new LinkedHashSet<>(properties.keySet()));
+        properties.forEach((name, value) -> when(job.getProperty(name)).thenReturn(value));
+        return job;
+    }
+
+    private static Map<String, Object> properties(Map<String, Object> source, List<Pattern> patterns) {
+        return JobMapper.toDto(job(source), null, true, admin(), settings(patterns)).properties();
+    }
+
+    // --- the detail map -------------------------------------------------------------------------
+
+    @Test
+    void aTokenValueIsReplacedAndTheNameSurvives() {
+        Map<String, Object> properties = properties(Map.of(
+                "apiToken", "abc123", "topic", "com/acme/x", "orderId", "42"), DEFAULT_PATTERNS);
+
+        assertEquals("[REDACTED]", properties.get("apiToken"),
+                "the value is replaced, not the name");
+        assertEquals("com/acme/x", properties.get("topic"), "an ordinary value is untouched");
+        assertEquals("42", properties.get("orderId"));
+        assertEquals(Set.of("apiToken", "topic", "orderId"), properties.keySet());
+    }
+
+    @Test
+    void matchIsCaseInsensitiveAndCoversEveryShippedDefault() {
+        Map<String, Object> properties = properties(Map.of(
+                "API_TOKEN", "a", "clientSecret", "b", "dbPassword", "c", "passwd", "d",
+                "authorization", "e", "credentialRef", "f", "apiKey", "g", "api_key", "h",
+                "privateKey", "i", "ordinary", "keep"), DEFAULT_PATTERNS);
+
+        for (String name : List.of("API_TOKEN", "clientSecret", "dbPassword", "passwd",
+                "authorization", "credentialRef", "apiKey", "api_key", "privateKey")) {
+            assertEquals("[REDACTED]", properties.get(name), name + " must be redacted");
+        }
+        assertEquals("keep", properties.get("ordinary"));
+    }
+
+    @Test
+    void aCustomPatternIsHonoured() {
+        Map<String, Object> properties = properties(Map.of(
+                "customerPayload", "{\"card\":\"4111\"}", "customerName", "alice"),
+                List.of(glob("*payload*")));
+
+        assertEquals("[REDACTED]", properties.get("customerPayload"));
+        assertEquals("alice", properties.get("customerName"),
+                "a pattern applies to the names it matches and nothing else");
+    }
+
+    @Test
+    void aCredentialShapedNameIsRedactedEvenWithNoConfiguredPatterns() {
+        // The built-in allowlist is the floor: an operator who configures patterns adds to it,
+        // and an empty pattern list must not switch redaction off.
+        Map<String, Object> properties = properties(Map.of("token", "abc", "orderId", "42"), List.of());
+
+        assertEquals("[REDACTED]", properties.get("token"), "the built-in rule still applies");
+        assertEquals("42", properties.get("orderId"));
+    }
+
+    @Test
+    void anOperatorCanAddAPatternForANameTheBuiltInRuleDoesNotCover() {
+        Map<String, Object> properties = properties(Map.of("cardNumber", "4111"), List.of(glob("*card*")));
+
+        assertEquals("[REDACTED]", properties.get("cardNumber"));
+    }
+
+    @Test
+    void theListPathStaysFreeOfProperties() {
+        JobDtos.Job dto = JobMapper.toDto(job(Map.of("apiToken", "abc")), null, false, admin(),
+                settings(DEFAULT_PATTERNS));
+
+        assertNull(dto.properties(), "the payload stays behind includeDetails");
+    }
+
+    @Test
+    void platformKeysAreStillDroppedRatherThanRedacted() {
+        Map<String, Object> properties = properties(Map.of(
+                "event.job.id", "job-1", "slingevent:created", "now", "jcr:path", "/x",
+                "rep:user", "alice", "orderId", "42"), DEFAULT_PATTERNS);
+
+        assertEquals(Map.of("orderId", "42"), properties,
+                "platform bookkeeping is not payload and does not earn a row");
+    }
+
+    // --- the helper itself ----------------------------------------------------------------------
+
+    @Test
+    void redactPropertiesReturnsTheInputWhenThereIsNothingToDo() {
+        assertNull(JobMapper.redactProperties(null, DEFAULT_PATTERNS));
+        assertEquals(Map.of(), JobMapper.redactProperties(Map.of(), DEFAULT_PATTERNS));
+
+        Map<String, Object> plain = new LinkedHashMap<>(Map.of("orderId", "42"));
+        assertEquals(plain, JobMapper.redactProperties(plain, null),
+                "no configured patterns still leaves the built-in rule in charge");
+    }
+
+    @Test
+    void redactPropertiesKeepsEveryNameAndOnlyReplacesValues() {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("apiKey", "abc");
+        source.put("orderId", 42);
+        source.put("payload", Map.of("nested", "value"));
+
+        Map<String, Object> redacted = JobMapper.redactProperties(source,
+                List.of(glob("*payload*")));
+
+        assertEquals(List.of("apiKey", "orderId", "payload"), List.copyOf(redacted.keySet()));
+        assertEquals("[REDACTED]", redacted.get("apiKey"));
+        assertEquals("[REDACTED]", redacted.get("payload"));
+        assertEquals(42, redacted.get("orderId"), "a non-string value is left as it is");
+        assertFalse(redacted.containsKey("nope"));
+        assertTrue(source.containsKey("payload"), "the input map is not mutated");
+    }
+}

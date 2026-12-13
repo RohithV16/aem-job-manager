@@ -1,6 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import org.apache.sling.event.jobs.Job;
 import org.junit.jupiter.api.Test;
 
@@ -62,9 +63,11 @@ class QuarantineSnapshotTest {
         assertTrue((Boolean) snapshot.get("logTruncated"));
         @SuppressWarnings("unchecked")
         Map<String, Object> stored = (Map<String, Object>) snapshot.get("properties");
-        assertFalse(stored.containsKey("secretToken"), "credential-shaped names are dropped");
         assertFalse(stored.containsKey("event.job.id"), "platform keys are dropped");
         assertTrue(stored.containsKey("path"));
+        assertEquals(JobMapper.REDACTED, stored.get("secretToken"),
+                "a credential-shaped name is kept so the shape of the payload is visible, and its "
+                        + "value is replaced");
         assertTrue((Boolean) snapshot.get("propertiesOmitted"), "the oversized payload is marked");
     }
 

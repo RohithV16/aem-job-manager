@@ -173,7 +173,11 @@ public class QuarantineServiceImpl implements QuarantineService {
             }
         }
         JobMapper.Sanitized sanitized = JobMapper.sanitize(raw, MAX_PROPERTY_BYTES);
-        payload.put("properties", sanitized.properties());
+        // Phase 9 (Gap #5): the operator's own patterns are applied on top of the built-in rule, so
+        // the stored snapshot is redacted before it is written. A reader cannot opt out of it, and
+        // the names stay visible so support can see which payload keys the failure carried.
+        payload.put("properties", JobMapper.redactProperties(sanitized.properties(),
+                settings == null ? null : settings.redactPropertyPatterns()));
         payload.put("propertiesOmitted", sanitized.omitted());
 
         payload.put("handlerBundleVersion", JobMapper.redactText(job.getProperty("slingevent:jobHandler", String.class)));

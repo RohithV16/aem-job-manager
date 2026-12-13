@@ -76,7 +76,8 @@ Returns everything the shell needs before its first query:
   "generatedAt": "2026-12-10T01:12:46Z",
   "csrfTokenUrl": "/libs/granite/csrf/token.json",
   "user": { "id": "jdoe", "role": "operator" },
-  "capabilities": { "role": "operator", "canStop": true, "...": "..." },
+  "capabilities": { "role": "operator", "canStop": true, "...": "...",
+                    "topicPrefixes": ["com/acme"] },
   "topics": [{ "topic": "com/mandg/import", "label": "Import", "vendorId": "oag" }],
   "vendors": [],
   "defaults": { "scope": "custom", "limit": 100 },
@@ -387,10 +388,12 @@ Reason codes (stable, do not translate them client-side — map them to text):
 | `STATE_NOT_STOPPABLE` | Stop needs `ACTIVE`/`QUEUED`; retry needs the `FAILED` or `STOPPED` bucket. |
 | `TERMINAL` | Remove/Requeue need a finished job; this one is still active or queued. |
 | `RETRIES_EXHAUSTED` | `retryCount >= numberOfRetries`, or Sling reported `GIVEN_UP`. |
+| `TOPIC_NOT_PERMITTED` | The job's topic is outside the caller's `topicOperatorGroups` scope. Decided per job, after the state and before the action's own rules; administrators are never scoped. |
 
 The same codes are returned by `POST …/api/action`: a request-level refusal is a `403` whose `error.code`
 is `READ_ONLY`, `ROLE_TOO_LOW` or `ACTION_DISABLED`, and a per-job refusal carries the code in
-`results[].reason`. Nothing has to be inferred from a message.
+`results[].reason`. A `TOPIC_NOT_PERMITTED` refusal is a **403** with the code in `results[].reason`,
+the same bucket as `OOTB_PROTECTED`: the caller's role is not in question, their scope is.
 
 ### Requeue lineage (F2.1)
 
@@ -457,6 +460,13 @@ audit event when `auditReadOperations` is enabled (off by default).
 
 The line format those phase markers use, and how a job writes one, is documented in
 [phase-log-format.md](phase-log-format.md).
+
+The list CSV (`list.csv`) carries no job properties, so redaction does not change it.
+
+A detail's `properties` map is redacted at the mapper: a property whose name matches
+`redactPropertyPatterns` (or the built-in credential rule) keeps its name and its value is the
+literal `[REDACTED]`. Because the CSV, the JSON and the console all read the same DTO, no export
+path can return the value. See `docs/operations.md` for the patterns.
 
 ## `GET …/api/stats.model.json`
 
