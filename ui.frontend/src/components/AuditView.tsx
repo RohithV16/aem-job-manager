@@ -52,7 +52,7 @@ export function AuditView({
 
   if (!meta.capabilities.canViewAudit) {
     return (
-      <main className="ajm-main">
+      <main className="ajm-main" id="ajm-main" tabIndex={-1}>
         <EmptyState
           icon={<ShieldCheck size={28} />}
           title="Audit requires the administrator role"
@@ -76,7 +76,7 @@ export function AuditView({
   };
 
   return (
-    <main className="ajm-main">
+    <main className="ajm-main" id="ajm-main" tabIndex={-1}>
       <div className="ajm-page-heading">
         <div>
           <h1>Audit trail</h1>

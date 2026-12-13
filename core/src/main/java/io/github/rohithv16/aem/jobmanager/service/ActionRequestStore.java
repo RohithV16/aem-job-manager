@@ -80,4 +80,14 @@ public interface ActionRequestStore {
 
     /** Removes a claim whose execution failed, so the client may retry the same id. */
     void abandon(String requestId);
+
+    /**
+     * Deletes every record older than {@code maxAgeMillis}, so the store cannot grow for the life of
+     * the instance. Records exist to replay a retry of the same request id; once that window has
+     * passed they are dead weight.
+     *
+     * @return the number of records removed; a failure is logged and reported as partial work, never
+     *         as a reason to skip the write path
+     */
+    int purgeOlderThan(long maxAgeMillis);
 }

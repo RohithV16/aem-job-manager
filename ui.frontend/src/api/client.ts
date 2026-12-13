@@ -16,6 +16,7 @@ import type {
   ScheduledResponse,
   Stats,
 } from './types';
+import { rangeStart, type Range } from '../lib/urlState';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -35,8 +36,17 @@ export interface JobQueryParams {
   vendor?: string;
   queue?: string;
   q?: string;
+  /**
+   * An absolute window start. When absent, `range` is resolved at request time.
+   */
   from?: string;
   to?: string;
+  /**
+   * A relative window ('1h' … '7d'), resolved to `from` when the request is built. Kept relative —
+   * not a timestamp — so a poll on a tab left open recomputes the window instead of pinning it to
+   * the moment the filter was set.
+   */
+  range?: string;
   limit?: number;
   /** F2.3 opaque keyset cursor from the previous page. */
   cursor?: string;
@@ -153,11 +163,28 @@ export async function fetchMeta(): Promise<Meta> {
   return request<Meta>('/meta.model.json');
 }
 
-export async function fetchJobs(params: JobQueryParams, signal?: AbortSignal): Promise<ListResponse> {
-  if (mockMode) {
-    return (await import('./mock')).mockJobs(params);
+/**
+ * Applies the relative `range` to a concrete `from`, at the moment a request is built.
+ *
+ * <p>Call it once per logical load (a poll tick, a page fetch) rather than per page, so every page
+ * of that load shares one window: a millisecond of drift between pages could put a boundary job on
+ * two pages or on none.</p>
+ */
+export function resolveJobWindow(params: JobQueryParams): JobQueryParams {
+  if (params.from || !params.range) {
+    return params;
   }
-  const query = jobQueryString(params);
+  return { ...params, from: rangeStart(params.range as Range) };
+}
+
+export async function fetchJobs(params: JobQueryParams, signal?: AbortSignal): Promise<ListResponse> {
+  // The rolling window is resolved here, once per request: the query key holds `range`, not the
+  // instant it was first read, so an auto-refresh keeps meaning "the last 24 hours".
+  const resolved = resolveJobWindow(params);
+  if (mockMode) {
+    return (await import('./mock')).mockJobs(resolved);
+  }
+  const query = jobQueryString(resolved);
   return request<ListResponse>(`/list.model.json${query ? `?${query}` : ''}`, { signal }, true, exportBase);
 }
 

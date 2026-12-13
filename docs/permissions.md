@@ -129,11 +129,11 @@ them in `viewerGroups`/`operatorGroups`/`adminGroups` — they are ordinary grou
 `ui.config` ships one shared repoinit script (in `osgiconfig/config`, so it runs on author **and**
 publish) that creates:
 
-- five service users: `aem-job-manager-read`, `-write`, `-audit`, `-retention` and the legacy
-  `aem-job-manager-service`, under `/home/users/system/aem-job-manager/<name>`
+- four service users: `aem-job-manager-read`, `-write`, `-audit` and `-retention`, under
+  `/home/users/system/aem-job-manager/<name>`
 - the stores under `/var/aem-job-manager`: `/audit`, `/metrics`, `/requests`, `/elevation`,
-  `/quarantine`, `/instances`, `/receipts`, `/holds` (`/quarantine` exists for the readiness
-  doctor's write probe; quarantined job evidence is under `/requests/quarantine`)
+  `/quarantine`, `/instances`, `/receipts`, `/holds`. `/quarantine` holds the captured failure
+  evidence; `/requests` holds only the action idempotency records
 - the ownership root `/conf/aem-job-manager/ownership`
 - `deny jcr:read` for `everyone` on `/apps/aem-job-manager`, then `allow jcr:read` for `everyone`
   on `clientlibs`, `components` and `content/dashboard`. The platform grants `jcr:read` on `/apps`
@@ -147,15 +147,16 @@ publish) that creates:
   and `instances`, and is denied the audit, receipts and holds trees. The audit user is
   append-only on `/audit` (add child, node-type management and modify properties; `removeNode` and
   `removeChildNodes` denied). The retention user can write `/audit`, `/receipts` and `/holds` and is
-  not used by the record-writing path. The legacy service user keeps the pre-F7.1 broad ACEs only
-  for in-flight upgrades; no shipped code path requests it.
+  not used by the record-writing path. There is no broad single-user fallback: a blank subservice
+  name is a configuration fault and fails closed (`ServiceResolvers` returns no resolver) instead of
+  quietly opening a user that can read and write every store.
 - **No groups at all.** Neither the shared nor the publish repoinit creates a principal or grants
   a group an ACE. The shell's `everyone` allows (above) are the only non-service ACL, and the
   roles come from `viewerGroups`/`operatorGroups`/`adminGroups`.
 
 Quarantine (F2.5) is stored under
-`/var/aem-job-manager/requests/quarantine/<fingerprint>/<jobId>`; the top-level
-`/var/aem-job-manager/quarantine` path above is created for the doctor's write probe only.
+`/var/aem-job-manager/quarantine/<fingerprint>/<jobId>`. The dedicated subtree is created by repoinit
+and granted to `aem-job-manager-write` only; the read user has no access to it.
 
 The script is idempotent. It does **not** grant `jcr:read` on the repository root or on `/apps/cq`.
 The console opens without a per-group ACE on `/apps/aem-job-manager`: the shell is readable because
@@ -178,7 +179,7 @@ unit tests:
 
 ## Service users (F7.1: split, not one all-powerful principal)
 
-The write path holds the smallest privilege it can. Five mappings ship, all in
+The write path holds the smallest privilege it can. Four mappings ship, all in
 `ServiceUserMapperImpl.amended~aem-job-manager`; each resolver is used by exactly one kind of code
 path, and the shipped repoinit gives each the minimum paths it needs:
 
@@ -188,7 +189,6 @@ path, and the shipped repoinit gives each the minimum paths it needs:
 | `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration | read/write those five subtrees (`jcr:write` + `jcr:nodeTypeManagement`, which Oak needs to create a node under a `sling:Folder`) | read or write the audit tree, receipts or holds |
 | `aem-job-manager-audit` | appending an audit record | read, add child, node-type management and modify-properties on `/var/aem-job-manager/audit` | delete a node anywhere in the audit tree (`jcr:removeNode`/`jcr:removeChildNodes` denied), and reach any other path |
 | `aem-job-manager-retention` | the nightly retention/seal task, legal holds, purge receipts | `jcr:write` on the audit tree, `/receipts` and `/holds` | append an audit record on the normal path (it is not used by `AuditServiceImpl.record`) |
-| `aem-job-manager-service` | **legacy** single user kept so a deployment that has not updated its mapping still resolves | the pre-F7.5 paths | — |
 
 The plan asked for three (read/write/audit). A fourth, `retention`, exists because ACLs cannot
 express "append a record but delete a whole expired day": the append-only user must not hold
@@ -200,13 +200,15 @@ rather than implying the audit user is both.
 `Session.hasPermission` for the paths that must be allowed and the paths that must be denied
 (`serviceUser.probes[]`, 15 checks). On this build all 15 pass: the read user is denied the audit and
 quarantine trees and can read `/conf`; the write user is denied the audit tree and can add under
-`requests/quarantine`; the audit user can add and modify but is denied `remove`; retention can remove
-a bucket and add a receipt. The diagnostics `serviceUser` check fails if any of the four does not
+`quarantine`; the audit user can add and modify but is denied `remove`; retention can remove a
+bucket and add a receipt. The diagnostics `serviceUser` check fails if any of the four does not
 resolve — a mapping that silently falls back to the system user cannot pass.
 
-The legacy `aem-job-manager-service` user keeps its broad ACEs so an in-flight upgrade does not break
-before the new mapping lands; no shipped code path requests it. Remove it from the mapping once every
-environment runs this release.
+The pre-F7.1 `aem-job-manager-service` user is gone: the repoinit no longer creates it, the
+service-user mapping no longer lists it, and the resolver layer fails closed rather than falling back
+to it. An instance that ran an earlier 1.0.0 snapshot keeps the old principal until it is removed by
+hand (`delete service user aem-job-manager-service` in a repoinit of your own); nothing maps to it,
+so it can no longer be opened.
 
 ## What the audit chain proves, and what it does not
 

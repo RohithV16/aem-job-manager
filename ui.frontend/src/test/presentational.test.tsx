@@ -129,22 +129,24 @@ describe('KpiStrip', () => {
 describe('TriageLane', () => {
   const counts = computeTriageCounts([], {}, Date.now());
 
-  it('says how much of the matching window the counts cover', () => {
+  it('says the counts are a window, without repeating the footer’s numbers', () => {
     render(
       <TriageLane counts={counts} total={0} loaded={4} available={40} active={null}
         onFocus={() => undefined} onClear={() => undefined} />,
     );
     expect(screen.getByRole('heading', { name: /Needs triage/ })).toBeInTheDocument();
-    expect(screen.getByText(/4 of 40 matching jobs loaded/)).toBeInTheDocument();
-    expect(screen.getByText(/counts cover the loaded window/)).toBeInTheDocument();
+    expect(screen.getByText(/Counts cover the loaded window/)).toBeInTheDocument();
+    expect(screen.getByText(/load more to widen them/)).toBeInTheDocument();
+    expect(screen.queryByText(/4 of 40/)).toBeNull();
   });
 
-  it('uses the singular when one job is loaded', () => {
+  it('does not suggest loading more when everything is loaded', () => {
     render(
       <TriageLane counts={counts} total={0} loaded={1} available={1} active={null}
         onFocus={() => undefined} onClear={() => undefined} />,
     );
-    expect(screen.getByText(/1 matching job loaded/)).toBeInTheDocument();
+    expect(screen.getByText(/Counts cover the loaded window/)).toBeInTheDocument();
+    expect(screen.queryByText(/load more to widen them/)).toBeNull();
   });
 
   it('marks the active refinement, offers a way out, and focuses a bucket', () => {

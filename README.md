@@ -50,7 +50,7 @@ The table below summarises by phase and names the evidence for each area, becaus
 | 2 — Triage at scale | Requeue lineage + duplicate guard; “why is this not running” (`queueState`); keyset cursor; failure clustering by fingerprint; quarantine + redrive; one-shot scheduled retries | Servlet/unit tests for cursor, clustering, quarantine caps and scheduling; live SDK capture |
 | 3 — UX, navigation, accessibility | Deep-linkable routes; triage lane; saved views; cursor paging in the UI; table keyboard model; honest selection; command palette; live regions and focus repair; reflow, density and column control | Frontend Vitest suite, browser keyboard walkthrough, axe/Playwright specs (outside `mvn verify`) |
 | 4 — Motion | Motion tokens and preference; changed-since-poll tint; progress interpolation; overlay enter/exit; bulk-bar reveal; non-hijacking log tail | 240 ms motion-budget test that fails on a hard-coded duration; `canAnimate()` false at subtle/off/reduced; visual specs outside the reactor |
-| 5 — Enterprise adoptability | Bring-your-own groups + readiness doctor; topology probe; environment identity; publish tier + capability descriptor; ownership registry | Package inspection of `config.publish`, unit tests for the descriptor, live readiness rows |
+| 5 — Enterprise adoptability | Bring-your-own groups + readiness doctor; topology probe; environment identity; tier detection + capability descriptor; ownership registry | Unit tests for the descriptor, a forced-tier live check (`topologyOverride=publish`), live readiness rows |
 | 6 — Observability | Self-instrumentation; structured logs + correlation id; tagged health checks; queue board + wait SLO; diagnostics endpoint; pluggable sinks (JCR/NDJSON/HMAC webhook) | Endpoint tests, live mock webhook delivery, diagnostics probes, health status mapping |
 | 7 — Audit and access hardening | Four-way service-user split; SHA-256 audit chain + HMAC seal; legal holds, purge receipts, redaction; permission explainer + attestation; IMS org binding and impersonation rows | 15 `hasPermission` probes run as each user, tamper test that fails at the edited record, live range verify and seal |
 | 8 — Quality gates and notifications | Coverage ratchet; servlet harness + ArchUnit; DTO↔TS contract; Playwright E2E; axe + visual regression; load/soak profile; determinism and flake quarantine; three-stage release gate + rollback drill; outbound Slack/Teams/email notifications after every write | CI gates, recorded rollback drill `20261211T121426Z-6354`, contract test, notification unit tests |
@@ -62,12 +62,13 @@ The table below summarises by phase and names the evidence for each area, becaus
   an unkeyed chain.
 - **Notifications are one-way and opt-in.** Slack, Teams and email are outbound only; there is no
   inbound chat command, and delivery never blocks or fails the write that triggered it.
-- The **publish tier** was proven by inspecting the packaged `config.publish` paths and by unit
-  tests of the tier descriptor. No publish instance ran in this build.
+- The **publish tier is detected, not shipped.** No `config.publish` is packaged: the console is an
+  author tool. The tier probe and the `403 TIER_READ_ONLY` write gate are unit-tested and can be
+  exercised with `topologyOverride=publish`, but no publish instance ran in this build.
 - **Playwright E2E, axe and visual regression run outside `mvn verify`** — they need a running
   instance and a browser. A green reactor does not prove the deployed UI rendered.
-- **Quarantine lives under `requests/quarantine`** (`/var/aem-job-manager/requests/quarantine/…`),
-  not in a top-level `quarantine` tree.
+- **Quarantine lives in its own tree** (`/var/aem-job-manager/quarantine/<fingerprint>/<jobId>`),
+  created and granted to the write service user by repoinit.
 - **IMS claims are trusted from headers.** The org/email binding is sound only when the edge strips
   client-supplied `x-ims-*` copies; with the shipped empty `allowedImsOrg`, no binding is enforced.
 
@@ -77,10 +78,10 @@ tabular numbers, 13 px type, a full-width data table and a full-page job detail 
 ## Requirements
 
 - AEM as a Cloud Service, or AEM SDK 2026.10+ for local development.
-- Java 25 toolchain. `.cloudmanager/java-version` is `25`, so Cloud Manager builds with JDK 25.
-  The bundle targets Java 21 bytecode by default so it installs on the AEM SDK and on environments
-  that have not opted into the Java 25 runtime; use `-Pjava25` when every target environment is on
-  Java 25.
+- Java 21 toolchain. `.cloudmanager/java-version` is `21`, so Cloud Manager builds with JDK 21 and
+  does **not** opt the target environment into the Java 25 runtime. A JDK 25 local build works too
+  (the enforcer accepts 21+); use `-Pjava25` to emit Java 25 bytecode once every target environment
+  has moved to that runtime.
 - Maven 3.9+.
 - Node 22.14+ only when building the frontend locally. The Maven build downloads its own Node.
 
@@ -154,10 +155,13 @@ dependencies on the frontend.
    author, each caller only sees the links their own account can open; a viewer gets a reason
    (`needs console admin`) instead of a link. Nothing to configure; `topologyOverride` exists for
    diagnostics only.
-9. Publish instances get `ui.config/…/config.publish`: read-only, every action switch off, no
-   admin group, no elevation, and no groups created at all. Configure `viewerGroups` on publish
-   with your own group if the publish console should be readable. Every write endpoint also
-   refuses with `403 TIER_READ_ONLY` there.
+9. The console ships for the **author** tier (`cloudManagerTarget=author`). There is no
+   `config.publish`: a publish instance is detected at runtime and every write answers
+   `403 TIER_READ_ONLY` before a job is resolved, but the read-only publish configuration and its
+   repoinit are no longer packaged, because nothing here tested them on a real publish. Installing
+   the package on publish by hand therefore gives you the shared config (`readOnlyMode` defaults to
+   `true`) and needs its own `viewerGroups`; it is supported as a read-only view, not as a shipped
+   tier.
 
 ### Dispatcher fragment
 
@@ -265,8 +269,8 @@ Write requests must be `application/json`, carry a Granite `CSRF-Token` header, 
 ## Build and test
 
 ```bash
-# Java 25 toolchain
-export JAVA_HOME=/opt/homebrew/opt/openjdk@25
+# Java 21 toolchain (JDK 25 also works; see docs/operations.md)
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21
 mvn clean install
 
 # Frontend only — node/ is gitignored and downloaded by Maven, so put it on PATH first

@@ -26,6 +26,7 @@
                     <group>io.github.rohithv16</group>
                     <packageType>container</packageType>
                     <properties>
+                        <!-- Author-only: the operations console runs exclusively on Author. -->
                         <cloudManagerTarget>author</cloudManagerTarget>
                         <noIntermediateSaves>true</noIntermediateSaves>
                     </properties>

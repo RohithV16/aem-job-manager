@@ -42,10 +42,11 @@ export function TriageLane({
           <span className="ajm-triage__total">{total}</span>
         </h2>
         <p>
-          {available > loaded
-            ? `${loaded} of ${available} matching jobs loaded`
-            : `${loaded} matching job${loaded === 1 ? '' : 's'} loaded`}
-          {' · counts cover the loaded window'}
+          {/* The loaded and available counts are printed by the table footer; repeating them here
+              put the same number on screen three times. What only this lane knows is that its
+              counts are a window, not a repository total. */}
+          Counts cover the loaded window
+          {available > loaded ? ' · load more to widen them' : ''}
         </p>
         {active ? (
           <button type="button" className="ajm-link" onClick={onClear}>
@@ -71,7 +72,14 @@ export function TriageLane({
               >
                 <Icon size={15} aria-hidden="true" />
                 <span className="ajm-triage__count">{count.count}</span>
-                <span className="ajm-triage__label">{count.label}</span>
+                <span className="ajm-triage__label">
+                  {count.label}
+                  {/* A subset is counted in its parent too; naming the parent is what stops the
+                      four cards from looking like they should add up to the headline. */}
+                  {count.bucket.subsetOf ? (
+                    <span className="ajm-triage__subset"> · of Failed</span>
+                  ) : null}
+                </span>
                 <span className="ajm-sr-only">{count.detail}</span>
               </button>
             </li>

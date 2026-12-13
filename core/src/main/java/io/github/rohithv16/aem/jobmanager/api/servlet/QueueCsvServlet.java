@@ -4,6 +4,7 @@ import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
+import io.github.rohithv16.aem.jobmanager.api.support.Csv;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
@@ -94,21 +95,9 @@ public class QueueCsvServlet extends ApiServlet {
     }
 
     static String csv(String value) {
-        if (value == null) {
-            return "";
-        }
         // P6-16: a queue name starting with = + - @ (or a control character) is a spreadsheet
-        // formula when the handover CSV is opened in Excel. Prefixing a quote keeps it text.
-        if (!value.isEmpty()) {
-            char first = value.charAt(0);
-            if (first == '=' || first == '+' || first == '-' || first == '@'
-                    || first == '\t' || first == '\r') {
-                value = "'" + value;
-            }
-        }
-        boolean quote = value.indexOf(',') >= 0 || value.indexOf('"') >= 0
-                || value.indexOf('\n') >= 0;
-        String escaped = value.replace("\"", "\"\"");
-        return quote ? "\"" + escaped + "\"" : escaped;
+        // formula when the handover CSV is opened in Excel. The shared cell writer prefixes a
+        // quote; keep this method so the existing tests and call sites stay pointed at one name.
+        return Csv.cell(value);
     }
 }

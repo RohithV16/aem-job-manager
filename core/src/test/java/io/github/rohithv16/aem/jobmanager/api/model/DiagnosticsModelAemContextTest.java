@@ -87,7 +87,6 @@ class DiagnosticsModelAemContextTest {
         when(settings.operatorGroups()).thenReturn(Set.of());
         when(settings.viewerGroups()).thenReturn(Set.of());
         when(settings.hiddenTopics()).thenReturn(Set.of("hidden/topic"));
-        when(settings.serviceSubservice()).thenReturn("legacy");
         when(settings.readSubservice()).thenReturn("read");
         when(settings.writeSubservice()).thenReturn("write");
         when(settings.auditSubservice()).thenReturn("audit");

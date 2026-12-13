@@ -54,6 +54,11 @@ keys; `lib/views.ts`, `lib/columns.ts` and `lib/announce.ts` own their own `ajm.
 - **First visit is pristine.** No stored filters → `defaultFilters`: no state chips selected,
   `range=24h`, `sort=created desc`. Persistence changes a *returning* visit, never the first one.
 - **A returning visit lands where it left off** — filters, the triage view and motion included.
+- **A filter change does not add a history entry.** Because filters live in storage, the URL after a
+  filter change is the URL before it; pushing one would create a Back step that appears to do
+  nothing. Filter changes therefore `replaceState`, and only the moves that change the address bar —
+  opening a job, switching tab — push an entry, so Back leaves the view instead of stepping through
+  filters that no longer exist in the URL.
 - **A legacy link wins once.** A URL that still carries `?state=…&range=…&view=…&motion=…` is adopted
   into storage on load and then stripped from the address bar, so the old link works and the new
   contract holds immediately afterwards.

@@ -470,5 +470,11 @@ class JobControlServiceImplErrorPathsTest {
         public void abandon(String requestId) {
             // no state
         }
+
+        /** Retention is the sweeper's concern; this double has nothing to expire. */
+        @Override
+        public int purgeOlderThan(long maxAgeMillis) {
+            return 0;
+        }
     }
 }

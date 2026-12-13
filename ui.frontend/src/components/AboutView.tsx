@@ -21,7 +21,7 @@ export function AboutView({ meta }: { meta: Meta }) {
   const environment = meta.environment;
   const topology = meta.topology;
   return (
-    <main className="ajm-main">
+    <main className="ajm-main" id="ajm-main" tabIndex={-1}>
       <div className="ajm-page-heading">
         <div>
           <h1>About this console</h1>

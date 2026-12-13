@@ -56,7 +56,6 @@ class AuditStoreBehaviourTest {
         settings = mock(JobManagerSettings.class);
         when(settings.auditSubservice()).thenReturn("audit");
         when(settings.retentionSubservice()).thenReturn("retention");
-        when(settings.serviceSubservice()).thenReturn("service");
         when(settings.auditRetentionDays()).thenReturn(30);
         when(settings.auditSeal()).thenReturn(true);
         when(settings.regionId()).thenReturn("eu");

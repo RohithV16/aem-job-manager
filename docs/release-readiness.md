@@ -58,9 +58,10 @@ the same object that makes the decision.
 
 These are stated as limits, not glossed:
 
-- **Publish tier.** No publish instance exists here. Proven by `unzip -l` on the built package
-  (`config.publish` present), a forced-tier live check (`403 TIER_READ_ONLY` on every write, reads
-  still 200), and unit tests of the descriptor. It has **not** been installed on a real publish.
+- **Publish tier.** Not shipped: `ui.config` carries no `config.publish`, and the container is
+  author-only. The descriptor's publish branch is unit-tested and the gate is provable live with
+  `topologyOverride=publish` (`403 TIER_READ_ONLY` on every write, reads still 200). No publish
+  instance has run it.
 - **Playwright E2E, axe and visual snapshots.** Real passes (4 specs, 4 axe surfaces, 4 visual
   baselines) but deliberately outside `mvn verify`; they need a running instance and a browser.
 - **Notification delivery.** Slack and Teams payloads are proven against local HTTP servers and email against a mocked Day CQ Mail Service gateway. No real Slack, Teams or SMTP endpoint was available.
@@ -87,8 +88,9 @@ These are stated as limits, not glossed:
   `/var/aem-job-manager/audit` can recompute it. The seal or an external copy is what makes forgery
   infeasible.
 - IMS claims are read from headers; the edge must strip client-supplied copies.
-- Quarantine lives under `/var/aem-job-manager/requests/quarantine` (the `requests` subtree is the
-  writable one); moving it to a top-level path needs a repoinit ACE.
+- Quarantine lives in the dedicated `/var/aem-job-manager/quarantine` subtree, created and granted
+  by repoinit. A store moved to a new path needs the matching repoinit ACE, or the write user
+  cannot create under it.
 - A bundle restart is required for `metricsEnabled` to take effect.
 
 ## Before the first commit

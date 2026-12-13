@@ -832,7 +832,7 @@ is not yet queued. Readable by every console role.
 ## `GET …/api/quarantine` and `POST …/api/quarantine` (F2.5)
 
 A terminal `FAILED` job is snapshotted into
-`/var/aem-job-manager/requests/quarantine/<fingerprint>/<jobId>` by the sampler (every 60 s) and by
+`/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` by the sampler (every 60 s) and by
 the platform's own retention only after the snapshot exists. The snapshot is bounded at capture
 time: result message 1 KB, allowlisted properties 32 KB (`propertiesOmitted` when cut), stack 16 KB,
 log tail 8 KB. TTL is 14 days, evicted oldest-first, with a total-size ceiling (default 64 MB).

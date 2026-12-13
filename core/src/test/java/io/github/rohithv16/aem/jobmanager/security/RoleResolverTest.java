@@ -25,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -45,7 +47,6 @@ class RoleResolverTest {
         when(settings.operatorGroups()).thenReturn(Set.of("jm-operators"));
         when(settings.viewerGroups()).thenReturn(Set.of("jm-viewers"));
         when(settings.readSubservice()).thenReturn("read");
-        when(settings.serviceSubservice()).thenReturn("legacy");
         when(settings.allowStop()).thenReturn(true);
         when(settings.allowRetry()).thenReturn(true);
         when(settings.allowRemove()).thenReturn(true);
@@ -123,19 +124,16 @@ class RoleResolverTest {
     }
 
     @Test
-    void theFallbackUsesTheLegacySubserviceWhenTheReadOneIsBlank() throws Exception {
+    void aBlankReadSubserviceIsNotReplacedByTheLegacyOne() throws Exception {
+        // The legacy fallback resolved membership as a user that can read every store. A blank
+        // read subservice is a configuration fault: no role, and no resolver opened.
         UserManager broken = mock(UserManager.class);
         when(broken.getAuthorizable(anyString())).thenThrow(new RepositoryException("denied"));
         ResourceResolver session = sessionFor("alice", broken);
         when(settings.readSubservice()).thenReturn(" ");
 
-        ResourceResolver service = mock(ResourceResolver.class);
-        UserManager serviceManager = UserManager("jm-operators");
-        when(service.adaptTo(UserManager.class)).thenReturn(serviceManager);
-        when(factory.getServiceResourceResolver(
-                java.util.Map.of(ResourceResolverFactory.SUBSERVICE, "legacy"))).thenReturn(service);
-
-        assertEquals(Role.OPERATOR, resolver.roleOf(session, "alice"));
+        assertEquals(Role.NONE, resolver.roleOf(session, "alice"));
+        verifyNoInteractions(factory);
     }
 
     @Test
@@ -144,7 +142,6 @@ class RoleResolverTest {
         when(broken.getAuthorizable(anyString())).thenThrow(new RepositoryException("denied"));
         ResourceResolver session = sessionFor("alice", broken);
         when(settings.readSubservice()).thenReturn("");
-        when(settings.serviceSubservice()).thenReturn("");
 
         assertEquals(Role.NONE, resolver.roleOf(session, "alice"));
     }
@@ -274,6 +271,34 @@ class RoleResolverTest {
         assertEquals("viewer", paths.get(0).role());
         assertEquals(List.of("jm-viewers"), paths.get(0).path());
         assertEquals("jm-viewers", paths.get(0).describe());
+    }
+
+    @Test
+    void aGroupTheRequestSessionCannotReadIsStillNamedThroughTheReadUser() throws Exception {
+        // The same BYO-group asymmetry roleOf handles: /home/groups is not readable for a customer
+        // group through the request session, so the explainer must read it the way the role does.
+        UserManager broken = mock(UserManager.class);
+        when(broken.getAuthorizable(anyString())).thenThrow(new RepositoryException("denied"));
+        ResourceResolver session = sessionFor("alice", broken);
+
+        Group operator = mock(Group.class);
+        when(operator.getID()).thenReturn("jm-operators");
+        Authorizable user = mock(Authorizable.class);
+        when(user.memberOf()).thenReturn(iterator(List.of(operator)));
+        UserManager serviceManager = mock(UserManager.class);
+        when(serviceManager.getAuthorizable("alice")).thenReturn(user);
+
+        ResourceResolver service = mock(ResourceResolver.class);
+        when(service.adaptTo(UserManager.class)).thenReturn(serviceManager);
+        when(factory.getServiceResourceResolver(
+                java.util.Map.of(ResourceResolverFactory.SUBSERVICE, "read"))).thenReturn(service);
+
+        List<RoleResolver.MembershipPath> paths = resolver.groupPaths(session, "alice");
+
+        assertEquals(1, paths.size());
+        assertEquals("jm-operators", paths.get(0).group());
+        assertEquals("operator", paths.get(0).role());
+        verify(service).close();
     }
 
     @Test

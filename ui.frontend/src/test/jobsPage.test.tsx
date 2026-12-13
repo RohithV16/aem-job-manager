@@ -229,8 +229,8 @@ describe('selecting rows', () => {
     expect(within(strip).getByRole('button', { name: /Succeeded: 1\./ })).toBeInTheDocument();
     expect(within(strip).getByRole('button', { name: /Queued: 3\./ })).toBeInTheDocument();
     expect(within(strip).getByRole('button', { name: /Active: 2\./ })).toBeInTheDocument();
-    // The footer keeps describing the query that was actually run.
-    expect(screen.getByText(/Showing/).parentElement?.textContent).toContain('1');
+    // The footer keeps describing the query that was actually run (1 row returned of 3 available).
+    expect(screen.getByText(/1 of 3 jobs loaded/)).toBeInTheDocument();
   });
 
   it('shows the bulk bar only once something is selected', async () => {

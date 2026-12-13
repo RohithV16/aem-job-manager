@@ -50,7 +50,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(AemContextExtension.class)
 class QuarantineStoreTest {
 
-    private static final String BASE = "/var/aem-job-manager/requests/quarantine";
+    private static final String BASE = "/var/aem-job-manager/quarantine";
 
     private final AemContext context = new AemContext();
 
@@ -65,7 +65,7 @@ class QuarantineStoreTest {
     void setUp() {
         context.create().resource("/var", "jcr:primaryType", "sling:Folder");
         context.create().resource("/var/aem-job-manager", "jcr:primaryType", "sling:Folder");
-        context.create().resource("/var/aem-job-manager/requests", "jcr:primaryType", "sling:Folder");
+        context.create().resource("/var/aem-job-manager/quarantine", "jcr:primaryType", "sling:Folder");
 
         settings = mock(JobManagerSettings.class);
         when(settings.writeSubservice()).thenReturn("write");

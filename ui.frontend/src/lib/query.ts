@@ -1,5 +1,5 @@
 import type { JobQueryParams } from '../api/client';
-import { rangeStart, type Filters } from './urlState';
+import type { Filters } from './urlState';
 
 /**
  * The one mapping from a `Filters` object to the request the list endpoint receives.
@@ -23,8 +23,11 @@ export function jobQueryFor(filters: Filters, maxLimit: number): JobQueryParams 
     // rawStates filter, so one parameter list carries both halves of the FAILED family.
     states: [...filters.states, ...filters.rawStates],
     q: filters.q || undefined,
-    from: filters.from || rangeStart(filters.range),
+    // An absolute window wins; otherwise the relative range travels unresolved and `fetchJobs`
+    // turns it into `from` on every request (see JobQueryParams.range).
+    from: filters.from || undefined,
     to: filters.to || undefined,
+    range: filters.from ? undefined : filters.range,
     limit: filters.pageSize > 0 ? Math.min(filters.pageSize, maxLimit) : maxLimit,
     sort: filters.sort,
     order: filters.order,

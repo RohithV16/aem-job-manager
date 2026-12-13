@@ -198,9 +198,9 @@ mvn -o -B -ntp -pl core test -Dtest='io.github.rohithv16.aem.jobmanager.audit.*T
 mvn -o -B -ntp -pl core package
 ```
 
-The Maven enforcer requires Maven ≥ 3.9.0 and Java ≥ 25 (`requireJavaVersion [25,)`), while the
-bytecode target is 21 (`maven.compiler.release`). Set `JAVA_HOME` to a JDK 25 before blaming the
-build.
+The Maven enforcer requires Maven ≥ 3.9.0 and Java ≥ 21 (`requireJavaVersion [21,)`), and the
+bytecode target is 21 (`maven.compiler.release`). Set `JAVA_HOME` to a JDK 21 or newer before
+blaming the build.
 
 ### Quarantine
 

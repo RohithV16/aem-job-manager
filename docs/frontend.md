@@ -107,8 +107,9 @@ export function useJob(id: string | null, autoRefresh = 0) {
 ```
 
   `useMeta` polls at 30 s *only while an elevation grant is live*;
-  `useJobs` does not use the query's own interval at all — it runs a page-chain refresh in an effect so
-  every loaded page is refreshed with its own cursor (see the `useJobs` javadoc);
+  `useJobs` does not use the query's own interval at all — it runs a page-chain refresh in an effect:
+  page 0 every tick, plus one deeper page per tick round-robin, so a deep scroll costs two requests
+  per tick instead of one per page and the tail still converges (see the `useJobs` javadoc);
   `useDiagnostics` is `enabled`-gated because it is an administrator-only probe.
 * **Mutations invalidate; they do not patch the cache.**
 

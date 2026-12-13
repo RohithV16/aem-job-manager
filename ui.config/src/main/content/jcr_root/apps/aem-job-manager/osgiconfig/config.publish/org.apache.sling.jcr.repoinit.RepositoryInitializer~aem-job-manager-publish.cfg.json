@@ -1,5 +1,0 @@
-{
-  "scripts": [
-    "set ACL for everyone\n  allow jcr:read on /apps/aem-job-manager/clientlibs\n  allow jcr:read on /apps/aem-job-manager/components\n  allow jcr:read on /apps/aem-job-manager/content/dashboard\nend"
-  ]
-}

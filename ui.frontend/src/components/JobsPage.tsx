@@ -407,7 +407,7 @@ export function JobsPage({
 
   const applyView = (next: ViewDef) => {
     // The view's own filters carry its triage refinement and grouping; nothing is reset here.
-    onApplyView(applyViewFilters(next, filters), next.id);
+    onApplyView(applyViewFilters(next, filters), next.id, { replace: true });
   };
 
   const saveCurrentView = (name: string): string | undefined => {
@@ -791,9 +791,6 @@ export function JobsPage({
         />
       ) : (
       <main className="ajm-main" id="ajm-main" tabIndex={-1}>
-        {/* M6: the target must exist on every segment and in both layouts, so it is the main
-            region — not the table, which only exists on the Jobs tab with grouping off. */}
-        <a className="ajm-skip-link" href="#ajm-main">Skip to the main content</a>
         <div className="ajm-page-heading">
           <div>
             <h1>Jobs</h1>
@@ -950,7 +947,6 @@ export function JobsPage({
               onChange={onFilters}
               topics={data?.topics ?? meta.topics}
               vendors={data?.vendors ?? meta.vendors}
-              summary={summary}
               capabilities={capabilities}
             />
 

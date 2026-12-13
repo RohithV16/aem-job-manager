@@ -35,6 +35,7 @@ export function KpiStrip({
             className={`ajm-kpi ${card.state ? `ajm-kpi--${card.state.toLowerCase()}` : 'ajm-kpi--total'} ${selected ? 'ajm-kpi--selected' : ''}`}
             aria-pressed={selected}
             aria-label={`${card.label}: ${value}. ${card.state ? `Filter by ${card.label}` : 'Clear status filters'}`}
+            title={`${card.label}: ${value} — ${note}`}
             onClick={() => (card.state ? onToggleState(card.state) : onClearStates())}
           >
             <span className="ajm-kpi__label">{card.label}</span>

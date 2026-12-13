@@ -242,7 +242,6 @@ public class DiagnosticsModel {
             }
             split.add(row);
         }
-        body.put("legacySubservice", settings.serviceSubservice());
         body.put("split", split);
         body.put("allResolved", allResolved);
         // Backwards-compatible fields: the audit resolver is the one the write gate depends on.
@@ -379,13 +378,13 @@ public class DiagnosticsModel {
         String auditYear = ReadinessService.AUDIT_PATH + "/" + java.time.LocalDate.now().getYear();
         probe(rows, "read", settings.readSubservice(), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
-                new String[] { "/var/aem-job-manager/requests/quarantine", "add_node", "deny" },
+                new String[] { "/var/aem-job-manager/quarantine", "add_node", "deny" },
                 new String[] { "/conf/aem-job-manager", "read", "allow" },
                 new String[] { "/var/aem-job-manager/instances", "read", "allow" }));
         probe(rows, "write", settings.writeSubservice(), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { auditYear, "add_node", "deny" },
-                new String[] { "/var/aem-job-manager/requests/quarantine", "add_node", "allow" },
+                new String[] { "/var/aem-job-manager/quarantine", "add_node", "allow" },
                 new String[] { "/var/aem-job-manager/elevation", "set_property", "allow" }));
         probe(rows, "audit", settings.auditSubservice(), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "allow" },

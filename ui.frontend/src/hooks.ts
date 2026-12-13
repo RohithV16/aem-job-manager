@@ -16,6 +16,7 @@ import {
   postAction,
   purgeAudit,
   redrive,
+  resolveJobWindow,
   type AuditParams,
   type JobQueryParams,
 } from './api/client';
@@ -26,7 +27,7 @@ import {
   flattenJobPages,
   jobsNewSinceStart,
   nextToken,
-  refetchLoadedPages,
+  refetchSelectedPages,
 } from './lib/cursor';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -116,12 +117,12 @@ export interface JobsFeed {
  * Pages are keyset-cursor pages: `getNextPageParam` reads `nextCursorToken` and
  * the integer `nextCursor` is never consulted.
  *
- * Polling refreshes **every loaded page, in order**, re-using the cursors the
- * query holds. Refreshing page 0 alone used to leave pages 2..n frozen: a job
- * that changed state below the fold kept rendering its old state, the header's
- * sort order stopped being true at the page-0 boundary, and the change announcer
- * could not see it. If a held cursor has expired, the list drops back to page 1
- * and the banner says so ({@link CursorReset}).
+ * Polling refreshes page 0 on every tick and **one** deeper page per tick, round-robin,
+ * re-using the cursors the query holds. Refreshing page 0 alone used to leave pages 2..n
+ * frozen, but re-walking every page turned a deep scroll into a burst of sequential
+ * requests every few seconds. The round-robin keeps the tail converging within
+ * {@code pageCount} ticks at two requests per tick. If a held cursor has expired, the
+ * list drops back to page 1 and the banner says so ({@link CursorReset}).
  */
 export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
   const queryClient = useQueryClient();
@@ -149,6 +150,8 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
   // The page-chain refresh. Same cadence policy as before: faster while work is in flight, never
   // in a hidden tab, and a failed poll leaves the visible list exactly as it was.
   const pollRef = useRef<Promise<unknown> | null>(null);
+  /** Rotates which deeper page is refreshed, so the cost per tick stays bounded. */
+  const pollTick = useRef(0);
   useEffect(() => {
     if (autoRefresh <= 0 || pages.length === 0) return undefined;
     const intervalMs = (busy > 0 ? Math.min(autoRefresh, 5) : autoRefresh) * 1000;
@@ -157,7 +160,22 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
       const old = queryClient.getQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey);
       if (!old?.pages.length) return;
       const pageParams = old.pageParams;
-      const request = refetchLoadedPages(pageParams, (cursor) => fetchJobs({ ...params, cursor }))
+      const pageCount = old.pages.length;
+      // Page 0 every tick; one deeper page per tick, wrapping. With N pages open each tick is at
+      // most two requests instead of N, and every page is refreshed once every N ticks.
+      const indices = [0];
+      if (pageCount > 1) {
+        indices.push(1 + (pollTick.current % (pageCount - 1)));
+      }
+      pollTick.current += 1;
+      // One window per tick, shared by every page refreshed in it.
+      const windowed = resolveJobWindow(params);
+      const request = refetchSelectedPages(
+        pageParams,
+        old.pages,
+        (cursor) => fetchJobs({ ...windowed, cursor }),
+        indices,
+      )
         .then((refreshed) => {
           let applied = false;
           queryClient.setQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey, (current) => {

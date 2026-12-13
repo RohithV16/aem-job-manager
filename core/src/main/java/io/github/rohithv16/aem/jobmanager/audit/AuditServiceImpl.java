@@ -1011,14 +1011,15 @@ public class AuditServiceImpl implements AuditService {
     }
 
     /**
-     * @param subservice configured name, or null in a harness that did not stub it
+     * @param subservice configured name; a blank name is a configuration fault, never a reason to
+     *                   fall back to the broad service user
      */
     private ResourceResolver resolver(String subservice, String role) {
-        String name = subservice == null || subservice.isBlank()
-                ? settings.serviceSubservice() : subservice;
-        if (name == null || name.isBlank()) {
-            name = "aem-job-manager-service";
+        if (subservice == null || subservice.isBlank()) {
+            LOG.warn("The {} subservice is not configured; no resolver was opened", role);
+            return null;
         }
+        String name = subservice.trim();
         try {
             return resolverFactory.getServiceResourceResolver(
                     Map.of(ResourceResolverFactory.SUBSERVICE, name));

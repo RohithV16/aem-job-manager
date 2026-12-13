@@ -17,7 +17,7 @@ Browser
                     ├── JobQueryService  ──► Sling JobManager.findJobs
                     ├── JobControlService ──► JobManager.stop/retry/remove + addJob
                     ├── ActionRequestStore ──► /var/aem-job-manager/requests
-                    ├── QuarantineService ──► /var/aem-job-manager/requests/quarantine
+                    ├── QuarantineService ──► /var/aem-job-manager/quarantine
                     ├── ScheduledJobs     ──► JobManager.getScheduledJobs
                     ├── QueueHealthService ──► sampled queue depth, wait SLO, drain ETA
                     ├── TopicCatalog      ──► configured + discovered topics
@@ -161,8 +161,8 @@ Reads and actions run on the caller's resource resolver. The service side is spl
 | `aem-job-manager-audit` | appending an audit record | delete a node anywhere in the audit tree |
 | `aem-job-manager-retention` | nightly retention and seal, legal holds, purge receipts | append a record on the normal path |
 
-The legacy `aem-job-manager-service` mapping is kept only so an in-flight upgrade still resolves; no
-shipped code path requests it. `diagnostics.model.json` opens each resolver and runs its own
+There is no broad single-user fallback: four named subservices are the only mappings, and a blank
+name fails closed. `diagnostics.model.json` opens each resolver and runs its own
 `hasPermission` checks (15 probes), so the split is proven rather than read from configuration; an
 unresolved mapping is a FAIL, not a silent fallback to the system user.
 

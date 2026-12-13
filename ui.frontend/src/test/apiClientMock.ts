@@ -37,6 +37,8 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
     planAction: vi.fn(),
     purgeAudit: vi.fn(),
     redrive: vi.fn(),
+    /** Identity on a test's params: the window resolution is covered by the client's own tests. */
+    resolveJobWindow: (params: Record<string, unknown>) => params,
     cancelSchedule: vi.fn(),
     grantElevation: vi.fn(),
     revokeElevation: vi.fn(),
