@@ -244,6 +244,29 @@ class QuarantineStoreTest {
     }
 
     @Test
+    void aHiddenTopicIsNeverListedReadOrRedriven() {
+        // `hiddenTopics`: "Topics that must never be listed or operated on, even when discovered."
+        // The Parked store is the one place that keeps a failure's message, stack and properties,
+        // and redrive creates work on the topic, so both have to ask.
+        service.capture(failedJob("instance_1", "com/acme/hidden", "boom"));
+        String id = io.github.rohithv16.aem.jobmanager.util.FailureFingerprint.of(
+                "com/acme/hidden", "default", "boom") + "/instance_1";
+        assertEquals(1, service.list(null, 100).total(), "visible before the topic is hidden");
+
+        when(catalog.isHidden("com/acme/hidden")).thenReturn(true);
+
+        JobDtos.QuarantinePage page = service.list(null, 100);
+        assertEquals(0, page.total(), "a hidden topic is never listed");
+        assertEquals(0, page.filteredOut(),
+                "and it is not counted either: a count is a way of mentioning it");
+        assertEquals(404, assertThrows(ApiException.class, () -> service.read(id)).status(),
+                "a direct read of a record the console must never mention is not found");
+        assertEquals(404, assertThrows(ApiException.class, () -> service.redrive(id, "admin")).status(),
+                "redrive is an operation, and the topic must never be operated on");
+        verify(jobManager, org.mockito.Mockito.never()).createJob(anyString());
+    }
+
+    @Test
     void aRecordThatCannotBeParsedIs404RatherThanAFabricatedRow() {
         context.create().resource(BASE + "/abcdef012345/instance_1", "payload", "{not json");
 

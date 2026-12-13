@@ -42,13 +42,30 @@ public class ConsoleContext {
     private EnvironmentIdentity environmentIdentity;
 
     public JobDtos.Capabilities capabilities(ResourceResolver resolver) {
-        JobDtos.Capabilities capabilities = roleResolver.capabilities(resolver);
+        return clampTier(roleResolver.capabilities(resolver));
+    }
+
+    /**
+     * F7.4: the matrix for a <em>named</em> user, through the same tier clamp a live request runs.
+     *
+     * <p>The explainer derives another operator's answer from {@link RoleResolver} rather than from
+     * their request, so it must not reach past this holder: the write gate ({@link #requireWriteTier})
+     * is a property of the instance, and a derivation that skipped it would advertise writes that
+     * every endpoint refuses with {@code TIER_READ_ONLY}.</p>
+     */
+    public JobDtos.Capabilities capabilitiesFor(ResourceResolver resolver, String userId) {
+        return clampTier(roleResolver.capabilitiesFor(resolver, userId));
+    }
+
+    /**
+     * M5: whatever the derivation said, a read-only tier narrows it. The capability matrix (and every
+     * job's allowedActions, which derive from it) must agree with the write gate, otherwise the
+     * descriptor advertises STOP and the endpoint answers 403 TIER_READ_ONLY.
+     */
+    private JobDtos.Capabilities clampTier(JobDtos.Capabilities capabilities) {
         if (capabilities == null) {
             return JobDtos.Capabilities.none();
         }
-        // M5: a read-only tier is a property of the instance, so the capability matrix (and every
-        // job's allowedActions, which derive from it) must agree with the write gate. Otherwise
-        // /meta advertises STOP and the endpoint answers 403 TIER_READ_ONLY.
         if (deployment != null && !deployment.writesAllowedByTier() && capabilities.canView()) {
             return new JobDtos.Capabilities(capabilities.role(), true,
                     false, false, false, false,

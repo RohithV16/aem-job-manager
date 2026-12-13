@@ -4,6 +4,8 @@ import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
+import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
+import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.JobControlService;
 import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
@@ -20,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -63,6 +66,7 @@ class ExplainModelAemContextTest {
         console = mock(ConsoleContext.class);
         when(console.settings()).thenReturn(settings);
         when(console.capabilities(any())).thenReturn(admin());
+        when(console.capabilitiesFor(any(), any())).thenReturn(operator());
         when(console.tierName()).thenReturn("author");
         when(console.elevation()).thenReturn(elevation);
 
@@ -247,6 +251,45 @@ class ExplainModelAemContextTest {
                 "a config-level lock makes elevation impossible, whatever the record says");
     }
 
+    /**
+     * The named-user branch must ask the same tier-clamped holder a live request asks. Otherwise a
+     * publish tier answers {@code 403 TIER_READ_ONLY} to every write while the explainer - the one
+     * endpoint an administrator uses to find out why - reports the subject as writable.
+     */
+    @Test
+    void aNamedUserOnAReadOnlyTierIsClampedLikeTheRequestPath() throws Exception {
+        ConsoleContext real = new ConsoleContext();
+        DeploymentProfileService deployment = mock(DeploymentProfileService.class);
+        when(deployment.writesAllowedByTier()).thenReturn(false);
+        when(deployment.tierName()).thenReturn("publish");
+        EnvironmentIdentity environment = mock(EnvironmentIdentity.class);
+        when(environment.current()).thenReturn(EnvironmentIdentity.of("prod", "us-east-1", "publish"));
+        inject(real, "roleResolver", roleResolver);
+        inject(real, "settings", settings);
+        inject(real, "elevation", elevation);
+        inject(real, "deployment", deployment);
+        inject(real, "environmentIdentity", environment);
+        context.registerService(ConsoleContext.class, real, Map.of("service.ranking", 1000));
+
+        ExplainModel model = request(Map.of("action", "STOP", "jobId", "job-1", "user", "alice"))
+                .adaptTo(ExplainModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> subject = (Map<String, Object>) model.getData().get("subject");
+        JobDtos.Capabilities subjectCapabilities = (JobDtos.Capabilities) subject.get("capabilities");
+        assertEquals("operator", subjectCapabilities.role());
+        assertFalse(subjectCapabilities.writable(),
+                "a named user on a publish tier is not writable: the write gate refuses every write");
+        assertFalse(subjectCapabilities.canStop(),
+                "the per-action flags must not advertise a write the endpoint refuses");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) model.getData().get("context");
+        assertEquals("publish", body.get("tier"));
+        assertEquals(Boolean.FALSE, body.get("writable"),
+                "the context block and the subject matrix describe the same instance");
+    }
+
     @Test
     void aCallerOutsideEveryConsoleGroupGets403() {
         when(console.capabilities(any())).thenReturn(JobDtos.Capabilities.none());
@@ -312,6 +355,12 @@ class ExplainModelAemContextTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> error = (Map<String, Object>) data.get("error");
         return error == null ? null : String.valueOf(error.get("code"));
+    }
+
+    private static void inject(Object target, String field, Object value) throws Exception {
+        java.lang.reflect.Field declared = target.getClass().getDeclaredField(field);
+        declared.setAccessible(true);
+        declared.set(target, value);
     }
 
     private static JobDtos.Capabilities admin() {

@@ -140,6 +140,8 @@ class WriteServletsAemContextTest {
 
         queryService = mock(JobQueryService.class);
         when(queryService.list(any(), any())).thenReturn(listResponse());
+        // The CSV export declares itself: the service picks maxExportRows for it.
+        when(queryService.list(any(), any(), eq(true))).thenReturn(listResponse());
 
         context.registerService(JobManagerSettings.class, settings);
         context.registerService(ConsoleContext.class, console);

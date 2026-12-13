@@ -43,7 +43,7 @@ public class ListCsvServlet extends ApiServlet {
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
             JobDtos.ListResponse page = queryService.list(
-                    query(request, settings(context).maxExportRows()), capabilities);
+                    query(request, settings(context).maxExportRows()), capabilities, true);
             noStore(response);
             response.setStatus(200);
             response.setCharacterEncoding("UTF-8");
@@ -92,9 +92,10 @@ public class ListCsvServlet extends ApiServlet {
         String queue = ApiSupport.param(request, "queue", null);
         String search = ApiSupport.param(request, "q", "");
         Integer requested = ApiSupport.optionalIntParam(request, "limit");
-        int limit = Math.max(1, Math.min(
-                requested == null || requested <= 0 ? maxRows : requested,
-                settings(context).maxLimit()));
+        // No clamp here: the ceiling is the service's decision, and it knows this is an export
+        // (maxExportRows) rather than a page (maxLimit). Clamping to maxLimit in this servlet
+        // silently turned every download into a single page.
+        int limit = requested == null || requested <= 0 ? maxRows : requested;
         Set<String> topics = ApiParams.values(request, "topic");
         ApiParams.requireKnownStates(request);
         return new JobQuery(scope, topics, ApiParams.states(request), ApiParams.rawStates(request),

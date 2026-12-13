@@ -1260,7 +1260,16 @@ export function JobsPage({
               <div className="ajm-banner ajm-banner--error" role="alert">{scheduledQuery.error.message}</div>
             ) : null}
             {!scheduledQuery.isLoading && (scheduledQuery.data?.items.length ?? 0) === 0 ? (
-              <EmptyState title="Nothing scheduled" message="No Sling job is waiting for a future time on this instance." />
+              (scheduledQuery.data?.filteredOut ?? 0) > 0 ? (
+                // The payload counts schedules this console withholds, so the instance is not empty:
+                // "nothing scheduled on this instance" would contradict the number printed above.
+                <EmptyState
+                  title="Nothing in scope"
+                  message="No schedule on a topic this console operates on is waiting. The ones outside its scope are counted above, not listed here."
+                />
+              ) : (
+                <EmptyState title="Nothing scheduled" message="No Sling job is waiting for a future time on this instance." />
+              )
             ) : (
               <div className="ajm-table ajm-table--jobs" role="table" aria-label="Scheduled jobs">
                 <div className="ajm-table__header" role="row" style={{ gridTemplateColumns: 'minmax(220px, 1fr) 200px 120px 120px' }}>

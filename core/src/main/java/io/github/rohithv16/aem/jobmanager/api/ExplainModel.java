@@ -78,7 +78,7 @@ public class ExplainModel {
                         + "administrator role.");
             }
             JobDtos.Capabilities capabilities = named
-                    ? roleResolver.capabilitiesFor(request.getResourceResolver(), subject)
+                    ? context.capabilitiesFor(request.getResourceResolver(), subject)
                     : caller;
             String userId = named ? subject : callerId;
             Identity identity = Identity.resolve(request, settings);
