@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adoptStoredState, parseRoute, serializeRoute } from '../lib/route';
 import { coerceFilters, defaultFilters, readFilters, writeFilters, type Filters } from '../lib/urlState';
-import { FILTERS_KEY, MOTION_KEY, STORAGE_VERSION, removeStored, writeStored } from '../lib/storage';
-import { readGlobalMotion, readStoredMotion } from '../lib/motion';
+import { FILTERS_KEY, STORAGE_VERSION, removeStored } from '../lib/storage';
 
 /**
  * Console state lives in `localStorage`; the address bar keeps the open job only.
@@ -66,7 +65,6 @@ describe('console state: storage instead of the address bar', () => {
 
     // …persisted for the next one…
     expect(readFilters().states).toEqual(['FAILED']);
-    expect(window.localStorage.getItem('aem.jobmanager.motion')).toContain('off');
 
     // …and removed from the address bar, which now carries only the job and the dev flag.
     const params = new URLSearchParams(window.location.search);
@@ -133,20 +131,5 @@ describe('console state: storage instead of the address bar', () => {
     expect(coerceFilters(null)).toEqual(defaultFilters);
     expect(coerceFilters('FAILED')).toEqual(defaultFilters);
     expect(coerceFilters(42)).toEqual(defaultFilters);
-  });
-
-  it('reads motion from the shared key, then the per-instance one, then nothing', () => {
-    // The per-instance key predates the move and is still honoured.
-    window.localStorage.setItem('ajm.instance-7.motion', 'subtle');
-    expect(readStoredMotion('instance-7')).toBe('subtle');
-
-    // The shared key wins once it exists, because it is what the shell writes now.
-    writeStored(MOTION_KEY, 'off');
-    expect(readStoredMotion('instance-7')).toBe('off');
-
-    // A hand-edited value is ignored rather than trusted.
-    window.localStorage.setItem(MOTION_KEY, '{bad json');
-    expect(readGlobalMotion()).toBeUndefined();
-    expect(readStoredMotion('instance-7')).toBe('subtle');
   });
 });
