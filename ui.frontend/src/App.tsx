@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, LogIn, ShieldAlert, X } from 'lucide-react';
-import { ApiError, fetchJobs, grantElevation, revokeElevation } from './api/client';
+import { useQuery } from '@tanstack/react-query';
+import {
+  ApiError, deleteSharedView, fetchJobs, grantElevation, listSharedViews, revokeElevation,
+  saveSharedView,
+} from './api/client';
 import type { Job, Meta } from './api/types';
 import { useMeta } from './hooks';
 import type { Filters } from './lib/urlState';
 import { TABS, useRoute } from './lib/route';
 import { useMotionPreference, type MotionLevel } from './lib/motion';
 import { focusJobSearch, useShellShortcuts } from './lib/keyboard';
-import { allViews, applyViewFilters, readSavedViews, removeSavedView, saveView, viewIsActive, writeSavedViews, type ViewDef } from './lib/views';
+import {
+  allViews, applyViewFilters, normalizeViewName, readSavedViews, removeSavedView,
+  sharedViewDefs, slugViewId, uniqueViewName, viewIsActive, writeSavedViews,
+  type ViewDef,
+} from './lib/views';
 import { copyText } from './lib/clipboard';
 import { readAnnounceEnabled, writeAnnounceEnabled } from './lib/announce';
 import type { PaletteEntry } from './lib/palette';
@@ -25,6 +33,8 @@ import { TOAST_LIMIT, ToastViewport, type ToastMessage, type ToastTone } from '.
 
 const THEME_KEY = 'aem.jobmanager.theme';
 const REFRESH_KEY = 'aem.jobmanager.refresh';
+/** Mirrors `SharedViewStore.MAX_FILTERS_LENGTH`: a view is a query string, not a document. */
+const MAX_SHARED_FILTER_LENGTH = 4096;
 
 export default function App() {
   const metaQuery = useMeta();
@@ -37,6 +47,18 @@ export default function App() {
   const { tab, filters, jobId } = route;
   const { applyView, setTab } = router;
   const instanceId = (metaQuery.data as Meta | undefined)?.instanceId;
+  /**
+   * Gap #2: the team's shared views. Disabled until the instance id is known, because two consoles
+   * on one origin are different installations and the cache key has to say which. A failure is
+   * surfaced by the effect below and degrades to this browser's list — it never blocks the table.
+   */
+  const sharedViewsQuery = useQuery({
+    queryKey: ['views', instanceId],
+    queryFn: listSharedViews,
+    enabled: Boolean(instanceId),
+    staleTime: 60_000,
+    retry: 0,
+  });
   /** F4.1: one motion policy — the OS query. Nothing is stored and nothing is offered as a control. */
   const { effective: motion } = useMotionPreference();
   /**
@@ -64,8 +86,11 @@ export default function App() {
   /** F3.6: the palette is shell state; the rows it searches come from the list. */
   const [paletteOpen, setPaletteOpen] = useState(false);
   const loadedJobs = useRef<Job[]>([]);
-  /** L5: bumped when a view is saved/deleted, so the palette re-reads this browser's views. */
-  const [viewsVersion, setViewsVersion] = useState(0);
+  /** The team's shared views, as bar entries. Empty until the query answers (or when it fails). */
+  const sharedViews = useMemo(
+    () => sharedViewDefs(sharedViewsQuery.data),
+    [sharedViewsQuery.data],
+  );
   /** The rail's second axis: which jobs view the sidebar selected. */
   const [segment, setSegment] = useState<Segment>('now');
   const [railCollapsed, setRailCollapsed] = useState(false);
@@ -73,6 +98,11 @@ export default function App() {
   const [jobCounts, setJobCounts] = useState({ jobs: 0, scheduled: 0, parked: 0 });
   /** This browser's saved views, shared by the topbar menu and the palette. */
   const [savedViews, setSavedViews] = useState(() => readSavedViews(instanceId));
+  /**
+   * Everything the bar and the palette offer: built-ins, the team's views, then this browser's.
+   * Declared here (not beside `activeView`) because the palette's command list reads it too.
+   */
+  const views = useMemo(() => allViews(savedViews, sharedViews), [savedViews, sharedViews]);
   const [announceChanges, setAnnounceChanges] = useState(() => readAnnounceEnabled(instanceId));
   /** M8: the URL as selectable text when neither clipboard path works on this origin. */
   const [copyFallback, setCopyFallback] = useState<string | null>(null);
@@ -96,6 +126,24 @@ export default function App() {
   const dismiss = useCallback((id: number) => {
     setToasts((current) => current.filter((toast) => toast.id !== id));
   }, []);
+
+  /**
+   * Gap #2: degrade, don't block. A failed views request leaves the personal list in place and says
+   * so once — pretending the instance has no shared views would be a lie about what the team saved.
+   */
+  const sharedViewsFailed = useRef(false);
+  useEffect(() => {
+    if (!sharedViewsQuery.isError) {
+      sharedViewsFailed.current = false;
+      return;
+    }
+    if (sharedViewsFailed.current) return;
+    sharedViewsFailed.current = true;
+    const detail = sharedViewsQuery.error instanceof ApiError
+      ? sharedViewsQuery.error.message
+      : 'The views endpoint did not answer.';
+    notify('error', 'Shared views are unavailable', `${detail} Showing this browser's views instead.`);
+  }, [notify, sharedViewsQuery.error, sharedViewsQuery.isError]);
 
   const onStatus = useCallback((next: { lastUpdated?: string; busy: number; refreshing: boolean }) => {
     setStatus((current) =>
@@ -153,12 +201,14 @@ export default function App() {
    *
    * L5: memoised on the things that can change it. It used to be called inline in JSX, so every
    * keystroke in the search box and every poll re-read localStorage, re-parsed every saved view
-   * and rebuilt ~20 closures, invalidating `CommandPalette`'s own memo each time.
+   * and rebuilt ~20 closures, invalidating `CommandPalette`'s own memo each time. The view list is
+   * now the merged one (built-in + shared + personal), so a view the team saved is searchable here
+   * without a second source of truth.
    */
   const paletteCommands = useMemo<PaletteEntry[]>(() => {
     const commands: PaletteEntry[] = [];
     if (!metaQuery.data) return commands;
-    allViews(readSavedViews(instanceId)).forEach((view) => {
+    views.forEach((view) => {
       commands.push({
         id: `view:${view.id}`,
         label: `View · ${view.name}`,
@@ -199,7 +249,7 @@ export default function App() {
     commands.push({
       id: 'command:copy-link',
       label: 'Copy link to this job',
-      hint: 'the address bar names the open job only',
+      hint: 'the filters, the open job and the view',
       keywords: 'copy link share url',
       group: 'Commands',
       kind: 'command',
@@ -219,7 +269,7 @@ export default function App() {
       },
     });
     return commands;
-  }, [applyView, filters, instanceId, metaQuery.data, notify, setTab, theme, viewsVersion]);
+  }, [applyView, filters, metaQuery.data, notify, setTab, theme, views]);
 
   const registerJobs = useCallback((jobs: Job[]) => {
     loadedJobs.current = jobs;
@@ -235,11 +285,9 @@ export default function App() {
   }, []);
 
   const changeFilters = (next: Filters) => {
-    // Filters live in storage, so a filter change does not change the address bar. Pushing a
-    // history entry for it would add a Back step whose URL is identical to the current one: Back
-    // would appear to do nothing, because the re-read filters come from storage and are the ones
-    // still on screen. Rewriting the current entry keeps Back meaning "leave this view" — opening
-    // a job and switching tabs are the moves that add history.
+    // A filter change rewrites the current entry: pushing one would add a Back step whose URL is
+    // the one the operator is already looking at, so Back would appear to do nothing. Opening a job
+    // and switching tabs are the moves that add history; typing in a filter is not.
     router.setFilters(next, { replace: true });
   };
 
@@ -250,7 +298,6 @@ export default function App() {
     setAnnounceChanges(readAnnounceEnabled(instanceId));
   }, [instanceId]);
 
-  const views = useMemo(() => allViews(savedViews), [savedViews]);
   const activeView = useMemo(
     () => views.find((view) => viewIsActive(view, filters)) ?? null,
     [filters, views],
@@ -260,23 +307,66 @@ export default function App() {
     applyView(applyViewFilters(view, filters), view.id);
   }, [applyView, filters]);
 
-  const saveCurrentView = useCallback((name: string) => {
-    const result = saveView(savedViews, name, filters);
-    if (result.error) return result.error;
-    writeSavedViews(instanceId, result.views);
-    setSavedViews(result.views);
-    setViewsVersion((value) => value + 1);
-    if (result.view) applyView(filters, result.view.id);
-    return undefined;
-  }, [applyView, filters, instanceId, savedViews]);
+  /**
+   * Gap #2: "Save view" writes the team view, not a private one.
+   *
+   * The name is deduplicated against everything the bar shows (a save must not make two buttons
+   * read the same), the id is a slug of that name, and saving the same name again updates that
+   * view in place rather than adding a duplicate. A failure is returned to the form and toasted —
+   * the operator is told the view was not saved, never silently dropped.
+   */
+  const saveCurrentView = useCallback(
+    (name: string): string | undefined | Promise<string | undefined> => {
+      const clean = normalizeViewName(name);
+      if (!clean) return 'Give the view a name.';
+      const sameName = sharedViews.find((view) => view.name.toLowerCase() === clean.toLowerCase());
+      const unique = sameName ? sameName.name : uniqueViewName(clean, views.map((view) => view.name));
+      const id = sameName ? sameName.id : slugViewId(unique, views.map((view) => view.id));
+      const filtersJson = JSON.stringify(filters);
+      if (filtersJson.length > MAX_SHARED_FILTER_LENGTH) {
+        return `That filter set is too large to share (${filtersJson.length} of ${MAX_SHARED_FILTER_LENGTH} characters).`;
+      }
+      return saveSharedView({ id, name: unique, filters: filtersJson })
+        .then(async () => {
+          // The bar is the server's answer, not an optimistic guess: refetch before claiming it.
+          await sharedViewsQuery.refetch();
+          applyView(filters, id);
+          notify('success', 'View saved', `"${unique}" is shared with everyone on this instance.`);
+          return undefined;
+        })
+        .catch((error: unknown) => {
+          const detail = error instanceof ApiError ? error.message : 'The views endpoint did not answer.';
+          notify('error', 'The view was not saved', detail);
+          return 'The shared view could not be saved.';
+        });
+    },
+    [applyView, filters, notify, sharedViews, sharedViewsQuery, views],
+  );
 
+  /**
+   * Delete by where the view lives: a shared one is removed from the instance store (the creator or
+   * an administrator may, per the endpoint), a personal one only from this browser.
+   */
   const deleteView = useCallback((id: string) => {
+    const view = views.find((candidate) => candidate.id === id);
+    if (view?.kind === 'shared') {
+      void deleteSharedView(id)
+        .then(() => sharedViewsQuery.refetch())
+        .then(() => {
+          notify('success', 'View deleted', `"${view.name}" is gone for everyone.`);
+          if (route.view === id) applyView(filters, null);
+        })
+        .catch((error: unknown) => {
+          const detail = error instanceof ApiError ? error.message : 'The views endpoint did not answer.';
+          notify('error', 'The view was not deleted', detail);
+        });
+      return;
+    }
     const next = removeSavedView(savedViews, id);
     writeSavedViews(instanceId, next);
     setSavedViews(next);
-    setViewsVersion((value) => value + 1);
     if (route.view === id) applyView(filters, null);
-  }, [applyView, filters, instanceId, route.view, savedViews]);
+  }, [applyView, filters, instanceId, notify, route.view, savedViews, sharedViewsQuery, views]);
 
   const onAnnounceChanges = useCallback((enabled: boolean) => {
     setAnnounceChanges(enabled);
@@ -343,7 +433,7 @@ export default function App() {
           <ViewBar
             views={views}
             activeId={activeView?.id ?? null}
-            canSave={Boolean(meta.instanceId)}
+            canSave={Boolean(meta.instanceId) && meta.capabilities.canStop}
             onApply={applySavedView}
             onSave={saveCurrentView}
             onDelete={deleteView}

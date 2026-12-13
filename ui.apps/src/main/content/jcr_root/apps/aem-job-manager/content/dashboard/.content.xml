@@ -68,6 +68,9 @@
                      sling:resourceType="aem-job-manager/components/api/explain"/>
             <attestation jcr:primaryType="nt:unstructured"
                          sling:resourceType="aem-job-manager/components/api/attestation"/>
+            <!-- Gap #2: team-wide saved views (GET lists, POST saves, DELETE removes). -->
+            <views jcr:primaryType="nt:unstructured"
+                   sling:resourceType="aem-job-manager/components/api/views"/>
         </api>
     </jcr:content>
 </jcr:root>

@@ -12,12 +12,18 @@ import {
   useRoute,
   type RouteState,
 } from '../lib/route';
-import { defaultFilters, writeFilters } from '../lib/urlState';
+import { defaultFilters, hasFilterParams, writeFilters } from '../lib/urlState';
 
 /**
- * F3.1 (L6): the pure half of the route contract. The comment in `lib/route.ts` claimed this file
- * existed; it now does. Unknown input must fall back, never throw, and a parsed route must survive
- * a round-trip through `serializeRoute`.
+ * F3.1 (L6): the pure half of the route contract.
+ *
+ * G6.1 reversed the earlier decision that filters lived only in `localStorage`: during an incident
+ * an L2 engineer has to paste "commerce jobs, last 6 hours, failed" into Slack, and a link that
+ * carries a job id and nothing else does not do that. Filters and the view are therefore part of the
+ * address bar; storage survives only as the fallback for a bare URL.
+ *
+ * Unknown input must fall back, never throw, and a parsed route must survive a round-trip through
+ * `serializeRoute`.
  */
 describe('route contract', () => {
   const route = (patch: Partial<RouteState> = {}): RouteState => ({
@@ -26,11 +32,16 @@ describe('route contract', () => {
     ...patch,
   });
 
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html');
+  });
+
   it('parses an empty address into the default route', () => {
     expect(parseRoute('')).toEqual(defaultRoute);
   });
 
-  it('keeps filters and the view out of the address bar, which carries the job id', () => {
+  it('writes the filters and the view into the address bar, which still carries the job id', () => {
     const full = route({
       tab: 'audit',
       jobId: '2026/10/27/15/18/job_1',
@@ -50,32 +61,56 @@ describe('route contract', () => {
     const search = serializeRoute(full, '?mock=1');
     const params = new URLSearchParams(search);
 
-    // The URL contract as of the storage move: one console-owned parameter, the open job.
+    // The whole point: a copy of this address reproduces the operator's screen.
     expect(params.get('job')).toBe('2026/10/27/15/18/job_1');
     expect(params.get('mock')).toBe('1');
-    ['scope', 'topic', 'state', 'q', 'range', 'sort', 'order', 'view', 'motion']
-      .forEach((key) => expect(params.has(key), `${key} must not be in the URL`).toBe(false));
+    expect(params.get('scope')).toBe('vendor:acme');
+    expect(params.getAll('topic')).toEqual(['com/acme/a']);
+    expect(params.getAll('state')).toEqual(['FAILED']);
+    expect(params.get('q')).toBe('import');
+    expect(params.get('range')).toBe('7d');
+    expect(params.get('sort')).toBe('duration');
+    expect(params.get('order')).toBe('asc');
+    // The view id names the preset that produced those filters.
+    expect(params.get('view')).toBe('triage');
+    // Motion is not console state any more; a link written under the old contract loses it.
+    expect(params.has('motion')).toBe(false);
 
     // Tab still lives in the hash, which is a fragment rather than a query parameter.
     expect(parseRoute(search, '#/audit').tab).toBe('audit');
   });
 
-  it('round-trips filters through storage, not the query string', () => {
-    const filters = { ...defaultFilters, scope: 'vendor:acme', states: ['FAILED' as const], q: 'import' };
-    writeFilters(filters);
+  it('round-trips filters through the address bar', () => {
+    const filters = { ...defaultFilters, states: ['FAILED' as const], range: '6h' as const, q: 'orders' };
 
-    const parsed = parseRoute('');
-    expect(parsed.filters).toEqual(filters);
-    expect(parseRoute(serializeRoute(route({ filters }))).filters).toEqual(filters);
+    const url = serializeRoute(route({ filters }));
+
+    expect(url).not.toBe('');
+    expect(parseRoute(url).filters).toEqual(filters);
+    // Idempotent: re-writing what was parsed produces the same address, so a reload cannot drift.
+    expect(serializeRoute(parseRoute(url))).toBe(url);
   });
 
-  it('lets a legacy link win over stored state, and adopts it', () => {
-    writeFilters({ ...defaultFilters, range: '7d' });
+  it('a link beats stored filters', () => {
+    writeFilters({ ...defaultFilters, q: 'stale', states: ['FAILED'], range: '1h' });
 
-    const parsed = parseRoute('?state=FAILED&range=1h');
-    expect(parsed.filters.states).toEqual(['FAILED']);
-    expect(parsed.filters.range).toBe('1h');
-    expect(parsed.filters.q).toBe(defaultFilters.q);
+    const parsed = parseRoute('?q=fresh');
+
+    expect(parsed.filters.q).toBe('fresh');
+    // A link carries a whole filter state: a dimension it omits is the default, not "whatever this
+    // browser happened to last use". Otherwise the pasted view is not the sender's view.
+    expect(parsed.filters.states).toEqual([]);
+    expect(parsed.filters.range).toBe(defaultFilters.range);
+  });
+
+  it('still falls back to stored filters for a bare URL', () => {
+    writeFilters({ ...defaultFilters, q: 'import', states: ['FAILED'] });
+
+    expect(parseRoute('').filters.q).toBe('import');
+    expect(parseRoute('?job=job-1').filters.q).toBe('import');
+    expect(parseRoute('?mock=1').filters.q).toBe('import');
+    expect(hasFilterParams('?job=job-1&mock=1')).toBe(false);
+    expect(hasFilterParams('?q=x')).toBe(true);
   });
 
   it('normalises ?job= and drops it when it is empty or absurd', () => {
@@ -104,12 +139,12 @@ describe('route contract', () => {
     expect(serializeRoute(route({ tab: 'jobs' }))).toBe('');
   });
 
-  it('stores the view selection without touching the URL', () => {
+  it('writes the view selection into the address bar and remembers it for a bare URL', () => {
     const { result } = renderHook(() => useRoute());
     act(() => result.current.setView('needs-triage'));
 
     expect(window.localStorage.getItem('aem.jobmanager.view')).toContain('needs-triage');
-    expect(window.location.search).toBe('');
+    expect(new URLSearchParams(window.location.search).get('view')).toBe('needs-triage');
   });
 
   it('keeps a parameter the console does not own', () => {
@@ -117,7 +152,7 @@ describe('route contract', () => {
     const params = new URLSearchParams(search);
     expect(params.get('mock')).toBe('1');
     expect(params.get('job')).toBe('job_1');
-    // motion is console state now: it lives in storage and is dropped from the URL.
+    // motion is not console state any more: it follows the OS and is dropped from the URL.
     expect(params.has('motion')).toBe(false);
   });
 });
@@ -199,4 +234,3 @@ describe('the open job in the address bar', () => {
     expect(parseRoute(window.location.search).jobId).toBe(SLASH_ID);
   });
 });
-

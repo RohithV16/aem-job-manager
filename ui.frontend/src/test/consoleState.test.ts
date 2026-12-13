@@ -4,13 +4,14 @@ import { coerceFilters, defaultFilters, readFilters, writeFilters, type Filters 
 import { FILTERS_KEY, STORAGE_VERSION, removeStored } from '../lib/storage';
 
 /**
- * Console state lives in `localStorage`; the address bar keeps the open job only.
+ * Console state: the address bar first, `localStorage` second.
  *
- * These are the guarantees the move has to hold: a first visit is pristine, a returning visit lands
- * where it left off, a link written under the old contract still works once, and a broken or absent
- * storage never stops the console from loading.
+ * G6.1 moved the filters into the URL so a view is a link an operator can paste during an incident.
+ * These are the guarantees that move has to hold: a first visit is pristine, a returning visit lands
+ * where it left off, a link (old or new) keeps its filters in the address bar instead of having them
+ * moved into this browser, and broken or absent storage never stops the console from loading.
  */
-describe('console state: storage instead of the address bar', () => {
+describe('console state: the URL carries the filters, storage is the fallback', () => {
   beforeEach(() => {
     window.localStorage.clear();
     window.history.replaceState(null, '', '/apps/aem-job-manager/content/dashboard.html');
@@ -36,22 +37,26 @@ describe('console state: storage instead of the address bar', () => {
     writeFilters(stored);
 
     expect(readFilters()).toEqual(stored);
+    // A bare address bar (or one that only names a job) still resolves the stored filters.
     expect(parseRoute('').filters).toEqual(stored);
+    expect(parseRoute('?job=job-1').filters).toEqual(stored);
   });
 
-  it('keeps the address bar to the open job', () => {
-    window.history.replaceState(null, '', '/console?job=job-1&mock=1&state=FAILED&q=x&motion=off');
+  it('does not touch the address bar when it persists filters', () => {
+    window.history.replaceState(null, '', '/console?job=job-1&mock=1&state=FAILED&q=x');
 
     writeFilters(filtersWith({ states: ['FAILED'] }));
 
+    // Persisting is not navigating: the URL is the route's to write, and stripping the parameters
+    // here would erase the link the operator is looking at.
     const params = new URLSearchParams(window.location.search);
     expect(params.get('job')).toBe('job-1');
     expect(params.get('mock')).toBe('1');
-    ['state', 'q', 'range', 'motion', 'view', 'scope', 'topic', 'sort', 'order']
-      .forEach((key) => expect(params.has(key), `${key} must be gone`).toBe(false));
+    expect(params.get('state')).toBe('FAILED');
+    expect(params.get('q')).toBe('x');
   });
 
-  it('adopts a legacy link once and then keeps the URL clean', () => {
+  it('honours a link without moving its filters out of the address bar', () => {
     window.history.replaceState(null, '',
       '/console?state=FAILED&range=7d&view=needs-triage&motion=off&job=job-9&mock=1');
 
@@ -63,24 +68,35 @@ describe('console state: storage instead of the address bar', () => {
     expect(route.view).toBe('needs-triage');
     expect(route.jobId).toBe('job-9');
 
-    // …persisted for the next one…
-    expect(readFilters().states).toEqual(['FAILED']);
+    // …the view id is remembered for the next bare visit…
+    expect(window.localStorage.getItem('aem.jobmanager.view')).toContain('needs-triage');
 
-    // …and removed from the address bar, which now carries only the job and the dev flag.
+    // …and the filters stay in the address bar, which is what makes the link shareable further.
     const params = new URLSearchParams(window.location.search);
+    expect(params.get('state')).toBe('FAILED');
+    expect(params.get('range')).toBe('7d');
+    expect(params.get('view')).toBe('needs-triage');
     expect(params.get('job')).toBe('job-9');
     expect(params.get('mock')).toBe('1');
-    expect(params.size).toBe(2);
   });
 
-  it('serialises only the job id, whatever the filters say', () => {
+  it('serialises the filters, the view and the job id', () => {
     const search = serializeRoute({
       tab: 'jobs',
       jobId: '2026/12/13/abc',
       view: 'needs-triage',
       filters: filtersWith({ states: ['FAILED'], topics: ['com/acme/a'], range: '1h' }),
     });
-    expect(search).toBe('?job=2026%2F12%2F13%2Fabc');
+
+    const params = new URLSearchParams(search);
+    expect(params.get('job')).toBe('2026/12/13/abc');
+    expect(params.get('view')).toBe('needs-triage');
+    expect(params.getAll('state')).toEqual(['FAILED']);
+    expect(params.getAll('topic')).toEqual(['com/acme/a']);
+    expect(params.get('range')).toBe('1h');
+    // A default dimension stays out of the address, so a pristine list keeps a clean URL.
+    expect(params.has('scope')).toBe(false);
+    expect(params.has('sort')).toBe(false);
   });
 
   it('ignores a stored value it cannot trust', () => {
@@ -116,9 +132,12 @@ describe('console state: storage instead of the address bar', () => {
 
     expect(() => writeFilters(filtersWith({ states: ['FAILED'] }))).not.toThrow();
     expect(readFilters()).toEqual(defaultFilters);
-    // And the console still routes: the URL layer does not depend on storage.
-    expect(parseRoute('?job=job-1').jobId).toBe('job-1');
+    // And the console still routes: a link carries its own filters, so it does not need storage.
+    const parsed = parseRoute('?job=job-1&state=FAILED');
+    expect(parsed.jobId).toBe('job-1');
+    expect(parsed.filters.states).toEqual(['FAILED']);
   });
+
   it('forgets a stored value on request', () => {
     writeFilters(filtersWith({ states: ['FAILED'] }));
     expect(readFilters().states).toEqual(['FAILED']);

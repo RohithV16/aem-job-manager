@@ -425,10 +425,11 @@ describe('the address bar owns the view', () => {
     expect(screen.getByText('No application topics are registered on this instance.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all topics' }));
-    // Scope is console state now: it is persisted, not put in the address bar.
+    // The scope is filter state, so it is both persisted for a bare URL and written into the
+    // address bar, which is what makes the widened view a shareable link.
     await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters'))
       .toContain('"scope":"all"'));
-    expect(window.location.search).toBe('');
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('scope')).toBe('all'));
   });
 
   it('reports a failed list request with a retry', async () => {

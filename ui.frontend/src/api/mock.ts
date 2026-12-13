@@ -10,6 +10,7 @@ import type {
   JobState,
   ListResponse,
   Meta,
+  SharedView,
   Stats,
   Vendor,
 } from './types';
@@ -420,4 +421,61 @@ export async function mockDiagnostics(): Promise<Diagnostics> {
       { id: 'auditProbe', label: 'Audit writability', status: 'PASS', detail: 'Probe deleted in the same commit; no residue.' },
     ],
   };
+}
+
+/* ── shared views (Gap #2) ────────────────────────────────────────────────── */
+
+/**
+ * The mock console keeps its shared views in memory so `?mock=1` exercises the same three calls the
+ * real endpoint serves. The filter payload is the serialised filter object, exactly as the server
+ * stores it, so the client parses one format in both modes.
+ */
+const sharedViews: SharedView[] = [
+  {
+    id: 'commerce-failures',
+    name: 'Commerce failures',
+    filters: JSON.stringify({
+      scope: 'vendor:acme-payments',
+      states: ['FAILED'],
+      range: '6h',
+      q: '',
+    }),
+    createdBy: 'operator',
+    savedAt: now - 3_600_000,
+  },
+];
+
+export async function mockSharedViews(): Promise<SharedView[]> {
+  return sharedViews.map((view) => ({ ...view }));
+}
+
+export async function mockSaveSharedView(view: {
+  id: string;
+  name: string;
+  filters: string;
+}): Promise<SharedView> {
+  const existing = sharedViews.find((candidate) => candidate.id === view.id);
+  const saved: SharedView = {
+    id: view.id,
+    name: view.name,
+    filters: view.filters,
+    // The creator keeps the view: an update never transfers it.
+    createdBy: existing?.createdBy ?? 'admin',
+    savedAt: Date.now(),
+  };
+  const index = sharedViews.findIndex((candidate) => candidate.id === view.id);
+  if (index >= 0) {
+    sharedViews[index] = saved;
+  } else {
+    sharedViews.unshift(saved);
+  }
+  return { ...saved };
+}
+
+export async function mockDeleteSharedView(id: string): Promise<{ id: string; deleted: boolean }> {
+  const index = sharedViews.findIndex((candidate) => candidate.id === id);
+  if (index >= 0) {
+    sharedViews.splice(index, 1);
+  }
+  return { id, deleted: index >= 0 };
 }

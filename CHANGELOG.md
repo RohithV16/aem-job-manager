@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Added — filters in the address bar and team-wide saved views
+
+An L2 engineer can now paste "commerce jobs, last 6 hours, failed" into Slack, and the triage view
+the on-call rota depends on is stored for the instance instead of one browser.
+
+- **The filters are in the URL.** `serializeRoute` writes the filter state (and the `?view=` id) back
+  into the address bar instead of deleting it, so copy-paste is a real share. `parseRoute` prefers the
+  URL whenever it names a filter — as a *whole* state, not merged with storage — and falls back to
+  `localStorage` for a bare bookmark. `adoptStoredState` no longer moves filters out of a legacy link.
+  Filter changes still `replaceState`, so typing does not fill the history stack.
+- **`hasFilterParams(search)`** is the one test for "this URL carries a filter", so the route and the
+  tests cannot disagree about what "a link" means.
+- **Shared views live in the repository.** `SharedViewStore` / `SharedViewStoreImpl` write one
+  `nt:unstructured` node per view under `/conf/aem-job-manager/views` (`name`, `filters` JSON string
+  ≤ 4096 characters, `createdBy`, `savedAt`), with the id validated against `^[a-z0-9][a-z0-9-]{0,31}$`
+  and names capped at 40 characters. The write service user is granted
+  `jcr:read,jcr:write,jcr:nodeTypeManagement` on that path and nothing else under `/conf` is writable.
+- **One endpoint, three methods.** `ApiResources.VIEWS` + `ViewsServlet` (`sling.servlet.resourceTypes`,
+  never a path): GET for any role ≥ viewer, POST for operator+ (audited `VIEW_SAVE`, `400 VIEW_TOO_LARGE`
+  above 4096 characters), DELETE for the creator or an administrator (audited `VIEW_DELETE`). Replacing
+  another operator's view is an administrator action; an update never transfers `createdBy`.
+- **The view bar merges three kinds** — built-in, shared and personal — and says which is which
+  ("shared" / "this browser"). `App` reads the shared list through react-query under
+  `['views', instanceId]`, refetches after a save or delete, and on failure keeps this browser's list
+  and shows a toast instead of blocking the jobs table. **Save view** now writes the team view.
+- **Tests:** `SharedViewStoreImplTest` (19), `ViewsServletAemContextTest` (18),
+  `src/test/viewBar.test.tsx` (11), plus the reworked route/console-state contract tests.
+
 ### Removed — the three-way motion toggle
 
 An ops console should not spend topbar space on an animation preference.
