@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 
 /**
  * Records this instance's bundle version and tier under
@@ -114,21 +115,7 @@ public class InstanceRegistration implements Runnable {
     }
 
     private String slingId() {
-        try {
-            String id = slingSettings.getSlingId();
-            if (id != null && !id.isBlank()) {
-                return id;
-            }
-        } catch (RuntimeException exception) {
-            // Fall through to the framework property below.
-        }
-        try {
-            var context = FrameworkUtil.getBundle(InstanceRegistration.class).getBundleContext();
-            Object id = context == null ? null : context.getProperty("sling.id");
-            return id instanceof String text && !text.isBlank() ? text : null;
-        } catch (RuntimeException exception) {
-            return null;
-        }
+        return InstanceId.orNull(slingSettings);
     }
 
     private String version() {

@@ -3,13 +3,15 @@ package io.github.rohithv16.aem.jobmanager.service;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.commons.scheduler.Scheduler;
 import org.apache.sling.event.jobs.JobManager;
-import org.osgi.framework.FrameworkUtil;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
+import org.apache.sling.settings.SlingSettingsService;
+import org.osgi.service.component.annotations.ReferenceCardinality;
 
 /**
  * Drives {@link MetricsService#recordIfDue} on a timer so the trend history keeps filling up while
@@ -29,6 +31,13 @@ public class MetricsSamplerTask implements Runnable {
     static final String JOB_NAME = "io.github.rohithv16.aem.jobmanager.metrics-sampler";
 
     private static final Logger LOG = LoggerFactory.getLogger(MetricsSamplerTask.class);
+
+    /**
+     * Optional: the stamp is diagnostic, so an unbound settings service must degrade to
+     * {@code "unknown"} rather than stop the component from activating.
+     */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
+    private SlingSettingsService slingSettings;
 
     @Reference
     private Scheduler scheduler;
@@ -135,12 +144,6 @@ public class MetricsSamplerTask implements Runnable {
     }
 
     private String instanceId() {
-        try {
-            var context = FrameworkUtil.getBundle(MetricsSamplerTask.class).getBundleContext();
-            String id = context == null ? null : context.getProperty("sling.id");
-            return id == null || id.isBlank() ? "unknown" : id;
-        } catch (RuntimeException exception) {
-            return "unknown";
-        }
+        return InstanceId.stamp(slingSettings);
     }
 }

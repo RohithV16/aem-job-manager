@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 
 /**
  * F7.2: the key that seals a closed audit day bucket.
@@ -180,11 +181,6 @@ public class AuditKeyService {
     }
 
     private String instanceId() {
-        try {
-            SlingSettingsService service = slingSettings;
-            return service == null ? null : service.getSlingId();
-        } catch (RuntimeException exception) {
-            return null;
-        }
+        return InstanceId.orNull(slingSettings);
     }
 }

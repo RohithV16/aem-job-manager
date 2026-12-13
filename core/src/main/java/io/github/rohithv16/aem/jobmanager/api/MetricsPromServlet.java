@@ -12,6 +12,7 @@ import org.osgi.service.component.annotations.Reference;
 import javax.servlet.Servlet;
 import javax.servlet.ServletException;
 import java.io.IOException;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 
 /**
  * F6.1: {@code GET …/api/metrics.prom} — the same counters in Prometheus text format.
@@ -73,11 +74,6 @@ public class MetricsPromServlet extends ApiServlet {
     }
 
     private String instanceId() {
-        try {
-            String id = slingSettings.getSlingId();
-            return id == null || id.isBlank() ? "unknown" : id;
-        } catch (RuntimeException exception) {
-            return "unknown";
-        }
+        return InstanceId.stamp(slingSettings);
     }
 }

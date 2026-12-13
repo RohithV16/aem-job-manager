@@ -10,7 +10,6 @@ import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobManager;
 import org.apache.sling.event.jobs.Statistics;
 import org.apache.sling.event.jobs.TopicStatistics;
-import org.osgi.framework.FrameworkUtil;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
@@ -31,6 +30,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
+import org.apache.sling.settings.SlingSettingsService;
+import org.osgi.service.component.annotations.ReferenceCardinality;
 
 /**
  * Read model built directly from Sling JobManager.
@@ -45,6 +47,13 @@ public class JobQueryServiceImpl implements JobQueryService {
     private static final Logger LOG = LoggerFactory.getLogger(JobQueryServiceImpl.class);
     private static final int CACHE_MAX = 64;
     private static final List<String> VALID_STATES = List.of("ACTIVE", "QUEUED", "FAILED", "STOPPED", "SUCCEEDED");
+
+    /**
+     * Optional: the stamp is diagnostic, so an unbound settings service must degrade to
+     * {@code "unknown"} rather than stop the component from activating.
+     */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
+    private SlingSettingsService slingSettings;
 
     @Reference
     private JobManager jobManager;
@@ -904,13 +913,7 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     private String instanceId() {
-        try {
-            var context = FrameworkUtil.getBundle(JobQueryServiceImpl.class).getBundleContext();
-            String id = context == null ? null : context.getProperty("sling.id");
-            return id == null || id.isBlank() ? "unknown" : id;
-        } catch (RuntimeException exception) {
-            return "unknown";
-        }
+        return InstanceId.stamp(slingSettings);
     }
 
     private record Observed(Job job, String state, Instant created) {

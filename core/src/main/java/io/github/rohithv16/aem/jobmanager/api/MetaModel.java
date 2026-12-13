@@ -25,6 +25,7 @@ import org.osgi.framework.FrameworkUtil;
 import javax.annotation.PostConstruct;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 
 /**
  * {@code GET …/api/meta.model.json} — everything the React shell needs before its first query.
@@ -184,12 +185,7 @@ public class MetaModel {
     }
 
     private String instanceId() {
-        try {
-            String id = slingSettings.getSlingId();
-            return id == null || id.isBlank() ? "unknown" : id;
-        } catch (RuntimeException exception) {
-            return "unknown";
-        }
+        return InstanceId.stamp(slingSettings);
     }
 
     private String runModes() {

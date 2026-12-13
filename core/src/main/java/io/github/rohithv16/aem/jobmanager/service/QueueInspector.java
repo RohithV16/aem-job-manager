@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 
 /**
  * Answers "why is this job not running?" from the Sling queue API (F2.2).
@@ -136,11 +137,7 @@ public class QueueInspector {
     }
 
     private String localInstance() {
-        try {
-            return slingSettings.getSlingId();
-        } catch (RuntimeException exception) {
-            return null;
-        }
+        return InstanceId.orNull(slingSettings);
     }
 
     private boolean noHandler(String topic) {

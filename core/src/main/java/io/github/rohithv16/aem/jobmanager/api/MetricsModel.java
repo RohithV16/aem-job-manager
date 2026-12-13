@@ -18,6 +18,7 @@ import javax.annotation.PostConstruct;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 
 /**
  * F6.1: {@code GET …/api/metrics.model.json} — the console's own counters as JSON.
@@ -106,11 +107,6 @@ public class MetricsModel {
     }
 
     private String instanceId() {
-        try {
-            String id = slingSettings.getSlingId();
-            return id == null || id.isBlank() ? "unknown" : id;
-        } catch (RuntimeException exception) {
-            return "unknown";
-        }
+        return InstanceId.stamp(slingSettings);
     }
 }
