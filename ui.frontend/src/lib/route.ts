@@ -29,7 +29,7 @@ import { MOTION_PARAM } from './motion';
  * browser is a thin wrapper, so the pure half is unit-tested in `test/route.test.ts`.
  */
 
-export const TABS = ['jobs', 'audit', 'about'] as const;
+export const TABS = ['jobs', 'audit', 'about', 'admin'] as const;
 export type Tab = (typeof TABS)[number];
 export const DEFAULT_TAB: Tab = 'jobs';
 
@@ -106,6 +106,8 @@ export function parseRoute(search: string, hash = ''): RouteState {
   return {
     tab: normalizeTab(tabFromHash(hash)),
     filters: legacyFiltersFromUrl(search) ?? readFilters(),
+    // Decoded exactly once, by `URLSearchParams` itself. Adding a `decodeURIComponent` here would
+    // be a second pass and would turn a `%2F` that belongs to an id into a path separator.
     jobId: normalizeJobId(params.get(JOB_PARAM)),
     view: normalizeView(params.get(VIEW_PARAM)) ?? readStoredView(),
   };
@@ -133,7 +135,30 @@ export function adoptStoredState(search = window.location.search,
     writeStored(MOTION_KEY, urlMotion);
     dropFromUrl(MOTION_PARAM);
   }
+  canonicalizeJobParam();
   return parseRoute(search, hash);
+}
+
+/**
+ * Rewrite the job parameter into its canonical encoding. A link can spell the id raw
+ * (`?job=2026/12/13/…`) or in the form encoding (`+` for a space); both resolve, but the address
+ * bar should hold the one form that survives a copy and a reload, so the entry is rewritten in
+ * place. A canonical link is left alone — no redundant history write.
+ */
+function canonicalizeJobParam(): void {
+  const params = new URLSearchParams(window.location.search);
+  const jobId = normalizeJobId(params.get(JOB_PARAM));
+  if (!jobId) {
+    return;
+  }
+  params.delete(JOB_PARAM);
+  const kept = params.toString();
+  const search = `?${kept ? `${kept}&` : ''}${JOB_PARAM}=${encodeJobId(jobId)}`;
+  if (search === window.location.search) {
+    return;
+  }
+  window.history.replaceState(null, '',
+    `${window.location.pathname}${search}${window.location.hash}`);
 }
 
 function dropFromUrl(name: string): void {
@@ -154,6 +179,19 @@ export function readStoredView(): string | null {
 }
 
 /**
+ * Percent-encode a job id for the address bar, so it stays one opaque parameter value.
+ *
+ * `encodeURIComponent` rather than `URLSearchParams`, because `URLSearchParams` writes the form
+ * encoding: a space becomes `+`, and `+` is also a legal character in an id — the two are then
+ * indistinguishable once anything (an email client, a chat app, a ticket) treats `+` literally.
+ * Slashes (`2026/12/13/13-01-34_153`) have to become `%2F` either way: a raw one would end the
+ * value for every consumer that splits the query string itself.
+ */
+export function encodeJobId(id: string): string {
+  return encodeURIComponent(id);
+}
+
+/**
  * Write a route back to a query string, replacing only the parameters the console owns. `base` is
  * the current search, so unrelated parameters — `mock` — survive a filter change or a job open.
  * Returns `?…` or `''` when everything is default.
@@ -168,8 +206,10 @@ export function serializeRoute(route: RouteState, base = ''): string {
   params.delete(VIEW_PARAM);
   params.delete('motion');
   const jobId = normalizeJobId(route.jobId);
-  if (jobId) params.set(JOB_PARAM, jobId);
-  const query = params.toString();
+  const kept = params.toString();
+  // The job id is appended by hand so it keeps `encodeJobId`'s encoding instead of the form
+  // encoding `toString()` would apply to it.
+  const query = jobId ? `${kept ? `${kept}&` : ''}${JOB_PARAM}=${encodeJobId(jobId)}` : kept;
   return query ? `?${query}` : '';
 }
 

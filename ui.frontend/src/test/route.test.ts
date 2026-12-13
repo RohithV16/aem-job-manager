@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import {
   DEFAULT_TAB,
   defaultRoute,
+  encodeJobId,
   normalizeJobId,
   normalizeTab,
   normalizeView,
@@ -120,3 +121,82 @@ describe('route contract', () => {
     expect(params.has('motion')).toBe(false);
   });
 });
+
+/**
+ * A real Sling job id is a date path — `2026/12/13/13-01-34_153` — so it has to cross the address
+ * bar as one opaque value: percent-encoded when written, decoded exactly once when read. Anything
+ * else and a reload or a pasted link lands on a different id, or on no job at all.
+ */
+describe('the open job in the address bar', () => {
+  const SLASH_ID = '2026/12/13/13-01-34_153';
+  const ENCODED = '?job=2026%2F12%2F13%2F13-01-34_153';
+
+  const base = (patch: Partial<RouteState> = {}): RouteState => ({
+    ...defaultRoute,
+    filters: { ...defaultFilters },
+    ...patch,
+  });
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html');
+  });
+
+  it('percent-encodes a job id that carries slashes', () => {
+    expect(encodeJobId(SLASH_ID)).toBe('2026%2F12%2F13%2F13-01-34_153');
+    // Written by hand, not by `URLSearchParams`: a raw slash would end the value for every
+    // consumer that splits the query string itself, and `?job=2026/12/13/…` is not a link.
+    expect(serializeRoute(base({ jobId: SLASH_ID }))).toBe(ENCODED);
+  });
+
+  it('round-trips a slash id through the address bar', () => {
+    const search = serializeRoute(base({ jobId: SLASH_ID }));
+    expect(parseRoute(search).jobId).toBe(SLASH_ID);
+    // Idempotent: re-writing what was parsed produces the same address, so a reload cannot drift.
+    expect(serializeRoute(parseRoute(search))).toBe(search);
+  });
+
+  it('decodes the job id exactly once', () => {
+    // A double-encoded link names an id that does not exist. Decoding it a second time here would
+    // quietly make it resolve to a real job, which is worse than showing it as unresolvable.
+    const twice = `?job=${encodeURIComponent(encodeURIComponent(SLASH_ID))}`;
+    expect(parseRoute(twice).jobId).toBe(encodeURIComponent(SLASH_ID));
+    expect(parseRoute(twice).jobId).not.toBe(SLASH_ID);
+  });
+
+  it('keeps a space and a plus apart, so a copied link is not read as another id', () => {
+    const spaced = 'import job_1';
+    expect(serializeRoute(base({ jobId: spaced }))).toBe('?job=import%20job_1');
+    expect(parseRoute('?job=import%20job_1').jobId).toBe(spaced);
+    // The form encoding's `+` still reads as a space (a link written by the old writer), which is
+    // exactly why the console never writes one.
+    expect(parseRoute('?job=import+job_1').jobId).toBe(spaced);
+  });
+
+  it('writes the encoded id with the router and resolves it again after a reload', () => {
+    const { result, unmount } = renderHook(() => useRoute());
+    act(() => result.current.openJob(SLASH_ID));
+
+    expect(window.location.search).toBe(ENCODED);
+    expect(result.current.route.jobId).toBe(SLASH_ID);
+    unmount();
+
+    // The reload: a fresh controller reading the address bar that was just written.
+    const reloaded = renderHook(() => useRoute());
+    expect(reloaded.result.current.route.jobId).toBe(SLASH_ID);
+    expect(window.location.search).toBe(ENCODED);
+  });
+
+  it('rewrites a link that spelled the id raw, so the address bar holds one form', () => {
+    window.history.replaceState(null, '', `/content/aem-job-manager/dashboard.html?job=${SLASH_ID}`);
+
+    const { result } = renderHook(() => useRoute());
+
+    // The job resolves either way; the point is that the address bar is rewritten to the form that
+    // survives a copy, so the next reload asks for the same thing this load did.
+    expect(result.current.route.jobId).toBe(SLASH_ID);
+    expect(window.location.search).toBe(ENCODED);
+    expect(parseRoute(window.location.search).jobId).toBe(SLASH_ID);
+  });
+});
+

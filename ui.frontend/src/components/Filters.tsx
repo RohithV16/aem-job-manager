@@ -152,6 +152,14 @@ export function FiltersBar({
 
       <div className="ajm-filters__row ajm-filters__row--chips">
         <div className="ajm-chipset" role="group" aria-label="Status">
+          <button
+            type="button"
+            className={`ajm-chip ${filters.states.length === 0 ? 'ajm-chip--active' : ''}`}
+            aria-pressed={filters.states.length === 0}
+            onClick={() => set({ states: [] })}
+          >
+            All
+          </button>
           {JOB_STATES.map((state) => (
             <button
               key={state}

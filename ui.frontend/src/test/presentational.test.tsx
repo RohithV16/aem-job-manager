@@ -5,17 +5,13 @@ import { EmptyState } from '../components/EmptyState';
 import { KpiStrip } from '../components/KpiStrip';
 import { TableSkeleton } from '../components/TableSkeleton';
 import { StatusPill } from '../components/StatusPill';
-import { TriageLane } from '../components/TriageLane';
-import { TrendChart } from '../components/Charts';
 import { TOAST_LIMIT, ToastViewport, type ToastMessage } from '../components/Toast';
 import { LiveRegions, useLiveRegion } from '../components/LiveRegion';
 import { ElevationDialog } from '../components/ElevationDialog';
-import { TableSettings } from '../components/TableSettings';
 import { ViewBar } from '../components/ViewBar';
 import { BUILTIN_VIEWS, allViews, type SavedView, type ViewDef } from '../lib/views';
 import { defaultFilters } from '../lib/urlState';
 import { DEFAULT_COLUMNS } from '../lib/columns';
-import { computeTriageCounts } from '../lib/triage';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -123,72 +119,6 @@ describe('KpiStrip', () => {
     );
     expect(screen.queryByText(/% of tracked/)).toBeNull();
     expect(screen.getAllByText('matching the current filters').length).toBe(6);
-  });
-});
-
-describe('TriageLane', () => {
-  const counts = computeTriageCounts([], {}, Date.now());
-
-  it('says the counts are a window, without repeating the footer’s numbers', () => {
-    render(
-      <TriageLane counts={counts} total={0} loaded={4} available={40} active={null}
-        onFocus={() => undefined} onClear={() => undefined} />,
-    );
-    expect(screen.getByRole('heading', { name: /Needs triage/ })).toBeInTheDocument();
-    expect(screen.getByText(/Counts cover the loaded window/)).toBeInTheDocument();
-    expect(screen.getByText(/load more to widen them/)).toBeInTheDocument();
-    expect(screen.queryByText(/4 of 40/)).toBeNull();
-  });
-
-  it('does not suggest loading more when everything is loaded', () => {
-    render(
-      <TriageLane counts={counts} total={0} loaded={1} available={1} active={null}
-        onFocus={() => undefined} onClear={() => undefined} />,
-    );
-    expect(screen.getByText(/Counts cover the loaded window/)).toBeInTheDocument();
-    expect(screen.queryByText(/load more to widen them/)).toBeNull();
-  });
-
-  it('marks the active refinement, offers a way out, and focuses a bucket', () => {
-    const onFocus = vi.fn();
-    const onClear = vi.fn();
-    render(
-      <TriageLane counts={counts} total={3} loaded={4} available={4} active="failed"
-        onFocus={onFocus} onClear={onClear} />,
-    );
-    expect(screen.getByRole('button', { name: /Finished with a failure/ })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: /No progress observed/ }));
-    expect(onFocus).toHaveBeenCalledWith('no-progress');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Clear refinement' }));
-    expect(onClear).toHaveBeenCalledTimes(1);
-  });
-
-  it('offers no way out when no refinement is applied', () => {
-    render(
-      <TriageLane counts={counts} total={0} loaded={0} available={0} active={null}
-        onFocus={() => undefined} onClear={() => undefined} />,
-    );
-    expect(screen.queryByRole('button', { name: 'Clear refinement' })).toBeNull();
-  });
-});
-
-describe('TrendChart', () => {
-  it('asks for more samples instead of drawing a line through one point', () => {
-    render(<TrendChart history={[{ t: 0, active: 1, queued: 0, failed: 0, finished: 0 }]} metric="active" label="Active" />);
-    expect(screen.getByText('Collecting samples…')).toBeInTheDocument();
-    expect(screen.queryByRole('img')).toBeNull();
-  });
-
-  it('names the series for assistive technology and shows the latest value', () => {
-    const history = [
-      { t: 1, active: 1, queued: 0, failed: 0, finished: 0 },
-      { t: 2, active: 4, queued: 1, failed: 2, finished: 3 },
-    ];
-    const { container } = render(<TrendChart history={history} metric="failed" label="Failed" />);
-    expect(screen.getByRole('img', { name: 'Failed trend' })).toBeInTheDocument();
-    expect(screen.getByText('2', { selector: 'strong' })).toBeInTheDocument();
-    expect(container.querySelector('path.ajm-chart__line--failed')?.getAttribute('d')).toMatch(/^M[\d.]+ [\d.]+/);
   });
 });
 
@@ -341,47 +271,6 @@ describe('ElevationDialog', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
     fireEvent.mouseDown(dialog.parentElement as HTMLElement);
     expect(onCancel).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe('TableSettings', () => {
-  it('offers the available columns, locking the required ones', () => {
-    const { container } = render(
-      <TableSettings
-        available={DEFAULT_COLUMNS}
-        visible={DEFAULT_COLUMNS}
-        density="comfortable"
-        onColumn={() => undefined}
-        onDensity={() => undefined}
-      />,
-    );
-    const boxes = within(container).getAllByRole('checkbox');
-    expect(boxes).toHaveLength(DEFAULT_COLUMNS.length);
-    // The job column is the row's label: hiding it would leave unlabelled rows.
-    const locked = boxes.filter((box) => (box as HTMLInputElement).disabled);
-    expect(locked.length).toBeGreaterThan(0);
-    expect(container.textContent).toContain('always');
-  });
-
-  it('reports a column toggle and a density change', () => {
-    const onColumn = vi.fn();
-    const onDensity = vi.fn();
-    render(
-      <TableSettings
-        available={DEFAULT_COLUMNS}
-        visible={DEFAULT_COLUMNS.filter((id) => id !== 'queue')}
-        density="comfortable"
-        onColumn={onColumn}
-        onDensity={onDensity}
-      />,
-    );
-    const queue = screen.getByRole('checkbox', { name: /Queue/ }) as HTMLInputElement;
-    expect(queue.checked).toBe(false);
-    fireEvent.click(queue);
-    expect(onColumn).toHaveBeenCalledWith('queue', true);
-
-    fireEvent.click(screen.getByRole('radio', { name: 'Compact' }));
-    expect(onDensity).toHaveBeenCalledWith('compact');
   });
 });
 

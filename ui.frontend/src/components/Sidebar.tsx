@@ -1,0 +1,140 @@
+import {
+  FileClock,
+  Info,
+  LayoutList,
+  ListChecks,
+  Menu,
+  ShieldCheck,
+  Timer,
+} from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import type { Meta } from '../api/types';
+
+export type Segment = 'now' | 'scheduled' | 'parked';
+
+/**
+ * The console rail (sidebar).
+ *
+ * One selection, one pill, no nesting: the jobs views sit under VIEW, and the
+ * three pages you open *after* the queue are pinned to the bottom under SYSTEM.
+ * Collapsing it keeps the icons and the current pill, so the content keeps its
+ * width on a small screen.
+ */
+export function Sidebar({
+  meta,
+  tab,
+  segment,
+  counts,
+  collapsed,
+  onToggle,
+  onTab,
+  onSegment,
+}: {
+  meta: Meta;
+  tab: string;
+  segment: Segment;
+  counts: { jobs: number; scheduled: number; parked: number };
+  collapsed: boolean;
+  onToggle: () => void;
+  onTab: (tab: string) => void;
+  onSegment: (segment: Segment) => void;
+}) {
+  const railRef = useRef<HTMLElement>(null);
+
+  /**
+   * The console is embedded under AEM's own header, so anything sized to the viewport (the rail,
+   * the job popup) overhangs by that header's height. Measure it once (and on resize) and publish
+   * it as `--ajm-console-top` for the stylesheet. Measured at mount, before any scroll, so a
+   * sticky rail reports its resting position rather than 0.
+   */
+  useEffect(() => {
+    const el = railRef.current;
+    if (!el) return undefined;
+    const apply = () => {
+      const top = Math.max(0, Math.round(el.getBoundingClientRect().top));
+      document.documentElement.style.setProperty('--ajm-console-top', `${top}px`);
+    };
+    apply();
+    window.addEventListener('resize', apply);
+    return () => window.removeEventListener('resize', apply);
+  }, []);
+  const parked = meta.features?.quarantine === true;
+  const views: Array<{ id: Segment; label: string; icon: typeof LayoutList; count: number }> = [
+    { id: 'now', label: 'Jobs', icon: LayoutList, count: counts.jobs },
+    { id: 'scheduled', label: 'Scheduled', icon: Timer, count: counts.scheduled },
+    ...(parked ? [{ id: 'parked' as Segment, label: 'Parked', icon: FileClock, count: counts.parked }] : []),
+  ];
+  const pages = [
+    ...(meta.capabilities.canViewAudit ? [{ id: 'audit', label: 'Audit', icon: ListChecks }] : []),
+    { id: 'about', label: 'About', icon: Info },
+    { id: 'admin', label: 'Admin', icon: ShieldCheck },
+  ];
+
+  return (
+    <aside
+      ref={railRef}
+      className={`ajm-rail${collapsed ? ' ajm-rail--collapsed' : ''}`}
+      aria-label="Console sections"
+    >
+      <div className="ajm-rail__head">
+        <button
+          type="button"
+          className="ajm-rail__toggle"
+          onClick={onToggle}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!collapsed}
+          aria-controls="ajm-rail-tree"
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          <Menu size={15} aria-hidden="true" />
+        </button>
+        <span className="ajm-rail__avatar" aria-hidden="true">AJM</span>
+        <span className="ajm-rail__brand">
+          <small>Tools</small>
+          <b>{meta.title}</b>
+        </span>
+      </div>
+
+      <nav className="ajm-rail__tree" id="ajm-rail-tree" aria-label="Views">
+        <p className="ajm-rail__label">View</p>
+        {views.map((item) => {
+          const active = tab === 'jobs' && segment === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`ajm-rail__item${active ? ' is-active' : ''}`}
+              aria-current={active ? 'page' : undefined}
+              title={collapsed ? item.label : undefined}
+              onClick={() => onSegment(item.id)}
+            >
+              <item.icon size={15} aria-hidden="true" />
+              <span className="ajm-rail__text">{item.label}</span>
+              {item.count > 0 ? <span className="ajm-rail__count">{item.count}</span> : null}
+            </button>
+          );
+        })}
+      </nav>
+
+      <nav className="ajm-rail__tree ajm-rail__tree--foot" aria-label="System">
+        <p className="ajm-rail__label">System</p>
+        {pages.map((item) => {
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`ajm-rail__item${active ? ' is-active' : ''}`}
+              aria-current={active ? 'page' : undefined}
+              title={collapsed ? item.label : undefined}
+              onClick={() => onTab(item.id)}
+            >
+              <item.icon size={15} aria-hidden="true" />
+              <span className="ajm-rail__text">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </aside>
+  );
+}

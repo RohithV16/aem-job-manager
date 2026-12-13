@@ -68,7 +68,6 @@ import {
 } from '../lib/route';
 import { readDensity, toggleColumn } from '../lib/columns';
 import { refetchLoadedPages, jobsNewSinceStart, nextToken, remainingAvailable } from '../lib/cursor';
-import { isInTriage, hasNoObservedProgress, isRetriesExhausted } from '../lib/triage';
 import { rangeStart, readTab, writeTab } from '../lib/urlState';
 import { scoreMatch } from '../lib/palette';
 import { jobQueryFor } from '../lib/query';
@@ -628,12 +627,6 @@ describe('cursor, triage, columns, url and query edges', () => {
     expect(remainingAvailable(10, 12)).toBe(0);
   });
 
-  it('answers the triage predicates for the shapes a poll can produce', () => {
-    expect(isRetriesExhausted(job({ numberOfRetries: 0 }))).toBe(false);
-    expect(hasNoObservedProgress(job({ state: 'ACTIVE' }))).toBe(false);
-    expect(isInTriage('not-a-bucket' as never, job(), undefined, 0)).toBe(false);
-    expect(isInTriage('exhausted', job({ retryCount: 3, numberOfRetries: 3 }), undefined, 0)).toBe(true);
-  });
 
   it('restores a required column and reads a density that was never stored', () => {
     expect(toggleColumn(['select', 'job', 'actions'], 'select')).toContain('select');

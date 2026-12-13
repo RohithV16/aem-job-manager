@@ -171,16 +171,21 @@ const announcements: string[] = [];
 function Harness({ initialFilters = defaultFilters, initialJobId = null, meta: metaProp, autoRefresh = 0 }: HarnessProps) {
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [jobId, setJobId] = useState<string | null>(initialJobId);
+  // The sidebar owns the segment now; the harness stands in for it.
+  const [segment, setSegment] = useState<'now' | 'scheduled' | 'parked'>('now');
   return (
     <>
+      <nav aria-label="Harness views">
+        <button type="button" onClick={() => setSegment('now')}>Jobs</button>
+        <button type="button" onClick={() => setSegment('scheduled')}>Scheduled</button>
+        <button type="button" onClick={() => setSegment('parked')}>Parked</button>
+      </nav>
       <JobsPage
         meta={metaProp ?? meta()}
         filters={filters}
         onFilters={setFilters}
-        view={null}
-        onApplyView={(next) => setFilters(next)}
+        segment={segment}
         onJobs={() => undefined}
-        onViewsChanged={() => undefined}
         onAnnounce={(message) => announcements.push(message)}
         jobId={jobId}
         onOpenJob={setJobId}
@@ -230,7 +235,7 @@ describe('selecting rows', () => {
     expect(within(strip).getByRole('button', { name: /Queued: 3\./ })).toBeInTheDocument();
     expect(within(strip).getByRole('button', { name: /Active: 2\./ })).toBeInTheDocument();
     // The footer keeps describing the query that was actually run (1 row returned of 3 available).
-    expect(screen.getByText(/1 of 3 jobs loaded/)).toBeInTheDocument();
+    expect(screen.getByText(/Showing 1–\d+ of 3/)).toBeInTheDocument();
   });
 
   it('shows the bulk bar only once something is selected', async () => {
@@ -366,53 +371,16 @@ describe('the confirm dialog', () => {
 });
 
 describe('the list’s own controls', () => {
-  it('sorts from the column header and asks the server for that order', async () => {
+  it('sorts from the sort control and asks the server for that order', async () => {
     renderPage();
     await ready();
-    fireEvent.click(screen.getByRole('button', { name: 'Created' }));
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'created:asc' } });
 
     expect(filters().sort).toBe('created');
-    // Already newest-first, so the first click flips to oldest-first.
     expect(filters().order).toBe('asc');
   });
 
-  it('loads the next page from the footer button', async () => {
-    jobsMock.mockResolvedValue(listResponse({
-      pagination: {
-        returned: 3, available: 300, hasMore: true, nextCursorToken: 'c1', cursorExpired: false,
-        truncated: false, generatedAt: '2026-12-11T09:00:00Z',
-      },
-    }));
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
 
-    // The footer names what the click costs, including the remainder when it is smaller.
-    const loadMore = await screen.findByRole('button', { name: /Load 297 more/ });
-    expect(loadMore).toBeEnabled();
-    fireEvent.click(loadMore);
-    await waitFor(() => expect(jobsMock.mock.calls.some(([params]) => params.cursor === 'c1')).toBe(true));
-  });
-
-  it('groups identical failures and renders the issue table instead of rows', async () => {
-    jobsMock.mockResolvedValue(listResponse({
-      issues: [{
-        fingerprint: 'fp-1', topic: 'com/acme/payments/import', topicLabel: 'Payments Import',
-        count: 4, retained: 3, truncated: false, sampleJobId: 'job-1', sampleMessage: 'Vendor said no',
-      }],
-    }));
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
-
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Group identical failures' }));
-    expect(filters().group).toBe('fingerprint');
-
-    const issues = await screen.findByRole('table', { name: 'Failure groups' });
-    expect(within(issues).getByText('Vendor said no')).toBeInTheDocument();
-    expect(within(issues).getByText('3 of 4 retained')).toBeInTheDocument();
-
-    fireEvent.click(within(issues).getByRole('button', { name: 'Open sample' }));
-    expect(screen.getByTestId('job')).toHaveTextContent('job-1');
-  });
 
   it('explains an empty window and offers to reset the filters', async () => {
     jobsMock.mockResolvedValue(listResponse({ jobs: [], summary: { ...summary, total: 0 } }));
@@ -424,57 +392,8 @@ describe('the list’s own controls', () => {
     expect(filters().states).toEqual([]);
   });
 
-  it('keeps a column choice and a density in this browser', async () => {
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
 
-    // The queue column is on by default, so the first click hides it and the second brings it back.
-    fireEvent.click(screen.getByRole('checkbox', { name: /Queue/ }));
-    expect(window.localStorage.getItem('ajm.instance-1.columns')).not.toContain('queue');
-    fireEvent.click(screen.getByRole('checkbox', { name: /Queue/ }));
-    expect(window.localStorage.getItem('ajm.instance-1.columns')).toContain('queue');
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Compact' }));
-    expect(window.localStorage.getItem('ajm.instance-1.density')).toBe('compact');
-  });
-
-  it('saves and deletes a view for this browser', async () => {
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
-
-    fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
-    fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Vendor incident' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    expect(await screen.findByRole('button', { name: 'Vendor incident' })).toBeInTheDocument();
-    expect(window.localStorage.getItem('ajm.instance-1.views')).toContain('Vendor incident');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Delete view Vendor incident' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Vendor incident' })).toBeNull());
-  });
-
-  it('refines the loaded window from the triage lane and says so', async () => {
-    renderPage();
-    await ready();
-    fireEvent.click(screen.getByRole('button', { name: /Finished with a failure/ }));
-
-    expect(filters().triage).toBe('failed');
-    const refinement = (await screen.findByText(/Refined to/)).closest('p') as HTMLElement;
-    expect(refinement).toHaveTextContent(/of \d+ loaded jobs match/);
-    // The refinement is applied in the browser and says so.
-    expect(refinement).toHaveTextContent(/applied in the browser/);
-    fireEvent.click(within(refinement).getByRole('button', { name: /Show all/ }));
-    expect(filters().triage).toBe('');
-  });
-
-  it('turns the change announcer off for this instance', async () => {
-    renderPage();
-    await ready();
-    const toggle = screen.getByRole('checkbox', { name: 'Announce changes' });
-    expect(toggle).toBeChecked();
-    fireEvent.click(toggle);
-    expect(window.localStorage.getItem('ajm.instance-1.announce')).toBe('off');
-  });
 
   it('opens a job from the table and comes back to the list', async () => {
     renderPage();
@@ -484,6 +403,19 @@ describe('the list’s own controls', () => {
     expect(screen.getByTestId('job')).toHaveTextContent('job-1');
     // The route now names the job, so the list is replaced by the detail.
     await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' });
+
+    // The popup lives on the body, not inside the list: AEM's transformed layout panel would
+    // otherwise scope its fixed backdrop to the content area.
+    const dialog = screen.getByRole('dialog', { name: 'Job detail' });
+    expect(dialog.closest('.ajm-dialog')?.parentElement).toBe(document.body);
+    // The list is still there behind it - that is the point of the popup.
+    expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument();
+
+    // The escape hatch: the same job as the route's page, with the id unchanged.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open full page' }));
+    expect(screen.queryByRole('dialog', { name: 'Job detail' })).toBeNull();
+    expect(screen.getByTestId('job')).toHaveTextContent('job-1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Back to jobs/ }));
     await waitFor(() => expect(screen.getByTestId('job')).toBeEmptyDOMElement());

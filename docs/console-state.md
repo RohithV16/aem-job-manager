@@ -7,7 +7,7 @@ Where the console keeps what the operator has set, and what the URL is allowed t
 | In the URL | In `localStorage` |
 | --- | --- |
 | `?job=<job id>` — the open job | the 17 filter dimensions (below) |
-| `#/audit`, `#/about` — the tab (a fragment, not a parameter) | the selected triage view (`view`) |
+| `#/audit`, `#/about`, `#/admin` — the page (a fragment, not a parameter) | the selected saved view (`view`) |
 | `?mock` — a development flag | the motion preference |
 
 The rule the console follows: **the address bar names what you are looking at; storage remembers how

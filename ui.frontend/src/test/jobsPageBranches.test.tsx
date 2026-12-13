@@ -6,7 +6,6 @@ import type {
   ActionResponse, ListResponse, Meta, QuarantineRecord, ScheduledJob, Summary,
 } from '../api/types';
 import { JobsPage } from '../components/JobsPage';
-import { BUILTIN_VIEWS } from '../lib/views';
 import { defaultFilters, type Filters } from '../lib/urlState';
 import { capabilities, job } from './fixtures';
 
@@ -139,29 +138,34 @@ afterEach(() => {
 interface HarnessProps {
   initialFilters?: Filters;
   initialJobId?: string | null;
-  initialView?: string | null;
   meta?: Meta;
   shellMotion?: 'full' | 'subtle' | 'off';
 }
 
 function Harness({
-  initialFilters = defaultFilters, initialJobId = null, initialView = null, meta: metaProp,
+  initialFilters = defaultFilters, initialJobId = null, meta: metaProp,
   shellMotion,
 }: HarnessProps) {
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [jobId, setJobId] = useState<string | null>(initialJobId);
-  const [view, setView] = useState<string | null>(initialView);
   const [refreshSignal, setRefreshSignal] = useState(0);
+  // The sidebar owns the segment now; the harness stands in for it.
+  const [segment, setSegment] = useState<'now' | 'scheduled' | 'parked'>('now');
+  const [counts, setCounts] = useState({ jobs: 0, scheduled: 0, parked: 0 });
   const content = (
     <>
+      <nav aria-label="Harness views">
+        <button type="button" onClick={() => setSegment('now')}>Jobs{counts.jobs ? ` ${counts.jobs}` : ''}</button>
+        <button type="button" onClick={() => setSegment('scheduled')}>Scheduled{counts.scheduled ? ` ${counts.scheduled}` : ''}</button>
+        <button type="button" onClick={() => setSegment('parked')}>Parked{counts.parked ? ` ${counts.parked}` : ''}</button>
+      </nav>
       <JobsPage
         meta={metaProp ?? meta()}
         filters={filters}
         onFilters={setFilters}
-        view={view}
-        onApplyView={(next, nextView) => { setFilters(next); setView(nextView); }}
+        segment={segment}
+        onCounts={setCounts}
         onJobs={() => undefined}
-        onViewsChanged={() => undefined}
         onAnnounce={(message) => announcements.push(message)}
         jobId={jobId}
         onOpenJob={setJobId}
@@ -173,7 +177,6 @@ function Harness({
       />
       <output data-testid="filters">{JSON.stringify(filters)}</output>
       <output data-testid="job">{jobId ?? ''}</output>
-      <output data-testid="view">{view ?? ''}</output>
       <button type="button" onClick={() => setRefreshSignal((value) => value + 1)}>Signal refresh</button>
     </>
   );
@@ -250,7 +253,7 @@ describe('banners for a payload that needs explaining', () => {
     renderPage();
     await screen.findByRole('table', { name: 'Jobs' });
 
-    fireEvent.click(await screen.findByRole('button', { name: /Load 297 more/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Next/ }));
     const notice = await screen.findByText('The list was reset.');
     expect(notice.closest('[data-cursor-notice]')).toHaveAttribute('data-cursor-notice', 'page');
     expect(notice.closest('[data-cursor-notice]')).toHaveTextContent(/reset to page one/);
@@ -631,61 +634,9 @@ describe('a selection wider than the loaded window', () => {
 });
 
 describe('views, triage and the KPI strip wiring', () => {
-  it('applies a saved view and deletes the active one', async () => {
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
 
-    fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
-    fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Vendor incident' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    const view = await screen.findByRole('button', { name: 'Vendor incident' });
-    expect(screen.getByTestId('view')).toHaveTextContent('vendor-incident');
 
-    // Applying it keeps the name in the route.
-    fireEvent.click(view);
-    expect(screen.getByTestId('view')).toHaveTextContent('vendor-incident');
-
-    // Deleting the active view clears the name too.
-    fireEvent.click(screen.getByRole('button', { name: 'Delete view Vendor incident' }));
-    await waitFor(() => expect(screen.getByTestId('view')).toBeEmptyDOMElement());
-  });
-
-  it('keeps the form open with the reason a view cannot be saved', async () => {
-    const stored = Array.from({ length: 12 }, (_, index) => ({
-      id: `saved-${index}`, name: `Saved ${index}`, savedAt: 1, filters: defaultFilters,
-    }));
-    window.localStorage.setItem('ajm.instance-1.views', JSON.stringify(stored));
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
-
-    fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
-    fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'One too many' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Delete a view first');
-  });
-
-  it('drops a view name the table no longer matches', async () => {
-    renderPage({ initialView: BUILTIN_VIEWS[0].id, initialFilters: { ...defaultFilters, q: 'import' } });
-    await waitFor(() => expect(screen.getByTestId('view')).toBeEmptyDOMElement());
-  });
-
-  it('refines the same bucket again to clear it, and clears it from the lane’s own button', async () => {
-    renderPage();
-    await ready();
-    const lane = screen.getByRole('button', { name: /Finished with a failure/ });
-    fireEvent.click(lane);
-    expect(filters().triage).toBe('failed');
-
-    fireEvent.click(screen.getByRole('button', { name: /Finished with a failure/ }));
-    expect(filters().triage).toBe('');
-
-    fireEvent.click(screen.getByRole('button', { name: /Finished with a failure/ }));
-    const refinement = (await screen.findByText(/Refined to/)).closest('p') as HTMLElement;
-    fireEvent.click(within(refinement).getByRole('button', { name: /Show all/ }));
-    expect(filters().triage).toBe('');
-  });
 
   it('toggles one status from the KPI strip and clears every status from the total card', async () => {
     renderPage({ initialFilters: { ...defaultFilters, range: 'all' } });
@@ -702,15 +653,7 @@ describe('views, triage and the KPI strip wiring', () => {
     expect(filters().states).toEqual([]);
   });
 
-  it('explains an empty refinement and offers to clear it', async () => {
-    jobsMock.mockResolvedValue(listResponse({ jobs: [], summary: { ...summary, total: 0 } }));
-    renderPage({ initialFilters: { ...defaultFilters, triage: 'failed' } });
-
-    expect(await screen.findByRole('heading', { name: 'Nothing in this bucket' })).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole('button', { name: /Clear refinement/ }).at(-1) as HTMLElement);
-    expect(filters().triage).toBe('');
   });
-});
 
 describe('lifecycle: first paint, polling and the return to the list', () => {
   it('drops the skeleton without a crossfade when motion is off', async () => {

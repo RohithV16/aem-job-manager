@@ -256,28 +256,34 @@ describe('the shell’s load states', () => {
 /* ── the console itself ───────────────────────────────────────────────────── */
 
 describe('the mounted console', () => {
-  it('renders the header, the tabs and the jobs list', async () => {
+  it('renders the rail, the topbar and the jobs list', async () => {
     renderShell();
 
     expect(await screen.findByRole('table', { name: 'Jobs' })).toBeInTheDocument();
-    const nav = screen.getByRole('navigation', { name: 'Sections' });
-    expect(within(nav).getByRole('button', { name: 'Jobs' })).toHaveAttribute('aria-current', 'page');
-    expect(within(nav).getByRole('button', { name: 'Audit' })).toBeInTheDocument();
-    expect(within(nav).getByRole('button', { name: 'About' })).toBeInTheDocument();
+    const views = screen.getByRole('navigation', { name: 'Views' });
+    expect(within(views).getByRole('button', { name: /Jobs/ })).toHaveAttribute('aria-current', 'page');
+    expect(within(views).getByRole('button', { name: /Scheduled/ })).toBeInTheDocument();
 
-    // Identity and the instance are part of the header, not of the table.
-    expect(screen.getAllByText('test-instance').length).toBeGreaterThan(0);
-    expect(screen.getByText('AEM Job Manager 9.9.9')).toBeInTheDocument();
-    expect(screen.getByText('admin')).toBeInTheDocument();
+    const system = screen.getByRole('navigation', { name: 'System' });
+    expect(within(system).getByRole('button', { name: 'Audit' })).toBeInTheDocument();
+    expect(within(system).getByRole('button', { name: 'About' })).toBeInTheDocument();
+    expect(within(system).getByRole('button', { name: 'Admin' })).toBeInTheDocument();
+
+    // Identity is in the topbar; the instance facts moved to Admin.
+    expect(screen.getAllByText('admin').length).toBeGreaterThan(0);
+    // The rail brands the console with the instance's own title.
+    expect(document.querySelector('.ajm-rail__brand b')).toHaveTextContent('Jobs');
+    expect(document.querySelector('.ajm-crumbs')).toHaveTextContent('Tools');
   });
 
-  it('renders the KPI strip, the triage lane, the views and the filters', async () => {
+  it('renders the counts, the filters and no triage lane', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
     expect(screen.getByRole('region', { name: 'Job summary' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Triage' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Views' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
+    // The lane was removed with the redesign: the table is the console.
+    expect(screen.queryByRole('region', { name: 'Triage' })).toBeNull();
+    expect(screen.queryByText(/24-hour trends/)).toBeNull();
     // The summary is the server's, not the number of rows on screen.
     expect(screen.getByRole('button', { name: /Total: 4/ })).toBeInTheDocument();
   });
@@ -287,10 +293,11 @@ describe('the mounted console', () => {
       capabilities: { ...capabilities, canViewAudit: false, canPurgeAudit: false, role: 'viewer' },
     }));
     renderShell();
-    const nav = await screen.findByRole('navigation', { name: 'Sections' });
-    expect(within(nav).getByRole('button', { name: 'Jobs' })).toBeInTheDocument();
-    expect(within(nav).queryByRole('button', { name: 'Audit' })).toBeNull();
-    expect(within(nav).getByRole('button', { name: 'About' })).toBeInTheDocument();
+    const views = await screen.findByRole('navigation', { name: 'Views' });
+    expect(within(views).getByRole('button', { name: /Jobs/ })).toBeInTheDocument();
+    const system = screen.getByRole('navigation', { name: 'System' });
+    expect(within(system).queryByRole('button', { name: 'Audit' })).toBeNull();
+    expect(within(system).getByRole('button', { name: 'About' })).toBeInTheDocument();
   });
 
   it('shows the break-glass badge while a grant is live', async () => {
@@ -339,14 +346,16 @@ describe('the mounted console', () => {
     await screen.findByRole('table', { name: 'Jobs' });
     const before = shell().getAttribute('data-theme');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle theme' }));
+    fireEvent.click(screen.getByText('Preferences'));
+    fireEvent.click(screen.getByRole('button', { name: /Dark|Light/ }));
     expect(shell().getAttribute('data-theme')).not.toBe(before);
     expect(window.localStorage.getItem('aem.jobmanager.theme')).toBe(shell().getAttribute('data-theme'));
   });
 
-  it('changes the auto-refresh cadence from the header', async () => {
+  it('changes the auto-refresh cadence from the preferences menu', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
+    fireEvent.click(screen.getByText('Preferences'));
     const select = screen.getByLabelText('Auto-refresh');
     fireEvent.change(select, { target: { value: '60' } });
     expect(window.localStorage.getItem('aem.jobmanager.refresh')).toBe('60');
@@ -369,9 +378,32 @@ describe('the address bar owns the view', () => {
     expect(window.location.search).not.toContain('job=');
   });
 
+  it('opens the popup over the list and hands the same job to the full page', async () => {
+    renderShell();
+    // The skeleton shares the table role; the select-all box only exists once rows have landed.
+    await screen.findByRole('checkbox', { name: 'Select all visible jobs' });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open details' })[0]);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Job detail' });
+    // Portalled to the body: AEM's transformed Granite panel would otherwise clip the backdrop.
+    expect(dialog.closest('.ajm-dialog')?.parentElement).toBe(document.body);
+    // The list stays on screen behind the popup, and the route names the job.
+    expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument();
+    const address = window.location.search;
+    expect(address).toContain('job=');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open full page' }));
+
+    // Same job, now as the route's page: the popup closes and the address bar does not change.
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Job detail' })).toBeNull());
+    expect(screen.queryByRole('table', { name: 'Jobs' })).toBeNull();
+    expect(window.location.search).toBe(address);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeInTheDocument();
+  });
+
   it('opens the audit trail from the tab and keeps it in the hash', async () => {
     renderShell();
-    const nav = await screen.findByRole('navigation', { name: 'Sections' });
+    const nav = await screen.findByRole('navigation', { name: 'System' });
     fireEvent.click(within(nav).getByRole('button', { name: 'Audit' }));
 
     expect(await screen.findByRole('heading', { name: 'Audit trail' })).toBeInTheDocument();
@@ -386,7 +418,7 @@ describe('the address bar owns the view', () => {
 
   it('opens the about page from the tab', async () => {
     renderShell();
-    const nav = await screen.findByRole('navigation', { name: 'Sections' });
+    const nav = await screen.findByRole('navigation', { name: 'System' });
     fireEvent.click(within(nav).getByRole('button', { name: 'About' }));
 
     expect(await screen.findByRole('heading', { name: 'About this console' })).toBeInTheDocument();

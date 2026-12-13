@@ -450,32 +450,6 @@ export const JobTable = memo(function JobTable({
                   </div>
                 ) : null}
 
-                {shows('status') ? (
-                  <div
-                    role="cell"
-                    aria-colindex={colIndex('status')}
-                    data-col="status"
-                    aria-label={`Status: ${job.state}`}
-                  >
-                    <StatusPill state={job.state} />
-                    {job.queueState?.suspended ? (
-                      <span
-                        className="ajm-chip ajm-chip--warn"
-                        title={job.queueState.explanation ?? 'Not processing now: the queue is suspended'}
-                      >
-                        queued · suspended
-                      </span>
-                    ) : null}
-                    {job.queueState?.noHandler ? (
-                      <span
-                        className="ajm-chip ajm-chip--warn"
-                        title={job.queueState.explanation ?? 'Not processing now: no registered consumer handles this topic'}
-                      >
-                        no consumer
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
 
                 {shows('sling') ? (
                   <div
@@ -504,6 +478,45 @@ export const JobTable = memo(function JobTable({
                   >
                     <strong>{job.topicLabel}</strong>
                     <span className="ajm-mono" title={job.id}>{shortId(job.id)}</span>
+                  </div>
+                ) : null}
+
+                {shows('status') ? (
+                  <div
+                    role="cell"
+                    aria-colindex={colIndex('status')}
+                    data-col="status"
+                    aria-label={`Status: ${job.state}`}
+                  >
+                    <StatusPill state={job.state} />
+                    {job.queueState?.suspended ? (
+                      <span
+                        className="ajm-chip ajm-chip--warn"
+                        title={job.queueState.explanation ?? 'Not processing now: the queue is suspended'}
+                      >
+                        queued · suspended
+                      </span>
+                    ) : null}
+                    {job.queueState?.noHandler ? (
+                      <span
+                        className="ajm-chip ajm-chip--warn"
+                        title={job.queueState.explanation ?? 'Not processing now: no registered consumer handles this topic'}
+                      >
+                        no consumer
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {shows('topic') ? (
+                  <div
+                    role="cell"
+                    aria-colindex={colIndex('topic')}
+                    data-col="topic"
+                    className="ajm-table__sling"
+                    aria-label={`Topic: ${job.topic}`}
+                  >
+                    <span className="ajm-mono" title={job.topic}>{job.topic}</span>
                   </div>
                 ) : null}
 

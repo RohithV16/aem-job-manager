@@ -4,6 +4,32 @@
 
 First enterprise release of AEM Job Manager.
 
+### Console shell — sidebar, paged table, job popup
+
+- **The console is a rail, not a tab strip.** `Sidebar` owns the navigation: `VIEW` holds Jobs,
+  Scheduled and Parked with the counts the list reports, `SYSTEM` holds Audit, About and the new
+  Admin page. `Topbar` owns the breadcrumb, the saved views, the preferences (theme, cadence,
+  motion, announcements) and the writes chip, so the jobs page starts at the counts instead of
+  spending the fold on chrome.
+- **Admin is a page, not a link.** It lists the instance id, version, profile, tier, run modes and
+  environment, this identity's capabilities and elevation state, the readiness rows, the AEM tool
+  links the instance offers, and the configured limits — all read-only.
+- **The list is one page at a time.** Fixed columns (Job, Status, Topic, Queue, Duration,
+  Progress, actions) with `Previous`/`Next` over the pages the query holds, and `Showing a–b of N`
+  in place of the old "N of M loaded" footer. The 24-hour trend chart, the triage lane, the column
+  chooser and the grouping toggle are removed.
+- **A row click opens the job as a popup**, portalled to `document.body` so AEM's transformed
+  layout panel cannot contain it; Escape and a backdrop click close it, focus returns to the row,
+  and `Open full page` switches to the route's page for the same job. A `?job=` link still opens
+  the page directly.
+- **The open job id is encoded with `encodeURIComponent`** and decoded exactly once, so ids that
+  contain slashes (`2026/12/13/13-01-34_153`) survive the address bar and a reload; a raw-slash
+  link is canonicalised on load.
+- **Viewport-height chrome subtracts the console's own offset.** The rail and the popup measure
+  their distance from the viewport top once and share it as `--ajm-console-top`; embedded under
+  AEM's 48px header they no longer overhang, so the last nav item is reachable and a long detail
+  (30 phases) scrolls under a pinned popup bar.
+
 ### Review fixes — deployment, storage and console ergonomics
 
 - **Cloud Manager builds with JDK 21 again.** `.cloudmanager/java-version` is `21` and the enforcer
