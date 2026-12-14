@@ -451,6 +451,48 @@ describe('the address bar owns the view', () => {
     fireEvent.click(within(banner).getByRole('button', { name: /Retry/ }));
     await waitFor(() => expect(jobsMock.mock.calls.length).toBeGreaterThan(1));
   });
+
+  it('drops the view from the address bar when the operator clears the filters', async () => {
+    window.history.replaceState({}, '', '/?view=running-now&state=ACTIVE&state=QUEUED&range=6h');
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+    expect(new URLSearchParams(window.location.search).get('view')).toBe('running-now');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+    // The view named the preset those filters came from: clearing them clears its id, in the URL
+    // and in the storage a bare visit reads back.
+    await waitFor(() => expect(new URLSearchParams(window.location.search).has('view')).toBe(false));
+    expect(new URLSearchParams(window.location.search).has('state')).toBe(false);
+    expect(window.localStorage.getItem('aem.jobmanager.view') ?? '').not.toContain('running-now');
+  });
+
+  it('lets an operator save a view even when STOP is denied to them', async () => {
+    metaMock.mockResolvedValue(meta({
+      user: { id: 'olga', role: 'operator' },
+      // A topic-scoped operator: may retry, may not stop. `ViewsServlet` only requires the role.
+      capabilities: { ...capabilities, role: 'operator', canStop: false, canViewAudit: false },
+    }));
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+
+    expect(screen.getByRole('button', { name: /Save view/ })).toBeEnabled();
+  });
+
+  it('does not offer a viewer the save control, or a Delete beside a view', async () => {
+    metaMock.mockResolvedValue(meta({
+      user: { id: 'vic', role: 'viewer' },
+      capabilities: {
+        ...capabilities, role: 'viewer', canStop: false, canRetry: false, canRemove: false,
+        canRequeue: false, canViewAudit: false, canPurgeAudit: false, writable: false,
+      },
+    }));
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+
+    expect(screen.getByRole('button', { name: /Save view/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /^Delete view / })).toBeNull();
+  });
 });
 
 /* ── the console's own defaults ───────────────────────────────────────────── */
