@@ -355,6 +355,9 @@ class ReadModelsAemContextTest {
         Map<String, Object> elevation = (Map<String, Object>) model.getData().get("elevation");
         assertEquals(Boolean.FALSE, elevation.get("active"));
         assertEquals(120, elevation.get("maxMinutes"));
+        assertTrue(elevation.containsKey("ticketPattern"),
+                "the dialog needs the rule to hint at a valid ticket");
+        assertNull(elevation.get("ticketPattern"), "no pattern means no client-side rule");
         @SuppressWarnings("unchecked")
         Map<String, Object> features = (Map<String, Object>) model.getData().get("features");
         assertTrue(features.containsKey("stop"), features.keySet().toString());

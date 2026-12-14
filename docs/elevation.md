@@ -70,7 +70,9 @@ missed for two seconds in a way that matters.
   incident still gets the configured maximum rather than an error.
 - `elevationTicketPattern` (optional) is a regular expression the ticket must match, for example
   `^(INC|CHG)-[0-9]+$`. Empty means "not enforced". A non-matching ticket is
-  `400 TICKET_INVALID` before anything is written.
+  `400 TICKET_INVALID` before anything is written. `/api/meta` reports the pattern as
+  `elevation.ticketPattern`, so the dialog can state the rule and refuse an obviously invalid ticket
+  before the round trip — the server still validates and is the authority.
 - `requireReason` / `minReasonLength` apply to elevation exactly as they do to every other write.
 
 ## What it does not do

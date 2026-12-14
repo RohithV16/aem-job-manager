@@ -498,6 +498,7 @@ export default function App() {
         open={elevationOpen}
         maxMinutes={meta.elevation?.maxMinutes ?? 120}
         minReasonLength={meta.limits.minReasonLength}
+        ticketPattern={meta.elevation?.ticketPattern ?? null}
         busy={elevationBusy}
         error={elevationError}
         onCancel={() => setElevationOpen(false)}

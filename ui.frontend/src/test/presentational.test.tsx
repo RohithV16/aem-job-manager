@@ -247,6 +247,32 @@ describe('ElevationDialog', () => {
     expect(options).toEqual(['5 minutes', '15 minutes', '30 minutes']);
   });
 
+  it('refuses a ticket that does not match the configured pattern, and says which rule it breaks', () => {
+    const onConfirm = vi.fn();
+    render(<ElevationDialog open maxMinutes={120} ticketPattern="^(INC|CHG)-[0-9]+$" busy={false}
+      onCancel={() => undefined} onConfirm={onConfirm} />);
+
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'incident' } });
+    fireEvent.change(screen.getByLabelText(/Ticket/), { target: { value: 'oops' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enable writes' }));
+
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('^(INC|CHG)-[0-9]+$');
+  });
+
+  it('submits a ticket that matches, and shows the rule while it is typed', () => {
+    const onConfirm = vi.fn();
+    render(<ElevationDialog open maxMinutes={120} ticketPattern="^(INC|CHG)-[0-9]+$" busy={false}
+      onCancel={() => undefined} onConfirm={onConfirm} />);
+
+    expect(screen.getByText(/requires a ticket that matches/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'incident' } });
+    fireEvent.change(screen.getByLabelText(/Ticket/), { target: { value: 'CHG-42' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enable writes' }));
+
+    expect(onConfirm).toHaveBeenCalledWith(30, 'incident', 'CHG-42');
+  });
+
   it('never renders an empty window list when the maximum is tiny', () => {
     render(<ElevationDialog open maxMinutes={2} busy={false} onCancel={() => undefined} onConfirm={() => undefined} />);
     const options = within(screen.getByLabelText('Window')).getAllByRole('option').map((node) => node.textContent);

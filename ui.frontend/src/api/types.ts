@@ -54,6 +54,8 @@ export interface Elevation {
   actor?: string | null;
   reason?: string | null;
   ticket?: string | null;
+  /** The configured ticket rule (`elevationTicketPattern`), or null when it is not enforced. */
+  ticketPattern?: string | null;
   expiresAt?: string | null;
 }
 

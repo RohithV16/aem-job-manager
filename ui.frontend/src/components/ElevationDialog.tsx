@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { ticketMatches } from '../lib/elevation';
 
 /** The window the dialog offers when the operator has not chosen one. */
 const DEFAULT_MINUTES = 30;
@@ -12,6 +13,7 @@ export function ElevationDialog({
   open,
   maxMinutes,
   minReasonLength = 3,
+  ticketPattern,
   busy,
   error,
   onCancel,
@@ -21,6 +23,8 @@ export function ElevationDialog({
   maxMinutes: number;
   /** The server's `minReasonLength`, so the dialog and the servlet agree. */
   minReasonLength?: number;
+  /** The configured ticket rule, or null when the server does not enforce one. */
+  ticketPattern?: string | null;
   busy: boolean;
   error?: string;
   onCancel: () => void;
@@ -30,6 +34,7 @@ export function ElevationDialog({
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
   const [reason, setReason] = useState('');
   const [ticket, setTicket] = useState('');
+  const [ticketError, setTicketError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
   // The shell passes an inline arrow; keeping it in a ref lets the effect below run on `open` only,
@@ -47,6 +52,7 @@ export function ElevationDialog({
     setMinutes(DEFAULT_MINUTES);
     setReason('');
     setTicket('');
+    setTicketError(null);
   }, [open]);
 
   /** A modal: focus moves in, Tab cannot leave, Escape closes, and focus goes back to the trigger. */
@@ -106,6 +112,19 @@ export function ElevationDialog({
   const windows = offered.length ? offered : [Math.max(5, maxMinutes)];
   const selected = windows.includes(minutes) ? minutes : windows[windows.length - 1];
 
+  /**
+   * Submits only when the optional ticket rule is satisfied. The server still has the last word —
+   * this only saves a round trip and says what shape the ticket needs while it is typed.
+   */
+  const submit = () => {
+    if (!ticketMatches(ticketPattern, ticket.trim())) {
+      setTicketError(`The ticket must match ${ticketPattern}.`);
+      return;
+    }
+    setTicketError(null);
+    onConfirm(selected, reason.trim(), ticket.trim());
+  };
+
   return (
     <div className="ajm-modal-backdrop" role="presentation" onMouseDown={onCancel}>
       <div
@@ -136,13 +155,23 @@ export function ElevationDialog({
             onChange={(event) => setReason(event.target.value)}
             placeholder="Change window, incident id, why writes are needed"
           />
-          <label htmlFor={`${fieldId}-ticket`}>Ticket (optional)</label>
+          <label htmlFor={`${fieldId}-ticket`}>
+            Ticket {ticketPattern ? '' : '(optional)'}
+          </label>
           <input
             id={`${fieldId}-ticket`}
             value={ticket}
+            aria-invalid={ticketError ? true : undefined}
+            aria-describedby={ticketPattern ? `${fieldId}-ticket-hint` : undefined}
             onChange={(event) => setTicket(event.target.value)}
-            placeholder="CHG-1234"
+            placeholder={ticketPattern ? 'INC-1234' : 'CHG-1234'}
           />
+          {ticketPattern ? (
+            <p id={`${fieldId}-ticket-hint`} className="ajm-muted">
+              This instance requires a ticket that matches <code>{ticketPattern}</code>.
+            </p>
+          ) : null}
+          {ticketError ? <p className="ajm-form__error" role="alert">{ticketError}</p> : null}
           <label htmlFor={`${fieldId}-minutes`}>Window</label>
           <select
             id={`${fieldId}-minutes`}
@@ -165,7 +194,7 @@ export function ElevationDialog({
             type="button"
             className="ajm-button"
             disabled={busy || reason.trim().length < Math.max(1, minReasonLength)}
-            onClick={() => onConfirm(selected, reason.trim(), ticket.trim())}
+            onClick={submit}
           >
             {busy ? 'Enabling…' : 'Enable writes'}
           </button>

@@ -136,6 +136,10 @@ public class MetaModel {
             elevationBody.put("ticket", elevationState == null ? null : elevationState.ticket());
             elevationBody.put("expiresAt", elevationState == null || elevationState.expiresAt() == null
                     ? null : elevationState.expiresAt().toString());
+            // The optional ticket rule is configuration the dialog needs: without it the operator
+            // learns the shape of a valid ticket only from a 400 after submitting.
+            java.util.regex.Pattern ticketPattern = settings.elevationTicketPattern();
+            elevationBody.put("ticketPattern", ticketPattern == null ? null : ticketPattern.pattern());
             body.put("elevation", elevationBody);
             // F7.5: the console can render the impersonation banner for the whole session from this
             // block, and the IMS binding is reported whether or not it is enforced.
