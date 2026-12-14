@@ -10,6 +10,7 @@ import type {
   JobActionName,
   JobState,
   ListResponse,
+  Summary,
   Meta,
   SharedView,
   Stats,
@@ -197,26 +198,40 @@ export async function mockMeta(): Promise<Meta> {
   };
 }
 
+/** One job against one query, minus the state filter when `params.states` is undefined. */
+function inWindow(job: Job, params: JobQueryParams): boolean {
+  if (params.states?.length) {
+    // GIVEN_UP / DROPPED narrow the FAILED bucket by raw Sling state, matching the server.
+    const raw = params.states.filter((state) => state === 'GIVEN_UP' || state === 'DROPPED');
+    const buckets = params.states.filter((state) => state !== 'GIVEN_UP' && state !== 'DROPPED');
+    if (buckets.length && !buckets.includes(job.state)) return false;
+    if (raw.length && !raw.some((state) => state === job.slingState)) return false;
+  }
+  if (params.topics?.length && !params.topics.includes(job.topic)) return false;
+  if (params.vendor && job.vendorId !== params.vendor) return false;
+  if (params.scope === 'ootb' && job.topic.startsWith('com/')) return false;
+  if (params.scope === 'custom' && !job.topic.startsWith('com/')) return false;
+  if (params.q) {
+    const needle = params.q.toLowerCase();
+    const haystack = `${job.id} ${job.topic} ${job.topicLabel} ${job.queue ?? ''} ${job.resultMessage ?? ''}`.toLowerCase();
+    if (!haystack.includes(needle)) return false;
+  }
+  return true;
+}
+
+function countsOf(subset: Job[]): Summary {
+  return {
+    total: subset.length,
+    active: subset.filter((job) => job.state === 'ACTIVE').length,
+    queued: subset.filter((job) => job.state === 'QUEUED').length,
+    succeeded: subset.filter((job) => job.state === 'SUCCEEDED').length,
+    failed: subset.filter((job) => job.state === 'FAILED').length,
+    stopped: subset.filter((job) => job.state === 'STOPPED').length,
+  };
+}
+
 export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
-  const filtered = jobs.filter((job) => {
-    if (params.states?.length) {
-      // GIVEN_UP / DROPPED narrow the FAILED bucket by raw Sling state, matching the server.
-      const raw = params.states.filter((state) => state === 'GIVEN_UP' || state === 'DROPPED');
-      const buckets = params.states.filter((state) => state !== 'GIVEN_UP' && state !== 'DROPPED');
-      if (buckets.length && !buckets.includes(job.state)) return false;
-      if (raw.length && !raw.some((state) => state === job.slingState)) return false;
-    }
-    if (params.topics?.length && !params.topics.includes(job.topic)) return false;
-    if (params.vendor && job.vendorId !== params.vendor) return false;
-    if (params.scope === 'ootb' && job.topic.startsWith('com/')) return false;
-    if (params.scope === 'custom' && !job.topic.startsWith('com/')) return false;
-    if (params.q) {
-      const needle = params.q.toLowerCase();
-      const haystack = `${job.id} ${job.topic} ${job.topicLabel} ${job.queue ?? ''} ${job.resultMessage ?? ''}`.toLowerCase();
-      if (!haystack.includes(needle)) return false;
-    }
-    return true;
-  });
+  const filtered = jobs.filter((job) => inWindow(job, params));
   const limit = params.limit ?? 100;
   // The mock honours the cursor as a plain offset token, so infinite scrolling can be exercised
   // without a server. The real API's token is opaque; the client only round-trips it.
@@ -224,17 +239,14 @@ export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
   const cursor = Number.isFinite(requested) && requested > 0 ? requested : 0;
   const page = filtered.slice(cursor, cursor + limit);
   const hasMore = cursor + page.length < filtered.length;
-  const summary = {
-    total: filtered.length,
-    active: filtered.filter((job) => job.state === 'ACTIVE').length,
-    queued: filtered.filter((job) => job.state === 'QUEUED').length,
-    succeeded: filtered.filter((job) => job.state === 'SUCCEEDED').length,
-    failed: filtered.filter((job) => job.state === 'FAILED').length,
-    stopped: filtered.filter((job) => job.state === 'STOPPED').length,
-  };
+  const summary = countsOf(filtered);
+  // The server sends the window's facet counts *before* the state filter; the strip prints these,
+  // so the mock has to produce them too or the strip hides in every mock-mode session.
+  const stateCounts = countsOf(jobs.filter((job) => inWindow(job, { ...params, states: undefined })));
   return {
     jobs: page,
     summary,
+    stateCounts,
     topicGroups: {
       custom: Object.fromEntries(topics.filter((topic) => topic.topic.startsWith('com/')).map((topic) => [topic.topic, topic.label])),
       ootb: Object.fromEntries(topics.filter((topic) => !topic.topic.startsWith('com/')).map((topic) => [topic.topic, topic.label])),

@@ -94,9 +94,11 @@ export function ElevationDialog({
       }
     };
 
-    document.addEventListener('keydown', onKey);
+    // Capture, not bubble — see ConfirmDialog: the AEM shell's body-level keydown handler stops
+    // the event before it reaches `document`, which left Escape dead in this dialog.
+    document.addEventListener('keydown', onKey, true);
     return () => {
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
       const target = opener.current as HTMLElement | null;
       if (target?.isConnected) target.focus();
     };
@@ -192,7 +194,7 @@ export function ElevationDialog({
           </button>
           <button
             type="button"
-            className="ajm-button"
+            className="ajm-button ajm-button--primary"
             disabled={busy || reason.trim().length < Math.max(1, minReasonLength)}
             onClick={submit}
           >

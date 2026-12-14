@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ViewBar } from '../components/ViewBar';
+import { MOTION_MS } from '../lib/motion';
 import {
   allViews,
   applyViewFilters,
@@ -238,5 +239,85 @@ describe('saving a team view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(screen.getByRole('alert')).toHaveTextContent('Give the view a name.');
+  });
+});
+
+describe('a view that has just been saved announces itself', () => {
+  const vendorX: SavedView = {
+    id: 'vendor-x',
+    name: 'Vendor X',
+    filters: { ...defaultFilters, vendor: 'x' },
+    savedAt: 3,
+  };
+
+  it('tints the new view, once, and nothing else in the bar', () => {
+    const { rerender } = render(bar());
+    // The bar's own contents are not news.
+    expect(document.querySelectorAll('[data-fresh]')).toHaveLength(0);
+
+    rerender(bar({ views: allViews([personal, vendorX], sharedViewDefs(shared)) }));
+
+    const fresh = [...document.querySelectorAll('[data-fresh="true"]')];
+    expect(fresh).toHaveLength(1);
+    expect(fresh[0]).toHaveTextContent('Vendor X');
+    // The pill it wraps is still the same control; the marker decorates it, it does not replace it.
+    expect(fresh[0].querySelector('.ajm-views__button')).toHaveTextContent('Vendor X');
+  });
+
+  it('clears the marker rather than leaving a permanent "new" state', () => {
+    vi.useFakeTimers();
+    const { rerender } = render(bar());
+    rerender(bar({ views: allViews([personal, vendorX], sharedViewDefs(shared)) }));
+    expect(document.querySelectorAll('[data-fresh="true"]')).toHaveLength(1);
+
+    act(() => { vi.advanceTimersByTime(MOTION_MS.flash); });
+    expect(document.querySelectorAll('[data-fresh]')).toHaveLength(0);
+    vi.useRealTimers();
+  });
+
+  it('restarts the tint when a second view is saved while the first is still fresh', () => {
+    vi.useFakeTimers();
+    const { rerender } = render(bar());
+    rerender(bar({ views: allViews([personal, vendorX], sharedViewDefs(shared)) }));
+    act(() => { vi.advanceTimersByTime(MOTION_MS.flash / 2); });
+
+    const vendorY: SavedView = { ...vendorX, id: 'vendor-y', name: 'Vendor Y' };
+    rerender(bar({ views: allViews([personal, vendorX, vendorY], sharedViewDefs(shared)) }));
+    // The second arrival takes over the tint rather than leaving the first one to clear it early.
+    const fresh = [...document.querySelectorAll('[data-fresh="true"]')];
+    expect(fresh).toHaveLength(1);
+    expect(fresh[0]).toHaveTextContent('Vendor Y');
+
+    act(() => { vi.advanceTimersByTime(MOTION_MS.flash); });
+    expect(document.querySelectorAll('[data-fresh]')).toHaveLength(0);
+    vi.useRealTimers();
+  });
+
+  it('does not mark a rename or an overwrite — the same view did not arrive', () => {
+    const { rerender } = render(bar());
+    rerender(bar({ views: allViews([{ ...personal, name: 'My desk (renamed)' }], sharedViewDefs(shared)) }));
+    expect(document.querySelectorAll('[data-fresh]')).toHaveLength(0);
+  });
+
+  it('does not mark a new built-in preset', () => {
+    const { rerender } = render(bar());
+    const extraPreset = {
+      id: 'preset-x', name: 'Preset X', description: 'A preset', builtin: true, filters: defaultFilters,
+    };
+    rerender(bar({ views: [...allViews([personal], sharedViewDefs(shared)), extraPreset] }));
+    expect(document.querySelectorAll('[data-fresh]')).toHaveLength(0);
+  });
+
+  it('still marks the new view when the OS asks for less motion — as a tint, not a movement', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('prefers-reduced-motion: reduce'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const { rerender } = render(bar());
+    rerender(bar({ views: allViews([personal, vendorX], sharedViewDefs(shared)) }));
+    expect(document.querySelectorAll('[data-fresh="true"]')).toHaveLength(1);
+    vi.unstubAllGlobals();
   });
 });

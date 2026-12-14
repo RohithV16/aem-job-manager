@@ -226,7 +226,12 @@
 
     <section class="card">
       <h2 class="card__title">Properties <span class="count">allowlisted, redacted</span></h2>
-      <table class="kv"><tbody id="properties"></tbody></table>
+      <table class="kv">
+        <thead>
+          <tr><th scope="col">Property</th><th scope="col">Value</th></tr>
+        </thead>
+        <tbody id="properties"></tbody>
+      </table>
     </section>
 
   </div>
@@ -517,7 +522,7 @@
   var props = document.getElementById('properties');
   Object.keys(job.properties).forEach(function (key) {
     var row = document.createElement('tr');
-    var th = document.createElement('th'); th.textContent = key;
+    var th = document.createElement('th'); th.scope = 'row'; th.textContent = key;
     var td = document.createElement('td');
     var value = job.properties[key];
     if (/key|secret|token|password/i.test(key) && value && String(value).length > 6) {

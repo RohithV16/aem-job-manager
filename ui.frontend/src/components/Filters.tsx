@@ -100,7 +100,7 @@ export function FiltersBar({
         />
 
         <label className="ajm-field ajm-field--search">
-          <span className="ajm-sr-only">Search jobs</span>
+          <span className="ajm-field__label">Search</span>
           <Search size={15} className="ajm-field__icon" />
           <input
             type="search"
@@ -151,40 +151,62 @@ export function FiltersBar({
       </div>
 
       <div className="ajm-filters__row ajm-filters__row--chips">
-        <div className="ajm-chipset" role="group" aria-label="Status">
-          <button
-            type="button"
-            className={`ajm-chip ${filters.states.length === 0 ? 'ajm-chip--active' : ''}`}
-            aria-pressed={filters.states.length === 0}
-            onClick={() => set({ states: [] })}
-          >
-            All
-          </button>
-          {JOB_STATES.map((state) => (
+        {/* This row is the console's only state control (the KPI strip reports, it no longer
+            filters), so it names itself, names its clear, and explains its raw sub-states in
+            visible text instead of a `title` only a mouse can reach. */}
+        <div className="ajm-status-filter">
+          <div className="ajm-chipset" role="group" aria-labelledby="ajm-status-legend">
+            {/* One visible legend for the whole row: an aria-only group name left the chips reading
+                as an unlabelled tab strip next to fields that all carry a label. */}
+            <span className="ajm-chipset__legend ajm-field__label" id="ajm-status-legend">Status</span>
+            {/* `All` is the clear, and the only chip that clears. Its accessible name says what it
+                clears; its click empties the state set and touches no other filter. */}
             <button
-              key={state}
               type="button"
-              className={`ajm-chip ${filters.states.includes(state) ? 'ajm-chip--active' : ''}`}
-              aria-pressed={filters.states.includes(state)}
-              onClick={() => toggleState(state)}
+              className={`ajm-chip ${filters.states.length === 0 ? 'ajm-chip--active' : ''}`}
+              aria-pressed={filters.states.length === 0}
+              aria-label="All states (clears the status filter)"
+              onClick={() => set({ states: [] })}
             >
-              {stateLabel(state)}
+              All
             </button>
-          ))}
-          <span className="ajm-chipset__separator" aria-hidden />
-          <span className="ajm-chipset__label">Failed family</span>
-          {RAW_STATES.map((state) => (
-            <button
-              key={state}
-              type="button"
-              className={`ajm-chip ajm-chip--raw ${filters.states.includes(state) ? 'ajm-chip--active' : ''}`}
-              aria-pressed={filters.states.includes(state)}
-              title={`Filter by the raw Sling state ${stateLabel(state)}`}
-              onClick={() => toggleState(state)}
-            >
-              {stateLabel(state)}
-            </button>
-          ))}
+            {JOB_STATES.map((state) => (
+              <button
+                key={state}
+                type="button"
+                className={`ajm-chip ${filters.states.includes(state) ? 'ajm-chip--active' : ''}`}
+                aria-pressed={filters.states.includes(state)}
+                onClick={() => toggleState(state)}
+              >
+                <span className={`ajm-dot ajm-dot--${state.toLowerCase()}`} aria-hidden="true" />
+                {stateLabel(state)}
+              </button>
+            ))}
+            {/* Given up and Dropped are not two more peers of Active/Queued: they narrow FAILED by
+                raw Sling state, so they sit in their own named group under a visible family label.
+                Each chip keeps a self-describing name and points at the hint below. */}
+            <div className="ajm-chipset__family" role="group" aria-labelledby="ajm-status-family">
+              <span className="ajm-chipset__family-label ajm-field__label" id="ajm-status-family">Failed family</span>
+              {RAW_STATES.map((state) => (
+                <button
+                  key={state}
+                  type="button"
+                  className={`ajm-chip ajm-chip--raw ${filters.states.includes(state) ? 'ajm-chip--active' : ''}`}
+                  aria-pressed={filters.states.includes(state)}
+                  aria-label={`Filter by the raw Sling state ${stateLabel(state)}`}
+                  aria-describedby="ajm-status-hint"
+                  onClick={() => toggleState(state)}
+                >
+                  {stateLabel(state)}
+                </button>
+              ))}
+            </div>
+          </div>
+          {/* The explanation that used to hide in a `title`: visible, one line, and reachable by
+              keyboard and screen reader through the chips' aria-describedby. */}
+          <p className="ajm-chipset__hint ajm-hint" id="ajm-status-hint">
+            Given up and Dropped narrow the Failed bucket by raw Sling state.
+          </p>
         </div>
         <div className="ajm-filters__meta">
           {/* The matching total is printed by the KPI strip and the table footer; repeating it here
@@ -269,16 +291,20 @@ function TopicPicker({
   };
 
   return (
-    <div className="ajm-topic-picker" ref={root}>
+    <div className="ajm-topic-picker ajm-field ajm-field--inline" ref={root}>
+      {/* The label sits above the control like every other field in the row; the button's
+          accessible name is the label plus the current value, so a screen reader still hears
+          "Topics, All topics" rather than only the value. */}
+      <span className="ajm-field__label" id="ajm-topics-label">Topics</span>
       <button
         type="button"
-        className={`ajm-field ajm-field--button ${open ? 'ajm-field--open' : ''}`}
+        className={`ajm-field--button ${open ? 'ajm-field--open' : ''}`}
         aria-expanded={open}
         aria-haspopup="listbox"
+        aria-labelledby="ajm-topics-label ajm-topics-value"
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="ajm-field__label">Topics</span>
-        <span className="ajm-field__value">
+        <span className="ajm-field__value" id="ajm-topics-value">
           {selected.length === 0 ? 'All topics' : selected.length === 1 ? topics.find((topic) => topic.topic === selected[0])?.label ?? selected[0] : `${selected.length} selected`}
         </span>
         <ChevronDown size={14} />

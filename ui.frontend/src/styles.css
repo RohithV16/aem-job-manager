@@ -15,7 +15,7 @@
   --ajm-border-strong: #d0d5dd;
   --ajm-text: #101828;
   --ajm-muted: #475467;
-  --ajm-faint: #667085;
+  --ajm-faint: #5a6678;
   --ajm-accent: #175cd3;
   --ajm-accent-soft: #eff4ff;
   --ajm-accent-ink: #ffffff;
@@ -31,6 +31,19 @@
   --ajm-radius: 8px;
   --ajm-shadow: 0 1px 2px rgb(16 24 40 / 4%);
   --ajm-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Type ramp. Six steps, and nothing outside them: the file used to carry fifteen ad-hoc sizes
+     (8, 9, 9.5, 10, 10.5, 10.56, 11, 11.44, 11.5, 12, 12.5, 13, 13.33, 13.5, 19px), which read as
+     one mushy size at normal viewing distance and pushed functional text below the legibility
+     floor. --ajm-fs-2xs is the floor: functional text (labels, pills, data, controls) never
+     renders smaller than 11px, body copy is 13px, and the head steps carry the hierarchy that
+     fifteen near-identical sizes could not. */
+  --ajm-fs-2xs: 11px;
+  --ajm-fs-xs: 12px;
+  --ajm-fs-sm: 13px;
+  --ajm-fs-md: 15px;
+  --ajm-fs-lg: 18px;
+  --ajm-fs-xl: 20px;
 
   /* Motion grammar (F4.1). These tokens are the only durations and easings
      allowed anywhere in this file — see docs/motion.md. Both themes inherit
@@ -56,6 +69,34 @@
 
   /* The row height the density control writes; the virtualizer measures the result. */
   --ajm-row-h: 3.5rem;
+
+  /* A surface that floats over the page (the selection bar): the console's one elevation above
+     `--ajm-shadow`, which is a hairline. */
+  --ajm-shadow-raised: 0 8px 28px rgb(16 24 40 / 18%);
+
+  /* Overlay layers. AEM's shell header owns z-index 10010, so the console's overlays clear it
+     instead of sitting inside the shell's own stacking order — at 1000/1100 the scrim painted
+     *under* the header, leaving the AEM chrome bright and clickable over an open dialog. Order:
+     popup, command palette (⌘K still opens over the popup), confirm scrim (a confirm opened from
+     the popup must cover it), toasts (a result announced from a dialog stays readable). */
+  --ajm-z-popup: 10020;
+  --ajm-z-palette: 10030;
+  --ajm-z-scrim: 10040;
+  --ajm-z-toast: 10050;
+
+  /* The job log is always dark, in both themes: a log pane that follows a light theme is the one
+     surface an operator reads for minutes at a time. Declared here so the rule that paints it
+     carries no literal hex of its own. */
+  --ajm-log-bg: #0b0e14;
+  --ajm-log-ink: #c9d7ef;
+}
+
+/* The page behind the console. `<html>`/`<body>` sit *outside* the shell's token scope, so these
+   two colours cannot come from `--ajm-bg` — they are declared once here, in the only place they
+   are allowed to exist, and the two rules that paint the page reference them. */
+:root {
+  --ajm-page-bg: #f7f8fa;
+  --ajm-page-bg-dark: #0b0e14;
 }
 
 /* The console's own card. Layout only — the tokens above already apply to `.ajm-shell`. */
@@ -66,17 +107,28 @@
   background: var(--ajm-bg);
   color: var(--ajm-text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  font-size: 13px;
+  font-size: var(--ajm-fs-sm);
   line-height: 1.45;
   font-feature-settings: "tnum" 1, "cv05" 1;
   -webkit-font-smoothing: antialiased;
+  /* The rail's own width, so a viewport-fixed overlay can still line up with the content column
+     (the selection bar). `:has()` reads the rail's state; a shell without a rail owns the page. */
+  --ajm-rail-w: 232px;
+}
+
+.ajm-shell:has(.ajm-rail--collapsed) {
+  --ajm-rail-w: 56px;
+}
+
+.ajm-shell:not(:has(.ajm-rail)) {
+  --ajm-rail-w: 0px;
 }
 
 /* Portalled nodes get the console's type as well as its tokens: AEM's own font must not leak in. */
 .ajm-portal {
   color: var(--ajm-text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  font-size: 13px;
+  font-size: var(--ajm-fs-sm);
   line-height: 1.45;
   font-feature-settings: "tnum" 1, "cv05" 1;
   -webkit-font-smoothing: antialiased;
@@ -112,6 +164,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   --ajm-stopped: #98a2b3;
   --ajm-stopped-soft: #1c232d;
   --ajm-shadow: 0 1px 2px rgb(0 0 0 / 35%);
+  --ajm-shadow-raised: 0 10px 32px rgb(0 0 0 / 55%);
 }
 
 .ajm-shell *,
@@ -138,6 +191,26 @@ html:has(.ajm-shell--dark) .ajm-portal {
   margin: 0;
 }
 
+/* A control that sets no type of its own falls back to the user agent's 13.3333px — a size no step
+   of the ramp owns. Inheriting keeps every button, input and select on the shell's own scale. */
+.ajm-shell button,
+.ajm-shell input,
+.ajm-shell select,
+.ajm-shell textarea,
+.ajm-portal button,
+.ajm-portal input,
+.ajm-portal select,
+.ajm-portal textarea {
+  font: inherit;
+}
+
+/* <small> must land on the ramp too: unstyled it renders at the browser's 13.3333px, a size no
+   step of the scale owns. The rail brand overrides it further down. */
+.ajm-shell small,
+.ajm-portal small {
+  font-size: var(--ajm-fs-xs);
+}
+
 .ajm-shell a:not(.ajm-button) {
   color: var(--ajm-accent);
   text-decoration: none;
@@ -150,7 +223,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-shell code,
 .ajm-mono {
   font-family: var(--ajm-mono);
-  font-size: 0.88em;
+  font-size: var(--ajm-fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -206,13 +279,13 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: var(--ajm-muted);
   font-family: var(--ajm-mono);
   font-weight: 650;
-  font-size: 9px;
+  font-size: var(--ajm-fs-2xs);
   letter-spacing: 0.06em;
 }
 
 .ajm-breadcrumb {
   color: var(--ajm-faint);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   line-height: 1.3;
 }
 
@@ -224,7 +297,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 17px;
+  font-size: var(--ajm-fs-lg);
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -235,7 +308,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   gap: 7px;
   margin-top: 1px;
   color: var(--ajm-muted);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   flex-wrap: wrap;
 }
 
@@ -255,7 +328,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 5px;
   background: var(--ajm-surface-2);
   color: var(--ajm-muted);
-  font-size: 10px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 550;
   letter-spacing: 0.02em;
 }
@@ -280,7 +353,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-updated {
   color: var(--ajm-muted);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   white-space: nowrap;
 }
 
@@ -289,7 +362,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   align-items: center;
   padding: 2px 7px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 650;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -314,7 +387,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: var(--ajm-muted);
   padding: 8px 10px;
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--ajm-fs-sm);
   font-weight: 550;
   cursor: pointer;
 }
@@ -362,7 +435,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-page-heading h1 {
-  font-size: 18px;
+  font-size: var(--ajm-fs-lg);
   font-weight: 600;
 }
 
@@ -370,7 +443,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   margin-top: 3px;
   color: var(--ajm-muted);
   max-width: 820px;
-  font-size: 12.5px;
+  font-size: var(--ajm-fs-sm);
 }
 
 .ajm-page-heading__actions {
@@ -385,7 +458,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   gap: 12px;
   padding: 20px 24px 0;
   color: var(--ajm-faint);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   max-width: 1680px;
   margin: 0 auto;
 }
@@ -398,7 +471,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-kpis {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   border: 1px solid var(--ajm-border);
   border-radius: var(--ajm-radius);
   background: var(--ajm-surface);
@@ -418,32 +491,25 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: inherit;
   text-align: left;
   font: inherit;
-  cursor: pointer;
 }
 
 .ajm-kpi:first-child {
   border-left: 0;
 }
 
-.ajm-kpi:hover {
-  background: var(--ajm-surface-2);
-}
-
-.ajm-kpi--selected {
-  background: var(--ajm-accent-soft);
-  box-shadow: inset 0 -2px 0 var(--ajm-accent);
-}
+/* A count, not a control (F3): no hover, no press, no bar. The status chips are the one state
+   filter; a cell here that could be clicked was a second control with a second vocabulary. */
 
 .ajm-kpi__label {
   color: var(--ajm-muted);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
 }
 
 .ajm-kpi__value {
-  font-size: 16px;
+  font-size: var(--ajm-fs-lg);
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.15;
@@ -460,7 +526,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
      tooltip and in the button's aria-label, where it does not cost a row of vertical space. */
   display: none;
   color: var(--ajm-faint);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   white-space: nowrap;
 }
 
@@ -480,7 +546,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   cursor: pointer;
   list-style: none;
   color: var(--ajm-text);
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   font-weight: 550;
 }
 
@@ -501,7 +567,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-trends > summary small {
   color: var(--ajm-muted);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 400;
 }
 
@@ -558,7 +624,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   align-items: center;
   gap: 10px;
   color: var(--ajm-muted);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   flex-wrap: wrap;
 }
 
@@ -604,7 +670,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   align-items: center;
   gap: 4px;
   color: var(--ajm-muted);
-  font-size: 10px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -615,7 +681,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: var(--ajm-fs-sm);
 }
 
 .ajm-field input,
@@ -630,7 +696,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: var(--ajm-surface);
   color: var(--ajm-text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--ajm-fs-sm);
   outline: none;
 }
 
@@ -644,6 +710,17 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-select-inline select:focus {
   border-color: var(--ajm-accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ajm-accent) 18%, transparent);
+}
+
+/* The halo above is 18% alpha: over a white field it blends to ~#D5E2F7, about 1.3:1, under the
+   3:1 WCAG 1.4.11 asks of a focus indicator. Give text fields the same ring the buttons carry so
+   the required-reason field — the one the commit is gated on — is as visible as the buttons. */
+.ajm-field input:focus-visible,
+.ajm-field select:focus-visible,
+.ajm-field textarea:focus-visible,
+.ajm-select-inline select:focus-visible {
+  outline: 2px solid var(--ajm-accent);
+  outline-offset: 1px;
 }
 
 .ajm-field__icon {
@@ -681,23 +758,32 @@ html:has(.ajm-shell--dark) .ajm-portal {
   min-height: 28px;
   padding: 2px 6px;
   border-radius: 5px;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-chipset {
   display: flex;
+  align-items: center;
   gap: 4px;
   flex-wrap: wrap;
 }
 
+.ajm-chipset__legend {
+  margin-right: 4px;
+}
+
 .ajm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
   border: 1px solid var(--ajm-border);
   background: var(--ajm-surface);
   color: var(--ajm-muted);
   border-radius: 5px;
-  padding: 3px 8px;
+  padding: 4px 9px;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
   cursor: pointer;
 }
 
@@ -706,9 +792,74 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-color: var(--ajm-border-strong);
 }
 
-.ajm-chip--active {
-  background: var(--ajm-accent-soft);
+/* The status column: the chip set, then the sentence that explains its raw sub-states. */
+.ajm-status-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* F2: Given up and Dropped are not two more peers of Active/Queued — they narrow FAILED by raw
+   Sling state — so they sit in their own well, with their own label, inside the status column. The
+   well is the subordinate treatment: a full 1px border on its own tinted surface. (A one-sided
+   accent bar on a rounded box reads as decoration, and is the pattern this console bans.) */
+.ajm-chipset__family {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--ajm-border);
+  border-radius: 6px;
+  background: var(--ajm-surface-3);
+}
+
+/* The family's name, in the console's label voice and a step below the chip text it labels. */
+.ajm-chipset__family-label {
+  color: var(--ajm-faint);
+  font-size: var(--ajm-fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* The explanation that used to hide in a `title`. It is the chips' `aria-describedby` target, so it
+   is always in the layout, never `display: none`. Scoped to beat `.ajm-hint` (13px) further down the
+   file: this line is a caption, not body copy. */
+.ajm-status-filter .ajm-chipset__hint {
+  margin: 4px 0 0;
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-xs);
+}
+
+/* F2: a raw Sling state is a narrower claim than a bucket, so it reads as one: smaller, dashed,
+   muted. `.ajm-chip--active` below still wins when one is selected. Scoped past `.ajm-shell button
+   { font: inherit }` (13px), which out-specifies a bare `.ajm-chip--raw`. */
+.ajm-chipset .ajm-chip--raw {
+  padding: 2px 7px;
+  border-style: dashed;
+  background: transparent;
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-2xs);
+}
+
+/* A raw chip that is selected is a selected filter, so it takes the active look whole — dashed and
+   muted would read as "not applied". */
+.ajm-chipset .ajm-chip--raw.ajm-chip--active {
+  border-style: solid;
   border-color: color-mix(in srgb, var(--ajm-accent) 40%, var(--ajm-border));
+  background: var(--ajm-accent-soft);
+  color: var(--ajm-accent);
+  font-weight: 600;
+}
+
+.ajm-chip--active {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--ajm-accent) 40%, var(--ajm-border));
+  background: var(--ajm-accent-soft);
   color: var(--ajm-accent);
   font-weight: 600;
 }
@@ -733,7 +884,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: transparent;
   color: var(--ajm-accent);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
   cursor: pointer;
   padding: 0;
 }
@@ -743,7 +894,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 4px;
   background: var(--ajm-surface-3);
   color: var(--ajm-muted);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-topic-picker {
@@ -781,7 +932,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: transparent;
   color: var(--ajm-text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--ajm-fs-sm);
   outline: none;
 }
 
@@ -802,7 +953,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: var(--ajm-text);
   text-align: left;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   cursor: pointer;
 }
 
@@ -819,7 +970,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: block;
   color: var(--ajm-faint);
   font-family: var(--ajm-mono);
-  font-size: 10px;
+  font-size: var(--ajm-fs-2xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -846,7 +997,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   padding: 16px;
   color: var(--ajm-muted);
   text-align: center;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
 /* Buttons ----------------------------------------------------------------- */
@@ -861,7 +1012,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border: 1px solid transparent;
   border-radius: 6px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   font-weight: 550;
   cursor: pointer;
   white-space: nowrap;
@@ -966,7 +1117,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 6px;
   background: var(--ajm-surface);
   color: var(--ajm-text);
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-banner > div {
@@ -1001,7 +1152,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: var(--ajm-surface);
   color: var(--ajm-text);
   font-family: var(--ajm-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-empty {
@@ -1029,14 +1180,14 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-empty h3 {
-  font-size: 14px;
+  font-size: var(--ajm-fs-md);
   font-weight: 600;
 }
 
 .ajm-empty p {
   color: var(--ajm-muted);
   max-width: 480px;
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-empty__action {
@@ -1081,13 +1232,23 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 /* Specificity note: the base `.ajm-table__row` is declared later and is absolute,
-   so the skeleton row must out-specify it to sit in flow. */
-.ajm-table--skeleton .ajm-table__row--skeleton {
+   so the skeleton row must out-specify it to sit in flow. The grid rule that makes the live rows
+   span their full track set also applies here, so the placeholder is held to the box it is
+   standing in for — a skeleton wider than the table it replaces is not shape-matched. */
+.ajm-table--jobs.ajm-table--skeleton .ajm-table__row--skeleton {
   position: static;
   transform: none !important;
   height: var(--ajm-row-h);
   min-height: var(--ajm-row-h);
+  min-width: 0;
   cursor: default;
+}
+
+/* The placeholder's header sits outside the scroller, so it has to match the box rather than the
+   row grid's full track set. */
+.ajm-table--jobs.ajm-table--skeleton .ajm-table__header {
+  position: static;
+  min-width: 0;
 }
 
 .ajm-skeleton__bar {
@@ -1140,18 +1301,12 @@ html:has(.ajm-shell--dark) .ajm-portal {
   overflow: hidden;
 }
 
-/* Keep the header and the virtual rows in one horizontal scroller. */
+/* The scroller owns both axes. The header lives inside it (see JobTable), so the header and the
+   rows travel together horizontally — a header left outside slid away from its own columns. Nothing
+   on the table clips: the tracks are wider than the box at mid widths, and `overflow-x: hidden`
+   here used to hide Progress and Actions instead of offering the scrollbar that reaches them. */
 .ajm-table--jobs {
-  overflow-x: auto;
-}
-
-.ajm-table--jobs .ajm-table__header,
-.ajm-table--jobs .ajm-table__row {
-  min-width: 1120px;
-}
-
-.ajm-table--jobs .ajm-table__scroll {
-  overflow-x: visible;
+  overflow: hidden;
 }
 
 .ajm-table__header,
@@ -1160,14 +1315,23 @@ html:has(.ajm-shell--dark) .ajm-portal {
   gap: 10px;
   align-items: center;
   padding: 0 12px;
+  /* The grid's min-content size is the sum of its tracks plus the gaps and the padding — 1050 + 80
+     + 24 with the default nine columns. `min-width` therefore turns "the tracks do not fit" into a
+     horizontal scroll on `.ajm-table__scroll` instead of clipping the last two columns, without
+     hard-coding a pixel width that a different column set would falsify. */
+  min-width: min-content;
 }
 
+/* The header is the only fixed reference in a list that scrolls in both directions. */
 .ajm-table__header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   height: 32px;
   border-bottom: 1px solid var(--ajm-border);
-  background: var(--ajm-surface-2);
+  background: var(--ajm-surface);
   color: var(--ajm-muted);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 650;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -1184,6 +1348,19 @@ html:has(.ajm-shell--dark) .ajm-portal {
   max-height: 640px;
 }
 
+/* Audit cells truncate instead of overflowing their track. The two flexible tracks are
+   `minmax(0, 1fr)` (see `AUDIT_GRID` in AuditView), which only holds if the cell may shrink below
+   its content: a grid item's default `min-width: auto` re-inflates the track it sits in. Every
+   clipping cell carries a `title`, so the ellipsis costs nothing a hover cannot restore, and the
+   action pill (widest: 132 px) fits the 140 px track instead of bleeding into Outcome. */
+.ajm-table--audit .ajm-table__header > [role="columnheader"],
+.ajm-table--audit .ajm-table__row > [role="cell"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ajm-table__body {
   position: relative;
 }
@@ -1196,7 +1373,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-bottom: 1px solid var(--ajm-border);
   background: var(--ajm-surface);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-table__row:hover {
@@ -1226,7 +1403,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   padding: 0 12px;
   border-bottom: 1px solid var(--ajm-border);
   background: var(--ajm-surface);
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
   pointer-events: none;
 }
 
@@ -1252,6 +1429,48 @@ html:has(.ajm-shell--dark) .ajm-portal {
   outline-offset: -2px;
 }
 
+/* F5: the empty state sits *in* the table, under the real column header — not below the whole
+   workspace, where it used to paint at y≈936 in a 900 px viewport. The empty table has no rows to
+   line up with, so its header is a wrapping name list rather than nine tracks: the names cannot be
+   clipped, and its grid would otherwise force a scrollbar on a table that has nothing to scroll. */
+.ajm-table--empty .ajm-table__header {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  height: auto;
+  min-height: 32px;
+  min-width: 0;
+  padding: 8px 12px;
+}
+
+.ajm-table--empty .ajm-table__header > [role="columnheader"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The one row in an empty table ignores `--ajm-cols`: it is not a grid line, it is the slot the
+   guidance fills. As a grid row it would be laid into the first track — 40 px wide — and the
+   message would be a one-character column. */
+.ajm-table__empty {
+  display: block;
+  padding: 24px;
+}
+
+.ajm-table__empty > [role="cell"] {
+  display: block;
+}
+
+/* The table is already a bordered surface: the guidance inside it is not a second card. */
+.ajm-table__empty .ajm-empty {
+  border: 0;
+  background: transparent;
+  padding: 24px 16px;
+}
+
 .ajm-table__topic {
   display: flex;
   flex-direction: column;
@@ -1267,7 +1486,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-table__topic span {
   color: var(--ajm-faint);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-table__actions {
@@ -1276,13 +1495,120 @@ html:has(.ajm-shell--dark) .ajm-portal {
   gap: 1px;
 }
 
+/* F18: the checkbox's hit area. The track is 40 px (see `lib/columns.ts`); inside it the label —
+   not the 16 px box — is what the pointer hits, in a row that is 44–56 px tall. The geometry also
+   lives inline on the label in JobTable today; the rule below is the same geometry in one place, so
+   removing that `style` object (JobTable.tsx:493-500) changes nothing. */
+.ajm-table__select {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.ajm-table__select-hit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 40px;
+  margin: 0;
+  cursor: pointer;
+}
+
+/* The header band is 32 px tall, so the select-all's padded hit area fills the cell (40 × 31)
+   rather than reserving the row's 40 px, which would overhang the sticky header. */
+.ajm-table__header .ajm-table__select-hit {
+  min-height: 24px;
+  height: 100%;
+}
+
+/* F6/F7: ages and durations are figures, not prose: tabular, and quieter than the topic they
+   belong to. */
+.ajm-table__time {
+  color: var(--ajm-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A topic and a queue are single unbreakable tokens (`com/example/payments/import`). Without a
+   clip they paint past their own track and over the column beside them — a 195 px token in a
+   188 px track already reached into the queue's gutter. Each one ellipsises inside its track
+   instead; the full value stays in the cell's `title`. */
+.ajm-table__row > [data-col="queue"],
+.ajm-table__row > [data-col="topic"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ajm-table__sling > .ajm-mono {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* F17: the orphan marker and the suspended / no-consumer chips are focusable, so each one needs a
+   ring that does not clip against the cell. */
+.ajm-table__note {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.ajm-table__note:focus-visible {
+  outline: 2px solid var(--ajm-accent);
+  outline-offset: 2px;
+}
+
+/* The status cell carries a pill and up to three explanations: one line, wrapping, never a stack of
+   chips that pushes the row taller than its density. */
+.ajm-table__row [data-col="status"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* F8: a terminal row prints the phase it reached instead of a percentage. The tone is the state's,
+   so "failed at 2/4" reads as a failure before the words are read. */
+.ajm-progress-note {
+  display: block;
+  overflow: hidden;
+  color: var(--ajm-muted);
+  /* 12px, not the 11px a caption would take: this is a sentence ("failed at 2/4 · Replication"), and
+     a sentence at 11px reads as fine print next to the 12px cells around it. */
+  font-size: var(--ajm-fs-xs);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ajm-progress-note[data-state="ACTIVE"],
+.ajm-progress-note[data-state="QUEUED"] {
+  color: var(--ajm-accent);
+}
+
+.ajm-progress-note[data-state="SUCCEEDED"] {
+  color: var(--ajm-success);
+}
+
+.ajm-progress-note[data-state="FAILED"] {
+  color: var(--ajm-danger);
+}
+
+.ajm-progress-note[data-state="STOPPED"] {
+  color: var(--ajm-stopped);
+}
+
 .ajm-table-footer {
   display: flex;
   justify-content: space-between;
   gap: 12px;
   padding: 1px 2px;
   color: var(--ajm-muted);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   flex-wrap: wrap;
 }
 
@@ -1293,9 +1619,16 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-table input[type="checkbox"] {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   accent-color: var(--ajm-accent);
+}
+
+/* A checkbox is a control like any other: the browser's 1 px UA ring in a table of 2 px accent
+   rings reads as an unfocused cell. */
+.ajm-table input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--ajm-accent);
+  outline-offset: 2px;
 }
 
 /* Pills, progress, states ------------------------------------------------- */
@@ -1306,7 +1639,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   gap: 5px;
   padding: 2px 6px;
   border-radius: 4px;
-  font-size: 9.5px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 650;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -1336,7 +1669,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 3px;
   background: var(--ajm-surface-3);
   color: var(--ajm-muted);
-  font-size: 10px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 550;
 }
 
@@ -1344,7 +1677,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 10px;
+  font-size: var(--ajm-fs-2xs);
   color: var(--ajm-muted);
 }
 
@@ -1357,7 +1690,9 @@ html:has(.ajm-shell--dark) .ajm-portal {
   min-width: 40px;
   height: 4px;
   border-radius: 999px;
-  background: var(--ajm-surface-3);
+  /* A 0% row is a real reading, so the empty track has to be visible against the row: surface-3
+     was within a hair of the row background and the bar disappeared. */
+  background: var(--ajm-border);
   overflow: hidden;
 }
 
@@ -1395,7 +1730,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   min-width: 28px;
   text-align: right;
   font-family: var(--ajm-mono);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-badge {
@@ -1404,7 +1739,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 999px;
   background: var(--ajm-surface-3);
   color: var(--ajm-muted);
-  font-size: 9.5px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 600;
 }
 
@@ -1418,7 +1753,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border: 1px solid color-mix(in srgb, var(--ajm-accent) 30%, var(--ajm-border));
   border-radius: 6px;
   background: var(--ajm-accent-soft);
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   flex-wrap: wrap;
 }
 
@@ -1443,31 +1778,12 @@ html:has(.ajm-shell--dark) .ajm-portal {
   padding: 1px 5px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--ajm-accent) 14%, transparent);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   font-variant-numeric: tabular-nums;
 }
 
 .ajm-bulkbar__count:empty {
   display: none;
-}
-
-/* "3 of 5 selected can be retried · first blocked: …" */
-.ajm-bulkbar__note {
-  flex-basis: 100%;
-  color: var(--ajm-muted);
-  font-size: 11px;
-}
-
-/* Why an action is missing on the job detail header (F1.2). */
-.ajm-actionnote {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 8px;
-  border: 1px dashed var(--ajm-border-strong);
-  border-radius: 5px;
-  color: var(--ajm-faint);
-  font-size: 11.5px;
-  cursor: help;
 }
 
 /* Job log and properties -------------------------------------------------- */
@@ -1480,10 +1796,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   padding: 10px 12px;
   border-radius: 6px;
   border: 1px solid var(--ajm-border);
-  background: #0b0e14;
-  color: #c9d7ef;
+  background: var(--ajm-log-bg);
+  color: var(--ajm-log-ink);
   font-family: var(--ajm-mono);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1497,7 +1813,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-props {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-props th,
@@ -1524,8 +1840,9 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-modal-backdrop {
   position: fixed;
   inset: 0;
-  /* Above the job popup (1000): a confirm opened from the popup must cover it, not sit behind. */
-  z-index: 1100;
+  /* Above the job popup and the palette, and above the shell's header (see --ajm-z-scrim): a
+     confirm opened from the popup must cover it, not sit behind it. */
+  z-index: var(--ajm-z-scrim);
   display: grid;
   place-items: center;
   padding: 20px;
@@ -1560,19 +1877,97 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: var(--ajm-danger);
 }
 
+/* The elevator gate's title sits in a header, not the body: without a rule of its own it fell back
+   to the UA's 1.5em of the shell's 13px (19.5px/700) — a size no step of the ramp owns, and bolder
+   than the confirm dialog's own heading. */
+.ajm-modal__header h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--ajm-fs-md);
+  font-weight: 600;
+}
+
 .ajm-modal__body h2 {
-  font-size: 15px;
+  font-size: var(--ajm-fs-md);
   font-weight: 600;
 }
 
 .ajm-modal__body p {
   margin-top: 3px;
   color: var(--ajm-muted);
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-modal__body .ajm-field {
   margin-top: 10px;
+}
+
+/* F14: the row this dialog is about, when several rows carry the same label. Mono, quieter than
+   the heading, one line. */
+.ajm-modal__identity {
+  margin-top: 3px;
+  color: var(--ajm-muted);
+  font-family: var(--ajm-mono);
+  font-size: var(--ajm-fs-2xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* F13: the field states the rule, and why the submit button is still disabled. */
+.ajm-field__requirement {
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-2xs);
+  font-weight: 500;
+}
+
+.ajm-field__help {
+  display: block;
+  margin-top: 2px;
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-xs);
+}
+
+.ajm-modal__hint {
+  margin-top: 2px;
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-xs);
+}
+
+/* F15/F25: the dry run. A status block, not a warning banner: the summary says what will happen
+   first, then the rows that will be skipped, listed compactly under it. */
+.ajm-plan {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--ajm-border);
+  border-radius: 6px;
+  background: var(--ajm-surface-2);
+}
+
+/* Out-specifies `.ajm-modal__body p`: the summary is the plan's headline, not body copy. */
+.ajm-plan .ajm-plan__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ajm-text);
+  font-size: var(--ajm-fs-xs);
+  font-weight: 550;
+}
+
+.ajm-plan .ajm-plan__blocked {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-2xs);
+}
+
+.ajm-plan__blocked code {
+  color: var(--ajm-text);
+  font-family: var(--ajm-mono);
 }
 
 .ajm-modal__actions {
@@ -1590,7 +1985,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 5px;
   background: var(--ajm-danger-soft);
   color: var(--ajm-danger);
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
 /* Charts ------------------------------------------------------------------ */
@@ -1608,7 +2003,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   justify-content: space-between;
   align-items: center;
   color: var(--ajm-muted);
-  font-size: 9.5px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1617,7 +2012,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-chart figcaption strong {
   color: var(--ajm-text);
-  font-size: 15px;
+  font-size: var(--ajm-fs-md);
   letter-spacing: -0.02em;
 }
 
@@ -1652,7 +2047,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-chart__axis {
   fill: var(--ajm-faint);
-  font-size: 8px;
+  font-size: var(--ajm-fs-2xs);
   font-family: var(--ajm-mono);
 }
 
@@ -1660,7 +2055,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   padding: 32px;
   text-align: center;
   color: var(--ajm-muted);
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
 /* Audit ------------------------------------------------------------------- */
@@ -1672,7 +2067,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 3px;
   background: var(--ajm-surface-3);
   color: var(--ajm-muted);
-  font-size: 9px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1721,7 +2116,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--ajm-fs-sm);
   font-weight: 600;
 }
 
@@ -1738,7 +2133,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   gap: 12px;
   padding: 6px 0;
   border-bottom: 1px solid var(--ajm-border);
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-kv dt {
@@ -1759,7 +2154,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-api-list li {
@@ -1772,18 +2167,45 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-api-list code {
   color: var(--ajm-text);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
+/* A link inside a list row is a target, not inline prose: give it a 24px box. */
+.ajm-api-list a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+}
+
+/* The detail line under a row label is prose, not a micro-label: it holds the 12px body floor. */
 .ajm-api-list span {
   color: var(--ajm-muted);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-xs);
+}
+
+/* Measure. 637 px of column is ~89 characters at 12 px — past the point where the eye reliably
+   returns to the next line. 70ch is the cap; the text keeps the column's left edge, so the panel
+   still lines up with its neighbours. */
+.ajm-panel > p,
+.ajm-api-list li,
+.ajm-api-list span {
+  max-width: 70ch;
+}
+
+/* `pretty` moves the last word up rather than leaving "configuration." alone on its own line at
+   390 px. */
+.ajm-panel p,
+.ajm-api-list span,
+.ajm-empty p {
+  text-wrap: pretty;
 }
 
 .ajm-links a {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 24px;
 }
 
 /* Toasts ------------------------------------------------------------------ */
@@ -1792,8 +2214,9 @@ html:has(.ajm-shell--dark) .ajm-portal {
   position: fixed;
   right: 16px;
   bottom: 16px;
-  /* Above every layer, so a result announced from the popup is still visible over its backdrop. */
-  z-index: 1200;
+  /* Above every layer, so a result announced from the popup or a dialog is still visible over
+     its scrim (see --ajm-z-toast). */
+  z-index: var(--ajm-z-toast);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1810,7 +2233,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: var(--ajm-surface);
   color: var(--ajm-text);
   box-shadow: 0 10px 28px rgb(16 24 40 / 14%);
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
 @keyframes ajm-toast-in {
@@ -1864,7 +2287,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-loading-card h1,
 .ajm-access-card h1 {
-  font-size: 17px;
+  font-size: var(--ajm-fs-lg);
   font-weight: 600;
 }
 
@@ -1872,7 +2295,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-access-card p {
   color: var(--ajm-muted);
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-access-card {
@@ -1911,7 +2334,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-access-groups span {
   color: var(--ajm-muted);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-access-actions {
@@ -1923,18 +2346,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
 /* Responsive -------------------------------------------------------------- */
 
 @media (max-width: 1100px) {
-  .ajm-kpis {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .ajm-kpi:nth-child(4) {
-    border-left: 0;
-  }
-
-  .ajm-kpi:nth-child(n + 4) {
-    border-top: 1px solid var(--ajm-border);
-  }
-
   .ajm-trends__grid {
     grid-template-columns: 1fr;
   }
@@ -1951,24 +2362,27 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 @media (max-width: 720px) {
-  .ajm-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* With the rail collapsed the content column is ~360px: fields stop holding a desktop
+     min-width and the search keeps its own row. */
+  .ajm-field--inline,
+  .ajm-field--button {
+    min-width: 0;
   }
 
-  .ajm-kpi:nth-child(odd) {
-    border-left: 0;
+  .ajm-field--search {
+    min-width: 0;
+    flex-basis: 100%;
   }
 
-  .ajm-kpi:nth-child(n + 3) {
-    border-top: 1px solid var(--ajm-border);
-  }
+  /* The counts' 720 layout is declared at the end of this file, after the 1100 layout it
+     overrides. */
 
   .ajm-about-grid {
     grid-template-columns: 1fr;
   }
 
   .ajm-brand__title {
-    font-size: 15px;
+    font-size: var(--ajm-fs-md);
   }
 
   .ajm-header__actions {
@@ -2008,6 +2422,16 @@ html:has(.ajm-shell--dark) .ajm-portal {
   flex-wrap: wrap;
 }
 
+/* A bar with no verbs says why, in the same pill the list uses for the read-only notice. Kept on
+   one line with an ellipsis so it cannot push the controls it explains out of the bar. */
+.ajm-jobdetail__notice {
+  align-self: center;
+  max-width: 34ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ajm-jobdetail__head {
   display: flex;
   flex-direction: column;
@@ -2023,7 +2447,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-jobdetail__head h1 {
   margin: 0;
-  font-size: 20px;
+  font-size: var(--ajm-fs-xl);
   letter-spacing: -0.01em;
   line-height: 1.25;
 }
@@ -2031,7 +2455,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-jobdetail__topic {
   margin: 0;
   color: var(--ajm-muted);
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   overflow-wrap: anywhere;
 }
 
@@ -2045,7 +2469,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: var(--ajm-surface-2);
   color: var(--ajm-muted);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   cursor: pointer;
 }
 
@@ -2059,7 +2483,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-jobdetail__progress .ajm-progress {
@@ -2095,7 +2519,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-jobdetail__side h2 {
   margin: 0 0 8px;
   color: var(--ajm-muted);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -2123,8 +2547,45 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-jobdetail__result {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
   overflow-wrap: anywhere;
+}
+
+/* F1.2: the actions that did not fit the header. The menu is the console's own `details` menu, so
+   only the body needs the one-column stack the bar's horizontal row cannot give it. */
+.ajm-jobdetail__more {
+  flex: none;
+}
+
+.ajm-jobdetail__more-body {
+  min-width: 260px;
+}
+
+.ajm-jobdetail__more-body-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ajm-jobdetail__more-body-actions .ajm-button {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+/* Why the hidden actions cannot be pressed, under the buttons they explain — refused calls stay
+   visible and explained rather than silently omitted. */
+.ajm-jobdetail__refusals {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ajm-border);
+}
+
+.ajm-jobdetail__refusal {
+  margin: 0;
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-tabs--detail {
@@ -2139,7 +2600,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 999px;
   background: var(--ajm-surface-3);
   color: var(--ajm-muted);
-  font-size: 10px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 650;
   vertical-align: 1px;
 }
@@ -2159,13 +2620,13 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-kv dt {
   flex: 0 0 auto;
   color: var(--ajm-muted);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   white-space: nowrap;
 }
 
 .ajm-kv dd {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
   text-align: right;
   overflow-wrap: anywhere;
 }
@@ -2201,7 +2662,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 6px;
   background: var(--ajm-surface-3);
   color: var(--ajm-muted);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 700;
 }
 
@@ -2214,7 +2675,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-phase-card__body strong {
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -2222,7 +2683,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-phase-card__message {
   color: var(--ajm-muted);
   font-family: var(--ajm-mono);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   overflow-wrap: anywhere;
 }
 
@@ -2230,7 +2691,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   grid-area: status;
   margin-top: 2px;
   color: var(--ajm-muted);
-  font-size: 9.5px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -2300,13 +2761,13 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-jobdetail__progress .ajm-progress__label {
   min-width: 34px;
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   font-weight: 600;
   color: var(--ajm-text);
 }
 
 .ajm-jobdetail__jid {
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
 }
 
 /* Motion grammar (F4.1) ----------------------------------------------------
@@ -2426,6 +2887,80 @@ html:has(.ajm-shell--dark) .ajm-portal {
   to { background-position: 24px 0; }
 }
 
+/* Phase 5 motion ----------------------------------------------------------
+   The pass after F4: settlement on a filter change, the one-shot tint on a KPI
+   cell, and the mount hooks the behaviour agents added (toast exit, plan
+   arrival, commit acknowledgement, a freshly saved view), plus the transitions
+   that had no DOM half — the rail, the KPI underline, chips, discloses.
+
+   Same contract as Phase 4: every duration is a --ajm-t-* token and every curve
+   a --ajm-ease*, everything decorative lives inside the no-preference gate
+   below, and NOTHING here touches `.ajm-table__row`'s `transform` (the
+   virtualizer owns it) or a layout property except the rail's `flex-basis`. */
+
+/* The two settlement keyframes are the list agent's: identical to `ajm-fade-in`/`ajm-row-in` in
+   what they paint, but named for why they run, so a reader of the selector below does not have to
+   guess which of F4's three fades is the settle. */
+@keyframes ajm-settle {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+@keyframes ajm-empty-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ajm-toast-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(4px); }
+}
+
+@keyframes ajm-plan-arrive {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes ajm-commit-live {
+  from { transform: scale(0.98); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ajm-ready-ring, var(--ajm-accent)) 35%, transparent); }
+  to { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+
+@keyframes ajm-view-fresh {
+  from {
+    border-color: color-mix(in srgb, var(--ajm-accent) 55%, var(--ajm-border));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ajm-accent) 35%, transparent);
+  }
+  to {
+    border-color: var(--ajm-border);
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
+/* One entrance for everything that appears *in place*: the distance is a token that the rule owning
+   the element sets (`--ajm-lift`), so the family well travels 2 px, a chip 4 px and the floating
+   selection bar 8 px — each explained by where it sits. Opacity + translate only: no `height`, so
+   nothing below the element is pushed while it arrives. */
+@keyframes ajm-lift-in {
+  from { opacity: 0; transform: translateY(var(--ajm-lift, var(--ajm-d-1))); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* The tint a changed KPI cell flashes, per facet. Colour, not motion — it is the same map the rows
+   already carry (`--ajm-changed-tint`), so the strip tints a moved count in the state's own colour. */
+.ajm-kpi { --ajm-changed-tint: var(--ajm-accent); }
+.ajm-kpi--queued { --ajm-changed-tint: var(--ajm-warning); }
+.ajm-kpi--succeeded { --ajm-changed-tint: var(--ajm-success); }
+.ajm-kpi--failed { --ajm-changed-tint: var(--ajm-danger); }
+
+/* A count that moved is tinted in its own state colour. Colour, not movement: the background
+   transition inside the gate fades it in and out when motion is allowed, and the same rule paints
+   a flat tint when it is not — so the fact survives every motion level, and a poll landing
+   mid-tint cannot restart anything (which is what made the earlier keyframe blink out). */
+.ajm-kpi[data-changed='true'] {
+  background-color: color-mix(in srgb, var(--ajm-changed-tint) 14%, var(--ajm-surface));
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .ajm-table__row--enter {
     animation: ajm-row-in var(--ajm-t-base) var(--ajm-ease);
@@ -2455,6 +2990,160 @@ html:has(.ajm-shell--dark) .ajm-portal {
     opacity: 0;
     transition: opacity var(--ajm-t-base) var(--ajm-ease-out);
   }
+
+  /* --- Settlement after a filter change (list/progress agent) ------------ */
+
+  /* One fade of the whole body, not one per row: the diff marks arrivals and departures in the same
+     render, and a list that re-enters row by row while it is also being replaced reads as a load,
+     not as a filter. Two fades of the same rows are a light show, so the rows drop their own. */
+  .ajm-table-slot[data-settle='true'] .ajm-table__body {
+    animation: ajm-settle var(--ajm-t-base) var(--ajm-ease);
+  }
+
+  /* On a filter change the row diff also reports new ids as arrivals: one fade is a settle,
+     two is a light show. */
+  .ajm-table-slot[data-settle='true'] .ajm-table__row--enter {
+    animation: none;
+  }
+
+  .ajm-table--empty[data-empty-enter='true'] {
+    animation: ajm-empty-in var(--ajm-t-base) var(--ajm-ease);
+  }
+
+  /* --- KPI / toast / plan / views (KPI-toast-confirm agent) -------------- */
+
+  /* A moved count tints in and out through the background transition below; nothing restarts, so a
+     poll landing mid-tint cannot blink the cell. The marker is data — the stylesheet decides
+     whether it moves (colour only, at every motion level). */
+  .ajm-kpi {
+    transition: background-color var(--ajm-t-fast) var(--ajm-ease);
+  }
+
+  .ajm-toast.ajm-toast--out {
+    animation: ajm-toast-out var(--ajm-t-base) var(--ajm-ease-out) forwards;
+    pointer-events: none;
+  }
+
+  .ajm-plan--arrive {
+    animation: ajm-plan-arrive var(--ajm-t-base) var(--ajm-ease-out) 1;
+  }
+
+  .ajm-button[data-ready='true'] {
+    animation: ajm-commit-live var(--ajm-t-base) var(--ajm-ease-out) 1;
+  }
+
+  .ajm-button--danger[data-ready='true'] {
+    --ajm-ready-ring: var(--ajm-danger);
+  }
+
+  .ajm-views__item[data-fresh='true'] .ajm-views__button {
+    animation: ajm-view-fresh var(--ajm-t-flash) var(--ajm-ease-out) 1;
+  }
+
+  /* --- Rail continuity (P1) ---------------------------------------------- */
+
+  /* The one sanctioned layout transition in the file: the rail's `flex-basis` is the content
+     column's continuity, so collapsing the rail reads as the column taking the space back rather
+     than as a 176 px teleport. Nothing else may animate a size. */
+  .ajm-rail {
+    transition: flex-basis var(--ajm-t-slow) var(--ajm-ease);
+  }
+
+  /* Collapsed, the rail's labels are `display: none` — an instant cut while the rail is still at
+     232 px, which reads as the words teleporting ahead of the rail. Inside the gate they stay laid
+     out and fade instead, over the same 240 ms as the width. The label is one line (`nowrap`) and
+     clipped by its own box, so the only thing that changes mid-glide is how much of it fits — it
+     never re-flows onto a second line. The *count* and the avatar stay `display: none`: they are
+     `flex: none` boxes, and restoring them inside a 40 px item would paint them outside the rail. */
+  .ajm-rail.ajm-rail--collapsed .ajm-rail__text {
+    display: block;
+  }
+
+  .ajm-rail--collapsed .ajm-rail__text {
+    opacity: 0;
+  }
+
+  /* Asymmetric on purpose, because the two halves answer different questions. Collapsing, the words
+     leave fast (90 ms): they are gone while the rail is still wide, so the clip never gets to shear
+     a word for most of the glide. Opening, they arrive with the width (240 ms), so each label lands
+     already fully fitted. A transition uses the destination state's declaration, so the collapsed
+     rule above carries the exit and this base rule carries the entrance. */
+  .ajm-rail__text {
+    transition: opacity var(--ajm-t-slow) var(--ajm-ease);
+  }
+
+  .ajm-rail--collapsed .ajm-rail__text {
+    transition: opacity var(--ajm-t-fast) var(--ajm-ease);
+  }
+
+  /* The section labels close by size, so the rows under them are not pushed by 16 px on frame one:
+     the height and the space go with the same 90 ms the words leave in. Opening, both come back with
+     the width (240 ms), matching the labels themselves. */
+  .ajm-rail__label {
+    transition:
+      max-height var(--ajm-t-slow) var(--ajm-ease),
+      margin var(--ajm-t-slow) var(--ajm-ease),
+      opacity var(--ajm-t-slow) var(--ajm-ease);
+  }
+
+  .ajm-rail--collapsed .ajm-rail__label {
+    transition:
+      max-height var(--ajm-t-fast) var(--ajm-ease),
+      margin var(--ajm-t-fast) var(--ajm-ease),
+      opacity var(--ajm-t-fast) var(--ajm-ease);
+  }
+
+  /* --- Status chips (P2) ------------------------------------------------- */
+
+  /* Colour only: a chip that lifted would read as a button that navigates. */
+  .ajm-chip {
+    transition:
+      background-color var(--ajm-t-fast) var(--ajm-ease),
+      border-color var(--ajm-t-fast) var(--ajm-ease),
+      color var(--ajm-t-fast) var(--ajm-ease);
+  }
+
+  /* --- Entrances (P2) ---------------------------------------------------- */
+
+  /* The raw-state well only exists while the status chips offer it, so its entrance is a mount
+     hook: a slow, 2 px arrival that says "the FAILED family just became available" without moving
+     the chips beside it. */
+  .ajm-chipset__family {
+    animation: ajm-lift-in var(--ajm-t-slow) var(--ajm-ease);
+  }
+
+  /* The selection bar is a fixed overlay (see `.ajm-bulkbar-slot`): it rises 8 px into place. It
+     has no exit — clearing the selection unmounts it, and inventing a fade for an element React has
+     already removed would mean keeping dead state alive; the disappearance *is* the acknowledgement.
+   */
+  .ajm-bulkbar-slot[data-active='true'] > .ajm-bulkbar {
+    --ajm-lift: calc(var(--ajm-d-2) + var(--ajm-d-1));
+    animation: ajm-lift-in var(--ajm-t-base) var(--ajm-ease-out);
+  }
+
+  /* The applied view's name, mounted when a view is applied: 4 px and a fade, so the chip reads as
+     arriving next to the list it describes instead of blinking into a reserved slot. */
+  .ajm-view-chip {
+    --ajm-lift: calc(var(--ajm-d-1) * 2);
+    animation: ajm-lift-in var(--ajm-t-base) var(--ajm-ease-out);
+  }
+
+  /* The job detail's overflow menu. The body is the whole disclosure (the actions and the refusals
+     inside it), so one reveal covers it: `[open]` restarts the entrance on each open, and the
+     refusals are not animated a second time on top of their parent. */
+  .ajm-jobdetail__more[open] > .ajm-jobdetail__more-body {
+    animation: ajm-lift-in var(--ajm-t-base) var(--ajm-ease-out);
+  }
+}
+
+/* Block B's reduced-motion half: the meaning stays, the movement goes. A changed count keeps its
+   tint as a flat background, and a freshly saved view keeps its accent border, so both are still
+   distinguishable with every animation off. */
+@media (prefers-reduced-motion: reduce) {
+  .ajm-views__item[data-fresh='true'] .ajm-views__button {
+    border-color: color-mix(in srgb, var(--ajm-accent) 55%, var(--ajm-border));
+    background: var(--ajm-accent-soft);
+  }
 }
 
 /* A finished job has nothing to sweep: a bar that keeps moving after SUCCEEDED
@@ -2475,13 +3164,13 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border: 1px solid color-mix(in srgb, var(--ajm-warning) 38%, var(--ajm-border));
   background: var(--ajm-warning-soft);
   color: var(--ajm-warning);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 550;
   white-space: nowrap;
 }
 
 .ajm-elevation .ajm-link {
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   color: inherit;
   text-decoration: underline;
 }
@@ -2490,7 +3179,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: block;
   margin: 10px 0 3px;
   color: var(--ajm-muted);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 600;
 }
 
@@ -2505,13 +3194,13 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: var(--ajm-surface);
   color: var(--ajm-text);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-form__error {
   margin: 8px 0 0;
   color: var(--ajm-danger);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
 }
 
 /* --- Phase 2: triage surfaces --------------------------------------------------------------- */
@@ -2521,9 +3210,9 @@ html:has(.ajm-shell--dark) .ajm-portal {
   gap: 4px;
   padding: 4px;
   margin: 0 0 16px;
-  border: 1px solid var(--ajm-border, rgba(0, 0, 0, 0.12));
+  border: 1px solid var(--ajm-border);
   border-radius: 10px;
-  background: var(--ajm-surface, rgba(255, 255, 255, 0.6));
+  background: var(--ajm-surface);
 }
 
 .ajm-segment {
@@ -2540,27 +3229,34 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-segment--active {
-  background: var(--ajm-accent, #1473e6);
-  color: #fff;
+  background: var(--ajm-accent);
+  color: var(--ajm-accent-ink);
 }
 
 .ajm-segment__count {
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   padding: 0 5px;
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.12);
+  background: color-mix(in srgb, var(--ajm-text) 12%, transparent);
 }
 
 .ajm-segment--active .ajm-segment__count {
-  background: rgba(255, 255, 255, 0.25);
+  background: color-mix(in srgb, var(--ajm-accent-ink) 25%, transparent);
 }
 
 .ajm-toggle {
   display: inline-flex;
   gap: 8px;
   align-items: center;
-  font-size: 13px;
+  font-size: var(--ajm-fs-sm);
   margin: 8px 0;
+}
+
+/* Same box as the table's row checkboxes: one checkbox size in the console. */
+.ajm-toggle input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--ajm-accent);
 }
 
 .ajm-panel {
@@ -2568,15 +3264,15 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-chip--warn {
-  background: rgba(227, 134, 0, 0.14);
-  color: #8a5200;
-  border: 1px solid rgba(227, 134, 0, 0.35);
+  border: 1px solid color-mix(in srgb, var(--ajm-warning) 35%, transparent);
+  background: var(--ajm-warning-soft);
+  color: var(--ajm-warning);
   margin-left: 4px;
   white-space: nowrap;
 }
 
 .ajm-issues {
-  border: 1px solid var(--ajm-border, rgba(0, 0, 0, 0.12));
+  border: 1px solid var(--ajm-border);
   border-radius: 10px;
   overflow: hidden;
 }
@@ -2591,20 +3287,20 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-issues__head {
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   opacity: 0.7;
-  border-bottom: 1px solid var(--ajm-border, rgba(0, 0, 0, 0.12));
+  border-bottom: 1px solid var(--ajm-border);
 }
 
 .ajm-issues__row + .ajm-issues__row {
-  border-top: 1px solid var(--ajm-border, rgba(0, 0, 0, 0.08));
+  border-top: 1px solid var(--ajm-border);
 }
 
 .ajm-issues__row span.ajm-mono {
   display: block;
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   opacity: 0.75;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2613,7 +3309,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-jobdetail__lineage {
   margin: 6px 0 0;
-  font-size: 13px;
+  font-size: var(--ajm-fs-sm);
   /* No opacity: blending the accent link at 85% drops it to 4.26:1. Muted text carries the
      de-emphasis instead. */
   color: var(--ajm-muted);
@@ -2652,7 +3348,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: var(--ajm-surface);
   color: var(--ajm-muted);
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--ajm-fs-sm);
   cursor: pointer;
   transition: background var(--ajm-t-fast) var(--ajm-ease), color var(--ajm-t-fast) var(--ajm-ease);
 }
@@ -2683,8 +3379,8 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   margin-left: -4px;
   border: 0;
   border-radius: 50%;
@@ -2702,7 +3398,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-views__form {
@@ -2720,7 +3416,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: var(--ajm-surface);
   color: var(--ajm-text);
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--ajm-fs-sm);
 }
 
 .ajm-triage {
@@ -2740,13 +3436,13 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.8125rem;
+  font-size: var(--ajm-fs-sm);
   font-weight: 650;
 }
 
 .ajm-triage__head p {
   color: var(--ajm-muted);
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-triage__total {
@@ -2758,7 +3454,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 999px;
   background: var(--ajm-surface-3);
   color: var(--ajm-muted);
-  font-size: 0.6875rem;
+  font-size: var(--ajm-fs-2xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2781,8 +3477,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   gap: 2px 8px;
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid var(--ajm-border);
-  border-left: 3px solid var(--ajm-border-strong);
+  border: 1px solid var(--ajm-border-strong);
   border-radius: var(--ajm-radius);
   background: var(--ajm-surface);
   color: var(--ajm-text);
@@ -2800,7 +3495,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-triage__count {
   grid-area: count;
   justify-self: end;
-  font-size: 1.125rem;
+  font-size: var(--ajm-fs-lg);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
@@ -2809,20 +3504,20 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-triage__label {
   grid-area: label;
   color: var(--ajm-muted);
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-triage__subset {
   color: var(--ajm-faint);
-  font-size: 0.625rem;
+  font-size: var(--ajm-fs-2xs);
   letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
 }
 
-.ajm-triage__card--danger { border-left-color: var(--ajm-danger); }
-.ajm-triage__card--warning { border-left-color: var(--ajm-warning); }
-.ajm-triage__card--info { border-left-color: var(--ajm-accent); }
+.ajm-triage__card--danger { border-color: var(--ajm-danger); }
+.ajm-triage__card--warning { border-color: var(--ajm-warning); }
+.ajm-triage__card--info { border-color: var(--ajm-accent); }
 .ajm-triage__card--danger svg { color: var(--ajm-danger); }
 .ajm-triage__card--warning svg { color: var(--ajm-warning); }
 .ajm-triage__card--info svg { color: var(--ajm-accent); }
@@ -2862,7 +3557,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: var(--ajm-radius);
   background: var(--ajm-surface-2);
   color: var(--ajm-muted);
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-refinement strong {
@@ -2886,7 +3581,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-top: 1px solid var(--ajm-border);
   background: var(--ajm-surface-2);
   color: var(--ajm-muted);
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-newjobs {
@@ -2907,7 +3602,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: var(--ajm-accent-soft);
   color: var(--ajm-accent);
   font: inherit;
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
   font-weight: 600;
   cursor: pointer;
   box-shadow: var(--ajm-shadow);
@@ -2934,7 +3629,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 6px;
   background: var(--ajm-surface);
   color: var(--ajm-accent);
-  font-size: 0.8125rem;
+  font-size: var(--ajm-fs-sm);
   font-weight: 600;
   transition: top var(--ajm-t-fast) var(--ajm-ease);
 }
@@ -2958,7 +3653,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-crash h1 {
   margin: 0 0 8px;
-  font-size: 1.125rem;
+  font-size: var(--ajm-fs-lg);
 }
 
 .ajm-crash p {
@@ -2973,7 +3668,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 6px;
   background: var(--ajm-surface-3);
   color: var(--ajm-danger);
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2987,6 +3682,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: none;
@@ -3031,30 +3727,69 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 /* Honest selection (F3.5) -------------------------------------------------- */
 
+/* F9: the bar is an overlay, not a row in the flow.
+   It used to be inserted above the table, which pushed the table — and the row that had just been
+   clicked — 67 px down under the cursor, so the second click landed somewhere else. Reserving the
+   space in the flow fixed the jump but left a 68 px empty band between the filters and the list
+   heading that read as a layout bug. The slot therefore keeps no height at all, and the bar floats
+   at the bottom of the viewport while a selection exists: nothing moves, at any width, and the empty
+   band is gone. */
+.ajm-bulkbar-slot {
+  position: relative;
+  display: block;
+  height: 0;
+}
+
+.ajm-bulkbar-slot[data-active="true"] > .ajm-bulkbar {
+  position: fixed;
+  /* The content column, not the viewport: `left` clears the rail, and `margin: auto` centres the
+     bar in what is left. A viewport-centred bar sat over the rail's edge at 1440. */
+  left: calc(var(--ajm-rail-w, 0px) + 16px);
+  right: 16px;
+  bottom: 16px;
+  z-index: 25;
+  max-width: 900px;
+  margin: 0 auto;
+  /* A phone-width bar can wrap to 140 px; past half the viewport it scrolls instead of covering the
+     page it floats over. */
+  max-height: calc(50vh - 32px);
+  overflow-y: auto;
+  box-shadow: var(--ajm-shadow-raised);
+}
+
 .ajm-bulkbar__summary {
   color: var(--ajm-muted);
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
 }
 
-.ajm-bulkbar__skipped {
-  flex-basis: 100%;
+/* F10: one disclosure per action that would skip rows, on the bar's own second line. It wraps
+   rather than scrolling sideways: the bar floats (see `.ajm-bulkbar-slot` above), so a second line
+   grows the bar upward and never moves a row. */
+.ajm-bulkbar__skips {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ajm-bulkbar__skip {
   color: var(--ajm-muted);
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
 }
 
-.ajm-bulkbar__skipped > summary {
+.ajm-bulkbar__skip > summary {
   cursor: pointer;
   color: var(--ajm-warning);
 }
 
-.ajm-bulkbar__skipped ul {
+.ajm-bulkbar__skip ul {
   margin: 4px 0 0;
   padding-left: 18px;
   display: grid;
   gap: 2px;
 }
 
-.ajm-bulkbar__skipped code {
+.ajm-bulkbar__skip code {
   color: var(--ajm-text);
 }
 
@@ -3071,7 +3806,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: var(--ajm-surface-2);
   color: var(--ajm-faint);
   font-family: var(--ajm-mono);
-  font-size: 0.6875rem;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-palette-backdrop {
@@ -3084,8 +3819,9 @@ html:has(.ajm-shell--dark) .ajm-portal {
   cursor: default;
   position: fixed;
   inset: 0;
-  /* Above the job popup (1000) so ⌘K still opens over it, below the confirm dialogs (1100). */
-  z-index: 1050;
+  /* Above the job popup so ⌘K still opens over it, below the confirm scrim, and above the shell
+     header (see --ajm-z-palette). */
+  z-index: var(--ajm-z-palette);
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -3122,7 +3858,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: none;
   color: var(--ajm-text);
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: var(--ajm-fs-md);
   outline: none;
 }
 
@@ -3153,7 +3889,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-palette__label {
   grid-area: label;
   color: var(--ajm-text);
-  font-size: 0.875rem;
+  font-size: var(--ajm-fs-md);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3162,7 +3898,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-palette__hint {
   grid-area: hint;
   color: var(--ajm-faint);
-  font-size: 0.6875rem;
+  font-size: var(--ajm-fs-2xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3175,7 +3911,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 999px;
   background: var(--ajm-surface-3);
   color: var(--ajm-muted);
-  font-size: 0.625rem;
+  font-size: var(--ajm-fs-2xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -3183,7 +3919,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-palette__empty {
   padding: 14px 10px;
   color: var(--ajm-muted);
-  font-size: 0.8125rem;
+  font-size: var(--ajm-fs-sm);
 }
 
 .ajm-palette__footer {
@@ -3193,7 +3929,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-top: 1px solid var(--ajm-border);
   background: var(--ajm-surface-2);
   color: var(--ajm-faint);
-  font-size: 0.6875rem;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-palette__count {
@@ -3234,7 +3970,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   gap: 5px;
   margin: 0;
   color: var(--ajm-muted);
-  font-size: 0.6875rem;
+  font-size: var(--ajm-fs-2xs);
   cursor: pointer;
 }
 
@@ -3248,7 +3984,9 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 /* The row grid is driven by one custom property, built from the visible columns. */
 .ajm-table--jobs {
-  overflow-x: hidden;
+  /* No `overflow-x: hidden` anywhere on this table: at 1280 the nine default columns need ~1154 px
+     of track plus gaps and the box is ~1000, so the scroller has to scroll rather than clip. */
+  overflow: hidden;
   /* Unnamed on purpose: the CSS minifier drops the space before a named query's
      condition, which silently breaks `@container name (…)`. There is one container
      here, so an anonymous query is both correct and minifier-proof. */
@@ -3258,7 +3996,36 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-table--jobs .ajm-table__header,
 .ajm-table--jobs .ajm-table__row {
   grid-template-columns: var(--ajm-cols);
-  min-width: 0;
+  /* min-content, not 0: the tracks are already their own minimum, so 0 only meant "overflow the
+     box and let an ancestor clip the far columns". */
+  min-width: min-content;
+}
+
+/* Row actions never leave the operator's view.
+   The nine default columns need ~1154 px and the table box is 1006 px at 1280, so the scroller
+   held the Actions track 148 px past its own right edge — measured: the row's only control at
+   x 1365..1395 against a box that ends at 1259, and `elementFromPoint` at its centre returned
+   null. The scrollbar that would reach it is a macOS overlay one, invisible until used, so the
+   control was not a scroll away, it was gone. Pinning the cell to the scroller's right edge keeps
+   it reachable at every width and for any column set the picker offers.
+   `background: inherit` makes hover, selection and the changed-state tint follow the row without
+   a second set of selectors, and a hairline on the leading edge separates it from the track
+   scrolling underneath. */
+.ajm-table--jobs .ajm-table__header [data-col="actions"],
+.ajm-table--jobs .ajm-table__row [data-col="actions"] {
+  position: sticky;
+  right: 0;
+  z-index: 3;
+  background: inherit;
+  box-shadow: -1px 0 0 var(--ajm-border);
+}
+
+/* The header cell holds only `sr-only` text, so it collapsed to a zero-height box: its leading
+   hairline never painted and the band above the pinned column was painted by whichever track had
+   scrolled beneath it. Stretch it to the header's own height. */
+.ajm-table--jobs .ajm-table__header [data-col="actions"] {
+  align-self: stretch;
+  height: 100%;
 }
 
 .ajm-table__row {
@@ -3269,7 +4036,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 /* Compact: shorter rows, same type size. 0.75rem is the floor — a denser table that
    cannot be read is not denser, it is broken. */
 .ajm-table[data-density="compact"] .ajm-table__row {
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
   gap: 8px;
   padding: 0 10px;
 }
@@ -3281,32 +4048,32 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-table[data-density="compact"] .ajm-table__row .ajm-progress,
 .ajm-table[data-density="compact"] .ajm-table__row .ajm-progress__label,
 .ajm-table[data-density="compact"] .ajm-table__topic span {
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
 }
 
 /* rem-based type scale: browser zoom and a larger default font both scale the console. */
 .ajm-shell {
-  font-size: 0.8125rem;
+  font-size: var(--ajm-fs-sm);
 }
 
 .ajm-table__header {
-  font-size: 0.6875rem;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-table__row {
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-table__topic span {
-  font-size: 0.6875rem;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-pill {
-  font-size: 0.625rem;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-vendor {
-  font-size: 0.625rem;
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-table-tools {
@@ -3330,7 +4097,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 6px;
   background: var(--ajm-surface);
   color: var(--ajm-muted);
-  font-size: 0.75rem;
+  font-size: var(--ajm-fs-xs);
   cursor: pointer;
   list-style: none;
 }
@@ -3351,7 +4118,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   top: calc(100% + 4px);
   z-index: 12;
   display: flex;
-  gap: 18px;
+  flex-direction: column;
+  gap: 10px;
+  width: 280px;
+  max-width: calc(100vw - 32px);
   padding: 10px 12px;
   border: 1px solid var(--ajm-border-strong);
   border-radius: 8px;
@@ -3370,7 +4140,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-tablesettings__panel legend {
   padding: 0 0 3px;
   color: var(--ajm-faint);
-  font-size: 0.625rem;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 650;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -3380,9 +4150,18 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.75rem;
+  min-height: 24px;
+  font-size: var(--ajm-fs-xs);
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* One checkbox size in the console (see the table's own rows). */
+.ajm-tablesettings__option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ajm-accent);
 }
 
 /* Below ~900 px the row becomes a two-line card.
@@ -3401,13 +4180,17 @@ html:has(.ajm-shell--dark) .ajm-portal {
     display: none;
   }
 
-  .ajm-table__row {
+  .ajm-table--jobs .ajm-table__row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 2px 8px;
     padding: var(--ajm-d-2) 10px;
     min-height: calc(var(--ajm-row-h) + 0.75rem);
+    /* The card wraps instead of scrolling, so the grid's min-content width (which is what makes
+       the wide table scroll) is exactly the wrong floor here: it held the row 229 px wide in a
+       120 px column. The `.ajm-table--jobs` scope is what out-specifies that grid rule. */
+    min-width: 0;
   }
 
   .ajm-table__row [data-col="break"] {
@@ -3417,7 +4200,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
     height: 0;
   }
 
-  .ajm-table__row [data-col="select"] { order: 0; flex: 0 0 20px; align-self: start; }
+  .ajm-table__row [data-col="select"] { order: 0; flex: 0 0 40px; align-self: start; }
   .ajm-table__row [data-col="job"] {
     order: 1;
     flex: 1 1 60%;
@@ -3452,7 +4235,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   .ajm-table__row [data-col="queue"],
   .ajm-table__row [data-col="retries"] {
     color: var(--ajm-faint);
-    font-size: 0.75rem;
+    font-size: var(--ajm-fs-xs);
   }
 
   .ajm-table__scroll {
@@ -3502,10 +4285,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
     forced-color-adjust: none;
   }
 
-  .ajm-triage__card {
-    border-left-width: 3px;
-  }
-
   .ajm-table__sort.is-sorted svg {
     color: CanvasText;
   }
@@ -3529,7 +4308,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   align-items: flex-start;
 }
 .ajm-readiness__status {
-  font-size: 0.72rem;
+  font-size: var(--ajm-fs-xs);
   letter-spacing: 0.04em;
 }
 .ajm-readiness__status--pass { color: var(--ajm-success); }
@@ -3545,12 +4324,12 @@ html:has(.ajm-shell--dark) .ajm-portal {
 /* A hidden count explained in place, never a silent subtraction. */
 .ajm-hint {
   margin: .25rem 0 0;
-  font-size: .8125rem;
+  font-size: var(--ajm-fs-sm);
   color: var(--ajm-muted, var(--muted-foreground));
 }
 
 .ajm-hint code {
-  font-size: .75rem;
+  font-size: var(--ajm-fs-xs);
   padding: 0 .2rem;
   border-radius: .2rem;
   background: var(--ajm-surface-2, transparent);
@@ -3565,12 +4344,12 @@ html:has(.ajm-shell--dark) .ajm-portal {
    --------------------------------------------------------------------------------------------- */
 body,
 html {
-  background: #f7f8fa;
+  background: var(--ajm-page-bg);
 }
 
 html:has(.ajm-shell--dark),
 body:has(.ajm-shell--dark) {
-  background: #0b0e14;
+  background: var(--ajm-page-bg-dark);
   color-scheme: dark;
 }
 
@@ -3633,6 +4412,9 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   height: calc(100dvh - var(--ajm-console-top, 0px));
   max-height: calc(100dvh - var(--ajm-console-top, 0px));
   overflow-y: auto;
+  /* The labels are laid out during the collapse glide so they wipe at the rail's edge instead of
+     teleporting; that only reads as a wipe if nothing can scroll sideways out of the rail. */
+  overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
@@ -3641,6 +4423,10 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   flex-basis: 56px;
   width: 56px;
 }
+
+/* Collapsed, the rail's labels are hidden outright (`display: none` in the rail's own section
+   below) — that is the right state, and under reduced motion it is the whole story: the icons
+   replace the words at once. */
 
 .ajm-rail__head {
   display: flex;
@@ -3680,7 +4466,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   border-radius: 6px;
   background: var(--ajm-accent-soft);
   color: var(--ajm-accent);
-  font-size: 10px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 700;
   letter-spacing: 0.02em;
   flex: none;
@@ -3695,13 +4481,13 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 
 .ajm-rail__brand small {
   color: var(--ajm-faint);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
 .ajm-rail__brand b {
-  font-size: 13px;
+  font-size: var(--ajm-fs-sm);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -3723,8 +4509,11 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 .ajm-rail__label {
   padding: 0 8px;
   margin: 4px 0 6px;
+  /* A ceiling to interpolate from when the rail collapses. It sits just above the label's own
+     15.9 px line, so the space goes away across the whole transition instead of all at the end. */
+  max-height: 1.25rem;
   color: var(--ajm-faint);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -3742,7 +4531,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   background: none;
   color: var(--ajm-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ajm-fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -3777,7 +4566,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   border-radius: 999px;
   background: var(--ajm-surface-3);
   color: var(--ajm-muted);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -3787,29 +4576,54 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   color: var(--ajm-accent-ink);
 }
 
+/* The section labels ("View", "System") are the only thing in the tree that occupies its own row, so
+   hiding them with `display: none` deleted 16 px of height in the same frame the collapse started and
+   everything below them jumped up. They close by size instead, through the motion gate, so the rows
+   below stay where they are. */
+.ajm-rail--collapsed .ajm-rail__label {
+  max-height: 0;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  overflow: hidden;
+}
+
 .ajm-rail--collapsed .ajm-rail__brand,
-.ajm-rail--collapsed .ajm-rail__label,
 .ajm-rail--collapsed .ajm-rail__text,
-.ajm-rail--collapsed .ajm-rail__count,
 .ajm-rail--collapsed .ajm-rail__avatar {
   display: none;
 }
 
+/* Hidden, not removed: the count is the row's other flex item, and deleting it handed the label
+   another 35 px in the same frame — the text box jumped wider while the words were still fading. */
+.ajm-rail--collapsed .ajm-rail__count {
+  visibility: hidden;
+}
+
 .ajm-rail--collapsed .ajm-rail__head {
-  justify-content: center;
-  padding: 0;
-  gap: 0;
+  /* Same left inset and padding as the expanded header, so the toggle does not travel: centring it
+     moved it 91 px to the middle of the rail before the rail had narrowed. */
+  justify-content: flex-start;
 }
 
 .ajm-rail--collapsed .ajm-rail__tree {
-  padding: 12px 6px 0;
-  align-items: center;
+  /* Base padding, and no cross-axis centring: rows keep their x so only the clipped edge moves. */
+  padding: 12px 8px 0;
+}
+
+/* The generic rule above zeroes the bottom tree's own 12 px gap in the same frame, and because that
+   block is bottom-anchored its three rows dropped 12 px before anything had moved. Restored here,
+   out-specifying the generic collapse rule. */
+.ajm-rail--collapsed .ajm-rail__tree--foot {
+  padding-bottom: 12px;
 }
 
 .ajm-rail--collapsed .ajm-rail__item {
-  justify-content: center;
-  width: 40px;
-  padding: 0;
+  /* Left-anchored, not re-centred. Centring moved every row ~175 px to the middle of the rail at
+     t=0 while the rail was still 232 px wide, then slid it back — the icons teleported ahead of
+     their container and the labels sheared to an ellipsis. The icon column stays where it was and
+     only the rail's edge and the clipped label travel. */
+  justify-content: flex-start;
 }
 
 /* Topbar ------------------------------------------------------------------ */
@@ -3821,16 +4635,30 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 52px;
-  padding: 0 16px;
+  row-gap: 6px;
+  /* The utility cluster (breadcrumb, write state, role, menus, identity) is wider than the
+     content column below ~800px, and a fixed height made it overflow the viewport instead of
+     wrapping — the page then scrolled sideways on a tablet in portrait. Wrapping keeps every
+     control reachable and costs a second row only when there is no room. */
+  flex-wrap: wrap;
+  min-height: 52px;
+  padding: 6px 16px;
   background: var(--ajm-surface);
   border-bottom: 1px solid var(--ajm-border);
   flex: none;
 }
 
+/* F20: `Tools · <console> · <page>`. Three crumbs in a fixed-height bar have to be able to give
+   way: the trail shrinks first (it is the context), the page ellipsises only when it must, and the
+   utility cluster to its right never gets pushed off screen. */
 .ajm-crumbs {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
   color: var(--ajm-muted);
-  font-size: 12.5px;
+  font-size: var(--ajm-fs-sm);
   white-space: nowrap;
 }
 
@@ -3839,9 +4667,27 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   font-weight: 600;
 }
 
-.ajm-crumbs span {
-  margin: 0 4px;
+.ajm-crumbs__root,
+.ajm-crumbs__sep {
+  flex: none;
   color: var(--ajm-faint);
+}
+
+.ajm-crumbs__trail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ajm-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ajm-crumbs__page {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ajm-topbar__spacer {
@@ -3858,7 +4704,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   border-radius: 6px;
   background: var(--ajm-surface-2);
   color: var(--ajm-muted);
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
   white-space: nowrap;
 }
 
@@ -3870,7 +4716,45 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 
 .ajm-writes .ajm-link {
   margin-left: 2px;
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
+}
+
+/* F26: the applied view, named where the list is. Same box as the write chip — one chrome idiom
+   for "a state that is currently applied" — with the × as the console's icon button. */
+.ajm-view-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 2px 0 9px;
+  border: 1px solid var(--ajm-border);
+  border-radius: 6px;
+  background: var(--ajm-surface-2);
+  color: var(--ajm-text);
+  font-size: var(--ajm-fs-xs);
+  white-space: nowrap;
+}
+
+.ajm-view-chip__label {
+  flex: none;
+  color: var(--ajm-faint);
+}
+
+.ajm-view-chip__name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+/* Scoped past `.ajm-icon-button` (30×30), which is declared further down the file: inside a 26 px
+   chip the control has to be the chip's own inner height. */
+.ajm-view-chip .ajm-view-chip__clear {
+  flex: none;
+  width: 24px;
+  height: 24px;
 }
 
 .ajm-icon-button {
@@ -3914,7 +4798,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   padding-left: 10px;
   border-left: 1px solid var(--ajm-border);
   color: var(--ajm-muted);
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   white-space: nowrap;
 }
 
@@ -3927,7 +4811,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   border-radius: 50%;
   background: var(--ajm-surface-3);
   color: var(--ajm-text);
-  font-size: 10px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 700;
 }
 
@@ -3946,7 +4830,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   border: 1px solid transparent;
   border-radius: 6px;
   color: var(--ajm-muted);
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   cursor: pointer;
   list-style: none;
   user-select: none;
@@ -4017,14 +4901,26 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 
 .ajm-prefs__label {
   color: var(--ajm-muted);
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
+}
+
+/* The preferences panel's select is a bare control, so it inherited the browser's own height and
+   type — the only place in the console that did. */
+.ajm-prefs__row select {
+  min-height: 24px;
+  border: 1px solid var(--ajm-border);
+  border-radius: 5px;
+  background: var(--ajm-surface);
+  color: var(--ajm-text);
+  font: inherit;
+  font-size: var(--ajm-fs-xs);
 }
 
 /* Counts row -------------------------------------------------------------- */
 
 .ajm-kpis {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   border: 1px solid var(--ajm-border);
   border-radius: var(--ajm-radius);
   background: var(--ajm-surface);
@@ -4035,30 +4931,21 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 
 .ajm-kpi {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 44px;
-  padding: 0 14px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  min-height: 56px;
+  padding: 6px 14px;
   border: 0;
   border-left: 1px solid var(--ajm-border);
   background: var(--ajm-surface);
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }
 
 .ajm-kpi:first-child {
   border-left: 0;
-}
-
-.ajm-kpi:hover {
-  background: var(--ajm-surface-2);
-}
-
-.ajm-kpi--selected {
-  background: var(--ajm-accent-soft);
-  box-shadow: inset 0 -2px 0 var(--ajm-accent);
 }
 
 .ajm-kpi__label {
@@ -4066,7 +4953,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   align-items: center;
   gap: 6px;
   color: var(--ajm-muted);
-  font-size: 11px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -4074,7 +4961,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 }
 
 .ajm-kpi__value {
-  font-size: 19px;
+  font-size: var(--ajm-fs-xl);
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1;
@@ -4115,15 +5002,40 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 }
 
 .ajm-list-head h2 {
-  font-size: 13.5px;
+  font-size: var(--ajm-fs-sm);
   font-weight: 600;
 }
 
 .ajm-list-head__count {
   margin-left: 8px;
   color: var(--ajm-faint);
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
   font-weight: 500;
+}
+
+/* F21: the heading and its liveness line share one baseline, so "Updated 12s ago · every 30s"
+   reads as a qualifier of the count rather than as another heading. */
+.ajm-list-head__title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The age of the list: a figure that ticks, so it is tabular and never bolder than the heading. */
+.ajm-liveness {
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Stale is a warning, not a decoration: the last refresh failed and the rows are older than the
+   cadence claims. */
+.ajm-liveness--stale,
+.ajm-liveness[data-liveness="stale"] {
+  color: var(--ajm-warning);
 }
 
 .ajm-workspace,
@@ -4151,7 +5063,8 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 .ajm-dialog {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  /* Above the shell header, below the palette and the confirm scrim (see --ajm-z-popup). */
+  z-index: var(--ajm-z-popup);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -4204,7 +5117,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 }
 
 .ajm-dialog__fullpage {
-  font-size: 12px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-dialog__close {
@@ -4235,7 +5148,9 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 
 .ajm-admin__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  /* `min()` inside `minmax()`: a bare 340 px track cannot fit a 294 px section, so `#/admin` at
+     390 px scrolled 26 px sideways. The track collapses to the column instead of overflowing it. */
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -4251,7 +5166,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
-  font-size: 13px;
+  font-size: var(--ajm-fs-sm);
   font-weight: 600;
 }
 
@@ -4260,7 +5175,10 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   grid-template-columns: minmax(120px, 40%) 1fr;
   gap: 6px 14px;
   margin: 0;
-  font-size: 12.5px;
+  /* The value is the data; the label is the caption. This list used to inherit `fs-sm` (13 px), so
+     every label in Admin was larger than the 12 px value beside it while the same list on About
+     read 11 px / 12 px. Two pages cannot set one fact list two ways. */
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-admin__facts--wide {
@@ -4269,6 +5187,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 
 .ajm-admin__facts dt {
   color: var(--ajm-muted);
+  font-size: var(--ajm-fs-2xs);
 }
 
 .ajm-admin__facts dd {
@@ -4290,7 +5209,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   display: flex;
   gap: 9px;
   align-items: flex-start;
-  font-size: 12.5px;
+  font-size: var(--ajm-fs-sm);
 }
 
 .ajm-admin__check > div {
@@ -4319,7 +5238,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   border-radius: 4px;
   background: var(--ajm-surface-3);
   font-family: var(--ajm-mono);
-  font-size: 11.5px;
+  font-size: var(--ajm-fs-xs);
   overflow-wrap: anywhere;
 }
 
@@ -4330,13 +5249,49 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 12.5px;
+  font-size: var(--ajm-fs-sm);
 }
 
 .ajm-admin__tools a {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 24px;
+}
+
+/* F24: one destination per row — its name, then the line that says what it is for, on its own line
+   and quieter, mirroring `.ajm-api-list`. Four bare nouns left the operator to guess. */
+.ajm-admin__tools .ajm-admin__tool-link,
+.ajm-admin__tool-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-height: 24px;
+  padding: 2px 0;
+  text-decoration: none;
+}
+
+.ajm-admin__tool-name {
+  font-weight: 600;
+}
+
+.ajm-admin__tool-purpose {
+  flex-basis: 100%;
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-xs);
+}
+
+/* A tool that is off stays in the list with its reason: an unexplained absence reads as a bug. */
+.ajm-admin__tool-off {
+  color: var(--ajm-muted);
+}
+
+.ajm-admin__tool-reason {
+  flex-basis: 100%;
+  color: var(--ajm-faint);
+  font-size: var(--ajm-fs-2xs);
+  font-style: normal;
 }
 
 .ajm-badge {
@@ -4346,7 +5301,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   border-radius: 999px;
   background: var(--ajm-surface-3);
   color: var(--ajm-muted);
-  font-size: 10.5px;
+  font-size: var(--ajm-fs-2xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -4356,17 +5311,54 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 .ajm-badge--warn { background: var(--ajm-warning-soft); color: var(--ajm-warning); }
 .ajm-badge--fail { background: var(--ajm-danger-soft); color: var(--ajm-danger); }
 
-/* Tablet: the counts reflow, the rail keeps its width. */
+/* Tablet: the counts reflow (3 + 2), the rail keeps its width. */
 @media (max-width: 1100px) {
   .ajm-kpis {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .ajm-kpi {
+    grid-column: span 2;
+  }
+
+  .ajm-kpi:nth-child(4),
+  .ajm-kpi:nth-child(5) {
+    grid-column: span 3;
+    border-top: 1px solid var(--ajm-border);
   }
 
   .ajm-kpi:nth-child(4) {
     border-left: 0;
   }
+}
 
-  .ajm-kpi:nth-child(n + 4) {
+/* Phone: the counts are 2 + 2 + 1. Declared after the tablet block above, because a 720 px viewport
+   matches both and the later rule is the one that wins. */
+@media (max-width: 720px) {
+  .ajm-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* The tablet block spans each cell across two of six tracks and 4/5 across three. Left in place
+     in a two-track grid every cell takes a whole row, and a 3-span creates an implicit third track.
+     Reset both, then re-span the last cell only. */
+  .ajm-kpi,
+  .ajm-kpi:nth-child(4),
+  .ajm-kpi:nth-child(5) {
+    grid-column: auto;
+  }
+
+  /* The last row holds one cell, and it takes the whole row: a half-width cell left the strip's
+     top border stopping halfway across. */
+  .ajm-kpi:nth-child(5) {
+    grid-column: span 2;
+  }
+
+  .ajm-kpi:nth-child(odd) {
+    border-left: 0;
+  }
+
+  .ajm-kpi:nth-child(n + 3) {
     border-top: 1px solid var(--ajm-border);
   }
 }

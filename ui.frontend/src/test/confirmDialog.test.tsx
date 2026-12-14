@@ -1,7 +1,30 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { ActionPlan } from '../api/types';
+import type { ActionPlan, Job } from '../api/types';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+
+function job(over: Partial<Job> = {}): Job {
+  return {
+    id: 'job-0004',
+    topic: 'com/example/payments/import',
+    topicLabel: 'Payments Import',
+    state: 'FAILED',
+    slingState: 'ERROR',
+    created: new Date(Date.now() - 3 * 60_000).toISOString(),
+    progressStep: 1,
+    progressSteps: 4,
+    queue: 'payments',
+    retryCount: 1,
+    numberOfRetries: 3,
+    terminal: true,
+    stoppable: false,
+    retryable: true,
+    removable: true,
+    requeueable: true,
+    phases: [],
+    ...over,
+  };
+}
 
 function plan(over: Partial<ActionPlan> = {}): ActionPlan {
   return {
@@ -51,25 +74,40 @@ const base = {
 };
 
 describe('the dry-run plan', () => {
-  it('says what will be applied and what will be skipped, with the reason', () => {
+  it('speaks the verb of the action, and says which jobs would be skipped and why', () => {
     render(<ConfirmDialog {...base} open plan={plan()} />);
-    expect(screen.getByText(/2 will be applied/)).toBeInTheDocument();
-    expect(screen.getByText(/1 will be skipped/)).toBeInTheDocument();
+    expect(screen.getByText(/2 jobs will be stopped/)).toBeInTheDocument();
+    expect(screen.getByText(/1 will be skipped — the job has already finished/)).toBeInTheDocument();
     // The blocked row names the job and why, so the operator can act on it.
     expect(screen.getByText('job-3')).toBeInTheDocument();
-    expect(screen.getByText(/TERMINAL/)).toBeInTheDocument();
+  });
+
+  it('uses the action’s own verb rather than the transport’s', () => {
+    render(<ConfirmDialog {...base} open plan={plan({ action: 'RETRY', allowed: 1, blocked: 0, items: [] })} />);
+    expect(screen.getByText(/1 job will be retried/)).toBeInTheDocument();
+    expect(screen.queryByText(/will be applied/)).toBeNull();
+  });
+
+  it('names the verb the state refused when the whole batch is skipped', () => {
+    const items = [
+      { jobId: 'job-4', action: 'STOP', allowed: false, reason: 'STATE_NOT_STOPPABLE' as const },
+      { jobId: 'job-5', action: 'STOP', allowed: false, reason: 'STATE_NOT_STOPPABLE' as const },
+    ];
+    render(<ConfirmDialog {...base} open plan={plan({ allowed: 0, blocked: 2, items })} />);
+    expect(screen.getByText(/0 jobs will be stopped/)).toBeInTheDocument();
+    expect(screen.getByText(/2 will be skipped — the state doesn.t allow Stop/)).toBeInTheDocument();
   });
 
   it('does not mention skips when the whole batch is allowed', () => {
     render(<ConfirmDialog {...base} open plan={plan({ blocked: 0, items: [] })} />);
-    expect(screen.getByText(/2 will be applied/)).toBeInTheDocument();
+    expect(screen.getByText(/2 jobs will be stopped/)).toBeInTheDocument();
     expect(screen.queryByText(/will be skipped/)).toBeNull();
   });
 
   it('says it is still checking instead of showing a half-plan', () => {
     render(<ConfirmDialog {...base} open plan={plan()} planLoading />);
     expect(screen.getByText('Checking what this would change…')).toBeInTheDocument();
-    expect(screen.queryByText(/will be applied/)).toBeNull();
+    expect(screen.queryByText(/will be stopped/)).toBeNull();
   });
 
   it('caps the blocked list rather than growing the dialog without bound', () => {
@@ -79,7 +117,75 @@ describe('the dry-run plan', () => {
     render(<ConfirmDialog {...base} open plan={plan({ allowed: 0, blocked: 9, items })} />);
     // Six rows are the most a modal shows; the count above still says nine.
     expect(screen.getByText(/9 will be skipped/)).toBeInTheDocument();
-    expect(screen.getAllByText(/TERMINAL/)).toHaveLength(6);
+    // The summary carries the clause too; the six rows follow it.
+    expect(screen.getAllByText(/already finished/)).toHaveLength(7);
+    expect(screen.getByText(/and 3 more not listed/)).toBeInTheDocument();
+  });
+
+  it('announces the plan politely, skipped reasons included', () => {
+    render(<ConfirmDialog {...base} open plan={plan()} />);
+    const region = screen.getByRole('status');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region).toHaveAttribute('aria-atomic', 'true');
+    // The announcement carries the skip reason, not just the visible row.
+    expect(region).toHaveTextContent(/1 will be skipped — the job has already finished/);
+  });
+
+  it('carries a mount hook, and only once the answer has landed', () => {
+    const { rerender } = render(<ConfirmDialog {...base} open plan={null} planLoading />);
+    expect(document.querySelector('.ajm-plan')).toBeNull();
+
+    // Still checking: no block, so nothing to arrive.
+    rerender(<ConfirmDialog {...base} open plan={plan()} planLoading />);
+    expect(document.querySelector('.ajm-plan')).toBeNull();
+
+    rerender(<ConfirmDialog {...base} open plan={plan()} />);
+    const block = document.querySelector('.ajm-plan');
+    expect(block).toHaveClass('ajm-plan--arrive');
+    // The arrival is decoration only: the plan's own wiring is untouched.
+    expect(block).toHaveAttribute('role', 'status');
+    expect(block).toHaveAttribute('data-plan', '2-1');
+  });
+});
+
+describe('the commit going live', () => {
+  it('marks the submit button ready only when it can actually submit', () => {
+    const { rerender } = render(<ConfirmDialog {...base} open requireReason reason="" />);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Stop' })).not.toHaveAttribute('data-ready');
+
+    // Two characters is still short of the server's minimum of three.
+    rerender(<ConfirmDialog {...base} open requireReason reason="ve" />);
+    expect(screen.getByRole('button', { name: 'Stop' })).not.toHaveAttribute('data-ready');
+
+    rerender(<ConfirmDialog {...base} open requireReason reason="vendor down" />);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('data-ready', 'true');
+  });
+
+  it('is never "ready" while it is busy or still missing a time', () => {
+    const onAt = vi.fn();
+    const { rerender } = render(<ConfirmDialog {...base} open requireReason reason="vendor down" busy />);
+    // The label changes while it works, so the ready marker must be gone with it.
+    expect(screen.getByRole('button', { name: 'Working…' })).not.toHaveAttribute('data-ready');
+
+    rerender(
+      <ConfirmDialog {...base} open confirmLabel="Schedule" at="" onAt={onAt} minAt="2026-12-12T00:00" />,
+    );
+    expect(screen.getByRole('button', { name: 'Schedule' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Schedule' })).not.toHaveAttribute('data-ready');
+
+    rerender(
+      <ConfirmDialog {...base} open confirmLabel="Schedule" at="2026-12-13T10:00" onAt={onAt} />,
+    );
+    expect(screen.getByRole('button', { name: 'Schedule' })).toHaveAttribute('data-ready', 'true');
+  });
+
+  it('is ready from the start when nothing gates the submit', () => {
+    render(<ConfirmDialog {...base} open />);
+    // An action with no reason and no schedule is actionable immediately; the acknowledgement is
+    // part of the dialog opening, not a second event.
+    expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('data-ready', 'true');
   });
 });
 
@@ -111,6 +217,61 @@ describe('the reason', () => {
     render(<ConfirmDialog {...base} open requireReason onReason={onReason} />);
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'incident' } });
     expect(onReason).toHaveBeenCalledWith('incident');
+  });
+
+  it('labels the field required with the rule inline, not just in the server’s head', () => {
+    render(<ConfirmDialog {...base} open requireReason minReasonLength={5} reason="" />);
+    // The rule the submit button enforces is on screen, next to the field it belongs to.
+    expect(screen.getByText(/required, 5\+ characters/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Reason')).toBeRequired();
+  });
+
+  it('counts down to the minimum as the operator types', () => {
+    const { rerender } = render(<ConfirmDialog {...base} open requireReason reason="" />);
+    expect(screen.getByText(/Required — 3 more characters \(minimum 3\)/)).toBeInTheDocument();
+
+    rerender(<ConfirmDialog {...base} open requireReason reason="ve" />);
+    expect(screen.getByText(/Required — 1 more character \(minimum 3\)/)).toBeInTheDocument();
+
+    rerender(<ConfirmDialog {...base} open requireReason reason="vendor" />);
+    expect(screen.getByText(/6 of 500 characters — minimum 3 met/)).toBeInTheDocument();
+    expect(screen.queryByText(/Required —/)).toBeNull();
+  });
+
+  it('explains the disabled submit button instead of leaving it dead and silent', () => {
+    const { rerender } = render(<ConfirmDialog {...base} open requireReason reason="" />);
+    const submit = screen.getByRole('button', { name: 'Stop' });
+    expect(submit).toBeDisabled();
+    // The explanation is both the button's accessible description and visible text.
+    expect(submit).toHaveAttribute('aria-describedby', 'ajm-confirm-hint');
+    expect(screen.getByText('Stop needs a reason of at least 3 characters.')).toBeInTheDocument();
+
+    rerender(<ConfirmDialog {...base} open requireReason reason="vendor incident" />);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+    expect(screen.queryByText(/needs a reason of at least/)).toBeNull();
+  });
+
+  it('marks a too-short reason invalid for assistive technology', () => {
+    render(<ConfirmDialog {...base} open requireReason reason="no" />);
+    expect(screen.getByLabelText('Reason')).toHaveAttribute('aria-invalid', 'true');
+  });
+});
+
+describe('which job the dialog is about', () => {
+  it('puts the job id in the title and one identity line in the body', () => {
+    render(<ConfirmDialog {...base} open subject={job()} />);
+    // Three fixture rows can share "Payments Import"; the id is what tells them apart.
+    expect(screen.getByRole('dialog', { name: 'Stop “Payments Import” · job-0004' })).toBeInTheDocument();
+    const identity = document.querySelector('[data-subject="job-0004"]');
+    expect(identity).toHaveTextContent('payments');
+    expect(identity).toHaveTextContent(/created/);
+    expect(identity).toHaveTextContent('Failed');
+  });
+
+  it('keeps the caller’s count-based title for a batch', () => {
+    render(<ConfirmDialog {...base} open />);
+    expect(screen.getByRole('dialog', { name: 'Stop 3 jobs' })).toBeInTheDocument();
+    expect(document.querySelector('[data-subject]')).toBeNull();
   });
 });
 

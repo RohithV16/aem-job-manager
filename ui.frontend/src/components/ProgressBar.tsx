@@ -77,11 +77,12 @@ export function ProgressBar({
       title={`${step} of ${steps} steps`}
     >
       <span className="ajm-progress__track">
-        {/* scaleX, not width: a poll animation must not thrash layout. */}
+        {/* scaleX, not width: a poll animation must not thrash layout. The width stays 100% so the
+            fill always scales against the whole track — a percentage width would be re-laid-out. */}
         <span
           className="ajm-progress__fill"
           aria-hidden="true"
-          style={{ transform: `scaleX(${value / 100})` }}
+          style={{ width: '100%', transform: `scaleX(${value / 100})` }}
         />
       </span>
       <span className="ajm-progress__label">{value}%</span>

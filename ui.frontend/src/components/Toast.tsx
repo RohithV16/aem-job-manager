@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
+import { canAnimate, MOTION_MS } from '../lib/motion';
 
 export type ToastTone = 'success' | 'error' | 'info' | 'warning';
 
@@ -33,6 +34,9 @@ const icons = {
  * - Auto-dismiss stops while the pointer is over the stack or focus is inside it,
  *   and resumes with the time that was left — reading a toast must not race a
  *   timer, and dismissing one you are reading must not happen under the cursor.
+ * - A dismissed toast leaves rather than vanishing: `data-leaving` (and the
+ *   `ajm-toast--out` class) holds it on screen for `MOTION_MS.toastExit`, and only
+ *   then is it removed. At motion off there is no exit to watch, so it goes at once.
  * - No live-region wrapper: each toast owns its politeness (errors assertive), so
  *   a failure is never queued behind routine "Saved" chatter.
  */
@@ -75,17 +79,48 @@ function Toast({
   const ttl = TTL_MS[toast.tone];
   const remaining = useRef(ttl);
   const startedAt = useRef(0);
-  const dismiss = useCallback(() => onDismiss(toast.id), [onDismiss, toast.id]);
+  /** True between "dismiss was asked for" and the toast actually being removed. */
+  const [leaving, setLeaving] = useState(false);
+  /** One dismissal per toast, whichever path asked for it (button, TTL, a second click mid-exit). */
+  const exited = useRef(false);
+
+  const commit = useCallback(() => {
+    if (exited.current) return;
+    exited.current = true;
+    onDismiss(toast.id);
+  }, [onDismiss, toast.id]);
+  // Read through a ref: the exit timer must not be restarted (and the toast kept on screen) because
+  // the caller happened to re-render with a new callback identity.
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+
+  const requestDismiss = useCallback(() => {
+    if (exited.current) return;
+    // No motion to wait for: not a decorative animation, just the removal.
+    if (!canAnimate()) {
+      commit();
+      return;
+    }
+    setLeaving(true);
+  }, [commit]);
+
+  // The exit itself: hold the toast for one `toastExit`, then remove it. Unmount clears the timer,
+  // so an unmounted toast can never call back into a dead viewport.
+  useEffect(() => {
+    if (!leaving) return undefined;
+    const timer = window.setTimeout(() => commitRef.current(), MOTION_MS.toastExit);
+    return () => window.clearTimeout(timer);
+  }, [leaving]);
 
   useEffect(() => {
-    if (paused) return undefined;
+    if (paused || leaving) return undefined;
     startedAt.current = Date.now();
-    const timer = window.setTimeout(dismiss, remaining.current);
+    const timer = window.setTimeout(requestDismiss, remaining.current);
     return () => {
       window.clearTimeout(timer);
       remaining.current = Math.max(0, remaining.current - (Date.now() - startedAt.current));
     };
-  }, [paused, dismiss]);
+  }, [paused, leaving, requestDismiss]);
 
   // A tone upgrade (same toast, longer TTL) restarts the clock with the longer budget.
   useEffect(() => {
@@ -94,18 +129,19 @@ function Toast({
 
   return (
     <div
-      className={`ajm-toast ajm-toast--${toast.tone}${paused ? ' ajm-toast--paused' : ''}`}
+      className={`ajm-toast ajm-toast--${toast.tone}${paused ? ' ajm-toast--paused' : ''}${leaving ? ' ajm-toast--out' : ''}`}
       role={toast.tone === 'error' ? 'alert' : 'status'}
       aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
       aria-atomic="true"
       data-toast-tone={toast.tone}
+      data-leaving={leaving ? 'true' : undefined}
     >
       <Icon size={18} aria-hidden="true" />
       <div className="ajm-toast__body">
         <strong>{toast.title}</strong>
         {toast.detail ? <span>{toast.detail}</span> : null}
       </div>
-      <button type="button" className="ajm-icon-button" aria-label={`Dismiss: ${toast.title}`} onClick={dismiss}>
+      <button type="button" className="ajm-icon-button" aria-label={`Dismiss: ${toast.title}`} onClick={requestDismiss}>
         <X size={15} />
       </button>
     </div>

@@ -1,4 +1,4 @@
-import type { JobState } from '../api/types';
+import type { Job, JobState } from '../api/types';
 
 const dateTime = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
@@ -39,6 +39,13 @@ export function relativeTime(value?: string | number): string {
   return dateTime.format(date);
 }
 
+/**
+ * A compact duration: `828 ms`, `13.8 s`, `13m 48s`, `2h 04m`.
+ *
+ * Kept short enough for a table cell, and consistent in width at each magnitude — the minutes are
+ * zero-padded under an hour reading, so a column of durations compares by eye instead of by
+ * character count. The caller keeps the server's exact string for the tooltip (F7).
+ */
 export function formatDuration(milliseconds?: number): string {
   if (milliseconds === undefined || milliseconds === null || Number.isNaN(milliseconds)) return '—';
   if (milliseconds < 1000) return `${milliseconds} ms`;
@@ -47,7 +54,20 @@ export function formatDuration(milliseconds?: number): string {
   const seconds = Math.floor((milliseconds % 60_000) / 1000);
   if (minutes < 60) return `${minutes}m ${seconds}s`;
   const hours = Math.floor(minutes / 60);
-  return `${hours}h ${minutes % 60}m`;
+  return `${hours}h ${String(minutes % 60).padStart(2, '0')}m`;
+}
+
+/**
+ * F7: the duration a table cell should print, or `null` when nothing was reported.
+ *
+ * The server sends two things: `durationMs`, the number it sorts by, and `duration`, its own
+ * rendering (`"828 s"`) — a unit glued to a number, which neither scans nor compares in a column.
+ * The numeric field wins; the server's string is only the fallback for a payload that carries no
+ * milliseconds, because a fallback that prints *something* beats a dash.
+ */
+export function jobDuration(job: Pick<Job, 'durationMs' | 'duration'>): string | null {
+  if (Number.isFinite(job.durationMs)) return formatDuration(job.durationMs);
+  return job.duration?.trim() || null;
 }
 
 export function shortId(id: string): string {

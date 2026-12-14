@@ -251,6 +251,121 @@ no utility framework.
 * **The row is a CSS grid** whose template comes from `lib/columns.ts` (`gridFor(ids)`), so hiding a
   column removes its track instead of leaving a gap.
 
+### One control per decision
+
+The status filter is set in exactly one place: the chip row in `Filters`. The KPI strip is
+**read-only context** — five `<div role="group">` cells that print the window's facet counts — and
+carries no `button`, no `aria-pressed` and no press style, which `presentational.test.tsx` asserts.
+It used to be five buttons, so one decision had two vocabularies and a click on a cell could not
+persist, because the cell was never the thing holding the filter. `JobsPage` consequently has no
+`toggleState` of its own, and the `ajm-kpi--selected` class and its `::after` bar are gone with it.
+
+### What the strip says when a count moves
+
+`KpiStrip` compares the new `summary` with the last one it rendered and marks the cells that moved
+with `data-changed="true"` for `MOTION_MS.flash` (240 ms). Two rules decide whether it marks at all:
+
+* the first render is never a change, so nothing flashes on arrival;
+* if `summary.total` changed, the **window** changed — a query, a topic, a new 24 hours — and the
+  whole strip is new by construction. Marking it would acknowledge the operator's own action, so it
+  stays quiet. The marker is for the other case: the same window, re-counted, and a job moved.
+
+The marker paints `background-color` in the facet's own state colour (`--ajm-changed-tint`, mixed
+14 % over the surface) and fades through a `background-color` transition inside the motion gate. It
+is a colour, not a keyframe: an earlier `box-shadow` keyframe restarted whenever a poll landed
+mid-flash and the cell blinked out for a frame, which is a transition's problem to not have. Under
+reduced motion the same rule paints the tint flat with no animation, so the fact survives every
+motion level.
+
+The mock (`api/mock.ts`) therefore computes `stateCounts` over the window *before* the state filter,
+exactly as the server does — without it the strip hides in every mock-mode session and none of the
+above can be seen or captured.
+
+### The rail is anchored, not re-centred
+
+`.ajm-rail` animates `flex-basis` 232 ↔ 56 px. What it must **not** do is move its rows: a collapsed
+state that re-centres each item (`justify-content: center` + a narrower width) yanks every row to the
+middle of the rail before the rail has moved, so the icons teleport ~175 px ahead of their container
+and the labels shear to an ellipsis. The item keeps its left inset in both states, the rail clips
+with `overflow-x: hidden`, and the label fades out at 90 ms while the rail is still ~117 px wide, so
+the two motions read as one. The content column does re-flow when the rail hands it 176 px — that is
+the layout doing its job, not a second animation.
+
+### Overlay layers
+
+The console is an embedded page under AEM's chrome, and `coral-shell-header` owns `z-index: 10010`.
+Anything the console floats has to clear that instead of sitting inside the shell's stacking order: at
+`1000`/`1100` the confirm scrim painted *under* the header, so an open dialog left the AEM search, app
+launcher and avatar at full brightness — and clickable — over it. Four tokens carry the whole stack, and
+no overlay rule writes a literal `z-index`:
+
+| Token | Value | Element |
+|---|---|---|
+| `--ajm-z-popup` | 10020 | job popup (`.ajm-dialog`) |
+| `--ajm-z-palette` | 10030 | command palette backdrop — ⌘K still opens over the popup |
+| `--ajm-z-scrim` | 10040 | confirm / elevation dialogs (`.ajm-modal-backdrop`) |
+| `--ajm-z-toast` | 10050 | toasts, so a result announced from a dialog stays readable |
+
+Two rules go with the stack:
+
+* **Escape is bound in the capture phase, on `document`** — `ConfirmDialog`, `ElevationDialog`,
+  `JobDetailPage`. AEM's shell binds a body-level `keydown` handler that calls `stopPropagation`, so a
+  bubble-bound listener on `document` never ran and Escape did nothing in a confirm dialog (a synthetic
+  event closed it, a real key press did not). Capture runs ahead of the shell; the modal handlers still
+  call `stopPropagation` so the key cannot also close the drawer underneath. The full-page detail
+  ignores the key while `.ajm-modal` or a `coral-dialog[open]` is up: the shell keeps one Coral dialog
+  mounted permanently, so only `open` means it is showing.
+* **Overlays are portalled to `<body>`** (`JobDetailDialog`, the action dialogs). AEM's Granite layout
+  panel carries a transform, and a transformed ancestor turns `position: fixed` into a box positioned
+  inside that panel instead of the viewport.
+
+### Type scale
+
+The console carries one six-step type ramp and nothing outside it:
+
+| Token | Size | Used for |
+|---|---|---|
+| `--ajm-fs-2xs` | 11px | uppercase labels, pills, badges, table data, progress numerals — the floor for functional text |
+| `--ajm-fs-xs` | 12px | secondary prose, `<small>`, chips, controls, detail lines under a row label |
+| `--ajm-fs-sm` | 13px | body copy, table headings, page subtitles |
+| `--ajm-fs-md` | 15px | section headings inside a panel |
+| `--ajm-fs-lg` | 18px | page title |
+| `--ajm-fs-xl` | 20px | the job detail title and the KPI values |
+
+Rules that keep it a scale rather than a pile of numbers:
+
+* **No literal `font-size` in a component rule.** Before this scale the file carried fifteen values —
+  8, 9, 9.5, 10, 10.5, 10.56, 11, 11.44, 11.5, 11.52, 12, 12.5, 13, 13.33, 13.5 and 19px — and five of
+  them sat inside one point of each other, so the hierarchy read as a single mushy size. A new value
+  means a new step in the token block, argued for in the PR, not a number in a selector.
+* **11px is the floor for anything functional.** Labels, table data, pills, timecodes and control
+  text do not go below it, whatever the density. Writing a smaller number on the ramp does not launder
+  the legibility problem.
+* **`.ajm-mono` is a size, not a ratio.** It was `0.88em`, so it shrank with its parent and table data
+  landed at 10.56px. Monospace here marks data, so it holds `--ajm-fs-xs` wherever it appears.
+* **`<small>` is styled once**, on `.ajm-shell`/`.ajm-portal`, or it renders at the browser's 13.3333px
+  — a size no step of the scale owns.
+
+Two consequences worth knowing before changing it: the KPI strip stacks its value above its label so
+the pair reads as one fact, and the status chips carry the same dots as the pills so a colour means one
+thing everywhere.
+
+## Design checks
+
+The console is also checked as an interface, not only as code. [Impeccable](https://impeccable.style)
+ships the detector:
+
+```bash
+npm run design:check                                   # source rules (JSX/TSX/CSS pattern rules)
+npx impeccable detect http://localhost:5173/?mock=1    # rendered rules: tiny text, contrast, targets
+```
+
+The source scan cannot see contrast, rendered font sizes or tap targets; those need the dev server,
+which serves the whole console from `src/api/mock.ts` when the URL carries `?mock` — no AEM instance
+required. Run both before a UI change lands: the source scan reads pattern rules (stray accent bars,
+banned palettes), the URL scan reads the pixels. `.impeccable/` holds the config and ignores; keep it
+out of the clientlib.
+
 ## Build and publish
 
 ```bash

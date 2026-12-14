@@ -1,21 +1,43 @@
 import { AlertTriangle, CheckCircle2, ExternalLink, MinusCircle, XCircle } from 'lucide-react';
-import type { Meta, ReadinessCheck } from '../api/types';
+import type { Meta, ReadinessCheck, TopologyLink } from '../api/types';
 import { useHealth } from '../hooks';
 import { formatTime } from '../lib/format';
 
-/** Tool keys the server may expose, in the order an operator looks for them. */
-const TOOL_ORDER = ['osgi', 'configManager', 'crxde', 'packageManager', 'systemConsole', 'jmx'];
-const TOOL_LABEL: Record<string, string> = {
-  osgi: 'OSGi console (bundles)',
-  configManager: 'OSGi configuration manager',
-  crxde: 'CRX/DE Lite',
-  packageManager: 'Package manager',
-  systemConsole: 'System console',
-  jmx: 'JMX / operations',
+/**
+ * The destinations the server may report (F24).
+ *
+ * In the server's order an operator looks for them, each with the name the product actually goes
+ * by and a line saying what it is for. The keys are the ones `DeploymentProfileService` emits
+ * (`osgiConsole`, `configMgr`, `crxDe`, `packageManager`); the old code unfurled an unknown key by
+ * splitting its camelCase, which printed "Osgi Console" and "Crx De" — four equal, unexplained
+ * links that looked like a machine's guesses rather than a product's names.
+ */
+interface ToolInfo {
+  label: string;
+  purpose: string;
+}
+
+const TOOLS: Record<string, ToolInfo> = {
+  osgiConsole: { label: 'OSGi Console', purpose: 'bundle and configuration state' },
+  configMgr: { label: 'Configuration Manager', purpose: 'this console’s own OSGi settings' },
+  crxDe: { label: 'CRX DE', purpose: 'inspect repository content' },
+  packageManager: { label: 'Package Manager', purpose: 'install and inspect content packages' },
+  systemConsole: { label: 'System Console', purpose: 'every platform console in one page' },
+  jmx: { label: 'JMX', purpose: 'runtime metrics and operations' },
 };
 
-function toolLabel(key: string): string {
-  return TOOL_LABEL[key] ?? key.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase());
+/** The server's own order, and a stable tail for a key this release does not know. */
+const TOOL_ORDER = Object.keys(TOOLS);
+const UNKNOWN_TOOL_PURPOSE = 'reported by this instance';
+
+/** A key with no entry is shown as the server spelled it, never as a guess at a product name. */
+function toolInfo(key: string): ToolInfo {
+  return TOOLS[key] ?? { label: key, purpose: UNKNOWN_TOOL_PURPOSE };
+}
+
+function toolRank(key: string): number {
+  const index = TOOL_ORDER.indexOf(key);
+  return index === -1 ? TOOL_ORDER.length : index;
 }
 
 const STATUS_ICON = {
@@ -24,6 +46,32 @@ const STATUS_ICON = {
   FAIL: XCircle,
   SKIP: MinusCircle,
 } as const;
+
+/**
+ * One destination: its name, the one line saying what it is for, and — when it is off — why (F24).
+ * The purpose is part of the link's text, so four links are four explained destinations rather than
+ * four bare nouns an operator has to have memorised.
+ */
+function ToolLink({ toolKey, link }: { toolKey: string; link: TopologyLink }) {
+  const info = toolInfo(toolKey);
+  return (
+    <li className="ajm-admin__tool" data-tool={toolKey}>
+      {link.enabled && link.href ? (
+        <a className="ajm-admin__tool-link" href={link.href} target="_blank" rel="noreferrer">
+          <ExternalLink size={13} aria-hidden="true" />{' '}
+          <strong className="ajm-admin__tool-name">{info.label}</strong>{' '}
+          <span className="ajm-admin__tool-purpose">{info.purpose}</span>
+        </a>
+      ) : (
+        <span className="ajm-admin__tool-off" title={link.reason ?? undefined}>
+          <strong className="ajm-admin__tool-name">{info.label}</strong>{' '}
+          <span className="ajm-admin__tool-purpose">{info.purpose}</span>{' '}
+          <em className="ajm-admin__tool-reason">{link.reason || 'not available on this instance'}</em>
+        </span>
+      )}
+    </li>
+  );
+}
 
 function ReadinessRow({ row }: { row: ReadinessCheck }) {
   const Icon = STATUS_ICON[row.status] ?? MinusCircle;
@@ -185,25 +233,9 @@ export function AdminView({ meta }: { meta: Meta }) {
       <section className="ajm-card" aria-label="Tools">
         <h2>AEM tools</h2>
         <ul className="ajm-admin__tools">
-          {Object.keys(topology.links).sort((a, b) => {
-            const order = TOOL_ORDER.indexOf(a) - TOOL_ORDER.indexOf(b);
-            return order !== 0 ? order : a.localeCompare(b);
-          }).map((key) => {
-            const link = topology.links[key];
-            return (
-              <li key={key}>
-                {link.enabled && link.href ? (
-                  <a href={link.href} target="_blank" rel="noreferrer">
-                    <ExternalLink size={13} aria-hidden="true" /> {toolLabel(key)}
-                  </a>
-                ) : (
-                  <span className="ajm-muted" title={link.reason ?? undefined}>
-                    {toolLabel(key)} — {link.reason || 'not available on this instance'}
-                  </span>
-                )}
-              </li>
-            );
-          })}
+          {Object.keys(topology.links)
+            .sort((a, b) => toolRank(a) - toolRank(b) || a.localeCompare(b))
+            .map((key) => <ToolLink key={key} toolKey={key} link={topology.links[key]} />)}
         </ul>
         {Object.keys(topology.links).length === 0 ? (
           <p className="ajm-muted">This instance did not report any tool links.</p>

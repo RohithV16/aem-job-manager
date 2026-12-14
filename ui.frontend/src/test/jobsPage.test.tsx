@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -231,11 +231,28 @@ describe('selecting rows', () => {
     await ready();
 
     const strip = screen.getByRole('region', { name: 'Job summary' });
-    expect(within(strip).getByRole('button', { name: /Succeeded: 1\./ })).toBeInTheDocument();
-    expect(within(strip).getByRole('button', { name: /Queued: 3\./ })).toBeInTheDocument();
-    expect(within(strip).getByRole('button', { name: /Active: 2\./ })).toBeInTheDocument();
+    expect(within(strip).getByTitle('Succeeded: 1 in this window')).toBeInTheDocument();
+    expect(within(strip).getByTitle('Queued: 3 in this window')).toBeInTheDocument();
+    expect(within(strip).getByTitle('Active: 2 in this window')).toBeInTheDocument();
     // The footer keeps describing the query that was actually run (1 row returned of 3 available).
     expect(screen.getByText(/Showing 1–\d+ of 3/)).toBeInTheDocument();
+  });
+
+  it('hides the strip instead of mirroring the filtered summary when the payload has no facets', async () => {
+    // F2: a payload that cannot say how many jobs sit in each state (an older server, or a grouped
+    // response) used to fall back to the filtered summary — so a Failed filter rendered
+    // Total 3 / Active 0 / Queued 0 and argued the queue was idle while it was being triaged.
+    jobsMock.mockResolvedValue(listResponse({
+      jobs: [jobs[0]],
+      summary: { total: 1, active: 0, queued: 0, succeeded: 0, failed: 1, stopped: 0 },
+    }));
+
+    renderPage({ initialFilters: { ...defaultFilters, states: ['FAILED'] } });
+    await ready();
+
+    expect(screen.queryByRole('region', { name: 'Job summary' })).toBeNull();
+    // The status filter itself is still reachable: it lives in the filter bar's chips.
+    expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
   });
 
   it('shows the bulk bar only once something is selected', async () => {
@@ -294,7 +311,7 @@ describe('the confirm dialog', () => {
     fireEvent.click(within(bulkBar()).getByRole('button', { name: /^Retry/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Retry 3 jobs' });
     // The plan is what the endpoint answered, including the row it would refuse.
-    await waitFor(() => expect(within(dialog).getByText(/1 will be applied/)).toBeInTheDocument());
+    await waitFor(() => expect(within(dialog).getByText(/1 job will be retried/)).toBeInTheDocument());
     expect(within(dialog).getByText(/1 will be skipped/)).toBeInTheDocument();
     expect(planAction).toHaveBeenCalledWith('RETRY', ['job-1', 'job-2', 'job-3'], undefined);
   });
@@ -352,7 +369,7 @@ describe('the confirm dialog', () => {
     await ready();
     fireEvent.click(screen.getAllByRole('button', { name: 'Retry job' })[0]);
 
-    const dialog = await screen.findByRole('dialog', { name: 'Retry 1 job' });
+    const dialog = await screen.findByRole('dialog', { name: /^Retry “Payments Import 1” ·/ });
     expect(within(dialog).getByText(/Queue “Payments Import 1” for another attempt/)).toBeInTheDocument();
     await waitFor(() => expect(planAction).toHaveBeenCalledWith('RETRY', ['job-1'], undefined));
   });
@@ -392,6 +409,49 @@ describe('the list’s own controls', () => {
     expect(filters().states).toEqual([]);
   });
 
+  it('paints the empty state inside the table slot, under the column header', async () => {
+    // F5: the guidance used to paint below the whole workspace, at y≈936 in a 900 px viewport — a
+    // screen of header, empty body and "Showing 0 of 0" with the explanation out of sight.
+    jobsMock.mockResolvedValue(listResponse({
+      jobs: [],
+      summary: { ...summary, total: 0 },
+      pagination: {
+        returned: 0, available: 0, hasMore: false, cursorExpired: false, truncated: false,
+        generatedAt: '2026-12-11T09:00:00Z',
+      },
+    }));
+    const { container } = renderPage();
+    const guidance = await screen.findByRole('heading', { name: 'No jobs in this window' });
+    const slot = container.querySelector('.ajm-table-slot') as HTMLElement;
+
+    expect(slot).toHaveAttribute('data-empty', 'true');
+    expect(slot.contains(guidance)).toBe(true);
+    // The column header stays, so the list does not collapse into a bare sentence.
+    expect(within(slot).getAllByRole('columnheader').length).toBeGreaterThan(3);
+    // The reset control sits with the sentence that explains the emptiness.
+    expect(within(slot).getByRole('button', { name: /Reset filters/ })).toBeInTheDocument();
+  });
+
+  it('names the search term that emptied the list', async () => {
+    jobsMock.mockResolvedValue(listResponse({
+      jobs: [],
+      summary: { ...summary, total: 0 },
+      pagination: {
+        returned: 0, available: 0, hasMore: false, cursorExpired: false, truncated: false,
+        generatedAt: '2026-12-11T09:00:00Z',
+      },
+    }));
+    renderPage({ initialFilters: { ...defaultFilters, q: 'invoice-99', states: ['FAILED'] } });
+
+    const guidance = await screen.findByRole('heading', { name: 'No jobs match “invoice-99”' });
+    const block = guidance.closest('.ajm-empty') as HTMLElement;
+    // The window and the state filter are named too: "No jobs in this window" hid all three facts.
+    expect(block.textContent).toContain('“invoice-99”');
+    expect(block.textContent).toContain('failed');
+    expect(block.textContent).toContain('the last 24 hours');
+    expect(within(block).getByRole('button', { name: /Reset filters/ })).toBeInTheDocument();
+  });
+
 
 
 
@@ -420,6 +480,155 @@ describe('the list’s own controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /Back to jobs/ }));
     await waitFor(() => expect(screen.getByTestId('job')).toBeEmptyDOMElement());
     await ready();
+  });
+});
+
+describe('the list header', () => {
+  it('words the heading from the active filters instead of "All jobs"', async () => {
+    // F1: the heading said "All jobs · 3 matching" under every filter, so a Failed filter read as a
+    // claim about the whole queue. It now says what the rows are.
+    jobsMock.mockResolvedValue(listResponse({
+      jobs: [job(1), job(2)],
+      summary: { ...summary, total: 2, failed: 2 },
+      pagination: {
+        returned: 2, available: 2, hasMore: false, cursorExpired: false, truncated: false,
+        generatedAt: '2026-12-11T09:00:00Z',
+      },
+    }));
+    renderPage({ initialFilters: { ...defaultFilters, states: ['FAILED'] } });
+
+    const heading = await screen.findByRole('heading', { level: 2, name: /2 failed jobs/ });
+    expect(heading).toHaveTextContent('the last 24 hours');
+    expect(heading).not.toHaveTextContent('All jobs');
+  });
+
+  it('names the search term and the topic in the same heading', async () => {
+    renderPage({
+      initialFilters: { ...defaultFilters, q: 'invoice', topics: ['com/acme/payments/import'], range: '7d' },
+    });
+    const heading = await screen.findByRole('heading', { level: 2, name: /3 jobs/ });
+    expect(heading).toHaveTextContent('“invoice”');
+    expect(heading).toHaveTextContent('Payments Import');
+    expect(heading).toHaveTextContent('the last 7 days');
+  });
+
+  it('prints how old the list is and how often it refreshes', async () => {
+    // F21: "is this view live?" was only answerable from the refresh icon's tooltip.
+    jobsMock.mockResolvedValue(listResponse({
+      generatedAt: new Date(Date.now() - 12_000).toISOString(),
+    }));
+    renderPage({ autoRefresh: 30 });
+    await ready();
+    expect(await screen.findByText('Updated 12s ago · every 30s')).toBeInTheDocument();
+  });
+
+  it('keeps the line in place when auto-refresh is off, and says so', async () => {
+    jobsMock.mockResolvedValue(listResponse({
+      generatedAt: new Date(Date.now() - 12_000).toISOString(),
+    }));
+    renderPage({ autoRefresh: 0 });
+    await ready();
+    const line = await screen.findByText('Updated 12s ago · auto-refresh off');
+    expect(line).toHaveAttribute('data-liveness', 'fresh');
+  });
+
+  it('marks a list older than its cadence as stale by class, not by colour', async () => {
+    jobsMock.mockResolvedValue(listResponse({
+      generatedAt: new Date(Date.now() - 300_000).toISOString(),
+    }));
+    renderPage({ autoRefresh: 5 });
+    await ready();
+    const line = await screen.findByText(/every 5s/);
+    expect(line).toHaveAttribute('data-liveness', 'stale');
+    expect(line.className).toContain('ajm-liveness--stale');
+  });
+});
+
+describe('the columns and density controls', () => {
+  it('hides a column from the table and stores the choice per instance', async () => {
+    // F16: `lib/columns.ts` was built and unwired — the page hard-coded its column set and
+    // `density="comfortable"`, so a hidden column and a compact row never happened.
+    renderPage();
+    await ready();
+    const table = () => screen.getByRole('table', { name: 'Jobs' });
+    expect(table().querySelector('[data-col="queue"]')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Queue' }));
+    await waitFor(() => expect(table().querySelector('[data-col="queue"]')).toBeNull());
+    expect(JSON.parse(window.localStorage.getItem('ajm.instance-1.columns') ?? '[]')).not.toContain('queue');
+  });
+
+  it('will not let a structural column be hidden', async () => {
+    renderPage();
+    await ready();
+    for (const label of ['Select', 'Status', 'Job', 'Actions']) {
+      expect(screen.getByRole('checkbox', { name: label })).toBeDisabled();
+    }
+  });
+
+  it('switches density and stores it', async () => {
+    renderPage();
+    await ready();
+    expect(screen.getByRole('table', { name: 'Jobs' })).toHaveAttribute('data-density', 'comfortable');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Compact' }));
+    expect(screen.getByRole('table', { name: 'Jobs' })).toHaveAttribute('data-density', 'compact');
+    expect(window.localStorage.getItem('ajm.instance-1.density')).toBe('compact');
+  });
+
+  it('opens with the layout this browser stored', async () => {
+    window.localStorage.setItem('ajm.instance-1.columns', JSON.stringify(['select', 'job', 'status']));
+    window.localStorage.setItem('ajm.instance-1.density', 'compact');
+    renderPage();
+    await ready();
+
+    const table = screen.getByRole('table', { name: 'Jobs' });
+    expect(table).toHaveAttribute('data-density', 'compact');
+    // The stored set is normalised: the structural columns come back, the rest stay hidden.
+    expect(table.querySelector('[data-col="topic"]')).toBeNull();
+    expect(table.querySelector('[data-col="actions"]')).not.toBeNull();
+  });
+});
+
+describe('the selection bar', () => {
+  it('reserves its own row, so selecting a row cannot push the table down', async () => {
+    // F9: the bar used to be inserted between the filters and the table, moving the table — and the
+    // row just clicked — by ~77 px.
+    const { container } = renderPage();
+    await ready();
+    const slot = container.querySelector('.ajm-bulkbar-slot') as HTMLElement;
+    expect(slot).toHaveAttribute('data-active', 'false');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
+    expect(slot).toHaveAttribute('data-active', 'true');
+    expect(slot.contains(bulkBar())).toBe(true);
+  });
+
+  it('states each skip count once, on the disclosure of the action it belongs to', async () => {
+    // F10: "3 selected · 3 will be skipped" above a disclosure about Retry said the same thing twice,
+    // and only one of them named the action.
+    jobsMock.mockResolvedValue(listResponse({
+      jobs: [
+        job(1),
+        job(2, { state: 'ACTIVE', terminal: false, allowedActions: ['STOP'], blockedReasons: {} }),
+      ],
+    }));
+    renderPage();
+    await ready();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
+
+    const bar = bulkBar();
+    // Nothing to say beyond the per-button counts: no unnamed summary line.
+    expect(bar.querySelector('[data-selection-summary]')).toBeNull();
+    // One disclosure per action that would skip a row, each naming that action.
+    const labels: Record<string, string> = { STOP: 'Stop', RETRY: 'Retry', REQUEUE: 'Requeue', REMOVE: 'Remove' };
+    const disclosures = [...bar.querySelectorAll('[data-bulk-skipped]')];
+    expect(disclosures.map((node) => node.getAttribute('data-bulk-skipped')))
+      .toEqual(['STOP', 'RETRY', 'REQUEUE', 'REMOVE']);
+    disclosures.forEach((node) => {
+      const action = node.getAttribute('data-bulk-skipped') ?? '';
+      expect(node.textContent).toContain(`1 will be skipped for ${labels[action]}`);
+    });
   });
 });
 
@@ -494,5 +703,92 @@ describe('the scheduled and parked segments', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Redrive' }));
 
     await waitFor(() => expect(redrive).toHaveBeenCalledWith('q-1', 'vendor fixed'));
+  });
+});
+
+/**
+ * P1/P2 — the behaviour half of the motion pass.
+ *
+ * The rules themselves live in `styles.css` (and are budgeted by `motion-budget.test.ts`); what is
+ * asserted here is only what the component owes them: *when* the settle flag is on, and that the
+ * empty state carries a stable entrance hook. Getting these wrong is silent — a flag that never
+ * clears fades every poll, one that fires on arrival double-animates the skeleton — so they are
+ * pinned rather than eyeballed.
+ */
+describe('the list’s motion hooks', () => {
+  /** The slot survives every poll and every swap; it is the element the stylesheet fades. */
+  const slotOf = (container: HTMLElement) => container.querySelector('.ajm-table-slot') as HTMLElement;
+
+  const emptyResponse = () => listResponse({
+    jobs: [],
+    summary: { ...summary, total: 0 },
+    pagination: {
+      returned: 0, available: 0, hasMore: false, cursorExpired: false, truncated: false,
+      generatedAt: '2026-12-11T09:00:00Z',
+    },
+  });
+
+  it('does not re-settle on arrival: the skeleton is that entrance', async () => {
+    const { container } = renderPage();
+    await ready();
+
+    expect(slotOf(container)).toHaveAttribute('data-settle', 'false');
+  });
+
+  it('re-settles when the query identity changes, and clears itself', async () => {
+    const { container } = renderPage();
+    await ready();
+    const slot = slotOf(container);
+
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'created:asc' } });
+
+    await waitFor(() => expect(slot).toHaveAttribute('data-settle', 'true'));
+    // Short-lived by design: one motion token, then the group is left alone. A flag that stuck
+    // would keep the slot mid-fade and every later change would be invisible.
+    await waitFor(() => expect(slot).toHaveAttribute('data-settle', 'false'), { timeout: 2000 });
+  });
+
+  it('does not re-settle for a render that is not a query change', async () => {
+    const { container } = renderPage();
+    await ready();
+    const slot = slotOf(container);
+
+    // A selection is a render storm — and none of it may fade the rows the operator is reading.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
+    expect(await screen.findByRole('group', { name: 'Selection actions' })).toBeInTheDocument();
+
+    expect(slot).toHaveAttribute('data-settle', 'false');
+  });
+
+  it('does not re-settle when the same window is re-fetched (a poll)', async () => {
+    const { container } = renderPage();
+    await ready();
+    const slot = slotOf(container);
+
+    const flips: string[] = [];
+    const observer = new MutationObserver(() => flips.push(slot.getAttribute('data-settle') ?? ''));
+    observer.observe(slot, { attributes: true, attributeFilter: ['data-settle'] });
+
+    // A poll is an invalidation of the same query key: a fresh response object, the same request
+    // identity. Nothing about the arrangement changed, so nothing may fade.
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['jobs'] });
+    });
+    observer.disconnect();
+
+    expect(flips).toEqual([]);
+    expect(slot).toHaveAttribute('data-settle', 'false');
+  });
+
+  it('gives the empty state a stable entrance hook', async () => {
+    jobsMock.mockResolvedValue(emptyResponse());
+    const { container } = renderPage();
+    await screen.findByRole('heading', { name: 'No jobs in this window' });
+
+    const empty = container.querySelector('.ajm-table--empty') as HTMLElement;
+    // A constant, not a state flag: the element is created when the empty state appears and
+    // survives every later poll, so the CSS animation runs once per appearance and never again.
+    expect(empty).toHaveAttribute('data-empty-enter', 'true');
+    expect(container.querySelectorAll('[data-empty-enter]')).toHaveLength(1);
   });
 });
