@@ -392,7 +392,9 @@ describe('the address bar owns the view', () => {
     fireEvent.click(within(nav).getByRole('button', { name: 'Audit' }));
 
     expect(await screen.findByRole('heading', { name: 'Audit trail' })).toBeInTheDocument();
-    expect(window.location.hash).toBe('#/audit');
+    // The tab is console state: remembered in storage, absent from the address bar.
+    expect(window.localStorage.getItem('aem.jobmanager.tab')).toContain('audit');
+    expect(window.location.hash).toBe('');
     // The trail the server returned is rendered row by row.
     expect(await screen.findByText('Stopped during an incident.')).toBeInTheDocument();
     expect(screen.getByText('req-9')).toBeInTheDocument();
@@ -407,7 +409,8 @@ describe('the address bar owns the view', () => {
     fireEvent.click(within(nav).getByRole('button', { name: 'About' }));
 
     expect(await screen.findByRole('heading', { name: 'About this console' })).toBeInTheDocument();
-    expect(window.location.hash).toBe('#/about');
+    expect(window.localStorage.getItem('aem.jobmanager.tab')).toContain('about');
+    expect(window.location.hash).toBe('');
     expect(await screen.findByRole('heading', { name: /Your access/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Readiness' })).toBeInTheDocument();
     expect(screen.getByText(/Version 9.9.9/)).toBeInTheDocument();
@@ -567,7 +570,7 @@ describe('shell shortcuts', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     // "Go to audit" is a real navigation, not a dead entry.
-    await waitFor(() => expect(window.location.hash).toBe('#/audit'));
     expect(await screen.findByRole('heading', { name: 'Audit trail' })).toBeInTheDocument();
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.tab')).toContain('audit'));
   });
 });

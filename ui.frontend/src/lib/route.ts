@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  FILTER_KEYS, defaultFilters, filtersToQuery, readFilters, writeFilters,
+  FILTER_KEYS, defaultFilters, filtersToQuery, readFilters, readTab, writeFilters, writeTab,
   type Filters,
 } from './urlState';
 import { VIEW_KEY, readStored, writeStored } from './storage';
@@ -11,20 +11,17 @@ import { VIEW_KEY, readStored, writeStored } from './storage';
  * One object owns every piece of navigation state the console has: the tab, the
  * job filters, the open job and a named triage view.
  *
- * **Only the job id is a query parameter.** A link exists to hand a colleague one job
- * (`?job=<encoded id>`), which is the only state worth putting in an address bar. Filters and the
- * selected view are console state — they live in `localStorage` and in React state, never in the
- * URL, so an operator's filter choices cannot leak into somebody else's bookmark and a pasted link
- * means exactly one thing: "open this job". The tab is a hash (`#/audit`), because a tab is a place,
- * not a query.
+ * **Only the job id is a query parameter — and the URL carries nothing else.** A link exists to hand a
+ * colleague one job (`?job=<encoded id>`), which is the only state worth putting in an address bar.
+ * The tab, the filters and the selected view are console state: they live in `localStorage` and in
+ * React state, never in the URL (not even as a `#/tab` fragment), so a pasted link means exactly one
+ * thing — "open this job" — and cannot carry somebody else's screen.
  *
- * Any filter or `view` parameter found in an incoming URL is legacy (it was written by the
- * address-bar-filters release) and is stripped once on load rather than honoured, so old bookmarks
- * converge on the one contract instead of half-working.
+ * Any filter, `view` or `#/tab` found in an incoming URL is legacy (it was written by an earlier
+ * release) and is folded into console state once on load rather than honoured on every navigation.
  *
  * URL contract:
- *   `?job=<encoded job id>`   the open job — the only query parameter
- *   `#/audit`, `#/about`      the tab (omitted for jobs)
+ *   `?job=<encoded job id>`   the open job — the only thing in the URL
  *
  * Unknown values never throw: an unreadable tab is `jobs`, an unreadable job id is `null`, and an
  * unreadable filter falls back to its default (that is `parseFilters`' contract in `urlState.ts`).
@@ -97,27 +94,24 @@ function tabFromHash(hash: string): string {
 }
 
 /**
- * Read a route out of a `search` + `hash` pair. Pure: the caller passes
- * `window.location.search` / `window.location.hash` (or a fixture).
+ * Read a route out of the address bar. The search string contributes exactly one thing — the job id.
  *
- * The search string contributes exactly one thing — the job id. Filters and the view are console
- * state, so they come from storage on a fresh load and from the caller's current state on a history
- * step (`options`), never from the URL. That is what keeps a pasted link from carrying somebody
- * else's filter choices, and what keeps Back from resurrecting filters the operator has since
- * changed.
+ * The tab, the filters and the view are console state: they come from storage on a fresh load and
+ * from the caller's current state on a history step (`options`), never from the URL. That is what
+ * keeps a pasted link from carrying somebody else's screen, and what keeps Back from resurrecting a
+ * tab or a filter the operator has since changed.
  *
- * `fromHistory` marks a `popstate`/`hashchange` entry: the filters and view in `options` are the
- * ones already on screen and are preserved, because stepping through history moves between places
- * (a job, a tab) — not between filter states that were never in the history to begin with.
+ * `fromHistory` marks a `popstate` entry: the tab, filters and view in `options` are the ones already
+ * on screen and are preserved, because stepping through history moves between places (a job) — not
+ * between console states that were never entries to begin with.
  */
 export function parseRoute(
   search: string,
-  hash = '',
-  options: { fromHistory?: boolean; filters?: Filters; view?: string | null } = {},
+  options: { fromHistory?: boolean; tab?: string; filters?: Filters; view?: string | null } = {},
 ): RouteState {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
   return {
-    tab: normalizeTab(tabFromHash(hash)),
+    tab: options.tab !== undefined ? normalizeTab(options.tab) : normalizeTab(readTab()),
     filters: options.filters ? { ...options.filters } : readFilters(),
     // Decoded exactly once, by `URLSearchParams` itself. Adding a `decodeURIComponent` here would
     // be a second pass and would turn a `%2F` that belongs to an id into a path separator.
@@ -127,12 +121,13 @@ export function parseRoute(
 }
 
 /**
- * Normalise the incoming address bar once, on load: strip the legacy filter/`view` parameters (they
- * are console state now) and put the job id in its canonical encoding.
+ * Normalise the incoming address bar once, on load: strip the legacy filter/`view`/`motion`
+ * parameters and the `#/tab` fragment (console state now), and put the job id in its canonical
+ * encoding. A tab named by the fragment is migrated into storage, so an old `#/audit` bookmark still
+ * opens the trail.
  *
- * Both jobs are done in a single `replaceState`, so an old bookmark converges on the current
- * contract without a visible history entry. A URL that is already clean is left untouched — no
- * redundant history write.
+ * Everything happens in a single `replaceState`, so an old bookmark converges on the current contract
+ * without a visible history entry. A URL that is already clean is left untouched — no redundant write.
  */
 export function adoptStoredState(search = window.location.search,
                                  hash = window.location.hash): RouteState {
@@ -141,16 +136,20 @@ export function adoptStoredState(search = window.location.search,
   params.delete(VIEW_PARAM);
   // `motion` follows the OS, not a parameter; a link written under the old contract loses it.
   params.delete('motion');
+  const legacyTab = normalizeTab(tabFromHash(hash));
+  if (legacyTab !== DEFAULT_TAB) {
+    writeTab(legacyTab);
+  }
   const jobId = normalizeJobId(params.get(JOB_PARAM));
   params.delete(JOB_PARAM);
   const kept = params.toString();
   const job = jobId ? `${kept ? `${kept}&` : ''}${JOB_PARAM}=${encodeJobId(jobId)}` : kept;
   const nextSearch = job ? `?${job}` : '';
-  if (nextSearch !== search) {
+  if (nextSearch !== search || hash) {
     window.history.replaceState(null, '',
-      `${window.location.pathname}${nextSearch}${hash}`);
+      `${window.location.pathname}${nextSearch}`);
   }
-  return parseRoute(window.location.search, hash);
+  return parseRoute(window.location.search);
 }
 
 /** The selected triage view, or null when none is stored or the value is unreadable. */
@@ -194,13 +193,9 @@ export function serializeRoute(route: RouteState, base = ''): string {
   return query ? `?${query}` : '';
 }
 
-export function hashForTab(tab: Tab): string {
-  return tab === DEFAULT_TAB ? '' : `#/${tab}`;
-}
-
-/** The address-bar value for a route. */
+/** The address-bar value for a route: a job id, or nothing. The tab is console state. */
 export function routeUrl(pathname: string, route: RouteState, base = ''): string {
-  return `${pathname}${serializeRoute(route, base)}${hashForTab(route.tab)}`;
+  return `${pathname}${serializeRoute(route, base)}`;
 }
 
 /* ── equality (used to skip redundant history writes) ──────────────────────── */
@@ -290,7 +285,7 @@ export interface RouteController {
  */
 export function useRoute(initial?: RouteState): RouteController {
   const [route, setRoute] = useState<RouteState>(
-    () => initial ?? parseRoute(window.location.search, window.location.hash),
+    () => initial ?? parseRoute(window.location.search),
   );
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -300,14 +295,14 @@ export function useRoute(initial?: RouteState): RouteController {
     if (sameRoute(current, next)) return;
     routeRef.current = next;
     setRoute(next);
-    // Console state first: filters and the view are persisted, never written to the address bar.
+    // Console state first: tab, filters and the view are persisted, never written to the address bar.
     // Both writes are best-effort; a refused storage write must not stop the state update above.
+    writeTab(next.tab);
     writeFilters(next.filters);
     writeStored(VIEW_KEY, next.view);
-    // The URL only describes a place — the tab and the open job. A filter or view change leaves it
-    // untouched (and adds no history entry): those changes are state, and a Back step through every
-    // keystroke of a filter box is what this avoids.
-    if (current.tab === next.tab && current.jobId === next.jobId) return;
+    // The URL describes one place — the open job. Nothing else changes it, so a tab, a filter or a
+    // view change writes no history entry at all.
+    if (current.jobId === next.jobId) return;
     const url = routeUrl(window.location.pathname, next, window.location.search);
     if (mode === 'push') window.history.pushState({ ajmRoute: true }, '', url);
     else window.history.replaceState({ ajmRoute: true }, '', url);
@@ -320,12 +315,12 @@ export function useRoute(initial?: RouteState): RouteController {
 
   useEffect(() => {
     const sync = () => {
-      // A history step moves between places — the tab and the open job. Filters and the view are
-      // console state and stay exactly as they are on screen; reading them from the URL or from
-      // storage here would silently undo a filter the operator changed after the entry was written.
+      // A history step moves between places — the open job. The tab, filters and view are console
+      // state and stay exactly as they are on screen.
       const current = routeRef.current;
-      const next = parseRoute(window.location.search, window.location.hash, {
+      const next = parseRoute(window.location.search, {
         fromHistory: true,
+        tab: current.tab,
         filters: current.filters,
         view: current.view,
       });
@@ -334,10 +329,8 @@ export function useRoute(initial?: RouteState): RouteController {
       setRoute(next);
     };
     window.addEventListener('popstate', sync);
-    window.addEventListener('hashchange', sync);
     return () => {
       window.removeEventListener('popstate', sync);
-      window.removeEventListener('hashchange', sync);
     };
   }, []);
 

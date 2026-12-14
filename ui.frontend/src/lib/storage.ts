@@ -19,6 +19,9 @@ export const FILTERS_KEY = `${STORAGE_PREFIX}filters`;
 /** The selected triage view id, or absent for none. */
 export const VIEW_KEY = `${STORAGE_PREFIX}view`;
 
+/** The tab the operator was last on (`jobs`, `audit`, `about`, `admin`). */
+export const TAB_KEY = `${STORAGE_PREFIX}tab`;
+
 export const STORAGE_VERSION = 1;
 
 interface Envelope<T> {

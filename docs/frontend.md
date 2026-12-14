@@ -173,7 +173,7 @@ filters do the work, so a shared link shows the same rows for someone who never 
 Four places, and one of them is automatic:
 
 1. **`lib/route.ts`** — add the id to `TABS` (`['jobs', 'audit', 'about'] as const`). `Tab`,
-   `normalizeTab` and `hashForTab` derive from it, so `#/your-tab` starts parsing immediately.
+   `normalizeTab` derives from it, so an unreadable stored tab falls back to `jobs`.
 2. **`components/Header.tsx`** — the `tabs` array (line ~59) with its label, plus the capability gate
    if only some roles may see it (`audit` is gated on `meta.capabilities.canViewAudit`).
 3. **`App.tsx`** — the render branch (`tab === 'audit' ? <AuditView .../> : ...`). The default branch

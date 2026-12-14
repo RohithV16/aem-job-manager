@@ -1,5 +1,5 @@
 import type { StateFilter } from '../api/types';
-import { FILTERS_KEY, readStored, writeStored } from './storage';
+import { FILTERS_KEY, TAB_KEY, readStored, writeStored } from './storage';
 
 export type Range = '1h' | '6h' | '24h' | '7d' | 'all';
 
@@ -219,14 +219,21 @@ export function rangeStart(range: Range): string | undefined {
   }
 }
 
+/**
+ * The tab the console opens on: the one this browser was last on, otherwise jobs.
+ *
+ * <p>The tab is console state, like the filters — the URL carries a job id and nothing else. A
+ * `#/audit` fragment found in an old link is migrated into storage once, on load (`adoptStoredState`
+ * in `lib/route.ts`).</p>
+ */
 export function readTab(): string {
-  const hash = window.location.hash.replace(/^#\/?/, '');
-  return ['jobs', 'audit', 'about'].includes(hash) ? hash : 'jobs';
+  const stored = readStored<unknown>(TAB_KEY);
+  const tab = typeof stored === 'string' ? stored : '';
+  return ['jobs', 'audit', 'about', 'admin'].includes(tab) ? tab : 'jobs';
 }
 
 export function writeTab(tab: string): void {
-  const url = `${window.location.pathname}${window.location.search}#/${tab}`;
-  window.history.replaceState(null, '', url);
+  writeStored(TAB_KEY, tab);
 }
 
 export function isStateFilter(value: string): value is StateFilter {

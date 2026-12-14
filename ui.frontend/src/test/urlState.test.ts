@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { defaultFilters, rangeStart, readFilters, readTab, writeFilters } from '../lib/urlState';
+import { defaultFilters, rangeStart, readFilters, readTab, writeFilters, writeTab } from '../lib/urlState';
 
 describe('url state', () => {
   beforeEach(() => {
@@ -27,9 +27,11 @@ describe('url state', () => {
     expect(readFilters()).toEqual(filters);
   });
 
-  it('reads the hash tab', () => {
-    window.history.replaceState(null, '', '/apps/aem-job-manager/content/dashboard.html#/audit');
+  it('remembers the tab in storage, not in the address bar', () => {
+    writeTab('audit');
     expect(readTab()).toBe('audit');
+    // The URL is untouched: the tab is console state, like the filters.
+    expect(window.location.hash).toBe('');
   });
 
   it('maps time ranges to ISO instants', () => {

@@ -7,9 +7,9 @@ Where the console keeps what the operator has set, what the URL says, and what i
 
 | In the URL | In `localStorage` |
 | --- | --- |
-| `job=<job id>` — the open job, and **the only query parameter** | the filter state (`aem.jobmanager.filters`) — the filters are console state, never a link |
-| `#/audit`, `#/about`, `#/admin` — the page (a fragment, not a parameter) | the last applied view id (`aem.jobmanager.view`) |
-| `mock` — a development flag | the personal view list (`ajm.<instanceId>.views`), theme, refresh cadence, columns, density, announcer |
+| `job=<job id>` — the open job, and **the only thing in the URL** | the filter state (`aem.jobmanager.filters`) — the filters are console state, never a link |
+| `mock` — a development flag | the tab last open (`aem.jobmanager.tab`), the last applied view id (`aem.jobmanager.view`) |
+| — | the personal view list (`ajm.<instanceId>.views`), theme, refresh cadence, columns, density, announcer |
 
 The rule the console follows: **a URL is a link to one job; everything else belongs to the console.**
 An operator hands a colleague one job — `?job=<encoded id>` — and nothing else travels. Filters are
@@ -38,6 +38,7 @@ Shared across every console on the origin:
 | Key | Value |
 | --- | --- |
 | `aem.jobmanager.filters` | `{ v: 1, value: <Filters> }` — the filter state the console opens with |
+| `aem.jobmanager.tab` | `{ v: 1, value: "audit" }` — the tab the console opens on (`jobs` when absent or unreadable) |
 | `aem.jobmanager.view` | `{ v: 1, value: "needs-triage" }` — the preset last applied |
 | `aem.jobmanager.refresh` | the auto-refresh interval in seconds — a bare number, `0`/`5`/`10`/`30`/`60` (default 30) |
 | `aem.jobmanager.theme` | `light` \| `dark` — a bare string, read by the shell before the first render |
@@ -69,14 +70,13 @@ sees them (`docs/shared-views.md`). Nothing new was added to `localStorage` for 
   before the operator asks for one.
 - **A returning visit lands where it left off.** The stored filters are what loads, whether the URL
   is bare or names a job.
-- **The URL is never a filter channel.** `serializeRoute` writes `job` and nothing else; a `scope`,
-  `state`, `q`, `view` or `motion` parameter in an incoming link is legacy, is ignored on load, and is
-  stripped from the address bar once (`adoptStoredState`). What the operator sees is what this browser
-  last had, never what somebody else's bookmark says.
-- **A filter change touches no history.** Filters and the view update state and storage only; only the
-  deliberate moves — opening a job, switching tab — write the address bar, and opening a job pushes an
-  entry so Back returns to the list. Back never steps through filter keystrokes, because they were
-  never history entries.
+- **The URL is never console state.** `serializeRoute` writes `job` and nothing else; a `scope`,
+  `state`, `q`, `view`, `motion` parameter or a `#/audit` fragment in an incoming link is legacy, is
+  ignored on load, and is stripped from the address bar once (`adoptStoredState` — a legacy tab is
+  migrated into storage first, so an old `#/audit` bookmark still opens the trail).
+- **Only opening a job touches the URL.** Filters, the tab and the view update state and storage only;
+  opening a job pushes a history entry so Back returns to the list, and closing one replaces it. Back
+  never steps through filter keystrokes or tabs, because they were never entries.
 - **A history step keeps the console state.** `popstate` re-reads the place (tab, job id) and leaves
   the filters exactly as they are on screen — reading them from the URL or from storage there would
   undo a filter the operator changed after that entry was written.

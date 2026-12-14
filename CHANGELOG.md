@@ -7,11 +7,12 @@
 A team can save a triage view for the instance instead of one browser, and a link hands over exactly
 one job.
 
-- **The job id is the only query parameter.** `serializeRoute` writes `?job=<encoded id>` and nothing
-  else: the filters and the applied view are console state (`aem.jobmanager.filters`,
-  `aem.jobmanager.view`), so a link cannot carry somebody else's filters into a colleague's screen.
-  `parseRoute` reads the job id and the tab hash; `adoptStoredState` ignores and strips the legacy
-  filter/`view`/`motion` parameters once, and a filter or view change writes no history entry at all.
+- **The job id is the only thing in the URL.** `serializeRoute` writes `?job=<encoded id>` and nothing
+  else: the tab, the filters and the applied view are console state (`aem.jobmanager.tab`,
+  `aem.jobmanager.filters`, `aem.jobmanager.view`), so a link cannot carry somebody else's screen into
+  a colleague's. `parseRoute` reads the job id; `adoptStoredState` ignores and strips the legacy
+  filter/`view`/`motion` parameters and the `#/tab` fragment once (migrating a legacy tab into
+  storage), and a tab, filter or view change writes no history entry at all.
 - **Shared views live in the repository.** `SharedViewStore` / `SharedViewStoreImpl` write one
   `nt:unstructured` node per view under `/conf/aem-job-manager/views` (`name`, `filters` JSON string
   ≤ 4096 characters, `createdBy`, `savedAt`), with the id validated against `^[a-z0-9][a-z0-9-]{0,31}$`

@@ -537,7 +537,9 @@ describe('route: the controller’s no-op and history paths', () => {
     act(() => result.current.setTab('audit'));
     expect(result.current.route.tab).toBe('audit');
     expect(result.current.route.jobId).toBeNull();
-    expect(window.location.hash).toBe('#/audit');
+    // The tab is console state: no fragment, nothing in the address bar.
+    expect(readTab()).toBe('audit');
+    expect(window.location.search).toBe('');
 
     act(() => result.current.setTab('jobs'));
     expect(result.current.route.tab).toBe('jobs');
@@ -611,10 +613,11 @@ describe('cursor, triage, columns, url and query edges', () => {
     expect(rangeStart('24h')).not.toBeUndefined();
     expect(rangeStart('7d')).not.toBeUndefined();
     window.history.replaceState(null, '', '/content/dashboard.html');
-    window.location.hash = '#/unknown';
+    writeTab('unknown');
     expect(readTab()).toBe('jobs');
     writeTab('about');
-    expect(window.location.hash).toBe('#/about');
+    expect(readTab()).toBe('about');
+    expect(window.location.hash).toBe('');
   });
 
   it('scores an empty query as a match and a single letter that is absent as nothing', () => {

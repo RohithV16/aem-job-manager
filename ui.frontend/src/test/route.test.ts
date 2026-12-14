@@ -12,7 +12,7 @@ import {
   useRoute,
   type RouteState,
 } from '../lib/route';
-import { defaultFilters, writeFilters } from '../lib/urlState';
+import { defaultFilters, writeFilters, writeTab } from '../lib/urlState';
 
 /**
  * F3.1 (L6): the pure half of the route contract.
@@ -72,7 +72,10 @@ describe('route contract', () => {
     expect(params.has('motion')).toBe(false);
 
     // Tab still lives in the hash, which is a fragment rather than a query parameter.
-    expect(parseRoute(search, '#/audit').tab).toBe('audit');
+    expect(parseRoute(search, { tab: 'audit' }).tab).toBe('audit');
+    // And the tab is remembered in storage, which is where a reload reads it from.
+    writeTab('about');
+    expect(parseRoute('').tab).toBe('about');
   });
 
   it('never puts filters in the address bar', () => {

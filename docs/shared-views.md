@@ -21,8 +21,7 @@ URL full of filter parameters:
 
 | Parameter | Meaning |
 | --- | --- |
-| `job` | The open job (percent-encoded with `encodeURIComponent`, so `+` inside an id survives) |
-| `#/audit`, `#/about`, `#/admin` | The tab |
+| `job` | The open job (percent-encoded with `encodeURIComponent`, so `+` inside an id survives) — the only thing a link carries |
 
 That is the whole contract. `serializeRoute` writes `job` and nothing else, and rewrites only the
 parameters the console owns, so `?mock=1` and other debugging parameters survive a job open. Applying a
