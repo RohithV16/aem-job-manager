@@ -106,16 +106,29 @@ function tabFromHash(hash: string): string {
  * operator's whole filter state (a dimension it omits is that dimension's default), and only a URL
  * that names none falls back to what this browser last had. Merging the two — the link's `q` over
  * the stored `state` — would show rows neither the sender nor the recipient asked for.
+ *
+ * `fromHistory` says where the pair came from. A `popstate` entry is not a fresh visit: an empty
+ * query string there is the console's default list, exactly as the operator last saw it, and reading
+ * `localStorage` instead would show a Back step the stored filters never described.
  */
-export function parseRoute(search: string, hash = ''): RouteState {
+export function parseRoute(
+  search: string,
+  hash = '',
+  options: { fromHistory?: boolean } = {},
+): RouteState {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const named = hasFilterParams(search);
   return {
     tab: normalizeTab(tabFromHash(hash)),
-    filters: hasFilterParams(search) ? filtersFromQuery(search) : readFilters(),
+    filters: named
+      ? filtersFromQuery(search)
+      : options.fromHistory ? { ...defaultFilters } : readFilters(),
     // Decoded exactly once, by `URLSearchParams` itself. Adding a `decodeURIComponent` here would
     // be a second pass and would turn a `%2F` that belongs to an id into a path separator.
     jobId: normalizeJobId(params.get(JOB_PARAM)),
-    view: normalizeView(params.get(VIEW_PARAM)) ?? readStoredView(),
+    // Same rule for the view id: an entry that names none is the list without a preset.
+    view: normalizeView(params.get(VIEW_PARAM))
+      ?? (options.fromHistory ? null : readStoredView()),
   };
 }
 
@@ -312,8 +325,6 @@ export function useRoute(initial?: RouteState): RouteController {
   );
   const routeRef = useRef(route);
   routeRef.current = route;
-  /** True while the current history entry was pushed by `openJob` in this document. */
-  const openedInApp = useRef(false);
 
   const commit = useCallback((next: RouteState, mode: 'push' | 'replace') => {
     const current = routeRef.current;
@@ -337,8 +348,9 @@ export function useRoute(initial?: RouteState): RouteController {
 
   useEffect(() => {
     const sync = () => {
-      const next = parseRoute(window.location.search, window.location.hash);
-      if (!next.jobId) openedInApp.current = false;
+      // A history entry is authoritative for the whole route: an empty query string there is the
+      // default list, not the filters this browser happens to have stored.
+      const next = parseRoute(window.location.search, window.location.hash, { fromHistory: true });
       if (sameRoute(routeRef.current, next)) return;
       routeRef.current = next;
       setRoute(next);
@@ -367,7 +379,10 @@ export function useRoute(initial?: RouteState): RouteController {
 
   const setFilters = useCallback(
     (filters: Filters, options?: { replace?: boolean }) => {
-      commit({ ...routeRef.current, filters }, options?.replace ? 'replace' : 'push');
+      // A filter change leaves the view: its id names the preset those filters came from, so keeping
+      // it would leave `?view=` claiming a preset the list no longer shows — in the URL and in
+      // storage, where the next bare visit would read it back.
+      commit({ ...routeRef.current, filters, view: null }, options?.replace ? 'replace' : 'push');
     },
     [commit],
   );
@@ -397,23 +412,17 @@ export function useRoute(initial?: RouteState): RouteController {
     (jobId: string) => {
       const id = normalizeJobId(jobId);
       if (!id) return;
-      openedInApp.current = true;
       commit({ ...routeRef.current, jobId: id, tab: DEFAULT_TAB }, 'push');
     },
     [commit],
   );
 
   const closeJob = useCallback(() => {
-    // Back to the list. When this document is the one that pushed the job entry,
-    // step the history back so the stack does not grow (and Forward re-opens the
-    // job, which is what Forward means). A job opened from a pasted link has no
-    // such entry — closing it rewrites the current one instead, so Back still
-    // leaves the console instead of bouncing between two list URLs.
-    if (openedInApp.current) {
-      openedInApp.current = false;
-      window.history.back();
-      return;
-    }
+    // Back to the list — by committing the jobs route, not by stepping the history back. A job
+    // reached from another job (the lineage link) pushed a second entry, and `history.back()` from
+    // there landed on job A instead of the list the operator asked for. Rewriting the current entry
+    // also keeps the address bar true for a job opened from a pasted link, which has no entry of its
+    // own to step out of.
     commit({ ...routeRef.current, jobId: null }, 'replace');
   }, [commit]);
 

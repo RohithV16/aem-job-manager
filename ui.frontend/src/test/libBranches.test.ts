@@ -558,12 +558,15 @@ describe('route: the controller’s no-op and history paths', () => {
     expect(result.current.route.jobId).toBeNull();
   });
 
-  it('steps back instead of rewriting history when this document opened the job', () => {
+  it('returns to the jobs route instead of stepping back through a lineage hop', () => {
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
     const { result } = renderHook(() => useRoute());
     act(() => result.current.openJob('job-1'));
     act(() => result.current.closeJob());
-    expect(back).toHaveBeenCalledTimes(1);
+    // L: `history.back()` was the wrong primitive — from A → lineage → B it landed on A, not the
+    // list. Closing a job commits the jobs route, so the address bar always matches the screen.
+    expect(back).not.toHaveBeenCalled();
+    expect(result.current.route.jobId).toBeNull();
     back.mockRestore();
   });
 
