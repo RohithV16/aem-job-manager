@@ -1,12 +1,16 @@
 name: SonarQube
 
-# Pull requests only. A merge to `main` used to start a second full build of the same code that the
-# PR already built and analysed; the merge pipeline (release.yml) gates every commit it pushes, so
-# nothing reaches `main` unbuilt. The trade is that Sonar's main-branch status advances on the next
-# PR rather than on the merge itself.
+# Pull requests, plus `main` (and a manual dispatch). A merge to `main` used to start a second full
+# build of the same code the PR already built, so PR-only analysis was tried — but Sonar's
+# main-branch status only advances when `main` itself is analysed, so the default branch's quality
+# gate froze at the last push analysis and stayed red after the findings behind it had been fixed.
+# One analysis per merge keeps the branch you ship from honest; the PR run is still the gate.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
 jobs:
   build:
     name: Build and analyze
@@ -40,7 +44,7 @@ jobs:
           path: ~/.m2
           key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
           restore-keys: ${{ runner.os }}-m2
-      - uses: SonarSource/sonarqube-auth-action@v1.2
+      - uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
         id: auth
       - name: Build, test and analyze
         run: mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.organization=${{ steps.auth.outputs.organization }} -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
