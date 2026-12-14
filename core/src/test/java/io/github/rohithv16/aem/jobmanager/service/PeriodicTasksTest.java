@@ -219,25 +219,33 @@ class PeriodicTasksTest {
     void theRequestRetentionTaskPurgesTheConfiguredWindow() throws Exception {
         RequestRetentionTask task = new RequestRetentionTask();
         ActionRequestStore store = mock(ActionRequestStore.class);
+        BulkRecoveryService bulk = mock(BulkRecoveryService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.requestRetentionHours()).thenReturn(24);
+        when(settings.auditRetentionDays()).thenReturn(90);
         when(store.purgeOlderThan(anyLong())).thenReturn(3);
+        when(bulk.purgeOlderThan(anyLong())).thenReturn(2);
         inject(task, "store", store);
+        inject(task, "bulk", bulk);
         inject(task, "settings", settings);
 
         task.run();
 
         verify(store).purgeOlderThan(24L * 3_600_000L);
+        verify(bulk).purgeOlderThan(90L * 86_400_000L);
     }
 
     @Test
     void theRequestRetentionTaskSwallowsAStoreFailure() throws Exception {
         RequestRetentionTask task = new RequestRetentionTask();
         ActionRequestStore store = mock(ActionRequestStore.class);
+        BulkRecoveryService bulk = mock(BulkRecoveryService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.requestRetentionHours()).thenReturn(24);
         when(store.purgeOlderThan(anyLong())).thenThrow(new IllegalStateException("store down"));
+        when(bulk.purgeOlderThan(anyLong())).thenThrow(new IllegalStateException("bulk down"));
         inject(task, "store", store);
+        inject(task, "bulk", bulk);
         inject(task, "settings", settings);
 
         assertDoesNotThrow(task::run, "the hourly sweep must not take the bundle down");

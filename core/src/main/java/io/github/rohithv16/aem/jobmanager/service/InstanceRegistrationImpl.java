@@ -111,7 +111,7 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
                 values.put("version", version());
                 values.put("tier", deployment.tierName());
                 values.put("lastSeen", System.currentTimeMillis());
-                evictStale(root, slingId);
+                evictStale(resolver, root, slingId);
                 resolver.commit();
             }
         } catch (PersistenceException | RuntimeException exception) {
@@ -129,7 +129,8 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
      * comes back to remove its own node, so without this the registry grows for the life of the
      * repository; readers already ignore stale entries, this stops the tree growing.
      */
-    private void evictStale(Resource root, String self) throws PersistenceException {
+    private void evictStale(ResourceResolver resolver, Resource root, String self)
+            throws PersistenceException {
         long cutoff = System.currentTimeMillis() - STALE_AFTER_MS;
         for (Resource child : root.getChildren()) {
             if (self.equals(child.getName())) {
@@ -137,7 +138,7 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
             }
             Long lastSeen = child.getValueMap().get("lastSeen", Long.class);
             if (lastSeen != null && lastSeen < cutoff) {
-                root.getResourceResolver().delete(child);
+                resolver.delete(child);
             }
         }
     }

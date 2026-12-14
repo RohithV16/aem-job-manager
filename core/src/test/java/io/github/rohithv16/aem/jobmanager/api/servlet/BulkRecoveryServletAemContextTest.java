@@ -239,6 +239,19 @@ class BulkRecoveryServletAemContextTest {
     }
 
     @Test
+    void aCancelRefusesToRunWhenTheIntentCannotBeAudited() throws Exception {
+        when(console.record(any())).thenReturn(false);
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "DELETE", Map.of("id", "1765670400000-a1b2c3"), null,
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+        verify(bulk, never()).cancel(anyString());
+    }
+
+    @Test
     void anAdministratorMayCancelAnybodyElsesBatch() throws Exception {
         when(bulk.status("1765670400000-a1b2c3")).thenReturn(
                 new JobDtos.BulkStatus("1765670400000-a1b2c3", "RETRY", "RUNNING", 412, 100, 99, 1,
