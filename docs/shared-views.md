@@ -78,7 +78,7 @@ registered with `sling.servlet.extensions=json` — so the client calls `…/api
 | Method | Behaviour |
 | --- | --- |
 | `GET …/api/views.json` | `{"views":[…]}` — any role ≥ viewer |
-| `POST …/api/views.json` with `{id,name,filters}` | Upsert; requires operator; `400 VIEW_TOO_LARGE` above 4096 chars; audited `VIEW_SAVE` |
+| `POST …/api/views.json` with `{id,name,filters}` | Upsert; requires the **operator role** (not an action flag — `canStop` is false whenever `allowStop` is off, and saving a view has nothing to do with stopping jobs); `400 VIEW_TOO_LARGE` above 4096 chars; audited `VIEW_SAVE` |
 | `DELETE …/api/views.json?id=<id>` | The creator or an admin; audited `VIEW_DELETE` |
 
 The servlet is registered with `sling.servlet.extensions=json`, so the path carries a `.json` suffix —

@@ -81,12 +81,7 @@ public class ViewsServlet extends ApiServlet {
             // any payload is read; a publish instance never looks like a permission problem.
             context.requireWriteTier();
             RequestGuard.requirePost(request);
-            if (!capabilities.canStop()) {
-                // Saving a view the whole instance will see is an operator action, exactly like
-                // every other write in this console.
-                throw new ApiException(403, "ROLE_TOO_LOW",
-                        "Saving a shared view requires the operator role.");
-            }
+            requireOperator(capabilities);
             Map<String, Object> payload = ApiSupport.readPayload(request);
             String id = string(payload.get("id"));
             String name = string(payload.get("name"));
@@ -148,6 +143,7 @@ public class ViewsServlet extends ApiServlet {
             context.requireWriteTier();
             // A body-less write has no JSON content type to check, so it uses the CSRF/origin guard.
             RequestGuard.requireWrite(request);
+            requireOperator(capabilities);
             String id = param(request, "id", null);
             if (id == null) {
                 throw new ApiException(400, "VIEW_ID_REQUIRED", "A view id is required.");
@@ -192,6 +188,21 @@ public class ViewsServlet extends ApiServlet {
             writeError(response, exception);
         } catch (Exception exception) {
             handle(response, exception);
+        }
+    }
+
+    /**
+     * Saving or removing a shared view is an operator action — decided by the <em>role</em>, never by
+     * one of the action flags. {@code canStop} looked like a convenient "is an operator" proxy, but
+     * it is false whenever {@code allowStop} is disabled, which would deny an operator a write that
+     * has nothing to do with stopping jobs. The console applies the same role rule, so the button and
+     * the endpoint agree in every configuration.
+     */
+    private static void requireOperator(JobDtos.Capabilities capabilities) {
+        String role = capabilities == null ? null : capabilities.role();
+        if (!"operator".equals(role) && !"admin".equals(role)) {
+            throw new ApiException(403, "ROLE_TOO_LOW",
+                    "Saving or removing a shared view requires the operator role.");
         }
     }
 
