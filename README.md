@@ -1,3 +1,5 @@
+![AEM Job Manager: see every Sling job, know why it is stuck, and act on it.](docs/website-assets/brand/banner@2x.png)
+
 # AEM Job Manager
 
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
