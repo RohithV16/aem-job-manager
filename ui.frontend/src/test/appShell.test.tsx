@@ -356,10 +356,10 @@ describe('the command palette’s commands', () => {
 
     let dialog = await openPalette();
     await runPaletteEntry(dialog, /View · Vendor incident/);
-    // Applying a view writes its filters into the address bar *and* store them for a bare URL.
-    await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe('import'));
-    expect(window.localStorage.getItem('aem.jobmanager.filters')).toContain('"q":"import"');
-    expect(new URLSearchParams(window.location.search).get('view')).toBe('vendor-incident');
+    // Applying a view stores its filters as console state; the address bar keeps nothing but a job.
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters')).toContain('"q":"import"'));
+    expect(new URLSearchParams(window.location.search).has('q')).toBe(false);
+    expect(window.localStorage.getItem('aem.jobmanager.view')).toContain('vendor-incident');
 
     // Saving posts the team view; the bar and the palette are re-read from the server's answer.
     fireEvent.click(screen.getByRole('button', { name: /Save view/ }));

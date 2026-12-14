@@ -926,6 +926,9 @@ public class JobQueryServiceImpl implements JobQueryService {
                 // The mode is part of the answer: a response cached before the freeze would otherwise
                 // keep offering actions the console now refuses.
                 Boolean.toString(capabilities.writable()),
+                // Topic scope changes which jobs this caller may act on, so two operators scoped to
+                // different prefixes must never share an entry.
+                String.valueOf(capabilities.topicPrefixes()),
                 query.scope(),
                 String.join(",", new TreeMap<>(toMap(query.topics())).keySet()),
                 String.join(",", new TreeMap<>(toMap(query.states())).keySet()),

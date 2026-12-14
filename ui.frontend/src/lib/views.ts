@@ -32,6 +32,11 @@ export interface ViewDef {
    * The bar says which, because "where did my view go" is a different question on another machine.
    */
   kind?: 'shared' | 'personal';
+  /**
+   * The operator who saved a shared view, as the store recorded it (`SharedView.createdBy`). It is
+   * what the endpoint compares against the caller before it lets a view be replaced or removed.
+   */
+  createdBy?: string | null;
   filters: Filters;
 }
 
@@ -317,6 +322,7 @@ export function sharedViewDefs(views: readonly SharedView[] | undefined): ViewDe
         : 'Shared view · saved for this instance',
       builtin: false,
       kind: 'shared' as const,
+      createdBy: view.createdBy ?? null,
       filters: parseSharedFilters(view.filters),
     }));
 }
@@ -372,4 +378,26 @@ export function applyViewFilters(view: ViewDef, current: Filters): Filters {
 /** True when the current filters are exactly what this view describes. */
 export function viewIsActive(view: ViewDef, filters: Filters): boolean {
   return sameFilters(applyViewFilters(view, filters), filters);
+}
+
+/**
+ * May this caller remove this view?
+ *
+ * Three gates, in the order `ViewsServlet` applies them: a built-in has no record to remove; a
+ * caller who may not save may not delete; and a shared view belongs to whoever saved it — only an
+ * administrator (`canViewAudit` is that signal here) may remove another operator's. A personal view
+ * is this browser's own file, so it needs no ownership check.
+ *
+ * Rendering a Delete the endpoint would refuse made the bar an invitation to a 403, and a viewer had
+ * no way to know the button was never meant for them.
+ */
+export function canDeleteView(
+  view: ViewDef,
+  caller: { canSave: boolean; currentUserId?: string | null; isAdmin?: boolean },
+): boolean {
+  if (view.builtin || !caller.canSave) return false;
+  if (caller.isAdmin) return true;
+  if (view.kind !== 'shared') return true;
+  if (!view.createdBy) return false;
+  return Boolean(caller.currentUserId) && view.createdBy === caller.currentUserId;
 }

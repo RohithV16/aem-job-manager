@@ -388,6 +388,19 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void aGrantRefusesToRunWhenTheIntentCannotBeAudited() throws Exception {
+        auditAccepted = false;
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\",\"minutes\":30}", Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+        verify(elevation, never()).grant(any(), any(), any(), any(Integer.class).intValue());
+    }
+
+    @Test
     void aTicketThatDoesNotMatchTheConfiguredPatternIsA400() throws Exception {
         when(elevation.grant(any(), any(), any(), any(Integer.class).intValue()))
                 .thenThrow(new IllegalArgumentException("TICKET_INVALID"));
@@ -435,6 +448,19 @@ class WriteServletsAemContextTest {
         assertEquals(Boolean.TRUE, body(response).get("changed"));
         assertEquals(null, body(response).get("elevation"));
         verify(elevation).revoke("admin");
+    }
+
+    @Test
+    void aRevokeRefusesToRunWhenTheIntentCannotBeAudited() throws Exception {
+        auditAccepted = false;
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "DELETE", Map.of(), null, null,
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+        verify(elevation, never()).revoke(any());
     }
 
     @Test

@@ -20,6 +20,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -46,6 +47,7 @@ class BulkRecoveryServiceImplBranchesTest {
     private JobControlService control;
     private JobManagerSettings settings;
     private AuditService audit;
+    private io.github.rohithv16.aem.jobmanager.security.ElevationService elevation;
 
     @BeforeEach
     void setUp() {
@@ -67,12 +69,14 @@ class BulkRecoveryServiceImplBranchesTest {
         });
 
         audit = mock(AuditService.class);
+        elevation = mock(io.github.rohithv16.aem.jobmanager.security.ElevationService.class);
 
         service = new BulkRecoveryServiceImpl();
         set("settings", settings);
         set("resolverFactory", factory());
         set("control", control);
         set("audit", audit);
+        set("elevation", elevation);
     }
 
     @AfterEach
@@ -171,6 +175,47 @@ class BulkRecoveryServiceImplBranchesTest {
         // never reach, so duplicates are dropped before chunking.
         assertEquals(2, started.total());
         await(started.id());
+    }
+
+    @Test
+    void anIdThatIsNotTheOneWeMintIsNeverTurnedIntoAPath() {
+        // `?id=../elevation/<hash>` would otherwise reach a sibling tree the write user can also
+        // write, and `DELETE` would put `cancelled=true` on it.
+        assertNull(service.status("../elevation/abc"));
+        assertFalse(service.cancel("../elevation/abc"));
+        assertNull(service.status("1765670400000-ZZZZZZ"));
+        assertNull(service.status("/etc/passwd"));
+    }
+
+    @Test
+    void retentionRemovesFinishedRecordsAndKeepsRunningOnes() {
+        context.create().resource(BulkRecoveryService.BASE_PATH + "/1700000000000-aaaaaa",
+                "status", "DONE", "createdAt", new java.util.Date(1_000L),
+                "finishedAt", new java.util.Date(2_000L));
+        context.create().resource(BulkRecoveryService.BASE_PATH + "/1700000000001-bbbbbb",
+                "status", "RUNNING", "createdAt", new java.util.Date(1_000L));
+
+        int removed = service.purgeOlderThan(3_600_000L);
+
+        assertEquals(1, removed);
+        assertNull(service.status("1700000000000-aaaaaa"), "the finished record is gone");
+        assertNotNull(service.status("1700000000001-bbbbbb"), "a running batch is never removed");
+    }
+
+    @Test
+    void aBatchStopsBetweenChunksWhenWritesAreDisabledAgain() {
+        // read-only mode came back (or the grant lapsed) after the batch was submitted: the
+        // remaining chunks must not inherit the capabilities captured at submit time.
+        when(settings.readOnlyMode()).thenReturn(true);
+        when(settings.allowElevation()).thenReturn(true);
+        when(elevation.active("alice")).thenReturn(null);
+
+        JobDtos.BulkStatus started = service.start(request("RETRY", List.of("job-1")), admin(), "alice");
+        JobDtos.BulkStatus finished = await(started.id());
+
+        assertEquals(BulkRecoveryServiceImpl.CANCELLED, finished.status());
+        assertTrue(finished.message().contains("writes were disabled"));
+        org.mockito.Mockito.verify(control, org.mockito.Mockito.never()).execute(any(), any(), any());
     }
 
     // --- harness ---------------------------------------------------------------------------------

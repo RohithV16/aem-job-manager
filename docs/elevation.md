@@ -70,7 +70,9 @@ missed for two seconds in a way that matters.
   incident still gets the configured maximum rather than an error.
 - `elevationTicketPattern` (optional) is a regular expression the ticket must match, for example
   `^(INC|CHG)-[0-9]+$`. Empty means "not enforced". A non-matching ticket is
-  `400 TICKET_INVALID` before anything is written.
+  `400 TICKET_INVALID` before anything is written. `/api/meta` reports the pattern as
+  `elevation.ticketPattern`, so the dialog can state the rule and refuse an obviously invalid ticket
+  before the round trip — the server still validates and is the authority.
 - `requireReason` / `minReasonLength` apply to elevation exactly as they do to every other write.
 
 ## What it does not do
@@ -86,8 +88,9 @@ missed for two seconds in a way that matters.
 
 `expireIfDue()` iterates the elevation folder, clears every record whose `expiresAt` has passed or
 which carries `revokedAt`, and returns the states it cleared so the scheduled task can audit each
-one. Revoking early writes `revokedAt` / `revokedBy`, clears the cache, and the next sweep removes the
-properties.
+one. The task is scheduled `onSingleInstanceOnly`, so one pod performs the sweep and a lapse is
+audited once rather than once per pod. Revoking early writes `revokedAt` / `revokedBy`, clears the
+cache, and the next sweep removes the properties.
 
 Both paths write an audit row: elevation is a write-mode change, and "who could write at 03:14" is
 exactly the question an audit trail has to answer.

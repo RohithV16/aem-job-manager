@@ -118,6 +118,22 @@ class ViewsServletAemContextTest {
     // --- save -----------------------------------------------------------------------------------
 
     @Test
+    void anOperatorMaySaveEvenWhenTheStopActionIsDisabled() throws Exception {
+        // `canStop` is false whenever `allowStop` is off. Using it as the "is an operator" proxy
+        // denied a write that has nothing to do with stopping jobs; the role is the honest gate.
+        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("operator", true,
+                false, true, false, true, false, false, false, true));
+        when(store.save(any(), any(), any(), any())).thenReturn(new SharedViewStore.View(
+                "commerce-failures", "Commerce failures", "{}", "alice", 7L));
+
+        MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
+                saveBody("commerce-failures", "Commerce failures", "{}"), true);
+
+        assertEquals(200, response.getStatus());
+        verify(store).save(eq("commerce-failures"), eq("Commerce failures"), eq("{}"), eq("alice"));
+    }
+
+    @Test
     void aViewerMayNotSaveAView() throws Exception {
         when(console.capabilities(any())).thenReturn(viewer());
 

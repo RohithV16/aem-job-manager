@@ -537,7 +537,9 @@ describe('route: the controller’s no-op and history paths', () => {
     act(() => result.current.setTab('audit'));
     expect(result.current.route.tab).toBe('audit');
     expect(result.current.route.jobId).toBeNull();
-    expect(window.location.hash).toBe('#/audit');
+    // The tab is console state: no fragment, nothing in the address bar.
+    expect(readTab()).toBe('audit');
+    expect(window.location.search).toBe('');
 
     act(() => result.current.setTab('jobs'));
     expect(result.current.route.tab).toBe('jobs');
@@ -558,20 +560,27 @@ describe('route: the controller’s no-op and history paths', () => {
     expect(result.current.route.jobId).toBeNull();
   });
 
-  it('steps back instead of rewriting history when this document opened the job', () => {
+  it('returns to the jobs route instead of stepping back through a lineage hop', () => {
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
     const { result } = renderHook(() => useRoute());
     act(() => result.current.openJob('job-1'));
     act(() => result.current.closeJob());
-    expect(back).toHaveBeenCalledTimes(1);
+    // L: `history.back()` was the wrong primitive — from A → lineage → B it landed on A, not the
+    // list. Closing a job commits the jobs route, so the address bar always matches the screen.
+    expect(back).not.toHaveBeenCalled();
+    expect(result.current.route.jobId).toBeNull();
     back.mockRestore();
   });
 
-  it('follows the address bar on a popstate it did not push', () => {
+  it('follows the job id on a popstate, and keeps the console state it did not push', () => {
     const { result } = renderHook(() => useRoute());
-    window.history.replaceState(null, '', '/content/dashboard.html?scope=all');
+    act(() => result.current.setFilters({ ...defaultFilters, q: 'kept' }));
+
+    window.history.replaceState(null, '', '/content/dashboard.html?job=job-7');
     act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
-    expect(result.current.route.filters.scope).toBe('all');
+    expect(result.current.route.jobId).toBe('job-7');
+    // Filters are console state: a history step never rewrites them from the URL.
+    expect(result.current.route.filters.q).toBe('kept');
 
     // A second event for the same address is a no-op, not a re-render with a new object.
     const before = result.current.route;
@@ -604,10 +613,11 @@ describe('cursor, triage, columns, url and query edges', () => {
     expect(rangeStart('24h')).not.toBeUndefined();
     expect(rangeStart('7d')).not.toBeUndefined();
     window.history.replaceState(null, '', '/content/dashboard.html');
-    window.location.hash = '#/unknown';
+    writeTab('unknown');
     expect(readTab()).toBe('jobs');
     writeTab('about');
-    expect(window.location.hash).toBe('#/about');
+    expect(readTab()).toBe('about');
+    expect(window.location.hash).toBe('');
   });
 
   it('scores an empty query as a match and a single letter that is absent as nothing', () => {

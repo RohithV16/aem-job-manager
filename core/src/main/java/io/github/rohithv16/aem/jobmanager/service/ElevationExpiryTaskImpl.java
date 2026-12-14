@@ -46,7 +46,10 @@ public class ElevationExpiryTaskImpl implements ElevationExpiryTask {
         try {
             ScheduleOptions options = scheduler.NOW(PERIOD_SECONDS, PERIOD_SECONDS)
                     .name(JOB_NAME)
-                    .canRunConcurrently(false);
+                    .canRunConcurrently(false)
+                    // One instance clears the records; without this every pod audits the same
+                    // lapse every five minutes.
+                    .onSingleInstanceOnly(true);
             scheduled = scheduler.schedule(this, options);
             if (scheduled) {
                 LOG.info("Elevation expiry task scheduled every {} s as {}", PERIOD_SECONDS, JOB_NAME);

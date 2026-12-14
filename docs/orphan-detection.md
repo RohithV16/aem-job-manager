@@ -39,9 +39,10 @@ Each job row carries three instance fields. `createdInstance` and `targetInstanc
 | `targetInstance` | The pinned `slingId`, or `null` |
 | `orphaned` | `true` when the job is **non-terminal** and its executing instance is not in the active set |
 
-The executing instance is `targetInstance` when set, `createdInstance` otherwise. Terminal jobs are
-never flagged — a finished job's instance no longer matters, and flagging it would train operators to
-ignore the pill.
+The executing instance is `targetInstance` when the job is pinned. An **unpinned** job is not judged:
+the only other fact `Job` carries is `createdInstance`, and that is the pod that *enqueued* it — which
+may have scaled down while another pod is running the job perfectly well. Judging the creator produced
+false positives, so an unpinned job is never flagged.
 
 ## Why `null` means "unknown, never flag"
 

@@ -151,6 +151,35 @@ class InstanceRegistrationTest {
     }
 
     @Test
+    void aRegistryEntryWithNoHeartbeatForAMonthIsEvicted() throws Exception {
+        Resource root = mock(Resource.class);
+        Resource mine = mock(Resource.class);
+        Resource dead = mock(Resource.class);
+        Resource recent = mock(Resource.class);
+        org.apache.sling.api.resource.ValueMap deadValues =
+                mock(org.apache.sling.api.resource.ValueMap.class);
+        org.apache.sling.api.resource.ValueMap recentValues =
+                mock(org.apache.sling.api.resource.ValueMap.class);
+        when(resolver.getResource(ReadinessService.INSTANCES_PATH)).thenReturn(root);
+        when(root.getChild("instance-1")).thenReturn(mine);
+        when(mine.adaptTo(ModifiableValueMap.class)).thenReturn(mock(ModifiableValueMap.class));
+        when(mine.getName()).thenReturn("instance-1");
+        when(dead.getName()).thenReturn("dead-pod");
+        when(dead.getValueMap()).thenReturn(deadValues);
+        when(deadValues.get("lastSeen", Long.class)).thenReturn(1L);
+        when(recent.getName()).thenReturn("recent-pod");
+        when(recent.getValueMap()).thenReturn(recentValues);
+        when(recentValues.get("lastSeen", Long.class)).thenReturn(System.currentTimeMillis());
+        when(root.getChildren()).thenReturn(java.util.List.of(mine, dead, recent));
+
+        registration.run();
+
+        verify(resolver).delete(dead);
+        verify(resolver, never()).delete(recent);
+        verify(resolver, never()).delete(mine);
+    }
+
+    @Test
     void afreshInstallWithNoVarPathIsSilentlySkipped() throws Exception {
         when(resolver.getResource(ReadinessService.INSTANCES_PATH)).thenReturn(null);
         when(resolver.getResource("/var/aem-job-manager")).thenReturn(null);

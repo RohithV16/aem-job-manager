@@ -52,4 +52,12 @@ public interface BulkRecoveryService {
      *         unknown or already finished, in which case nothing changed
      */
     boolean cancel(String id);
+
+    /**
+     * Deletes finished batch records older than the cutoff, so the tree cannot grow for the life of
+     * the instance. A batch that is still {@code QUEUED} or {@code RUNNING} is never removed.
+     *
+     * @return the number of records removed
+     */
+    int purgeOlderThan(long maxAgeMillis);
 }

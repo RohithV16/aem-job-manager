@@ -346,11 +346,14 @@ export default function App() {
   /**
    * Delete by where the view lives: a shared one is removed from the instance store (the creator or
    * an administrator may, per the endpoint), a personal one only from this browser.
+   *
+   * Returns the server round trip so the bar can stay busy for its duration instead of sending the
+   * same DELETE twice.
    */
-  const deleteView = useCallback((id: string) => {
+  const deleteView = useCallback((id: string): void | Promise<void> => {
     const view = views.find((candidate) => candidate.id === id);
     if (view?.kind === 'shared') {
-      void deleteSharedView(id)
+      return deleteSharedView(id)
         .then(() => sharedViewsQuery.refetch())
         .then(() => {
           notify('success', 'View deleted', `"${view.name}" is gone for everyone.`);
@@ -360,12 +363,12 @@ export default function App() {
           const detail = error instanceof ApiError ? error.message : 'The views endpoint did not answer.';
           notify('error', 'The view was not deleted', detail);
         });
-      return;
     }
     const next = removeSavedView(savedViews, id);
     writeSavedViews(instanceId, next);
     setSavedViews(next);
     if (route.view === id) applyView(filters, null);
+    return undefined;
   }, [applyView, filters, instanceId, notify, route.view, savedViews, sharedViewsQuery, views]);
 
   const onAnnounceChanges = useCallback((enabled: boolean) => {
@@ -430,10 +433,16 @@ export default function App() {
         onDisableWrites={disableWrites}
         elevationBusy={elevationBusy}
         views={tab === 'jobs' ? (
+          // `ViewsServlet` gates a save on the operator role and a delete on the author or an
+          // administrator. `canStop` was the wrong proxy: a scoped or STOP-disabled operator may
+          // still save a view, and the bar denied them the control.
           <ViewBar
             views={views}
             activeId={activeView?.id ?? null}
-            canSave={Boolean(meta.instanceId) && meta.capabilities.canStop}
+            canSave={Boolean(meta.instanceId)
+              && (meta.capabilities.role === 'operator' || meta.capabilities.role === 'admin')}
+            currentUserId={meta.user.id}
+            isAdmin={meta.capabilities.canViewAudit}
             onApply={applySavedView}
             onSave={saveCurrentView}
             onDelete={deleteView}
@@ -489,6 +498,7 @@ export default function App() {
         open={elevationOpen}
         maxMinutes={meta.elevation?.maxMinutes ?? 120}
         minReasonLength={meta.limits.minReasonLength}
+        ticketPattern={meta.elevation?.ticketPattern ?? null}
         busy={elevationBusy}
         error={elevationError}
         onCancel={() => setElevationOpen(false)}

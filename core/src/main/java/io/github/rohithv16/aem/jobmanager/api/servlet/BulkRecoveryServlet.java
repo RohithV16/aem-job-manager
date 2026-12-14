@@ -153,9 +153,13 @@ public class BulkRecoveryServlet extends ApiServlet {
                 throw ApiException.forbidden(
                         "Only the operator who started this batch or an administrator may cancel it.");
             }
-            record(request, context, capabilities, "BULK_CANCEL", null, null, "INTENT",
+            boolean audited = record(request, context, capabilities, "BULK_CANCEL", null, null, "INTENT",
                     "Cancellation requested for batch " + id + ".", started,
                     Map.of("batchId", id));
+            if (!audited) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so the batch was not cancelled.");
+            }
             boolean changed = bulk.cancel(id);
             record(request, context, capabilities, "BULK_CANCEL", null, null, "OK",
                     changed ? "Batch " + id + " will stop after the chunk in flight."

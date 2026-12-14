@@ -42,6 +42,10 @@ POST /apps/aem-job-manager/content/dashboard/jcr:content/api/bulk
 - `DELETE …/api/bulk?id=<id>` requests cancellation; only the creator or an administrator may cancel.
 - No `id` on `GET` is `400 BULK_ID_REQUIRED`; an unknown id is `404`.
 
+An id must match the shape the service mints (`^[0-9]+-[0-9a-f]{6}$`). Anything else is treated as
+unknown before a repository path is built, so `?id=../elevation/<hash>` cannot walk into a sibling tree
+the write service user can also write.
+
 `action` is `STOP`, `RETRY`, `REQUEUE` or `REMOVE`. `SCHEDULE` is refused with
 `400 BULK_ACTION_UNSUPPORTED`: it needs a per-job timestamp that a batch does not carry. When the
 console requires a reason (`requireReason`), a `POST` without one of the configured minimum length is
@@ -69,7 +73,10 @@ instead (`<batchId>-<offset>`), which is what ties a chunk's rows back to the ba
 Four properties matter:
 
 1. **The caller's capabilities are captured at request time.** The batch cannot do anything the caller
-   could not do interactively — including topic scope and role.
+   could not do interactively — including topic scope and role — and the one part that can change
+   while it runs is re-checked: before each chunk, read-only mode plus the caller's own elevation must
+   still permit writing. If writes were switched off mid-batch, the remaining chunks do not run and
+   the batch ends `CANCELLED` with "writes were disabled".
 2. **Every job is re-authorized.** `JobControlService.execute` calls `JobActionPolicy` per job, so a
    job that changed state between the request and its chunk is skipped with its own reason code
    rather than forced.
@@ -123,6 +130,12 @@ the batch actually settles — a client that navigated away must still leave a r
 Each chunk's own `JobControlService` rows carry the per-job INTENT and outcome. The batch id travels
 as the prefix of each row's request id (`<batchId>-<offset>`) and the caller's own `requestId` as the
 idempotency metadata, so a job's history shows which batch touched it.
+
+## Retention
+
+Finished batch records are swept hourly by `RequestRetentionTask` (the same singleton that purges the
+idempotency store) once they are older than `auditRetentionDays`. A `QUEUED`/`RUNNING` record is never
+removed — it is the only evidence of what the batch was doing.
 
 ## In the console
 
