@@ -540,7 +540,17 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
             root = resolver.create(var, "aem-job-manager",
                     Map.of(JcrConstants.JCR_PRIMARYTYPE, "sling:Folder"));
         }
-        return resolver.create(root, "bulk", Map.of(JcrConstants.JCR_PRIMARYTYPE, "sling:Folder"));
+        try {
+            return resolver.create(root, "bulk", Map.of(JcrConstants.JCR_PRIMARYTYPE, "sling:Folder"));
+        } catch (PersistenceException exception) {
+            // Another request created the folder between the read above and this create: that is
+            // the only reason the path exists now, so use it rather than failing the first batch.
+            Resource created = resolver.getResource(BASE_PATH);
+            if (created != null) {
+                return created;
+            }
+            throw exception;
+        }
     }
 
     // --- validation ------------------------------------------------------------------------------
