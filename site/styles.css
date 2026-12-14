@@ -236,31 +236,14 @@ code {
 /* ---------- hero ---------- */
 
 .hero {
-  padding-block: clamp(48px, 7vw, 88px) clamp(40px, 6vw, 72px);
+  padding-top: clamp(48px, 7vw, 88px);
+  padding-bottom: clamp(40px, 6vw, 72px);
   border-bottom: 1px solid var(--border);
 }
 
 .hero h1 { max-width: 24ch; margin-bottom: .6em; }
 
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 18px;
-  font-size: .75rem;
-  font-weight: 600;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--success);
-  flex: none;
-}
+/* No eyebrow/kicker above headings: the nav labels the sections and each h2 carries its own weight. */
 
 .lead {
   max-width: 62ch;
@@ -326,14 +309,14 @@ figcaption {
 /* ---------- sections ---------- */
 
 .section {
-  padding-block: clamp(56px, 8vw, 96px);
+  padding-top: clamp(56px, 8vw, 96px);
+  padding-bottom: clamp(56px, 8vw, 96px);
   border-bottom: 1px solid var(--border);
 }
 
 .section--surface { background: var(--surface); }
 
 .section__head { max-width: 68ch; margin-bottom: clamp(32px, 4vw, 48px); }
-.section__head .eyebrow { margin-bottom: 12px; }
 .section__head h2 { margin-bottom: .35em; }
 
 .section__lead {
@@ -367,7 +350,6 @@ figcaption {
   color: var(--accent);
   margin-bottom: 10px;
 }
-.card--numbered { border-top: 2px solid var(--accent); }
 
 .checklist {
   list-style: none;
@@ -485,10 +467,8 @@ table {
 caption {
   text-align: left;
   padding: 12px 14px 0;
-  font-size: .75rem;
-  font-weight: 600;
-  letter-spacing: .04em;
-  text-transform: uppercase;
+  font-size: .8125rem;
+  font-weight: 500;
   color: var(--muted);
 }
 
@@ -624,9 +604,6 @@ pre code { background: none; border: 0; padding: 0; font-size: inherit; white-sp
   background: transparent;
 }
 
-.card--limit {
-  border-top: 2px solid var(--warning);
-}
 .card--limit .card__kicker { color: var(--warning); }
 .card--limit h3 { margin-bottom: .45em; }
 .card--limit p { font-size: .9375rem; }
