@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +17,10 @@ import { capabilities } from './fixtures';
  */
 
 vi.mock('../api/client', async () =>
-  (await import('./apiClientMock')).apiClientMock({ apiBase: '/api', newRequestId: () => 'req-bulk' }));
+  (await import('./apiClientMock')).apiClientMock({ apiBase: '/api', newRequestId: () => mintRequestId() }));
+
+/** Counts the ids the page mints, so a test can prove a retry reuses the one it already has. */
+const mintRequestId = vi.fn(() => 'req-bulk');
 
 import { bulkStatus, cancelBulk, fetchJob, fetchJobs, fetchQuarantine, fetchScheduled, fetchStats, planAction, postAction, startBulk } from '../api/client';
 
@@ -153,21 +156,26 @@ afterEach(() => {
 function Harness() {
   const [filters, setFilters] = useState<Filters>(defaultFilters);
   const [jobId, setJobId] = useState<string | null>(null);
+  const [refreshSignal, setRefreshSignal] = useState(0);
   return (
-    <JobsPage
-      meta={meta()}
-      filters={filters}
-      onFilters={setFilters}
-      onJobs={() => undefined}
-      onAnnounce={() => undefined}
-      jobId={jobId}
-      onOpenJob={setJobId}
-      onCloseJob={() => setJobId(null)}
-      autoRefresh={0}
-      refreshSignal={0}
-      onStatus={() => undefined}
-      notify={notify}
-    />
+    <>
+      {/* A poll (or the operator's Refresh) landing while the dialog is open. */}
+      <button type="button" onClick={() => setRefreshSignal((value) => value + 1)}>refresh list</button>
+      <JobsPage
+        meta={meta()}
+        filters={filters}
+        onFilters={setFilters}
+        onJobs={() => undefined}
+        onAnnounce={() => undefined}
+        jobId={jobId}
+        onOpenJob={setJobId}
+        onCloseJob={() => setJobId(null)}
+        autoRefresh={0}
+        refreshSignal={refreshSignal}
+        onStatus={() => undefined}
+        notify={notify}
+      />
+    </>
   );
 }
 
@@ -266,4 +274,135 @@ describe('the progress strip', () => {
     await waitFor(() => expect(within(dialog).getByText(/at most 2000 jobs/)).toBeInTheDocument());
     expect(screen.queryByText(/Recovery running/)).toBeNull();
   });
+});
+
+/**
+ * The dialog is a promise to the operator: "these N jobs, once". A 5 s poll that changes the list
+ * underneath it, or a retry that mints a fresh idempotency key, breaks that promise.
+ */
+describe('the dialog submits what it counted', () => {
+  it('keeps the snapshot when a refresh changes the list while it is open', async () => {
+    renderPage();
+    await ready();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Recover in background' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Recover 30 jobs in the background' });
+
+    // A poll lands: the window now holds ten rows, not thirty.
+    const smaller = { ...listResponse(), jobs: jobs.slice(0, 10) };
+    vi.mocked(fetchJobs).mockResolvedValue({
+      ...smaller,
+      summary: { ...summary, total: 10, failed: 10 },
+      pagination: { ...smaller.pagination, returned: 10, available: 10 },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'refresh list' }));
+    await waitFor(() => expect(vi.mocked(fetchJobs).mock.calls.length).toBeGreaterThan(1));
+
+    // The title still names the count the operator confirmed, and that is what is submitted.
+    expect(screen.getByRole('dialog', { name: 'Recover 30 jobs in the background' })).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'vendor recovered' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recover in background' }));
+
+    await waitFor(() => expect(startBulk).toHaveBeenCalledWith(
+      'RETRY', jobs.map((entry) => entry.id), 'vendor recovered', 'req-bulk',
+    ));
+  });
+
+  it('reuses the idempotency key when a failed start is retried', async () => {
+    vi.mocked(startBulk).mockRejectedValueOnce(new Error('The request timed out.'));
+    await startBackgroundRecovery();
+
+    const dialog = await screen.findByRole('dialog', { name: 'Recover 30 jobs in the background' });
+    await waitFor(() => expect(within(dialog).getByText(/timed out/)).toBeInTheDocument());
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recover in background' }));
+    await waitFor(() => expect(startBulk).toHaveBeenCalledTimes(2));
+
+    // One key for this batch: a retry must replay the stored result, not start a second batch.
+    expect(mintRequestId).toHaveBeenCalledTimes(1);
+    const [first, second] = vi.mocked(startBulk).mock.calls;
+    expect(second[3]).toBe(first[3]);
+  }, 15_000);
+});
+
+/**
+ * Polling: what ends it, what survives a failure, and what a late answer may not undo.
+ */
+describe('polling the batch', () => {
+  it('refreshes the list, the statistics and the audit trail when the batch finishes', async () => {
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await startBackgroundRecovery();
+    await screen.findByText(/Recovery running/);
+    await waitFor(() => expect(screen.getByText(/Recovery done/)).toBeInTheDocument(), { timeout: 4000 });
+
+    const keys = invalidate.mock.calls.map(([filters]) =>
+      JSON.stringify((filters as { queryKey: unknown[] }).queryKey));
+    // The table kept the pre-recovery rows until the operator reloaded by hand.
+    expect(keys).toEqual(expect.arrayContaining(['["jobs"]', '["stats"]', '["audit"]']));
+  }, 15_000);
+
+  it('keeps polling through a transient failure instead of declaring the batch failed', async () => {
+    vi.mocked(bulkStatus)
+      .mockRejectedValueOnce({ status: 503, message: 'Gateway timeout' })
+      .mockResolvedValue(batch('DONE', { total: 30, processed: 30, applied: 30, message: 'Applied 30.' }));
+
+    await startBackgroundRecovery();
+    await screen.findByText(/Recovery running/);
+    await waitFor(() => expect(bulkStatus).toHaveBeenCalledTimes(1), { timeout: 4000 });
+
+    // The server still owns a running batch: the console must not report it as failed.
+    expect(screen.getByText(/Recovery running/)).toBeInTheDocument();
+    expect(screen.queryByText(/Recovery failed/)).toBeNull();
+
+    await waitFor(() => expect(screen.getByText(/Recovery done/)).toBeInTheDocument(), { timeout: 8000 });
+    expect(bulkStatus).toHaveBeenCalledTimes(2);
+  }, 20_000);
+
+  it('stops polling only when the record is gone', async () => {
+    vi.mocked(bulkStatus).mockRejectedValue({ status: 404, message: 'No such batch' });
+
+    await startBackgroundRecovery();
+    await screen.findByText(/Recovery running/);
+    await waitFor(() => expect(screen.getByText(/Recovery failed/)).toBeInTheDocument(), { timeout: 4000 });
+    expect(bulkStatus).toHaveBeenCalledTimes(1);
+
+    // A 404 is terminal: the strip says so, and the next interval does not ask again.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2500)); });
+    expect(bulkStatus).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
+  it('never overlaps a slow poll with the next tick', async () => {
+    vi.mocked(bulkStatus).mockReturnValue(new Promise(() => undefined));
+
+    await startBackgroundRecovery();
+    await screen.findByText(/Recovery running/);
+    await waitFor(() => expect(bulkStatus).toHaveBeenCalledTimes(1), { timeout: 4000 });
+
+    // 2.5 s later the four-second tick has come and gone; the first answer is still in flight.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2500)); });
+    expect(bulkStatus).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
+  it('does not let an answer that lands after a cancel put the batch back to running', async () => {
+    let release: (value: BulkStatus) => void = () => undefined;
+    vi.mocked(bulkStatus).mockImplementation(() => new Promise<BulkStatus>((resolve) => {
+      release = resolve;
+    }));
+
+    await startBackgroundRecovery();
+    const strip = (await screen.findByText(/Recovery running/)).closest('[data-bulk-batch]') as HTMLElement;
+    await waitFor(() => expect(bulkStatus).toHaveBeenCalledTimes(1), { timeout: 4000 });
+
+    fireEvent.click(within(strip).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getByText(/Recovery cancelled/)).toBeInTheDocument());
+
+    // The answer that was already in flight reports RUNNING: it is older than the cancel.
+    await act(async () => {
+      release(batch('RUNNING', { total: 30, processed: 25, applied: 25 }));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText(/Recovery cancelled/)).toBeInTheDocument();
+    expect(screen.queryByText(/Recovery running/)).toBeNull();
+  }, 20_000);
 });

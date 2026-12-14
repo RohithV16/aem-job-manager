@@ -1,4 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Summary } from '../api/types';
 import { EmptyState } from '../components/EmptyState';
@@ -271,6 +272,65 @@ describe('ElevationDialog', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
     fireEvent.mouseDown(dialog.parentElement as HTMLElement);
     expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts from a clean form every time it is opened', () => {
+    const { rerender } = render(
+      <ElevationDialog open maxMinutes={120} busy={false} onCancel={() => undefined} onConfirm={() => undefined} />,
+    );
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'vendor incident' } });
+    fireEvent.change(screen.getByLabelText(/Ticket/), { target: { value: 'CHG-7' } });
+    fireEvent.change(screen.getByLabelText('Window'), { target: { value: '60' } });
+
+    rerender(<ElevationDialog open={false} maxMinutes={120} busy={false} onCancel={() => undefined} onConfirm={() => undefined} />);
+    rerender(<ElevationDialog open maxMinutes={120} busy={false} onCancel={() => undefined} onConfirm={() => undefined} />);
+
+    // A grant is per incident: the previous submission's reason and ticket are not the next one's.
+    expect(screen.getByLabelText('Reason')).toHaveValue('');
+    expect(screen.getByLabelText(/Ticket/)).toHaveValue('');
+    expect(screen.getByLabelText('Window')).toHaveValue('30');
+  });
+
+  it('traps focus, closes on Escape, and gives focus back to the trigger', () => {
+    function Host() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Open elevation</button>
+          <ElevationDialog
+            open={open}
+            maxMinutes={120}
+            busy={false}
+            onCancel={() => setOpen(false)}
+            onConfirm={() => undefined}
+          />
+        </>
+      );
+    }
+    render(<Host />);
+    const trigger = screen.getByRole('button', { name: 'Open elevation' });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    // Focus moves into the modal on open, so the keyboard is where the dialog is.
+    const dialog = screen.getByRole('dialog', { name: 'Enable writes' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(screen.getByLabelText('Reason')).toHaveFocus();
+
+    // Tab cannot walk out of the panel: the last control wraps to the first, and back again.
+    // A reason makes the submit button the last control in the tab order.
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'vendor incident' } });
+    const enable = screen.getByRole('button', { name: 'Enable writes' });
+    enable.focus();
+    expect(enable).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(screen.getByLabelText('Reason')).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(enable).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger).toHaveFocus();
   });
 });
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Trash2 } from 'lucide-react';
-import type { ViewDef } from '../lib/views';
+import { canDeleteView, type ViewDef } from '../lib/views';
 
 /**
  * The view bar (F3.2, Gap #2): the three built-in presets, the views the team saved, and whatever
@@ -11,6 +11,8 @@ export function ViewBar({
   views,
   activeId,
   canSave,
+  currentUserId,
+  isAdmin = false,
   onApply,
   onSave,
   onDelete,
@@ -19,19 +21,27 @@ export function ViewBar({
   activeId: string | null;
   /** False until meta (and with it the instance id) is known, or for a read-only viewer. */
   canSave: boolean;
+  /** The caller, so another operator's shared view is not offered a Delete it would be refused. */
+  currentUserId?: string | null;
+  /** The administrator signal this console uses (`capabilities.canViewAudit`). */
+  isAdmin?: boolean;
   onApply: (view: ViewDef) => void;
   /**
    * Save the current filters. A returned string is the problem to show; a promise is an
    * asynchronous save (the shared store), resolved with the same problem-or-undefined contract.
    */
   onSave: (name: string) => string | undefined | Promise<string | undefined>;
-  onDelete: (id: string) => void;
+  /** A promise, when the view lives on the server: the bar stays busy until it settles. */
+  onDelete: (id: string) => void | Promise<void>;
 }) {
   const [naming, setNaming] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  /** A double click must not save or delete twice: the ref is the guard the render has not caught up with. */
+  const inFlight = useRef(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
   // Focus when the form is revealed by the user, not on first paint.
   useEffect(() => {
     if (naming) nameRef.current?.focus();
@@ -44,6 +54,7 @@ export function ViewBar({
   };
 
   const submit = () => {
+    if (inFlight.current) return;
     const result = onSave(name);
     if (typeof result === 'string') {
       setError(result);
@@ -55,6 +66,7 @@ export function ViewBar({
     }
     // The server round trip: keep the form open (and the typed name) until it answers, then show the
     // refusal beside the input rather than closing on a save that did not happen.
+    inFlight.current = true;
     setBusy(true);
     void result
       .then((problem) => {
@@ -64,7 +76,27 @@ export function ViewBar({
         }
         close();
       })
-      .finally(() => setBusy(false));
+      .finally(() => {
+        inFlight.current = false;
+        setBusy(false);
+      });
+  };
+
+  const remove = (id: string) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setDeleting(id);
+    const done = () => {
+      inFlight.current = false;
+      setDeleting(null);
+    };
+    const result = onDelete(id);
+    // A personal view is removed from this browser synchronously; a shared one answers from the server.
+    if (result && typeof (result as Promise<void>).then === 'function') {
+      void (result as Promise<void>).then(done, done);
+      return;
+    }
+    done();
   };
 
   return (
@@ -95,13 +127,14 @@ export function ViewBar({
                 {view.kind === 'shared' ? 'shared' : 'this browser'}
               </span>
             ) : null}
-            {!view.builtin ? (
+            {canDeleteView(view, { canSave, currentUserId, isAdmin }) ? (
               <button
                 type="button"
                 className="ajm-views__delete"
-                aria-label={`Delete view ${view.name}`}
+                aria-label={deleting === view.id ? `Deleting view ${view.name}` : `Delete view ${view.name}`}
                 title={`Delete view ${view.name}`}
-                onClick={() => onDelete(view.id)}
+                disabled={deleting === view.id}
+                onClick={() => remove(view.id)}
               >
                 <Trash2 size={12} aria-hidden="true" />
               </button>

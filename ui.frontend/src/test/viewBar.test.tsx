@@ -44,6 +44,8 @@ function bar(over: Partial<Parameters<typeof ViewBar>[0]> = {}) {
       views={allViews([personal], sharedViewDefs(shared))}
       activeId={null}
       canSave
+      currentUserId="alice"
+      isAdmin={false}
       onApply={() => undefined}
       onSave={() => undefined}
       onDelete={() => undefined}
@@ -139,6 +141,57 @@ describe('a shared payload the console cannot read', () => {
 
     expect(views.filter((view) => view.name === 'Commerce failures')).toHaveLength(1);
     expect(views.find((view) => view.name === 'Commerce failures')?.kind).toBe('shared');
+  });
+});
+
+describe('who may delete a view, and only once', () => {
+  it('offers no delete control to a caller who may not save at all', () => {
+    render(bar({ canSave: false }));
+
+    // A viewer cannot save a view, so removing one is not an offer the bar can make.
+    expect(screen.queryByRole('button', { name: /^Delete view / })).toBeNull();
+    expect(screen.getByRole('button', { name: /Save view/ })).toBeDisabled();
+  });
+
+  it('hides another operator’s shared view from a non-administrator, and keeps their own', () => {
+    render(bar({ currentUserId: 'bob', isAdmin: false }));
+
+    // 'Commerce failures' was saved by alice: only she or an administrator may remove it.
+    expect(screen.queryByRole('button', { name: 'Delete view Commerce failures' })).toBeNull();
+    // A personal view lives in this browser, so it is bob's own by construction.
+    expect(screen.getByRole('button', { name: 'Delete view My desk' })).toBeInTheDocument();
+  });
+
+  it('lets an administrator remove any shared view', () => {
+    render(bar({ currentUserId: 'bob', isAdmin: true }));
+
+    expect(screen.getByRole('button', { name: 'Delete view Commerce failures' })).toBeInTheDocument();
+  });
+
+  it('deletes once while the request is in flight', () => {
+    const onDelete = vi.fn(() => new Promise<void>(() => undefined));
+    render(bar({ onDelete }));
+
+    const remove = screen.getByRole('button', { name: 'Delete view Commerce failures' });
+    fireEvent.click(remove);
+    fireEvent.click(remove);
+
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    // The control says it is working, so the second click is refused by the UI as well as the guard.
+    expect(screen.getByRole('button', { name: /Deleting view Commerce failures/ })).toBeDisabled();
+  });
+
+  it('saves once while the request is in flight', () => {
+    const onSave = vi.fn(() => new Promise<string | undefined>(() => undefined));
+    render(bar({ onSave }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
+    fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Commerce failures' } });
+    const save = screen.getByRole('button', { name: 'Save' });
+    fireEvent.click(save);
+    fireEvent.click(save);
+
+    expect(onSave).toHaveBeenCalledTimes(1);
   });
 });
 

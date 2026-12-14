@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import {
   DEFAULT_TAB,
@@ -232,5 +232,64 @@ describe('the open job in the address bar', () => {
     expect(result.current.route.jobId).toBe(SLASH_ID);
     expect(window.location.search).toBe(ENCODED);
     expect(parseRoute(window.location.search).jobId).toBe(SLASH_ID);
+  });
+});
+
+/**
+ * The three address-bar defects a senior review found in the route controller: a view id that
+ * outlived the filters it named, a Back to an empty entry that showed the stored filters instead of
+ * the default ones, and a job-to-job hop that made "Back to jobs" land on the previous job.
+ */
+describe('the route keeps the address bar honest', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html');
+  });
+
+  it('drops the active view when the filters change, in the URL and in storage', () => {
+    const { result } = renderHook(() => useRoute());
+    act(() => result.current.applyView({ ...defaultFilters, states: ['FAILED'] }, 'needs-triage'));
+
+    expect(new URLSearchParams(window.location.search).get('view')).toBe('needs-triage');
+    expect(window.localStorage.getItem('aem.jobmanager.view')).toContain('needs-triage');
+
+    act(() => result.current.setFilters({ ...defaultFilters, q: 'import' }));
+
+    // The view named the preset the old filters came from; the new filters are not that preset.
+    expect(result.current.route.view).toBeNull();
+    expect(new URLSearchParams(window.location.search).has('view')).toBe(false);
+    expect(window.localStorage.getItem('aem.jobmanager.view')).not.toContain('needs-triage');
+  });
+
+  it('reads an empty history entry as the default filters, and a bare first load as stored state', () => {
+    writeFilters({ ...defaultFilters, q: 'stale', states: ['FAILED'] });
+    const { result } = renderHook(() => useRoute());
+
+    // First load, no history entry: the stored state is the documented fallback.
+    expect(result.current.route.filters.q).toBe('stale');
+
+    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html');
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+
+    // Back to an entry with no query string: the operator is looking at the default list, not at
+    // whatever this browser filtered to last.
+    expect(result.current.route.filters.q).toBe('');
+    expect(result.current.route.filters.states).toEqual([]);
+    expect(result.current.route.view).toBeNull();
+  });
+
+  it('returns to the jobs route from a job reached through another job', () => {
+    const back = vi.spyOn(window.history, 'back');
+    const { result } = renderHook(() => useRoute());
+
+    act(() => result.current.openJob('job-a'));
+    act(() => result.current.openJob('job-b'));
+    act(() => result.current.closeJob());
+
+    // `history.back()` would land on job A: the lineage hop pushed two entries.
+    expect(back).not.toHaveBeenCalled();
+    expect(result.current.route.jobId).toBeNull();
+    expect(window.location.search).not.toContain('job=');
+    back.mockRestore();
   });
 });
