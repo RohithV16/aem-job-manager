@@ -59,9 +59,11 @@ export const defaultFilters: Filters = {
 };
 
 /**
- * Every query parameter the console owns, in the order it is written.
- * `job` and `view` belong to the route (`lib/route.ts`) but live in the same
- * namespace, so they are listed here for the delete-and-rewrite pass only.
+ * Every parameter the console once owned, in the order it was written.
+ *
+ * Nothing here is a query parameter any more — a URL carries `job` and nothing else (`lib/route.ts`).
+ * The list survives because it is the delete-and-rewrite pass for the legacy parameters found in an
+ * old bookmark, and because a saved view is still stored as this string (`views.ts`).
  */
 export const FILTER_KEYS = [
   'scope', 'topic', 'state', 'raw', 'q', 'range', 'from', 'to', 'vendor',
@@ -179,12 +181,11 @@ export function coerceFilters(value: unknown): Filters {
 }
 
 /**
- * The filters to show on load: what this browser last had, otherwise the pristine defaults.
+ * The filters to open with: the state this browser last had, otherwise the pristine defaults.
  *
- * <p>Storage is the **fallback**, not the home, of the filter state: the address bar carries the
- * filters (see `lib/route.ts`), and this only answers "what did this operator look at last" for a
- * bare URL that names no filter at all. That is what keeps a returning visit landing where it left
- * off without making a pasted link depend on the recipient's own history.</p>
+ * <p>Storage is the **home** of the filter state, not a fallback: a URL carries a job id and nothing
+ * else (`lib/route.ts`), so what this operator last looked at is exactly what a returning visit and a
+ * pasted link both open with. Shared screens travel as a stored view, never as query parameters.</p>
  *
  * There is deliberately no "first run looks nice" branch — an operator's first visit has no state
  * filters, which is the behaviour the console is expected to open with.
@@ -195,23 +196,11 @@ export function readFilters(): Filters {
 }
 
 /**
- * Persist the filters for a later bare visit. Deliberately does not touch the address bar: the URL
- * is written by the route (`serializeRoute`), and stripping the filter parameters here — as this
- * did while storage was the home of the state — would erase the shareable link the operator is
- * looking at.
+ * Persist the filters for the next load. This is the only place the filter state is recorded: the
+ * address bar never carries one, so there is nothing to strip and no second copy to keep in step.
  */
 export function writeFilters(filters: Filters): void {
   writeStored(FILTERS_KEY, filters);
-}
-
-/**
- * True when the search string names at least one filter, i.e. the link carries a whole filter
- * state. A link wins over stored filters as a unit: merging (URL `q` over stored `state`) would
- * show rows neither the sender nor the recipient asked for.
- */
-export function hasFilterParams(search: string): boolean {
-  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-  return FILTER_KEYS.some((key) => params.has(key));
 }
 
 export function rangeStart(range: Range): string | undefined {

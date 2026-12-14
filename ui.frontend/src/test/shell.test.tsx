@@ -425,11 +425,10 @@ describe('the address bar owns the view', () => {
     expect(screen.getByText('No application topics are registered on this instance.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all topics' }));
-    // The scope is filter state, so it is both persisted for a bare URL and written into the
-    // address bar, which is what makes the widened view a shareable link.
+    // The scope is console state: persisted for the next visit, never turned into a query parameter.
     await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters'))
       .toContain('"scope":"all"'));
-    await waitFor(() => expect(new URLSearchParams(window.location.search).get('scope')).toBe('all'));
+    expect(new URLSearchParams(window.location.search).has('scope')).toBe(false);
   });
 
   it('reports a failed list request with a retry', async () => {
@@ -452,19 +451,21 @@ describe('the address bar owns the view', () => {
     await waitFor(() => expect(jobsMock.mock.calls.length).toBeGreaterThan(1));
   });
 
-  it('drops the view from the address bar when the operator clears the filters', async () => {
-    window.history.replaceState({}, '', '/?view=running-now&state=ACTIVE&state=QUEUED&range=6h');
+  it('drops the view when the operator clears the filters', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
-    expect(new URLSearchParams(window.location.search).get('view')).toBe('running-now');
+
+    fireEvent.click(screen.getByRole('button', { name: /Running now/ }));
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.view') ?? '')
+      .toContain('running-now'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
 
-    // The view named the preset those filters came from: clearing them clears its id, in the URL
-    // and in the storage a bare visit reads back.
-    await waitFor(() => expect(new URLSearchParams(window.location.search).has('view')).toBe(false));
-    expect(new URLSearchParams(window.location.search).has('state')).toBe(false);
-    expect(window.localStorage.getItem('aem.jobmanager.view') ?? '').not.toContain('running-now');
+    // The view named the preset those filters came from: clearing them clears its id in storage,
+    // which is where the selection lives.
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.view') ?? '')
+      .not.toContain('running-now'));
+    expect(window.location.search).toBe('');
   });
 
   it('lets an operator save a view even when STOP is denied to them', async () => {
@@ -516,16 +517,19 @@ describe('the console’s own defaults', () => {
     expect(params.from).toBeUndefined();
   });
 
-  it('shows the view named in a shared link, and only that one', async () => {
-    window.history.replaceState({}, '', '/?view=running-now&state=ACTIVE&state=QUEUED&range=6h');
+  it('applies a view and marks it as the only current one', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
     await waitFor(() => expect(jobsMock).toHaveBeenCalled());
 
-    expect(jobsMock.mock.calls[0][0].states).toEqual(['ACTIVE', 'QUEUED']);
+    fireEvent.click(screen.getByRole('button', { name: /Running now/ }));
+
+    await waitFor(() => expect(jobsMock.mock.calls.at(-1)?.[0].states).toEqual(['ACTIVE', 'QUEUED']));
     const current = document.querySelector('.ajm-views [aria-current="page"]');
     expect(current).toHaveTextContent('Running now');
     expect(document.querySelectorAll('.ajm-views [aria-current="page"]')).toHaveLength(1);
+    // The preset is console state, so it never appears in the address bar.
+    expect(window.location.search).toBe('');
   });
 });
 

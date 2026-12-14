@@ -11,7 +11,7 @@ import { FILTERS_KEY, STORAGE_VERSION, removeStored } from '../lib/storage';
  * where it left off, a link (old or new) keeps its filters in the address bar instead of having them
  * moved into this browser, and broken or absent storage never stops the console from loading.
  */
-describe('console state: the URL carries the filters, storage is the fallback', () => {
+describe('console state: the job id is the only query parameter', () => {
   beforeEach(() => {
     window.localStorage.clear();
     window.history.replaceState(null, '', '/apps/aem-job-manager/content/dashboard.html');
@@ -56,31 +56,28 @@ describe('console state: the URL carries the filters, storage is the fallback', 
     expect(params.get('q')).toBe('x');
   });
 
-  it('honours a link without moving its filters out of the address bar', () => {
+  it('strips the legacy filter and view parameters, keeping only the job id', () => {
     window.history.replaceState(null, '',
       '/console?state=FAILED&range=7d&view=needs-triage&motion=off&job=job-9&mock=1');
 
     const route = adoptStoredState();
 
-    // The link's intent is honoured on this load…
-    expect(route.filters.states).toEqual(['FAILED']);
-    expect(route.filters.range).toBe('7d');
-    expect(route.view).toBe('needs-triage');
+    // Console state is not read from the URL any more: the stored/default filters are what load.
+    expect(route.filters).toEqual(defaultFilters);
+    expect(route.view).toBeNull();
     expect(route.jobId).toBe('job-9');
 
-    // …the view id is remembered for the next bare visit…
-    expect(window.localStorage.getItem('aem.jobmanager.view')).toContain('needs-triage');
-
-    // …and the filters stay in the address bar, which is what makes the link shareable further.
+    // The parameters the console no longer reads are removed once, in place, and the job survives.
     const params = new URLSearchParams(window.location.search);
-    expect(params.get('state')).toBe('FAILED');
-    expect(params.get('range')).toBe('7d');
-    expect(params.get('view')).toBe('needs-triage');
+    expect(params.get('state')).toBeNull();
+    expect(params.get('range')).toBeNull();
+    expect(params.get('view')).toBeNull();
+    expect(params.get('motion')).toBeNull();
     expect(params.get('job')).toBe('job-9');
     expect(params.get('mock')).toBe('1');
   });
 
-  it('serialises the filters, the view and the job id', () => {
+  it('serialises only the job id', () => {
     const search = serializeRoute({
       tab: 'jobs',
       jobId: '2026/12/13/abc',
@@ -88,15 +85,12 @@ describe('console state: the URL carries the filters, storage is the fallback', 
       filters: filtersWith({ states: ['FAILED'], topics: ['com/acme/a'], range: '1h' }),
     });
 
+    expect(search).toBe('?job=2026%2F12%2F13%2Fabc');
     const params = new URLSearchParams(search);
-    expect(params.get('job')).toBe('2026/12/13/abc');
-    expect(params.get('view')).toBe('needs-triage');
-    expect(params.getAll('state')).toEqual(['FAILED']);
-    expect(params.getAll('topic')).toEqual(['com/acme/a']);
-    expect(params.get('range')).toBe('1h');
-    // A default dimension stays out of the address, so a pristine list keeps a clean URL.
-    expect(params.has('scope')).toBe(false);
-    expect(params.has('sort')).toBe(false);
+    expect(params.has('view')).toBe(false);
+    expect(params.getAll('state')).toEqual([]);
+    expect(params.getAll('topic')).toEqual([]);
+    expect(params.has('range')).toBe(false);
   });
 
   it('ignores a stored value it cannot trust', () => {
@@ -132,10 +126,10 @@ describe('console state: the URL carries the filters, storage is the fallback', 
 
     expect(() => writeFilters(filtersWith({ states: ['FAILED'] }))).not.toThrow();
     expect(readFilters()).toEqual(defaultFilters);
-    // And the console still routes: a link carries its own filters, so it does not need storage.
+    // And the console still routes: the job id is the only thing a URL can carry.
     const parsed = parseRoute('?job=job-1&state=FAILED');
     expect(parsed.jobId).toBe('job-1');
-    expect(parsed.filters.states).toEqual(['FAILED']);
+    expect(parsed.filters).toEqual(defaultFilters);
   });
 
   it('forgets a stored value on request', () => {

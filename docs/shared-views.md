@@ -1,39 +1,34 @@
-# Shared views and shareable links
+# Shared views and job links
 
-**What this answers**: why the filters are in the address bar, how a team saves a view that another
-engineer can use, where those views live, and what happens when the server is unavailable.
+**What this answers**: how a team saves a triage view that another engineer can use, where those views
+live, what a link carries, and what happens when the server is unavailable.
 
 ## The incident this fixes
 
-An L2 engineer staring at "commerce jobs, last 6 hours, failed" during an outage needs to paste that
-view into Slack. If the filters live only in `localStorage`, the link carries a job id and nothing
-else, and the L1 engineer who opens it sees their own last filter. The same gap makes "save view"
-per-browser: the team cannot share the triage view the on-call rota relies on.
+An L2 engineer staring at "commerce jobs, last 6 hours, failed" during an outage needs the L1 engineer
+on the other side of the call to see the same rows. Two things make that work, and neither of them is a
+URL full of filter parameters:
 
-Two changes, one concern:
+1. **The screen is a view.** `POST /api/views.json` saves it under `/conf/aem-job-manager/views`, and
+   every operator on the instance sees it in the view bar and the command palette — one click, the same
+   filters, on any browser.
+2. **The URL carries one thing: the job id.** `?job=<id>` is how one job is handed over. Anything an
+   operator types into a filter box is their own working state and stays out of the address bar
+   (`docs/console-state.md`), so a shared screen means the same rows for everybody, and a shared link
+   means exactly one job.
 
-1. **Filters are in the URL.** `?scope=&topic=&state=&q=&range=&sort=&order=` are part of the
-   address bar, so copy-paste is a real share.
-2. **Views can be saved for the instance.** `POST /api/views.json` writes them under
-   `/conf/aem-job-manager/views`, and every operator sees them.
-
-## The URL contract
+## The link contract
 
 | Parameter | Meaning |
 | --- | --- |
-| `scope`, `topic`, `state`, `q`, `range`, `sort`, `order`, `from`, `to`, `site`, `owner`, `slaOnly`, `group`, `triage` | The filter state (`FILTER_KEYS` in `ui.frontend/src/lib/urlState.ts`) |
 | `job` | The open job (percent-encoded with `encodeURIComponent`, so `+` inside an id survives) |
-| `view` | The view id, so a link says which preset produced the filters |
 | `#/audit`, `#/about`, `#/admin` | The tab |
 
-Precedence on load: **a link wins over stored state, as one unit.** A search string that names any
-filter *is* the filter state — a dimension it omits is that dimension's default — and a URL that
-carries no filter parameter falls back to the stored filters, which keeps a legacy link and a plain
-bookmark working.
-
-`serializeRoute` rewrites only the parameters the console owns, so `?mock=1` and other debugging
-parameters survive a filter change. Filter changes use `replaceState` (typing must not create fifty
-history entries); opening a job uses `pushState`.
+That is the whole contract. `serializeRoute` writes `job` and nothing else, and rewrites only the
+parameters the console owns, so `?mock=1` and other debugging parameters survive a job open. Applying a
+view writes the filters to storage; it writes nothing to the URL. A legacy link that carries `scope`,
+`state`, `q`, `view` or `motion` is read for its job id only, and those parameters are stripped on
+load (`adoptStoredState`) so old bookmarks converge on the one contract.
 
 ## Views: three kinds
 
@@ -103,9 +98,10 @@ the endpoint is down is not queued for later — the operator is told it failed.
 
 ## Migration
 
-The old behaviour stored filters in `localStorage` and stripped them from the URL. On first load after
-this change, `adoptStoredState` no longer moves filters out of the address bar: a legacy link keeps its
-filters and becomes shareable from that point on. Stored filters remain the fallback for a bare URL.
+The address-bar-filters release wrote filters (and `?view=`) into the URL. On load after this change,
+`adoptStoredState` ignores them and strips them: a bookmark written then opens on this browser's own
+filters and the job it named. Nothing to migrate — stored filters and saved views were always the
+durable copy.
 
 ## Failure modes
 

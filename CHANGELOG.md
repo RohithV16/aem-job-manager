@@ -2,18 +2,16 @@
 
 ## Unreleased
 
-### Added — filters in the address bar and team-wide saved views
+### Added — team-wide saved views, and one thing in the address bar
 
-An L2 engineer can now paste "commerce jobs, last 6 hours, failed" into Slack, and the triage view
-the on-call rota depends on is stored for the instance instead of one browser.
+A team can save a triage view for the instance instead of one browser, and a link hands over exactly
+one job.
 
-- **The filters are in the URL.** `serializeRoute` writes the filter state (and the `?view=` id) back
-  into the address bar instead of deleting it, so copy-paste is a real share. `parseRoute` prefers the
-  URL whenever it names a filter — as a *whole* state, not merged with storage — and falls back to
-  `localStorage` for a bare bookmark. `adoptStoredState` no longer moves filters out of a legacy link.
-  Filter changes still `replaceState`, so typing does not fill the history stack.
-- **`hasFilterParams(search)`** is the one test for "this URL carries a filter", so the route and the
-  tests cannot disagree about what "a link" means.
+- **The job id is the only query parameter.** `serializeRoute` writes `?job=<encoded id>` and nothing
+  else: the filters and the applied view are console state (`aem.jobmanager.filters`,
+  `aem.jobmanager.view`), so a link cannot carry somebody else's filters into a colleague's screen.
+  `parseRoute` reads the job id and the tab hash; `adoptStoredState` ignores and strips the legacy
+  filter/`view`/`motion` parameters once, and a filter or view change writes no history entry at all.
 - **Shared views live in the repository.** `SharedViewStore` / `SharedViewStoreImpl` write one
   `nt:unstructured` node per view under `/conf/aem-job-manager/views` (`name`, `filters` JSON string
   ≤ 4096 characters, `createdBy`, `savedAt`), with the id validated against `^[a-z0-9][a-z0-9-]{0,31}$`

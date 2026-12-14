@@ -308,8 +308,8 @@ render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 ```
 
 `shell.test.tsx` mounts `App` whole (Header → JobsPage → table → detail → audit → about) and is the
-only test that proves the parts compose: one route in the address bar selects the tab, the job and the
-filters. Component suites (`jobsPage.test.tsx`, `jobDetail.test.tsx`, `filters.test.tsx`, ...) mount
+only test that proves the parts compose: one URL selects the tab and the job, and the filters arrive
+from console state. Component suites (`jobsPage.test.tsx`, `jobDetail.test.tsx`, `filters.test.tsx`, ...) mount
 one component with the props `App` would pass.
 
 `src/lib/*` modules are tested directly, one co-located `*.test.ts` per module

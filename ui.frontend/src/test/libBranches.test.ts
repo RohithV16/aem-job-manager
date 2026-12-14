@@ -570,11 +570,15 @@ describe('route: the controller’s no-op and history paths', () => {
     back.mockRestore();
   });
 
-  it('follows the address bar on a popstate it did not push', () => {
+  it('follows the job id on a popstate, and keeps the console state it did not push', () => {
     const { result } = renderHook(() => useRoute());
-    window.history.replaceState(null, '', '/content/dashboard.html?scope=all');
+    act(() => result.current.setFilters({ ...defaultFilters, q: 'kept' }));
+
+    window.history.replaceState(null, '', '/content/dashboard.html?job=job-7');
     act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
-    expect(result.current.route.filters.scope).toBe('all');
+    expect(result.current.route.jobId).toBe('job-7');
+    // Filters are console state: a history step never rewrites them from the URL.
+    expect(result.current.route.filters.q).toBe('kept');
 
     // A second event for the same address is a no-op, not a re-render with a new object.
     const before = result.current.route;
