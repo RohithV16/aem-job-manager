@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowUp, ChevronLeft, ChevronRight, FilterX, RefreshCw, X } from 'lucide-react';
 import type {
   ActionPlan,
@@ -18,6 +19,7 @@ import type {
 } from '../api/types';
 import { ACTION_LABEL, ACTION_VERB, capabilityAllows, reasonLabel } from '../lib/actions';
 import { bulkStatus, cancelBulk, newRequestId, startBulk } from '../api/client';
+import { bulkPollIsTerminal, isTerminalBulk, mergeBulkStatus } from '../lib/bulk';
 import {
   EMPTY_SELECTION,
   SUBMIT_CHUNK,
@@ -81,6 +83,20 @@ interface ActionResult {
   skipped: number;
   refused: number;
   reason?: ActionReason;
+}
+
+/**
+ * T10.6: the background recovery the operator confirmed.
+ *
+ * Snapshotted when the dialog opens, not re-derived from the live list: a poll that lands while the
+ * dialog is open must not change the count in the title or the ids that are submitted. The request
+ * id is minted here for the same reason — a retry after a timeout has to replay *this* batch, and
+ * minting a fresh key in the submit handler made it a second one.
+ */
+interface BulkRequest {
+  action: Action;
+  ids: string[];
+  requestId: string;
 }
 
 /** Outcomes the server reports as applied. CANCELLED_OTHER is a success: the job finished. */
@@ -201,10 +217,19 @@ export function JobsPage({
    * last status it reported plus the dialog state that starts one.
    */
   const [bulkBatch, setBulkBatch] = useState<BulkStatus | null>(null);
-  const [bulkAction, setBulkAction] = useState<Action | null>(null);
+  const [bulkRequest, setBulkRequest] = useState<BulkRequest | null>(null);
   const [bulkReason, setBulkReason] = useState('');
   const [bulkError, setBulkError] = useState<string | undefined>();
   const [bulkBusy, setBulkBusy] = useState(false);
+  /**
+   * T10.6: the batch's local clock. It advances on every transition this tab makes (a new batch, a
+   * cancel), so a poll that was in flight at that moment can be recognised as older than the state
+   * it would overwrite. `bulkInFlight` keeps the 2 s interval from stacking requests when an answer
+   * is slower than the tick.
+   */
+  const bulkEpoch = useRef(0);
+  const bulkInFlight = useRef(false);
+  const queryClient = useQueryClient();
   const detailQuery = useJob(jobId, autoRefresh);
   /** Where the list was when the open job was entered — consumed on return. */
   const returnRef = useRef<TableReturn | null>(null);
@@ -468,48 +493,89 @@ export function JobsPage({
   );
   const bulkId = bulkBatch?.id ?? null;
 
+  /**
+   * T10.6: a finished batch has changed the jobs it retried, so every view of them is stale — the
+   * table, the KPI strip's numbers and the audit trail. It used to only toast, leaving the operator
+   * to reload by hand to see the recovery they had just watched finish.
+   */
+  const invalidateAfterBatch = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+    void queryClient.invalidateQueries({ queryKey: ['stats'] });
+    void queryClient.invalidateQueries({ queryKey: ['audit'] });
+  }, [queryClient]);
+
+  const settleBatch = useCallback((next: BulkStatus) => {
+    if (!isTerminalBulk(next.status)) return;
+    notify(next.status === 'FAILED' ? 'error' : 'info',
+      `Background recovery ${next.status.toLowerCase()}`,
+      next.message ?? `${next.processed} of ${next.total} processed.`);
+    invalidateAfterBatch();
+  }, [invalidateAfterBatch, notify]);
+
   useEffect(() => {
     if (!bulkId || !bulkRunning) return undefined;
-    // 2 s: the record is written once per chunk, so a faster poll would only re-read the same row.
-    const timer = window.setInterval(() => {
+    let stopped = false;
+    const poll = () => {
+      // A slow answer must not be overtaken by the next tick: one request in flight at a time.
+      if (bulkInFlight.current) return;
+      bulkInFlight.current = true;
+      const epoch = bulkEpoch.current;
       void bulkStatus(bulkId)
         .then((next) => {
-          setBulkBatch(next);
-          if (next.status !== 'QUEUED' && next.status !== 'RUNNING') {
-            notify(next.status === 'FAILED' ? 'error' : 'info',
-              `Background recovery ${next.status.toLowerCase()}`,
-              next.message ?? `${next.processed} of ${next.total} processed.`);
-          }
+          if (stopped) return;
+          setBulkBatch((current) => mergeBulkStatus(current, next, epoch, bulkEpoch.current));
+          // An answer that predates a local transition is history: it may not announce an outcome.
+          if (bulkEpoch.current === epoch) settleBatch(next);
         })
-        .catch(() => {
-          // A batch that can no longer be read is over as far as this tab is concerned: stop
-          // polling and say so, rather than retrying a 404 every two seconds.
+        .catch((error: unknown) => {
+          if (stopped) return;
+          // Only a batch the server no longer knows is over. A 5xx or a dropped connection happens
+          // while the server keeps working through the chunks, so the tab keeps asking; declaring
+          // it FAILED would stop the poll and tell the operator a running recovery had failed.
+          if (!bulkPollIsTerminal(error)) return;
+          if (bulkEpoch.current !== epoch) return;
           setBulkBatch((current) => (current && current.id === bulkId
             ? { ...current, status: 'FAILED', message: 'The batch is no longer readable.' }
             : current));
+          notify('error', 'Background recovery failed', 'The batch is no longer readable.');
+          invalidateAfterBatch();
+        })
+        .finally(() => {
+          bulkInFlight.current = false;
         });
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [bulkId, bulkRunning, notify]);
+    };
+    // 2 s: the record is written once per chunk, so a faster poll would only re-read the same row.
+    const timer = window.setInterval(poll, 2000);
+    return () => {
+      stopped = true;
+      bulkInFlight.current = false;
+      window.clearInterval(timer);
+    };
+  }, [bulkId, bulkRunning, invalidateAfterBatch, notify, settleBatch]);
 
   const openBulkRecovery = useCallback(() => {
-    if (!recoverIds.length) return;
+    const info = actionReadiness.RETRY;
+    if (!info.eligible.length) return;
     setBulkReason('');
     setBulkError(undefined);
-    setBulkAction('RETRY');
-    // `recoverIds` is derived from the selection at click time; the dialog must not re-derive it
-    // from a poll that changed the list underneath it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recoverIds.length]);
+    // The snapshot the dialog speaks for: these ids, this count, this idempotency key — whatever a
+    // poll does to the list underneath it.
+    setBulkRequest({
+      action: 'RETRY',
+      ids: info.eligible.map((job) => job.id),
+      requestId: newRequestId(),
+    });
+  }, [actionReadiness]);
 
   const submitBulk = () => {
-    if (!bulkAction) return;
+    if (!bulkRequest || bulkBusy) return;
     setBulkBusy(true);
     setBulkError(undefined);
-    void startBulk(bulkAction, recoverIds, bulkReason, newRequestId())
+    void startBulk(bulkRequest.action, bulkRequest.ids, bulkReason, bulkRequest.requestId)
       .then((status) => {
+        bulkEpoch.current += 1;
         setBulkBatch(status);
-        setBulkAction(null);
+        setBulkRequest(null);
         setSelection(EMPTY_SELECTION);
         notify('info', 'Recovery started',
           `${status.total} jobs will be retried in the background, ${bulkLimit} at a time.`);
@@ -520,9 +586,14 @@ export function JobsPage({
 
   const cancelBatch = () => {
     if (!bulkBatch) return;
+    // The local clock moves now: a poll that is already in flight is older than this cancel and may
+    // not report the batch as RUNNING after it.
+    bulkEpoch.current += 1;
     void cancelBulk(bulkBatch.id)
       .then((result) => {
-        setBulkBatch(result.batch ?? { ...bulkBatch, status: 'CANCELLED' });
+        const batch = result.batch ?? { ...bulkBatch, status: 'CANCELLED' as const };
+        setBulkBatch(batch);
+        if (isTerminalBulk(batch.status)) invalidateAfterBatch();
         notify(result.changed ? 'info' : 'warning',
           result.changed ? 'Cancelling the recovery' : 'That batch had already finished',
           result.changed
@@ -781,8 +852,8 @@ export function JobsPage({
       />
 
       <ConfirmDialog
-        open={Boolean(bulkAction)}
-        title={`Recover ${recoverIds.length} jobs in the background`}
+        open={Boolean(bulkRequest)}
+        title={`Recover ${bulkRequest?.ids.length ?? 0} jobs in the background`}
         description={`The batch runs on the server in chunks of ${bulkLimit} with a pause between them, and each job is re-authorized exactly as an interactive retry would be. This tab shows the progress until it finishes.`}
         confirmLabel="Recover in background"
         tone="primary"
@@ -792,7 +863,7 @@ export function JobsPage({
         minReasonLength={meta.limits.minReasonLength}
         busy={bulkBusy}
         error={bulkError}
-        onCancel={() => setBulkAction(null)}
+        onCancel={() => setBulkRequest(null)}
         onConfirm={submitBulk}
       />
 
