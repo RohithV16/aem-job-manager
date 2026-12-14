@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Maximize2, X } from 'lucide-react';
+import { closeOpenDisclosure } from '../lib/keyboard';
 
 /**
  * The job popup: the same detail component the route renders, over the list it was opened from.
@@ -37,10 +38,17 @@ export function JobDetailDialog({
     panel.current?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // The detail page's own handler runs first (child effects mount before the parent's) and
+      // claims Escape when it closed a menu; do not close the popup on the same press.
+      if (event.defaultPrevented) return;
       // A confirm dialog opened from the popup owns the keyboard: it renders above this one and
       // traps its own focus, so Escape must close it rather than the popup underneath.
       if (document.querySelector('.ajm-modal[role="dialog"][aria-modal="true"]')) return;
       if (event.key === 'Escape') {
+        if (closeOpenDisclosure(panel.current)) {
+          event.stopPropagation();
+          return;
+        }
         event.stopPropagation();
         onClose();
         return;

@@ -142,3 +142,23 @@ license.properties
 # Editors not covered above
 .idea/
 .vscode/
+
+# Impeccable installs its skills for this checkout and keeps audit/live state locally;
+# .hermes/plans stays tracked on purpose.
+.hermes/skills/
+.impeccable/audit/
+.impeccable/live/
+.impeccable/cache/
+.impeccable/review/
+/.impeccable
+
+### Generated clientlib — never commit ###
+# ui.frontend/scripts/publish-clientlib.mjs writes these into ui.apps on every `npm run build`,
+# which the frontend Maven module runs in generate-resources before ui.apps is packaged. Committing
+# them means every console change lands as a 500 KB JS diff plus a 80 KB CSS diff, and the committed
+# copy silently goes stale for anyone who builds only one module.
+# The clientlib's .content.xml (categories, dependencies) is hand-written and stays tracked.
+ui.apps/src/main/content/jcr_root/apps/aem-job-manager/clientlibs/jobmanager-dashboard/js/
+ui.apps/src/main/content/jcr_root/apps/aem-job-manager/clientlibs/jobmanager-dashboard/css/
+ui.apps/src/main/content/jcr_root/apps/aem-job-manager/clientlibs/jobmanager-dashboard/js.txt
+ui.apps/src/main/content/jcr_root/apps/aem-job-manager/clientlibs/jobmanager-dashboard/css.txt

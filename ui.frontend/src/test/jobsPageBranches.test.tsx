@@ -539,7 +539,7 @@ describe('a batch outcome the server describes result by result', () => {
     renderPage({ initialJobId: 'job-1' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Remove 1 job' });
+    const dialog = await screen.findByRole('dialog', { name: /^Remove “Payments Import 1” ·/ });
     expect(within(dialog).getByText(/Remove “Payments Import 1” from the job history/)).toBeInTheDocument();
     confirmWithReason(dialog, 'Remove');
 
@@ -558,17 +558,17 @@ describe('the confirm dialog’s copy for each action', () => {
     renderPage({ initialJobId: 'job-1' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
-    let dialog = await screen.findByRole('dialog', { name: 'Stop 1 job' });
+    let dialog = await screen.findByRole('dialog', { name: /^Stop “Payments Import 1” ·/ });
     expect(within(dialog).getByText(/Active work may be interrupted/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Requeue' }));
-    dialog = await screen.findByRole('dialog', { name: 'Requeue 1 job' });
+    dialog = await screen.findByRole('dialog', { name: /^Requeue “Payments Import 1” ·/ });
     expect(within(dialog).getByText(/Create a new job from “Payments Import 1”/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
-    dialog = await screen.findByRole('dialog', { name: 'Schedule 1 job' });
+    dialog = await screen.findByRole('dialog', { name: /^Schedule “Payments Import 1” ·/ });
     expect(within(dialog).getByText(/It is not queued until it fires/)).toBeInTheDocument();
 
     const at = within(dialog).getByLabelText(/Run at|when/i);
@@ -598,7 +598,9 @@ describe('a selection wider than the loaded window', () => {
     fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Select all 100 matching' }));
     expect(within(bulkBar()).getByText('3 selected')).toBeInTheDocument();
     const summaryCell = bulkBar().querySelector('[data-selection-summary]') as HTMLElement;
-    expect(summaryCell.textContent).toContain('97 matching not loaded');
+    // F10: the line carries only the fact no per-action count can — that 97 rows were never loaded.
+    expect(summaryCell.textContent).toContain('97 matching rows are not loaded yet');
+    expect(summaryCell.textContent).not.toContain('will be skipped');
   });
 
   it('hides an action the role may not take instead of disabling it', async () => {
@@ -622,34 +624,44 @@ describe('a selection wider than the loaded window', () => {
     await ready();
     selectAll();
 
-    const skipped = bulkBar().querySelector('[data-bulk-skipped]') as HTMLElement;
-    // Requeue is the action with the most rows to skip, so that is the line the bar explains.
-    expect(skipped).toHaveAttribute('data-bulk-skipped', 'REQUEUE');
-    expect(within(skipped).getByText(/12 will be skipped for Requeue/)).toBeInTheDocument();
+    const skipped = bulkBar().querySelector('[data-bulk-skipped="REQUEUE"]') as HTMLElement;
+    // F10: each action carries its own disclosure, so the count is always attached to its action.
+    expect(skipped).toHaveTextContent(/12 will be skipped for Requeue/);
     expect(within(skipped).getByText('…and 4 more')).toBeInTheDocument();
     expect(skipped.querySelectorAll('li')).toHaveLength(9);
+    // The bar no longer prints an unnamed "12 will be skipped" line beside the per-button counts.
+    const note = bulkBar().querySelector('[data-selection-summary]');
+    expect(note).toBeNull();
     // The selection's live-region sentence says the same thing, once.
     expect(bulkBar().querySelector('[data-selection-status]')).toHaveTextContent(/12 will be skipped/i);
   });
 });
 
 describe('views, triage and the KPI strip wiring', () => {
-
-
-
-
-  it('toggles one status from the KPI strip and clears every status from the total card', async () => {
+  it('toggles one status from the KPI strip, and clears them from the labelled All chip', async () => {
+    // The strip is fed the pre-filter facets (F2), and its Total cell is gone (F4) — it was the
+    // unlabelled "clear every status filter" control (F22). The filter bar's All chip clears now.
+    jobsMock.mockResolvedValue(listResponse({
+      stateCounts: { total: 5, active: 1, queued: 0, succeeded: 2, failed: 1, stopped: 1 },
+    }));
     renderPage({ initialFilters: { ...defaultFilters, range: 'all' } });
     await ready();
 
-    const card = screen.getByRole('button', { name: 'Failed: 1. Filter by Failed' });
-    fireEvent.click(card);
+    // F3: the strip is context, and the chips are the one control. Clicking a facet count used to
+    // be a second way to set the same filter — with a second vocabulary and no way to hold state.
+    expect(screen.queryByTitle('Failed: 1 in this window')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Failed: 1 in this window' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
     expect(filters().states).toContain('FAILED');
-    fireEvent.click(screen.getByRole('button', { name: 'Failed: 1. Filter by Failed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
     expect(filters().states).not.toContain('FAILED');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Failed: 1. Filter by Failed' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Total: 3. Clear status filters' }));
+    // No metric-shaped reset: the strip has no Total cell at all.
+    expect(screen.queryByTitle(/Total/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'All states (clears the status filter)' }));
     expect(filters().states).toEqual([]);
   });
 

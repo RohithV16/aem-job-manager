@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowUp, ChevronLeft, ChevronRight, FilterX, RefreshCw, X } from 'lucide-react';
+import {
+  AlertTriangle, ArrowUp, ChevronLeft, ChevronRight, Columns3, FilterX, RefreshCw, X,
+} from 'lucide-react';
 import type {
   ActionPlan,
   ActionReason,
@@ -16,6 +19,7 @@ import type {
   ScheduledJob,
   StateFilter,
   Summary,
+  Topic,
 } from '../api/types';
 import { ACTION_LABEL, ACTION_VERB, capabilityAllows, reasonLabel } from '../lib/actions';
 import { bulkStatus, cancelBulk, newRequestId, startBulk } from '../api/client';
@@ -30,10 +34,11 @@ import {
   toggleId,
   type ActionReadiness,
   type SelectionState,
+  type SelectionSummary,
 } from '../lib/selection';
 import type { Filters } from '../lib/urlState';
 import { jobQueryFor } from '../lib/query';
-import { formatDate, shortId } from '../lib/format';
+import { formatDate, shortId, stateLabel } from '../lib/format';
 import { captureTableReturn, returnFocusTarget, type TableReturn } from '../lib/route';
 import {
   useCancelSchedule,
@@ -46,7 +51,20 @@ import {
   useScheduled,
 } from '../hooks';
 import { canAnimate, MOTION_MS } from '../lib/motion';
-import { type ColumnId, type SortKey } from '../lib/columns';
+import {
+  DENSITIES,
+  availableColumns,
+  columnDef,
+  gridFor,
+  readColumns,
+  readDensity,
+  toggleColumn,
+  writeColumns,
+  writeDensity,
+  type ColumnId,
+  type Density,
+  type SortKey,
+} from '../lib/columns';
 import { TableSkeleton } from './TableSkeleton';
 import { diffJobStates, shouldAnnounce, summarizeChanges } from '../lib/announce';
 import { KpiStrip } from './KpiStrip';
@@ -60,10 +78,6 @@ import { EmptyState } from './EmptyState';
 
 type Action = JobActionName;
 type Segment = 'now' | 'scheduled' | 'parked';
-
-/** The console's fixed column set: what the mockup shows, and what the operator reads first. */
-const TABLE_COLUMNS: ColumnId[] = ['select', 'job', 'status', 'topic', 'queue', 'duration', 'progress', 'actions'];
-
 
 interface PendingAction {
   action: Action;
@@ -104,6 +118,19 @@ const APPLIED_OUTCOMES = new Set([
   'STOPPED', 'STOP_REQUESTED', 'CANCELLED_OTHER', 'RETRIED', 'REMOVED', 'REQUEUED',
   'ALREADY_REQUEUED', 'SCHEDULED', 'ALREADY_APPLIED',
 ]);
+
+/** The four actions the selection bar offers, in the order it offers them. */
+const ACTIONS: Action[] = ['STOP', 'RETRY', 'REQUEUE', 'REMOVE'];
+
+/** How many skipped rows one disclosure names before it summarises the rest. */
+const SKIP_ROWS_SHOWN = 8;
+
+/**
+ * P1: how long the re-settle fade lasts. One transition token — the same 160 ms `--ajm-t-base`
+ * names in the stylesheet — so the JS timer and the CSS animation end together and the flag is
+ * not left set (which would leave the group mid-fade until the next change).
+ */
+const SETTLE_MS = MOTION_MS.rowEnter;
 
 const emptySummary: Summary = { total: 0, active: 0, queued: 0, succeeded: 0, failed: 0, stopped: 0 };
 
@@ -239,15 +266,46 @@ export function JobsPage({
   const data = feed.data;
   const summary = data?.summary ?? emptySummary;
   /**
-   * The KPI chips are facet counts, not the result of the current query: selecting Failed must not
-   * blank out Succeeded/Queued, or the strip can no longer be used to navigate between states.
-   * `stateCounts` is the same window counted before the state filter.
+   * F2/F4: the strip is a facet count over this window counted *before* the state filter, and that
+   * is the only thing it may be fed.
+   *
+   * It used to fall back to the filtered `summary`, so a Failed filter rendered Total 3 / Active 0 /
+   * Queued 0 / Succeeded 0 — the strip announced an idle queue exactly while someone was triaging
+   * it. When the payload cannot supply the pre-filter counts (an older server, or the grouped
+   * response, which sends an empty one) the strip is not rendered at all: a strip of zeros is a
+   * claim, and a wrong one.
    */
-  const chipCounts = data?.stateCounts && data.stateCounts.total > 0 ? data.stateCounts : summary;
+  const facetCounts = data?.stateCounts && data.stateCounts.total > 0 ? data.stateCounts : null;
   // The flattened pages — every row loaded so far, not just the page on screen.
   const jobs = feed.jobs;
   const capabilities: Capabilities = data?.capabilities ?? meta.capabilities;
   const busy = summary.active + summary.queued;
+  /**
+   * F16: the column set and the density are the operator's, stored per instance (`lib/columns.ts`),
+   * not a literal in this component. `availableColumns` drops the Sling column until a row actually
+   * reports a raw state that differs from its bucket, which is when it has something to say.
+   */
+  const instanceId = meta.instanceId;
+  const [columns, setColumns] = useState<ColumnId[]>(() => readColumns(instanceId));
+  const [density, setDensity] = useState<Density>(() => readDensity(instanceId));
+  useEffect(() => {
+    // `meta` can arrive after the first paint (instanceId is `unknown` until then); the stored
+    // layout belongs to the instance, so it is read again when the instance is finally known.
+    setColumns(readColumns(instanceId));
+    setDensity(readDensity(instanceId));
+  }, [instanceId]);
+  const hasSlingState = jobs.some((job) => Boolean(job.slingState) && job.slingState !== job.state);
+  const columnChoices = useMemo(() => availableColumns(hasSlingState), [hasSlingState]);
+  const chooseColumn = (id: ColumnId) => {
+    const next = toggleColumn(columns, id, columnChoices);
+    setColumns(next);
+    writeColumns(instanceId, next);
+  };
+  const chooseDensity = (next: Density) => {
+    setDensity(next);
+    writeDensity(instanceId, next);
+  };
+
   // The rail's counts are these same numbers (plus the other two views), so the sidebar cannot
   // show a total the list disagrees with.
   useEffect(() => {
@@ -274,6 +332,67 @@ export function JobsPage({
   const firstRow = page * pageSize + 1;
   const lastRow = firstRow + Math.max(0, pageJobs.length - 1);
   const hasNextPage = page < pageCount - 1 || feed.hasMore;
+
+  /**
+   * P1 — the list re-settles.
+   *
+   * A filter, a search, a sort or a page change replaces the rows under the operator's eyes. With
+   * nothing in between, the swap reads as a repaint: the numbers change and the eye has nothing to
+   * follow. `data-settle` marks the slot for one motion token so the stylesheet can fade the body
+   * group into its new arrangement — the rows themselves are never animated (the virtualizer owns
+   * their `transform`), only the group's opacity.
+   *
+   * The key is the *request identity* plus the page, never the rows: a poll that returns the same
+   * window is not a settle, and neither is the first load (the skeleton already crossfaded out).
+   * Rows are not faded the moment the filter changes either — `keepPreviousData` means the old
+   * window is still on screen then, so the flag waits for the fetch that belongs to the new key.
+   */
+  const settleKey = useMemo(() => JSON.stringify({ ...query, page }), [page, query]);
+  const [settling, setSettling] = useState(false);
+  const settledKey = useRef<string | null>(null);
+  useEffect(() => {
+    // The key we arrive with is the arrival itself; the skeleton is that entrance.
+    if (settledKey.current === null) {
+      settledKey.current = settleKey;
+      return undefined;
+    }
+    // Same request, same page: a poll tick, a selection change, a toast. Nothing to re-settle.
+    if (settledKey.current === settleKey) return undefined;
+    // The new window is still in flight and the previous rows are what is painted; fading those
+    // would animate a list that is about to be replaced.
+    if (feed.isFetching || feed.isLoadingMore) return undefined;
+    settledKey.current = settleKey;
+    if (!canAnimate()) return undefined;
+    setSettling(true);
+    const timer = window.setTimeout(() => setSettling(false), SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [feed.isFetching, feed.isLoadingMore, settleKey]);
+
+  /**
+   * F21: "is this view live?" used to be answerable only from the refresh icon's `title` and a
+   * cadence buried in Preferences. The list header now says how old the rows are and how often they
+   * are re-read. The age has to keep moving when auto-refresh is off, or the line would keep saying
+   * "12s" for hours, so a slow tick re-renders it — it carries no value of its own.
+   */
+  const [, ageTick] = useReducer((value: number) => value + 1, 0);
+  useEffect(() => {
+    const timer = window.setInterval(ageTick, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const liveness = livenessText(data?.generatedAt, autoRefresh);
+  const livenessStale = isPastSlo(data?.generatedAt, autoRefresh);
+  /** F1: the heading is worded from the filters that produced the rows, not from a constant. */
+  const headingCount = data ? countLabel(matching, filters.states) : 'Jobs';
+  const headingScope = data ? headingClauses(filters, meta.topics).join(' · ') : '';
+  const emptyCopy = emptyStateCopy(filters, meta.topics);
+  /**
+   * F5: a scope notice explains *why* the scope is empty; it does not replace the empty state.
+   * Gating this on `!data?.notice` left the shipped instance — which has no application topics —
+   * with 540 px of blank scrollport under the column header and no reset control at all, while the
+   * guidance only appeared once a filter emptied a list that already had rows.
+   */
+  const empty = Boolean(data) && !feed.isLoading && !feed.error && jobs.length === 0;
+  const resetFilters = () => onFilters({ ...filters, states: [], topics: [], q: '', range: '7d' });
 
   /** A filter change starts at page 1 again: page 3 of the old window means nothing in the new one. */
   useEffect(() => {
@@ -356,14 +475,8 @@ export function JobsPage({
     setSelection(EMPTY_SELECTION);
   }, [filters]);
 
-  const toggleState = (state: StateFilter) => {
-    onFilters({
-      ...filters,
-      states: filters.states.includes(state)
-        ? filters.states.filter((value) => value !== state)
-        : [...filters.states, state],
-    });
-  };
+  // F3: the state filter has one home — the chip row in Filters. The strip is context, so this
+  // page keeps no toggle of its own (it used to pass one to the KPI cells).
 
   /** F3.7: the row that opened the job gets focus back when the list returns. */
   const [restoreJobId, setRestoreJobId] = useState<string | null>(null);
@@ -438,7 +551,7 @@ export function JobsPage({
   // action, so the bar and the button can never disagree.
   const actionReadiness = useMemo(
     () => Object.fromEntries(
-      (['STOP', 'RETRY', 'REQUEUE', 'REMOVE'] as Action[]).map((next) => [
+      ACTIONS.map((next) => [
         next,
         readiness(next, selectedJobs, orphanedIds, capabilities),
       ]),
@@ -449,10 +562,22 @@ export function JobsPage({
   // The action whose skip list the bar explains: among the actions this session may use, the one
   // with the most to skip — that is the line an operator actually needs to read.
   const skipAction: Action | null =
-    (['STOP', 'RETRY', 'REQUEUE', 'REMOVE'] as Action[])
+    ACTIONS
       .filter((next) => capabilityAllows(next, capabilities))
       .sort((a, b) => actionReadiness[b].skipped.length - actionReadiness[a].skipped.length)[0] ?? null;
   const skipInfo = skipAction ? actionReadiness[skipAction] : undefined;
+
+  /**
+   * F10: one disclosure per action that would skip rows, so the count is always attached to the
+   * action it describes. Only actions this session may take are listed: a disclosure for a button
+   * that is not on the bar explains nothing.
+   */
+  const skipLists = useMemo(
+    () => ACTIONS
+      .filter((next) => capabilityAllows(next, capabilities) && actionReadiness[next].skipped.length > 0)
+      .map((next) => ({ action: next, info: actionReadiness[next] })),
+    [actionReadiness, capabilities],
+  );
 
   const toggleSelected = useCallback((id: string, checked: boolean) => {
     setSelection((current) => {
@@ -870,6 +995,7 @@ export function JobsPage({
       <ConfirmDialog
         open={Boolean(pending)}
         title={pending ? `${labelFor(pending.action)} ${pending.jobs.length} job${pending.jobs.length === 1 ? '' : 's'}` : ''}
+        subject={pending && pending.jobs.length === 1 ? pending.jobs[0] : undefined}
         description={pending ? descriptionFor(pending.action, pending.jobs) : ''}
         confirmLabel={pending ? labelFor(pending.action) : 'Confirm'}
         tone={pending?.action === 'STOP' || pending?.action === 'REMOVE' ? 'danger' : 'primary'}
@@ -997,12 +1123,11 @@ export function JobsPage({
         ) : null}
 
         {segment === 'now' ? (<>
-        <KpiStrip
-          summary={chipCounts}
-          states={filters.states}
-          onToggleState={toggleState}
-          onClearStates={() => onFilters({ ...filters, states: [] })}
-        />
+        {/* F2/F4: fed only the pre-filter facet counts; absent counts hide the strip instead of
+            mirroring the filtered summary. */}
+        {facetCounts ? (
+          <KpiStrip summary={facetCounts} />
+        ) : null}
 
         <div className="ajm-workspace">
           <div className="ajm-workspace__main">
@@ -1014,99 +1139,116 @@ export function JobsPage({
               capabilities={capabilities}
             />
 
-            {selectionSummary.selected > 0 ? (
-              <div className="ajm-bulkbar" role="group" aria-label="Selection actions">
-                <strong>{selectionSummary.selected} selected</strong>
-                <span className="ajm-bulkbar__summary" data-selection-summary="">
-                  {[
-                    selectionSummary.orphaned ? `${selectionSummary.orphaned} no longer visible` : '',
-                    selectionSummary.notLoaded ? `${selectionSummary.notLoaded} matching not loaded` : '',
-                    skipInfo && skipInfo.skipped.length ? `${skipInfo.skipped.length} will be skipped` : '',
-                  ].filter(Boolean).join(' · ')}
-                </span>
+            {/* F9: the bar's space exists whether or not a selection does, so selecting a row does
+                not insert ~67 px above the table and push the row just clicked down. */}
+            <div className="ajm-bulkbar-slot" data-active={selectionSummary.selected > 0 ? 'true' : 'false'}>
+              {selectionSummary.selected > 0 ? (
+                <div className="ajm-bulkbar" role="group" aria-label="Selection actions">
+                  <strong>{selectionSummary.selected} selected</strong>
+                  {/* F10: only the facts no per-action count carries. The skip count is stated once,
+                      by the disclosure of the action it belongs to. */}
+                  {selectionNote(selectionSummary) ? (
+                    <span className="ajm-bulkbar__summary" data-selection-summary="">
+                      {selectionNote(selectionSummary)}
+                    </span>
+                  ) : null}
 
-                {selection.mode === 'explicit'
-                  && loadedIds.length > 0
-                  && selectionSummary.visible === loadedIds.length
-                  && matchingTotal > loadedIds.length ? (
-                  <button
-                    type="button"
-                    className="ajm-link"
-                    data-select-all-matching=""
-                    onClick={() => setSelection({ mode: 'allMatching', ids: [] })}
-                  >
-                    {/* M2: the number is the count this view actually matches. */}
-                    Select all {matchingTotal} matching
-                  </button>
-                ) : null}
-
-                {(['STOP', 'RETRY', 'REQUEUE', 'REMOVE'] as Action[]).map((next) => {
-                  // Second gate: the request-level capability. In read-only mode or for a
-                  // viewer the button is not rendered at all; a role that may act but has no
-                  // eligible row sees a disabled button with the count and the first reason.
-                  if (!capabilityAllows(next, capabilities)) return null;
-                  const info = actionReadiness[next];
-                  const total = selectedJobs.length + orphanedIds.length;
-                  const note = `${info.eligible.length} of ${total} selected can be ${ACTION_VERB[next]}`
-                    + (info.skipped.length ? ` · ${info.skipped.length} will be skipped` : '');
-                  return (
+                  {selection.mode === 'explicit'
+                    && loadedIds.length > 0
+                    && selectionSummary.visible === loadedIds.length
+                    && matchingTotal > loadedIds.length ? (
                     <button
-                      key={next}
                       type="button"
-                      className={next === 'REMOVE' ? 'ajm-button ajm-button--danger-ghost' : 'ajm-button ajm-button--ghost'}
-                      data-bulk-action={next}
-                      disabled={info.eligible.length === 0}
-                      title={note + (info.firstReason ? ` · ${reasonLabel(info.firstReason)}` : '')}
-                      onClick={() => openBulk(next)}
+                      className="ajm-link"
+                      data-select-all-matching=""
+                      onClick={() => setSelection({ mode: 'allMatching', ids: [] })}
                     >
-                      {ACTION_LABEL[next]}
-                      <span className="ajm-bulkbar__count">{info.eligible.length} of {total}</span>
+                      {/* M2: the number is the count this view actually matches. */}
+                      Select all {matchingTotal} matching
                     </button>
-                  );
-                })}
+                  ) : null}
 
-                {canRecoverInBackground ? (
-                  <button
-                    type="button"
-                    className="ajm-button ajm-button--primary"
-                    data-bulk-background=""
-                    title={`Retry ${recoverIds.length} jobs on the server in chunks of ${bulkLimit}, with a pause between chunks`}
-                    onClick={openBulkRecovery}
-                  >
-                    Recover in background
+                  {ACTIONS.map((next) => {
+                    // Second gate: the request-level capability. In read-only mode or for a
+                    // viewer the button is not rendered at all; a role that may act but has no
+                    // eligible row sees a disabled button with the count and the first reason.
+                    if (!capabilityAllows(next, capabilities)) return null;
+                    const info = actionReadiness[next];
+                    const total = selectedJobs.length + orphanedIds.length;
+                    const note = `${info.eligible.length} of ${total} selected can be ${ACTION_VERB[next]}`
+                      + (info.skipped.length ? ` · ${info.skipped.length} will be skipped` : '');
+                    return (
+                      <button
+                        key={next}
+                        type="button"
+                        className={next === 'REMOVE' ? 'ajm-button ajm-button--danger-ghost' : 'ajm-button ajm-button--ghost'}
+                        data-bulk-action={next}
+                        disabled={info.eligible.length === 0}
+                        title={note + (info.firstReason ? ` · ${reasonLabel(info.firstReason)}` : '')}
+                        onClick={() => openBulk(next)}
+                      >
+                        {ACTION_LABEL[next]}
+                        <span className="ajm-bulkbar__count">{info.eligible.length} of {total}</span>
+                      </button>
+                    );
+                  })}
+
+                  {canRecoverInBackground ? (
+                    <button
+                      type="button"
+                      className="ajm-button ajm-button--primary"
+                      data-bulk-background=""
+                      title={`Retry ${recoverIds.length} jobs on the server in chunks of ${bulkLimit}, with a pause between chunks`}
+                      onClick={openBulkRecovery}
+                    >
+                      Recover in background
+                    </button>
+                  ) : null}
+
+                  <button type="button" className="ajm-link" onClick={() => setSelection(EMPTY_SELECTION)}>
+                    <X size={13} /> Clear selection
                   </button>
-                ) : null}
 
-                <button type="button" className="ajm-link" onClick={() => setSelection(EMPTY_SELECTION)}>
-                  <X size={13} /> Clear selection
-                </button>
-
-                {skipInfo && skipInfo.skipped.length > 0 ? (
-                  <details className="ajm-bulkbar__skipped" data-bulk-skipped={skipAction}>
-                    <summary>
-                      {skipInfo.skipped.length} will be skipped for {skipAction ? ACTION_LABEL[skipAction] : 'this action'}
-                      {skipInfo.firstReason ? ` · ${reasonLabel(skipInfo.firstReason)}` : ''}
-                    </summary>
-                    <ul>
-                      {skipInfo.skipped.slice(0, 8).map((item) => (
-                        <li key={item.jobId}>
-                          <code>{shortId(item.jobId)}</code>
-                          {' — '}
-                          {item.visible ? reasonLabel(item.reason) : 'no longer visible in the loaded list'}
-                        </li>
+                  {/* F10: one disclosure per action that would skip rows, named by that action and
+                      opened from the bar's own line — not one unnamed "N will be skipped" summary
+                      followed by a disclosure about a different action. Laid out on their own line so
+                      the bar stays one row tall however many actions have something to skip. */}
+                  {skipLists.length ? (
+                    <div
+                      className="ajm-bulkbar__skips"
+                      style={{ display: 'flex', flexWrap: 'wrap', gap: 6, flexBasis: '100%' }}
+                    >
+                      {skipLists.map((entry) => (
+                        <details key={entry.action} className="ajm-bulkbar__skip" data-bulk-skipped={entry.action}>
+                          <summary>
+                            {entry.info.skipped.length} will be skipped for {ACTION_LABEL[entry.action]}
+                            {entry.info.firstReason ? ` · ${reasonLabel(entry.info.firstReason)}` : ''}
+                          </summary>
+                          <ul>
+                            {entry.info.skipped.slice(0, SKIP_ROWS_SHOWN).map((item) => (
+                              <li key={item.jobId}>
+                                <code>{shortId(item.jobId)}</code>
+                                {' — '}
+                                {item.visible ? reasonLabel(item.reason) : 'no longer visible in the loaded list'}
+                              </li>
+                            ))}
+                            {entry.info.skipped.length > SKIP_ROWS_SHOWN
+                              ? <li>…and {entry.info.skipped.length - SKIP_ROWS_SHOWN} more</li>
+                              : null}
+                          </ul>
+                        </details>
                       ))}
-                      {skipInfo.skipped.length > 8 ? <li>…and {skipInfo.skipped.length - 8} more</li> : null}
-                    </ul>
-                  </details>
-                ) : null}
+                    </div>
+                  ) : null}
 
-                {/* Announced once per change, politely: the bar itself is not a live region, so
-                    arrowing through rows cannot spam a screen reader with re-counts. */}
-                <p className="ajm-sr-only" role="status" aria-live="polite" aria-atomic="true" data-selection-status="">
-                  {announceSelection(selectionSummary, skipAction ?? undefined, skipInfo)}
-                </p>
-              </div>
-            ) : null}
+                  {/* Announced once per change, politely: the bar itself is not a live region, so
+                      arrowing through rows cannot spam a screen reader with re-counts. */}
+                  <p className="ajm-sr-only" role="status" aria-live="polite" aria-atomic="true" data-selection-status="">
+                    {announceSelection(selectionSummary, skipAction ?? undefined, skipInfo)}
+                  </p>
+                </div>
+              ) : null}
+            </div>
 
             {/* T10.6: the background batch. Its progress outlives the selection: the work is on the
                 server, and this strip is the only place in the tab that reports it. */}
@@ -1160,8 +1302,73 @@ export function JobsPage({
               </div>
             ) : null}
 
+            {/* F1/F21: the heading is derived from the filters that produced the rows, and the list
+                says how old it is and how often it is re-read — in the same place when auto-refresh
+                is off. */}
             <div className="ajm-list-head">
-              <h2>All jobs <span className="ajm-list-head__count">{matching} matching</span></h2>
+              <div className="ajm-list-head__title">
+                <h2 data-list-heading="">
+                  {headingCount}
+                  {headingScope ? (
+                    <>
+                      {' '}
+                      <span className="ajm-list-head__count">· {headingScope}</span>
+                    </>
+                  ) : null}
+                </h2>
+                {liveness ? (
+                  <span
+                    className={`ajm-liveness${livenessStale ? ' ajm-liveness--stale' : ''}`}
+                    data-liveness={livenessStale ? 'stale' : 'fresh'}
+                    title={data?.generatedAt ? `Fetched ${formatDate(data.generatedAt)}` : undefined}
+                  >
+                    {liveness}
+                  </span>
+                ) : null}
+              </div>
+              {/* F16: the column set and the density are the operator's, per instance. */}
+              <div className="ajm-table-tools">
+                <details className="ajm-tablesettings">
+                  <summary>
+                    <Columns3 size={13} aria-hidden="true" />
+                    Columns &amp; density
+                  </summary>
+                  <div className="ajm-tablesettings__panel">
+                    <fieldset>
+                      <legend>Columns</legend>
+                      {columnChoices.map((id) => {
+                        const definition = columnDef(id);
+                        if (!definition) return null;
+                        return (
+                          <label key={id} className="ajm-tablesettings__option">
+                            <input
+                              type="checkbox"
+                              checked={columns.includes(id)}
+                              disabled={definition.required}
+                              onChange={() => chooseColumn(id)}
+                            />
+                            {definition.label}
+                          </label>
+                        );
+                      })}
+                    </fieldset>
+                    <fieldset>
+                      <legend>Density</legend>
+                      {DENSITIES.map((option) => (
+                        <label key={option} className="ajm-tablesettings__option">
+                          <input
+                            type="radio"
+                            name="ajm-density"
+                            checked={density === option}
+                            onChange={() => chooseDensity(option)}
+                          />
+                          {option === 'compact' ? 'Compact' : 'Comfortable'}
+                        </label>
+                      ))}
+                    </fieldset>
+                  </div>
+                </details>
+              </div>
             </div>
 
             {/* F3.3: jobs that arrived after the list opened. The pill jumps to them and
@@ -1175,32 +1382,49 @@ export function JobsPage({
               </div>
             ) : null}
 
-            <div className="ajm-table-slot" data-skeleton={skeleton ? 'true' : 'false'}>
+            <div
+              className="ajm-table-slot"
+              data-skeleton={skeleton ? 'true' : 'false'}
+              data-empty={empty ? 'true' : 'false'}
+              data-settle={settling ? 'true' : 'false'}
+            >
               {data ? (
                 <div className={skeleton ? 'ajm-table-reveal' : undefined}>
-                  <JobTable
-                    jobs={pageJobs}
-                    capabilities={capabilities}
-                    selected={selectedSet}
-                    onSelect={toggleSelected}
-                    onToggleAll={selectAllVisible}
-                    onOpen={openJob}
-                    onAction={openAction}
-                    available={matching}
-                    sort={filters.sort}
-                    order={filters.order}
-                    onSort={sortBy}
-                    focusJobId={restoreJobId}
-                    focusToken={restoreToken}
-                    columns={TABLE_COLUMNS}
-                    density="comfortable"
-                  />
+                  {empty ? (
+                    /* F5: the guidance replaces the rows inside the slot — under the real column
+                       header, above the fold — instead of painting below the whole workspace. */
+                    <EmptyList
+                      columns={columns}
+                      density={density}
+                      title={emptyCopy.title}
+                      message={emptyCopy.message}
+                      onReset={resetFilters}
+                    />
+                  ) : (
+                    <JobTable
+                      jobs={pageJobs}
+                      capabilities={capabilities}
+                      selected={selectedSet}
+                      onSelect={toggleSelected}
+                      onToggleAll={selectAllVisible}
+                      onOpen={openJob}
+                      onAction={openAction}
+                      available={matching}
+                      sort={filters.sort}
+                      order={filters.order}
+                      onSort={sortBy}
+                      focusJobId={restoreJobId}
+                      focusToken={restoreToken}
+                      columns={columns}
+                      density={density}
+                    />
+                  )}
                 </div>
               ) : null}
               {/* First load only: shape-matched rows, covered by the live table as it fades. */}
               {skeleton ? (
                 <div className={`ajm-table-skel${skeletonLeaving ? ' ajm-table-skel--leaving' : ''}`} aria-hidden={skeletonLeaving ? 'true' : undefined}>
-                  <TableSkeleton columns={TABLE_COLUMNS} density="comfortable" />
+                  <TableSkeleton columns={columns} density={density} />
                 </div>
               ) : null}
             </div>
@@ -1238,17 +1462,6 @@ export function JobsPage({
           </div>
         </div>
 
-        {!feed.isLoading && !feed.error && !data?.notice && jobs.length === 0 ? (
-          <EmptyState
-            title="No jobs in this window"
-            message="Try a wider time window, a different scope, or clear the filters."
-            action={
-              <button type="button" className="ajm-button ajm-button--secondary" onClick={() => onFilters({ ...filters, states: [], topics: [], q: '', range: '7d' })}>
-                <FilterX size={14} /> Reset filters
-              </button>
-            }
-          />
-        ) : null}
         </>) : segment === 'scheduled' ? (
           <section className="ajm-panel" aria-label="Scheduled jobs">
             <div className="ajm-page-heading">
@@ -1456,4 +1669,204 @@ function descriptionFor(action: Action, jobs: Job[]): string {
     default:
       return `Remove ${topic} from the job history? This does not undo side effects.`;
   }
+}
+
+/* ── the list heading, its liveness line, and its empty state ────────────────
+ *
+ * All three are worded from the filters that produced the rows, so none of them can contradict the
+ * table: a fixed "All jobs · N matching" heading under a Failed filter claimed those N rows were
+ * every job, and an empty state that said "No jobs in this window" never named the search term that
+ * emptied it.
+ */
+
+/** "3 failed jobs" / "1 job" — the count with the noun the filter selects. */
+function countLabel(count: number, states: StateFilter[]): string {
+  const noun = count === 1 ? 'job' : 'jobs';
+  if (states.length === 1) return `${count} ${stateLabel(states[0]).toLowerCase()} ${noun}`;
+  return `${count} ${noun}`;
+}
+
+/** `Failed or Queued` — the states when more than one is selected (one is in the count itself). */
+function statesPhrase(states: StateFilter[]): string {
+  return states.map((state) => stateLabel(state).toLowerCase()).join(' or ');
+}
+
+function windowPhrase(filters: Filters): string {
+  if (filters.from || filters.to) return 'the selected window';
+  switch (filters.range) {
+    case '1h':
+      return 'the last hour';
+    case '6h':
+      return 'the last 6 hours';
+    case '7d':
+      return 'the last 7 days';
+    case 'all':
+      return 'all retained history';
+    default:
+      return 'the last 24 hours';
+  }
+}
+
+function topicsPhrase(topics: string[], catalogue: Topic[]): string {
+  if (topics.length === 0) return '';
+  if (topics.length === 1) return catalogue.find((topic) => topic.topic === topics[0])?.label ?? topics[0];
+  return `${topics.length} topics`;
+}
+
+/**
+ * Every clause that narrowed the window, in the order an operator would read them. Each one can
+ * empty the list, which is why the heading and the empty state are both built from this list.
+ *
+ * `statesInCount` drops a single state, because the count has already made it the noun
+ * ("3 failed jobs"): repeating "failed" after it would be the same fact twice.
+ */
+function clausesFor(filters: Filters, catalogue: Topic[], statesInCount: boolean): string[] {
+  const clauses: string[] = [];
+  if (filters.q) clauses.push(`“${filters.q}”`);
+  const states = statesPhrase(filters.states);
+  if (states && !(statesInCount && filters.states.length === 1)) clauses.push(states);
+  const topics = topicsPhrase(filters.topics, catalogue);
+  if (topics) clauses.push(topics);
+  clauses.push(windowPhrase(filters));
+  return clauses;
+}
+
+/**
+ * The clauses after the count in the heading. The window is always named: it is what limits the
+ * count, so "12 jobs" without "the last 24 hours" is the claim that made the heading lie.
+ */
+function headingClauses(filters: Filters, catalogue: Topic[]): string[] {
+  return clausesFor(filters, catalogue, true);
+}
+
+function emptyTitle(filters: Filters): string {
+  if (filters.q) return `No jobs match “${filters.q}”`;
+  if (filters.states.length === 1) return `No ${stateLabel(filters.states[0]).toLowerCase()} jobs`;
+  return 'No jobs in this window';
+}
+
+/** The empty state's copy: the title names the search term, the message names everything applied. */
+function emptyStateCopy(filters: Filters, catalogue: Topic[]): { title: string; message: string } {
+  const term = filters.q ? `“${filters.q}”` : '';
+  // The term is in the title already; the sentence carries the filters around it, so the two
+  // lines read as one statement instead of quoting the same search twice.
+  const scope = clausesFor(filters, catalogue, false)
+    .filter((clause) => clause !== term)
+    .join(' · ');
+  return {
+    title: emptyTitle(filters),
+    // The term is in the title; the sentence names the filters around it. Quoting it twice made
+    // the block read like two different messages.
+    message: `${scope} — nothing matched. Widen the window or reset the filters.`,
+  };
+}
+
+/** F21: how old the list is, in the shortest honest form ("12s ago"). */
+function ageText(generatedAt: string | undefined): string {
+  if (!generatedAt) return '';
+  const elapsed = Date.now() - Date.parse(generatedAt);
+  if (!Number.isFinite(elapsed)) return '';
+  const seconds = Math.max(0, Math.round(elapsed / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  return `${Math.round(minutes / 60)}h ago`;
+}
+
+/**
+ * `Updated 12s ago · every 30s` — the answer to "is this view live?", printed instead of hidden in
+ * a tooltip. With auto-refresh off the line stays where it is and says so.
+ */
+function livenessText(generatedAt: string | undefined, autoRefresh: number): string {
+  const age = ageText(generatedAt);
+  if (!age) return '';
+  if (autoRefresh <= 0) return `Updated ${age} · auto-refresh off`;
+  return `Updated ${age} · every ${autoRefresh}s`;
+}
+
+/** Past two poll intervals the rows are older than the cadence the line advertises. */
+function isPastSlo(generatedAt: string | undefined, autoRefresh: number): boolean {
+  if (!generatedAt || autoRefresh <= 0) return false;
+  const elapsed = Date.now() - Date.parse(generatedAt);
+  return Number.isFinite(elapsed) && elapsed > autoRefresh * 2500;
+}
+
+/**
+ * F10: the only selection facts a per-action count does not already carry — rows that are not
+ * loaded, and rows that left the list. It never repeats "N will be skipped": that is the business
+ * of the disclosure of the action it belongs to.
+ */
+function selectionNote(summary: SelectionSummary): string {
+  if (summary.notLoaded > 0) {
+    return `${summary.notLoaded} matching rows are not loaded yet; only the ${summary.visible} loaded rows are sent.`;
+  }
+  if (summary.orphaned > 0) {
+    return `${summary.orphaned} selected row${summary.orphaned === 1 ? '' : 's'} left the list.`;
+  }
+  return '';
+}
+
+/**
+ * F5: the empty list, inside the table slot and under the real column header.
+ *
+ * The guidance replaces the rows instead of painting below the whole workspace (where it landed at
+ * y≈936 in a 900 px viewport), and the header stays, so the columns do not vanish on a search that
+ * matched nothing. The reset control sits with the sentence that explains what was searched.
+ */
+function EmptyList({
+  columns,
+  density,
+  title,
+  message,
+  onReset,
+}: {
+  columns: ColumnId[];
+  density: Density;
+  title: string;
+  message: string;
+  onReset: () => void;
+}) {
+  return (
+    <div
+      className="ajm-table ajm-table--jobs ajm-table--empty"
+      role="table"
+      aria-label="Jobs"
+      aria-rowcount={2}
+      aria-colcount={columns.length}
+      data-density={density}
+      data-empty="true"
+      /* P2: the entrance hook. It is a constant, not a state flag: the element is created when the
+         empty state appears and survives every later poll, so a CSS animation on this attribute
+         runs once per appearance and never again — no timer, and nothing to reset. */
+      data-empty-enter="true"
+      style={{ '--ajm-cols': gridFor(columns) } as CSSProperties}
+    >
+      <div className="ajm-table__header" role="row" aria-rowindex={1}>
+        {columns.map((id) => {
+          const label = columnDef(id)?.label ?? id;
+          // A structural cell carries no data here (no rows to select, no actions to take), so its
+          // header stays readable to a screen reader without printing a dead control.
+          const structural = id === 'select' || id === 'actions';
+          return (
+            <div key={id} role="columnheader" data-col={id}>
+              {structural ? <span className="ajm-sr-only">{label}</span> : label}
+            </div>
+          );
+        })}
+      </div>
+      <div className="ajm-table__empty" role="row" aria-rowindex={2}>
+        <div role="cell" aria-colspan={columns.length}>
+          <EmptyState
+            title={title}
+            message={message}
+            action={
+              <button type="button" className="ajm-button ajm-button--secondary" onClick={onReset}>
+                <FilterX size={14} /> Reset filters
+              </button>
+            }
+          />
+        </div>
+      </div>
+    </div>
+  );
 }

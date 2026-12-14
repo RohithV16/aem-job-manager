@@ -71,6 +71,22 @@ const TEXT_INPUT_TYPES = new Set([
 ]);
 
 /**
+ * Escape's first job is the innermost thing that is open. A `<details>` menu inside a surface is
+ * one level shallower than the surface itself, so dismissing the menu must not also take the page
+ * or the popup with it: closing the popup throws away the job detail the operator was reading just
+ * to shut a menu. Closes the last open disclosure under `root` and returns true when it did.
+ */
+export function closeOpenDisclosure(root: ParentNode | null): boolean {
+  if (!root) return false;
+  const open = Array.from(root.querySelectorAll<HTMLDetailsElement>('details[open]'));
+  const disclosure = open[open.length - 1];
+  if (!disclosure) return false;
+  disclosure.open = false;
+  disclosure.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+  return true;
+}
+
+/**
  * True when a key press belongs to a text field: typing `/` in the search box
  * must type a slash, not focus the search box.
  */

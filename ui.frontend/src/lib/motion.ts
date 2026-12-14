@@ -113,11 +113,23 @@ export const MOTION_MS = {
   rowExit: 160,
   statePulse: 900,
   toasts: 160,
+  /**
+   * The toast's way out. Matches `--ajm-t-base` so the component removes the toast exactly when the
+   * CSS exit has finished, instead of cutting it mid-fade.
+   */
+  toastExit: 160,
+  /**
+   * The one-shot "this value just changed" tint, and the lifetime of every `data-changed` /
+   * `data-fresh` marker. Matches `--ajm-t-flash`, which is what the CSS animates.
+   */
+  flash: 240,
 } as const;
 
 assertMotionBudget(MOTION_MS.rowEnter, 'row enter');
 assertMotionBudget(MOTION_MS.rowExit, 'row exit');
 assertMotionBudget(MOTION_MS.toasts, 'toast enter');
+assertMotionBudget(MOTION_MS.toastExit, 'toast exit');
+assertMotionBudget(MOTION_MS.flash, 'changed flash');
 
 /**
  * The one-shot state pulse is an affordance rhythm, not a transition: it is a

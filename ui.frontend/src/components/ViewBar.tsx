@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Trash2 } from 'lucide-react';
 import { canDeleteView, type ViewDef } from '../lib/views';
+import { MOTION_MS } from '../lib/motion';
+
+/** Stable empty value, so retiring the marker does not re-render an idle bar. */
+const NO_FRESH: ReadonlySet<string> = new Set<string>();
 
 /**
  * The view bar (F3.2, Gap #2): the three built-in presets, the views the team saved, and whatever
@@ -42,6 +46,40 @@ export function ViewBar({
   /** A double click must not save or delete twice: the ref is the guard the render has not caught up with. */
   const inFlight = useRef(false);
   const [deleting, setDeleting] = useState<string | null>(null);
+  /**
+   * Motion: a view that has just been saved announces itself with a one-shot tint instead of a FLIP
+   * reorder — rows in a bar must not jump under the pointer. `data-fresh` marks *added* views only,
+   * in the same render they appear: not on first paint (the bar's own contents are not news), not
+   * for a rename or a filter overwrite (same id), and never for a built-in preset.
+   */
+  const knownIds = useRef<Set<string> | null>(null);
+  const freshTimer = useRef<number | null>(null);
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(NO_FRESH);
+
+  useEffect(() => {
+    const ids = new Set(views.map((view) => view.id));
+    const before = knownIds.current;
+    knownIds.current = ids;
+    if (!before) return;
+
+    // Data, not motion: written at every motion level, because "this one is new" is worth knowing
+    // whether or not the tint is allowed to move.
+    const added = views.filter((view) => !view.builtin && !before.has(view.id)).map((view) => view.id);
+    if (!added.length) return;
+    if (freshTimer.current !== null) window.clearTimeout(freshTimer.current);
+    setFresh(new Set(added));
+    freshTimer.current = window.setTimeout(() => {
+      setFresh(NO_FRESH);
+      freshTimer.current = null;
+    }, MOTION_MS.flash);
+  }, [views]);
+
+  // Unmounting mid-tint must not leave a timer pointing at a dead component.
+  useEffect(() => () => {
+    if (freshTimer.current !== null) window.clearTimeout(freshTimer.current);
+    freshTimer.current = null;
+  }, []);
+
   // Focus when the form is revealed by the user, not on first paint.
   useEffect(() => {
     if (naming) nameRef.current?.focus();
@@ -103,7 +141,11 @@ export function ViewBar({
     <section className="ajm-views" aria-label="Views">
       <div className="ajm-views__list" role="group" aria-label="Saved and built-in views">
         {views.map((view) => (
-          <span key={view.id} className={`ajm-views__item${view.builtin ? '' : ' ajm-views__item--saved'}`}>
+          <span
+            key={view.id}
+            className={`ajm-views__item${view.builtin ? '' : ' ajm-views__item--saved'}`}
+            data-fresh={fresh.has(view.id) ? 'true' : undefined}
+          >
             {/* L6: one active view of several is a single-select group, not a set of independent
                 toggles; "pressed" on one of three misreports it. `aria-current` names the one the
                 list is showing. */}

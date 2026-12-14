@@ -4,7 +4,8 @@
  * The row is a CSS grid whose template is a custom property built from this
  * list, so hiding a column removes it from the grid instead of leaving a gap.
  * Select, Job and Actions are structural and cannot be hidden; everything else
- * is the operator's choice, stored per instance.
+ * is the operator's choice, stored per instance. This list is also the render order: the row
+ * mounts its cells straight from it, so the DOM order always matches the template (F6).
  */
 
 export type ColumnId =
@@ -34,26 +35,40 @@ export interface ColumnDef {
   required?: boolean;
   /** Only offered when the payload has something to say in it. */
   conditional?: 'sling';
+  /**
+   * Available in the column picker but not shown by default. The default set has to fit a laptop
+   * table box (~1340 px at 1440 and ~1000 px at 1280) without forcing a horizontal scroll; vendor
+   * and retries are useful, not load-bearing, so they start hidden and the picker offers them.
+   */
+  optional?: boolean;
 }
 
 export const COLUMNS: readonly ColumnDef[] = [
-  { id: 'select', label: 'Select', width: '28px', required: true },
+  // F18: 40 px, not 28: the select cell needs a hit area an operator can actually hit on a dense
+  // row. The box inside stays 16 px; the track is what grew.
+  { id: 'select', label: 'Select', width: '40px', required: true },
+  { id: 'job', label: 'Job', width: 'minmax(200px, 1fr)', sort: 'topic', required: true },
+  // F6: the list is a *time window*, sorted by `created`, so age is a default column and it sits
+  // immediately after the job it belongs to. Hiding it stays allowed; a fresh browser gets it.
+  { id: 'created', label: 'Created', width: '120px', sort: 'created' },
   { id: 'status', label: 'Status', width: '116px', sort: 'state', required: true },
   { id: 'sling', label: 'Sling state', width: '104px', conditional: 'sling' },
-  { id: 'job', label: 'Job', width: 'minmax(250px, 1fr)', sort: 'topic', required: true },
-  { id: 'topic', label: 'Topic', width: 'minmax(180px, 320px)' },
-  { id: 'vendor', label: 'Vendor', width: '140px' },
+  { id: 'topic', label: 'Topic', width: 'minmax(160px, 1fr)' },
+  { id: 'vendor', label: 'Vendor', width: '140px', optional: true },
   { id: 'queue', label: 'Queue', width: '110px' },
-  { id: 'created', label: 'Created', width: '160px', sort: 'created' },
   { id: 'duration', label: 'Duration', width: '88px', sort: 'duration' },
-  { id: 'retries', label: 'Retries', width: '84px' },
-  { id: 'progress', label: 'Progress', width: '132px' },
+  { id: 'retries', label: 'Retries', width: '84px', optional: true },
+  // F8: a terminal row prints `failed at 1/4 · Replication` where it used to print a bar, so the
+  // track has to hold a phrase rather than two digits and a percentage.
+  { id: 'progress', label: 'Progress', width: '164px' },
   { id: 'actions', label: 'Actions', width: '52px', required: true },
 ];
 
 export const ALL_COLUMN_IDS: ColumnId[] = COLUMNS.map((column) => column.id);
 /** What a fresh browser shows: every column except the conditional one. */
-export const DEFAULT_COLUMNS: ColumnId[] = COLUMNS.filter((column) => !column.conditional).map((column) => column.id);
+export const DEFAULT_COLUMNS: ColumnId[] = COLUMNS
+  .filter((column) => !column.conditional && !column.optional)
+  .map((column) => column.id);
 
 export function columnDef(id: ColumnId): ColumnDef | undefined {
   return COLUMNS.find((column) => column.id === id);

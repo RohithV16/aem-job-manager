@@ -14,6 +14,17 @@ import { EmptyState } from './EmptyState';
  */
 const SCROLL_REGION_TAB_INDEX = 0; // NOSONAR typescript:S6845 — WCAG 2.1.1 scrollable region
 
+/**
+ * The audit grid, in one place because the header and every row must resolve the same tracks.
+ *
+ * Two `1fr` columns size themselves from `minmax(auto, 1fr)`, so a row whose Message is long takes
+ * a wider Outcome track than a row whose Message is short: 480 cells sat 32 px right of the header
+ * that named them. `minmax(0, 1fr)` sizes them from the container instead. The Action track is
+ * 140 px because the widest pill ("QUARANTINE_READ") measures 132 px and bled 22 px into Outcome
+ * at the old 110 px.
+ */
+const AUDIT_GRID = '170px 140px 120px minmax(0, 1fr) 130px minmax(0, 1fr) 80px 150px';
+
 
 const ACTIONS = ['ALL', 'LIST', 'VIEW', 'EXPORT', 'STOP', 'RETRY', 'REMOVE', 'REQUEUE', 'PURGE', 'ELEVATION'];
 // M10: the break-glass and observed-stop outcomes are audited, so they must be filterable.
@@ -147,7 +158,7 @@ export function AuditView({
       ) : null}
 
       <div className="ajm-table ajm-table--audit" role="table" aria-rowcount={audit.data?.records.length ?? 0}>
-        <div className="ajm-table__header" role="row" style={{ gridTemplateColumns: '170px 110px 120px 1fr 130px 1fr 80px 150px' }}>
+        <div className="ajm-table__header" role="row" style={{ gridTemplateColumns: AUDIT_GRID }}>
           <div role="columnheader">Time</div>
           <div role="columnheader">Action</div>
           <div role="columnheader">Actor</div>
@@ -187,7 +198,7 @@ export function AuditView({
 
 function AuditRow({ record }: { record: AuditRecord }) {
   return (
-    <div className="ajm-table__row ajm-table__row--static" role="row" style={{ gridTemplateColumns: '170px 110px 120px 1fr 130px 1fr 80px 150px' }}>
+    <div className="ajm-table__row ajm-table__row--static" role="row" style={{ gridTemplateColumns: AUDIT_GRID }}>
       <div role="cell">{formatDate(record.created)}</div>
       <div role="cell"><span className={`ajm-action ajm-action--${record.action.toLowerCase()}`}>{record.action}</span></div>
       <div role="cell">{record.actor}</div>

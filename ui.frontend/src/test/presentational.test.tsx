@@ -11,11 +11,13 @@ import { LiveRegions, useLiveRegion } from '../components/LiveRegion';
 import { ElevationDialog } from '../components/ElevationDialog';
 import { ViewBar } from '../components/ViewBar';
 import { BUILTIN_VIEWS, allViews, type SavedView, type ViewDef } from '../lib/views';
+import { MOTION_MS } from '../lib/motion';
 import { defaultFilters } from '../lib/urlState';
 import { DEFAULT_COLUMNS } from '../lib/columns';
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('StatusPill', () => {
@@ -74,52 +76,132 @@ describe('TableSkeleton', () => {
 describe('KpiStrip', () => {
   const summary: Summary = { total: 10, active: 2, queued: 1, succeeded: 5, failed: 2, stopped: 0 };
 
-  it('reports each state with its share of the tracked total', () => {
-    render(<KpiStrip summary={summary} states={[]} onToggleState={() => undefined} onClearStates={() => undefined} />);
-    expect(screen.getByRole('button', { name: 'Failed: 2. Filter by Failed' })).toBeInTheDocument();
-    // Active and Failed are two of the ten tracked jobs.
-    expect(screen.getAllByText('20% of tracked')).toHaveLength(2);
-    // With nothing tracked there is no share to quote, so the card says what it is measuring.
-    expect(screen.getByRole('button', { name: 'Total: 10. Clear status filters' })).toBeInTheDocument();
+  it('prints one facet count per state, and no Total cell', () => {
+    render(<KpiStrip summary={summary} />);
+    expect(screen.getByTitle('Failed: 2 in this window')).toBeInTheDocument();
+    expect(screen.getByTitle('Active: 2 in this window')).toBeInTheDocument();
+    expect(screen.getByTitle('Stopped: 0 in this window')).toBeInTheDocument();
+    // The count is the heading's and the footer's to print. The Total cell was a fourth copy of it
+    // and, worse, the unlabelled "clear every status filter" control wearing a metric (F4/F22).
+    expect(screen.queryByTitle(/Total/)).toBeNull();
   });
 
-  it('marks the cards whose state is filtered and toggles that state', () => {
-    const onToggleState = vi.fn();
-    render(
-      <KpiStrip
-        summary={summary}
-        states={['FAILED']}
-        onToggleState={onToggleState}
-        onClearStates={() => undefined}
-      />,
-    );
-    expect(screen.getByRole('button', { name: /Failed:/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: /Active:/ })).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(screen.getByRole('button', { name: /Queued:/ }));
-    expect(onToggleState).toHaveBeenCalledWith('QUEUED');
-  });
-
-  it('clears every status filter from the total card', () => {
-    const onClearStates = vi.fn();
-    render(
-      <KpiStrip summary={summary} states={['FAILED']} onToggleState={() => undefined} onClearStates={onClearStates} />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: /Total:/ }));
-    expect(onClearStates).toHaveBeenCalledTimes(1);
-  });
-
-  it('knocks out the percentage when the window is empty', () => {
-    render(
-      <KpiStrip
-        summary={{ total: 0, active: 0, queued: 0, succeeded: 0, failed: 0, stopped: 0 }}
-        states={[]}
-        onToggleState={() => undefined}
-        onClearStates={() => undefined}
-      />,
-    );
+  it('never captions a cell as a claim about the queue', () => {
+    render(<KpiStrip summary={summary} />);
+    // "20% of tracked" and "matching the current filters" turned a facet into a statement about
+    // the whole queue — and it was wrong exactly when the queue was being triaged (F2).
     expect(screen.queryByText(/% of tracked/)).toBeNull();
-    expect(screen.getAllByText('matching the current filters').length).toBe(6);
+    expect(screen.queryByText(/matching the current filters/)).toBeNull();
+  });
+
+  it('is read-only context, not a second state filter (F3)', () => {
+    render(<KpiStrip summary={summary} />);
+    // The status chips are the one control. The strip used to be five buttons with aria-pressed,
+    // so one decision was offered twice with two vocabularies — and a click on a cell could not
+    // persist, because the cell was never the thing holding the filter.
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(document.querySelectorAll('[aria-pressed]')).toHaveLength(0);
+    expect(screen.getByRole('region', { name: 'Job summary' })).toBeInTheDocument();
+  });
+
+  it('prints the facet counts verbatim when the window is empty', () => {
+    render(<KpiStrip summary={{ total: 0, active: 0, queued: 0, succeeded: 0, failed: 0, stopped: 0 }} />);
+    // Zeros, and nothing that reads as a share of a total that does not exist.
+    expect(screen.getAllByText('0')).toHaveLength(5);
+    expect(screen.queryByText(/% of tracked/)).toBeNull();
+  });
+
+  describe('a poll that moves a count', () => {
+    it('marks nothing on the first render', () => {
+      const { container } = render(<KpiStrip summary={summary} />);
+      // Arriving is not a change: nothing may flash on first paint.
+      expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
+    });
+
+    it('marks only the cell whose value moved', () => {
+      const { container, rerender } = render(<KpiStrip summary={summary} />);
+      rerender(<KpiStrip summary={{ ...summary, failed: 3 }} />);
+
+      const marked = [...container.querySelectorAll('[data-changed="true"]')];
+      expect(marked).toHaveLength(1);
+      expect(marked[0]).toHaveAccessibleName('Failed: 3 in this window');
+    });
+
+    it('marks nothing when the numbers are the same, even though the object is new', () => {
+      const { container, rerender } = render(<KpiStrip summary={summary} />);
+      // Every poll hands back a fresh object; identity is not a change.
+      rerender(<KpiStrip summary={{ ...summary }} />);
+      expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
+    });
+
+    it('marks nothing when the window itself changed, because every facet is new then', () => {
+      const { container, rerender } = render(<KpiStrip summary={summary} />);
+      // A query or a topic narrows the window: five facts change at once, all of them by the
+      // operator's own hand. Tinting the whole strip to acknowledge that is noise.
+      rerender(<KpiStrip summary={{ total: 4, active: 1, queued: 0, succeeded: 2, failed: 1, stopped: 0 }} />);
+      expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
+    });
+
+    it('clears itself after the flash, so the marker cannot become a permanent state', () => {
+      vi.useFakeTimers();
+      const { container, rerender } = render(<KpiStrip summary={summary} />);
+      rerender(<KpiStrip summary={{ ...summary, active: 9 }} />);
+      expect(container.querySelectorAll('[data-changed="true"]')).toHaveLength(1);
+
+      act(() => { vi.advanceTimersByTime(MOTION_MS.flash); });
+      expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
+    });
+
+    it('marks five moving cells in the same tick, with no stagger', () => {
+      vi.useFakeTimers();
+      const { container, rerender } = render(<KpiStrip summary={{ total: 60, active: 10, queued: 10, succeeded: 20, failed: 10, stopped: 10 }} />);
+      rerender(
+        <KpiStrip summary={{ total: 60, active: 11, queued: 12, succeeded: 11, failed: 14, stopped: 12 }} />
+      );
+      // One batch transition is one event: all five are marked before any timer runs, and the
+      // window's total is untouched, so this is the strip being re-counted rather than re-scoped.
+      expect(container.querySelectorAll('[data-changed="true"]')).toHaveLength(5);
+    });
+
+    it('retakes the marker when a second change lands mid-flash', () => {
+      vi.useFakeTimers();
+      const { container, rerender } = render(<KpiStrip summary={summary} />);
+      rerender(<KpiStrip summary={{ ...summary, active: 9 }} />);
+      expect(container.querySelectorAll('[data-changed="true"]')).toHaveLength(1);
+
+      act(() => { vi.advanceTimersByTime(MOTION_MS.flash / 2); });
+      rerender(<KpiStrip summary={{ ...summary, active: 9, queued: 5 }} />);
+      // The marker belongs to the poll, not to the cell: this poll moved Queued, and only Queued.
+      expect([...container.querySelectorAll('[data-changed="true"]')].map((cell) => cell.getAttribute('aria-label')))
+        .toEqual(['Queued: 5 in this window']);
+
+      act(() => { vi.advanceTimersByTime(MOTION_MS.flash); });
+      expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
+    });
+
+    it('retires the flash on unmount instead of writing to a dead strip', () => {
+      vi.useFakeTimers();
+      const { container, rerender, unmount } = render(<KpiStrip summary={summary} />);
+      rerender(<KpiStrip summary={{ ...summary, active: 9 }} />);
+      expect(container.querySelectorAll('[data-changed="true"]')).toHaveLength(1);
+      unmount();
+      // The strip is gone before its timer would have fired; nothing may clear state afterwards.
+      expect(() => act(() => { vi.advanceTimersByTime(MOTION_MS.flash * 2); })).not.toThrow();
+    });
+
+    it('still marks the cell when the OS asks for less motion — the stylesheet decides how', () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query.includes('prefers-reduced-motion: reduce'),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+      const { container, rerender } = render(<KpiStrip summary={summary} />);
+      rerender(<KpiStrip summary={{ ...summary, failed: 4 }} />);
+      // The marker is the fact ("this moved"); the CSS turns it into a tint instead of an animation,
+      // so the feedback is not reserved for people who tolerate movement.
+      expect(container.querySelectorAll('[data-changed="true"]')).toHaveLength(1);
+    });
   });
 });
 
@@ -144,11 +226,47 @@ describe('ToastViewport', () => {
     expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite');
   });
 
-  it('dismisses by its own button', () => {
+  it('leaves before it is removed: the marker holds it for the exit, then onDismiss fires', () => {
+    vi.useFakeTimers();
+    const onDismiss = vi.fn();
+    render(<ToastViewport toasts={[toast(7)]} onDismiss={onDismiss} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss: Toast 7' }));
+
+    // Still on screen, and marked as leaving, so the CSS can show it go.
+    const surface = document.querySelector<HTMLElement>('.ajm-toast');
+    expect(surface).toHaveAttribute('data-leaving', 'true');
+    expect(surface).toHaveClass('ajm-toast--out');
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    act(() => { vi.advanceTimersByTime(MOTION_MS.toastExit); });
+    expect(onDismiss).toHaveBeenCalledWith(7);
+  });
+
+  it('removes the toast with no delay when motion is off', () => {
+    // The OS asked for less motion: there is no exit to watch, so waiting would be a stall.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('prefers-reduced-motion: reduce'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
     const onDismiss = vi.fn();
     render(<ToastViewport toasts={[toast(7)]} onDismiss={onDismiss} />);
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss: Toast 7' }));
     expect(onDismiss).toHaveBeenCalledWith(7);
+    expect(document.querySelector('.ajm-toast')).not.toHaveClass('ajm-toast--out');
+  });
+
+  it('never calls back after it has unmounted, and never twice', () => {
+    vi.useFakeTimers();
+    const onDismiss = vi.fn();
+    const { unmount } = render(<ToastViewport toasts={[toast(7)]} onDismiss={onDismiss} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss: Toast 7' }));
+    // A second press during the exit is not a second removal.
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss: Toast 7' }));
+    unmount();
+    act(() => { vi.advanceTimersByTime(MOTION_MS.toastExit * 2); });
+    expect(onDismiss).not.toHaveBeenCalled();
   });
 
   it('pauses auto-dismiss while the pointer is over the stack, and resumes after', () => {
@@ -164,6 +282,9 @@ describe('ToastViewport', () => {
 
     fireEvent.mouseLeave(region);
     act(() => { vi.advanceTimersByTime(5_000); });
+    // The TTL has run out and the toast is leaving; removal follows the exit.
+    expect(document.querySelector('.ajm-toast')).toHaveAttribute('data-leaving', 'true');
+    act(() => { vi.advanceTimersByTime(MOTION_MS.toastExit); });
     expect(onDismiss).toHaveBeenCalledWith(1);
   });
 

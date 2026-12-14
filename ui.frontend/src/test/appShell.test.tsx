@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Health, ListResponse, Meta, QueueBoard, Summary } from '../api/types';
 import App from '../App';
+import { Topbar } from '../components/Topbar';
 import { defaultFilters } from '../lib/urlState';
 import { capabilities, job } from './fixtures';
 
@@ -322,6 +323,110 @@ describe('the break-glass dialog', () => {
   });
 });
 
+describe('the Admin tools list (F24)', () => {
+  const topology = {
+    profile: 'sdk', tier: 'author', mutableApps: true, selfServiceConfig: true,
+    installPermitted: true, packageManager: true, cloud: false, sdk: true,
+    author: true, publish: false, probeFailed: false, detail: 'run modes author,dev',
+    links: {
+      // The keys `DeploymentProfileService` actually emits, in its own order, plus one this release
+      // does not know: an unknown key must stay the server's spelling, never a guessed product name.
+      osgiConsole: { enabled: true, href: '/system/console' },
+      configMgr: { enabled: true, href: '/system/console/configMgr' },
+      crxDe: { enabled: true, href: '/crx/de/index.jsp' },
+      packageManager: { enabled: false, reason: 'needs console admin' },
+      widgets: { enabled: true, href: '/system/widgets' },
+    },
+  };
+
+  it('names each destination the way the product does, and says what it is for', async () => {
+    vi.mocked(fetchMeta).mockResolvedValue(meta({ topology: topology as never }));
+    renderShell();
+    await jobsReady();
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'System' })).getByRole('button', { name: 'Admin' }));
+
+    const tools = await waitFor(() => {
+      const list = document.querySelector<HTMLElement>('.ajm-admin__tools');
+      expect(list).not.toBeNull();
+      return list as HTMLElement;
+    });
+
+    // Each link carries its own purpose, so four links are four explained destinations.
+    expect(within(tools).getByRole('link', { name: /OSGi Console bundle and configuration state/ }))
+      .toHaveAttribute('href', '/system/console');
+    expect(within(tools).getByRole('link', { name: /CRX DE inspect repository content/ }))
+      .toHaveAttribute('href', '/crx/de/index.jsp');
+    expect(within(tools).getByText('this console’s own OSGi settings')).toBeInTheDocument();
+
+    // The unavailable one keeps its name and purpose, and adds the server's reason.
+    expect(within(tools).getByText('Package Manager')).toBeInTheDocument();
+    expect(within(tools).getByText('needs console admin')).toBeInTheDocument();
+
+    // Casing is the product's, not a camelCase split: no "Osgi Console", no "Crx De".
+    expect(within(tools).queryByText(/Osgi|Crx De/)).toBeNull();
+
+    // The server's order is kept; the unknown key sorts last, unguessed.
+    expect([...tools.querySelectorAll('[data-tool]')].map((li) => li.getAttribute('data-tool')))
+      .toEqual(['osgiConsole', 'configMgr', 'crxDe', 'packageManager', 'widgets']);
+    expect(within(tools).getByText('widgets')).toBeInTheDocument();
+  });
+});
+
+describe('the topbar chrome (F20, F26)', () => {
+  const chrome = {
+    meta: meta(),
+    autoRefresh: 30,
+    onAutoRefresh: () => undefined,
+    theme: 'light' as const,
+    onTheme: () => undefined,
+    refreshing: false,
+    announceChanges: false,
+    onAnnounceChanges: () => undefined,
+    onRefresh: () => undefined,
+    onPalette: () => undefined,
+    onEnableWrites: () => undefined,
+    onDisableWrites: () => undefined,
+    elevationBusy: false,
+  };
+
+  it('names the page from its `tab` prop, and hides the view chip off the jobs tab', () => {
+    render(<Topbar {...chrome} tab="audit" activeView={{ id: 'needs-triage', name: 'Needs triage' }} />);
+
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Tools · Jobs · Audit');
+    // A view filters the job list; on another tab the chip would name a preset for a list that is
+    // not on screen, so it is hidden there.
+    expect(document.querySelector('.ajm-view-chip')).toBeNull();
+  });
+
+  it('clears the applied view from the chip', () => {
+    const onClearView = vi.fn();
+    render(
+      <Topbar {...chrome} tab="jobs" activeView={{ id: 'needs-triage', name: 'Needs triage' }}
+        onClearView={onClearView} />,
+    );
+
+    expect(document.querySelector('.ajm-view-chip')).toHaveTextContent('View: Needs triage');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear view Needs triage' }));
+    expect(onClearView).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the stored tab when the shell passes none', () => {
+    window.localStorage.setItem('aem.jobmanager.tab', JSON.stringify({ v: 1, value: 'admin' }));
+    render(<Topbar {...chrome} />);
+
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Tools · Jobs · Admin');
+  });
+
+  it('falls back to the stored view id when the shell passes none', () => {
+    window.localStorage.setItem('aem.jobmanager.view', JSON.stringify({ v: 1, value: 'running-now' }));
+    render(<Topbar {...chrome} />);
+
+    // Resolved against the built-in presets, so the chip has a name and not an id.
+    expect(document.querySelector('.ajm-view-chip')).toHaveTextContent('View: Running now');
+    expect(document.querySelector('.ajm-view-chip')).toHaveAttribute('data-active-view', 'running-now');
+  });
+});
+
 describe('the command palette’s commands', () => {
   it('runs refresh and the theme switch', async () => {
     renderShell();
@@ -408,5 +513,37 @@ describe('the command palette’s commands', () => {
     const dialog = await openPalette();
     await runPaletteEntry(dialog, /Go to audit/);
     expect(await screen.findByRole('heading', { name: 'Audit trail' })).toBeInTheDocument();
+  });
+});
+
+describe('the rail from a full job page', () => {
+  /**
+   * The bug: with a job open on its own page, clicking a rail item moved the highlight and nothing
+   * else — the detail kept rendering, so every icon in the sidebar looked dead. A nav item has to
+   * land on a list.
+   */
+  it('leaves the open job when a segment is chosen', async () => {
+    window.history.replaceState(null, '', '/?job=job-1');
+    renderShell();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Scheduled/ }));
+
+    await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeNull());
+    expect(window.location.search).toBe('');
+    // ...and the segment you asked for is the one shown, not the one you left.
+    expect(screen.getByRole('button', { name: /^Scheduled/ })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('returns to the list when the segment you are already on is chosen', async () => {
+    window.history.replaceState(null, '', '/?job=job-1');
+    renderShell();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeInTheDocument();
+
+    // "Jobs" is already the active segment: it still has to get you out of the detail page.
+    fireEvent.click(screen.getByRole('button', { name: /^Jobs/ }));
+
+    await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeNull());
+    expect(window.location.search).toBe('');
   });
 });

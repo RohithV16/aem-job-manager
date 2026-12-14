@@ -69,8 +69,73 @@ describe('the status chips', () => {
 
   it('sends a raw Sling state through the same list as the buckets', () => {
     render(<Harness initial={{ ...defaultFilters, states: ['FAILED'] }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Given up' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by the raw Sling state Given up' }));
     expect(new URLSearchParams(state()).getAll('state')).toEqual(['FAILED', 'GIVEN_UP']);
+  });
+
+  it('marks the row as the status control with a visible legend, not an aria-only name', () => {
+    render(<Harness />);
+    const group = screen.getByRole('group', { name: 'Status' });
+    expect(within(group).getByText('Status')).toBeInTheDocument();
+    // Every chip is a toggle, so every chip reports its own pressed state.
+    for (const chip of within(group).getAllByRole('button')) {
+      expect(chip).toHaveAttribute('aria-pressed');
+    }
+  });
+
+  it('labels All as the clear rather than leaving a bare “All”', () => {
+    render(<Harness initial={{ ...defaultFilters, states: ['FAILED'] }} />);
+    const all = screen.getByRole('button', { name: /All states/ });
+    expect(all).toHaveTextContent('All');
+    expect(all).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('clears the state set from All and leaves every other filter alone', () => {
+    render(<Harness initial={{
+      ...defaultFilters,
+      states: ['FAILED', 'GIVEN_UP'],
+      topics: ['com/acme/payments/import'],
+      q: 'import',
+      range: '7d',
+    }} />);
+    fireEvent.click(screen.getByRole('button', { name: /All states/ }));
+
+    const query = new URLSearchParams(state());
+    expect(query.getAll('state')).toEqual([]);
+    // All is the clear for the state set only: the other filters stay where the operator put them.
+    expect(query.getAll('topic')).toEqual(['com/acme/payments/import']);
+    expect(query.get('q')).toBe('import');
+    expect(query.get('range')).toBe('7d');
+  });
+
+  it('puts the raw Sling states under the Failed family instead of beside Active and Queued', () => {
+    render(<Harness />);
+    const status = screen.getByRole('group', { name: 'Status' });
+    const family = within(status).getByRole('group', { name: 'Failed family' });
+
+    expect(within(family).getByText('Failed family')).toBeInTheDocument();
+    expect(within(family).getAllByRole('button').map((chip) => chip.getAttribute('aria-label')))
+      .toEqual(['Filter by the raw Sling state Given up', 'Filter by the raw Sling state Dropped']);
+    // The buckets themselves are not inside the family.
+    expect(within(family).queryByRole('button', { name: 'Failed' })).toBeNull();
+  });
+
+  it('explains the raw states in visible text reachable from the chips, not in a title', () => {
+    render(<Harness />);
+    const status = screen.getByRole('group', { name: 'Status' });
+    const hint = screen.getByText(/narrow the Failed bucket by raw Sling state/);
+    expect(hint).toBeVisible();
+    expect(hint.id).not.toBe('');
+
+    for (const name of ['Filter by the raw Sling state Given up', 'Filter by the raw Sling state Dropped']) {
+      const chip = within(status).getByRole('button', { name });
+      expect(chip.getAttribute('aria-describedby')).toBe(hint.id);
+      // A tooltip is no longer the only carrier of the explanation.
+      expect(chip).not.toHaveAttribute('title');
+    }
+    for (const chip of within(status).getAllByRole('button')) {
+      expect(chip).not.toHaveAttribute('title');
+    }
   });
 });
 

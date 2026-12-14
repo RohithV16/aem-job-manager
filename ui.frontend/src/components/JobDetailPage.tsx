@@ -1,19 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, CalendarClock, Copy, Download, RefreshCcw, RotateCcw, Square, Trash2 } from 'lucide-react';
-import type { Capabilities, Job, JobActionName, Phase } from '../api/types';
+import { AlertTriangle, ArrowLeft, CalendarClock, ChevronDown, Copy, Download, RefreshCcw, RotateCcw, Square, Trash2 } from 'lucide-react';
+import type { ActionReason, Capabilities, Job, JobActionName, Phase } from '../api/types';
 import { formatDate, formatDuration, shortId, stateLabel } from '../lib/format';
 import { JOB_LIST_TITLE, jobDocumentTitle } from '../lib/route';
 import {
   ACTION_LABEL,
   JOB_ACTIONS,
-  blockedTitle,
   canAct,
   reasonFor,
-  reasonLabel,
 } from '../lib/actions';
 import { StatusPill } from './StatusPill';
 import { ProgressBar } from './ProgressBar';
 import { EmptyState } from './EmptyState';
+import { closeOpenDisclosure } from '../lib/keyboard';
 
 type Tab = 'phases' | 'logs' | 'properties';
 type Action = JobActionName;
@@ -36,6 +35,78 @@ const PHASE_TONE: Record<Phase['status'], string> = {
 function phaseTitle(phase: Phase): string {
   return phase.detail || phase.message || `Step ${phase.number}`;
 }
+
+/**
+ * F11: the one verb this state is asking for. A failed job wants Retry; a live one wants Stop;
+ * anything else falls back to the first residual verb. Remove is never primary — it destroys the
+ * record and only ever belongs behind the overflow.
+ */
+function primaryAction(job: Job, available: Action[]): Action | undefined {
+  const inline = available.filter((next) => next !== 'REMOVE');
+  if (job.state === 'FAILED' && inline.includes('RETRY')) return 'RETRY';
+  const live = job.state === 'ACTIVE' || job.state === 'QUEUED';
+  if (live && inline.includes('STOP')) return 'STOP';
+  return inline[0];
+}
+
+/** Everything except the primary reads as secondary; Stop keeps its danger fill when it leads. */
+function actionTone(action: Action, primary?: Action): string {
+  if (action !== primary) return ' ajm-button--secondary';
+  return action === 'STOP' ? ' ajm-button--danger' : ' ajm-button--primary';
+}
+
+/** The clause that explains a refusal, so the note names its subject instead of saying "this". */
+function refusalClause(job: Job, reason?: ActionReason): string {
+  switch (reason) {
+    case 'STATE_NOT_STOPPABLE':
+      return job.terminal ? 'the job has already finished' : 'the job is not running right now';
+    case 'TERMINAL':
+      return 'the job has to finish first';
+    case 'RETRIES_EXHAUSTED':
+      return 'the retry budget is spent';
+    case 'OOTB_PROTECTED':
+      return 'out-of-the-box jobs are protected';
+    case 'READ_ONLY':
+      return 'the console is in read-only mode';
+    case 'ROLE_TOO_LOW':
+      return 'your role is too low for it';
+    case 'ACTION_DISABLED':
+      return 'this console has it switched off';
+    case 'RERUN_NOT_ALLOWED':
+      return 're-runs are not enabled here';
+    case 'QUEUE_SUSPENDED':
+      return 'the queue is suspended';
+    case 'UNKNOWN_STATE':
+      return 'its state could not be read';
+    default:
+      return 'this job does not offer it';
+  }
+}
+
+/** The primary first, then the residual verbs; Remove is left for the overflow. */
+function orderedInline(available: Action[], primary?: Action): Action[] {
+  const inline = available.filter((next) => next !== 'REMOVE');
+  if (!primary) return inline;
+  const rest = inline.filter((next) => next !== primary);
+  return [primary, ...rest];
+}
+
+/** "Stop isn't available — the job has already finished": subject, verdict, reason. */
+function refusalText(job: Job, action: Action, reason?: ActionReason): string {
+  return `${ACTION_LABEL[action]} isn't available — ${refusalClause(job, reason)}`;
+}
+
+/**
+ * Why the action bar has no verbs. In read-only mode every verb is refused for the same reason, and
+ * a bar that offers only "Back" and "More" reads as broken until someone opens the menu to find out
+ * the console is simply not writable — so say it where the buttons would have been.
+ */
+function noticeText(readOnlyOnly: boolean): string {
+  return readOnlyOnly
+    ? 'Read-only mode — actions unavailable'
+    : 'No actions available for this job';
+}
+
 
 export function JobDetailPage({
   jobId,
@@ -94,13 +165,23 @@ export function JobDetailPage({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      // The AEM shell keeps its own Coral dialog wrapper in the DOM permanently, so guard on the
-      // console's confirm dialog specifically - otherwise Escape never reaches this handler.
-      if (document.querySelector('.ajm-modal[role="dialog"][aria-modal="true"]')) return;
+      // Capture, not bubble: the AEM shell binds a body-level keydown handler that stops the
+      // event before it reaches `document`, so a bubble-bound listener never fired and Escape
+      // did nothing on this page. Capture runs ahead of the shell, so anything already open has
+      // to be checked first: this console's confirm dialog, and the shell's own Coral dialog
+      // (mounted permanently — only `open` means it is showing).
+      if (document.querySelector('.ajm-modal[role="dialog"][aria-modal="true"], coral-dialog[open]')) return;
+      // A menu opened inside the detail is shallower than the detail itself: close it and keep the
+      // page. Claim the key so the popup's own handler does not close on the same press.
+      if (closeOpenDisclosure(document.querySelector('.ajm-jobdetail'))) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       onBack();
     };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
   }, [onBack]);
 
   useEffect(() => {
@@ -120,19 +201,21 @@ export function JobDetailPage({
   // gate so a viewer never sees a button their request would be refused for.
   const available = job ? JOB_ACTIONS.filter((next) => canAct(job, next, capabilities)) : [];
   const blocked = job ? JOB_ACTIONS.filter((next) => !canAct(job, next, capabilities)) : [];
-  const blockedReasons = job
-    ? blocked.map((next) => reasonFor(job, next, capabilities)).filter((reason): reason is NonNullable<typeof reason> => Boolean(reason))
+  const primary = job ? primaryAction(job, available) : undefined;
+  const inlineActions = orderedInline(available, primary);
+  const overflowActions = available.filter((next) => next === 'REMOVE');
+  // F12: every refusal names the verb it belongs to, and sits in the menu that would have held
+  // that verb — never as a subjectless grey note under a row of enabled buttons.
+  const refusals = job
+    ? blocked.map((next) => {
+        const reason = reasonFor(job, next, capabilities);
+        return { action: next, reason, text: refusalText(job, next, reason) };
+      })
     : [];
-  const distinctReasons = [...new Set(blockedReasons)];
-  const blockedNote = job
-    ? blocked.map((next) => blockedTitle(job, next, capabilities)).join(' · ')
-    : '';
-  const blockedSummary =
-    distinctReasons.length === 0
-      ? ''
-      : distinctReasons.length === 1
-        ? reasonLabel(distinctReasons[0])
-        : `${blocked.length} actions unavailable`;
+  const hiddenCount = overflowActions.length + refusals.length;
+  // Every verb refused for the same single cause; the bar can then name the cause instead of
+  // making the operator open the menu to discover it.
+  const readOnlyOnly = refusals.length > 0 && refusals.every((item) => item.reason === 'READ_ONLY');
 
   const copy = async (value: string, what: string) => {
     try {
@@ -155,12 +238,25 @@ export function JobDetailPage({
   };
 
   return (
-    <Wrapper className="ajm-main ajm-jobdetail" id={embedded ? undefined : 'ajm-main'} tabIndex={-1}>
+    <Wrapper
+      className="ajm-main ajm-jobdetail"
+      id={embedded ? undefined : 'ajm-main'}
+      tabIndex={-1}
+      data-surface={embedded ? 'popup' : 'page'}
+    >
       <div className="ajm-jobdetail__bar">
         <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack} data-autofocus>
           <ArrowLeft size={15} aria-hidden /> Back to jobs
         </button>
         <div className="ajm-jobdetail__bar-actions">
+          {inlineActions.length === 0 && refusals.length > 0 ? (
+            <span
+              className="ajm-readonly ajm-jobdetail__notice"
+              data-actions-unavailable={readOnlyOnly ? 'read-only' : 'blocked'}
+            >
+              {noticeText(readOnlyOnly)}
+            </span>
+          ) : null}
           <button
             type="button"
             className={`ajm-icon-button${loading ? ' ajm-icon-button--spin' : ''}`}
@@ -171,15 +267,15 @@ export function JobDetailPage({
           >
             <RefreshCcw size={15} aria-hidden />
           </button>
-          {available.map((next) => {
+          {inlineActions.map((next) => {
             const Icon = ACTION_ICON[next];
-            const tone = next === 'STOP' || next === 'REMOVE' ? ' ajm-button--danger' : '';
             return (
               <button
                 key={next}
                 type="button"
-                className={`ajm-button${tone}`}
+                className={`ajm-button${actionTone(next, primary)}`}
                 data-action={next}
+                data-primary={next === primary ? 'true' : undefined}
                 title={`${ACTION_LABEL[next]} this job`}
                 onClick={() => job && onAction(job, next)}
               >
@@ -187,14 +283,40 @@ export function JobDetailPage({
               </button>
             );
           })}
-          {blockedSummary ? (
-            <span
-              className="ajm-actionnote"
-              data-blocked-actions={blocked.join(',')}
-              title={blockedNote}
-            >
-              {blockedSummary}
-            </span>
+          {hiddenCount > 0 ? (
+            <details className="ajm-menu ajm-jobdetail__more" data-blocked-actions={refusals.map((item) => item.action).join(',')}>
+              <summary className="ajm-menu__summary" aria-label={`More actions (${hiddenCount})`}>
+                More <ChevronDown size={13} aria-hidden />
+              </summary>
+              <div className="ajm-menu__body ajm-jobdetail__more-body">
+                <div className="ajm-jobdetail__more-body-actions">
+                  {overflowActions.map((next) => {
+                    const Icon = ACTION_ICON[next];
+                    return (
+                      <button
+                        key={next}
+                        type="button"
+                        className="ajm-button ajm-button--danger-ghost"
+                        data-action={next}
+                        title={`${ACTION_LABEL[next]} this job`}
+                        onClick={() => job && onAction(job, next)}
+                      >
+                        <Icon size={14} aria-hidden /> {ACTION_LABEL[next]}
+                      </button>
+                    );
+                  })}
+                </div>
+                {refusals.length > 0 ? (
+                  <div className="ajm-jobdetail__refusals">
+                    {refusals.map((item) => (
+                      <p key={item.action} className="ajm-jobdetail__refusal" data-blocked-action={item.action}>
+                        {item.text}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </details>
           ) : null}
         </div>
       </div>

@@ -60,6 +60,8 @@ function listResponse(over: Partial<ListResponse> = {}): ListResponse {
   return {
     jobs,
     summary,
+    // The status strip is fed the pre-filter facet counts; without them it is hidden (F2/F4).
+    stateCounts: summary,
     topicGroups: {},
     topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' }],
     vendors: [{ id: 'acme', name: 'Acme Payments', slaMinutes: 60, topicPatterns: ['com/acme/*'] }],
@@ -275,6 +277,49 @@ describe('the mounted console', () => {
     expect(document.querySelector('.ajm-crumbs')).toHaveTextContent('Tools');
   });
 
+  it('names the current page in the breadcrumb on every tab (F20)', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+
+    const crumbs = () => screen.getByRole('navigation', { name: 'Breadcrumb' });
+    // The console root and the page it is showing, never the console title on every tab.
+    expect(crumbs()).toHaveTextContent('Tools · Jobs');
+    expect(within(crumbs()).getByText('Jobs')).toHaveAttribute('aria-current', 'page');
+
+    const system = screen.getByRole('navigation', { name: 'System' });
+    for (const [button, heading, trail] of [
+      ['Audit', 'Audit trail', 'Tools · Jobs · Audit'],
+      ['About', 'About this console', 'Tools · Jobs · About'],
+      ['Admin', 'Admin', 'Tools · Jobs · Admin'],
+    ] as const) {
+      fireEvent.click(within(system).getByRole('button', { name: button }));
+      await screen.findByRole('heading', { name: heading });
+      expect(crumbs()).toHaveTextContent(trail);
+      expect(within(crumbs()).getByText(button)).toHaveAttribute('aria-current', 'page');
+      // The trail is also the tooltip, so a topbar that ellipsises it still answers.
+      expect(crumbs()).toHaveAttribute('title', trail);
+    }
+  });
+
+  it('calls the preset menu “Saved views”, so it cannot be read as a job segment (F23)', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+
+    // `<details>/<summary>` is the menu control: the label is what an operator (and a screen reader)
+    // hears, and it now says which kind of view is in there.
+    const summary = document.querySelector('.ajm-menu__summary[aria-label="Saved views"]');
+    expect(summary).not.toBeNull();
+    expect(summary).toHaveAttribute('title', 'Saved views');
+    expect(summary).toHaveTextContent('Saved views');
+    // The old label is gone, so the menu cannot be mistaken for the rail's job segments.
+    expect(document.querySelector('.ajm-menu__summary[aria-label="Views"]')).toBeNull();
+    // The rail keeps the short name: Jobs / Scheduled / Parked are segments, not saved filters.
+    const rail = screen.getByRole('navigation', { name: 'Views' });
+    expect(within(rail).getByRole('button', { name: /Jobs/ })).toHaveAttribute('aria-current', 'page');
+    // The presets themselves still live in that menu.
+    expect(document.querySelector('.ajm-menu__body .ajm-views')).not.toBeNull();
+  });
+
   it('renders the counts, the filters and no triage lane', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
@@ -283,8 +328,9 @@ describe('the mounted console', () => {
     // The lane was removed with the redesign: the table is the console.
     expect(screen.queryByRole('region', { name: 'Triage' })).toBeNull();
     expect(screen.queryByText(/24-hour trends/)).toBeNull();
-    // The summary is the server's, not the number of rows on screen.
-    expect(screen.getByRole('button', { name: /Total: 4/ })).toBeInTheDocument();
+    // The strip is the server's own facet counts, not the rows on screen: two rows read FAILED and
+    // the window's facet says 1. (The Total cell is gone — the list heading owns the count, F22.)
+    expect(screen.getByTitle('Failed: 1 in this window')).toBeInTheDocument();
   });
 
   it('does not offer the audit tab to a role that cannot read the trail', async () => {
@@ -427,6 +473,11 @@ describe('the address bar owns the view', () => {
     expect(notice).toBeInTheDocument();
     expect(screen.getByText('No application topics are registered on this instance.')).toBeInTheDocument();
 
+    // F5: the notice explains the scope, it does not replace the content slot. Without the empty
+    // state the shipped instance showed 540 px of blank scrollport with no way back.
+    expect(screen.getByRole('button', { name: /Reset filters/ })).toBeInTheDocument();
+    expect(document.querySelector('.ajm-table__empty')).not.toBeNull();
+
     fireEvent.click(screen.getByRole('button', { name: 'Show all topics' }));
     // The scope is console state: persisted for the next visit, never turned into a query parameter.
     await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters'))
@@ -533,6 +584,24 @@ describe('the console’s own defaults', () => {
     expect(document.querySelectorAll('.ajm-views [aria-current="page"]')).toHaveLength(1);
     // The preset is console state, so it never appears in the address bar.
     expect(window.location.search).toBe('');
+  });
+
+  it('names the applied view in the chrome, not only inside the menu (F26)', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+    // Nothing applied: no chip, because a chip reading "View: every row" is noise.
+    expect(document.querySelector('.ajm-view-chip')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Needs triage/ }));
+
+    await waitFor(() => expect(document.querySelector('.ajm-view-chip')).toHaveTextContent('View: Needs triage'));
+    expect(document.querySelector('.ajm-view-chip')).toHaveAttribute('data-active-view', 'needs-triage');
+    // The chip and the menu's own check name the same view, so the chrome cannot contradict the bar.
+    expect(document.querySelector('.ajm-views__button.is-active')).toHaveTextContent('Needs triage');
+
+    // Clearing the filters clears the chip with them: it names the preset the visible rows came from.
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(document.querySelector('.ajm-view-chip')).toBeNull());
   });
 });
 

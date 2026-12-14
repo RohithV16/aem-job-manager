@@ -66,7 +66,7 @@ export function AboutView({ meta }: { meta: Meta }) {
           <p className="ajm-muted">
             Roles come from group membership. The default groups are <code>aem-job-manager-viewers</code>,{' '}
             <code>aem-job-manager-operators</code> and <code>aem-job-manager-admins</code>, but the console
-            reads whatever the OSGi configuration names — a deployment can keep its own groups. Only the
+            reads whatever the OSGi configuration names, so a deployment can keep its own groups. Only the
             console admin group (and the local <code>admin</code> user) grants administrator rights; the
             platform <code>administrators</code> group does not.
           </p>
@@ -145,7 +145,7 @@ export function AboutView({ meta }: { meta: Meta }) {
           <p className="ajm-muted">
             These are the same rows the <code>AEM Job Manager console</code> and{' '}
             <code>AEM Job Manager platform</code> Sling health checks emit. <code>UNKNOWN</code> means the
-            check could not decide, and it is reported as WARN to the platform — never as OK. Console rows
+            check could not decide, so it is reported as WARN to the platform and never as OK. Console rows
             can turn the check CRITICAL; queue and readiness rows can only warn, so a slow AEM is never
             mistaken for a broken console.
           </p>
@@ -245,8 +245,8 @@ export function AboutView({ meta }: { meta: Meta }) {
           <h2>Edge protection</h2>
           <p className="ajm-muted">
             This console does not probe its own public URL: an Author JVM behind IMS, a VPN or egress
-            rules cannot prove anything about the edge. Verify anonymity from outside AEM — a CI job
-            or a synthetic check curling the Dispatcher URL — and expect a login redirect or a
+            rules cannot prove anything about the edge. Verify anonymity from outside AEM (a CI job, or a
+            synthetic check curling the Dispatcher URL) and expect a login redirect or a
             401/403. A 2xx means the Dispatcher filters are serving the API to anonymous callers.
           </p>
         </section>
@@ -272,7 +272,7 @@ export function AboutView({ meta }: { meta: Meta }) {
           ) : probeUnknown(meta) ? (
             <p className="ajm-muted" data-selfservice-config="unknown">
               The deployment profile could not be detected, so the instance-admin links are hidden until the
-              probe can prove the platform. This is not the same as a managed platform — see the probe detail
+              probe can prove the platform. This is not the same as a managed platform; see the probe detail
               above.
             </p>
           ) : (

@@ -23,7 +23,7 @@ describe('column definitions', () => {
     expect(isRequiredColumn('vendor')).toBe(false);
     // Toggling a structural column is a no-op, not a removal.
     expect(toggleColumn(['job', 'status', 'vendor', 'select', 'actions'], 'job')).toEqual(
-      ['select', 'status', 'job', 'vendor', 'actions'],
+      ['select', 'job', 'status', 'vendor', 'actions'],
     );
     expect(toggleColumn(['select', 'status', 'job', 'actions'], 'actions')).toContain('actions');
   });
@@ -34,30 +34,57 @@ describe('column definitions', () => {
     expect(availableColumns(false)).not.toContain('sling');
     expect(availableColumns(true)).toContain('sling');
   });
+
+  it('puts Created in the defaults, immediately after the job it belongs to (F6)', () => {
+    // The list is a time window sorted by `created`: age is a default column, not an offer.
+    expect(DEFAULT_COLUMNS).toContain('created');
+    expect(availableColumns(false)).toContain('created');
+    expect(DEFAULT_COLUMNS.indexOf('created')).toBe(DEFAULT_COLUMNS.indexOf('job') + 1);
+    // ...and it is still the operator's to hide, unlike the structural three.
+    expect(isRequiredColumn('created')).toBe(false);
+  });
+
+  it('keeps vendor and retries out of the default set but on offer (F6/F16)', () => {
+    // The default grid has to fit a laptop table box; these two are useful, not load-bearing.
+    expect(DEFAULT_COLUMNS).not.toContain('vendor');
+    expect(DEFAULT_COLUMNS).not.toContain('retries');
+    expect(availableColumns(true)).toEqual(expect.arrayContaining(['vendor', 'retries']));
+  });
+
+  it('keeps the select track wide enough to hit (F18)', () => {
+    expect(gridFor(['select', 'job'])).toBe('40px minmax(200px, 1fr)');
+  });
 });
 
 describe('normalising a stored list', () => {
   it('drops unknown ids, restores required columns and keeps canonical order', () => {
     expect(normaliseColumns(['vendor', 'nope', 'actions', 'job']))
-      .toEqual(['select', 'status', 'job', 'vendor', 'actions']);
+      .toEqual(['select', 'job', 'status', 'vendor', 'actions']);
   });
 
   it('filters columns this payload cannot fill', () => {
     const available = availableColumns(false);
     expect(normaliseColumns(['sling', 'job', 'created'], available))
-      .toEqual(['select', 'status', 'job', 'created', 'actions']);
+      .toEqual(['select', 'job', 'created', 'status', 'actions']);
   });
 
   it('builds a grid with no gap for a hidden column', () => {
-    const withVendor = gridFor(['select', 'status', 'job', 'vendor', 'actions']);
-    const withoutVendor = gridFor(['select', 'status', 'job', 'actions']);
-    expect(withVendor).toBe('28px 116px minmax(250px, 1fr) 140px 52px');
-    expect(withoutVendor).toBe('28px 116px minmax(250px, 1fr) 52px');
-    expect(gridFor(['select', 'job', 'actions'])).toBe('28px minmax(250px, 1fr) 52px');
+    const withVendor = gridFor(['select', 'job', 'status', 'vendor', 'actions']);
+    const withoutVendor = gridFor(['select', 'job', 'status', 'actions']);
+    expect(withVendor).toBe('40px minmax(200px, 1fr) 116px 140px 52px');
+    expect(withoutVendor).toBe('40px minmax(200px, 1fr) 116px 52px');
+    expect(gridFor(['select', 'job', 'actions'])).toBe('40px minmax(200px, 1fr) 52px');
+  });
+
+  it('gives Created its own track in the default grid (F6)', () => {
+    // The template puts the 120 px Created track immediately after the job track.
+    expect(gridFor(['select', 'job', 'created'])).toBe('40px minmax(200px, 1fr) 120px');
+    expect(gridFor(DEFAULT_COLUMNS)).toContain('minmax(200px, 1fr) 120px 116px');
   });
 
   it('toggling adds a column back in its canonical position', () => {
-    const base = normaliseColumns(DEFAULT_COLUMNS);
+    // Start from every offerable column (optional ones included), remove duration, add it back.
+    const base = normaliseColumns(availableColumns(false));
     const withDuration = toggleColumn(base.filter((id) => id !== 'duration'), 'duration');
     expect(withDuration).toEqual(ALL_COLUMN_IDS.filter((id) => id !== 'sling'));
   });

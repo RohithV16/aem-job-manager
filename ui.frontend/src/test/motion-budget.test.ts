@@ -69,10 +69,22 @@ describe('motion budget (F4.8)', () => {
     expect(() => assertMotionBudget(MOTION_BUDGET_MS, 'edge of budget')).not.toThrow();
     expect(() => assertMotionBudget(MOTION_BUDGET_MS + 1, 'over budget')).toThrow(/240 ms ceiling/);
     expect(() => assertMotionBudget(Number.NaN, 'not a number')).toThrow(/invalid duration/);
-    // The declared JS timings obey the same rule.
-    expect(MOTION_MS.rowEnter).toBeLessThanOrEqual(MOTION_BUDGET_MS);
-    expect(MOTION_MS.rowExit).toBeLessThanOrEqual(MOTION_BUDGET_MS);
-    expect(MOTION_MS.toasts).toBeLessThanOrEqual(MOTION_BUDGET_MS);
+    // The declared JS timings obey the same rule, except the one named affordance rhythm: a
+    // one-shot state pulse is how a change stays readable in a long list, not a transition.
+    Object.entries(MOTION_MS)
+      .filter(([name]) => name !== 'statePulse')
+      .forEach(([name, ms]) => {
+        expect(ms, `MOTION_MS.${name}`).toBeLessThanOrEqual(MOTION_BUDGET_MS);
+      });
+    // The behaviours that hold an element on screen before removing it are the ones a stale value
+    // would keep there: they are named here so a rename cannot quietly drop one.
+    expect(MOTION_MS.flash).toBeLessThanOrEqual(MOTION_BUDGET_MS);
+    expect(MOTION_MS.toastExit).toBeLessThanOrEqual(MOTION_BUDGET_MS);
+    // The tint lifetimes mirror the CSS token they animate, so JS and CSS cannot drift apart.
+    expect(css).toMatch(/--ajm-t-flash:\s*240ms/);
+    expect(MOTION_MS.flash).toBe(240);
+    expect(MOTION_MS.toastExit).toBe(160);
+    expect(css).toMatch(/--ajm-t-base:\s*160ms/);
   });
 });
 

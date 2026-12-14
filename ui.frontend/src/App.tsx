@@ -7,7 +7,7 @@ import {
 } from './api/client';
 import type { Job, Meta } from './api/types';
 import { useMeta } from './hooks';
-import type { Filters } from './lib/urlState';
+import { defaultFilters, type Filters } from './lib/urlState';
 import { TABS, useRoute } from './lib/route';
 import { useMotionPreference, type MotionLevel } from './lib/motion';
 import { focusJobSearch, useShellShortcuts } from './lib/keyboard';
@@ -45,7 +45,7 @@ export default function App() {
   const router = useRoute();
   const { route } = router;
   const { tab, filters, jobId } = route;
-  const { applyView, setTab } = router;
+  const { applyView, closeJob, setTab } = router;
   const instanceId = (metaQuery.data as Meta | undefined)?.instanceId;
   /**
    * Gap #2: the team's shared views. Disabled until the instance id is known, because two consoles
@@ -94,6 +94,30 @@ export default function App() {
   /** The rail's second axis: which jobs view the sidebar selected. */
   const [segment, setSegment] = useState<Segment>('now');
   const [railCollapsed, setRailCollapsed] = useState(false);
+  /**
+   * Below 900px the expanded rail (232px) plus the console's own minimum field widths no longer
+   * fit beside the content, and the page scrolled sideways instead. Narrow viewports therefore
+   * start on the icon rail; the toggle still expands it when someone asks for it at that width.
+   */
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined;
+    const query = window.matchMedia('(max-width: 900px)');
+    // Track our own collapse so growing the window back expands the rail, while a collapse the
+    // user asked for at a wide width is left alone.
+    let autoCollapsed = false;
+    const apply = () => {
+      if (query.matches) {
+        autoCollapsed = true;
+        setRailCollapsed(true);
+      } else if (autoCollapsed) {
+        autoCollapsed = false;
+        setRailCollapsed(false);
+      }
+    };
+    apply();
+    query.addEventListener?.('change', apply);
+    return () => query.removeEventListener?.('change', apply);
+  }, []);
   /** The sidebar's counts come from the list's own facets, so they cannot disagree with it. */
   const [jobCounts, setJobCounts] = useState({ jobs: 0, scheduled: 0, parked: 0 });
   /** This browser's saved views, shared by the topbar menu and the palette. */
@@ -377,9 +401,17 @@ export default function App() {
   }, [instanceId]);
 
   const changeSegment = useCallback((next: Segment) => {
+    // A rail item always lands on a list. Selecting Scheduled/Parked/Jobs while a job is open used
+    // to move the highlight and nothing else — the detail page kept rendering, so the whole rail
+    // read as dead. Leaving the jobs tab already closes the job in the router; staying on it has to
+    // do the same, or "Jobs" is the one nav item that cannot get you back to the list.
     setSegment(next);
-    if (tab !== 'jobs') setTab('jobs');
-  }, [setTab, tab]);
+    if (tab !== 'jobs') {
+      setTab('jobs');
+      return;
+    }
+    closeJob();
+  }, [closeJob, setTab, tab]);
 
   if (metaQuery.isLoading) {
     return <LoadingScreen motion={motion} />;
@@ -416,6 +448,9 @@ export default function App() {
       <div className="ajm-app">
       <Topbar
         meta={meta}
+        tab={tab}
+        activeView={activeView ? { id: activeView.id, name: activeView.name } : null}
+        onClearView={() => applyView(defaultFilters, null)}
         autoRefresh={autoRefresh}
         onAutoRefresh={setAutoRefresh}
         theme={theme}

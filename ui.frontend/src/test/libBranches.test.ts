@@ -135,7 +135,8 @@ describe('format: values a payload may be missing', () => {
     expect(plural(2, 'match', 'matches')).toBe('matches');
     expect(clamp(11, 0, 10)).toBe(10);
     expect(classNames('a', false, undefined, 'b')).toBe('a b');
-    expect(formatDuration(3_930_000)).toBe('1h 5m');
+    // formatDuration pads the minutes once there is an hour to compare them against (F7).
+    expect(formatDuration(3_930_000)).toBe('1h 05m');
   });
 
   it('buckets the server clock and falls back when the payload has none', () => {

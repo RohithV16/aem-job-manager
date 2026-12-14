@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ROW_NAV_KEYS,
+  closeOpenDisclosure,
   isCommandKey,
   isRowNavKey,
   isTypingTarget,
@@ -78,5 +79,24 @@ describe('shortcut guards', () => {
     expect(shellOwnsEvent(document.getElementById('in'))).toBe(true);
     expect(shellOwnsEvent(document.getElementById('outside'))).toBe(false);
     expect(shellOwnsEvent(null)).toBe(false);
+  });
+});
+
+describe('Escape closes the innermost thing that is open', () => {
+  it('closes an open disclosure and gives focus back to its summary', () => {
+    document.body.innerHTML = '<div id="root"><details id="menu"><summary>More</summary><button>x</button></details></div>';
+    const root = document.getElementById('root');
+    const details = document.querySelector('details') as HTMLDetailsElement;
+    details.open = true;
+
+    expect(closeOpenDisclosure(root)).toBe(true);
+    expect(details.open).toBe(false);
+    expect(document.activeElement).toBe(details.querySelector('summary'));
+  });
+
+  it('reports nothing to close when no menu is open', () => {
+    document.body.innerHTML = '<div id="root"><details><summary>More</summary></details></div>';
+    expect(closeOpenDisclosure(document.getElementById('root'))).toBe(false);
+    expect(closeOpenDisclosure(null)).toBe(false);
   });
 });

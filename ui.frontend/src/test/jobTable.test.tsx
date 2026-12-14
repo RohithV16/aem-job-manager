@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Capabilities, Job } from '../api/types';
 import { JobTable } from '../components/JobTable';
-import { DEFAULT_COLUMNS } from '../lib/columns';
+import { ALL_COLUMN_IDS, DEFAULT_COLUMNS, type ColumnId } from '../lib/columns';
+import { formatDate, relativeTime } from '../lib/format';
 
 /**
  * The table's keyboard and ARIA contract.
@@ -144,16 +145,18 @@ const rows = (container: HTMLElement) =>
   [...container.querySelectorAll<HTMLElement>('[role="row"][data-row-index]')];
 
 describe('the roving tabindex', () => {
-  it('keeps exactly one row in the tab order, starting with the first', () => {
+  it('keeps exactly one row in the tab order, and one select box behind it', () => {
     const { container } = renderTable();
     const rendered = rows(container);
     expect(rendered.length).toBeGreaterThan(0);
     const tabbable = rendered.filter((row) => row.tabIndex === 0);
     expect(tabbable).toHaveLength(1);
     expect(tabbable[0]).toHaveAttribute('data-row-index', '0');
-    // The per-row checkbox is not a second tab stop inside the grid.
+    // F18: the visible select control is reachable — but only the active row's, so the table is
+    // one Tab away from leaving, not one stop per row.
     rendered.forEach((row) => {
-      expect(row.querySelector('input[type="checkbox"]')?.getAttribute('tabindex')).toBe('-1');
+      const expected = row.getAttribute('data-row-index') === '0' ? '0' : '-1';
+      expect(row.querySelector('input[type="checkbox"]')?.getAttribute('tabindex')).toBe(expected);
     });
   });
 
@@ -452,8 +455,8 @@ describe('the infinite-scroll sentinel', () => {
   });
 });
 
-/** Every optional column has a "not reported" form; these are the arms the default columns skip. */
-const ALL_COLUMNS = [...DEFAULT_COLUMNS, 'sling', 'vendor', 'duration', 'retries', 'progress'] as const;
+/** Every column the row can print: the defaults, plus the conditional one they leave out. */
+const ALL_COLUMNS: ColumnId[] = [...ALL_COLUMN_IDS];
 
 describe('the cells a row may not have data for', () => {
   it('prints a dash for an unreported queue, duration, retry count and Sling state', () => {
@@ -601,5 +604,197 @@ describe('the orphan pill (T8.4)', () => {
 
     expect(screen.getByText('ORPHAN')).toHaveAttribute('title',
       'Assigned instance author-7 is no longer registered');
+  });
+});
+
+describe('the created column (F6)', () => {
+  it('is a default column, mounted straight after the job and in its own track', () => {
+    const { container } = renderTable();
+    const headers = [...container.querySelectorAll<HTMLElement>('[role="columnheader"][data-col]')]
+      .map((header) => header.dataset.col);
+    expect(headers.slice(0, 3)).toEqual(['select', 'job', 'created']);
+
+    // The body follows the same list, so the DOM order and the grid template cannot drift apart.
+    const cells = [...(container.querySelector('[data-row-index="0"]') as HTMLElement).children]
+      .map((cell) => cell.getAttribute('data-col'))
+      .filter((col) => col !== 'break');
+    expect(cells).toEqual(DEFAULT_COLUMNS);
+
+    const template = screen.getByRole('table').style.getPropertyValue('--ajm-cols');
+    expect(template).toContain('minmax(200px, 1fr) 120px');
+  });
+
+  it('prints the age, keeps the instant in the title, and uses tabular figures', () => {
+    const created = new Date(Date.now() - 4 * 60_000).toISOString();
+    const { container } = renderTable({ jobs: [job(1, { created })] });
+    const cell = container.querySelector('[data-row-index="0"] [data-col="created"]') as HTMLElement;
+
+    expect(cell.textContent).toBe(relativeTime(created));
+    expect(cell).toHaveAttribute('title', formatDate(created));
+    expect(cell.getAttribute('aria-label')).toBe(`Created: ${relativeTime(created)}, ${formatDate(created)}`);
+    expect(cell.style.fontVariantNumeric).toBe('tabular-nums');
+  });
+});
+
+describe('the duration column (F7)', () => {
+  const durationCell = (container: HTMLElement) =>
+    container.querySelector('[data-row-index="0"] [data-col="duration"]') as HTMLElement;
+
+  it('prints a compact duration and keeps the server string in the title', () => {
+    const { container } = renderTable({ jobs: [job(1, { durationMs: 828_000, duration: '828 s' })] });
+    const cell = durationCell(container);
+    expect(cell).toHaveTextContent('13m 48s');
+    expect(cell).not.toHaveTextContent('828 s');
+    expect(cell).toHaveAttribute('title', '828 s');
+    expect(cell).toHaveAttribute('aria-label', 'Duration: 13m 48s');
+    expect(cell.style.fontVariantNumeric).toBe('tabular-nums');
+  });
+
+  it('handles every magnitude a job can report', () => {
+    const { container } = renderTable({ jobs: [job(1, { durationMs: 828 })] });
+    expect(durationCell(container)).toHaveTextContent('828 ms');
+  });
+
+  it('falls back to the server’s own rendering when no milliseconds were sent', () => {
+    const { container } = renderTable({ jobs: [job(1, { duration: '1.2 s' })] });
+    expect(durationCell(container)).toHaveTextContent('1.2 s');
+  });
+});
+
+describe('the progress column is honest (F8)', () => {
+  const progressCell = (container: HTMLElement, index = 0) =>
+    container.querySelector(`[data-row-index="${index}"] [data-col="progress"]`) as HTMLElement;
+
+  it('prints what a success completed instead of a 100% bar', () => {
+    const { container } = renderTable({
+      jobs: [job(1, { state: 'SUCCEEDED', terminal: true, progressStep: 4, progressSteps: 4, progressPercent: 100 })],
+    });
+    const cell = progressCell(container);
+    expect(cell).toHaveTextContent('completed 4/4');
+    expect(cell.querySelector('[role="progressbar"]')).toBeNull();
+  });
+
+  it('names the phase a failure stopped in, and paints no red quarter bar', () => {
+    const { container } = renderTable({
+      jobs: [job(1, {
+        state: 'FAILED', progressStep: 1, progressSteps: 4, progressPercent: 25,
+        phases: [{ number: 4, message: 'Phase 4: Replication', detail: 'Replication', status: 'FAILED' }],
+      })],
+    });
+    const cell = progressCell(container);
+    expect(cell).toHaveTextContent('failed at 1/4 · Replication');
+    // The bar is what made a finished failure read as work in flight.
+    expect(cell.querySelector('.ajm-progress')).toBeNull();
+    expect(cell).toHaveAttribute('aria-label', 'Progress: failed at 1/4 · Replication');
+  });
+
+  it('says a stop stopped at the step it reached', () => {
+    const { container } = renderTable({
+      jobs: [job(1, { state: 'STOPPED', progressStep: 2, progressSteps: 4 })],
+    });
+    expect(progressCell(container)).toHaveTextContent('stopped at 2/4');
+  });
+
+  it('keeps the bar while a job is running, and while one is still queued', () => {
+    const { container } = renderTable({
+      jobs: [
+        job(1, { state: 'ACTIVE', terminal: false, progressStep: 2, progressSteps: 4 }),
+        job(2, { state: 'QUEUED', terminal: false, progressStep: 0, progressSteps: 4 }),
+      ],
+      available: 2,
+    });
+    expect(progressCell(container, 0).querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(progressCell(container, 1).querySelector('[role="progressbar"]')).not.toBeNull();
+  });
+
+  it('leaves the progressbar as the cell’s name while the bar is shown', () => {
+    const { container } = renderTable({
+      jobs: [job(1, { state: 'ACTIVE', terminal: false, progressStep: 2, progressSteps: 4 })],
+    });
+    // No cell-level label: the progressbar inside carries its own name and value text.
+    expect(progressCell(container)).not.toHaveAttribute('aria-label');
+    expect(progressCell(container).querySelector('[role="progressbar"]')).toHaveAttribute('aria-valuetext', '2 of 4 steps, 50%');
+  });
+});
+
+describe('the status notes a keyboard user can reach (F17)', () => {
+  const noteFor = (container: HTMLElement, chip: Element) => {
+    const id = chip.getAttribute('aria-describedby');
+    expect(id).toBeTruthy();
+    return container.querySelector(`#${id as string}`);
+  };
+
+  it('makes the suspended chip focusable and points it at a real sentence', () => {
+    const { container } = renderTable({
+      jobs: [job(1, { queueState: { name: 'payments', suspended: true, explanation: 'Paused by an operator.' } as never })],
+    });
+    const chip = container.querySelector('[data-row-index="0"] [data-note="suspended"]') as HTMLElement;
+    expect(chip).toHaveAttribute('tabindex', '0');
+    expect(noteFor(container, chip)).toHaveTextContent('Paused by an operator.');
+  });
+
+  it('makes the no-consumer chip focusable, with default copy when the server explains nothing', () => {
+    const { container } = renderTable({
+      jobs: [job(1, { queueState: { name: 'replication', suspended: false, noHandler: true } as never })],
+    });
+    const chip = container.querySelector('[data-row-index="0"] [data-note="no-consumer"]') as HTMLElement;
+    expect(chip).toHaveAttribute('tabindex', '0');
+    expect(noteFor(container, chip))
+      .toHaveTextContent('Not processing now: no registered consumer handles this topic');
+  });
+
+  it('makes the orphan pill focusable and describes it without a tooltip', () => {
+    const { container } = renderTable({
+      jobs: [job(1, { state: 'ACTIVE', terminal: false, orphaned: true, targetInstance: 'author-9' })],
+    });
+    const pill = container.querySelector('[data-row-index="0"] [data-note="orphan"]') as HTMLElement;
+    expect(pill).toHaveAttribute('tabindex', '0');
+    expect(noteFor(container, pill)).toHaveTextContent('Assigned instance author-9 is no longer registered');
+  });
+
+  it('describes every note the cell is carrying in one place', () => {
+    const { container } = renderTable({
+      jobs: [job(1, {
+        state: 'QUEUED', terminal: false, orphaned: true, targetInstance: 'author-9',
+        queueState: { name: 'payments', suspended: true, noHandler: true } as never,
+      })],
+    });
+    const notes = container.querySelector('[data-row-index="0"] [data-col="status"] .ajm-sr-only');
+    expect(notes?.textContent).toContain('is no longer registered');
+    expect(notes?.textContent).toContain('the queue is suspended');
+    expect(notes?.textContent).toContain('no registered consumer handles this topic');
+  });
+});
+
+describe('the select control (F18)', () => {
+  it('is a padded label around the box, so a near miss still selects', () => {
+    const onSelect = vi.fn();
+    const onOpen = vi.fn();
+    const { container } = renderTable({ onSelect, onOpen });
+    const cell = container.querySelector('[data-row-index="0"] [data-col="select"]') as HTMLElement;
+    const hit = cell.querySelector('label') as HTMLElement;
+
+    expect(hit).not.toBeNull();
+    expect(hit.querySelector('input[type="checkbox"]')).not.toBeNull();
+    // The hit area, not the box, carries the size: 40 px tall inside a 56 px row.
+    expect(hit.style.minHeight).toBe('40px');
+    expect(hit.style.width).toBe('100%');
+
+    fireEvent.click(hit);
+    expect(onSelect).toHaveBeenCalledWith('job-1', true);
+    // Selecting is not opening: the cell stops the row's click.
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('still selects with Space on the row and opens with Enter', () => {
+    const onSelect = vi.fn();
+    const onOpen = vi.fn();
+    const { container } = renderTable({ onSelect, onOpen });
+    const row = rows(container)[0];
+
+    fireEvent.keyDown(row, { key: ' ' });
+    expect(onSelect).toHaveBeenCalledWith('job-1', true);
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(onOpen).toHaveBeenCalledWith(jobs[0]);
   });
 });

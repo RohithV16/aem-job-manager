@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOAST_LIMIT, ToastViewport, type ToastMessage } from '../components/Toast';
+import { MOTION_MS } from '../lib/motion';
 
 function toast(id: number, title = `Saved ${id}`): ToastMessage {
   return { id, tone: 'success', title };
@@ -28,6 +29,12 @@ describe('toast stack (F4.7)', () => {
     const onDismiss = vi.fn();
     render(<ToastViewport toasts={[toast(1, 'One')]} onDismiss={onDismiss} />);
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss: One' }));
+    // The press starts the exit; removal follows it one `toastExit` later.
+    expect(document.querySelector('.ajm-toast')).toHaveAttribute('data-leaving', 'true');
+    expect(onDismiss).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(MOTION_MS.toastExit);
+    });
     expect(onDismiss).toHaveBeenCalledWith(1);
   });
 
@@ -53,7 +60,13 @@ describe('toast stack (F4.7)', () => {
     });
     expect(onDismiss).not.toHaveBeenCalled();
     act(() => {
+      // The TTL lands, the toast starts leaving, and removal is one exit later.
       vi.advanceTimersByTime(300);
+    });
+    expect(stack.querySelector('.ajm-toast')).toHaveAttribute('data-leaving', 'true');
+    expect(onDismiss).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(MOTION_MS.toastExit);
     });
     expect(onDismiss).toHaveBeenCalledWith(1);
   });
