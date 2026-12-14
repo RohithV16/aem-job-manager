@@ -37,6 +37,9 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
 
     private static final int PERIOD_SECONDS = 900;
 
+    /** A registry entry that has not reported for 30 days is a dead pod, not a slow one. */
+    private static final long STALE_AFTER_MS = 30L * 24 * 3600 * 1000;
+
     private static final Logger LOG = LoggerFactory.getLogger(InstanceRegistration.class);
 
     @Reference
@@ -108,6 +111,7 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
                 values.put("version", version());
                 values.put("tier", deployment.tierName());
                 values.put("lastSeen", System.currentTimeMillis());
+                evictStale(resolver, root, slingId);
                 resolver.commit();
             }
         } catch (PersistenceException | RuntimeException exception) {
@@ -118,6 +122,25 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
 
     private String slingId() {
         return InstanceId.orNull(slingSettings);
+    }
+
+    /**
+     * Drops registry entries that have not reported for {@link #STALE_AFTER_MS}. A recycled pod never
+     * comes back to remove its own node, so without this the registry grows for the life of the
+     * repository; readers already ignore stale entries, this stops the tree growing.
+     */
+    private void evictStale(ResourceResolver resolver, Resource root, String self)
+            throws PersistenceException {
+        long cutoff = System.currentTimeMillis() - STALE_AFTER_MS;
+        for (Resource child : root.getChildren()) {
+            if (self.equals(child.getName())) {
+                continue;
+            }
+            Long lastSeen = child.getValueMap().get("lastSeen", Long.class);
+            if (lastSeen != null && lastSeen < cutoff) {
+                resolver.delete(child);
+            }
+        }
     }
 
     private String version() {

@@ -118,7 +118,6 @@ const stats: Stats = {
 const health: Health = {
   status: 'UP', version: '9.9.9', instanceId: 'test-instance', jobManagerAvailable: true,
   uptimeMs: 1000, environment: undefined, topology: undefined,
-  edge: { status: 'OK', url: 'https://author.example.com', detail: 'Answered 200 without a session.', checkedAt: 1 },
   console: {
     status: 'PASS', fail: 0, warn: 1, unknown: 0, generatedAt: '2026-12-11T09:00:00Z',
     tags: ['aem-job-manager-console'],
@@ -327,20 +326,6 @@ describe('the mounted console', () => {
     expect(within(dialog).getByLabelText('Ticket (optional)')).toBeInTheDocument();
   });
 
-  it('reports the edge probe failure in a dismissible banner', async () => {
-    vi.mocked(fetchHealth).mockResolvedValue({
-      ...health, edge: { status: 'FAIL', url: 'https://author.example.com', detail: 'Answered 200 anonymously.', checkedAt: 1 },
-    });
-    renderShell();
-
-    await waitFor(() => expect(document.querySelector('[data-edge-banner="FAIL"]')).not.toBeNull());
-    const banner = document.querySelector<HTMLElement>('[data-edge-banner="FAIL"]') as HTMLElement;
-    expect(within(banner).getByText(/reachable anonymously at the edge/)).toBeInTheDocument();
-    fireEvent.click(within(banner).getByRole('button', { name: /Dismiss/ }));
-    // Dismissing the probe failure leaves the shell's own live regions alone.
-    expect(document.querySelector('[data-edge-banner="FAIL"]')).toBeNull();
-  });
-
   it('switches the theme and remembers it', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
@@ -407,7 +392,9 @@ describe('the address bar owns the view', () => {
     fireEvent.click(within(nav).getByRole('button', { name: 'Audit' }));
 
     expect(await screen.findByRole('heading', { name: 'Audit trail' })).toBeInTheDocument();
-    expect(window.location.hash).toBe('#/audit');
+    // The tab is console state: remembered in storage, absent from the address bar.
+    expect(window.localStorage.getItem('aem.jobmanager.tab')).toContain('audit');
+    expect(window.location.hash).toBe('');
     // The trail the server returned is rendered row by row.
     expect(await screen.findByText('Stopped during an incident.')).toBeInTheDocument();
     expect(screen.getByText('req-9')).toBeInTheDocument();
@@ -422,7 +409,8 @@ describe('the address bar owns the view', () => {
     fireEvent.click(within(nav).getByRole('button', { name: 'About' }));
 
     expect(await screen.findByRole('heading', { name: 'About this console' })).toBeInTheDocument();
-    expect(window.location.hash).toBe('#/about');
+    expect(window.localStorage.getItem('aem.jobmanager.tab')).toContain('about');
+    expect(window.location.hash).toBe('');
     expect(await screen.findByRole('heading', { name: /Your access/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Readiness' })).toBeInTheDocument();
     expect(screen.getByText(/Version 9.9.9/)).toBeInTheDocument();
@@ -440,10 +428,10 @@ describe('the address bar owns the view', () => {
     expect(screen.getByText('No application topics are registered on this instance.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all topics' }));
-    // Scope is console state now: it is persisted, not put in the address bar.
+    // The scope is console state: persisted for the next visit, never turned into a query parameter.
     await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters'))
       .toContain('"scope":"all"'));
-    expect(window.location.search).toBe('');
+    expect(new URLSearchParams(window.location.search).has('scope')).toBe(false);
   });
 
   it('reports a failed list request with a retry', async () => {
@@ -464,6 +452,50 @@ describe('the address bar owns the view', () => {
 
     fireEvent.click(within(banner).getByRole('button', { name: /Retry/ }));
     await waitFor(() => expect(jobsMock.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it('drops the view when the operator clears the filters', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Running now/ }));
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.view') ?? '')
+      .toContain('running-now'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+    // The view named the preset those filters came from: clearing them clears its id in storage,
+    // which is where the selection lives.
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.view') ?? '')
+      .not.toContain('running-now'));
+    expect(window.location.search).toBe('');
+  });
+
+  it('lets an operator save a view even when STOP is denied to them', async () => {
+    metaMock.mockResolvedValue(meta({
+      user: { id: 'olga', role: 'operator' },
+      // A topic-scoped operator: may retry, may not stop. `ViewsServlet` only requires the role.
+      capabilities: { ...capabilities, role: 'operator', canStop: false, canViewAudit: false },
+    }));
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+
+    expect(screen.getByRole('button', { name: /Save view/ })).toBeEnabled();
+  });
+
+  it('does not offer a viewer the save control, or a Delete beside a view', async () => {
+    metaMock.mockResolvedValue(meta({
+      user: { id: 'vic', role: 'viewer' },
+      capabilities: {
+        ...capabilities, role: 'viewer', canStop: false, canRetry: false, canRemove: false,
+        canRequeue: false, canViewAudit: false, canPurgeAudit: false, writable: false,
+      },
+    }));
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+
+    expect(screen.getByRole('button', { name: /Save view/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /^Delete view / })).toBeNull();
   });
 });
 
@@ -488,16 +520,19 @@ describe('the console’s own defaults', () => {
     expect(params.from).toBeUndefined();
   });
 
-  it('shows the view named in a shared link, and only that one', async () => {
-    window.history.replaceState({}, '', '/?view=running-now&state=ACTIVE&state=QUEUED&range=6h');
+  it('applies a view and marks it as the only current one', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
     await waitFor(() => expect(jobsMock).toHaveBeenCalled());
 
-    expect(jobsMock.mock.calls[0][0].states).toEqual(['ACTIVE', 'QUEUED']);
+    fireEvent.click(screen.getByRole('button', { name: /Running now/ }));
+
+    await waitFor(() => expect(jobsMock.mock.calls.at(-1)?.[0].states).toEqual(['ACTIVE', 'QUEUED']));
     const current = document.querySelector('.ajm-views [aria-current="page"]');
     expect(current).toHaveTextContent('Running now');
     expect(document.querySelectorAll('.ajm-views [aria-current="page"]')).toHaveLength(1);
+    // The preset is console state, so it never appears in the address bar.
+    expect(window.location.search).toBe('');
   });
 });
 
@@ -535,7 +570,7 @@ describe('shell shortcuts', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     // "Go to audit" is a real navigation, not a dead entry.
-    await waitFor(() => expect(window.location.hash).toBe('#/audit'));
     expect(await screen.findByRole('heading', { name: 'Audit trail' })).toBeInTheDocument();
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.tab')).toContain('audit'));
   });
 });

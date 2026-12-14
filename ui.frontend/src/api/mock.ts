@@ -1,6 +1,7 @@
 import type {
   ActionReason,
   ActionResponse,
+  BulkStatus,
   AuditPage,
   AuditRecord,
   Diagnostics,
@@ -10,6 +11,7 @@ import type {
   JobState,
   ListResponse,
   Meta,
+  SharedView,
   Stats,
   Vendor,
 } from './types';
@@ -98,6 +100,11 @@ function makeJob(index: number, state: JobState, topic: string, label: string, v
       : state === 'SUCCEEDED'
         ? 'Completed successfully.'
         : undefined,
+    // T8.2: the placement facts the ORPHAN pill needs. Two author pods report heartbeats; the
+    // one job marked orphaned below names a third that never registered.
+    createdInstance: `author-${(index % 2) + 1}`,
+    targetInstance: active ? `author-${(index % 2) + 1}` : null,
+    orphaned: false,
     retryCount,
     numberOfRetries,
     terminal,
@@ -130,7 +137,13 @@ function makeJob(index: number, state: JobState, topic: string, label: string, v
 
 const jobs: Job[] = [
   makeJob(0, 'ACTIVE', topics[0].topic, topics[0].label, topics[0].vendorId),
-  makeJob(1, 'ACTIVE', topics[1].topic, topics[1].label, topics[1].vendorId),
+  // T8.4: one orphaned fixture - an ACTIVE job whose pod recycled mid-deployment.
+  {
+    ...makeJob(1, 'ACTIVE', topics[1].topic, topics[1].label, topics[1].vendorId),
+    createdInstance: 'author-9',
+    targetInstance: 'author-9',
+    orphaned: true,
+  },
   makeJob(2, 'QUEUED', topics[3].topic, topics[3].label, topics[3].vendorId),
   makeJob(3, 'FAILED', topics[0].topic, topics[0].label, topics[0].vendorId),
   makeJob(4, 'SUCCEEDED', topics[1].topic, topics[1].label, topics[1].vendorId),
@@ -161,7 +174,7 @@ export async function mockMeta(): Promise<Meta> {
     },
     features: { stop: true, retry: true, remove: true, requeue: true, audit: true, metrics: true },
     readOnlyMode: false,
-    elevation: { allowElevation: true, maxMinutes: 120, active: false, actor: null,
+    elevation: { allowElevation: true, maxMinutes: 120, active: false, userId: null,
       reason: null, ticket: null, expiresAt: null },
     runModes: 'author,dev',
     environment: {
@@ -180,7 +193,7 @@ export async function mockMeta(): Promise<Meta> {
         packageManager: { enabled: true, href: '/crx/packmgr/index.jsp' },
       },
     },
-    relay: { enabled: false, slack: false, teams: false, email: false },
+    relay: { enabled: true, slack: false, teams: false, email: true, emailDefault: true },
   };
 }
 
@@ -410,7 +423,7 @@ export async function mockDiagnostics(): Promise<Diagnostics> {
     topics: { catalogSize: 6, handlersKnown: true, hiddenTopics: 0 },
     snapshot: { lastWrite: Date.now() - 30_000, ageSeconds: 30, metricsEnabled: true },
     audit: { path: '/var/aem-job-manager/audit', probe: { status: 'PASS', residue: false, detail: 'Created, deleted and committed a probe node; no residue.', sandboxed: true } },
-    sinks: [{ id: 'logger', enabled: false }, { id: 'webhook', enabled: false }],
+    sinks: [{ id: 'logger', enabled: false }],
     settings: { readOnlyMode: true, metricsEnabled: true },
     settingsKeys: ['readOnlyMode', 'metricsEnabled'],
     redaction: { applied: true, rule: 'JobMapper.redactText on every emitted string.' },
@@ -420,4 +433,93 @@ export async function mockDiagnostics(): Promise<Diagnostics> {
       { id: 'auditProbe', label: 'Audit writability', status: 'PASS', detail: 'Probe deleted in the same commit; no residue.' },
     ],
   };
+}
+
+/* ── shared views (Gap #2) ────────────────────────────────────────────────── */
+
+/**
+ * The mock console keeps its shared views in memory so `?mock=1` exercises the same three calls the
+ * real endpoint serves. The filter payload is the serialised filter object, exactly as the server
+ * stores it, so the client parses one format in both modes.
+ */
+const sharedViews: SharedView[] = [
+  {
+    id: 'commerce-failures',
+    name: 'Commerce failures',
+    filters: JSON.stringify({
+      scope: 'vendor:acme-payments',
+      states: ['FAILED'],
+      range: '6h',
+      q: '',
+    }),
+    createdBy: 'operator',
+    savedAt: now - 3_600_000,
+  },
+];
+
+export async function mockSharedViews(): Promise<SharedView[]> {
+  return sharedViews.map((view) => ({ ...view }));
+}
+
+export async function mockSaveSharedView(view: {
+  id: string;
+  name: string;
+  filters: string;
+}): Promise<SharedView> {
+  const existing = sharedViews.find((candidate) => candidate.id === view.id);
+  const saved: SharedView = {
+    id: view.id,
+    name: view.name,
+    filters: view.filters,
+    // The creator keeps the view: an update never transfers it.
+    createdBy: existing?.createdBy ?? 'admin',
+    savedAt: Date.now(),
+  };
+  const index = sharedViews.findIndex((candidate) => candidate.id === view.id);
+  if (index >= 0) {
+    sharedViews[index] = saved;
+  } else {
+    sharedViews.unshift(saved);
+  }
+  return { ...saved };
+}
+
+export async function mockDeleteSharedView(id: string): Promise<{ id: string; deleted: boolean }> {
+  const index = sharedViews.findIndex((candidate) => candidate.id === id);
+  if (index >= 0) {
+    sharedViews.splice(index, 1);
+  }
+  return { id, deleted: index >= 0 };
+}
+
+/** T10.6 mock: a batch that reports the same shape as the server's record. */
+export async function mockStartBulk(action: string, jobIds: string[]): Promise<BulkStatus> {
+  return {
+    id: `1765670400000-${Math.random().toString(16).slice(2, 8)}`,
+    action,
+    status: 'RUNNING',
+    total: jobIds.length,
+    processed: Math.min(25, jobIds.length),
+    applied: Math.min(25, jobIds.length),
+    skipped: 0,
+    failed: 0,
+    createdBy: 'admin',
+    createdAt: Date.now(),
+    finishedAt: null,
+    message: null,
+  };
+}
+
+export async function mockBulkStatus(id: string): Promise<BulkStatus> {
+  const total = 412;
+  const processed = Math.min(total, 150);
+  return {
+    id, action: 'RETRY', status: processed >= total ? 'DONE' : 'RUNNING', total, processed,
+    applied: processed, skipped: 0, failed: 0, createdBy: 'admin',
+    createdAt: Date.now() - 60_000, finishedAt: null, message: null,
+  };
+}
+
+export async function mockCancelBulk(id: string): Promise<{ changed: boolean; batch: BulkStatus }> {
+  return { changed: true, batch: { ...(await mockBulkStatus(id)), status: 'CANCELLED' } };
 }

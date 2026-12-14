@@ -43,10 +43,10 @@ public class QuarantineServiceImpl implements QuarantineService {
     @Reference
     private JobManager jobManager;
 
-    /** F7.3: optional so an upgrade that has not run the new repoinit still evicts. */
+    /** Optional so an upgrade that has not run the new repoinit still evicts. */
     @Reference(cardinality = org.osgi.service.component.annotations.ReferenceCardinality.OPTIONAL,
             policy = org.osgi.service.component.annotations.ReferencePolicy.DYNAMIC)
-    private volatile LegalHoldService holds;
+    private volatile AuditSinkService sinks;
 ```
 
 Rules:
@@ -77,7 +77,7 @@ Rules:
   servlet base class cannot hold them.
 - Mandatory `@Reference` for anything the service cannot answer without. Use
   `cardinality = OPTIONAL, policy = DYNAMIC` on a `volatile` field only for a cross-feature
-  dependency whose absence is a supported state (`LegalHoldService` above), and then handle `null` on
+  dependency whose absence is a supported state (`AuditSinkService` above), and then handle `null` on
   every use.
 - No `new`, no static singletons, no service locator. Tests build the Impl directly and inject
   fields by reflection (`PeriodicTasksTest.inject`), which only works while the fields stay
@@ -89,10 +89,10 @@ There are four subservices. Choose the one whose ACL is the smallest thing that 
 
 | Subservice | Use it for | Grant / deny (from the repoinit) |
 | --- | --- | --- |
-| `aem-job-manager-read` | ownership, deployment profile, readiness, instance view, role membership | read `/conf/aem-job-manager`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances`, `/libs`; **deny** read on `audit`, `requests`, `elevation`, `metrics`, `receipts`, `holds` |
-| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration | read/write those five subtrees with `jcr:nodeTypeManagement`; **deny** the audit tree, `receipts`, `holds` |
+| `aem-job-manager-read` | ownership, deployment profile, readiness, instance view, role membership | read `/conf/aem-job-manager`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances`, `/libs`; **deny** read on `audit`, `requests`, `elevation`, `metrics` |
+| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration | read/write those five subtrees with `jcr:nodeTypeManagement`; **deny** the audit tree |
 | `aem-job-manager-audit` | appending and reading audit records | `jcr:addChildNodes`/`jcr:modifyProperties` on `/var/aem-job-manager/audit`; **deny** `jcr:removeNode` |
-| `aem-job-manager-retention` | purge, seal, holds, receipts | read/write on `audit`, `receipts`, `holds` |
+| `aem-job-manager-retention` | nightly retention and manual purge | read/write on `audit` |
 
 The expectations `DiagnosticsModel` publishes for each are the contract, in the code:
 
@@ -101,7 +101,7 @@ String[] expectations = {
         "no /var access; cannot write the console tree",
         "reads/writes quarantine, requests, elevation, metrics, instances; no audit access",
         "appends and reads audit records; cannot delete or modify one",
-        "deletes an expired day bucket and writes holds/receipts; never used to append" };
+        "deletes an expired day bucket; never used to append" };
 ```
 
 Open it through `ServiceResolvers`, never directly:
@@ -335,7 +335,7 @@ public class QuarantineSamplerTaskImpl implements QuarantineSamplerTask {
         // never scheduled - that is exactly what happened to the nightly audit purge.
         "scheduler.concurrent:Boolean=false",
         "scheduler.runOn=SINGLE",
-        "scheduler.description=AEM Job Manager audit retention and seal"
+        "scheduler.description=AEM Job Manager audit retention"
 })
 public class AuditRetentionTask implements Runnable {
 ```

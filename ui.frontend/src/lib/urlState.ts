@@ -1,5 +1,5 @@
 import type { StateFilter } from '../api/types';
-import { FILTERS_KEY, readStored, writeStored } from './storage';
+import { FILTERS_KEY, TAB_KEY, readStored, writeStored } from './storage';
 
 export type Range = '1h' | '6h' | '24h' | '7d' | 'all';
 
@@ -59,9 +59,11 @@ export const defaultFilters: Filters = {
 };
 
 /**
- * Every query parameter the console owns, in the order it is written.
- * `job` and `view` belong to the route (`lib/route.ts`) but live in the same
- * namespace, so they are listed here for the delete-and-rewrite pass only.
+ * Every parameter the console once owned, in the order it was written.
+ *
+ * Nothing here is a query parameter any more — a URL carries `job` and nothing else (`lib/route.ts`).
+ * The list survives because it is the delete-and-rewrite pass for the legacy parameters found in an
+ * old bookmark, and because a saved view is still stored as this string (`views.ts`).
  */
 export const FILTER_KEYS = [
   'scope', 'topic', 'state', 'raw', 'q', 'range', 'from', 'to', 'vendor',
@@ -179,49 +181,26 @@ export function coerceFilters(value: unknown): Filters {
 }
 
 /**
- * The filters to show on load: what this browser last had, otherwise the pristine defaults.
+ * The filters to open with: the state this browser last had, otherwise the pristine defaults.
+ *
+ * <p>Storage is the **home** of the filter state, not a fallback: a URL carries a job id and nothing
+ * else (`lib/route.ts`), so what this operator last looked at is exactly what a returning visit and a
+ * pasted link both open with. Shared screens travel as a stored view, never as query parameters.</p>
  *
  * There is deliberately no "first run looks nice" branch — an operator's first visit has no state
- * filters, which is the behaviour the console is expected to open with. Persistence is what makes a
- * *returning* visit land where it left off.
+ * filters, which is the behaviour the console is expected to open with.
  */
 export function readFilters(): Filters {
   const stored = readStored<unknown>(FILTERS_KEY);
   return stored === null ? defaultFilters : coerceFilters(stored);
 }
 
+/**
+ * Persist the filters for the next load. This is the only place the filter state is recorded: the
+ * address bar never carries one, so there is nothing to strip and no second copy to keep in step.
+ */
 export function writeFilters(filters: Filters): void {
   writeStored(FILTERS_KEY, filters);
-  stripFiltersFromUrl();
-}
-
-/** Filters carried by a link written before state moved to storage. */
-export function legacyFiltersFromUrl(search: string): Filters | null {
-  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-  const present = FILTER_KEYS.some((key) => params.has(key));
-  return present ? parseFilters(params) : null;
-}
-
-/**
- * Removes every console-owned parameter from the address bar, leaving anything else alone —
- * `mock` and a link's other flags survive. The console's state is in storage; the URL carries the
- * open job, so filters, the triage view and the motion preference have no business in it.
- */
-export function stripFiltersFromUrl(): void {
-  const params = new URLSearchParams(window.location.search);
-  let changed = false;
-  [...FILTER_KEYS, 'view', 'motion'].forEach((key) => {
-    if (params.has(key)) {
-      params.delete(key);
-      changed = true;
-    }
-  });
-  if (!changed) {
-    return;
-  }
-  const query = params.toString();
-  window.history.replaceState(null, '',
-    `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
 }
 
 export function rangeStart(range: Range): string | undefined {
@@ -240,14 +219,21 @@ export function rangeStart(range: Range): string | undefined {
   }
 }
 
+/**
+ * The tab the console opens on: the one this browser was last on, otherwise jobs.
+ *
+ * <p>The tab is console state, like the filters — the URL carries a job id and nothing else. A
+ * `#/audit` fragment found in an old link is migrated into storage once, on load (`adoptStoredState`
+ * in `lib/route.ts`).</p>
+ */
 export function readTab(): string {
-  const hash = window.location.hash.replace(/^#\/?/, '');
-  return ['jobs', 'audit', 'about'].includes(hash) ? hash : 'jobs';
+  const stored = readStored<unknown>(TAB_KEY);
+  const tab = typeof stored === 'string' ? stored : '';
+  return ['jobs', 'audit', 'about', 'admin'].includes(tab) ? tab : 'jobs';
 }
 
 export function writeTab(tab: string): void {
-  const url = `${window.location.pathname}${window.location.search}#/${tab}`;
-  window.history.replaceState(null, '', url);
+  writeStored(TAB_KEY, tab);
 }
 
 export function isStateFilter(value: string): value is StateFilter {

@@ -5,7 +5,6 @@ import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
 import io.github.rohithv16.aem.jobmanager.api.support.Csv;
-import io.github.rohithv16.aem.jobmanager.audit.AuditChain;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
@@ -298,6 +297,22 @@ public class AttestationServlet extends ApiServlet {
         StringBuilder canonical = new StringBuilder();
         values.forEach((key, value) -> canonical.append(key).append('=')
                 .append(value == null ? "" : value).append('\n'));
-        return AuditChain.sha256(canonical.toString());
+        return sha256(canonical.toString());
+    }
+
+    /** Full lowercase SHA-256 hex, so a reviewer can recompute the digest from the CSV. */
+    private static String sha256(String value) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+                hex.append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is not available", exception);
+        }
     }
 }

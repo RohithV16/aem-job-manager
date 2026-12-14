@@ -48,9 +48,9 @@ import java.util.Set;
  * <p>Administrator only. Every value is passed through the same redactor the job detail uses
  * ({@link JobMapper#redactText}) and the OSGi configuration is never dumped: only an explicit,
  * non-secret allowlist of effective settings is emitted, and the list of emitted keys is part of the
- * response so an operator can see exactly what was disclosed. Credential-bearing settings (the
- * webhook secret) are not in the allowlist at all - the sink reports {@code secretConfigured}
- * instead.</p>
+ * response so an operator can see exactly what was disclosed. Credential-bearing settings (Slack and
+ * Teams webhook URLs, notification recipient addresses) are not in the allowlist at all - the health
+ * rows report presence only.</p>
  *
  * <p>The audit write probe creates one transient node under the audit root, deletes it in the same
  * session, commits, and verifies it is gone. A failure reverts, so a probe never leaves residue.</p>
@@ -217,7 +217,7 @@ public class DiagnosticsModel {
                 "no /var access; cannot write the console tree",
                 "reads/writes quarantine, requests, elevation, metrics, instances; no audit access",
                 "appends and reads audit records; cannot delete or modify one",
-                "deletes an expired day bucket and writes holds/receipts; never used to append" };
+                "deletes an expired day bucket; never used to append" };
         boolean allResolved = true;
         for (int index = 0; index < roles.length; index++) {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -391,10 +391,8 @@ public class DiagnosticsModel {
                 new String[] { auditYear, "add_node", "allow" },
                 new String[] { ReadinessService.AUDIT_PATH, "set_property", "allow" },
                 new String[] { auditYear, "remove", "deny" }));
-        probe(rows, "retention", settings.retentionSubservice(), List.of(
-                new String[] { auditYear, "remove", "allow" },
-                new String[] { DatabasePath.RECEIPTS + "/probe", "add_node", "allow" },
-                new String[] { DatabasePath.HOLDS, "set_property", "allow" }));
+        probe(rows, "retention", settings.retentionSubservice(), java.util.List.<String[]>of(
+                new String[] { auditYear, "remove", "allow" }));
         return rows;
     }
 
@@ -439,12 +437,6 @@ public class DiagnosticsModel {
                 resolver.close();
             }
         }
-    }
-
-    /** Paths the probe names; kept here so a typo is a compile error rather than a quiet PASS. */
-    private static final class DatabasePath {
-        private static final String RECEIPTS = "/var/aem-job-manager/receipts";
-        private static final String HOLDS = "/var/aem-job-manager/holds";
     }
 
     /**

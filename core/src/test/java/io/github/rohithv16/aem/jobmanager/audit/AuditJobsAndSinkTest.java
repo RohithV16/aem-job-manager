@@ -6,7 +6,6 @@ import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
-import java.time.LocalDate;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -15,15 +14,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * The nightly jobs and the logger sink: retention seals before it purges, a hold-blocked purge is
- * still a success, and a sink that cannot write reports itself rather than failing the caller.
+ * The nightly jobs and the logger sink: retention purges at the configured cutoff, and a sink that
+ * cannot write reports itself rather than failing the caller.
  */
 class AuditJobsAndSinkTest {
 
@@ -72,46 +69,19 @@ class AuditJobsAndSinkTest {
     }
 
     @Test
-    void retentionSealsYesterdayBeforeItPurges() throws Exception {
+    void retentionPurgesAtTheConfiguredCutoff() throws Exception {
         AuditRetentionTask task = new AuditRetentionTask();
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.auditSeal()).thenReturn(true);
         when(settings.auditRetentionDays()).thenReturn(90);
-        when(audit.seal(any())).thenReturn(
-                new AuditChain.Seal("2026-12-10", 5, "hh", "path", "head-a", "head-b"));
         when(audit.purge(90, "retention-task")).thenReturn(
-                new JobDtos.PurgeOutcome(2, 40L, 1, java.util.List.of("2026-01-01"), "receipt-1",
-                        "none", true));
+                new JobDtos.PurgeOutcome(2, 40L, 1));
         inject(task, "auditService", audit);
         inject(task, "settings", settings);
 
         task.run();
 
-        verify(audit).seal(LocalDate.now().minusDays(1));
         verify(audit).purge(90, "retention-task");
-    }
-
-    @Test
-    void retentionSkipsTheSealWhenSealingIsOffAndToleratesNoSealAndNoReceipt() throws Exception {
-        AuditRetentionTask task = new AuditRetentionTask();
-        AuditService audit = mock(AuditService.class);
-        JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.auditSeal()).thenReturn(false);
-        when(settings.auditRetentionDays()).thenReturn(30);
-        when(audit.purge(anyInt(), anyString())).thenReturn(
-                new JobDtos.PurgeOutcome(0, 0L, 0, java.util.List.of(), null, null, true));
-        inject(task, "auditService", audit);
-        inject(task, "settings", settings);
-
-        task.run();
-
-        verify(audit, never()).seal(any());
-        verify(audit).purge(30, "retention-task");
-
-        when(settings.auditSeal()).thenReturn(true);
-        when(audit.seal(any())).thenReturn(null);
-        task.run();
     }
 
     @Test
@@ -119,14 +89,14 @@ class AuditJobsAndSinkTest {
         AuditRetentionTask task = new AuditRetentionTask();
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.auditSeal()).thenReturn(true);
-        when(audit.seal(any())).thenThrow(new IllegalStateException("chain unavailable"));
+        when(settings.auditRetentionDays()).thenReturn(30);
+        when(audit.purge(anyInt(), anyString())).thenThrow(new IllegalStateException("store down"));
         inject(task, "auditService", audit);
         inject(task, "settings", settings);
 
         task.run();
 
-        verify(audit, never()).purge(eq(0), anyString());
+        verify(audit).purge(30, "retention-task");
     }
 
     private static void inject(Object target, String field, Object value) throws Exception {

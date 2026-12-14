@@ -69,7 +69,10 @@ public final class JobDtos {
                       // owner, and whether the job has outlived that owner's SLA.
                       String site,
                       String owner,
-                      boolean slaBreached) {
+                      boolean slaBreached,
+                      // T8.2: the executing instance is no longer in the heartbeat registry. An
+                      // observation, never an action - Sling reassigns the job, the console says so.
+                      boolean orphaned) {
     }
 
     /**
@@ -117,9 +120,24 @@ public final class JobDtos {
                                // Effective write mode: read-only mode is on but a live break-glass
                                // elevation makes writes possible, so the flags above and this value
                                // are what every write path must consult - never readOnlyMode alone.
-                               boolean writable) {
+                               boolean writable,
+                               // Phase 7 (Gap #3): the topic prefixes this caller may act on.
+                               // null = unrestricted (nothing configured, or an administrator);
+                               // an empty list = scoped to nothing, which denies rather than widens.
+                               List<String> topicPrefixes) {
+
+        /** The pre-scope shape: no topic rules configured means unrestricted, which is null. */
+        public Capabilities(String role, boolean canView, boolean canStop, boolean canRetry,
+                            boolean canRemove, boolean canRequeue, boolean canViewAudit,
+                            boolean canPurgeAudit, boolean readOnlyMode, boolean writable) {
+            this(role, canView, canStop, canRetry, canRemove, canRequeue, canViewAudit,
+                    canPurgeAudit, readOnlyMode, writable, null);
+        }
+
         public static Capabilities none() {
-            return new Capabilities("none", false, false, false, false, false, false, false, false, false);
+            // Nobody: the scope is closed as well, so a caller that ignores the role cannot widen it.
+            return new Capabilities("none", false, false, false, false, false, false, false, false,
+                    false, List.of());
         }
     }
 
@@ -214,62 +232,28 @@ public final class JobDtos {
      *                        principal is impersonating.
      * @param effectiveUser   F7.5: the repository user the resolver ran as (the identity whose
      *                        permissions applied).
-     * @param prevHash        F7.2: the previous record's hash in the same day bucket. Null on a
-     *                        legacy row.
-     * @param recordHash      F7.2: SHA-256 over the canonical field set. Null on a legacy row.
-     * @param chainStatus     {@code CHAINED} or {@code UNCHAINED} (written before the chain existed).
      */
     public record AuditRecord(String id, long created, String action, String actor, String role,
                               String jobId, String topic, String outcome, String message,
                               String remoteIp, String userAgent, long durationMs,
                               Map<String, String> metadata,
-                              String authenticatedAs, String effectiveUser,
-                              String prevHash, String recordHash, String chainStatus) {
+                              String authenticatedAs, String effectiveUser) {
 
-        /** Backwards-compatible shape for the pre-F7 audit record. */
+        /** Backwards-compatible shape without the identity columns. */
         public AuditRecord(String id, long created, String action, String actor, String role,
                            String jobId, String topic, String outcome, String message,
                            String remoteIp, String userAgent, long durationMs,
                            Map<String, String> metadata) {
             this(id, created, action, actor, role, jobId, topic, outcome, message, remoteIp,
-                    userAgent, durationMs, metadata, actor, actor, null, null, "UNCHAINED");
+                    userAgent, durationMs, metadata, actor, actor);
         }
     }
 
     public record AuditPage(List<AuditRecord> records, int total, boolean truncated) {
     }
 
-    /**
-     * F7.3: an immutable record of one purge. {@code receiptHash} is SHA-256 over the receipt's own
-     * canonical fields, so a later edit to the receipt is detectable by recomputation even though
-     * the node is writable by the retention user. Receipts live outside the retention tree and are
-     * never purged.
-     */
-    public record PurgeReceipt(String id, String requestedFrom, String purgedTo, int buckets,
-                               long records, String actor, String chainHead, int blocked,
-                               List<String> blockedDays, String createdAt, String receiptHash) {
-    }
-
-    /** What one purge actually did, including what a hold refused. */
-    public record PurgeOutcome(int buckets, long records, int blocked, List<String> blockedDays,
-                               String receiptId, String receiptHash, boolean receiptWritten) {
-    }
-
-    /** One day bucket inside a chain verification report. */
-    public record AuditVerifyBucket(String day, String status, int rows, int chained,
-                                    int unchained, String head, String sealStatus) {
-    }
-
-    /**
-     * F7.2: the result of verifying a range. {@code firstBreak} is the first divergence in storage
-     * order, with the expected and actual hash so the tampering is visible, not merely asserted.
-     */
-    public record AuditVerify(String status, String from, String to, int buckets, int rows,
-                              int chained, int unchained, String firstBreakDay,
-                              Integer firstBreakIndex, String firstBreakId, String firstBreakReason,
-                              String expected, String actual, String keyId, boolean productionKey,
-                              List<AuditVerifyBucket> bucketList, List<String> notes,
-                              String generatedAt) {
+    /** What one purge actually did. */
+    public record PurgeOutcome(int buckets, long records, int failed) {
     }
 
     /**
@@ -349,6 +333,30 @@ public final class JobDtos {
         public ActionResponse(List<ActionOutcome> results, boolean success, String message) {
             this(results, success, message, null, false);
         }
+    }
+
+    /**
+     * T10.2: a background recovery batch ({@code POST …/api/bulk}).
+     *
+     * <p>{@code requestId} is the caller's own correlation key and is recorded on every chunk's
+     * request id, so a job's history names the batch that touched it. It is not an idempotency key
+     * for the batch: a second identical request starts a second batch, and the per-job policy is
+     * what keeps that honest.</p>
+     */
+    public record BulkRequest(String action, List<String> jobIds, String reason, String requestId) {
+    }
+
+    /**
+     * T10.2: progress of one batch. {@code status} is
+     * {@code QUEUED}, {@code RUNNING}, {@code DONE}, {@code CANCELLED} or {@code FAILED}.
+     *
+     * <p>{@code processed} is the number of jobs the chunks have reported on; {@code applied},
+     * {@code skipped} and {@code failed} partition it. A batch abandoned by a pod recycle stays
+     * {@code RUNNING} with its last honest counts - nothing resumes it.</p>
+     */
+    public record BulkStatus(String id, String action, String status, int total, int processed,
+                             int applied, int skipped, int failed, String createdBy, long createdAt,
+                             Long finishedAt, String message) {
     }
 
     public record Health(String status, String version, String instanceId, boolean jobManagerAvailable,
@@ -435,12 +443,6 @@ public final class JobDtos {
             return new QuarantinePage(records, total, truncated, fingerprints, generatedAt, allowed,
                     filteredOut);
         }
-    }
-
-    /** A legal hold (F7.3), as the Audit tab and the API report it. */
-    public record LegalHoldView(String id, String scope, String from, String to, String reason,
-                                String actor, String createdAt, String until, boolean active,
-                                boolean indefinite, boolean blocksToday) {
     }
 
     /** What a redaction changed, and what it could not reach (F7.3). */

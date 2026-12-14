@@ -49,7 +49,7 @@ something is a vulnerability.
   the instance registry; `-write` reads and writes `requests`, `elevation`, `quarantine`, `metrics`
   and `instances`; `-audit` is append-only on `/var/aem-job-manager/audit` and is denied
   `jcr:removeNode` and `jcr:removeChildNodes`; `-retention` owns the deletion paths the nightly
-  retention task needs (expired buckets, purge receipts, legal holds) and is not reachable from any
+  retention task needs (expired buckets) and is not reachable from any
   record-writing code path; `-service` is the legacy single user kept so an in-flight upgrade still
   resolves. The write user can neither read nor write the audit tree, and the read user is denied
   every write.
@@ -62,15 +62,14 @@ something is a vulnerability.
   endpoint additionally calls `RequestGuard`, which rejects a request without a `CSRF-Token` header,
   enforces same-origin, requires `application/json` on POST and caps the body at 16 KB. Roles are
   re-checked in the servlet — the UI hiding a button is not the control.
-- **The audit chain is tamper-evident, not tamper-proof.** Records are chained per day bucket with a
-  `prevHash`/`recordHash` pair over a canonical field set, and a closed bucket can be HMAC-sealed
-  with `JM_AUDIT_KEY`. That proves the **order and the integrity of the console's own entries**:
-  `GET …/api/auditverify` walks the `prevHash` linkage and reports `BROKEN` at the first edited,
-  reordered or removed row. It proves nothing about jobs changed outside the console — a job stopped
+- **The audit trail is append-only, not tamper-proof.** Every write, refusal and purge appends one
+  row under `/var/aem-job-manager/audit`, and only the retention user can delete a whole expired day
+  bucket. JCR is not WORM: a principal with write access to that tree can edit a row in place, and no
+  in-repo hash chain changes that. Tamper evidence comes from the NDJSON `logger` audit sink
+  forwarded to your log platform — only an external copy (SIEM, object lock) makes an edit
+  detectable. The trail also proves nothing about jobs changed outside the console: a job stopped
   from the Felix console, a replication agent paused, or a bundle that dequeues work directly leaves
-  no audit row here. A principal holding write access to
-  `/var/aem-job-manager/audit` can recompute the hashes; only a seal key the JCR writer does not hold
-  makes that expensive, and only an external copy (SIEM, object lock) makes it impossible.
+  no audit row here.
 
 ## Known exposure you must handle when you deploy
 
@@ -86,10 +85,10 @@ configuration and include it **before** `default_filters.any`; the fragment is n
 content package and the `dispatcher/` module is `packaging=pom`, so adding the module to your reactor
 protects nothing by itself. See `dispatcher/README.md`.
 
-Set `edgeProbeUrl` to the public URL of the API and the health endpoint reports what an
-unauthenticated caller gets: `2xx` is `FAIL` (the API is being served anonymously), a redirect or
-401/403 is `OK`, and an unreachable URL is `WARN` — never `OK`, because "I could not check" is not
-"protected". `edgeProbeUrl` is empty by default, so the probe reports `SKIPPED` until you set it.
+Verify anonymity from outside AEM — a CI job or a synthetic check curling the Dispatcher URL, not
+this bundle probing its own public URL. Expect a login redirect or a 401/403 for an unauthenticated
+request; a `2xx` means the API is being served anonymously. An Author JVM behind IMS, a VPN or
+egress rules cannot prove anything about the edge, which is why the console has no probe of its own.
 
 **IMS header trust is opt-in and off by default.** `allowedImsOrg` (with optional
 `allowedEmailDomains`) binds the console to an IMS organisation claim when set: a mismatched claim is

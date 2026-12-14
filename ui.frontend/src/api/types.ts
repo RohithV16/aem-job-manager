@@ -34,6 +34,12 @@ export interface Capabilities {
   readOnlyMode: boolean;
   /** Effective write mode: false in read-only mode unless a live elevation lifted it. */
   writable: boolean;
+  /**
+   * Topic scope (Phase 7). `null` means unrestricted — no rules configured, or the caller is an
+   * administrator. An empty array means "scoped to nothing", which denies every write; absent (an
+   * older server) is read the same way as `null`.
+   */
+  topicPrefixes?: string[] | null;
 }
 
 export interface Elevation {
@@ -42,9 +48,14 @@ export interface Elevation {
   active: boolean;
   /** Stable id of the grant; every write made under it records this id in the audit metadata. */
   id?: string | null;
+  /** The grant holder. Elevation is per user, so this is always the caller. */
+  userId?: string | null;
+  /** @deprecated the server no longer sends this; kept so an older server still type-checks. */
   actor?: string | null;
   reason?: string | null;
   ticket?: string | null;
+  /** The configured ticket rule (`elevationTicketPattern`), or null when it is not enforced. */
+  ticketPattern?: string | null;
   expiresAt?: string | null;
 }
 
@@ -61,6 +72,21 @@ export interface Vendor {
   contact?: string;
   slaMinutes: number;
   topicPatterns: string[];
+}
+
+/**
+ * A view saved for the whole instance (Gap #2), as the `/api/views` endpoint returns it.
+ *
+ * `filters` is the serialised filter object as a string, so the server never has to know what a
+ * filter is and the console parses exactly one format (`coerceFilters` validates it). Personal
+ * views stay in `localStorage`; only these are shared.
+ */
+export interface SharedView {
+  id: string;
+  name: string;
+  filters: string;
+  createdBy?: string | null;
+  savedAt?: number | null;
 }
 
 export interface Phase {
@@ -116,6 +142,11 @@ export interface Job {
   /** F2.2: Sling's own placement facts. */
   createdInstance?: string | null;
   targetInstance?: string | null;
+  /**
+   * T8.2: the executing instance is not in the heartbeat registry. An observation, never an action —
+   * Sling reassigns the job; the console only says so. Absent on an older server.
+   */
+  orphaned?: boolean;
   queueState?: QueueState | null;
   /** F5.6 ownership annotation (never a gate). */
   site?: string | null;
@@ -307,10 +338,6 @@ export interface AuditRecord {
   /** F7.5: the credential's principal and the repository user the resolver ran as. */
   authenticatedAs?: string;
   effectiveUser?: string;
-  /** F7.2 chain fields. Null/absent on a row written before the chain existed. */
-  prevHash?: string | null;
-  recordHash?: string | null;
-  chainStatus?: 'CHAINED' | 'UNCHAINED';
 }
 
 export interface AuditPage {
@@ -400,7 +427,7 @@ export interface Meta {
   topology?: Topology;
   environment?: EnvironmentIdentity;
   /** F8.11: which outbound transports are on; URLs are never returned. */
-  relay?: { enabled: boolean; slack: boolean; teams: boolean; email: boolean };
+  relay?: { enabled: boolean; slack: boolean; teams: boolean; email: boolean; emailDefault?: boolean };
 }
 
 export interface ActionOutcome {
@@ -426,6 +453,28 @@ export interface ActionSummary {
   applied: number;
   skipped: number;
   failed: number;
+}
+
+/**
+ * T10.2: a background recovery batch (`POST /api/bulk`).
+ *
+ * `processed` counts the jobs the chunks have reported on; `applied + skipped + failed` partition
+ * it. A batch abandoned by a pod recycle stays `RUNNING` with its last honest counts — nothing
+ * resumes it, so start a new batch for the remainder.
+ */
+export interface BulkStatus {
+  id: string;
+  action: string;
+  status: 'QUEUED' | 'RUNNING' | 'DONE' | 'CANCELLED' | 'FAILED';
+  total: number;
+  processed: number;
+  applied: number;
+  skipped: number;
+  failed: number;
+  createdBy: string;
+  createdAt: number;
+  finishedAt?: number | null;
+  message?: string | null;
 }
 
 export interface ActionResponse {
@@ -456,21 +505,12 @@ export interface ActionPlan {
   blocked: number;
 }
 
-/** The anonymous-reachability probe result (F1.8). */
-export interface EdgeProbeResult {
-  status: 'OK' | 'FAIL' | 'WARN' | 'SKIPPED';
-  url?: string | null;
-  detail?: string | null;
-  checkedAt?: number;
-}
-
 export interface Health {
   status: 'UP' | 'DEGRADED';
   version: string;
   instanceId: string;
   jobManagerAvailable: boolean;
   uptimeMs: number;
-  edge?: EdgeProbeResult;
   /** F5.1/F5.2/F5.3: the doctor's rows, the instance kind and the environment stamp. */
   readiness?: ReadinessReport;
   topology?: Topology;

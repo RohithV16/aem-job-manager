@@ -2,8 +2,6 @@ package io.github.rohithv16.aem.jobmanager.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
-import io.github.rohithv16.aem.jobmanager.audit.LegalHold;
-import io.github.rohithv16.aem.jobmanager.audit.LegalHoldService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.util.FailureFingerprint;
@@ -72,11 +70,6 @@ public class QuarantineServiceImpl implements QuarantineService {
 
     @Reference
     private TopicCatalog catalog;
-
-    /** F7.3: optional so an upgrade that has not run the new repoinit still evicts. */
-    @Reference(cardinality = org.osgi.service.component.annotations.ReferenceCardinality.OPTIONAL,
-            policy = org.osgi.service.component.annotations.ReferencePolicy.DYNAMIC)
-    private volatile LegalHoldService holds;
 
     // --- capture --------------------------------------------------------------------------------
 
@@ -173,7 +166,11 @@ public class QuarantineServiceImpl implements QuarantineService {
             }
         }
         JobMapper.Sanitized sanitized = JobMapper.sanitize(raw, MAX_PROPERTY_BYTES);
-        payload.put("properties", sanitized.properties());
+        // Phase 9 (Gap #5): the operator's own patterns are applied on top of the built-in rule, so
+        // the stored snapshot is redacted before it is written. A reader cannot opt out of it, and
+        // the names stay visible so support can see which payload keys the failure carried.
+        payload.put("properties", JobMapper.redactProperties(sanitized.properties(),
+                settings == null ? null : settings.redactPropertyPatterns()));
         payload.put("propertiesOmitted", sanitized.omitted());
 
         payload.put("handlerBundleVersion", JobMapper.redactText(job.getProperty("slingevent:jobHandler", String.class)));
@@ -479,7 +476,6 @@ public class QuarantineServiceImpl implements QuarantineService {
             List<Resource> all = new ArrayList<>();
             long total = 0;
             boolean deleted = false;
-            int heldBack = 0;
             for (Resource group : base.getChildren()) {
                 for (Resource child : group.getChildren()) {
                     all.add(child);
@@ -489,16 +485,6 @@ public class QuarantineServiceImpl implements QuarantineService {
             all.sort(Comparator.comparingLong(QuarantineServiceImpl::capturedMillis));
             for (Resource child : all) {
                 long captured = capturedMillis(child);
-                LocalDate capturedDay = captured <= 0 ? null
-                        : Instant.ofEpochMilli(captured).atZone(ZoneId.systemDefault()).toLocalDate();
-                LegalHold hold = holds == null || capturedDay == null
-                        ? null : holds.blockFor(capturedDay);
-                if (hold != null) {
-                    // F7.3: a legal hold beats quarantine eviction too. The refuse is counted so a
-                    // ceiling that is exceeded because of a hold is explained, not silent.
-                    heldBack++;
-                    continue;
-                }
                 boolean expired = captured > 0 && captured < cutoff;
                 if (expired || total > ceiling) {
                     total -= child.getValueMap().get("bytes", 0L);
@@ -508,9 +494,6 @@ public class QuarantineServiceImpl implements QuarantineService {
             }
             if (deleted) {
                 resolver.commit();
-            }
-            if (heldBack > 0) {
-                LOG.warn("Quarantine eviction held back {} record(s) covered by a legal hold", heldBack);
             }
         } catch (Exception exception) {
             LOG.warn("Quarantine eviction failed", exception);

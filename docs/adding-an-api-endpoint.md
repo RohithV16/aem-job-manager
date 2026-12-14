@@ -33,8 +33,8 @@ public final class ApiResources {
     public static final String METRICS = BASE + "/metrics";
     /** F2.5: the Parked tab. GET lists/reads, POST redrives. */
     public static final String QUARANTINE = BASE + "/quarantine";
-    /** F7.3: legal holds. GET lists, POST creates, DELETE releases. */
-    public static final String HOLD = BASE + "/hold";
+    /** F7.4: why an action was refused. GET only. */
+    public static final String EXPLAIN = BASE + "/explain";
 
     private ApiResources() {
     }

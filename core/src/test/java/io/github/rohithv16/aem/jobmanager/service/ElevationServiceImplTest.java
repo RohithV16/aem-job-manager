@@ -8,7 +8,6 @@ import org.apache.sling.api.resource.PersistenceException;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
-import org.apache.sling.api.resource.ValueMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -16,7 +15,11 @@ import org.mockito.ArgumentCaptor;
 import java.lang.reflect.Field;
 import java.time.Instant;
 import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -35,22 +39,45 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Break-glass elevation: the grant, the lapse and the revocation. The record is the only thing that
- * makes writes possible, so every path that cannot read it must answer "no grant" rather than
- * throwing - except a grant that cannot be written, which must be loud.
+ * Break-glass elevation: the grant, the lapse and the revocation, per user.
+ *
+ * <p>The record is the only thing that makes writes possible, so every path that cannot read it must
+ * answer "no grant" rather than throwing - except a grant that cannot be written, which must be
+ * loud. The one rule this class exists to pin is that a grant belongs to exactly one user: a grant
+ * held by alice must never make bob writable.</p>
+ *
+ * <p>The resolver is a small in-memory fake rather than a set of per-call stubs, so a test can
+ * grant, revoke and expire the same records the implementation actually reads back.</p>
  */
 class ElevationServiceImplTest {
+
+    private static final String STORE = ElevationService.BASE_PATH;
 
     private ElevationServiceImpl service;
     private ResourceResolverFactory factory;
     private ResourceResolver resolver;
     private JobManagerSettings settings;
 
+    /** Path to node, and path to the mutable properties behind that node. */
+    private final Map<String, Resource> nodes = new LinkedHashMap<>();
+    private final Map<String, Map<String, Object>> data = new LinkedHashMap<>();
+
     @BeforeEach
     void setUp() throws Exception {
+        nodes.clear();
+        data.clear();
         resolver = mock(ResourceResolver.class);
         factory = mock(ResourceResolverFactory.class);
         when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
+        when(resolver.getResource(anyString()))
+                .thenAnswer(invocation -> nodes.get((String) invocation.getArgument(0)));
+        when(resolver.create(any(Resource.class), anyString(), any()))
+                .thenAnswer(invocation -> {
+                    Resource parent = invocation.getArgument(0);
+                    String name = invocation.getArgument(1);
+                    Map<String, Object> properties = invocation.getArgument(2);
+                    return node(parent.getPath() + "/" + name, properties);
+                });
         settings = mock(JobManagerSettings.class);
         when(settings.writeSubservice()).thenReturn("write");
         when(settings.maxElevationMinutes()).thenReturn(120);
@@ -60,34 +87,144 @@ class ElevationServiceImplTest {
         set("settings", settings);
     }
 
+    // --- no record at all -----------------------------------------------------------------------
+
     @Test
-    void noRecordMeansNoGrant() {
-        assertNull(service.active());
-        assertNull(service.expireIfDue());
-        assertFalse(service.revoke("admin"));
+    void noRecordMeansNoGrant() throws Exception {
+        assertNull(service.active("alice"));
+        assertEquals(List.of(), service.expireIfDue());
+        assertFalse(service.revoke("alice"));
     }
 
     @Test
     void anUnreadableStoreMeansNoGrantAndNoRevocation() throws Exception {
         when(factory.getServiceResourceResolver(any())).thenThrow(new LoginException("no mapping"));
 
-        assertNull(service.active());
-        assertNull(service.expireIfDue());
-        assertFalse(service.revoke("admin"));
+        assertNull(service.active("alice"));
+        assertEquals(List.of(), service.expireIfDue());
+        assertFalse(service.revoke("alice"));
     }
 
     @Test
-    void aLiveRecordIsTheActiveGrantAndIsCachedForTheNextRead() {
-        Date expires = Date.from(Instant.now().plusSeconds(600));
-        recordNode(expires, null);
+    void aBlankUserIsNeverAGrant() throws Exception {
+        assertNull(service.active(null));
+        assertNull(service.active("  "));
+        assertFalse(service.revoke(null));
+    }
 
-        ElevationService.State state = service.active();
+    // --- the whole point: one grant, one user ---------------------------------------------------
+
+    @Test
+    void aGrantForOneUserDoesNotElevateAnother() throws Exception {
+        store();
+        service.grant("alice", "incident", "INC-1", 30);
+
+        assertNotNull(service.active("alice"), "the grant holder is elevated");
+        assertNull(service.active("bob"), "a grant never applies to anyone else");
+    }
+
+    @Test
+    void aUserIdWithIllegalNodeCharactersIsStoredSafely() throws Exception {
+        Resource store = store();
+        String userId = "corp\\bob@example.com / weird";
+
+        service.grant(userId, "incident", "INC-1", 30);
+
+        ArgumentCaptor<String> name = ArgumentCaptor.captor();
+        verify(resolver).create(eq(store), name.capture(), any());
+        assertTrue(name.getValue().matches("[0-9a-f]{40}"),
+                "the node name is a hash, because the id is not a legal node name: " + name.getValue());
+        assertNotNull(service.active(userId));
+        assertNull(service.active("corp\\bob@example.com"), "a different id is a different record");
+    }
+
+    @Test
+    void aRecordWhoseStoredOwnerDiffersIsNotAGrant() throws Exception {
+        store();
+        // The node sits where bob's record would be, but it belongs to alice.
+        record(ElevationServiceImpl.nodeName("bob"), "alice", Date.from(Instant.now().plusSeconds(600)), null);
+
+        assertNull(service.active("bob"), "the stored id, not the node name, decides whose grant it is");
+        assertNull(service.active("alice"), "and a record is only looked for at its holder's own slot");
+    }
+
+    @Test
+    void aRecordWithoutAStoredOwnerIsNotAGrant() throws Exception {
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), null, Date.from(Instant.now().plusSeconds(600)), null);
+
+        assertNull(service.active("alice"), "an unowned record cannot be attributed, so it is no grant");
+    }
+
+    @Test
+    void aLegacySingleRecordAtTheStorePathIsNotAGrant() throws Exception {
+        // Before this phase the grant was the store node itself. It carries no userId, so it must
+        // not elevate anyone after the upgrade: the failure direction is closed.
+        node(STORE, Map.of("actor", "admin", "expiresAt", Date.from(Instant.now().plusSeconds(600))));
+
+        assertNull(service.active("admin"));
+    }
+
+    // --- the ticket pattern ---------------------------------------------------------------------
+
+    @Test
+    void aTicketThatDoesNotMatchThePatternIsRefused() throws Exception {
+        when(settings.elevationTicketPattern()).thenReturn(Pattern.compile("^(INC|CHG)-[0-9]+$"));
+        store();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.grant("alice", "incident", "oops", 30));
+        verify(resolver, never()).create(any(), anyString(), any());
+    }
+
+    @Test
+    void aMissingTicketIsRefusedWhenThePatternIsSet() throws Exception {
+        when(settings.elevationTicketPattern()).thenReturn(Pattern.compile("^(INC|CHG)-[0-9]+$"));
+        store();
+
+        assertThrows(IllegalArgumentException.class, () -> service.grant("alice", "incident", null, 30));
+    }
+
+    @Test
+    void aMatchingTicketIsAcceptedAndAnyTicketWhenNoPatternIsSet() throws Exception {
+        store();
+        when(settings.elevationTicketPattern()).thenReturn(Pattern.compile("^(INC|CHG)-[0-9]+$"));
+        assertEquals("CHG-42", service.grant("alice", "incident", " CHG-42 ", 30).ticket(),
+                "the ticket is stored trimmed");
+
+        service = new ElevationServiceImpl();
+        try {
+            set("resolverFactory", factory);
+            set("settings", settings);
+        } catch (Exception exception) {
+            throw new AssertionError(exception);
+        }
+        when(settings.elevationTicketPattern()).thenReturn(null);
+        assertEquals("whatever", service.grant("bob", "incident", "whatever", 30).ticket(),
+                "an empty pattern is no check at all");
+    }
+
+    // --- grant ----------------------------------------------------------------------------------
+
+    @Test
+    void aGrantRejectsABlankUser() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> service.grant("", "r", null, 5));
+    }
+
+    @Test
+    void aLiveRecordIsTheActiveGrantAndIsCachedForTheNextRead() throws Exception {
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().plusSeconds(600)), null);
+
+        ElevationService.State state = service.active("alice");
 
         assertNotNull(state);
-        assertEquals("admin", state.actor());
+        assertEquals("alice", state.userId());
         assertTrue(state.active());
-        service.active();
+        service.active("alice");
         try {
+            // One resolver for the first read; the second is answered from that user's cache entry.
             verify(factory, times(1)).getServiceResourceResolver(any());
         } catch (LoginException exception) {
             throw new AssertionError(exception);
@@ -95,289 +232,314 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void aLapsedOrRevokedRecordIsNotAGrantEvenWhenCached() {
-        recordNode(Date.from(Instant.now().minusSeconds(60)), null);
-        assertNull(service.active(), "an expired record must not permit writes");
-        assertNull(service.active(), "and the cached copy must not either");
+    void aLapsedOrRevokedRecordIsNotAGrantEvenWhenCached() throws Exception {
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().minusSeconds(60)), null);
+        assertNull(service.active("alice"), "an expired record must not permit writes");
+        assertNull(service.active("alice"), "and the cached copy must not either");
     }
 
     @Test
-    void aRevokedRecordIsNotAGrant() {
-        recordNode(Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
+    void aRevokedRecordIsNotAGrant() throws Exception {
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
 
-        assertNull(service.active());
+        assertNull(service.active("alice"));
     }
 
     @Test
-    void aRecordWithoutAnExpiryIsNotAGrant() {
-        ValueMap values = mock(ValueMap.class);
-        Resource node = mock(Resource.class);
-        when(node.getValueMap()).thenReturn(values);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
+    void aRecordWithoutAnExpiryIsNotAGrant() throws Exception {
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice", null, null);
 
-        assertNull(service.active(), "a record with no expiry cannot be time-boxed, so it is not a grant");
+        assertNull(service.active("alice"), "a record with no expiry cannot be time-boxed, so it is not a grant");
     }
 
     @Test
-    void grantBoundsTheMinutesToTheInterfaceAndTheConfiguration() {
+    void grantBoundsTheMinutesToTheInterfaceAndTheConfiguration() throws Exception {
+        store();
         when(settings.maxElevationMinutes()).thenReturn(30);
-        Resource node = mock(Resource.class);
-        ModifiableValueMap values = mock(ModifiableValueMap.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
 
-        assertEquals(5, grantedMinutes(1), "below the floor clamps up");
-        assertEquals(30, grantedMinutes(10_000), "above the configuration clamps down");
+        assertEquals(5, grantedMinutes("alice", 1), "below the floor clamps up");
+        assertEquals(30, grantedMinutes("alice", 10_000), "above the configuration clamps down");
     }
 
     @Test
     void grantWritesEveryFieldAndClearsAPreviousRevocation() throws Exception {
-        Resource node = mock(Resource.class);
-        ModifiableValueMap values = mock(ModifiableValueMap.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
+        Resource store = store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().plusSeconds(60)), Date.from(Instant.now()));
 
-        ElevationService.State state = service.grant("admin", "incident", "TICKET-1", 15);
+        ElevationService.State state = service.grant("alice", "incident", "TICKET-1", 15);
 
-        ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.captor();
-        verify(values).putAll(written.capture());
-        assertEquals("admin", written.getValue().get("actor"));
-        assertEquals("incident", written.getValue().get("reason"));
-        assertEquals("TICKET-1", written.getValue().get("ticket"));
-        assertEquals(15L, written.getValue().get("minutes"));
-        assertTrue(written.getValue().containsKey("id"));
-        verify(values).remove("revokedAt");
+        Map<String, Object> written = data.get(store.getPath() + "/" + ElevationServiceImpl.nodeName("alice"));
+        assertEquals("alice", written.get("userId"));
+        assertEquals("incident", written.get("reason"));
+        assertEquals("TICKET-1", written.get("ticket"));
+        assertEquals(15L, written.get("minutes"));
+        assertTrue(written.containsKey("id"));
+        assertFalse(written.containsKey("revokedAt"), "a fresh grant is not revoked");
         verify(resolver).commit();
         assertNotNull(state.id());
         assertTrue(state.active());
-        assertNotNull(service.active(), "a fresh grant is immediately live, without a re-read");
+        assertNotNull(service.active("alice"), "a fresh grant is immediately live, without a re-read");
     }
 
     @Test
-    void grantDefaultsMissingFieldsToEmptyStrings() {
-        Resource node = mock(Resource.class);
-        ModifiableValueMap values = mock(ModifiableValueMap.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
+    void grantDefaultsMissingFieldsToEmptyStrings() throws Exception {
+        store();
 
-        ElevationService.State state = service.grant(null, null, null, 10);
+        ElevationService.State state = service.grant("alice", null, null, 10);
 
-        ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.captor();
-        verify(values).putAll(written.capture());
-        assertEquals("", written.getValue().get("actor"), "a missing actor is recorded as empty");
-        assertEquals("", written.getValue().get("reason"));
-        assertEquals("", written.getValue().get("ticket"));
+        Resource node = nodes.get(STORE + "/" + ElevationServiceImpl.nodeName("alice"));
+        Map<String, Object> written = data.get(node.getPath());
+        assertEquals("", written.get("reason"));
+        assertEquals("", written.get("ticket"));
         assertTrue(state.active());
     }
 
     @Test
-    void grantCreatesTheRecordWhenItDoesNotExistYet() throws Exception {
-        Resource parent = mock(Resource.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(null);
-        when(resolver.getResource("/var/aem-job-manager")).thenReturn(parent);
+    void grantCreatesTheRecordUnderTheStore() throws Exception {
+        Resource store = store();
 
-        service.grant("admin", "incident", null, 5);
+        service.grant("alice", "incident", null, 5);
 
-        verify(resolver).create(eq(parent), eq("elevation"), any());
+        verify(resolver).create(eq(store), eq(ElevationServiceImpl.nodeName("alice")), any());
         verify(resolver).commit();
     }
 
     @Test
-    void grantFailsLoudlyWhenThereIsNoParentOrNoStore() throws Exception {
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(null);
-        when(resolver.getResource("/var/aem-job-manager")).thenReturn(null);
+    void grantRefusesARecordOwnedBySomeoneElse() throws Exception {
+        store();
+        // A hash collision is not expected; overwriting would still be the wrong answer.
+        record(ElevationServiceImpl.nodeName("alice"), "mallory",
+                Date.from(Instant.now().plusSeconds(600)), null);
 
-        assertThrows(IllegalStateException.class, () -> service.grant("admin", "r", null, 5));
+        assertThrows(IllegalStateException.class, () -> service.grant("alice", "r", null, 5));
+    }
 
+    @Test
+    void grantFailsLoudlyWhenThereIsNoStoreOrNoResolver() throws Exception {
+        // No store node: repoinit has not run, and the service user cannot create it (no
+        // addChildNodes on the parent).
+        assertThrows(IllegalStateException.class, () -> service.grant("alice", "r", null, 5));
+
+        store();
         when(factory.getServiceResourceResolver(any())).thenThrow(new LoginException("no mapping"));
-        assertThrows(IllegalStateException.class, () -> service.grant("admin", "r", null, 5),
+        assertThrows(IllegalStateException.class, () -> service.grant("alice", "r", null, 5),
                 "a grant that cannot be recorded must not look granted");
     }
 
     @Test
-    void grantFailsWhenTheExistingRecordIsNotModifiable() {
-        Resource node = mock(Resource.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(null);
-
-        assertThrows(IllegalStateException.class, () -> service.grant("admin", "r", null, 5));
-    }
-
-    @Test
     void aCommitFailureRevertsAndRefusesTheGrant() throws Exception {
-        Resource node = mock(Resource.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        ModifiableValueMap values = mock(ModifiableValueMap.class);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
-        doThrow(new PersistenceException("commit failed"))
-                .when(resolver).commit();
+        store();
+        doThrow(new PersistenceException("commit failed")).when(resolver).commit();
 
-        assertThrows(IllegalStateException.class, () -> service.grant("admin", "r", null, 5));
+        assertThrows(IllegalStateException.class, () -> service.grant("alice", "r", null, 5));
         verify(resolver).revert();
     }
 
+    // --- revoke ---------------------------------------------------------------------------------
+
     @Test
     void revokeMarksTheRecordAndDropsTheCachedGrant() throws Exception {
-        Resource node = mock(Resource.class);
-        ModifiableValueMap values = mock(ModifiableValueMap.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().plusSeconds(600)), null);
+        assertNotNull(service.active("alice"));
 
-        assertTrue(service.revoke("operator"));
+        assertTrue(service.revoke("alice"));
 
-        verify(values).put("revokedBy", "operator");
-        verify(values).put(eq("revokedAt"), any(Date.class));
+        assertNull(service.active("alice"), "a revoked grant is not cached as live");
         verify(resolver).commit();
+        assertNotNull(data.get(STORE + "/" + ElevationServiceImpl.nodeName("alice")).get("revokedAt"));
+        assertNull(service.active("bob"), "revoking one user never touches another");
     }
 
     @Test
-    void revokeDefaultsTheActorAndRefusesAnUnmodifiableRecord() {
-        Resource node = mock(Resource.class);
-        ModifiableValueMap values = mock(ModifiableValueMap.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
+    void revokeOfAnotherUsersRecordIsRefused() throws Exception {
+        store();
+        record(ElevationServiceImpl.nodeName("bob"), "alice",
+                Date.from(Instant.now().plusSeconds(600)), null);
 
-        assertTrue(service.revoke(null));
-        verify(values).put("revokedBy", "");
+        assertFalse(service.revoke("bob"), "the record belongs to alice, so bob has nothing to revoke");
+        assertFalse(data.get(STORE + "/" + ElevationServiceImpl.nodeName("bob")).containsKey("revokedAt"),
+                "alice's record is untouched");
+    }
 
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(null);
-        assertFalse(service.revoke("admin"), "an unmodifiable record is not revoked");
+    @Test
+    void revokeOfAnAbsentRecordIsFalse() throws Exception {
+        store();
+        assertFalse(service.revoke("nobody"));
     }
 
     @Test
     void aRevocationThatCannotBeCommittedIsReportedAsNotRevoked() throws Exception {
-        Resource node = mock(Resource.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        ModifiableValueMap values = mock(ModifiableValueMap.class);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().plusSeconds(600)), null);
         doThrow(new PersistenceException("locked")).when(resolver).commit();
 
-        assertFalse(service.revoke("admin"));
+        assertFalse(service.revoke("alice"));
         verify(resolver).revert();
     }
 
+    // --- expiry ---------------------------------------------------------------------------------
+
     @Test
-    void aRevokedRecordIsClearedSoTheNextGrantStartsClean() throws Exception {
-        ModifiableValueMap values = mock(ModifiableValueMap.class);
-        when(values.get("revokedAt", Date.class)).thenReturn(new Date());
-        when(values.keySet()).thenReturn(new java.util.LinkedHashSet<>(
-                java.util.List.of("jcr:primaryType", "id", "actor", "revokedAt", "expiresAt")));
-        Resource node = mock(Resource.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.getValueMap()).thenReturn(values);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
+    void aLapsedRecordIsReturnedAndCleared() throws Exception {
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().minusSeconds(60)), null);
 
-        assertNull(service.expireIfDue());
+        List<ElevationService.State> lapsed = service.expireIfDue();
 
-        verify(values).remove("id");
-        verify(values).remove("revokedAt");
-        verify(values).remove("expiresAt");
-        verify(values, never()).remove("jcr:primaryType");
+        assertEquals(1, lapsed.size());
+        assertEquals("alice", lapsed.get(0).userId());
+        assertFalse(lapsed.get(0).active());
         verify(resolver).commit();
-        // A delete needs jcr:removeChildNodes on /var/aem-job-manager, which the service users do
-        // not have - that is why the expiry used to fail with OakAccess0000 on every tick.
+        Map<String, Object> cleared = data.get(STORE + "/" + ElevationServiceImpl.nodeName("alice"));
+        assertFalse(cleared.containsKey("expiresAt"), "the properties are cleared: no expiry remains");
+        assertFalse(cleared.containsKey("userId"), "and no owner, so the slot can be reused");
+        assertEquals(Map.of("jcr:primaryType", "nt:unstructured"), cleared,
+                "only the protected node type is left");
+        assertTrue(nodes.containsKey(STORE + "/" + ElevationServiceImpl.nodeName("alice")),
+                "the node is kept: the service user has no jcr:removeChildNodes");
+        verify(resolver, never()).delete(any());
+    }
+
+    @Test
+    void everyLapsedRecordIsExpiredWhileALiveOneIsLeftAlone() throws Exception {
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().minusSeconds(60)), null);
+        record(ElevationServiceImpl.nodeName("bob"), "bob",
+                Date.from(Instant.now().plusSeconds(600)), null);
+
+        List<ElevationService.State> lapsed = service.expireIfDue();
+
+        assertEquals(1, lapsed.size());
+        assertEquals("alice", lapsed.get(0).userId());
+        assertNull(service.active("alice"));
+        assertNotNull(service.active("bob"), "a live grant is untouched by the sweep");
+    }
+
+    @Test
+    void aRevokedRecordIsClearedWithoutBeingReportedAsLapsed() throws Exception {
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
+
+        assertEquals(List.of(), service.expireIfDue(), "a revocation is not a lapse");
+        Map<String, Object> cleared = data.get(STORE + "/" + ElevationServiceImpl.nodeName("alice"));
+        assertFalse(cleared.containsKey("revokedAt"), "the revoked record is emptied");
         verify(resolver, never()).delete(any());
     }
 
     @Test
     void aRecordThatHasNotLapsedIsLeftAlone() throws Exception {
-        ValueMap values = mock(ValueMap.class);
-        Resource node = mock(Resource.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.getValueMap()).thenReturn(values);
-        when(values.get("expiresAt", Date.class)).thenReturn(Date.from(Instant.now().plusSeconds(600)));
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().plusSeconds(600)), null);
 
-        assertNull(service.expireIfDue());
+        assertEquals(List.of(), service.expireIfDue());
+        verify(resolver, never()).commit();
         verify(resolver, never()).delete(any());
     }
 
     @Test
-    void aLapsedRecordIsReturnedAndCleared() throws Exception {
-        ModifiableValueMap values = mock(ModifiableValueMap.class);
-        Resource node = mock(Resource.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.getValueMap()).thenReturn(values);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
-        when(values.keySet()).thenReturn(new java.util.LinkedHashSet<>(
-                java.util.List.of("jcr:primaryType", "id", "actor", "expiresAt")));
-        Date granted = Date.from(Instant.now().minusSeconds(3_600));
-        when(values.get("expiresAt", Date.class)).thenReturn(Date.from(Instant.now().minusSeconds(60)));
-        when(values.get("grantedAt", Date.class)).thenReturn(granted);
-        when(values.get("id", String.class)).thenReturn("grant-1");
-        when(values.get("actor", String.class)).thenReturn("admin");
-
-        ElevationService.State lapsed = service.expireIfDue();
-
-        assertNotNull(lapsed);
-        assertEquals("grant-1", lapsed.id());
-        assertEquals("admin", lapsed.actor());
-        assertFalse(lapsed.active());
-        verify(resolver).commit();
-        verify(resolver, never()).delete(any());
-    }
-
-    @Test
-    void aLapsedRecordWithoutAnIdFallsBackToTheGrantInstant() {
-        ModifiableValueMap values = mock(ModifiableValueMap.class);
-        Resource node = mock(Resource.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.getValueMap()).thenReturn(values);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
-        when(values.keySet()).thenReturn(new java.util.LinkedHashSet<>(java.util.List.of("expiresAt")));
-        Date granted = Date.from(Instant.parse("2026-12-11T10:00:00Z"));
-        when(values.get("expiresAt", Date.class)).thenReturn(Date.from(Instant.now().minusSeconds(60)));
-        when(values.get("grantedAt", Date.class)).thenReturn(granted);
-
-        ElevationService.State lapsed = service.expireIfDue();
-
-        assertEquals(Long.toString(granted.getTime()), lapsed.id(),
-                "an older record resolves to a stable id instead of an empty string");
-    }
-
-    @Test
-    void aFailedExpiryRevertsAndReturnsNothing() throws Exception {
-        ValueMap values = mock(ValueMap.class);
-        Resource node = mock(Resource.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.getValueMap()).thenReturn(values);
-        when(values.get("expiresAt", Date.class)).thenReturn(Date.from(Instant.now().minusSeconds(60)));
-        when(values.get("grantedAt", Date.class)).thenReturn(new Date());
+    void aFailedExpiryRevertsAndReportsNothingCleared() throws Exception {
+        store();
+        record(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().minusSeconds(60)), null);
         doThrow(new PersistenceException("locked")).when(resolver).commit();
 
-        assertNull(service.expireIfDue());
+        assertEquals(List.of(), service.expireIfDue());
         verify(resolver).revert();
     }
 
     @Test
-    void anUnreadableRecordIsTreatedAsNoGrantRatherThanAnError() {
+    void anUnreadableRecordIsTreatedAsNoGrantRatherThanAnError() throws Exception {
         when(resolver.getResource(anyString())).thenThrow(new IllegalStateException("repo down"));
 
-        assertNull(service.active());
+        assertNull(service.active("alice"));
     }
 
     // --- fixtures -------------------------------------------------------------------------------
 
-    private void recordNode(Date expiresAt, Date revokedAt) {
-        ValueMap values = mock(ValueMap.class);
-        Resource node = mock(Resource.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
-        when(node.getValueMap()).thenReturn(values);
-        when(values.get("expiresAt", Date.class)).thenReturn(expiresAt);
-        when(values.get("revokedAt", Date.class)).thenReturn(revokedAt);
-        when(values.get("grantedAt", Date.class)).thenReturn(Date.from(Instant.now().minusSeconds(30)));
-        when(values.get("id", String.class)).thenReturn("grant-1");
-        when(values.get("actor", String.class)).thenReturn("admin");
+    /** Creates the container node the records live under, as repoinit does. */
+    private Resource store() {
+        Resource store = node(STORE, Map.of("jcr:primaryType", "sling:Folder"));
+        when(store.getChildren()).thenAnswer(invocation -> childrenOf());
+        return store;
     }
 
-    private int grantedMinutes(int requested) {
-        Resource node = mock(Resource.class);
+    /** Writes one record where the implementation would find it. */
+    private Resource record(String name, String userId, Date expiresAt, Date revokedAt) {
+        String path = STORE + "/" + name;
+        if (!nodes.containsKey(STORE)) {
+            store();
+        }
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("jcr:primaryType", "nt:unstructured");
+        if (userId != null) {
+            properties.put("userId", userId);
+        }
+        if (expiresAt != null) {
+            properties.put("expiresAt", expiresAt);
+        }
+        if (revokedAt != null) {
+            properties.put("revokedAt", revokedAt);
+        }
+        properties.put("grantedAt", Date.from(Instant.now().minusSeconds(30)));
+        properties.put("id", "grant-1");
+        return node(path, properties);
+    }
+
+    private List<Resource> childrenOf() {
+        String prefix = STORE + "/";
+        return nodes.entrySet().stream()
+                .filter(entry -> entry.getKey().startsWith(prefix))
+                .map(Map.Entry::getValue)
+                .toList();
+    }
+
+    private int grantedMinutes(String userId, int requested) {
+        service.grant(userId, "r", null, requested);
+        Map<String, Object> written = data.get(STORE + "/" + ElevationServiceImpl.nodeName(userId));
+        return ((Long) written.get("minutes")).intValue();
+    }
+
+    /**
+     * A resource backed by a real property map, so a read sees what a write just wrote.
+     */
+    private Resource node(String path, Map<String, Object> properties) {
+        Map<String, Object> backing = new LinkedHashMap<>(properties);
+        data.put(path, backing);
         ModifiableValueMap values = mock(ModifiableValueMap.class);
-        when(resolver.getResource(ElevationService.BASE_PATH)).thenReturn(node);
+        when(values.get(anyString(), any(Class.class))).thenAnswer(invocation -> {
+            Object value = backing.get((String) invocation.getArgument(0));
+            Class<?> type = invocation.getArgument(1);
+            return type.isInstance(value) ? value : null;
+        });
+        when(values.keySet()).thenAnswer(invocation -> new LinkedHashSet<>(backing.keySet()));
+        when(values.put(anyString(), any()))
+                .thenAnswer(invocation -> backing.put(invocation.getArgument(0), invocation.getArgument(1)));
+        doAnswer(invocation -> {
+            Map<String, Object> written = invocation.getArgument(0);
+            backing.putAll(written);
+            return null;
+        }).when(values).putAll(any());
+        when(values.remove(anyString()))
+                .thenAnswer(invocation -> backing.remove((String) invocation.getArgument(0)));
+        Resource node = mock(Resource.class);
+        when(node.getPath()).thenReturn(path);
+        when(node.getValueMap()).thenReturn(values);
         when(node.adaptTo(ModifiableValueMap.class)).thenReturn(values);
-        service.grant("admin", "r", null, requested);
-        ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.captor();
-        verify(values, org.mockito.Mockito.atLeastOnce()).putAll(written.capture());
-        return ((Long) written.getValue().get("minutes")).intValue();
+        nodes.put(path, node);
+        return node;
     }
 
     private void set(String field, Object value) throws Exception {

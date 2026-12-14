@@ -313,7 +313,7 @@ class ApiSupportTest {
 
     @Test
     void aLiveElevationIsStampedOnTheWriteAndItsBlankFieldsAreLeftOff() {
-        when(elevation.active()).thenReturn(new ElevationService.State("1700000000000", "alice",
+        when(elevation.active(any())).thenReturn(new ElevationService.State("1700000000000", "alice",
                 "change window", null, Instant.now().minusSeconds(60), Instant.now().plusSeconds(600)));
         ArgumentCaptor<AuditEvent> captured = ArgumentCaptor.forClass(AuditEvent.class);
 
@@ -329,7 +329,7 @@ class ApiSupportTest {
 
     @Test
     void aBlankElevationIdOrActorIsNotStampedSoTheColumnStaysAbsent() {
-        when(elevation.active()).thenReturn(new ElevationService.State("  ", " ", "reason", "T-1",
+        when(elevation.active(any())).thenReturn(new ElevationService.State("  ", " ", "reason", "T-1",
                 Instant.now(), Instant.now().plusSeconds(600)));
         ArgumentCaptor<AuditEvent> captured = ArgumentCaptor.forClass(AuditEvent.class);
 

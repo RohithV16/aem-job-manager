@@ -1,6 +1,7 @@
 import type {
   ActionPlan,
   ActionResponse,
+  BulkStatus,
   Capabilities,
   AuditPage,
   Diagnostics,
@@ -14,6 +15,7 @@ import type {
   QueueBoard,
   RedriveResponse,
   ScheduledResponse,
+  SharedView,
   Stats,
 } from './types';
 import { rangeStart, type Range } from '../lib/urlState';
@@ -350,6 +352,44 @@ export async function revokeElevation(): Promise<{ changed: boolean }> {
   return request('/elevation', { method: 'DELETE' });
 }
 
+/**
+ * The team-wide saved views (Gap #2).
+ *
+ * <p>`.json` is explicit because the servlet is registered with `sling.servlet.extensions=json`;
+ * the response is the whole list, so a caller never has to merge pages. A failure is a failure —
+ * the console degrades to this browser's personal views and says so, rather than pretending the
+ * instance has none.</p>
+ */
+export async function listSharedViews(): Promise<SharedView[]> {
+  if (mockMode) {
+    return (await import('./mock')).mockSharedViews();
+  }
+  const payload = await request<{ views?: SharedView[] }>('/views.json');
+  return Array.isArray(payload?.views) ? payload.views : [];
+}
+
+/** Upsert by id. The server refuses a viewer, and a save over another operator's view. */
+export async function saveSharedView(view: {
+  id: string;
+  name: string;
+  /** The serialised filter object (`JSON.stringify(filters)`), capped at 4096 characters. */
+  filters: string;
+}): Promise<SharedView> {
+  if (mockMode) {
+    return (await import('./mock')).mockSaveSharedView(view);
+  }
+  return request<SharedView>('/views.json', { method: 'POST', body: JSON.stringify(view) });
+}
+
+/** Remove a shared view: the creator or an administrator only. */
+export async function deleteSharedView(id: string): Promise<{ id: string; deleted: boolean }> {
+  if (mockMode) {
+    return (await import('./mock')).mockDeleteSharedView(id);
+  }
+  return request<{ id: string; deleted: boolean }>(`/views.json?id=${encodeURIComponent(id)}`,
+    { method: 'DELETE' });
+}
+
 export async function fetchHealth(): Promise<Health> {
   if (mockMode) {
     const meta = await (await import('./mock')).mockMeta();
@@ -359,7 +399,6 @@ export async function fetchHealth(): Promise<Health> {
       instanceId: meta.instanceId,
       jobManagerAvailable: true,
       uptimeMs: 86_400_000,
-      edge: { status: 'SKIPPED', url: null, detail: 'No edgeProbeUrl is configured.', checkedAt: Date.now() },
       environment: meta.environment,
       topology: meta.topology,
       tier: meta.topology?.tier,
@@ -398,6 +437,43 @@ export async function fetchDiagnostics(): Promise<Diagnostics> {
     return (await import('./mock')).mockDiagnostics();
   }
   return request<Diagnostics>('/diagnostics.model.json');
+}
+
+/**
+ * T10.6: start a background recovery batch.
+ *
+ * <p>The server answers `202` with the initial `QUEUED` status; the jobs run on its own thread, so
+ * this call returns long before the work is done. Poll {@link bulkStatus} while the status is
+ * `QUEUED` or `RUNNING`.</p>
+ */
+export async function startBulk(
+  action: string,
+  jobIds: string[],
+  reason: string,
+  requestId?: string,
+): Promise<BulkStatus> {
+  if (mockMode) {
+    return (await import('./mock')).mockStartBulk(action, jobIds);
+  }
+  const body: Record<string, unknown> = { action, jobIds, reason };
+  if (requestId) body.requestId = requestId;
+  return request<BulkStatus>('/bulk', { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** T10.6: one poll of a batch's progress. An unknown id is a 404 (the caller stops polling). */
+export async function bulkStatus(id: string): Promise<BulkStatus> {
+  if (mockMode) {
+    return (await import('./mock')).mockBulkStatus(id);
+  }
+  return request<BulkStatus>(`/bulk?id=${encodeURIComponent(id)}`);
+}
+
+/** T10.6: cooperative cancel — the chunk in flight finishes, the next one does not start. */
+export async function cancelBulk(id: string): Promise<{ changed: boolean; batch?: BulkStatus | null }> {
+  if (mockMode) {
+    return (await import('./mock')).mockCancelBulk(id);
+  }
+  return request(`/bulk?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export const JOB_STATES: JobState[] = ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'];

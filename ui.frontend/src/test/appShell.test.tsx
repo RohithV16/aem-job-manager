@@ -17,8 +17,8 @@ import { capabilities, job } from './fixtures';
 vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ auditCsvUrl: () => '/apps/x/jcr:content/api/audit.csv' }));
 
 import {
-  fetchAudit, fetchHealth, fetchJob, fetchJobs, fetchMeta, fetchQueue, fetchQuarantine,
-  fetchScheduled, fetchStats, grantElevation, revokeElevation,
+  ApiError, fetchAudit, fetchHealth, fetchJob, fetchJobs, fetchMeta, fetchQueue, fetchQuarantine,
+  fetchScheduled, fetchStats, grantElevation, listSharedViews, revokeElevation, saveSharedView,
 } from '../api/client';
 
 
@@ -206,7 +206,7 @@ describe('remembered preferences', () => {
     expect(await screen.findByText('environment unresolved')).toHaveAttribute('data-environment-unresolved', 'true');
   });
 
-  it('caps motion at subtle when the OS asks for reduced motion', async () => {
+  it('turns motion off when the OS asks for reduced motion, and offers no control', async () => {
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       value: () => ({
@@ -218,9 +218,10 @@ describe('remembered preferences', () => {
     try {
       renderShell();
       await jobsReady();
-      expect(shell()).toHaveAttribute('data-motion', 'subtle');
-      // The header explains the cap in words, not only in the tooltip.
-      expect(screen.getByText(/operating system requests reduced motion/)).toBeInTheDocument();
+      expect(shell()).toHaveAttribute('data-motion', 'off');
+      // No Motion row in the preferences popover: the OS is the only policy. (`<details>` keeps its
+      // children in the DOM while closed, so this is a real assertion, not a hidden-state one.)
+      expect(screen.queryByText('Motion')).not.toBeInTheDocument();
     } finally {
       delete (window as unknown as Record<string, unknown>).matchMedia;
     }
@@ -322,7 +323,7 @@ describe('the break-glass dialog', () => {
 });
 
 describe('the command palette’s commands', () => {
-  it('runs refresh, the theme switch and the motion choice', async () => {
+  it('runs refresh and the theme switch', async () => {
     renderShell();
     await jobsReady();
 
@@ -333,12 +334,7 @@ describe('the command palette’s commands', () => {
     dialog = await openPalette();
     await runPaletteEntry(dialog, /Switch to the dark theme/);
     await waitFor(() => expect(shell()).toHaveAttribute('data-theme', 'dark'));
-
-    dialog = await openPalette();
-    await runPaletteEntry(dialog, /Motion · off/);
-    await waitFor(() => expect(shell()).toHaveAttribute('data-motion', 'off'));
-    // The choice is persisted, not written into the address bar any more.
-    expect(window.localStorage.getItem('aem.jobmanager.motion')).toContain('off');
+    // The theme is a preference, so it stays out of the address bar.
     expect(window.location.search).toBe('');
   });
 
@@ -347,23 +343,52 @@ describe('the command palette’s commands', () => {
       id: 'vendor-incident', name: 'Vendor incident', savedAt: 1,
       filters: { ...defaultFilters, states: ['FAILED'], q: 'import', range: '7d' },
     }]));
+    // The second list call is the refetch after the save, which is where the new view comes from.
+    vi.mocked(listSharedViews).mockResolvedValueOnce([]).mockResolvedValue([{
+      id: 'fresh-look', name: 'Fresh look', filters: JSON.stringify({ ...defaultFilters, q: 'fresh' }),
+      createdBy: 'admin', savedAt: 2,
+    }]);
+    vi.mocked(saveSharedView).mockResolvedValue({
+      id: 'fresh-look', name: 'Fresh look', filters: '{}', createdBy: 'admin', savedAt: 2,
+    });
     renderShell();
     await jobsReady();
 
     let dialog = await openPalette();
     await runPaletteEntry(dialog, /View · Vendor incident/);
-    // Applying a view writes its filters to storage; the address bar stays job-only.
-    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters'))
-      .toContain('"q":"import"'));
-    expect(window.location.search).toBe('');
+    // Applying a view stores its filters as console state; the address bar keeps nothing but a job.
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters')).toContain('"q":"import"'));
+    expect(new URLSearchParams(window.location.search).has('q')).toBe(false);
+    expect(window.localStorage.getItem('aem.jobmanager.view')).toContain('vendor-incident');
 
-    // Saving a new view bumps the shell's cache, so the palette offers it immediately.
+    // Saving posts the team view; the bar and the palette are re-read from the server's answer.
     fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
     fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Fresh look' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
+    await waitFor(() => expect(vi.mocked(saveSharedView)).toHaveBeenCalled());
+    expect(vi.mocked(saveSharedView).mock.calls[0][0]).toMatchObject({
+      id: 'fresh-look', name: 'Fresh look',
+    });
+
     dialog = await openPalette();
     expect(await within(dialog).findByRole('option', { name: /View · Fresh look/ })).toBeInTheDocument();
+  });
+
+  it('keeps the personal views and says so when the shared store is unreachable', async () => {
+    window.localStorage.setItem('ajm.test-instance.views', JSON.stringify([{
+      id: 'vendor-incident', name: 'Vendor incident', savedAt: 1,
+      filters: { ...defaultFilters, q: 'import' },
+    }]));
+    vi.mocked(listSharedViews).mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'The views store is down.'));
+    renderShell();
+    await jobsReady();
+
+    // Degrade, don't block: the personal view is still offered and the failure is named once.
+    expect(await screen.findByRole('button', { name: 'Vendor incident' })).toBeInTheDocument();
+    const toast = await screen.findByText('Shared views are unavailable');
+    expect(toast).toBeInTheDocument();
+    expect(screen.getByText(/The views store is down\./)).toBeInTheDocument();
   });
 
   it('opens a job from the palette without a second request', async () => {

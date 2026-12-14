@@ -81,8 +81,8 @@ export function AuditView({
         <div>
           <h1>Audit trail</h1>
           <p>
-            Writes, refusals, elevation, purge, holds, redrive, scheduling and audit verification are
-            appended under /var/aem-job-manager/audit.
+            Writes, refusals, elevation, purge, redrive and scheduling are appended under
+            /var/aem-job-manager/audit.
           </p>
           <p className="ajm-audit-note" data-audit-note="">
             Writes and refusals are recorded; successful reads are not (configurable).

@@ -117,6 +117,69 @@ groups either.
 broken thing and its fix. The same rows are the `AEM Job Manager readiness` Sling health check, so
 the platform health console and a monitoring probe see them too.
 
+## Topic scope (Phase 7, Gap #3)
+
+`operatorGroups` is global: an operator can act on every job the console lists. On an instance shared
+by several teams that is too broad — Team A can stop Team B's jobs. `topicOperatorGroups` narrows the
+*operators* by topic prefix, one entry per prefix:
+
+```text
+com/acme|acme-operators,acme-support
+com/other-vendor|other-operators
+```
+
+- The left of the `|` is a **Sling topic prefix**; the right is a comma-separated list of group ids.
+  Prefix matching is on the topic and respects the separator: `com/acme` covers `com/acme` and
+  `com/acme/import`, and never `com/acmex/import`. A prefix ending in `/` is the same rule as one
+  without.
+- When at least one entry is configured, an operator may only act on topics that match one of their
+  entries. An operator in none of the listed groups is scoped to **nothing** — every write is
+  refused with `TOPIC_NOT_PERMITTED`. That is deliberate: an unmapped operator must not fall back to
+  the global permission.
+- `adminGroups` members are unrestricted. Read access is not narrowed: topic scope limits *actions*,
+  not visibility, so an operator still sees every job and the refusal is per action.
+- No entries (the shipped default) keeps the previous global behaviour. The scope is carried in
+  `meta.model.json` as `capabilities.topicPrefixes`: `null` means unrestricted, and an empty array
+  means "scoped to nothing".
+- The entry format is strict on purpose. A line without `|`, without a prefix or without a group is
+  ignored rather than guessed at, so a typo cannot widen the scope.
+
+The refusal is the same decision the console renders: `blockedReasons.TOPIC_NOT_PERMITTED` on the
+job, HTTP `403` with `TOPIC_NOT_PERMITTED` from `POST /api/action`. Because the check lives in the one
+authorization path, a bulk request (or any other caller) cannot route around it.
+
+## Redacting sensitive job properties (Phase 9, Gap #5)
+
+Sling job properties regularly carry tokens, customer data or whole payloads. The console replaces the
+**values** of property names that match `redactPropertyPatterns` with `[REDACTED]` and keeps the
+**names**, so support can see which keys a job carried without seeing what they held.
+
+```json
+{ "redactPropertyPatterns": ["*token*", "*secret*", "*password*", "*passwd*", "*auth*token*",
+  "*authorization*", "*credential*", "*apikey*", "*api_key*", "*private*", "*customer*"] }
+```
+
+- Patterns are case-insensitive globs; `*` is the only wildcard and every other character is matched
+  literally, so a pattern such as `customer+id` matches that exact name instead of acting as a regex.
+  The whole name must match the pattern, so `*token*` matches anything containing "token" (including
+  `tokenCountHint`), `apiToken` matches that exact name only, and `*api*` is broader than either.
+- The listed defaults ship in the component and are replaced — not extended — when the key is set.
+  The built-in credential rule (password/secret/token/key/authorization/cookie/session/DSN and
+  similar) applies **on top of** the list, so an empty list does not start printing tokens.
+- The list is where the console writes. Redaction happens in the mapper, before the DTO exists, so
+  the job popup, `detail.model.json`, the CSV export and the quarantine (Parked) snapshot all show
+  `[REDACTED]`. There is no per-endpoint switch to forget.
+- The default uses `*auth*token*` and `*authorization*` rather than `*auth*`: a bare `*auth*` also
+  matched ordinary attribution names such as `author` and `authorEmail`. Authorization values remain
+  covered by the built-in rule, so narrowing the glob does not unmask a credential.
+- Restart-free: change the configuration in `/system/console/configMgr`; the next request uses it.
+- A quarantine **redrive** re-creates a job from the stored properties, so a redacted value is sent as
+  the literal `[REDACTED]`. Redaction is a display guarantee, not a reversible mask: a job whose
+  required credential was redacted cannot be redriven faithfully, and that is the intended trade-off.
+- Redaction does not reach a repository backup, a TarMK segment still holding the old value, or a
+  quarantine record captured before the pattern was configured. The quarantine `redact` endpoint is
+  what removes stored evidence.
+
 ## Environment identity (F5.3)
 
 `environmentId`, `regionId` and `environmentLabel` label the deployment:
@@ -198,7 +261,7 @@ There are six scheduled tasks. Four are registered **programmatically** with
 | `audit.AuditRetentionTask` | Sling Scheduler whiteboard | `0 30 3 * * ?`, `runOn=SINGLE` | Purges audit day buckets older than `auditRetentionDays` |
 | `service.RequestRetentionTask` | Sling Scheduler whiteboard | `0 15 * * * ?`, `runOn=SINGLE` | Deletes action idempotency records older than `requestRetentionHours` (default 24) |
 | `service.MetricsSamplerTask` | Programmatic (`scheduler.NOW(-1, interval)`) | `metricsIntervalSeconds` (default 60, clamped ≥ 15) | Calls `MetricsService.recordIfDue` so snapshots land without console traffic |
-| `service.ElevationExpiryTask` | Programmatic (`scheduler.NOW(300, 300)`) | Every 300 s | Clears a lapsed elevation record (properties only, the node stays) and audits `EXPIRED` |
+| `service.ElevationExpiryTask` | Programmatic (`scheduler.NOW(300, 300)`) | Every 300 s | Clears every lapsed per-user elevation record (properties only, the node stays) and audits one `EXPIRED` row per holder |
 | `service.QuarantineSamplerTask` | Programmatic (`scheduler.NOW(-1, 60)`) | Every 60 s | Captures terminal failures into quarantine and evicts expired / over-ceiling records (F2.5) |
 | `service.InstanceRegistration` | Programmatic (`scheduler.NOW(5, 900)`) | Every 900 s | Writes this instance's bundle version and tier to `/var/aem-job-manager/instances/<slingId>`; the doctor compares them to detect author/publish version skew |
 
@@ -220,7 +283,7 @@ The two newer tasks avoid the trap entirely by scheduling themselves with
 Use the programmatic form whenever the period is a runtime configuration value.
 
 Both programmatic tasks run on every pod; the single-writer guarantees live in the services
-(interval bucket for metrics, a single record node for elevation), not in the scheduler.
+(an interval bucket for metrics, one record node per user for elevation), not in the scheduler.
 
 ## Metrics sampling
 
@@ -271,7 +334,7 @@ that logger today: `grep 'api.request' error.log` finds nothing.
 What does still identify a request:
 
 - `audit.metadata.requestId` on every audit row — the action rows (`STOP`, `RETRY`, `REMOVE`,
-  `REQUEUE`, `SCHEDULE`), the `FORBIDDEN` refusal and the SIEM/webhook record. This is the only
+  `REQUEUE`, `SCHEDULE`), the `FORBIDDEN` refusal and the SIEM logger line. This is the only
   correlation id that exists in 1.0.
 - `audit.metadata.idempotencyKey`, when the client sent one.
 
@@ -302,7 +365,7 @@ those arrays. An unmapped sink or result folds into the reserved `other`/`unknow
 | `aem_jobmanager_api_calls_total` | counter | `operation`, `outcome`, `tier` |
 | `aem_jobmanager_api_duration_seconds_{sum,count,max}` | summary | `operation`, `outcome`, `tier` |
 | `aem_jobmanager_audit_writes_total` | counter | `result` = `ok` / `failed` |
-| `aem_jobmanager_sink_events_total` | counter | `sink` = `jcr`/`logger`/`webhook`/`other`, `result` = `sent` / `failed` / `dropped` / `unknown` |
+| `aem_jobmanager_sink_events_total` | counter | `sink` = `jcr`/`logger`/`other` (the retired `webhook` label is kept so existing series keep their cardinality), `result` = `sent` / `failed` / `dropped` / `unknown` |
 | `aem_jobmanager_sampler_present` | gauge | — (1 once the sampler has ticked; the timestamp series below is omitted while it has never run) |
 | `aem_jobmanager_sampler_last_success_timestamp_seconds` | gauge | — |
 | `aem_jobmanager_snapshot_last_write_timestamp_seconds` | gauge | — |
@@ -370,84 +433,37 @@ write.
 | --- | --- |
 | `jcr` | the existing `/var/aem-job-manager/audit` store, one commit per record |
 | `logger` | one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink` |
-| `webhook` | HMAC-signed POST, bounded queue + short retries, dropped counter |
 
 Write-ahead semantics: **the durable JCR commit is the record of truth.** When `jcr` is enabled (the
 shipped default), an action is refused if the `INTENT` row cannot be committed, whatever the side
-sinks said; a logger line or an enqueued webhook record is not a durable audit row and is never
-allowed to satisfy the gate. Sinks fan out strictly **after** a successful commit; their failures
-are counted per sink and surface as a health WARN, but they cannot change an action's outcome.
-Removing `jcr` from `auditSinks` is an explicit sink-only deployment: the surviving sinks become the
-only acknowledgement, and the console health check reports the durable store as FAIL while it is
-missing.
+sinks said; a logger line is not a durable audit row and is never allowed to satisfy the gate. Sinks
+fan out strictly **after** a successful commit; their failures are counted per sink and surface as a
+health WARN, but they cannot change an action's outcome. Removing `jcr` from `auditSinks` is an
+explicit sink-only deployment: the surviving sinks become the only acknowledgement, and the console
+health check reports the durable store as FAIL while it is missing.
 
-Webhook details:
+SIEM forwarding is the `logger` sink plus the platform's log forwarder: enable it, ship
+`io.github.rohithv16.aem.jobmanager.audit.sink` to Splunk/Sentinel, and keep `jcr` on for the
+durable store. There is no HTTP audit transport — the only outbound HTTP in this bundle is the
+notification relay (§Outbound notifications below).
 
-- Body: the audit JSON (`schemaVersion`, `created`, `action`, `actor`, `role`, `jobId`, `topic`,
-  `outcome`, `message`, `remoteIp`, `userAgent`, `durationMs`, `requestId`, `tier`, `regionId`,
-  `metadata`).
-- Headers: `X-AJM-Event: audit`, `X-AJM-Signature: sha256=<hex HMAC-SHA256 of the body>`,
-  and `X-AJM-Request-Id` when known.
-- The HMAC secret is **not** an OSGi property. Set the `AJM_WEBHOOK_SECRET` deployment variable (or
-  the `ajm.webhook.secret` framework/system property). Without a secret the sink refuses to send
-  and reports WARN; records are never posted unsigned.
-- `webhookTimeoutMs` (3 s), `webhookQueueSize` (500) and `webhookRetries` (2) bound the side channel.
-  A full queue increments `aem_jobmanager_sink_events_total{result="dropped"}` and the action still
-  completes. A sink that throws is caught by the dispatcher and never fails the action.
-- `auditSinkTimeoutMs` (default 2000) is enforced by the dispatcher: each `accept()` runs on a
-  bounded pool and a sink that exceeds the budget is counted `failed` and interrupted, so a
-  third-party synchronous sink cannot stall an action.
-- The health URL is reported as `scheme://host:port` only. Slack/Teams-style webhook URLs carry the
-  credential in the path, so the path is elided (`/…`), not echoed.
+`auditSinkTimeoutMs` (default 2000) is enforced by the dispatcher: each `accept()` runs on a
+bounded pool and a sink that exceeds the budget is counted `failed` and interrupted, so a
+third-party synchronous sink cannot stall an action.
 
 Sink health and last error are visible in `/api/diagnostics.model.json` (`sinks[]`) and in the
 console health rows.
 
-### Audit integrity operations (F7)
+### Audit retention (F7)
 
-**The seal key.** `auditKeySecret` ships as the placeholder `$[secret:JM_AUDIT_KEY]`. In AEM as a
-Cloud Service the platform substitutes it from the Cloud secret; locally it stays literal, so the
-console derives a **development** key from the Sling instance id, marks it `production:false` and
-logs that once at activation. Consequences to plan for:
+**The nightly task.** `AuditRetentionTask` (`0 30 3 * * ?`, single-runner) removes every day bucket
+older than `auditRetentionDays` and logs one line: `Audit retention complete: N day bucket(s), M
+record(s) removed; K bucket(s) failed`. A bucket Oak refuses to delete is counted in `K` and logged;
+the rest of the purge still runs. Administrators can purge earlier from the Audit view.
 
-- Set `JM_AUDIT_KEY` (Cloud secret / environment variable / `-Dajm.audit.key`) in every non-local
-  environment. `GET …/api/auditverify.model.json` reports `key.production`; a `false` there means the
-  seal is not an external anchor.
-- The key is never logged, never in the response and never written to the repository — only
-  `keyId` (a short fingerprint) is.
-- The development key is *derived*, not random, so a restart does not invalidate yesterday's seal.
-
-**The nightly task.** `AuditRetentionTask` (`0 30 3 * * ?`, single-runner) seals yesterday's bucket
-first, then purges buckets older than `auditRetentionDays`. Each purge writes a receipt and logs one
-line: `Audit retention complete: N day bucket(s), M record(s) removed; K bucket(s) blocked by a hold;
-receipt <id>`. A bucket covered by a legal hold is skipped and audited as `HOLD_BLOCKED`.
-
-**Verify runbook.** `GET …/api/auditverify.model.json?from=…&to=…`:
-
-| `status` | Means | Do |
-| --- | --- | --- |
-| `OK` | every chained row matches; the seal (if any) matches | nothing |
-| `UNCHAINED_ONLY` | every row predates the chain | nothing; the count is reported |
-| `BROKEN` | a record was edited, removed or reordered, or the seal disagrees | **preserve the repository** (do not purge, do not "fix" hashes), note `firstBreakDay` / `firstBreakIndex` / `firstBreakId`, then investigate |
-| `UNVERIFIABLE` | a seal exists but no key is available to check it | set the key; do not read this as OK |
-| `EMPTY` | no buckets in the range | check the range |
-
-There is no repair endpoint on purpose: rewriting a hash would destroy the evidence the chain exists
-to preserve. `POST` on the same resource seals a range (audited `AUDIT_SEAL`), which is what you do
-after an incident review, not after a break.
-
-**Receipts.** `GET …/api/audit.model.json` returns the newest receipts under `receipts[]`; the nodes
-live at `/var/aem-job-manager/receipts/<id>` and are outside the retention tree, so a receipt
-survives the purge it describes. `receiptHash` is SHA-256 over
-`receipt1 <id> <requestedFrom> <purgedTo> <buckets> <records> <actor> <chainHead> <blockedDays joined by comma>`
-separated by `\u0001`. Recompute it from the node to prove the receipt was not edited; it is not a
-signature (the console holds no private key, and the docs say so rather than implying one).
-
-**Holds.** `POST …/api/hold {"scope":"environment"}` stops every purge; `{"scope":"day","from":"…","to":"…"}`
-stops the buckets in the range. `DELETE …/api/hold?id=…` releases early (the node is kept with
-`releasedAt`/`releasedBy`). Both directions are audited. An environment hold also stops quarantine
-eviction, so the size ceiling can be exceeded while it is active — that is the point, and the
-eviction log says how many records it held back.
+**Tamper evidence** is the platform's job, not the repository's. Forward the NDJSON `logger` audit
+sink to your log platform (Splunk, Sentinel) and keep that copy as the record an auditor checks; the
+JCR rows under `/var/aem-job-manager/audit` are the operator-facing trail, not a WORM store.
 
 **Redaction.** `POST …/api/quarantine {"action":"redact","id":"…","reason":"…"}` clears
 `resultMessage`, `stack`, `logTail` and the properties map in place, audited `REDACT`. The response
@@ -455,7 +471,7 @@ states whether the node is versionable and repeats the caveat: a repository back
 contains the value.
 
 **Service-user split.** `/api/diagnostics.model.json` → `serviceUser.split[]` (resolved user per
-subservice) and `serviceUser.probes[]` (15 `hasPermission` checks executed as that user). All 15
+subservice) and `serviceUser.probes[]` (13 `hasPermission` checks executed as that user). All 13
 should be `ok:true`; a `false` means the shipped repoinit did not apply or the mapping is stale. A
 missing subservice is a FAIL, never a silent fallback.
 
@@ -467,8 +483,8 @@ by a GET), JobManager bounds, catalog size, snapshot freshness, an audit write p
 hints and the allowlisted effective settings. The audit probe is the same
 `session.hasPermission(ADD_NODE|SET_PROPERTY)` check the readiness doctor uses — it writes nothing,
 reports `residue: null`, and cannot PASS for a service user that would fail a real commit. The emitted key list is part of the response (`settingsKeys`);
-credential-bearing settings and the webhook secret are excluded by construction. Every string is
-redacted with the job-detail redactor.
+credential-bearing settings (Slack/Teams webhook URLs, notification recipient addresses) are
+excluded by construction. Every string is redacted with the job-detail redactor.
 
 ## Request store and elevation record
 
@@ -477,7 +493,7 @@ Two small stores live under `/var/aem-job-manager`, both written only by the ser
 | Path | Purpose |
 | --- | --- |
 | `/var/aem-job-manager/requests/<requestId>` | Idempotency record for `POST …/api/action`. Claimed `IN_PROGRESS` before the batch, completed `COMPLETED` with the serialised response. A replay returns the stored result; a claim older than 120 s is treated as abandoned so a dead pod cannot block the operator forever. `RequestRetentionTask` (hourly) deletes records older than `requestRetentionHours` (24) |
-| `/var/aem-job-manager/elevation` | The single break-glass record (`actor`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). `ElevationExpiryTask` clears its properties after the deadline and audits `EXPIRED`; the node is kept because deleting it needs `jcr:removeChildNodes` on `/var/aem-job-manager`, which the service users deliberately do not hold |
+| `/var/aem-job-manager/elevation/<sha256(userId)[0..40]>` | One break-glass record **per user** (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is the `userId` property and every read compares it, so a grant never applies to anyone else. `ElevationExpiryTask` clears each lapsed record's properties and audits one `EXPIRED` row per holder; the node is kept because deleting it needs `jcr:removeChildNodes` on `/var/aem-job-manager`, which the service users deliberately do not hold |
 | `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence (F2.5). `QuarantineSamplerTask` captures terminal failures every 60 s; `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records. The dedicated `quarantine` subtree is created and granted to the write service user by repoinit |
 
 Scheduled jobs have no store: `GET …/api/scheduled.model.json` reads
@@ -489,22 +505,41 @@ A request id that is reused for a different action or job set is refused with
 store cannot be written, the action is refused with `503 REQUEST_STORE_UNAVAILABLE` and nothing runs
 — an unguarded batch is worse than a refused one.
 
+### Break-glass elevation is per user
+
+`readOnlyMode` is the ceiling, and the elevation endpoint lifts it for one person, not for the
+instance. `POST …/api/elevation` writes a record under `/var/aem-job-manager/elevation/<hash of the
+user id>`; `/meta` and every capability matrix then answer for the caller's own record, so a
+colleague's live grant leaves everyone else in read-only mode. `DELETE …/api/elevation` ends your
+window; an administrator may end another user's with `DELETE …/api/elevation?user=<id>`.
+
+Two settings shape the grant:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `allowElevation` | `true` | `false` makes the endpoint answer `403 ELEVATION_DISABLED` and read-only a hard lock |
+| `elevationTicketPattern` | empty | Optional regex the ticket must match (`^(INC|CHG)-[0-9]+$`). Empty is no check; a non-matching ticket is `400 TICKET_INVALID`; an expression that does not compile is logged and disables the check |
+
+A record whose stored `userId` does not match the id being asked about is treated as no grant, and an
+unreadable store is never a grant either: the failure direction is closed.
+
 ## Outbound notifications (F8.11)
 
-Notifications are **off by default**. When enabled, every successful write - an action batch, a
-schedule cancel, a redrive, a legal hold, an elevation grant or revocation, an audit purge or seal -
-posts one redacted summary to each configured transport:
+There is **one** outbound pipeline — `ChatOpsRelay`. It is **on by default**, and **email is the
+default channel**; Slack and Teams are opt-in by filling in their webhook URL. Every successful
+write — an action batch, a schedule cancel, a redrive, an elevation grant or revocation, an audit
+purge — posts one redacted summary to each configured transport:
 
 | Transport | Configuration | What is sent |
 | --- | --- | --- |
-| Slack | `relaySlackWebhookEnv` names the deployment variable holding an incoming-webhook URL | `{"text": "..."}` |
-| Microsoft Teams | `relayTeamsWebhookEnv` names the deployment variable holding a **Workflows** incoming-webhook URL | the Workflows message envelope with one adaptive card |
-| Email | `relayEmailRecipients` lists addresses | a plain-text summary through the Day CQ Mail Service |
+| Email (**default**) | `relayEmailRecipients` lists addresses | a plain-text summary through the Day CQ Mail Service |
+| Slack | `relaySlackWebhookUrl` holds the incoming-webhook URL | `{"text": "..."}` |
+| Microsoft Teams | `relayTeamsWebhookUrl` holds a **Workflows** (Power Automate) URL | the Workflows message envelope with one adaptive card |
 
 ```json
 "relayEnabled": true,
-"relaySlackWebhookEnv": "AJO_RELAY_SLACK_WEBHOOK",
-"relayTeamsWebhookEnv": "AJO_RELAY_TEAMS_WEBHOOK",
+"relaySlackWebhookUrl": "",
+"relayTeamsWebhookUrl": "",
 "relayEmailRecipients": ["jobs-oncall@example.com"],
 "relayConsoleUrl": "",
 "relayTimeoutMs": 3000,
@@ -513,11 +548,16 @@ posts one redacted summary to each configured transport:
 "relayQueueSize": 100
 ```
 
-- **Slack.** Create an incoming webhook in the target channel and put its URL in the deployment
-  variable named by `relaySlackWebhookEnv`. The URL is a secret (the token is in the path) and is
-  never stored in OSGi configuration or returned by the API.
+Note: **Email is the default channel; set recipients to enable it.** Slack/Teams are opt-in.
+Webhook URLs belong in the OSGi config, preferably as `$[secret:NAME]` so the value comes from the
+Cloud secret and never appears in the config package.
+
+- **Slack.** Create an incoming webhook in the target channel and put its URL in
+  `relaySlackWebhookUrl`. The URL is a credential: the token is in the path. It is never returned by
+  the API — `relay.status()` reports presence only. Empty (or a value that still starts with `$[`,
+  meaning the placeholder was not substituted) leaves the transport off.
 - **Teams.** Office 365 connectors are retired. In the channel choose **Workflows → Post card in a
-  chat or channel**, copy the workflow's incoming-webhook URL into `relayTeamsWebhookEnv`, and use
+  chat or channel**, copy the workflow's incoming-webhook URL into `relayTeamsWebhookUrl`, and use
   that. The card is plain text: Workflows does not render interactive buttons reliably, so the
   console link is a line of text, not a button.
 - **Email.** Configure the **Day CQ Mail Service** (`com.day.cq.mailer.DefaultMailService`) with
@@ -528,6 +568,8 @@ posts one redacted summary to each configured transport:
 - **Link.** `relayConsoleUrl` sets the absolute console URL used in every summary. When it is
   empty, the URL is derived from the write request (scheme, host and the dashboard path), so a
   notification never points at another tier.
+- **HTTPS only.** A webhook URL is used only when it is `https`. `http` is accepted only for
+  `127.0.0.1`/`localhost` (tests). Anything else is logged once and the transport stays off.
 
 Delivery mechanics:
 
@@ -565,7 +607,6 @@ The author SDK writes to `crx-quickstart/logs/error.log`. The package logs under
 | `...service.MetricsServiceImpl` | Metric snapshot failures |
 | `...service.MetricsSamplerTask` | Sampling scheduled / rejected by the Sling Scheduler, sampler run failures |
 | `...service.ElevationExpiryTask` | Elevation expiry scheduled, and the `EXPIRED` transition |
-| `...service.EdgeProbe` | Anonymous-reachability probe failures (debug level) |
 
 Useful commands:
 
@@ -715,17 +756,17 @@ Every API response also sets `Cache-Control: no-store, private` and
 `X-Content-Type-Options: nosniff`. Headers protect users from a shared cache; they are not a
 substitute for the deny rules.
 
-### Anonymous reachability probe
+### Anonymous reachability, checked from outside
 
-Set `edgeProbeUrl` to the public URL of the API (for example
-`https://www.example.com/content/aem-job-manager/dashboard/jcr:content/api/list.model.json`) and the
-health endpoint reports what an unauthenticated caller would get:
+This console does **not** probe its own public URL. An Author JVM curling the CDN URL proves nothing
+behind IMS, a VPN or egress rules — the request may never leave the network, or may be refused by
+something other than the Dispatcher. Verify anonymity from outside AEM: a CI job or a synthetic
+check curls the Dispatcher URL without a session and expects a login redirect or a 401/403. A 2xx
+means the API is being served anonymously and the dispatcher filters need fixing.
 
-| Status | Meaning |
-|---|---|
-| `OK` | redirected to a login page, or refused (401/403) — the edge is protecting it |
-| `FAIL` | a 2xx: the API is being served anonymously. Fix the dispatcher filters |
-| `WARN` | unreachable, unconfigured, or a 5xx — proves neither protection nor exposure |
-| `SKIPPED` | no `edgeProbeUrl` configured |
-
-The probe never reports `OK` for an unreachable URL; "I could not check" is reported as `WARN`.
+```bash
+# CI: the only trustworthy check
+curl -s -o /dev/null -w '%{http_code}\n' \
+  https://www.example.com/content/aem-job-manager/dashboard/jcr:content/api/list.model.json
+# 200 = exposed; 302/401/403 = protected
+```

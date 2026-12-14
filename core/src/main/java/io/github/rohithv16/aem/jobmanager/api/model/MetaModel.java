@@ -121,17 +121,25 @@ public class MetaModel {
             features.put("requireReason", settings.requireReason());
             body.put("features", features);
             body.put("readOnlyMode", settings.readOnlyMode());
-            ElevationService.State elevationState = elevation == null ? null : elevation.active();
+            String caller = request.getResourceResolver() == null
+                    ? null : request.getResourceResolver().getUserID();
+            ElevationService.State elevationState = elevation == null || caller == null
+                    ? null : elevation.active(caller);
             Map<String, Object> elevationBody = new LinkedHashMap<>();
             elevationBody.put("allowElevation", settings.allowElevation());
             elevationBody.put("maxMinutes", settings.maxElevationMinutes());
             elevationBody.put("active", elevationState != null);
             elevationBody.put("id", elevationState == null ? null : elevationState.id());
-            elevationBody.put("actor", elevationState == null ? null : elevationState.actor());
+            // The holder is the caller: elevation is per user, so this block describes *your* grant.
+            elevationBody.put("userId", elevationState == null ? null : elevationState.userId());
             elevationBody.put("reason", elevationState == null ? null : elevationState.reason());
             elevationBody.put("ticket", elevationState == null ? null : elevationState.ticket());
             elevationBody.put("expiresAt", elevationState == null || elevationState.expiresAt() == null
                     ? null : elevationState.expiresAt().toString());
+            // The optional ticket rule is configuration the dialog needs: without it the operator
+            // learns the shape of a valid ticket only from a 400 after submitting.
+            java.util.regex.Pattern ticketPattern = settings.elevationTicketPattern();
+            elevationBody.put("ticketPattern", ticketPattern == null ? null : ticketPattern.pattern());
             body.put("elevation", elevationBody);
             // F7.5: the console can render the impersonation banner for the whole session from this
             // block, and the IMS binding is reported whether or not it is enforced.
@@ -152,13 +160,15 @@ public class MetaModel {
             body.put("environment", environmentBody);
             body.put("topology", deployment.topology(request.getResourceResolver()));
             // F8.11: the relay is outbound only; meta reports which transports are actually
-            // configured (a deployment variable may be unset), never a URL or a recipient.
+            // configured (an unresolved $[secret:] may still be in place), never a URL or a recipient.
             Map<String, Object> relayBody = new LinkedHashMap<>();
             Map<String, Object> relayStatus = relay == null ? Map.of() : relay.status();
             relayBody.put("enabled", settings.relayEnabled());
             relayBody.put("slack", Boolean.TRUE.equals(relayStatus.get("slackConfigured")));
             relayBody.put("teams", Boolean.TRUE.equals(relayStatus.get("teamsConfigured")));
             relayBody.put("email", Boolean.TRUE.equals(relayStatus.get("emailConfigured")));
+            // Which channel an operator should configure first: email, unless they opted into chat.
+            relayBody.put("emailDefault", Boolean.TRUE.equals(relayStatus.get("emailDefault")));
             body.put("relay", relayBody);
             response.setStatus(200);
             data = body;

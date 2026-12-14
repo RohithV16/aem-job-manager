@@ -242,7 +242,7 @@ class ExplainModelAemContextTest {
 
     @Test
     void theContextBlockReportsReadOnlyElevationAndImpersonation() {
-        when(elevation.active()).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
+        when(elevation.active(any())).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
                 null, java.time.Instant.now(), java.time.Instant.now().plusSeconds(600)));
 
         ExplainModel model = request(Map.of()).adaptTo(ExplainModel.class);
@@ -260,7 +260,7 @@ class ExplainModelAemContextTest {
     @Test
     void anElevationThatIsConfiguredOffIsNotReportedAsActive() {
         when(settings.allowElevation()).thenReturn(false);
-        when(elevation.active()).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
+        when(elevation.active(any())).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
                 null, java.time.Instant.now(), java.time.Instant.now().plusSeconds(600)));
 
         ExplainModel model = request(Map.of()).adaptTo(ExplainModel.class);

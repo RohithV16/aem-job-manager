@@ -3,6 +3,7 @@ package io.github.rohithv16.aem.jobmanager.api.support;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.Role;
+import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import org.apache.sling.event.jobs.Job;
@@ -27,7 +28,9 @@ import org.apache.sling.event.jobs.Job;
  * frozen console reports {@link #READ_ONLY} instead of blaming the operator's role - that was the
  * bug that made a read-only refusal look like a permissions problem. Role comes before the
  * per-action switches, and the switches come before the job's own state, because that is the order
- * the request is actually authorized in: request-level facts first, per-job facts last.</p>
+ * the request is actually authorized in: request-level facts first, per-job facts last. The topic
+ * scope ({@link #TOPIC_NOT_PERMITTED}) is a per-job fact: it needs the job's topic, so it is read
+ * after the state and before the action's own rules.</p>
  */
 public final class JobActionPolicy {
 
@@ -83,6 +86,11 @@ public final class JobActionPolicy {
     public static final String RERUN_NOT_ALLOWED = "RERUN_NOT_ALLOWED";
     /** The job's queue is suspended, so a clone would sit in a queue that is not processing now. */
     public static final String QUEUE_SUSPENDED = "QUEUE_SUSPENDED";
+    /**
+     * Phase 7 (Gap #3): the job's topic is outside the caller's configured topic scope. The caller
+     * may hold the operator role globally; their team simply does not own this topic.
+     */
+    public static final String TOPIC_NOT_PERMITTED = "TOPIC_NOT_PERMITTED";
 
     /** One action's verdict. {@code reason} is {@link #OK} when {@code allowed}. */
     public record Decision(Action action, boolean allowed, String reason) {
@@ -164,6 +172,12 @@ public final class JobActionPolicy {
         if ("UNKNOWN".equals(rawState)) {
             return Decision.deny(action, UNKNOWN_STATE);
         }
+        // Phase 7 (Gap #3): topic scope. It sits here, inside the one decision path, so the button
+        // the console renders, the DTO's allowedActions and the write endpoint's refusal cannot
+        // disagree. A null list is "unrestricted"; an empty one is "scoped to nothing" and denies.
+        if (capabilities == null || !TopicPolicy.allows(capabilities.topicPrefixes(), job.getTopic())) {
+            return Decision.deny(action, TOPIC_NOT_PERMITTED);
+        }
         if (settings != null && !settings.allowOotbOperations()
                 && catalog != null && !catalog.isCustom(job.getTopic())) {
             return Decision.deny(action, OOTB_PROTECTED);
@@ -228,6 +242,8 @@ public final class JobActionPolicy {
                     + "effects, which this console only allows when re-runs are explicitly enabled.";
             case QUEUE_SUSPENDED -> "The job's queue is suspended, so a new clone would not be "
                     + "processed now. Resume the queue first.";
+            case TOPIC_NOT_PERMITTED -> "Your team is not scoped to the topic of this job, so "
+                    + verb + " is not available.";
             default -> "The action is not available for this job.";
         };
     }

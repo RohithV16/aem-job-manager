@@ -28,14 +28,14 @@ public final class ApiResources {
     public static final String QUEUE = BASE + "/queue";
     /** F6.5: administrator-only self-diagnosis. */
     public static final String DIAGNOSTICS = BASE + "/diagnostics";
-    /** F7.2: administrator-only chain verification over a date range. */
-    public static final String AUDIT_VERIFY = BASE + "/auditverify";
-    /** F7.3: legal holds. GET lists, POST creates, DELETE releases. */
-    public static final String HOLD = BASE + "/hold";
     /** F7.4: why an action was refused, derived from the same gate the action uses. */
     public static final String EXPLAIN = BASE + "/explain";
     /** F7.4: the access attestation export (JSON or CSV). */
     public static final String ATTESTATION = BASE + "/attestation";
+    /** Gap #2: team-wide saved views. GET lists, POST saves, DELETE removes. */
+    public static final String VIEWS = BASE + "/views";
+    /** Gap #6: background bulk recovery. POST starts, GET polls, DELETE cancels. */
+    public static final String BULK = BASE + "/bulk";
 
     private ApiResources() {
     }

@@ -40,8 +40,6 @@ registration, and the endpoint's servlet or exporter answers the request.
 | `…/api/audit.model.json` | exporter (`AuditModel`) |
 | `…/api/audit.csv` | servlet, `resourceTypes=…/api/audit`, `extensions=csv` |
 | `POST …/api/audit` | servlet, `resourceTypes=…/api/audit`, `methods=POST` (purge) |
-| `…/api/auditverify.model.json` | resource-type servlet (`GET` / `POST`: verify / seal) |
-| `…/api/hold` | resource-type servlet (`GET` / `POST` / `DELETE`) |
 | `…/api/explain.model.json` | exporter (`ExplainModel`) |
 | `…/api/attestation.model.json` / `.csv` | resource-type servlet (`GET`, JSON or CSV) |
 | `…/api/quarantine` | resource-type servlet (`GET` / `POST`) |
@@ -53,8 +51,8 @@ registration, and the endpoint's servlet or exporter answers the request.
 | `…/api/elevation` | resource-type servlet (`POST` / `DELETE`) |
 
 Every endpoint requires an authenticated AEM session. Most require at least the viewer role; the
-audit, hold, attestation, diagnostics, quarantine-read and chain-verify surfaces require the
-administrator role (each section states its gate). All responses are JSON unless stated otherwise.
+audit, attestation, diagnostics and quarantine-read surfaces require the administrator role
+(each section states its gate). All responses are JSON unless stated otherwise.
 Errors use:
 
 ```json
@@ -76,7 +74,8 @@ Returns everything the shell needs before its first query:
   "generatedAt": "2026-12-10T01:12:46Z",
   "csrfTokenUrl": "/libs/granite/csrf/token.json",
   "user": { "id": "jdoe", "role": "operator" },
-  "capabilities": { "role": "operator", "canStop": true, "...": "..." },
+  "capabilities": { "role": "operator", "canStop": true, "...": "...",
+                    "topicPrefixes": ["com/acme"] },
   "topics": [{ "topic": "com/mandg/import", "label": "Import", "vendorId": "oag" }],
   "vendors": [],
   "defaults": { "scope": "custom", "limit": 100 },
@@ -128,11 +127,14 @@ UI.
 `allowedActions` and every write. A viewer therefore receives `"stop": false` even when read-only
 mode is off. Do not recompute it from `capabilities` and the configuration.
 
-`relay` (F8.11) reports which outbound transports are configured: `slack`, `teams` and `email`.
+`relay` (F8.11) reports which outbound transports are configured: `slack`, `teams` and `email`,
+plus `emailDefault: true` naming the channel an operator should configure first.
 It never returns a webhook URL, a recipient address or a credential — a webhook path carries the
 token. `enabled` is the master switch; a transport is only used when it is also individually
-configured. Delivery is asynchronous and one-way: the response to a write never waits for it, and
-no inbound chat endpoint exists. See [operations.md](operations.md#outbound-notifications-f811).
+configured. Notifications are on by default and **email is the default channel**; Slack and Teams
+are opt-in by setting their URL in OSGi. Delivery is asynchronous and one-way: the response to a
+write never waits for it, and no inbound chat endpoint exists. See
+[operations.md](operations.md#outbound-notifications-f811).
 
 `Cache-Control: no-store, private`.
 
@@ -149,12 +151,6 @@ Monitor on `status` (or the HTTP code); the payload carries
 {
   "status": "UP", "version": "1.0.0", "instanceId": "fb85589d-...",
   "jobManagerAvailable": true, "uptimeMs": 2587141,
-  "edge": {
-    "status": "SKIPPED",
-    "url": null,
-    "detail": "No edgeProbeUrl is configured, so anonymous reachability was not checked.",
-    "checkedAt": 1765424000000
-  },
   "environment": { "id": "prod-eu", "region": "eu", "label": "Prod EU",
                    "configured": true, "unresolved": false, "detail": "..." },
   "topology": { "profile": "sdk", "tier": "author", "...": "..." },
@@ -181,17 +177,10 @@ not prove the platform) and `versions` (author and publish disagree on the bundl
 is `PASS`, `WARN`, `FAIL` or `SKIP`, with a fix for anything that is not `PASS`. The same rows are
 exposed as the `AEM Job Manager readiness` Sling health check.
 
-`edge` is the anonymous-reachability probe (F1.8). `edgeProbeUrl` is empty by default, so the probe
-reports `SKIPPED`. With a URL configured it requests that URL without a session and reports:
-
-| `edge.status` | Meaning |
-| --- | --- |
-| `OK` | a login redirect or a 401/403: the edge is protecting the API |
-| `FAIL` | a 2xx: the API is being served anonymously. The console shows a dismissible banner |
-| `WARN` | unreachable, a 5xx, or a redirect that does not look like a login page: proves neither |
-| `SKIPPED` | no `edgeProbeUrl` configured |
-
-The probe is cached for 60 seconds server-side; the console caches the response for five minutes.
+`edge` is **not reported**. Anonymous reachability is verified from outside AEM — a CI job or a
+synthetic check curls the Dispatcher URL without a session — because an Author JVM behind IMS, a VPN
+or egress rules cannot prove anything about the edge. The About panel explains the check; see
+[operations.md](operations.md#anonymous-reachability-checked-from-outside).
 
 ## `GET …/api/list.model.json`
 
@@ -387,10 +376,12 @@ Reason codes (stable, do not translate them client-side — map them to text):
 | `STATE_NOT_STOPPABLE` | Stop needs `ACTIVE`/`QUEUED`; retry needs the `FAILED` or `STOPPED` bucket. |
 | `TERMINAL` | Remove/Requeue need a finished job; this one is still active or queued. |
 | `RETRIES_EXHAUSTED` | `retryCount >= numberOfRetries`, or Sling reported `GIVEN_UP`. |
+| `TOPIC_NOT_PERMITTED` | The job's topic is outside the caller's `topicOperatorGroups` scope. Decided per job, after the state and before the action's own rules; administrators are never scoped. |
 
 The same codes are returned by `POST …/api/action`: a request-level refusal is a `403` whose `error.code`
 is `READ_ONLY`, `ROLE_TOO_LOW` or `ACTION_DISABLED`, and a per-job refusal carries the code in
-`results[].reason`. Nothing has to be inferred from a message.
+`results[].reason`. A `TOPIC_NOT_PERMITTED` refusal is a **403** with the code in `results[].reason`,
+the same bucket as `OOTB_PROTECTED`: the caller's role is not in question, their scope is.
 
 ### Requeue lineage (F2.1)
 
@@ -458,6 +449,13 @@ audit event when `auditReadOperations` is enabled (off by default).
 The line format those phase markers use, and how a job writes one, is documented in
 [phase-log-format.md](phase-log-format.md).
 
+The list CSV (`list.csv`) carries no job properties, so redaction does not change it.
+
+A detail's `properties` map is redacted at the mapper: a property whose name matches
+`redactPropertyPatterns` (or the built-in credential rule) keeps its name and its value is the
+literal `[REDACTED]`. Because the CSV, the JSON and the console all read the same DTO, no export
+path can return the value. See `docs/operations.md` for the patterns.
+
 ## `GET …/api/stats.model.json`
 
 Returns `overall` counters, `topics`, `history` snapshots and a small `health` block. Used by the KPI
@@ -475,7 +473,7 @@ Administrator only.
 | Parameter | Meaning |
 | --- | --- |
 | `from`, `to` | `yyyy-MM-dd`; defaults to the last 7 days |
-| `action` | `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `HOLD_CREATED`, `HOLD_BLOCKED`, `HOLD_RELEASED`, `REDACT`, `REDACTED`, `AUDIT_VERIFY`, `AUDIT_SEAL` |
+| `action` | `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `REDACT`, `REDACTED` |
 | `actor` | Case-insensitive substring of the actor id |
 | `jobId` | Exact job id |
 | `outcome` | `OK`, `INTENT`, `PARTIAL`, `BLOCKED`, `STOPPED`, `STOP_REQUESTED`, `RETRIED`, `REMOVED`, `REQUEUED`, `CONFLICT`, `FORBIDDEN`, `ERROR`, `NOT_FOUND` |
@@ -484,30 +482,21 @@ Administrator only.
 
 The range is clamped to 90 days and records are read from newest to oldest.
 
-Every record now also carries the F7 fields (additive; an older client ignores them):
+Every record also carries the F7.5 identity fields:
 
 | Field | Meaning |
 | --- | --- |
-| `prevHash`, `recordHash` | F7.2 chain: the previous record's hash in the same day bucket and this record's SHA-256 over the canonical field set. `null` on a row written before the chain existed. |
-| `chainStatus` | `CHAINED` or `UNCHAINED` (a legacy row). |
 | `authenticatedAs` | F7.5: the principal the credential belongs to. |
 | `effectiveUser` | F7.5: the repository user the request ran as. Equal to `authenticatedAs` except while impersonating. |
 
-The response also carries the integrity state (F7.2/F7.3):
+Rows written by an older build may still carry `prevHash`/`recordHash`/`chainStatus` properties in
+the repository; they are not read and not returned.
+
+The response body:
 
 ```json
 {
   "records": [], "total": 0, "truncated": false,
-  "chainHead": "3cecb8e27c3b",
-  "chain": { "head": "3cecb8e27c3b", "sealedDay": "2026-12-10", "sealStatus": "SEALED",
-             "sealKeyId": "k-1a2b3c4d",
-             "verifyEndpoint": "/apps/aem-job-manager/content/dashboard/jcr:content/api/auditverify.model.json?from=2026-09-01&bucket=day" },
-  "receipts": [ { "id": "…", "buckets": 2, "records": 44, "actor": "admin",
-                  "requestedFrom": "2026-09-12", "purgedTo": "2026-09-11",
-                  "chainHead": "…", "blocked": 0, "blockedDays": [], "receiptHash": "…" } ],
-  "holds": [ { "id": "…", "scope": "day", "from": "2026-11-03", "to": "2026-11-05",
-               "reason": "…", "actor": "admin", "until": null, "active": true,
-               "indefinite": true, "blocksToday": false } ],
   "generatedAt": "…"
 }
 ```
@@ -523,8 +512,8 @@ record an `EXPORT` audit event when `auditExports` is enabled.
 Successful reads are **not** audited by default. Opening a job detail writes a `VIEW` event and
 listing jobs writes a `LIST` event only when `auditReadOperations` is `true`; with the shipped
 default (`false`) both are counted in `metrics.prom` and no JCR row is written, because at
-10-1000 operators the read rows bury the writes. Writes, refusals, elevation, purge, holds,
-redrive, schedule/cancel, audit verification and quarantine reads are always recorded.
+10-1000 operators the read rows bury the writes. Writes, refusals, elevation, purge, redrive,
+schedule/cancel and quarantine reads are always recorded.
 
 ## `POST …/api/audit`
 
@@ -538,91 +527,17 @@ window is never shorter than it. The body is optional:
 A `days` value may still be sent for compatibility, but it cannot lower the window: the server takes
 `max(auditRetentionDays, days)`. **The console sends no `days`** and states
 `limits.auditRetentionDays` in the confirmation, so the dialog and the deletion always describe the
-same window. The response reports the number actually used, what a legal hold refused, and the
-receipt that survives retention:
+same window. The response reports the number actually used and any bucket Oak refused to delete:
 
 ```json
 {
   "removedBuckets": 3, "removedRecords": 41,
-  "blockedBuckets": 1, "blockedDays": ["2026-11-03"],
-  "olderThanDays": 90, "auditRecorded": true,
-  "receipt": { "id": "1796987700205-16e4edd5", "hash": "a9fd34304071…" },
-  "receiptWritten": true
+  "failedBuckets": 0,
+  "olderThanDays": 90, "auditRecorded": true
 }
 ```
-
-F7.3: every expired day bucket is checked against the active legal holds **before** it is deleted. A
-held bucket is skipped, the refusal is written as `HOLD_BLOCKED` (with `holdId`, `day`,
-`retentionDays`) and the purge answers `207`-style facts in the body rather than pretending it
-finished. The receipt is written after the delete commits, under
-`/var/aem-job-manager/receipts`, which retention never scans.
 
 Requires `Content-Type: application/json` and `CSRF-Token`.
-
-## `GET …/api/auditverify.model.json` (F7.2)
-
-Administrator only. Verifies the hash chain over a range and reports the first divergence.
-
-| Parameter | Meaning |
-| --- | --- |
-| `from`, `to` | `yyyy-MM-dd`; `to` defaults to today, `from` to 7 days before `to` |
-
-```json
-{
-  "verification": {
-    "status": "OK", "from": "2026-12-10", "to": "2026-12-11",
-    "buckets": 2, "rows": 245, "chained": 10, "unchained": 235,
-    "firstBreakDay": null, "firstBreakIndex": null, "firstBreakReason": null,
-    "keyId": "dev-2b2c7109", "productionKey": false,
-    "bucketList": [ { "day": "2026-12-11", "status": "OK", "rows": 153,
-                      "chained": 10, "unchained": 143, "head": "8ae7508cbc7c",
-                      "sealStatus": "SEALED_PREFIX" } ],
-    "notes": [ "…" ], "generatedAt": "…"
-  },
-  "key": { "configured": true, "resolved": true, "keyId": "dev-2b2c7109",
-           "production": false, "source": "dev-derived" },
-  "whatItProves": "…", "whatItDoesNotProve": "…",
-  "head": "8ae7508cbc7c"
-}
-```
-
-`status` is one of `OK`, `BROKEN`, `UNCHAINED_ONLY` (every row predates the chain — **not**
-tampering), `UNVERIFIABLE` (a seal exists but no key is available) or `EMPTY`. A break reports the
-day, the index inside that bucket, the record id, the reason (`RECORD_HASH_MISMATCH`,
-`PREV_HASH_MISMATCH`, `MISSING_RECORD_HASH`, `SEAL_MISMATCH`, `SEAL_HEAD_MISMATCH`,
-`SEALED_RECORDS_MISSING`) and the expected/actual hash. The verification is itself audited as
-`AUDIT_VERIFY`.
-
-## `POST …/api/auditverify.model.json` (F7.2)
-
-Administrator only. Seals the chained buckets in the range now (the nightly task seals yesterday).
-Same gates as every write: tier, CSRF, effective write mode, and an `AUDIT_SEAL` INTENT row first.
-
-```json
-{ "from": "2026-12-11", "to": "2026-12-11" }
-```
-
-```json
-{ "sealed": [ { "day": "2026-12-11", "sealed": true, "count": 21,
-                "head": "85591f9aa0c6", "keyId": "dev-2b2c7109", "hmac": "d529ee855912…" } ],
-  "auditSealEnabled": true, "key": { "production": false } }
-```
-
-A bucket with no chained rows is reported `sealed:false` rather than sealed empty.
-
-## `…/api/hold` (F7.3)
-
-Administrator only. Legal holds, audited in both directions.
-
-| Method | Effect |
-| --- | --- |
-| `GET` | `{"holds":[…],"blockedToday":false,"environmentHold":false,"generatedAt":"…"}` |
-| `POST` | Create. `{"scope":"environment"\|"day","from":"yyyy-MM-dd","to":"yyyy-MM-dd","reason":"…","days":7}` |
-| `DELETE ?id=…` | Release early. The node is kept with `releasedAt`/`releasedBy`, so the hold having existed stays visible. |
-
-`days` sets an expiry; omit it for an indefinite hold. An environment hold blocks every purge path;
-a day hold blocks the buckets in its range. `POST` and `DELETE` write `HOLD_CREATED` /
-`HOLD_RELEASED` (INTENT then outcome) and obey the read-only switch.
 
 ## `GET …/api/explain.model.json` (F7.4)
 
@@ -807,19 +722,24 @@ The response carries the new state and the recomputed capabilities, because enab
 
 ```json
 { "changed": true,
-  "elevation": { "active": true, "id": "1765423999000", "actor": "admin", "reason": "...",
+  "elevation": { "active": true, "id": "1765423999000", "userId": "admin", "reason": "...",
                  "ticket": "CHG-1234", "grantedAt": "2026-12-11T02:46:39Z",
                  "expiresAt": "2026-12-11T03:16:39Z" },
   "capabilities": { "role": "admin", "canStop": true, "writable": true, "readOnlyMode": true } }
 ```
 
-`DELETE` answers `{"changed": true|false, "elevation": null, "capabilities": {…}}`. Both are audited
-as `ELEVATION` with `INTENT` and `OK` records. With `allowElevation=false` both answer
-`403 ELEVATION_DISABLED`.
+With `elevationTicketPattern` configured, a ticket that does not match is refused with
+`400 TICKET_INVALID` and writes stay off.
 
-The grant is instance-wide: while it is live, every operator may write. Every write made in that
-window carries the grant's `id` as `elevation` and the granting user as `elevationActor` in its audit
-metadata, so a break-glass write is attributable without correlating timestamps.
+`DELETE` answers `{"changed": true|false, "elevation": null, "capabilities": {…}}` and revokes the
+**caller's** grant. An administrator may revoke a colleague's window with `DELETE …?user=<id>`; any
+other caller asking for another user is `403 FORBIDDEN`. Both methods are audited as `ELEVATION` with
+`INTENT` and `OK` records. With `allowElevation=false` both answer `403 ELEVATION_DISABLED`.
+
+The grant belongs to the caller: while it is live **that user** may write, and no other session
+becomes writable. Every write made in the window carries the grant's `id` as `elevation` and the
+holder as `elevationActor` in its audit metadata, so a break-glass write is attributable without
+correlating timestamps.
 
 ## `GET …/api/scheduled.model.json` (F2.6)
 
@@ -879,7 +799,7 @@ WARN; the `console` check can be CRITICAL, the `platform` check cannot.
 ## `GET …/api/metrics.model.json` and `…/api/metrics.prom` (F6.1)
 
 The console's own counters. What is recorded today: audit sink deliveries
-(`aem_jobmanager_sink_events_total`), audit writes, the webhook queue rejections and the
+(`aem_jobmanager_sink_events_total`), audit writes, the notification relay's queue rejections and the
 sampler/snapshot freshness gauges — each incremented by the component that does the work.
 
 **Not recorded today:** `aem_jobmanager_api_calls_total{operation,outcome,tier}` and the
@@ -959,9 +879,9 @@ with `checks[]` rows (`PASS` / `WARN` / `FAIL` / `UNKNOWN`, each with a `fix`), 
 - `csrf` is reported as `SKIP` in `checks[]`: enforcement is the Granite filter plus
   `RequestGuard`, and a read-only report does not exercise either.
 - `sinks[]` — per-sink health and last error (no secrets).
-- `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. The
-  webhook HMAC secret is not a configuration value and is never emitted; the sink reports
-  `secretConfigured` instead.
+- `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. Slack
+  and Teams webhook URLs and notification recipient addresses are never emitted; the health rows
+  report presence only.
 - `redaction` — every emitted string goes through the same `JobMapper.redactText` the job detail
   uses. OSGi configuration is not dumped.
 
@@ -969,7 +889,7 @@ with `checks[]` rows (`PASS` / `WARN` / `FAIL` / `UNKNOWN`, each with a `fix`), 
 
 A request id is resolved for every write and stamped into the audit record's
 `metadata.requestId` — every action row (`STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE`), the
-`FORBIDDEN` refusal and the SIEM/webhook record — so one grep connects the console row to the audit
+`FORBIDDEN` refusal and the SIEM logger line — so one grep connects the console row to the audit
 trail. The value is either the client's `X-AJM-Request-Id` when it matches
 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`, or a fresh UUID; anything else is discarded and replaced. The
 client's idempotency key is recorded alongside it as `metadata.idempotencyKey`.

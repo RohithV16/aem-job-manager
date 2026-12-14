@@ -3,8 +3,6 @@ package io.github.rohithv16.aem.jobmanager.service;
 import io.github.rohithv16.aem.jobmanager.util.FailureFingerprint;
 
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
-import io.github.rohithv16.aem.jobmanager.audit.LegalHold;
-import io.github.rohithv16.aem.jobmanager.audit.LegalHoldService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.wcm.testing.mock.aem.junit5.AemContext;
@@ -58,7 +56,6 @@ class QuarantineStoreTest {
     private JobManagerSettings settings;
     private JobManager jobManager;
     private TopicCatalog catalog;
-    private LegalHoldService holds;
     private ResourceResolver resolver;
 
     @BeforeEach
@@ -76,7 +73,6 @@ class QuarantineStoreTest {
         catalog = mock(TopicCatalog.class);
         when(catalog.label(anyString())).thenReturn("Import");
         when(catalog.isOperable(anyString())).thenReturn(true);
-        holds = mock(LegalHoldService.class);
 
         resolver = serviceResolver();
         service = new QuarantineServiceImpl();
@@ -84,7 +80,6 @@ class QuarantineStoreTest {
         inject("settings", settings);
         inject("jobManager", jobManager);
         inject("catalog", catalog);
-        inject("holds", holds);
     }
 
     // --- capture -------------------------------------------------------------------------------
@@ -356,22 +351,6 @@ class QuarantineStoreTest {
         service.evict();
 
         assertNull(resolver.getResource(BASE + "/" + id), "an expired record is gone");
-    }
-
-    @Test
-    void aRecordCoveredByALegalHoldSurvivesEviction() {
-        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
-        String id = recordId(records());
-        Resource node = resolver.getResource(BASE + "/" + id);
-        node.adaptTo(ModifiableValueMap.class).put("captured",
-                Date.from(Instant.now().minusSeconds(20L * 24 * 3600)));
-        when(holds.blockFor(any(LocalDate.class))).thenReturn(new LegalHold("hold-1",
-                LegalHold.SCOPE_ENVIRONMENT, null, null, "litigation", "admin", Instant.now(), null));
-
-        service.evict();
-
-        assertNotNull(resolver.getResource(BASE + "/" + id),
-                "a hold beats quarantine retention too");
     }
 
     @Test

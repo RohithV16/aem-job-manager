@@ -1,6 +1,6 @@
 {
   "generatedFrom": "core/src/main/java/io/github/rohithv16/aem/jobmanager/model/JobDtos.java",
-  "measuredOn": "2026-12-12",
+  "measuredOn": "2026-12-13",
   "dtos": [
     {
       "dto": "Topic",
@@ -76,7 +76,8 @@
         "requeuedAs",
         "site",
         "owner",
-        "slaBreached"
+        "slaBreached",
+        "orphaned"
       ]
     },
     {
@@ -137,7 +138,8 @@
         "canViewAudit",
         "canPurgeAudit",
         "readOnlyMode",
-        "writable"
+        "writable",
+        "topicPrefixes"
       ]
     },
     {
@@ -209,10 +211,7 @@
         "durationMs",
         "metadata",
         "authenticatedAs",
-        "effectiveUser",
-        "prevHash",
-        "recordHash",
-        "chainStatus"
+        "effectiveUser"
       ]
     },
     {
@@ -296,7 +295,6 @@
       ],
       "tsExtras": [
         "console",
-        "edge",
         "environment",
         "readiness",
         "tier",
@@ -385,31 +383,33 @@
         "horizonDays",
         "note"
       ]
+    },
+    {
+      "dto": "BulkStatus",
+      "ts": "BulkStatus",
+      "fields": [
+        "id",
+        "action",
+        "status",
+        "total",
+        "processed",
+        "applied",
+        "skipped",
+        "failed",
+        "createdBy",
+        "createdAt",
+        "finishedAt",
+        "message"
+      ]
     }
   ],
   "excluded": [
-    {
-      "dto": "PurgeReceipt",
-      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
-    },
     {
       "dto": "PurgeOutcome",
       "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
     },
     {
-      "dto": "AuditVerifyBucket",
-      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
-    },
-    {
-      "dto": "AuditVerify",
-      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
-    },
-    {
       "dto": "ActionRequest",
-      "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
-    },
-    {
-      "dto": "LegalHoldView",
       "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed"
     },
     {
@@ -419,6 +419,10 @@
     {
       "dto": "Notice",
       "reason": "consumed inline as the ListResponse.notice shape in types.ts; a named interface would duplicate the record for one object"
+    },
+    {
+      "dto": "BulkRequest",
+      "reason": "Request body only: the SPA builds it inline in api/client.ts and never reads a response of this shape, so there is no interface to drift."
     }
   ]
 }

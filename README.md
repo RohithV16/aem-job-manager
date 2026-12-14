@@ -46,22 +46,24 @@ The table below summarises by phase and names the evidence for each area, becaus
 
 | Phase | What it adds | Verified by |
 | --- | --- | --- |
-| 1 — Correctness and safety floor | Real `slingState` beside the failure bucket; one `JobActionPolicy` for button, API and executor; stop outcomes observed, not assumed; state filters pushed to Sling query types; `dryRun` + `requestId`; break-glass elevation; traffic-independent metrics sampler; dispatcher deny fragment and edge probe | Live AEM SDK smoke, core JUnit suite, servlet harness (CSRF, role, 207, replay) |
+| 1 — Correctness and safety floor | Real `slingState` beside the failure bucket; one `JobActionPolicy` for button, API and executor; stop outcomes observed, not assumed; state filters pushed to Sling query types; `dryRun` + `requestId`; break-glass elevation; traffic-independent metrics sampler; dispatcher deny fragment | Live AEM SDK smoke, core JUnit suite, servlet harness (CSRF, role, 207, replay) |
 | 2 — Triage at scale | Requeue lineage + duplicate guard; “why is this not running” (`queueState`); keyset cursor; failure clustering by fingerprint; quarantine + redrive; one-shot scheduled retries | Servlet/unit tests for cursor, clustering, quarantine caps and scheduling; live SDK capture |
 | 3 — UX, navigation, accessibility | Deep-linkable routes; sidebar views with live counts; saved views; page-by-page paging; table keyboard model; honest selection; job popup plus deep-linked detail page; command palette; live regions and focus repair | Frontend Vitest suite, browser keyboard walkthrough, axe/Playwright specs (outside `mvn verify`) |
 | 4 — Motion | Motion tokens and preference; changed-since-poll tint; progress interpolation; overlay enter/exit; bulk-bar reveal; non-hijacking log tail | 240 ms motion-budget test that fails on a hard-coded duration; `canAnimate()` false at subtle/off/reduced; visual specs outside the reactor |
 | 5 — Enterprise adoptability | Bring-your-own groups + readiness doctor; topology probe; environment identity; tier detection + capability descriptor; ownership registry | Unit tests for the descriptor, a forced-tier live check (`topologyOverride=publish`), live readiness rows |
-| 6 — Observability | Self-instrumentation; structured logs + correlation id; tagged health checks; queue board + wait SLO; diagnostics endpoint; pluggable sinks (JCR/NDJSON/HMAC webhook) | Endpoint tests, live mock webhook delivery, diagnostics probes, health status mapping |
-| 7 — Audit and access hardening | Four-way service-user split; SHA-256 audit chain + HMAC seal; legal holds, purge receipts, redaction; permission explainer + attestation; IMS org binding and impersonation rows | 15 `hasPermission` probes run as each user, tamper test that fails at the edited record, live range verify and seal |
+| 6 — Observability | Self-instrumentation; structured logs + correlation id; tagged health checks; queue board + wait SLO; diagnostics endpoint; audit sinks (JCR + NDJSON logger) | Endpoint tests, live mock Slack/Teams delivery, diagnostics probes, health status mapping |
+| 7 — Audit and access hardening | Four-way service-user split; append-only audit store with NDJSON forwarding; redaction; permission explainer + attestation; IMS org binding and impersonation rows | 13 `hasPermission` probes run as each user, retention tests, contract tests for the audit page |
 | 8 — Quality gates and notifications | Coverage ratchet; servlet harness + ArchUnit; DTO↔TS contract; Playwright E2E; axe + visual regression; load/soak profile; determinism and flake quarantine; three-stage release gate + rollback drill; outbound Slack/Teams/email notifications after every write | CI gates, recorded rollback drill `20261211T121426Z-6354`, contract test, notification unit tests |
 
 ### What the build does not claim
 
-- The audit chain is **tamper-evident, not tamper-proof**. The optional HMAC seal or an off-instance
-  copy is what raises the bar; a principal who can write `/var/aem-job-manager/audit` can recompute
-  an unkeyed chain.
-- **Notifications are one-way and opt-in.** Slack, Teams and email are outbound only; there is no
-  inbound chat command, and delivery never blocks or fails the write that triggered it.
+- The audit trail is **append-only, not tamper-proof**. A principal who can write
+  `/var/aem-job-manager/audit` can edit a row in place; forwarding the NDJSON sink to an off-instance
+  log store is what makes an edit detectable.
+- **Notifications are one-way, on by default, and email-first.** Slack, Teams and email are outbound
+  only; there is no inbound chat command, and delivery never blocks or fails the write that
+  triggered it. Email is the default channel (set `relayEmailRecipients`); Slack and Teams are
+  opt-in by setting their webhook URL in OSGi.
 - The **publish tier is detected, not shipped.** No `config.publish` is packaged: the console is an
   author tool. The tier probe and the `403 TIER_READ_ONLY` write gate are unit-tested and can be
   exercised with `topologyOverride=publish`, but no publish instance ran in this build.
@@ -192,9 +194,9 @@ history to open. A job detail is fetched from:
 ```
 
 The dashboard must be installed as `aem-job-manager.all` so the page has the `jcr:content/api`
-resources. There are 17 of them: `meta`, `health`, `stats`, `metrics`, `diagnostics`, `queue`,
-`list`, `detail`, `explain`, `audit`, `auditverify`, `attestation`, `action`, `elevation`, `hold`,
-`quarantine`, `scheduled` (listed with verbs in [docs/api.md](docs/api.md)). Reinstalling only the
+resources. There are 15 of them: `meta`, `health`, `stats`, `metrics`, `diagnostics`, `queue`,
+`list`, `detail`, `explain`, `audit`, `attestation`, `action`, `elevation`, `quarantine`,
+`scheduled` (listed with verbs in [docs/api.md](docs/api.md)). Reinstalling only the
 core bundle leaves the UI without those resources.
 
 ## Permissions
@@ -249,8 +251,6 @@ All endpoints are resources under `/apps/aem-job-manager/content/dashboard/jcr:c
 | GET | `audit.model.json` | Audit records (administrators) |
 | GET | `audit.csv` | Audit export as CSV (administrators) |
 | POST | `audit` | Purge audit buckets (administrators) |
-| GET / POST | `auditverify.model.json` | Verify a chain range; `POST` seals it (administrators) |
-| GET / POST / DELETE | `hold` | List, create or release a legal hold (administrators) |
 | GET | `explain.model.json` | Why an action would be refused, from the same policy gate |
 | GET | `attestation.model.json` / `.csv` | Point-in-time access attestation (administrators) |
 | GET / POST | `quarantine` | List/read the Parked store (administrator); redrive or redact |
@@ -339,11 +339,11 @@ Start with the [documentation index](docs/README.md), then:
 - **Recipes** — [Add an API endpoint](docs/adding-an-api-endpoint.md),
   [Add a service](docs/adding-a-service.md)
 - [Architecture](docs/architecture.md), [modules](docs/modules.md) and the
-  [editable diagram](docs/diagrams/architecture.drawio)
+  [editable diagram](docs/diagrams/01-architecture.drawio)
 - [HTTP API](docs/api.md) and [library consumers](docs/library-consumers.md)
 - [Permissions and roles](docs/permissions.md)
 - [Console state](docs/console-state.md) — what lives in the URL (`?job=`) and what lives in `localStorage`
-- [Frontend](docs/frontend.md), [motion](docs/motion.md)
+- [Frontend](docs/frontend.md)
 - [Phase log format](docs/phase-log-format.md) — how a job reports stages and what the console renders
 - [Operations, build and logs](docs/operations.md)
 - [Vendor mapping](docs/vendor.md)

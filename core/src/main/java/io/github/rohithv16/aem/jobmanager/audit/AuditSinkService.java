@@ -31,8 +31,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>The JCR store stays in {@link AuditServiceImpl} because it is the durable default and its
  * commit is the only acknowledgement that gates a write (P6-01). This dispatcher handles the side
- * sinks (NDJSON logger, HMAC webhook). The rule is the same for all of them: a sink may return
- * false, may throw, and may block - and the console action still completes.</p>
+ * sinks (NDJSON logger). The rule is the same for all of them: a sink may return false, may throw,
+ * and may block - and the console action still completes.</p>
  *
  * <p>P6-11: {@code accept()} runs on a bounded pool with a timeout, so the SPI's "may block for at
  * most its own timeout" promise is enforced instead of trusted. A sink that times out is counted

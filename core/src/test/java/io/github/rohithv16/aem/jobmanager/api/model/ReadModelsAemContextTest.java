@@ -16,7 +16,6 @@ import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
-import io.github.rohithv16.aem.jobmanager.service.EdgeProbe;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
@@ -43,6 +42,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -107,7 +107,6 @@ class ReadModelsAemContextTest {
 
         auditService = mock(AuditService.class);
         when(auditService.query(any())).thenReturn(new JobDtos.AuditPage(List.of(), 0, false));
-        when(auditService.receipts(10)).thenReturn(List.of());
 
         metrics = mock(ConsoleMetrics.class);
         when(metrics.snapshot()).thenReturn(List.of(Map.of("name", "api.requests", "count", 3)));
@@ -164,7 +163,6 @@ class ReadModelsAemContextTest {
         context.registerService(SlingSettingsService.class, slingSettings);
         context.registerService(EnvironmentIdentity.class, environment());
         context.registerService(ElevationService.class, mock(ElevationService.class));
-        context.registerService(EdgeProbe.class, mock(EdgeProbe.class));
 
         context.addModelsForClasses(QueueModel.class, MetricsModel.class, StatsModel.class,
                 ScheduledModel.class, AuditModel.class, HealthModel.class, MetaModel.class);
@@ -283,20 +281,19 @@ class ReadModelsAemContextTest {
     // --- audit trail ---------------------------------------------------------------------------
 
     @Test
-    void theAuditModelCarriesTheChainHeadReceiptsAndHolds() {
-        when(auditService.headHash()).thenReturn("abcdef0123456789");
-        when(auditService.sealOf(any())).thenReturn(null);
+    void theAuditModelCarriesThePageShapeAndNoChainState() {
         MockSlingHttpServletRequest request = request(ApiResources.AUDIT, Map.of());
 
         AuditModel model = request.adaptTo(AuditModel.class);
 
         assertEquals(200, context.response().getStatus());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> chain = (Map<String, Object>) model.getData().get("chain");
-        assertEquals("UNSEALED", chain.get("sealStatus"), "an unsealed day must not claim a seal");
-        assertEquals(12, chain.get("head").toString().length(), "the head is truncated on purpose");
-        assertEquals(List.of(), model.getData().get("holds"));
-        assertNotNull(chain.get("verifyEndpoint"));
+        assertEquals(List.of(), model.getData().get("records"));
+        assertEquals(0, model.getData().get("total"));
+        assertEquals(Boolean.FALSE, model.getData().get("truncated"));
+        assertFalse(model.getData().containsKey("chain"), "the chain is gone");
+        assertFalse(model.getData().containsKey("receipts"), "purge receipts are gone");
+        assertFalse(model.getData().containsKey("holds"), "legal holds are gone");
+        assertNotNull(model.getData().get("generatedAt"));
     }
 
     @Test
@@ -358,6 +355,9 @@ class ReadModelsAemContextTest {
         Map<String, Object> elevation = (Map<String, Object>) model.getData().get("elevation");
         assertEquals(Boolean.FALSE, elevation.get("active"));
         assertEquals(120, elevation.get("maxMinutes"));
+        assertTrue(elevation.containsKey("ticketPattern"),
+                "the dialog needs the rule to hint at a valid ticket");
+        assertNull(elevation.get("ticketPattern"), "no pattern means no client-side rule");
         @SuppressWarnings("unchecked")
         Map<String, Object> features = (Map<String, Object>) model.getData().get("features");
         assertTrue(features.containsKey("stop"), features.keySet().toString());
@@ -378,7 +378,7 @@ class ReadModelsAemContextTest {
     @Test
     void aLiveElevationIsDescribedFieldByFieldSoTheBannerCanNameIt() {
         ElevationService live = mock(ElevationService.class);
-        when(live.active()).thenReturn(new ElevationService.State("1700000000000", "alice",
+        when(live.active(any())).thenReturn(new ElevationService.State("1700000000000", "alice",
                 "change window", "CHG-1", java.time.Instant.parse("2026-12-12T10:00:00Z"),
                 java.time.Instant.parse("2026-12-12T12:00:00Z")));
         override(ElevationService.class, live);
@@ -389,7 +389,7 @@ class ReadModelsAemContextTest {
         Map<String, Object> elevation = (Map<String, Object>) model.getData().get("elevation");
         assertEquals(Boolean.TRUE, elevation.get("active"));
         assertEquals("1700000000000", elevation.get("id"));
-        assertEquals("alice", elevation.get("actor"));
+        assertEquals("alice", elevation.get("userId"), "the block names the caller, not the old actor");
         assertEquals("CHG-1", elevation.get("ticket"));
         assertEquals("2026-12-12T12:00:00Z", elevation.get("expiresAt"));
     }
@@ -397,7 +397,7 @@ class ReadModelsAemContextTest {
     @Test
     void aGrantWithoutAnExpiryReportsNoExpiryRatherThanAnEmptyString() {
         ElevationService live = mock(ElevationService.class);
-        when(live.active()).thenReturn(new ElevationService.State("1", "alice", "r", "t", null, null));
+        when(live.active(any())).thenReturn(new ElevationService.State("1", "alice", "r", "t", null, null));
         override(ElevationService.class, live);
 
         MetaModel model = request(ApiResources.META, Map.of()).adaptTo(MetaModel.class);

@@ -14,7 +14,7 @@ tree at ~16:05–16:20 IST on 2026-12-11; **symbols are authoritative**. The fix
   `writeSubservice`, `auditSubservice`, `auditKeySecret` (`F7.1`/`F7.2`) alongside the old
   `serviceSubservice`.
 - `audit/AuditServiceImpl.java` (15:36), `audit/AuditSinkService.java` (15:40) and
-  `audit/WebhookAuditSink.java` (15:42) are the files most likely to move next.
+  `audit/<webhook audit sink>.java` (15:42) are the files most likely to move next.
 - `audit/AuditServiceImpl.java` still calls `settings.serviceSubservice()` and has **no** chain /
   `prevHash` / `UNCHAINED` code at read time, so the Phase 7 audit chain and the service-user split
   are **not yet** in the writer. The Phase 6 verdicts below are against the code as it stood at
@@ -60,7 +60,7 @@ Two structural notes that are not finding failures but matter operationally:
 | **P6-12** | **VERIFIED** | `service/MetricsServiceImpl.recordIfDue` (`snapshotObserved` on bucket-exists); `ConsoleHealthService.snapshotRow` | When the interval bucket already exists, `consoleMetrics.snapshotObserved(now)` is recorded and `snapshotRow()` uses `max(snapshotLastWrite, snapshotLastObserved)`, so the losing pod reports PASS ("written by another instance"), not a permanent UNKNOWN/WARN. |
 | **P6-13** | **VERIFIED** | `api/RequestCorrelation.operationFor`; `api/ApiRequestFilter.doFilter` | The filter derives `operation` from `operationFor(request)`, which returns `export` when the extension is `.csv` or a selector is `export`, before falling back to the path segment. Test `aCsvRequestIsLabelledExportEvenThoughItSharesTheReadResourceType`. |
 | **P6-14** | **VERIFIED** | `api/RequestCorrelation.putMdc` / `complete` | `putMdc` no longer sets `ajmActor`; `complete()` sets it after `chain.doFilter` (post-authentication) and clears the MDC. The access line consequently carries the real actor. (Mid-request application log lines still have no actor, which is the trade-off of the chosen fix.) |
-| **P6-15** | **VERIFIED** | `audit/WebhookAuditSink.redactUrl`; test `AuditSinkServiceTest.theWebhookUrlIsReportedWithoutUserinfoOrQuery` | Returns `scheme://host[:port]` plus `/…` when a path or query exists; userinfo and query are gone. Test asserts `https://example.com/…` and `https://hooks.slack.com:443/…`. |
+| **P6-15** | **VERIFIED** | `audit/<webhook audit sink>.redactUrl`; test `AuditSinkServiceTest.theWebhookUrlIsReportedWithoutUserinfoOrQuery` | Returns `scheme://host[:port]` plus `/…` when a path or query exists; userinfo and query are gone. Test asserts `https://example.com/…` and `https://hooks.slack.com:443/…`. |
 | **P6-16** | **VERIFIED** | `api/QueueCsvServlet.csv`; test `QueueCsvServletTest` | Prefixes `'` when the first char is `=`, `+`, `-`, `@`, `\t` or `\r`, then applies CSV quoting. Tests cover `=HYPERLINK`, `+SUM`, `-1`, `@cmd`, and a benign name. |
 | **P6-17** | **VERIFIED** | `api/DiagnosticsModel.csrf` | The row is now `SKIP` with "the read-only report does not exercise either, so it cannot claim a PASS"; the hardcoded `PASS` and the false "Sling POST servlet" claim are gone. |
 | **P6-18** | **VERIFIED** | `audit/AuditQuery` (field, `normalized`, `matches`); `api/AuditRequest.parse` (`?requestId=`); test `AuditQueryTest.requestIdIsAnExactMatch` | `requestId` is an exact-match filter against `metadata.requestId`; `?requestId=` is parsed; absent filter matches everything. |

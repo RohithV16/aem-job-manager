@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job detail — AEM Job Manager</title>
+<link rel="stylesheet" href="mock-motion.css">
+<link rel="stylesheet" href="phase-cards.css">
+<link rel="stylesheet" href="log-lines.css">
+<!--
+  The dedicated (full page) form of the job detail. Same model as the popup in `detail-modal.js`,
+  expanded: nothing collapses, everything a finished job can say is on one page.
+
+  Three views of one job:
+    master  — a layout mockup's table (one of 01…05)
+    popup   — clicking a row there; carries this page's URL on "Open in new tab ↗"
+    full    — this file, at ?job=<id>, linkable and reloadable
+-->
+<style>
+  :root {
+    --fg: #16181d;
+    --muted: #626976;
+    --line: #e3e6ea;
+    --line-soft: #eef0f3;
+    --bg: #f6f7f9;
+    --card: #fff;
+    --accent: #2160c4;
+    --ok: #1a7f4b;
+    --bad: #b3261e;
+    --warn: #8a5a00;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- bar ---------- */
+  .bar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; gap: 10px;
+    height: 44px; padding: 0 16px;
+    background: #fff; border-bottom: 1px solid var(--line);
+  }
+  .bar__crumb { font-size: 11.5px; color: var(--muted); }
+  .bar__crumb a { color: var(--accent); text-decoration: none; }
+  .bar__crumb a:hover { text-decoration: underline; }
+  .bar__sep { color: #c3c9d1; }
+  .spacer { flex: 1; }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 28px; padding: 0 10px;
+    font: inherit; font-size: 12.5px;
+    color: #22262d; background: #fff;
+    border: 1px solid #d7dbe1; border-radius: 6px;
+    cursor: pointer; text-decoration: none; white-space: nowrap;
+  }
+  .btn:hover { background: #f4f6f9; border-color: #c4cad2; }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .btn--primary { background: var(--accent); border-color: #1b53a8; color: #fff; }
+  .btn--primary:hover { background: #1b53a8; }
+  .btn[disabled] { color: #9aa2ad; background: #f6f7f9; border-color: var(--line); cursor: not-allowed; }
+  .btn--ghost { border-color: transparent; background: transparent; color: var(--accent); }
+  .btn--ghost:hover { background: #f0f4fb; border-color: #dde6f5; }
+
+  /* ---------- header ---------- */
+  .head {
+    max-width: 1180px; margin: 0 auto; padding: 16px 20px 12px;
+  }
+  .head__row { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .head__title { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; }
+  .head__sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 3px; color: var(--muted); font-size: 12px; }
+  .head__actions { display: flex; gap: 6px; align-items: center; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 20px; padding: 0 7px; border-radius: 999px;
+    font-size: 11px; font-weight: 620; letter-spacing: .02em; text-transform: uppercase;
+  }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill--ACTIVE { color: #1f6fb2; background: #eaf3fb; }
+  .pill--QUEUED { color: #6b5a00; background: #fdf6e3; }
+  .pill--SUCCEEDED { color: var(--ok); background: #eaf7ef; }
+  .pill--FAILED { color: var(--bad); background: #fdecea; }
+  .pill--STOPPED { color: #5c6470; background: #f0f2f5; }
+
+  .idchip {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px; color: #3c434d;
+    background: #f1f3f6; border: 1px solid #e2e6ea; border-radius: 4px;
+    padding: 1px 6px; cursor: copy;
+  }
+  .idchip:hover { background: #e9edf2; }
+
+  /* ---------- layout ---------- */
+  .wrap {
+    max-width: 1180px; margin: 0 auto; padding: 0 20px 32px;
+    display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px;
+    align-items: start;
+  }
+  .col { display: grid; gap: 14px; min-width: 0; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .card__title {
+    margin: 0 0 10px; font-size: 11px; font-weight: 650;
+    letter-spacing: .05em; text-transform: uppercase; color: var(--muted);
+  }
+  .card__title .count { color: #9aa2ad; font-weight: 500; letter-spacing: 0; text-transform: none; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 18px; }
+  .k { display: block; font-size: 11px; color: #7b828d; margin-bottom: 1px; }
+  .v { display: block; font-size: 12.5px; color: #1e222a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .v--mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+
+  /* progress */
+  .progress { display: flex; align-items: center; gap: 10px; }
+  .progress__track { flex: 1; height: 6px; border-radius: 999px; background: #e9ecf1; overflow: hidden; }
+  .progress__fill { height: 100%; border-radius: 999px; background: var(--accent); }
+  .progress__fill--SUCCEEDED { background: var(--ok); }
+  .progress__fill--FAILED { background: var(--bad); }
+  .progress__fill--STOPPED { background: #9aa2ad; }
+  .progress__fill--ACTIVE {
+    background-image: linear-gradient(45deg,
+      rgba(255, 255, 255, 0.26) 25%, rgba(255, 255, 255, 0) 25%,
+      rgba(255, 255, 255, 0) 50%, rgba(255, 255, 255, 0.26) 50%,
+      rgba(255, 255, 255, 0.26) 75%, rgba(255, 255, 255, 0) 75%, rgba(255, 255, 255, 0) 100%);
+    background-size: 28px 28px;
+    animation: ajm-stripes 900ms linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .phase--IN_PROGRESS .phase__dot,
+    .progress__fill--ACTIVE { animation: none; }
+  }
+  .progress__text { font-size: 12px; color: #4b525d; white-space: nowrap; }
+
+  /* phase cards: shared with the popup, see phase-cards.css */
+
+  /* log */
+  .log {
+    margin: 0; padding: 10px 12px; max-height: 300px; overflow: auto;
+    background: #fbfcfd; border: 1px solid var(--line); border-radius: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px; line-height: 1.55; color: #2b3038;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .log__toolbar { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+
+  /* key/value */
+  .kv { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .kv th, .kv td { text-align: left; padding: 4px 10px 4px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  .kv tr:last-child th, .kv tr:last-child td { border-bottom: 0; }
+  .kv th {
+    width: 40%; font-weight: 500; color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; word-break: break-word;
+  }
+  .kv td { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; word-break: break-word; }
+
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .note { margin: 0; padding: 8px 10px; border-radius: 8px; background: #f6f8fa; border: 1px solid var(--line); color: #4b525d; font-size: 12px; }
+  .note--warn { background: #fff8e6; border-color: #f0dca8; color: #5d4600; }
+  .note--bad { background: #fdecea; border-color: #f3c4bf; color: #8a1c15; }
+
+  .audit { margin: 0; padding: 0; list-style: none; }
+  .audit li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+  .audit li:last-child { border-bottom: 0; }
+  .audit time { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  @media (max-width: 900px) {
+    .wrap { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <span class="bar__crumb"><a href="#" onclick="history.length > 1 ? history.back() : location.assign('index.html'); return false;">← Back to jobs</a></span>
+  <span class="bar__sep">/</span>
+  <span class="bar__crumb">Tools / Jobs / <span id="crumb-id" class="mono">detail</span></span>
+  <span class="spacer"></span>
+  <a class="btn" id="popup-link" href="console.html" target="_blank" rel="noopener">View as popup ↗</a>
+  <button class="btn" type="button" id="copy-link">Copy link</button>
+</div>
+
+<header class="head">
+  <div class="head__row">
+    <div style="flex:1; min-width:0">
+      <h1 class="head__title" id="job-label">Job</h1>
+      <div class="head__sub">
+        <span id="job-state" class="pill">—</span>
+        <button class="idchip" type="button" id="job-id" title="Copy the job id">—</button>
+        <span id="job-topic" class="mono">—</span>
+        <span id="job-queue" class="mono">—</span>
+      </div>
+    </div>
+    <div class="head__actions" id="head-actions"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="col">
+
+    <section class="card">
+      <h2 class="card__title">Phases <span class="count" id="phases-count"></span></h2>
+      <ol class="ajm-phases" id="phases"></ol>
+    </section>
+
+    <section class="card">
+      <h2 class="card__title">Progress log</h2>
+      <div class="log__toolbar">
+        <button class="btn" type="button" id="copy-log">Copy</button>
+        <a class="btn" id="download-log" download="progress.log" href="#">Download</a>
+        <span class="spacer"></span>
+        <span class="note" style="padding:2px 8px" id="log-count"></span>
+      </div>
+      <pre class="log" id="log"></pre>
+    </section>
+
+    <section class="card">
+      <h2 class="card__title">Properties <span class="count">allowlisted, redacted</span></h2>
+      <table class="kv"><tbody id="properties"></tbody></table>
+    </section>
+
+  </div>
+
+  <aside class="col">
+    <section class="card">
+      <h2 class="card__title">Run</h2>
+      <div class="grid" id="run-grid"></div>
+    </section>
+
+    <section class="card">
+      <h2 class="card__title">Actions</h2>
+      <div class="actions" id="actions"></div>
+      <p class="note" id="actions-note" style="margin-top:10px; display:none"></p>
+    </section>
+
+    <section class="card" id="why-card" style="display:none">
+      <h2 class="card__title">Why it is not running</h2>
+      <p class="note note--warn" id="why"></p>
+    </section>
+
+    <section class="card">
+      <h2 class="card__title">Audit</h2>
+      <ul class="audit" id="audit"></ul>
+    </section>
+
+    <section class="card">
+      <h2 class="card__title">Links</h2>
+      <div class="actions">
+        <a class="btn" href="console.html" target="_blank" rel="noopener">List + popup</a>
+        <a class="btn" href="console.html">All layout options</a>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<script src="mock-data.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var MOCK = window.AJM_MOCK;
+  var params = new URLSearchParams(location.search);
+  var job = MOCK.find(params.get('job'));
+
+  function text(id, value) {
+    var node = document.getElementById(id);
+    if (node) { node.textContent = value; }
+  }
+
+  function field(key, value, mono) {
+    var wrap = document.createElement('div');
+    var k = document.createElement('span');
+    k.className = 'k';
+    k.textContent = key;
+    var v = document.createElement('span');
+    v.className = 'v num' + (mono ? ' v--mono' : '');
+    v.textContent = value == null || value === '' ? '—' : String(value);
+    v.title = v.textContent;
+    wrap.appendChild(k);
+    wrap.appendChild(v);
+    return wrap;
+  }
+
+  function copy(text, onDone) {
+    var done = function () { if (onDone) { onDone(); } };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { legacy(text, done); });
+    } else {
+      legacy(text, done);
+    }
+  }
+
+  function legacy(value, done) {
+    var area = document.createElement('textarea');
+    area.value = value;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    document.body.appendChild(area);
+    area.select();
+    try { document.execCommand('copy'); done(); } catch (ignored) { /* no clipboard: nothing to do */ }
+    document.body.removeChild(area);
+  }
+
+  /* header */
+  document.title = job.label + ' — AEM Job Manager';
+  text('job-label', job.label);
+  text('crumb-id', job.shortId);
+  text('job-topic', job.topic);
+  text('job-queue', job.queue);
+  text('job-id', job.id);
+  var pill = document.getElementById('job-state');
+  pill.className = 'pill pill--' + job.state;
+  pill.textContent = job.state + (job.slingState && job.slingState !== job.state ? ' · ' + job.slingState : '');
+
+  document.getElementById('job-id').addEventListener('click', function () {
+    var node = this;
+    copy(job.id, function () {
+      var previous = node.textContent;
+      node.textContent = 'Copied';
+      setTimeout(function () { node.textContent = previous; }, 900);
+    });
+  });
+
+  document.getElementById('popup-link').href = 'console.html#' + job.shortId;
+
+  document.getElementById('copy-link').addEventListener('click', function () {
+    var node = this;
+    copy(location.href, function () {
+      node.textContent = 'Copied';
+      setTimeout(function () { node.textContent = 'Copy link'; }, 900);
+    });
+  });
+
+  /* header actions mirror the same gate the table shows */
+  var headActions = document.getElementById('head-actions');
+  job.actions.forEach(function (action) {
+    var button = document.createElement('button');
+    button.className = 'btn' + (action.primary ? ' btn--primary' : '');
+    button.type = 'button';
+    button.textContent = action.name;
+    if (!action.enabled) {
+      button.disabled = true;
+      button.title = 'Blocked: ' + action.reason;
+    }
+    headActions.appendChild(button);
+  });
+
+  /* run facts */
+  var grid = document.getElementById('run-grid');
+  [
+    ['Topic', job.topic, true],
+    ['Queue', job.queue, true],
+    ['Created', job.created],
+    ['Started', job.started],
+    ['Finished', job.finished],
+    ['Duration', job.duration],
+    ['Retries', job.retries + ' / ' + job.maxRetries],
+    ['Created on', job.createdInstance, true],
+    ['Target', job.targetInstance, true]
+  ].forEach(function (row) {
+    grid.appendChild(field(row[0], row[1], row[2]));
+  });
+
+  /* Progress is the step timeline under Phases: a second overall bar said the same thing twice. */
+
+  /* phases */
+  var phases = document.getElementById('phases');
+  var labels = { COMPLETED: 'Completed', IN_PROGRESS: 'In progress', FAILED: 'Failed',
+    SKIPPED: 'Skipped', PENDING: 'Pending' };
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var PATHS = {
+    COMPLETED: ['M2 6.2 4.6 8.8 10 3'],
+    FAILED: ['M3 3l6 6', 'M9 3l-6 6'],
+    SKIPPED: ['M2.5 6h7'],
+    IN_PROGRESS: ['M9.4 3.4A4.8 4.8 0 1 1 6 1.2'],
+    PENDING: ['M6 1.2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6']
+  };
+
+  function statusIcon(status) {
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 12 12');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.6');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    (PATHS[status] || PATHS.PENDING).forEach(function (d) {
+      var path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    });
+    return svg;
+  }
+
+  function span(cls, text) {
+    var node = document.createElement('span');
+    node.className = cls;
+    if (text != null) { node.textContent = text; }
+    return node;
+  }
+
+  /* timeline + legend */
+  var done = job.phases.filter(function (p) { return p.status === 'COMPLETED'; }).length;
+  var failedPhase = job.phases.filter(function (p) { return p.status === 'FAILED'; })[0];
+  var runningPhase = job.phases.filter(function (p) { return p.status === 'IN_PROGRESS'; })[0];
+  var skipped = job.phases.filter(function (p) { return p.status === 'SKIPPED'; }).length;
+  var legendParts = [done + ' of ' + job.phases.length + ' steps complete'];
+  if (failedPhase) { legendParts.push('failed at step ' + failedPhase.n); }
+  else if (runningPhase) { legendParts.push('step ' + runningPhase.n + ' running'); }
+  else if (skipped) { legendParts.push(skipped + ' not run'); }
+
+  var track = document.createElement('div');
+  track.className = 'ajm-timeline';
+  track.setAttribute('role', 'img');
+  track.setAttribute('aria-label', legendParts.join(' · '));
+  job.phases.forEach(function (phase) {
+    var seg = document.createElement('span');
+    seg.className = 'ajm-timeline__seg ajm-timeline__seg--' + phase.status;
+    seg.title = phase.n + '. ' + (phase.text || '') + ' — ' + (labels[phase.status] || phase.status);
+    track.appendChild(seg);
+  });
+  document.getElementById('phases').before(track);
+
+  var legend = document.createElement('p');
+  legend.className = 'ajm-timeline__legend';
+  var strong = document.createElement('b');
+  strong.textContent = job.phases.length + ' steps';
+  legend.append(strong, span(null, ' · ' + legendParts.join(' · ')));
+  track.after(legend);
+
+  /* cards */
+  job.phases.forEach(function (phase) {
+    var card = document.createElement('li');
+    card.className = 'ajm-phase-card ajm-phase-card--' + phase.status;
+
+    var head = document.createElement('div');
+    head.className = 'ajm-phase-card__head';
+    var iconWrap = span('ajm-phase-card__icon');
+    iconWrap.appendChild(statusIcon(phase.status));
+    head.append(iconWrap, span('ajm-phase-card__n', (phase.n < 10 ? '0' : '') + phase.n));
+
+    var state = span('ajm-phase-card__state');
+    if (phase.status === 'IN_PROGRESS') { state.appendChild(span('ajm-phase-card__dot')); }
+    state.appendChild(document.createTextNode(labels[phase.status] || phase.status));
+    head.appendChild(state);
+    card.appendChild(head);
+
+    card.appendChild(span('ajm-phase-card__text', phase.text || 'Step ' + phase.n));
+
+    var meta = [phase.duration, phase.attempts ? phase.attempts + ' attempts' : null]
+      .filter(Boolean).join(' · ');
+    if (meta) { card.appendChild(span('ajm-phase-card__meta', meta)); }
+
+    if (phase.error) {
+      var error = span('ajm-phase-card__error', phase.error);
+      error.title = phase.error;
+      card.appendChild(error);
+    }
+
+    if (phase.status === 'IN_PROGRESS' && phase.progress) {
+      var bar = span('ajm-phase-card__bar');
+      var fill = document.createElement('i');
+      fill.style.width = Math.max(4, phase.progress) + '%';
+      bar.appendChild(fill);
+      card.appendChild(bar);
+    }
+
+    phases.appendChild(card);
+  });
+  text('phases-count', job.phases.length + ' steps');
+
+  /* log */
+  var logText = job.log.join('\n');
+  var logNode = document.getElementById('log');
+  logNode.textContent = '';
+  if (!job.log.length) {
+    var empty = document.createElement('span');
+    empty.className = 'ajm-log__line ajm-log__empty';
+    empty.textContent = 'No progress has been written yet — the job has not started.';
+    logNode.appendChild(empty);
+  } else {
+    job.log.forEach(function (line) {
+      var cls = 'ajm-log__line';
+      if (/exception|error|failed|caused by/i.test(line)) { cls += ' ajm-log__line--error'; }
+      else if (/warn/i.test(line)) { cls += ' ajm-log__line--warn'; }
+      else if (/^\d{2}:\d{2}:\d{2}\s+phase/i.test(line)) { cls += ' ajm-log__line--phase'; }
+      var span = document.createElement('span');
+      span.className = cls;
+      span.textContent = line;
+      logNode.appendChild(span);
+    });
+  }
+  text('log-count', job.log.length ? job.log.length + ' lines' : 'empty');
+  document.getElementById('copy-log').addEventListener('click', function () {
+    var node = this;
+    copy(logText, function () {
+      node.textContent = 'Copied';
+      setTimeout(function () { node.textContent = 'Copy'; }, 900);
+    });
+  });
+  var download = document.getElementById('download-log');
+  download.href = 'data:text/plain;charset=utf-8,' + encodeURIComponent(logText);
+
+  /* properties */
+  var props = document.getElementById('properties');
+  Object.keys(job.properties).forEach(function (key) {
+    var row = document.createElement('tr');
+    var th = document.createElement('th'); th.textContent = key;
+    var td = document.createElement('td');
+    var value = job.properties[key];
+    if (/key|secret|token|password/i.test(key) && value && String(value).length > 6) {
+      td.textContent = '••••••••';
+      td.title = 'Redacted: this value is not shown in the console';
+    } else {
+      td.textContent = value;
+    }
+    row.append(th, td);
+    props.appendChild(row);
+  });
+
+  /* actions */
+  var actions = document.getElementById('actions');
+  job.actions.forEach(function (action) {
+    var button = document.createElement('button');
+    button.className = 'btn' + (action.primary ? ' btn--primary' : '');
+    button.type = 'button';
+    button.textContent = action.name;
+    if (!action.enabled) {
+      button.disabled = true;
+      button.title = 'Blocked: ' + action.reason;
+    }
+    actions.appendChild(button);
+  });
+  if (job.state !== 'ACTIVE') {
+    var note = document.getElementById('actions-note');
+    note.textContent = 'A finished job keeps its row. The gate refuses what no longer applies (stop, retry, remove) and allows what does (requeue); every refusal names its reason.';
+    note.style.display = '';
+  }
+
+  /* why */
+  if (job.why) {
+    document.getElementById('why-card').style.display = '';
+    text('why', job.why);
+  }
+
+  /* audit */
+  var audit = document.getElementById('audit');
+  if (!job.audit.length) {
+    var empty = document.createElement('li');
+    empty.innerHTML = '<time>—</time><span>No console action was taken on this job.</span>';
+    audit.appendChild(empty);
+  } else {
+    job.audit.forEach(function (row) {
+      var item = document.createElement('li');
+      var time = document.createElement('time'); time.textContent = row.at;
+      var what = document.createElement('span');
+      what.textContent = row.action + ' · ' + row.actor + ' · ' + row.outcome + ' · ' + row.requestId;
+      item.append(time, what);
+      audit.appendChild(item);
+    });
+  }
+})();
+</script>
+</body>
+</html>

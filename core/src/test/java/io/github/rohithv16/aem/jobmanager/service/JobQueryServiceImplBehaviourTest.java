@@ -616,6 +616,23 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     @Test
+    void twoOperatorsScopedToDifferentTopicPrefixesDoNotShareACacheEntry() {
+        when(settings.queryCacheSeconds()).thenReturn(60);
+        Job cached = job("job-1", TOPIC, Job.JobState.ERROR, null);
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(cached));
+
+        long before = countFindJobs();
+        service.list(query("all"), operator(List.of("com/acme")));
+        long afterAlice = countFindJobs();
+        service.list(query("all"), operator(List.of("com/other")));
+        long afterBob = countFindJobs();
+
+        assertTrue(afterAlice > before);
+        assertTrue(afterBob > afterAlice,
+                "a different topic scope must not be served from another operator's entry");
+    }
+
+    @Test
     void theCacheIsClearedRatherThanGrowingWithoutBound() {
         when(settings.queryCacheSeconds()).thenReturn(60);
         for (int index = 0; index < 70; index++) {
@@ -675,6 +692,11 @@ class JobQueryServiceImplBehaviourTest {
 
     private static JobDtos.Capabilities admin() {
         return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+    }
+
+    private static JobDtos.Capabilities operator(List<String> prefixes) {
+        return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+                false, true, prefixes);
     }
 
     private static JobQuery query(String scope) {

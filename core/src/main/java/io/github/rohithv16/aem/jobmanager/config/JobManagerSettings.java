@@ -8,6 +8,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +40,10 @@ public class JobManagerSettings {
     private volatile Set<String> viewerGroups = Set.of();
     private volatile Set<String> operatorGroups = Set.of();
     private volatile Set<String> adminGroups = Set.of();
+    // Phase 7: prefix -> the groups allowed to operate on it. Empty keeps the global behaviour.
+    private volatile Map<String, Set<String>> topicOperatorGroups = Map.of();
+    // Phase 9: compiled glob patterns for sensitive property names, applied before the DTO exists.
+    private volatile List<java.util.regex.Pattern> redactPropertyPatterns = List.of();
     private volatile boolean managedGroups;
     private volatile boolean topicPrefixesAbsent;
     private volatile boolean ootbOperationsAbsent;
@@ -58,6 +64,10 @@ public class JobManagerSettings {
     private volatile int requestRetentionHours = 24;
     private volatile boolean allowOotbOperations;
     private volatile int maxBulkActions = 25;
+    // T10.1: the background batch bound and its inter-chunk pause. Clamped at activation so a
+    // mistyped configuration cannot ask for a 10-million-job batch or a negative pause.
+    private volatile int bulkRecoveryMaxJobs = 2000;
+    private volatile int bulkRecoveryPauseMs = 250;
     private volatile boolean requireReason = true;
     private volatile int minReasonLength = 3;
     private volatile int auditRetentionDays = 90;
@@ -70,7 +80,8 @@ public class JobManagerSettings {
     private volatile int metricsRetentionHours = 168;
     private volatile boolean allowElevation = true;
     private volatile int maxElevationMinutes = 120;
-    private volatile String edgeProbeUrl = "";
+    /** Null when no pattern is configured (or the configured one does not compile). */
+    private volatile java.util.regex.Pattern elevationTicketPattern;
     private volatile boolean vendorEnabled;
     private volatile String vendorId = "";
     private volatile String vendorName = "";
@@ -83,16 +94,10 @@ public class JobManagerSettings {
     private volatile int queueBoardStaleAfterSeconds = 180;
     private volatile Set<String> auditSinks = Set.of("jcr");
     private volatile int auditSinkTimeoutMs = 2000;
-    private volatile String webhookUrl = "";
-    private volatile int webhookTimeoutMs = 3000;
-    private volatile int webhookQueueSize = 500;
-    private volatile int webhookRetries = 2;
     private volatile String readSubservice = "aem-job-manager-read";
     private volatile String writeSubservice = "aem-job-manager-write";
     private volatile String auditSubservice = "aem-job-manager-audit";
     private volatile String retentionSubservice = "aem-job-manager-retention";
-    private volatile String auditKeySecret = "$[secret:JM_AUDIT_KEY]";
-    private volatile boolean auditSeal = true;
     private volatile String allowedImsOrg = "";
     private volatile Set<String> allowedEmailDomains = Set.of();
     private volatile boolean allowImsBypass;
@@ -100,11 +105,11 @@ public class JobManagerSettings {
     private volatile String imsEmailHeader = "x-ims-email";
     private volatile String impersonatorHeader = "x-ims-impersonator";
     private volatile boolean blockWritesWhileImpersonating;
-    // F8.11: outbound notifications. Off by default; the Slack and Teams URLs are resolved from
-    // deployment variables whose NAMES are configured here. Email recipients are not secrets.
-    private volatile boolean relayEnabled;
-    private volatile String relaySlackWebhookEnv = "AJM_RELAY_SLACK_WEBHOOK";
-    private volatile String relayTeamsWebhookEnv = "AJM_RELAY_TEAMS_WEBHOOK";
+    // F8.11: outbound notifications. On by default; email is the default channel, and the Slack
+    // and Teams URLs are opt-in OSGi properties. Recipients and URLs are never echoed by status().
+    private volatile boolean relayEnabled = true;
+    private volatile String relaySlackWebhookUrl = "";
+    private volatile String relayTeamsWebhookUrl = "";
     private volatile List<String> relayEmailRecipients = List.of();
     private volatile String relayConsoleUrl = "";
     private volatile int relayTimeoutMs = 3000;
@@ -123,6 +128,8 @@ public class JobManagerSettings {
         viewerGroups = set(config.viewerGroups());
         operatorGroups = set(config.operatorGroups());
         adminGroups = set(config.adminGroups());
+        topicOperatorGroups = parseTopicRules(config.topicOperatorGroups());
+        redactPropertyPatterns = parseRedactPatterns(config.redactPropertyPatterns());
         // H3: absent key != annotation default that changes behaviour. Record which of the two
         // upgrade-sensitive keys the PID did not set so the doctor can name them instead of
         // silently changing which jobs are in scope or operable.
@@ -135,18 +142,20 @@ public class JobManagerSettings {
         readOnlyMode = config.readOnlyMode();
         allowRerun = config.allowRerun();
         quarantineRetentionDays = Math.max(1, config.quarantineRetentionDays());
+        bulkRecoveryMaxJobs = Math.clamp(config.bulkRecoveryMaxJobs(), 1, 10_000);
+        bulkRecoveryPauseMs = Math.clamp(config.bulkRecoveryPauseMs(), 0, 5_000);
         allowOotbOperations = config.allowOotbOperations();
         auditRetentionDays = Math.max(1, config.auditRetentionDays());
         auditReadOperations = config.auditReadOperations();
         allowElevation = config.allowElevation();
-        edgeProbeUrl = config.edgeProbeUrl() == null ? "" : config.edgeProbeUrl().trim();
+        elevationTicketPattern = ticketPattern(config.elevationTicketPattern());
         auditSinks = set(config.auditSinks());
-        webhookUrl = config.webhookUrl() == null ? "" : config.webhookUrl().trim();
-        auditKeySecret = trim(config.auditKeySecret());
         allowedImsOrg = trim(config.allowedImsOrg());
         allowedEmailDomains = set(config.allowedEmailDomains());
         blockWritesWhileImpersonating = config.blockWritesWhileImpersonating();
         relayEnabled = config.relayEnabled();
+        relaySlackWebhookUrl = trim(config.relaySlackWebhookUrl());
+        relayTeamsWebhookUrl = trim(config.relayTeamsWebhookUrl());
         relayEmailRecipients = List.copyOf(set(config.relayEmailRecipients()));
         relayConsoleUrl = trim(config.relayConsoleUrl());
         warnOnPlaceholders();
@@ -196,6 +205,28 @@ public class JobManagerSettings {
         return value == null ? "" : value.trim();
     }
 
+    /**
+     * Compiles the optional ticket pattern, or returns null when the check is off.
+     *
+     * <p>A pattern that does not compile disables the check instead of deactivating this component:
+     * taking the settings down would take the whole console down, and a broken regex must not be
+     * able to lock an operator out of break-glass during the incident it exists for. The warning is
+     * the signal; the grant still needs the administrator role, a reason and an audit row.</p>
+     */
+    static java.util.regex.Pattern ticketPattern(String value) {
+        String pattern = trim(value);
+        if (pattern.isEmpty()) {
+            return null;
+        }
+        try {
+            return java.util.regex.Pattern.compile(pattern);
+        } catch (java.util.regex.PatternSyntaxException exception) {
+            LOG.warn("AEM Job Manager: the elevation ticket pattern '{}' is not a valid regular "
+                    + "expression, so the ticket check is disabled.", pattern);
+            return null;
+        }
+    }
+
     private static String name(String value, String fallback) {
         String trimmed = trim(value);
         return trimmed.isEmpty() ? fallback : trimmed;
@@ -211,6 +242,69 @@ public class JobManagerSettings {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    /**
+     * Parses {@code prefix|group1,group2} entries into a prefix → groups map.
+     *
+     * <p>An entry without a separator, a prefix or at least one group is not a rule and is dropped:
+     * a malformed line must never turn into a rule that matches every topic. The map is empty when
+     * nothing usable was configured, which is the "no scope, global behaviour" case.</p>
+     */
+    static Map<String, Set<String>> parseTopicRules(String[] entries) {
+        Map<String, Set<String>> rules = new LinkedHashMap<>();
+        if (entries == null) {
+            return rules;
+        }
+        for (String entry : entries) {
+            if (entry == null || entry.isBlank()) {
+                continue;
+            }
+            int bar = entry.indexOf('|');
+            if (bar <= 0 || bar == entry.length() - 1) {
+                continue;
+            }
+            String prefix = entry.substring(0, bar).trim();
+            Set<String> groups = new LinkedHashSet<>();
+            for (String group : entry.substring(bar + 1).split(",")) {
+                if (!group.isBlank()) {
+                    groups.add(group.trim());
+                }
+            }
+            if (!prefix.isEmpty() && !groups.isEmpty()) {
+                rules.put(prefix, groups);
+            }
+        }
+        return Map.copyOf(rules);
+    }
+
+    /**
+     * Compiles glob patterns ({@code *} only, matched case-insensitively against the whole name).
+     *
+     * <p>A pattern that does not compile is skipped with one warning rather than being turned into
+     * a wildcard: a typo in the redaction list must not quietly stop redacting.</p>
+     */
+    static List<java.util.regex.Pattern> parseRedactPatterns(String[] globs) {
+        if (globs == null || globs.length == 0) {
+            return List.of();
+        }
+        List<java.util.regex.Pattern> patterns = new java.util.ArrayList<>();
+        for (String glob : globs) {
+            if (glob == null || glob.isBlank()) {
+                continue;
+            }
+            String regex = java.util.Arrays.stream(glob.trim().split("\\*", -1))
+                    .map(java.util.regex.Pattern::quote)
+                    .collect(java.util.stream.Collectors.joining(".*"));
+            try {
+                patterns.add(java.util.regex.Pattern.compile(regex,
+                        java.util.regex.Pattern.CASE_INSENSITIVE));
+            } catch (java.util.regex.PatternSyntaxException exception) {
+                LOG.warn("AEM Job Manager: the redaction pattern '{}' is not valid and was ignored.",
+                        glob);
+            }
+        }
+        return List.copyOf(patterns);
+    }
+
     public String consoleTitle() { return consoleTitle; }
     public String[] topicMappings() { return topicMappings.clone(); }
     public Set<String> topicPrefixes() { return topicPrefixes; }
@@ -224,6 +318,10 @@ public class JobManagerSettings {
     public Set<String> viewerGroups() { return viewerGroups; }
     public Set<String> operatorGroups() { return operatorGroups; }
     public Set<String> adminGroups() { return adminGroups; }
+    /** Phase 7: prefix → the groups allowed to operate on it. Empty means no topic scope. */
+    public Map<String, Set<String>> topicOperatorGroups() { return topicOperatorGroups; }
+    /** Phase 9: compiled, case-insensitive glob patterns for sensitive property names. */
+    public List<java.util.regex.Pattern> redactPropertyPatterns() { return redactPropertyPatterns; }
     public boolean managedGroups() { return managedGroups; }
     /** H3: true when the PID did not set {@code topicPrefixes}; empty then means "no custom topics". */
     public boolean topicPrefixesAbsent() { return topicPrefixesAbsent; }
@@ -246,6 +344,10 @@ public class JobManagerSettings {
     public int requestRetentionHours() { return requestRetentionHours; }
     public boolean allowOotbOperations() { return allowOotbOperations; }
     public int maxBulkActions() { return maxBulkActions; }
+    /** T10.1: the largest batch {@code POST /api/bulk} may start (clamped 1..10000). */
+    public int bulkRecoveryMaxJobs() { return bulkRecoveryMaxJobs; }
+    /** T10.1: the pause between chunks in milliseconds (clamped 0..5000). */
+    public int bulkRecoveryPauseMs() { return bulkRecoveryPauseMs; }
     public boolean requireReason() { return requireReason; }
     public int minReasonLength() { return minReasonLength; }
     public int auditRetentionDays() { return auditRetentionDays; }
@@ -256,7 +358,8 @@ public class JobManagerSettings {
     public int metricsRetentionHours() { return metricsRetentionHours; }
     public boolean allowElevation() { return allowElevation; }
     public int maxElevationMinutes() { return maxElevationMinutes; }
-    public String edgeProbeUrl() { return edgeProbeUrl; }
+    /** The optional ticket pattern a grant must match, or null when the check is off. */
+    public java.util.regex.Pattern elevationTicketPattern() { return elevationTicketPattern; }
     public boolean vendorEnabled() { return vendorEnabled; }
     public String vendorId() { return vendorId; }
     public String vendorName() { return vendorName; }
@@ -269,16 +372,10 @@ public class JobManagerSettings {
     public int queueBoardStaleAfterSeconds() { return queueBoardStaleAfterSeconds; }
     public Set<String> auditSinks() { return auditSinks; }
     public int auditSinkTimeoutMs() { return auditSinkTimeoutMs; }
-    public String webhookUrl() { return webhookUrl; }
-    public int webhookTimeoutMs() { return webhookTimeoutMs; }
-    public int webhookQueueSize() { return webhookQueueSize; }
-    public int webhookRetries() { return webhookRetries; }
     public String readSubservice() { return readSubservice; }
     public String writeSubservice() { return writeSubservice; }
     public String auditSubservice() { return auditSubservice; }
     public String retentionSubservice() { return retentionSubservice; }
-    public String auditKeySecret() { return auditKeySecret; }
-    public boolean auditSeal() { return auditSeal; }
     public String allowedImsOrg() { return allowedImsOrg; }
     public Set<String> allowedEmailDomains() { return allowedEmailDomains; }
     public boolean allowImsBypass() { return allowImsBypass; }
@@ -287,8 +384,8 @@ public class JobManagerSettings {
     public String impersonatorHeader() { return impersonatorHeader; }
     public boolean blockWritesWhileImpersonating() { return blockWritesWhileImpersonating; }
     public boolean relayEnabled() { return relayEnabled; }
-    public String relaySlackWebhookEnv() { return relaySlackWebhookEnv; }
-    public String relayTeamsWebhookEnv() { return relayTeamsWebhookEnv; }
+    public String relaySlackWebhookUrl() { return relaySlackWebhookUrl; }
+    public String relayTeamsWebhookUrl() { return relayTeamsWebhookUrl; }
     public List<String> relayEmailRecipients() { return relayEmailRecipients; }
     public String relayConsoleUrl() { return relayConsoleUrl; }
     public int relayTimeoutMs() { return relayTimeoutMs; }

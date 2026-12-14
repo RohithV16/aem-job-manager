@@ -27,7 +27,7 @@ Verified against the built manifest (`core/target/classes/META-INF/MANIFEST.MF`)
 | --- | --- | --- |
 | `…jobmanager.api` | 2 | `PhaseLog` (the progress-log contract) and `ApiResources` (the resource-type constants) |
 | `…jobmanager.model` | 1 | `JobDtos` — every nested record the API serialises |
-| `…jobmanager.audit` | 15 | `AuditService`, the chain, seals, legal holds, webhook sink |
+| `…jobmanager.audit` | 10 | `AuditService`, its append-only JCR store, retention and the `LoggerAuditSink` |
 | `…jobmanager.config` | 3 | `InstanceId`, `JobManagerConfig` (the OSGi configuration interface), `JobManagerSettings` |
 | `…jobmanager.security` | 4 | `Identity`, `Role`, `RoleResolver`, `ElevationService` |
 | `…jobmanager.service` | 53 | The service interfaces and their implementations (job query, control, queue health, metrics, readiness, quarantine, scheduled jobs, vendor registry, deployment profile, ...) |
@@ -46,7 +46,7 @@ class in it a supported dependency of yours. Be honest with yourself about the d
   table.
 * `io.github.rohithv16.aem.jobmanager.api.ApiResources` — `META`, `STATS`, `AUDIT`, `HEALTH`,
   `ACTION`, `ELEVATION`, `QUARANTINE`, `SCHEDULED`, `METRICS`, `QUEUE`, `DIAGNOSTICS`,
-  `AUDIT_VERIFY`, `HOLD`, `EXPLAIN`, `ATTESTATION`. Use these constants if you need to address an
+  `EXPLAIN`, `ATTESTATION`. Use these constants if you need to address an
   endpoint by resource type; they are the same strings the servlets and models are bound to.
 
 **Exported, but internal — no compatibility promise:**

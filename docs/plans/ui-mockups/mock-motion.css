@@ -1,0 +1,149 @@
+/*
+ * "Something is actually moving" — motion for the layout mockups.
+ *
+ * Only what carries meaning gets animated, and only while it is true:
+ *   · an ACTIVE row pulses a dot and breathes a 2px edge, and its progress track sweeps
+ *   · a QUEUED row breathes slowly (it is waiting, not working)
+ *   · a "1 in progress" counter pulses wherever it appears
+ *
+ * Everything stops under prefers-reduced-motion, and pauses when the tab is hidden — an animation
+ * that keeps running in a background tab is a battery drain that tells nobody anything.
+ *
+ * Plain CSS, no build step, no external assets.
+ */
+
+:root {
+  --ajm-live: #2160c4;
+  --ajm-wait: #a1740a;
+}
+
+/* ---------------------------------------------------------------- keyframes */
+
+@keyframes ajm-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.28; transform: scale(0.72); }
+}
+
+@keyframes ajm-breathe {
+  0%, 100% { opacity: 0.35; }
+  50%      { opacity: 1; }
+}
+
+@keyframes ajm-sweep {
+  from { transform: translateX(-120%); }
+  to   { transform: translateX(420%); }
+}
+
+@keyframes ajm-stripes {
+  from { background-position: 0 0; }
+  to   { background-position: 28px 0; }
+}
+
+/* ---------------------------------------------------------------- live dot */
+
+.ajm-live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--ajm-live);
+  /* Baseline-aligned inside a text run, and never wider than the dot: it must not move the label. */
+  vertical-align: middle;
+  animation: ajm-pulse 1.9s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+tr[data-ajm-state="QUEUED"] .ajm-live-dot {
+  background: var(--ajm-wait);
+  animation: ajm-breathe 3.2s ease-in-out infinite;
+}
+
+/* A counter that says a job is in progress gets the same dot, so the two cannot disagree. */
+.ajm-live-counter .ajm-live-dot { margin-right: 5px; }
+
+/* Corner marker for counters laid out as flex/grid (presets): out of flow, so the label and the
+   number keep their alignment no matter how the layout distributes space. */
+.ajm-live-counter--badge { position: relative; }
+.ajm-live-counter--badge .ajm-live-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  margin: 0;
+}
+
+/* ---------------------------------------------------------------- the row that is running */
+
+tr[data-ajm-state="ACTIVE"] > td:first-child,
+tr[data-ajm-state="ACTIVE"] > th:first-child {
+  position: relative;
+}
+
+tr[data-ajm-state="ACTIVE"] > td:first-child::before,
+tr[data-ajm-state="ACTIVE"] > th:first-child::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--ajm-live);
+  animation: ajm-breathe 2.4s ease-in-out infinite;
+}
+
+/* The status text of a running row is the thing to look at. */
+tr[data-ajm-state="ACTIVE"] .ajm-live-target { animation: ajm-breathe 2.4s ease-in-out infinite; }
+
+/* ---------------------------------------------------------------- progress that moves */
+
+.ajm-live-track {
+  position: relative;
+  overflow: hidden;
+}
+
+.ajm-live-track::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 30%;
+  background: linear-gradient(90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.75) 50%,
+    rgba(255, 255, 255, 0) 100%);
+  animation: ajm-sweep 2.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* A determinate bar keeps its fill; the shimmer only says "this is still counting". */
+.ajm-live-track--solid::after { background: linear-gradient(90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    rgba(255, 255, 255, 0) 100%); }
+
+/* ---------------------------------------------------------------- tab hidden */
+
+html[data-ajm-paused] *,
+html[data-ajm-paused] *::before,
+html[data-ajm-paused] *::after {
+  animation-play-state: paused !important;
+}
+
+/* ---------------------------------------------------------------- motion opt-out */
+
+@media (prefers-reduced-motion: reduce) {
+  .ajm-live-dot,
+  tr[data-ajm-state="ACTIVE"] > td:first-child::before,
+  tr[data-ajm-state="ACTIVE"] > th:first-child::before,
+  .ajm-live-track::after,
+  .ajm-live-target,
+  .ajm-progress__fill--live {
+    animation: none !important;
+  }
+
+  /* Keep the meaning, drop the movement: a solid dot still says "live". */
+  .ajm-live-dot { opacity: 1; transform: none; }
+  tr[data-ajm-state="ACTIVE"] > td:first-child::before,
+  tr[data-ajm-state="ACTIVE"] > th:first-child::before { opacity: 1; }
+}

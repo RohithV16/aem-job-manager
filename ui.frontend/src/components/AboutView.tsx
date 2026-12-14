@@ -14,7 +14,6 @@ export function AboutView({ meta }: { meta: Meta }) {
   const diagnostics = useDiagnostics(diagnosticsRequested && meta.capabilities.role === 'admin');
   const consoleHealth = health.data?.console;
   const board = queue.data;
-  const edge = health.data?.edge;
   const report = health.data?.readiness;
   const tone = readinessTone(report);
   const banner = environmentBanner(meta);
@@ -244,20 +243,11 @@ export function AboutView({ meta }: { meta: Meta }) {
 
         <section className="ajm-panel">
           <h2>Edge protection</h2>
-          <dl className="ajm-kv">
-            <div>
-              <dt>Probe</dt>
-              <dd data-edge-status={edge?.status ?? 'LOADING'}>
-                {health.isLoading ? 'Checking…' : edge?.status ?? 'Not reported'}
-              </dd>
-            </div>
-            <div><dt>Tested URL</dt><dd className="ajm-mono">{edge?.url || '—'}</dd></div>
-            <div><dt>Detail</dt><dd>{edge?.detail ?? '—'}</dd></div>
-          </dl>
           <p className="ajm-muted">
-            The server requests this URL without a session. A 2xx means the API is being served through
-            the edge; a login redirect or a 401/403 means it is protected. Unreachable is reported as a
-            warning, never as protection.
+            This console does not probe its own public URL: an Author JVM behind IMS, a VPN or egress
+            rules cannot prove anything about the edge. Verify anonymity from outside AEM — a CI job
+            or a synthetic check curling the Dispatcher URL — and expect a login redirect or a
+            401/403. A 2xx means the Dispatcher filters are serving the API to anonymous callers.
           </p>
         </section>
 

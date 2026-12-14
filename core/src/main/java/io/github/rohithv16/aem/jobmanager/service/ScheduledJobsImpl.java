@@ -81,6 +81,10 @@ public class ScheduledJobsImpl implements ScheduledJobs {
                 });
             }
             JobMapper.Sanitized sanitized = JobMapper.sanitize(raw, MAX_PROPERTY_BYTES);
+            // The configured patterns are part of the display contract, not a detail view path:
+            // a scheduled job must not show a value the detail view would mask.
+            Map<String, Object> redacted = JobMapper.redactProperties(sanitized.properties(),
+                    settings.redactPropertyPatterns());
             rows.add(new JobDtos.ScheduledJob(
                     ScheduledJobs.id(info.getJobTopic(), next),
                     info.getJobTopic(),
@@ -88,7 +92,7 @@ public class ScheduledJobsImpl implements ScheduledJobs {
                     next == null ? null : next.toInstant().toString(),
                     info.isSuspended(),
                     info.getSchedules() == null ? 0 : info.getSchedules().size(),
-                    sanitized.properties(),
+                    redacted,
                     sanitized.omitted()));
         }
         rows.sort(Comparator.comparing(JobDtos.ScheduledJob::nextExecution,

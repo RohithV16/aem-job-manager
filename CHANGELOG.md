@@ -1,15 +1,151 @@
 # Changelog
 
+## Unreleased
+
+### Added — team-wide saved views, and one thing in the address bar
+
+A team can save a triage view for the instance instead of one browser, and a link hands over exactly
+one job.
+
+- **The job id is the only thing in the URL.** `serializeRoute` writes `?job=<encoded id>` and nothing
+  else: the tab, the filters and the applied view are console state (`aem.jobmanager.tab`,
+  `aem.jobmanager.filters`, `aem.jobmanager.view`), so a link cannot carry somebody else's screen into
+  a colleague's. `parseRoute` reads the job id; `adoptStoredState` ignores and strips the legacy
+  filter/`view`/`motion` parameters and the `#/tab` fragment once (migrating a legacy tab into
+  storage), and a tab, filter or view change writes no history entry at all.
+- **Shared views live in the repository.** `SharedViewStore` / `SharedViewStoreImpl` write one
+  `nt:unstructured` node per view under `/conf/aem-job-manager/views` (`name`, `filters` JSON string
+  ≤ 4096 characters, `createdBy`, `savedAt`), with the id validated against `^[a-z0-9][a-z0-9-]{0,31}$`
+  and names capped at 40 characters. The write service user is granted
+  `jcr:read,jcr:write,jcr:nodeTypeManagement` on that path and nothing else under `/conf` is writable.
+- **One endpoint, three methods.** `ApiResources.VIEWS` + `ViewsServlet` (`sling.servlet.resourceTypes`,
+  never a path): GET for any role ≥ viewer, POST for operator+ (audited `VIEW_SAVE`, `400 VIEW_TOO_LARGE`
+  above 4096 characters), DELETE for the creator or an administrator (audited `VIEW_DELETE`). Replacing
+  another operator's view is an administrator action; an update never transfers `createdBy`.
+- **The view bar merges three kinds** — built-in, shared and personal — and says which is which
+  ("shared" / "this browser"). `App` reads the shared list through react-query under
+  `['views', instanceId]`, refetches after a save or delete, and on failure keeps this browser's list
+  and shows a toast instead of blocking the jobs table. **Save view** now writes the team view.
+- **Tests:** `SharedViewStoreImplTest` (19), `ViewsServletAemContextTest` (18),
+  `src/test/viewBar.test.tsx` (11), plus the reworked route/console-state contract tests.
+
+### A job whose instance stopped reporting is flagged ORPHAN
+
+The instance registry was already there; the console just never read it for a job.
+
+- **`ReadinessService.activeInstances(withinMillis)`** returns the `slingId`s that wrote a heartbeat
+  inside the window (30 minutes — two missed beats), read from `/var/aem-job-manager/instances`.
+  A registry that cannot be read is `null`, which means "unknown" and flags nothing; an empty
+  registry is an empty set, which is a real answer.
+- **`JobSummary` gained `orphaned`** (after `createdInstance`/`targetInstance`, which already
+  existed). `JobMapper` sets it only when the job is non-terminal and its executing instance — the
+  target when pinned, the creating instance otherwise — is absent from the snapshot.
+- **The list and the detail view say so.** `JobTable` renders an `ORPHAN` pill whose title names the
+  instance, and the detail page shows both instance ids plus a banner that says Sling will reassign
+  the job. This is an observation: no automatic requeue, no automatic stop, no change to the job.
+
+### Throttled background bulk recovery
+
+`maxBulkActions` (25) is right for a request and wrong for an 800-job outage.
+
+- **`POST …/api/bulk`** (operator and above) claims a batch under `/var/aem-job-manager/bulk` and
+  answers **202** with a `QUEUED` status. `GET ?id=` polls it, `DELETE ?id=` cancels it cooperatively
+  (creator or administrator). Missing id is `400 BULK_ID_REQUIRED`, unknown id is `404`, more than
+  `bulkRecoveryMaxJobs` (2000) ids is `400 BULK_TOO_LARGE`.
+- **One runner per instance, chunked at `maxBulkActions`, with `bulkRecoveryPauseMs` (250) between
+  chunks.** Every chunk goes through `JobControlService.execute` with the caller's captured
+  capabilities, so each job is re-authorized exactly as an interactive action would be — batching is
+  a throughput change, never a permission change.
+- **Progress is durable and cancellation is honest.** Counts live in the batch record, `BULK_START`
+  and `BULK_CANCEL` are written by the endpoint and `BULK_DONE` by the runner, and a cancel stops
+  after the chunk in flight so the caller always knows which ids landed. A batch abandoned by a pod
+  recycle stays `RUNNING` with its last counts; nothing resumes it.
+- **The selection bar offers "Recover in background"** when the eligible selection exceeds
+  `meta.limits.maxBulkActions`, with a progress strip (`processed / total`) and a Cancel button that
+  polls every 2 seconds while the batch runs.
+
+### Removed — the three-way motion toggle
+
+An ops console should not spend topbar space on an animation preference.
+
+- **Motion follows `prefers-reduced-motion` and nothing else.** The `full | subtle | off` control in
+  the Preferences popover, the three `Motion · …` command-palette entries, the
+  `aem.jobmanager.motion` / `ajm.<instanceId>.motion` storage keys and the shareable `?motion=`
+  parameter are gone. `resolveEffectiveMotion(osReduce)` now answers `full` or `off`, and
+  `data-motion` on `.ajm-shell` carries exactly those two values to CSS.
+- **The `subtle` level is deleted.** The `[data-motion="subtle"]` rules went with it, so the CSS
+  reads one switch: full grammar, or no motion at all apart from the loading pulse that keeps
+  "working" visible under reduced motion, which the `prefers-reduced-motion: reduce` block still
+  provides.
+- **The motion budget is unchanged.** `MOTION_BUDGET_MS`, `AFFORDANCE_TOKENS`, `assertMotionBudget`,
+  `canAnimate` and `resolvedMotionFromDom` stay, and the budget test still enforces the 240 ms
+  ceiling against `styles.css`.
+- A link that still carries `?motion=off` keeps working: the parameter is ignored and stripped from
+  the address bar on the next route write. An old stored motion key is simply never read.
+
 ## 1.0.0 — unreleased
 
 First enterprise release of AEM Job Manager.
+
+### Enterprise hardening — one notification pipeline, no edge probe
+
+- **One outbound pipeline.** `WebhookAuditSink` and the `webhook` audit sink are deleted. SIEM
+  forwarding is `LoggerAuditSink` NDJSON plus the platform's log forwarder; the durable store stays
+  `jcr`. There is no HTTP audit transport any more.
+- **Notifications are on by default, and email is the default channel.** `relayEnabled` defaults to
+  true and `relayEmailRecipients` is the channel to configure first. **Upgrade note:** an instance
+  that fills in recipients starts emailing after a write without any further change; set
+  `relayEnabled=false` to opt out.
+- **Slack and Teams URLs are OSGi properties.** `relaySlackWebhookUrl` and `relayTeamsWebhookUrl`
+  replace the `AJM_RELAY_SLACK_WEBHOOK`/`AJM_RELAY_TEAMS_WEBHOOK` environment-variable indirection,
+  so the transports are visible in the OSGi console. Both support `$[secret:NAME]`; a value that
+  still starts with `$[` is treated as "not configured", never posted to as a literal URL. URLs are
+  never returned: `status()`/`meta.relay` report presence only, plus `emailDefault: true`.
+- **The in-AEM edge probe is gone.** `EdgeProbe`/`EdgeProbeImpl` and `edgeProbeUrl` are deleted, and
+  `/api/health` no longer carries an `edge` block. An Author JVM curling its own Dispatcher URL breaks
+  behind IMS/VPN/egress rules; verify anonymity from outside AEM (a CI job or synthetic check
+  against the Dispatcher URL) and keep the shipped dispatcher deny fragment.
+
+### The audit chain, seals, legal holds and purge receipts are gone
+
+- **Deleted, not deprecated.** `AuditChain`, `AuditKeyService`, the HMAC seals, `LegalHold` /
+  `LegalHoldService`, `/auditverify`, `/hold`, the purge receipts under
+  `/var/aem-job-manager/receipts` and the legal-hold blocks in retention and quarantine eviction are
+  removed, with their DTOs, tests, repoinit paths, ACLs and UI. JCR is not WORM: an in-repo SHA-256
+  chain cannot prove anything to an auditor, and whoever can write a row can recompute the hashes
+  around it.
+- **What replaces it.** The append-only store under `/var/aem-job-manager/audit` (one row per
+  operation, one commit), the NDJSON `logger` sink for forwarding to the platform log store, and the
+  nightly retention purge. `schemaVersion` is now `3`, so a reader can tell chain-era rows from
+  these; old rows keep their `prevHash`/`recordHash` properties, unread.
+- **`PurgeOutcome` shrank to `(buckets, records, failed)`** and `AuditRecord` lost
+  `prevHash`/`recordHash`/`chainStatus`. `POST /api/audit` now reports `failedBuckets` instead of
+  `blockedBuckets`/`receipt`. The `auditKeySecret` OSGi property is removed.
+
+### Break-glass elevation is per user
+
+- **A grant elevates its holder, not the instance.** The single
+  `/var/aem-job-manager/elevation` record that lifted read-only mode for everybody is replaced by one
+  record per user under that path, named `sha256(userId)` truncated to 40 hex characters because an
+  AEM user id may contain `/`, `@` or a space. The real id is stored as `userId` and verified on every
+  read, so `active(bob)` is `null` while alice holds a grant — `capabilities()` for a colleague no
+  longer reports `writable`. The per-JVM cache is keyed per user for the same reason.
+- **Revocation is self-service, and auditable either way.** `DELETE …/api/elevation` ends the
+  caller's window; an administrator may end another user's with `?user=<id>`.
+- **An optional ticket pattern.** `elevationTicketPattern` takes a regex such as `^(INC|CHG)-[0-9]+$`
+  and a ticket that does not match is `400 TICKET_INVALID`. Empty (the default) keeps the old
+  behaviour; an expression that does not compile is logged and disables the check rather than
+  taking the settings component — and with it the console — down.
+- **Upgrade note.** A grant written by the previous release lives on the store node itself, carries no
+  `userId`, and therefore no longer elevates anyone; re-grant after upgrading. The expiry task never
+  deletes a record (the write service user has no `jcr:removeChildNodes`), it clears its properties.
 
 ### Console shell — sidebar, paged table, job popup
 
 - **The console is a rail, not a tab strip.** `Sidebar` owns the navigation: `VIEW` holds Jobs,
   Scheduled and Parked with the counts the list reports, `SYSTEM` holds Audit, About and the new
-  Admin page. `Topbar` owns the breadcrumb, the saved views, the preferences (theme, cadence,
-  motion, announcements) and the writes chip, so the jobs page starts at the counts instead of
+  Admin page. `Topbar` owns the breadcrumb, the saved views, the preferences (theme, cadence and
+  announcements) and the writes chip, so the jobs page starts at the counts instead of
   spending the fold on chrome.
 - **Admin is a page, not a link.** It lists the instance id, version, profile, tier, run modes and
   environment, this identity's capabilities and elevation state, the readiness rows, the AEM tool
@@ -77,6 +213,25 @@ First enterprise release of AEM Job Manager.
   “Showing N matching jobs” is gone, the KPI strip is one dense line, “Retries exhausted” is labelled
   as a subset of Failed, and the app clientlib no longer declares a Coral dependency (it is served
   through `/etc.clientlibs`).
+
+### Topic-scoped RBAC and property redaction
+
+- **Operators can be scoped to topic prefixes.** `topicOperatorGroups` takes `prefix|group1,group2`
+  entries; when at least one is configured, an operator may only act on jobs whose Sling topic
+  matches one of their entries, and an operator in none of the mapped groups is scoped to nothing
+  (every write is refused with `TOPIC_NOT_PERMITTED`) rather than falling back to the global
+  operator permission. Administrators stay unrestricted, read access is unchanged, and prefix
+  matching respects the separator, so `com/acme` covers `com/acme/import` and never
+  `com/acmex/import`. The decision lives in `JobActionPolicy`, so the console's buttons, the DTO's
+  `allowedActions`/`blockedReasons` and the write endpoint agree by construction;
+  `capabilities.topicPrefixes` (`null` = unrestricted, `[]` = nothing) carries the scope to the SPA.
+- **Sensitive job properties are redacted before the DTO exists.** `redactPropertyPatterns` holds
+  case-insensitive globs (defaults: token, secret, password, passwd, auth, credential, apikey,
+  api_key, private); a matching property keeps its **name** and its value becomes `[REDACTED]`. It
+  is applied in `JobMapper` and in the quarantine snapshot, so the job popup, `detail.model.json`,
+  the scheduled view and the CSV/JSON exports all show the placeholder and none can bypass it. The
+  built-in credential rule still applies on top of the configured list, so an empty list cannot
+  start printing tokens.
 
 ### Documentation and site — corrected against the code
 

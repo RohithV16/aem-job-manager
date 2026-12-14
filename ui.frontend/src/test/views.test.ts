@@ -7,6 +7,7 @@ import {
   MAX_SAVED_VIEWS,
   allViews,
   applyViewFilters,
+  canDeleteView,
   findView,
   normalizeViewName,
   parseSavedViews,
@@ -14,6 +15,7 @@ import {
   removeSavedView,
   saveView,
   serializeSavedViews,
+  sharedViewDefs,
   slugViewId,
   uniqueViewName,
   viewIsActive,
@@ -336,5 +338,52 @@ describe('saved view round trip', () => {
     ]));
     expect(views[0].filters.range).toBe(defaultFilters.range);
     expect(views[0].filters.pageSize).toBe(0);
+  });
+});
+
+/**
+ * Gap #2: a shared view belongs to the operator who saved it, and `ViewsServlet` refuses a replace
+ * by anyone else but an administrator. The bar used to offer Delete on every non-built-in view —
+ * including to a viewer, and including another operator's record — so the button was an invitation
+ * to a 403.
+ */
+describe('who may delete a view', () => {
+  const shared = [{
+    id: 'commerce-failures', name: 'Commerce failures', filters: JSON.stringify(defaultFilters),
+    createdBy: 'alice', savedAt: 1,
+  }];
+  const team = sharedViewDefs(shared);
+  const mine = allViews([], team).find((view) => view.id === 'commerce-failures')!;
+  const personal = allViews([{ id: 'my-desk', name: 'My desk', filters: defaultFilters, savedAt: 1 }], team)
+    .find((view) => view.id === 'my-desk')!;
+  const builtin = BUILTIN_VIEWS[0];
+
+  it('remembers who saved a shared view, so the bar can compare it with the caller', () => {
+    expect(mine.createdBy).toBe('alice');
+  });
+
+  it('lets the author remove their own shared view', () => {
+    expect(canDeleteView(mine, { canSave: true, currentUserId: 'alice' })).toBe(true);
+  });
+
+  it('refuses another operator’s shared view to a plain operator', () => {
+    expect(canDeleteView(mine, { canSave: true, currentUserId: 'bob' })).toBe(false);
+  });
+
+  it('lets an administrator remove any shared view', () => {
+    expect(canDeleteView(mine, { canSave: true, currentUserId: 'bob', isAdmin: true })).toBe(true);
+  });
+
+  it('offers nothing to a caller who may not save at all, and never to a built-in', () => {
+    expect(canDeleteView(mine, { canSave: false, currentUserId: 'alice' })).toBe(false);
+    expect(canDeleteView(personal, { canSave: false, currentUserId: 'alice' })).toBe(false);
+    expect(canDeleteView(personal, { canSave: true, currentUserId: 'alice' })).toBe(true);
+    expect(canDeleteView(builtin, { canSave: true, currentUserId: 'alice', isAdmin: true })).toBe(false);
+  });
+
+  it('treats a shared record with no recorded author as the administrator’s', () => {
+    const legacy = sharedViewDefs([{ id: 'legacy', name: 'Legacy', filters: '{}' }])[0];
+    expect(canDeleteView(legacy, { canSave: true, currentUserId: 'alice' })).toBe(false);
+    expect(canDeleteView(legacy, { canSave: true, currentUserId: 'alice', isAdmin: true })).toBe(true);
   });
 });

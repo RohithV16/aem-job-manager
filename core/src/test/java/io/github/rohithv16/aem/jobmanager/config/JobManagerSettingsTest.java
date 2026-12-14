@@ -41,10 +41,11 @@ class JobManagerSettingsTest {
         assertTrue(settings.adminGroups().isEmpty());
         assertTrue(settings.topicPrefixes().isEmpty());
         assertEquals(Set.of("jcr"), settings.auditSinks(), "the durable store is on by default");
-        assertTrue(settings.auditSeal());
         assertEquals("aem-job-manager-audit", settings.auditSubservice());
         assertEquals("x-ims-org", settings.imsOrgHeader());
-        assertEquals("AJM_RELAY_SLACK_WEBHOOK", settings.relaySlackWebhookEnv());
+        assertEquals("", settings.relaySlackWebhookUrl());
+        assertEquals("", settings.relayTeamsWebhookUrl());
+        assertTrue(settings.relayEnabled(), "notifications are on by default, with email as the channel");
     }
 
     @Test
@@ -63,18 +64,16 @@ class JobManagerSettingsTest {
                 "environmentId", "   ",
                 "regionId", "  eu-west  ",
                 "environmentLabel", "   ",
-                "edgeProbeUrl", "   ",
-                "webhookUrl", "   ",
-                "auditKeySecret", "  key  ",
+                "relaySlackWebhookUrl", "   ",
+                "relayTeamsWebhookUrl", "   ",
                 "allowedImsOrg", "  ORG@Adobe.Org  ",
                 "relayConsoleUrl", "  https://author.example.com  "));
 
         assertEquals("", settings.environmentId());
         assertEquals("eu-west", settings.regionId());
         assertEquals("", settings.environmentLabel());
-        assertEquals("", settings.edgeProbeUrl());
-        assertEquals("", settings.webhookUrl());
-        assertEquals("key", settings.auditKeySecret());
+        assertEquals("", settings.relaySlackWebhookUrl());
+        assertEquals("", settings.relayTeamsWebhookUrl());
         assertEquals("ORG@Adobe.Org", settings.allowedImsOrg());
         assertEquals("https://author.example.com", settings.relayConsoleUrl());
     }
@@ -176,6 +175,92 @@ class JobManagerSettingsTest {
         assertTrue(settings.blockWritesWhileImpersonating());
         assertTrue(settings.relayEnabled());
         assertFalse(settings.allowElevation());
+    }
+
+    @Test
+    void topicOperatorRulesAreParsedFromPrefixBarGroupsEntries() {
+        JobManagerSettings settings = settings(Map.of("topicOperatorGroups", new String[] {
+                "com/acme|team-a,team-b",
+                "  com/other  |  team-c  ",
+                "com/no-separator",
+                "|only-groups",
+                "com/no-groups|",
+                "com/blank-groups| , ",
+                "   ",
+                null }));
+
+        assertEquals(Map.of(
+                        "com/acme", Set.of("team-a", "team-b"),
+                        "com/other", Set.of("team-c")),
+                settings.topicOperatorGroups(),
+                "an entry without a prefix, a separator or a group is not a rule");
+    }
+
+    @Test
+    void noTopicOperatorRulesKeepsTheGlobalOperatorBehaviour() {
+        JobManagerSettings settings = settings(EXPLICIT);
+
+        assertTrue(settings.topicOperatorGroups().isEmpty(),
+                "no rules means an operator is unrestricted, which is what the phase preserves");
+    }
+
+    @Test
+    void aLaterEntryForTheSamePrefixReplacesTheEarlierOne() {
+        assertEquals(Map.of("com/acme", Set.of("team-b")),
+                settings(Map.of("topicOperatorGroups", new String[] {
+                        "com/acme|team-a", "com/acme|team-b" })).topicOperatorGroups());
+    }
+
+    @Test
+    void redactionPatternsDefaultToTheShippedCredentialGlobs() {
+        JobManagerSettings settings = settings(EXPLICIT);
+
+        List<java.util.regex.Pattern> patterns = settings.redactPropertyPatterns();
+        assertEquals(10, patterns.size(), "the ten documented defaults ship in the config");
+        assertTrue(matches(patterns, "apiToken"));
+        assertTrue(matches(patterns, "DB_PASSWORD"));
+        assertTrue(matches(patterns, "clientSecret"));
+        assertTrue(matches(patterns, "privateKey"));
+        assertTrue(matches(patterns, "credentials"));
+        assertTrue(matches(patterns, "authToken"), "the token rule survives the narrowed auth glob");
+        assertTrue(matches(patterns, "Authorization"), "the header name is still a credential");
+        assertFalse(matches(patterns, "author"), "an author name is attribution, not a secret");
+        assertFalse(matches(patterns, "authorEmail"));
+        assertFalse(matches(patterns, "orderId"), "an ordinary name is not redacted");
+        assertFalse(matches(patterns, "com/acme/import"));
+    }
+
+    @Test
+    void aConfiguredPatternListReplacesTheDefaults() {
+        JobManagerSettings settings = settings(cfg("redactPropertyPatterns",
+                new String[] { "*payload*", "*card*" }));
+
+        List<java.util.regex.Pattern> patterns = settings.redactPropertyPatterns();
+        assertEquals(2, patterns.size());
+        assertTrue(matches(patterns, "customerPayload"));
+        assertTrue(matches(patterns, "CARD_NUMBER"));
+        assertFalse(matches(patterns, "apiToken"), "the operator's list is the list");
+    }
+
+    @Test
+    void aGlobIsAGlobAndNotARegularExpression() {
+        List<java.util.regex.Pattern> patterns = settings(cfg("redactPropertyPatterns",
+                new String[] { "a.c" })).redactPropertyPatterns();
+
+        assertTrue(matches(patterns, "a.c"), "a dot matches a literal dot");
+        assertFalse(matches(patterns, "abc"), "a dot is not a wildcard");
+    }
+
+    @Test
+    void anEmptyPatternListTurnsConfiguredRedactionOffButNotTheBuiltInRule() {
+        JobManagerSettings settings = settings(cfg("redactPropertyPatterns", new String[] { }));
+
+        assertTrue(settings.redactPropertyPatterns().isEmpty(),
+                "the built-in credential rule still applies in JobMapper");
+    }
+
+    private static boolean matches(List<java.util.regex.Pattern> patterns, String name) {
+        return patterns.stream().anyMatch(pattern -> pattern.matcher(name).matches());
     }
 
     private static Map<String, Object> cfg(Object... pairs) {

@@ -78,36 +78,30 @@ public class AuditPurgeServlet extends ApiServlet {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so the purge was not executed.");
             }
-            // F7.3: the service refuses every bucket a legal hold covers and audits HOLD_BLOCKED.
+            // The service deletes every day bucket older than the cutoff.
             JobDtos.PurgeOutcome outcome = auditService.purge(days, userId(request));
             boolean outcomeRecorded = record(request, context, capabilities, "PURGE", null, null,
-                    outcome.blocked() > 0 ? "PARTIAL" : "OK",
+                    outcome.failed() > 0 ? "PARTIAL" : "OK",
                     "Purged " + outcome.buckets() + " bucket(s) / " + outcome.records()
-                            + " record(s) older than " + days + " days; " + outcome.blocked()
-                            + " bucket(s) blocked by a legal hold.",
+                            + " record(s) older than " + days + " days; " + outcome.failed()
+                            + " bucket(s) failed.",
                     started, Map.of("days", Integer.toString(days),
                             "buckets", Integer.toString(outcome.buckets()),
                             "records", Long.toString(outcome.records()),
-                            "blocked", Integer.toString(outcome.blocked()),
-                            "receipt", outcome.receiptId() == null ? "" : outcome.receiptId()));
+                            "failed", Integer.toString(outcome.failed())));
             noStore(response);
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("removedBuckets", outcome.buckets());
             result.put("removedRecords", outcome.records());
-            result.put("blockedBuckets", outcome.blocked());
-            result.put("blockedDays", outcome.blockedDays());
+            result.put("failedBuckets", outcome.failed());
             result.put("olderThanDays", days);
             result.put("auditRecorded", outcomeRecorded);
-            // F7.3: the receipt is what survives retention; a purge without one says so.
-            result.put("receipt", outcome.receiptId() == null ? null : Map.of(
-                    "id", outcome.receiptId(), "hash", outcome.receiptHash()));
-            result.put("receiptWritten", outcome.receiptWritten());
             if (relay != null) {
                 relay.afterOperation("AUDIT_PURGE", ApiSupport.userId(request), capabilities.role(),
                         null,
                         "Purged " + outcome.buckets() + " bucket(s) / " + outcome.records()
-                                + " record(s) older than " + days + " days; " + outcome.blocked()
-                                + " bucket(s) blocked by a legal hold.",
+                                + " record(s) older than " + days + " days; " + outcome.failed()
+                                + " bucket(s) failed.",
                         List.of(), ApiSupport.consoleUrl(request, context));
             }
             writeJson(response, 200, result);

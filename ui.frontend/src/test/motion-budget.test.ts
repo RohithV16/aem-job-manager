@@ -107,8 +107,6 @@ describe('canAnimate (F4.2/F4.8)', () => {
     osReduce(false);
     const element = shell('full');
     expect(canAnimate(element)).toBe(true);
-    element.setAttribute('data-motion', 'subtle');
-    expect(canAnimate(element)).toBe(false);
     element.setAttribute('data-motion', 'off');
     expect(canAnimate(element)).toBe(false);
   });

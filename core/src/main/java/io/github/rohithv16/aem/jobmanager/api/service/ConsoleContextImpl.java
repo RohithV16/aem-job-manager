@@ -62,7 +62,10 @@ public class ConsoleContextImpl implements ConsoleContext {
             return new JobDtos.Capabilities(capabilities.role(), true,
                     false, false, false, false,
                     capabilities.canViewAudit(), false,
-                    capabilities.readOnlyMode(), false);
+                    capabilities.readOnlyMode(), false,
+                    // The scope is not a write permission: a read-only tier narrows the actions,
+                    // never the topics, and dropping it here would read as "unrestricted".
+                    capabilities.topicPrefixes());
         }
         return capabilities;
     }

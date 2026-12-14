@@ -82,20 +82,29 @@ public class ElevationServlet extends ApiServlet {
             if (ticket != null) {
                 metadata.put("ticket", ticket);
             }
-            record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
+            boolean audited = record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
                     "Write mode elevation requested for " + minutes + " minutes.", started, metadata);
+            if (!audited) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so write mode was not enabled.");
+            }
             ElevationService.State state;
             try {
+                // The grant is written for the caller only: elevation is per user, so this request
+                // can never lift the read-only switch for anybody else.
                 state = elevation.grant(actor, reason, ticket, minutes);
+            } catch (IllegalArgumentException exception) {
+                throw refused(exception);
             } catch (IllegalStateException exception) {
                 throw new ApiException(503, "ELEVATION_UNAVAILABLE",
                         "The elevation could not be recorded, so writes stay disabled.");
             }
             record(request, context, capabilities, "ELEVATION", null, null, "OK",
-                    "Write mode enabled until " + state.expiresAt() + " by " + actor + ".", started, metadata);
+                    "Write mode enabled for " + actor + " until " + state.expiresAt() + ".", started, metadata);
             if (relay != null) {
                 relay.afterOperation("ELEVATION", actor, capabilities.role(), reason,
-                        "Write mode enabled for " + minutes + " minutes, until " + state.expiresAt() + ".",
+                        "Write mode enabled for " + actor + " for " + minutes + " minutes, until "
+                                + state.expiresAt() + ".",
                         List.of(), ApiSupport.consoleUrl(request, context));
             }
             noStore(response);
@@ -114,7 +123,9 @@ public class ElevationServlet extends ApiServlet {
         body.put("changed", changed);
         body.put("elevation", state == null ? null : Map.of(
                 "id", state.id() == null ? "" : state.id(),
-                "actor", state.actor() == null ? "" : state.actor(),
+                // The holder of the grant. Elevation is per user, so the client can assert that the
+                // grant it just received is its own and not a colleague's.
+                "userId", state.userId() == null ? "" : state.userId(),
                 "reason", state.reason() == null ? "" : state.reason(),
                 "ticket", state.ticket() == null ? "" : state.ticket(),
                 "grantedAt", state.grantedAt() == null ? "" : state.grantedAt().toString(),
@@ -123,6 +134,17 @@ public class ElevationServlet extends ApiServlet {
         body.put("capabilities", context.capabilities(request.getResourceResolver()));
         body.put("readOnlyMode", settings(context).readOnlyMode());
         return body;
+    }
+
+    /** Maps the service's reason codes to the endpoint's stable error codes. */
+    private static ApiException refused(IllegalArgumentException exception) {
+        if ("TICKET_INVALID".equals(exception.getMessage())) {
+            return new ApiException(400, "TICKET_INVALID",
+                    "The ticket does not match the configured elevation ticket pattern, so writes "
+                            + "stay disabled.");
+        }
+        return new ApiException(400, "ELEVATION_INVALID",
+                "The elevation request is not valid, so writes stay disabled.");
     }
 
     private static String string(Object value) {
@@ -147,15 +169,29 @@ public class ElevationServlet extends ApiServlet {
             context.requireWriteTier();
             RequestGuard.requireWrite(request);
             String actor = ApiSupport.userId(request);
-            record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
-                    "Write mode disable requested.", started, Map.of());
-            boolean revoked = elevation.revoke(actor);
+            // The window belongs to one user: DELETE ends *your* grant. Acting on someone else's is
+            // an administrator operation. Today the whole endpoint is administrator-only, so the
+            // second check is redundant - it is kept so a future self-service gate cannot silently
+            // let one user revoke another's window.
+            String target = ApiSupport.param(request, "user", actor);
+            if (!target.equals(actor) && !capabilities.canViewAudit()) {
+                throw ApiException.forbidden("Only an administrator may revoke another user's elevation.");
+            }
+            boolean audited = record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
+                    target.equals(actor) ? "Write mode disable requested."
+                            : "Write mode disable requested for " + target + ".", started, Map.of());
+            if (!audited) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so write mode was not disabled.");
+            }
+            boolean revoked = elevation.revoke(target);
             record(request, context, capabilities, "ELEVATION", null, null, "OK",
-                    revoked ? "Write mode disabled early by " + actor + "." : "No elevation to disable.",
-                    started, Map.of());
+                    revoked ? "Write mode disabled early for " + target + " by " + actor + "."
+                            : "No elevation to disable for " + target + ".", started, Map.of());
             if (relay != null && revoked) {
                 relay.afterOperation("ELEVATION_REVOKE", actor, capabilities.role(), null,
-                        "Write mode disabled early.", List.of(), ApiSupport.consoleUrl(request, context));
+                        "Write mode disabled early for " + target + ".",
+                        List.of(), ApiSupport.consoleUrl(request, context));
             }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("changed", revoked);

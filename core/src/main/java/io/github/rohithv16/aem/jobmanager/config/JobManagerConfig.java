@@ -36,6 +36,18 @@ public @interface JobManagerConfig {
     String[] topicMappings() default {};
 
     @AttributeDefinition(
+            name = "Redacted property patterns",
+            description = "Case-insensitive glob patterns. A property whose name matches has its value "
+                    + "replaced with [REDACTED] in the detail view, JSON and CSV exports. The property "
+                    + "name is kept, so an operator can still see which payload keys a job carried. "
+                    + "The built-in credential rule applies on top of this list."
+    )
+    String[] redactPropertyPatterns() default {
+            "*token*", "*secret*", "*password*", "*passwd*", "*auth*token*", "*authorization*",
+            "*credential*", "*apikey*", "*api_key*", "*private*"
+    };
+
+    @AttributeDefinition(
             name = "Hidden topics",
             description = "Topics that must never be listed or operated on, even when discovered.",
             type = AttributeType.STRING
@@ -63,6 +75,14 @@ public @interface JobManagerConfig {
             description = "Groups allowed to stop, retry and requeue jobs (plus everything viewers can do)."
     )
     String[] operatorGroups() default {};
+
+    @AttributeDefinition(
+            name = "Topic operator groups",
+            description = "One entry per topic prefix: prefix|group1,group2. When at least one entry is "
+                    + "configured, an operator may only act on topics that match one of their entries. "
+                    + "Administrators are unrestricted. Empty keeps the current global behaviour."
+    )
+    String[] topicOperatorGroups() default {};
 
     @AttributeDefinition(
             name = "Administrator groups",
@@ -109,6 +129,13 @@ public @interface JobManagerConfig {
     boolean allowElevation() default true;
 
     @AttributeDefinition(
+            name = "Elevation ticket pattern",
+            description = "Optional regular expression the grant ticket must match (for example "
+                    + "^(INC|CHG)-[0-9]+$). Empty disables the check."
+    )
+    String elevationTicketPattern() default "";
+
+    @AttributeDefinition(
             name = "Allow operations on out-of-the-box topics",
             description = "When false, stop/retry/remove/requeue are restricted to custom topics.",
             type = AttributeType.BOOLEAN
@@ -139,25 +166,26 @@ public @interface JobManagerConfig {
     int quarantineRetentionDays() default 14;
 
     @AttributeDefinition(
+            name = "Bulk recovery maximum jobs",
+            description = "Largest background batch a single request may start. Above this the "
+                    + "endpoint refuses with BULK_TOO_LARGE before anything is claimed.",
+            type = AttributeType.INTEGER
+    )
+    int bulkRecoveryMaxJobs() default 2000;
+
+    @AttributeDefinition(
+            name = "Bulk recovery pause (ms)",
+            description = "Pause between chunks, so a recovery batch cannot saturate the job manager.",
+            type = AttributeType.INTEGER
+    )
+    int bulkRecoveryPauseMs() default 250;
+
+    @AttributeDefinition(
             name = "Audit successful reads",
             description = "Record a LIST/VIEW event for every successful list and detail read. Off by default.",
             type = AttributeType.BOOLEAN
     )
     boolean auditReadOperations() default false;
-
-    @AttributeDefinition(
-            name = "Audit chain key",
-            description = "Secret used to HMAC-seal a closed day bucket. Supports $[secret:JM_AUDIT_KEY]. "
-                    + "When unavailable, a non-production development key is used."
-    )
-    String auditKeySecret() default "$[secret:JM_AUDIT_KEY]";
-
-    @AttributeDefinition(
-            name = "Edge probe URL",
-            description = "Public URL of the console's API, used to check that the dispatcher is not serving "
-                    + "it anonymously. Empty disables the check."
-    )
-    String edgeProbeUrl() default "";
 
     // --- IMS & Identity Binding -----------------------------------------------------------------
 
@@ -184,28 +212,39 @@ public @interface JobManagerConfig {
 
     @AttributeDefinition(
             name = "Audit sinks",
-            description = "Audit sinks receiving each record: jcr (durable default), logger, webhook.",
+            description = "Audit sinks receiving each record: jcr (durable default), logger (NDJSON for "
+                    + "log forwarding).",
             type = AttributeType.STRING
     )
     String[] auditSinks() default { "jcr" };
 
     @AttributeDefinition(
-            name = "Webhook URL",
-            description = "HTTP(S) endpoint for the webhook audit sink (signed with AJM_WEBHOOK_SECRET)."
-    )
-    String webhookUrl() default "";
-
-    @AttributeDefinition(
             name = "Outbound notifications enabled",
-            description = "Notify Slack (AJM_RELAY_SLACK_WEBHOOK), Teams (AJM_RELAY_TEAMS_WEBHOOK), and "
-                    + "email after a successful write. Off by default.",
+            description = "Notify after a successful write. On by default. Email is the default "
+                    + "channel (set recipients below); Slack and Teams are used only when their "
+                    + "webhook URL is set.",
             type = AttributeType.BOOLEAN
     )
-    boolean relayEnabled() default false;
+    boolean relayEnabled() default true;
+
+    @AttributeDefinition(
+            name = "Slack webhook URL",
+            description = "Slack incoming-webhook URL. Supports the $[secret:NAME] placeholder. "
+                    + "Empty disables the Slack transport."
+    )
+    String relaySlackWebhookUrl() default "";
+
+    @AttributeDefinition(
+            name = "Teams webhook URL",
+            description = "Microsoft Teams Workflows (Power Automate) URL. Supports the "
+                    + "$[secret:NAME] placeholder. Empty disables the Teams transport."
+    )
+    String relayTeamsWebhookUrl() default "";
 
     @AttributeDefinition(
             name = "Email recipients",
-            description = "Addresses that receive write summaries via Day CQ Mail Service.",
+            description = "Addresses that receive write summaries through the Day CQ Mail Service. "
+                    + "This is the default notification channel.",
             type = AttributeType.STRING
     )
     String[] relayEmailRecipients() default {};

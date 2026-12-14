@@ -1,8 +1,8 @@
 # Frontend
 
 The React console: how it is organised, where data comes from, where state lives, and where a new
-field, hook, view or tab belongs. One sentence to hold onto: **the address bar names what you are
-looking at, `localStorage` remembers how you got there** (the full split is in
+field, hook, view or tab belongs. One sentence to hold onto: **the address bar names one job,
+`localStorage` holds how you are looking at the queue** (the full split is in
 [console-state.md](./console-state.md)).
 
 React 19 + TypeScript, TanStack Query for all server state, TanStack Virtual for the job table, no
@@ -142,7 +142,7 @@ export function useJobAction() {
 owns the mapping to the request. To add `dimension`:
 
 1. `Filters` + `defaultFilters` in `lib/urlState.ts`.
-2. `filtersToQuery` / `filtersFromQuery` so it round-trips through the address bar and a saved view.
+2. `filtersToQuery` / `filtersFromQuery` so it round-trips through storage and a saved view.
 3. `FILTER_KEYS` so the delete-and-rewrite pass clears it.
 4. `jobQueryFor` in `lib/query.ts` — and only if the endpoint accepts it. Dimensions the endpoint
    cannot filter on (`owner`, `slaOnly`, `site`) deliberately stay client-side refinements of the
@@ -173,7 +173,7 @@ filters do the work, so a shared link shows the same rows for someone who never 
 Four places, and one of them is automatic:
 
 1. **`lib/route.ts`** — add the id to `TABS` (`['jobs', 'audit', 'about'] as const`). `Tab`,
-   `normalizeTab` and `hashForTab` derive from it, so `#/your-tab` starts parsing immediately.
+   `normalizeTab` derives from it, so an unreadable stored tab falls back to `jobs`.
 2. **`components/Header.tsx`** — the `tabs` array (line ~59) with its label, plus the capability gate
    if only some roles may see it (`audit` is gated on `meta.capabilities.canViewAudit`).
 3. **`App.tsx`** — the render branch (`tab === 'audit' ? <AuditView .../> : ...`). The default branch
@@ -240,12 +240,14 @@ no utility framework.
   (`#GraniteShell`, `coral-shell`, `foundation-layout-panel`) — that bridge is the one place the
   console is allowed to touch the page around it.
 * **State is attributes, not classes**, where a stylesheet needs to branch: `data-theme="dark"` and
-  `data-motion="full|subtle|off"` are set on `.ajm-shell` by `App.tsx`, and the shell also gets
+  `data-motion="full|off"` are set on `.ajm-shell` by `App.tsx`, and the shell also gets
   `ajm-shell--dark` for the token override.
-* **Motion is gated twice**: decorative animation is declared only inside
-  `@media (prefers-reduced-motion: no-preference)`, and the resolved preference
-  (`[data-motion='off']`, `[data-motion='subtle']`) narrows it further. Never animate outside that
-  media query — see [motion.md](./motion.md).
+* **Motion follows the operating system and nothing else.** Decorative animation is declared only
+  inside `@media (prefers-reduced-motion: no-preference)`, and `[data-motion='off']` — set when the
+  OS asks for reduced motion — narrows it further. There is no stored preference, no URL parameter
+  and no topbar control: the console cannot override what the operator's machine already asked for.
+  The motion budget (`lib/motion.ts`, enforced by `motion-budget.test.ts`) still caps every
+  hand-written duration at 240 ms.
 * **The row is a CSS grid** whose template comes from `lib/columns.ts` (`gridFor(ids)`), so hiding a
   column removes its track instead of leaving a gap.
 

@@ -32,24 +32,29 @@ import static org.mockito.Mockito.when;
 class PeriodicTasksTest {
 
     @Test
-    void theElevationExpiryAuditsTheLapsedGrant() throws Exception {
+    void theElevationExpiryAuditsOneRowPerLapsedHolder() throws Exception {
         ElevationExpiryTask task = new ElevationExpiryTaskImpl();
         ElevationService elevation = mock(ElevationService.class);
         AuditService audit = mock(AuditService.class);
-        ElevationService.State lapsed = new ElevationService.State("grant-1", "admin", "incident",
+        ElevationService.State alice = new ElevationService.State("grant-1", "alice", "incident",
                 null, Instant.now().minusSeconds(3600), Instant.now().minusSeconds(60));
-        when(elevation.expireIfDue()).thenReturn(lapsed);
+        ElevationService.State bob = new ElevationService.State("grant-2", "bob", "incident",
+                null, Instant.now().minusSeconds(1800), Instant.now().minusSeconds(30));
+        when(elevation.expireIfDue()).thenReturn(java.util.List.of(alice, bob));
         inject(task, "elevation", elevation);
         inject(task, "audit", audit);
 
         task.run();
 
         ArgumentCaptor<AuditEvent> event = ArgumentCaptor.forClass(AuditEvent.class);
-        verify(audit).record(event.capture());
-        assertEquals("ELEVATION", event.getValue().action());
-        assertEquals("EXPIRED", event.getValue().outcome());
-        assertEquals("admin", event.getValue().actor());
-        assertTrue(event.getValue().message().contains("lapsed at"), event.getValue().message());
+        verify(audit, org.mockito.Mockito.times(2)).record(event.capture());
+        java.util.List<AuditEvent> rows = event.getAllValues();
+        assertEquals("ELEVATION", rows.get(0).action());
+        assertEquals("EXPIRED", rows.get(0).outcome());
+        // One row per holder: the trail names who lost the window, not "someone did".
+        assertEquals("alice", rows.get(0).actor());
+        assertEquals("bob", rows.get(1).actor());
+        assertTrue(rows.get(0).message().contains("lapsed at"), rows.get(0).message());
     }
 
     @Test
@@ -57,7 +62,7 @@ class PeriodicTasksTest {
         ElevationExpiryTask task = new ElevationExpiryTaskImpl();
         ElevationService elevation = mock(ElevationService.class);
         AuditService audit = mock(AuditService.class);
-        when(elevation.expireIfDue()).thenReturn(null);
+        when(elevation.expireIfDue()).thenReturn(java.util.List.of());
         inject(task, "elevation", elevation);
         inject(task, "audit", audit);
 
@@ -75,6 +80,7 @@ class PeriodicTasksTest {
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(ElevationExpiryTask.JOB_NAME)).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
+        when(options.onSingleInstanceOnly(true)).thenReturn(options);
         when(scheduler.NOW(300, 300)).thenReturn(options);
         when(scheduler.schedule(task, options)).thenReturn(true);
         inject(task, "scheduler", scheduler);
@@ -93,6 +99,7 @@ class PeriodicTasksTest {
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(any())).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
+        when(options.onSingleInstanceOnly(true)).thenReturn(options);
         when(scheduler.NOW(300, 300)).thenReturn(options);
         when(scheduler.schedule(task, options)).thenReturn(false);
         inject(task, "scheduler", scheduler);
@@ -162,6 +169,7 @@ class PeriodicTasksTest {
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(QuarantineSamplerTask.JOB_NAME)).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
+        when(options.onSingleInstanceOnly(true)).thenReturn(options);
         when(scheduler.NOW(-1, 60)).thenReturn(options);
         when(scheduler.schedule(task, options)).thenReturn(true);
         inject(task, "scheduler", scheduler);
@@ -180,6 +188,7 @@ class PeriodicTasksTest {
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(eq(QuarantineSamplerTask.JOB_NAME))).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
+        when(options.onSingleInstanceOnly(true)).thenReturn(options);
         when(scheduler.NOW(-1, 60)).thenReturn(options);
         when(scheduler.schedule(task, options)).thenReturn(false);
         inject(task, "scheduler", scheduler);
@@ -210,25 +219,33 @@ class PeriodicTasksTest {
     void theRequestRetentionTaskPurgesTheConfiguredWindow() throws Exception {
         RequestRetentionTask task = new RequestRetentionTask();
         ActionRequestStore store = mock(ActionRequestStore.class);
+        BulkRecoveryService bulk = mock(BulkRecoveryService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.requestRetentionHours()).thenReturn(24);
+        when(settings.auditRetentionDays()).thenReturn(90);
         when(store.purgeOlderThan(anyLong())).thenReturn(3);
+        when(bulk.purgeOlderThan(anyLong())).thenReturn(2);
         inject(task, "store", store);
+        inject(task, "bulk", bulk);
         inject(task, "settings", settings);
 
         task.run();
 
         verify(store).purgeOlderThan(24L * 3_600_000L);
+        verify(bulk).purgeOlderThan(90L * 86_400_000L);
     }
 
     @Test
     void theRequestRetentionTaskSwallowsAStoreFailure() throws Exception {
         RequestRetentionTask task = new RequestRetentionTask();
         ActionRequestStore store = mock(ActionRequestStore.class);
+        BulkRecoveryService bulk = mock(BulkRecoveryService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.requestRetentionHours()).thenReturn(24);
         when(store.purgeOlderThan(anyLong())).thenThrow(new IllegalStateException("store down"));
+        when(bulk.purgeOlderThan(anyLong())).thenThrow(new IllegalStateException("bulk down"));
         inject(task, "store", store);
+        inject(task, "bulk", bulk);
         inject(task, "settings", settings);
 
         assertDoesNotThrow(task::run, "the hourly sweep must not take the bundle down");

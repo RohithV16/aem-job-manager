@@ -49,9 +49,6 @@ public class HealthModel {
     @OSGiService
     private ConsoleContext context;
 
-    @OSGiService
-    private io.github.rohithv16.aem.jobmanager.service.EdgeProbe edgeProbe;
-
     // Optional on purpose: a missing JobManager must still render the DEGRADED/503 envelope
     // instead of failing model creation with a Sling error page.
     @OSGiService(injectionStrategy = InjectionStrategy.OPTIONAL)
@@ -112,9 +109,6 @@ public class HealthModel {
                             : consoleUnknown ? "console health UNKNOWN (the console cannot decide)"
                             : available ? "all console checks passed"
                             : "no JobManager service"));
-            if (edgeProbe != null) {
-                body.put("edge", edgeProbe.check());
-            }
             EnvironmentIdentity.Identity identity = environment.current();
             Map<String, Object> env = new LinkedHashMap<>();
             env.put("id", identity.id());
