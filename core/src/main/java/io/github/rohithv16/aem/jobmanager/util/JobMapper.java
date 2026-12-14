@@ -172,10 +172,15 @@ public final class JobMapper {
         int steps = Math.max(0, job.getProgressStepCount());
         Integer percent = percent(step, steps, state);
         String topic = job.getTopic();
+        // One redaction pass, before the log is parsed as well as before it is returned: the phase
+        // rows carry the same free text, so redacting only the `log` list left the token visible in
+        // `phases[].text`.
+        String[] rawLog = job.getProgressLog();
+        String[] redactedLog = includeDetails && rawLog != null ? redactAll(rawLog) : rawLog;
         List<JobDtos.Phase> phases = includeDetails
-                ? phases(job.getProgressLog(), step, steps, state) : List.of();
-        List<String> log = includeDetails && job.getProgressLog() != null
-                ? redactAll(job.getProgressLog()) : null;
+                ? phases(redactedLog, step, steps, state) : List.of();
+        List<String> log = includeDetails && redactedLog != null
+                ? java.util.Arrays.asList(redactedLog) : null;
         Map<String, Object> properties = includeDetails ? properties(job, settings) : null;
         boolean terminal = terminal(job);
         Map<JobActionPolicy.Action, JobActionPolicy.Decision> decisions =
@@ -235,18 +240,19 @@ public final class JobMapper {
     }
 
     /**
-     * T8.2: true when the job is non-terminal and the instance executing it is not in the
-     * heartbeat registry.
+     * T8.2: true when a <em>pinned</em> job is non-terminal and the instance it is pinned to is not
+     * in the heartbeat registry.
      *
-     * <p>Three rules, each of which exists because the alternative lies:</p>
+     * <p>Rules, each of which exists because the alternative lies:</p>
      * <ul>
      *   <li>A {@code null} active set means the topology is unknown, so nothing is flagged. Treating
      *       an unreadable registry as "no instance is alive" would flag every active job at once.</li>
      *   <li>A terminal job is never flagged: its instance no longer matters, and flagging finished
      *       work trains operators to ignore the pill.</li>
-     *   <li>The executing instance is {@code targetInstance} when the job is pinned, the creating
-     *       instance otherwise. A job with neither fact carries nothing to judge and is not
-     *       flagged.</li>
+     *   <li>Only {@code targetInstance} is judged. For an unpinned job the only other fact is
+     *       <em>which pod enqueued it</em> — that pod may have scaled down while another pod is
+     *       running the job perfectly well, so using it produced false positives. An unpinned job
+     *       carries no executing instance and is therefore not flagged.</li>
      * </ul>
      */
     public static boolean orphaned(Job job, Set<String> activeInstances) {
@@ -254,9 +260,6 @@ public final class JobMapper {
             return false;
         }
         String instance = job.getTargetInstance();
-        if (instance == null) {
-            instance = job.getCreatedInstance();
-        }
         return instance != null && !instance.isBlank() && !activeInstances.contains(instance);
     }
 
@@ -524,12 +527,26 @@ public final class JobMapper {
         if (value == null || value.isEmpty()) {
             return value;
         }
-        return SECRET_IN_TEXT.matcher(value).replaceAll("$1$2[redacted]");
+        // Bearer first: the generic rule below would consume the word "Bearer" as if it were the
+        // credential and leave the token itself in place.
+        String bearer = BEARER_IN_TEXT.matcher(value).replaceAll("$1 [redacted]");
+        return SECRET_IN_TEXT.matcher(bearer).replaceAll("$1$2[redacted]");
     }
 
+    /**
+     * {@code Authorization: Bearer <jwt>} needs its own rule: the generic pattern consumes the word
+     * "Bearer" as the credential and leaves the token itself in the text.
+     */
+    private static final java.util.regex.Pattern BEARER_IN_TEXT = java.util.regex.Pattern.compile(
+            "(?i)\\b(bearer)\\s+([A-Za-z0-9._~+/=-]{8,})");
+
     /** Redacts every line of a job progress log. */
-    private static List<String> redactAll(String[] lines) {
-        return Arrays.stream(lines).map(JobMapper::redactText).toList();
+    private static String[] redactAll(String[] lines) {
+        String[] redacted = new String[lines.length];
+        for (int index = 0; index < lines.length; index++) {
+            redacted[index] = redactText(lines[index]);
+        }
+        return redacted;
     }
 
     public static String format(Object value) {

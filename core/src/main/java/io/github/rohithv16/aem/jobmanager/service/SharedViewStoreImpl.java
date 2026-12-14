@@ -165,6 +165,9 @@ public class SharedViewStoreImpl implements SharedViewStore {
     @Override
     public String owner(String id) {
         String viewId = validateId(id);
+        if (viewId == null) {
+            return null;
+        }
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return null;

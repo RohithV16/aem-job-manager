@@ -68,17 +68,18 @@ class JobMapperOrphanTest {
         assertFalse(map(job(Job.JobState.ACTIVE, "live-1", "live-1"), Set.of("live-1")).orphaned());
     }
 
-    /** A job with no target runs where it was created, so that is the instance to judge. */
+    /** An unpinned job carries only its creator, which is not where it runs: nothing is judged. */
     @Test
-    void withoutATargetTheCreatingInstanceIsJudged() {
-        assertTrue(map(job(Job.JobState.QUEUED, "gone-2", null), Set.of("live-1")).orphaned());
-        assertFalse(map(job(Job.JobState.QUEUED, "live-1", null), Set.of("live-1")).orphaned());
+    void withoutATargetNothingIsJudged() {
+        assertFalse(map(job(Job.JobState.QUEUED, "gone-2", null), Set.of("live-1")).orphaned(),
+                "the pod that enqueued it may be gone while another pod runs the job");
+        assertFalse(map(job(Job.JobState.ACTIVE, "live-1", null), Set.of()).orphaned());
     }
 
-    /** A readable-but-empty registry is a real answer: nothing is alive. */
+    /** A readable-but-empty registry is a real answer: a pinned job has nowhere to run. */
     @Test
-    void anEmptyRegistryFlagsALiveJob() {
-        assertTrue(map(job(Job.JobState.ACTIVE, "live-1", null), Set.of()).orphaned());
+    void anEmptyRegistryFlagsAPinnedJob() {
+        assertTrue(map(job(Job.JobState.ACTIVE, "live-1", "live-1"), Set.of()).orphaned());
     }
 
     /** Nothing to compare against: a job with no instance fact is never called orphaned. */

@@ -60,7 +60,9 @@ without re-reading `job.getPropertyNames()`, which the architecture test would c
 ## What is not redacted
 
 - **Values inside `resultMessage` and the progress log** — those are redacted by the existing text
-  redactor (`JobMapper.redactText`), which masks secret-shaped tokens, not by name patterns.
+  redactor (`JobMapper.redactText`), not by name patterns. It removes `key=value` fragments and
+  `Bearer <token>` pairs (the token after the scheme word, which the generic rule alone would leave
+  behind); the redacted copy is also what the phase rows are parsed from.
 - **The job's own metadata** (`topic`, `queue`, retry counts, timestamps) — not customer data.
 - **Audit metadata** — the audit trail is deliberately not name-redacted: it contains action facts, and
   a redacted audit row would defeat its purpose. Do not put payloads in audit metadata.

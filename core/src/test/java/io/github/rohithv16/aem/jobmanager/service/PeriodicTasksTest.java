@@ -80,6 +80,7 @@ class PeriodicTasksTest {
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(ElevationExpiryTask.JOB_NAME)).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
+        when(options.onSingleInstanceOnly(true)).thenReturn(options);
         when(scheduler.NOW(300, 300)).thenReturn(options);
         when(scheduler.schedule(task, options)).thenReturn(true);
         inject(task, "scheduler", scheduler);
@@ -98,6 +99,7 @@ class PeriodicTasksTest {
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(any())).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
+        when(options.onSingleInstanceOnly(true)).thenReturn(options);
         when(scheduler.NOW(300, 300)).thenReturn(options);
         when(scheduler.schedule(task, options)).thenReturn(false);
         inject(task, "scheduler", scheduler);
@@ -167,6 +169,7 @@ class PeriodicTasksTest {
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(QuarantineSamplerTask.JOB_NAME)).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
+        when(options.onSingleInstanceOnly(true)).thenReturn(options);
         when(scheduler.NOW(-1, 60)).thenReturn(options);
         when(scheduler.schedule(task, options)).thenReturn(true);
         inject(task, "scheduler", scheduler);
@@ -185,6 +188,7 @@ class PeriodicTasksTest {
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(eq(QuarantineSamplerTask.JOB_NAME))).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
+        when(options.onSingleInstanceOnly(true)).thenReturn(options);
         when(scheduler.NOW(-1, 60)).thenReturn(options);
         when(scheduler.schedule(task, options)).thenReturn(false);
         inject(task, "scheduler", scheduler);

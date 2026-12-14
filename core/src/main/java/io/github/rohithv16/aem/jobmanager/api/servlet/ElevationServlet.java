@@ -82,8 +82,12 @@ public class ElevationServlet extends ApiServlet {
             if (ticket != null) {
                 metadata.put("ticket", ticket);
             }
-            record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
+            boolean audited = record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
                     "Write mode elevation requested for " + minutes + " minutes.", started, metadata);
+            if (!audited) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so write mode was not enabled.");
+            }
             ElevationService.State state;
             try {
                 // The grant is written for the caller only: elevation is per user, so this request
@@ -173,9 +177,13 @@ public class ElevationServlet extends ApiServlet {
             if (!target.equals(actor) && !capabilities.canViewAudit()) {
                 throw ApiException.forbidden("Only an administrator may revoke another user's elevation.");
             }
-            record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
+            boolean audited = record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
                     target.equals(actor) ? "Write mode disable requested."
                             : "Write mode disable requested for " + target + ".", started, Map.of());
+            if (!audited) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so write mode was not disabled.");
+            }
             boolean revoked = elevation.revoke(target);
             record(request, context, capabilities, "ELEVATION", null, null, "OK",
                     revoked ? "Write mode disabled early for " + target + " by " + actor + "."

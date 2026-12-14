@@ -101,6 +101,26 @@ class JobMapperRedactionTest {
     }
 
     @Test
+    void aBearerTokenInTheProgressLogIsRedactedInTheLogAndInThePhases() {
+        Job job = job(Map.of());
+        when(job.getProgressLog()).thenReturn(new String[] {
+                "Phase 1: authenticate",
+                "Phase 2: POST https://api.acme.example Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.x.y" });
+        when(job.getProgressStepCount()).thenReturn(2);
+
+        JobDtos.Job dto = JobMapper.toDto(job, null, true, admin(), settings(DEFAULT_PATTERNS));
+
+        for (String line : dto.progressLog()) {
+            assertFalse(line.contains("eyJhbGciOiJIUzI1NiJ9"), "the token must not survive in the log");
+        }
+        for (JobDtos.Phase phase : dto.phases()) {
+            assertFalse(phase.message().contains("eyJhbGciOiJIUzI1NiJ9"),
+                    "the phase rows carry the same text, so they must be redacted too");
+            assertFalse(phase.detail().contains("eyJhbGciOiJIUzI1NiJ9"));
+        }
+    }
+
+    @Test
     void aCredentialShapedNameIsRedactedEvenWithNoConfiguredPatterns() {
         // The built-in allowlist is the floor: an operator who configures patterns adds to it,
         // and an empty pattern list must not switch redaction off.

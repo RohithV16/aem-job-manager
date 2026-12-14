@@ -86,8 +86,9 @@ missed for two seconds in a way that matters.
 
 `expireIfDue()` iterates the elevation folder, clears every record whose `expiresAt` has passed or
 which carries `revokedAt`, and returns the states it cleared so the scheduled task can audit each
-one. Revoking early writes `revokedAt` / `revokedBy`, clears the cache, and the next sweep removes the
-properties.
+one. The task is scheduled `onSingleInstanceOnly`, so one pod performs the sweep and a lapse is
+audited once rather than once per pod. Revoking early writes `revokedAt` / `revokedBy`, clears the
+cache, and the next sweep removes the properties.
 
 Both paths write an audit row: elevation is a write-mode change, and "who could write at 03:14" is
 exactly the question an audit trail has to answer.

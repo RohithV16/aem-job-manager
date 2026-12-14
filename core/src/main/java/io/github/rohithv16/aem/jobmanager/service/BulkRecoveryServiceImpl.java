@@ -70,8 +70,23 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
     private static final String PROP_STATUS = "status";
     private static final String PROP_CANCELLED = "cancelled";
 
+    /**
+     * The batch id the service mints: epoch millis, a dash, six hex digits.
+     *
+     * <p>Every path this class builds comes from an id the servlet passed in, so the shape is
+     * validated before it is concatenated into {@code BASE_PATH + "/" + id}. Without that check
+     * {@code ?id=../elevation/<hash>} reaches a sibling tree that the write service user can also
+     * write.</p>
+     */
+    private static final java.util.regex.Pattern ID_PATTERN =
+            java.util.regex.Pattern.compile("^[0-9]{1,19}-[0-9a-f]{6}$");
+
     @Reference
     private JobManagerSettings settings;
+
+    /** Optional: absence means the read-only switch alone decides whether a chunk may run. */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
+    private io.github.rohithv16.aem.jobmanager.security.ElevationService elevation;
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -140,7 +155,8 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
 
     @Override
     public JobDtos.BulkStatus status(String id) {
-        if (id == null || id.isBlank()) {
+        String path = pathOf(id);
+        if (path == null) {
             return null;
         }
         Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(
@@ -149,7 +165,7 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
             return null;
         }
         try (ResourceResolver resolver = opened.get()) {
-            Resource node = resolver.getResource(BASE_PATH + "/" + id);
+            Resource node = resolver.getResource(path);
             return node == null ? null : statusOf(id, node.getValueMap());
         } catch (RuntimeException exception) {
             LOG.warn("Unable to read bulk batch {}", id, exception);
@@ -174,6 +190,50 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
         return true;
     }
 
+    @Override
+    public int purgeOlderThan(long maxAgeMillis) {
+        long cutoff = System.currentTimeMillis() - Math.max(0L, maxAgeMillis);
+        Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(
+                resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
+            return 0;
+        }
+        int removed = 0;
+        try (ResourceResolver resolver = opened.get()) {
+            Resource parent = resolver.getResource(BASE_PATH);
+            if (parent == null) {
+                return 0;
+            }
+            for (Resource child : parent.getChildren()) {
+                if (removable(child, cutoff)) {
+                    resolver.delete(child);
+                    resolver.commit();
+                    removed++;
+                }
+            }
+        } catch (PersistenceException | RuntimeException exception) {
+            LOG.warn("Bulk batch retention failed after {} record(s)", removed, exception);
+        }
+        return removed;
+    }
+
+    /** A finished record older than the cutoff; a running batch is never removed. */
+    private static boolean removable(Resource node, long cutoff) {
+        ValueMap values = node.getValueMap();
+        String status = values.get(PROP_STATUS, "");
+        if (!DONE.equals(status) && !CANCELLED.equals(status) && !FAILED.equals(status)) {
+            return false;
+        }
+        Date finished = values.get("finishedAt", Date.class);
+        long at = finished == null ? values.get("createdAt", 0L) : finished.getTime();
+        return at > 0 && at < cutoff;
+    }
+
+    /** The record path for an id the caller supplied, or null when the id is not one we minted. */
+    private static String pathOf(String id) {
+        return id != null && ID_PATTERN.matcher(id).matches() ? BASE_PATH + "/" + id : null;
+    }
+
     // --- the runner ------------------------------------------------------------------------------
 
     private void run(String id, String action, List<String> ids, String reason, String requestId,
@@ -195,6 +255,16 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
                     // The chunk in flight has finished by now: cancellation is checked between
                     // chunks so the caller always knows which of the ids landed.
                     finish(id, CANCELLED, "Cancelled after " + processed + " jobs.",
+                            actor, capabilities, action, ids.size(), processed, applied, skipped,
+                            failed, started);
+                    return;
+                }
+                if (!writableNow(actor)) {
+                    // The capabilities were captured when the batch was submitted. Re-check the one
+                    // part that can change while it runs: read-only mode coming back (or a grant
+                    // lapsing) must stop the remaining chunks, not be inherited by them.
+                    finish(id, CANCELLED,
+                            "Stopped after " + processed + " jobs: writes were disabled.",
                             actor, capabilities, action, ids.size(), processed, applied, skipped,
                             failed, started);
                     return;
@@ -376,15 +446,27 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
         return value == null ? 0 : value.intValue();
     }
 
+    /** Whether this caller may still write: read-only mode is off, or their own grant is live. */
+    private boolean writableNow(String actor) {
+        if (!settings.readOnlyMode()) {
+            return true;
+        }
+        return settings.allowElevation() && elevation != null && elevation.active(actor) != null;
+    }
+
     /** Whether a cancel was requested; an unreadable flag is not a cancel. */
     private boolean cancelled(String id) {
+        String path = pathOf(id);
+        if (path == null) {
+            return false;
+        }
         Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(
                 resolverFactory, settings.writeSubservice());
         if (opened.isEmpty()) {
             return false;
         }
         try (ResourceResolver resolver = opened.get()) {
-            Resource node = resolver.getResource(BASE_PATH + "/" + id);
+            Resource node = resolver.getResource(path);
             if (node == null) {
                 return false;
             }
@@ -416,13 +498,17 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
     }
 
     private boolean update(String id, Map<String, Object> values) {
+        String path = pathOf(id);
+        if (path == null) {
+            return false;
+        }
         Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(
                 resolverFactory, settings.writeSubservice());
         if (opened.isEmpty()) {
             return false;
         }
         try (ResourceResolver resolver = opened.get()) {
-            Resource node = resolver.getResource(BASE_PATH + "/" + id);
+            Resource node = resolver.getResource(path);
             if (node == null) {
                 return false;
             }
