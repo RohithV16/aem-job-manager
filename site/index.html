@@ -48,9 +48,8 @@
 
   <section class="hero" id="top" aria-labelledby="hero-title">
     <div class="wrap">
-      <p class="eyebrow"><span class="dot" aria-hidden="true"></span>AEM as a Cloud Service · operations console</p>
       <h1 id="hero-title">See every Sling job, know why it is stuck, and act on it without&nbsp;opening five browser tabs.</h1>
-      <p class="lead">AEM Job Manager is one page inside AEM that makes the Sling job queue visible, explainable and controllable: the asynchronous work behind asset processing, replication, workflows and vendor integrations.</p>
+      <p class="lead">AEM Job Manager is one page inside Adobe Experience Manager as a Cloud Service that makes the Sling job queue visible, explainable and controllable: the asynchronous work behind asset processing, replication, workflows and vendor integrations.</p>
       <div class="actions">
         <a class="btn btn--primary" href="#capabilities">What it does</a>
         <a class="btn" href="#integrate">How it installs</a>
@@ -69,7 +68,6 @@
   <section class="section" id="problem" aria-labelledby="problem-title">
     <div class="wrap">
       <header class="section__head">
-        <p class="eyebrow">The problem</p>
         <h2 id="problem-title">Jobs are invisible until they are an incident.</h2>
         <p class="section__lead">Sling is the work queue behind asset processing, replication, workflows and vendor imports. When it stalls, the answer is split across three places that do not know about each other.</p>
       </header>
@@ -93,7 +91,6 @@
   <section class="section section--surface" id="capabilities" aria-labelledby="capabilities-title">
     <div class="wrap">
       <header class="section__head">
-        <p class="eyebrow">What you get</p>
         <h2 id="capabilities-title">The whole console, in four verbs.</h2>
         <p class="section__lead">54 of the 57 planned features shipped across eight phases; three were cut before release (federation, the extension SPI, tenant profiles). The ones that shipped group the way an operator works: see the queue, act on it once, prove what happened, and run the console as a service.</p>
       </header>
@@ -160,7 +157,6 @@
   <section class="section" id="detail" aria-labelledby="detail-title">
     <div class="wrap">
       <header class="section__head">
-        <p class="eyebrow">Feature detail</p>
         <h2 id="detail-title">Behaviour, not buttons.</h2>
         <p class="section__lead">Each block below is something the console does today, checked against a running AEM SDK. The limits section states what the implementation does not prove.</p>
       </header>
@@ -266,7 +262,6 @@
   <section class="section section--surface" id="safety" aria-labelledby="safety-title">
     <div class="wrap">
       <header class="section__head">
-        <p class="eyebrow">Safety by default</p>
         <h2 id="safety-title">Read-only until someone signs for writes.</h2>
         <p class="section__lead">A fresh install cannot stop, retry, remove or requeue anything. Writing is a deliberate, bounded, audited act.</p>
       </header>
@@ -334,7 +329,6 @@
   <section class="section" id="integrate" aria-labelledby="integrate-title">
     <div class="wrap">
       <header class="section__head">
-        <p class="eyebrow">Integrate</p>
         <h2 id="integrate-title">Everything the console reads, you can read.</h2>
         <p class="section__lead">Reads are Sling Models exporters. Writes and CSV exports are servlets bound to the same resource types. The bundle registers no <code>sling.servlet.paths</code> endpoints, so nothing is reachable under <code>/bin/</code>.</p>
       </header>
@@ -434,7 +428,6 @@ CSRF-Token: &lt;granite token&gt;
   <section class="section section--surface" id="limits" aria-labelledby="limits-title">
     <div class="wrap">
       <header class="section__head">
-        <p class="eyebrow">Limits</p>
         <h2 id="limits-title">What this build does not prove.</h2>
         <p class="section__lead">The honest edges of the implementation. None of them is a missing feature; each is a boundary on what the evidence supports.</p>
       </header>
