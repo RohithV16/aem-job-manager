@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { Meta } from '../api/types';
+import iconUrl from '../assets/icon.svg';
 
 export type Segment = 'now' | 'scheduled' | 'parked';
 
@@ -88,7 +89,7 @@ export function Sidebar({
         >
           <Menu size={15} aria-hidden="true" />
         </button>
-        <span className="ajm-rail__avatar" aria-hidden="true">AJM</span>
+        <img className="ajm-rail__avatar" src={iconUrl} width={26} height={26} alt="" aria-hidden="true" />
         <span className="ajm-rail__brand">
           <small>Tools</small>
           <b>{meta.title}</b>

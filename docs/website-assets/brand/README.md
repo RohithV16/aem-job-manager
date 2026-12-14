@@ -6,11 +6,20 @@ stacks the console already ships, so it renders identically in a browser and in 
 
 | File | What it is | Where it is used |
 |---|---|---|
-| `icon.svg` | The mark, `viewBox="0 0 40 40"`, glyph inside 4–36, a #101828 tile with #84adff on the active queue row | `site/index.html` favicon (`site/assets/icon.svg` is a copy), README and docs; scales from 16 px to any size |
+| `icon.svg` | The mark, `viewBox="0 0 40 40"`, glyph inside 4–36, a #101828 tile with #84adff on the active queue row | `site/index.html` favicon (`site/assets/icon.svg` is a copy), `ui.frontend/src/assets/icon.svg` (a copy bundled into the console clientlib: rail avatar, loading tile, tab favicon), README and docs; scales from 16 px to any size |
 | `cq-icon.svg` | The AEM **component icon**: `viewBox="0 0 20 20"`, full-canvas `#707070` plate, pictogram only (no text), glyph inside 2–18 | `ui.apps/.../components/dashboard/cq:icon.svg` — rendered by the component browser and the policy dialogs at 20 px |
 | `banner.svg` | `viewBox="0 0 1280 640"`: breadcrumb strip, mark, wordmark, one-liner, mono chip, and a state→bucket legend | Source for the PNGs; scales losslessly |
 | `banner.png` / `banner@2x.png` | 1280×640 and 2560×1280 rasters of `banner.svg` | `banner@2x.png` sits at the top of the README (GitHub social preview also reads it) |
 | `icons.html` | One self-contained page: all ten directions at 16/20/40 px on white, `#707070` and `#0b0e14`, plus their component icons at 20 px — every mark inlined as an SVG `<symbol>` | Open it directly; no server or sibling assets needed. Downloads each direction's SVG |
+
+## Where AEM shows it
+
+| Surface | What renders | How |
+|---|---|---|
+| Tools → General → Job Manager (Coral shell nav) | CoralUI `viewList` glyph | nav item `icon="viewList"` in `apps/cq/core/content/nav/tools/general/aem-job-manager` — that property only accepts CoralUI icon names, so the custom SVG cannot be used here |
+| Component browser / policy dialogs | `cq:icon.svg` at 20 px on the grey plate | `cq:icon.svg` as an `nt:file` under the dashboard component (Adobe's SVG rule: 20×20, `#707070` background, no text) |
+| Console rail avatar, loading tile | `icon.svg` at 26 and 32 px | `ui.frontend/src/assets/icon.svg` bundled by Vite; the same asset is inlined or served under `/etc.clientlibs` |
+| Console browser tab | `icon.svg` as the favicon | `main.tsx` replaces Granite's `favicon.ico` link with the bundled asset as soon as the bundle runs |
 
 ## What the mark is
 
