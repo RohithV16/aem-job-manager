@@ -1,5 +1,8 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
+
+/** The window the dialog offers when the operator has not chosen one. */
+const DEFAULT_MINUTES = 30;
 
 /**
  * Grants a time-boxed break-glass elevation. Deliberately not a yes/no dialog: the reason, the
@@ -24,9 +27,74 @@ export function ElevationDialog({
   onConfirm: (minutes: number, reason: string, ticket: string) => void;
 }) {
   const fieldId = useId();
-  const [minutes, setMinutes] = useState(30);
+  const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
   const [reason, setReason] = useState('');
   const [ticket, setTicket] = useState('');
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const opener = useRef<Element | null>(null);
+  // The shell passes an inline arrow; keeping it in a ref lets the effect below run on `open` only,
+  // so it does not re-focus the dialog on every parent render.
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+
+  /**
+   * A grant describes one incident, so the next one starts blank. The dialog stays mounted while it
+   * is closed, and it used to re-open showing the previous submission's reason, ticket and window —
+   * an audit record the operator never wrote for this incident.
+   */
+  useEffect(() => {
+    if (!open) return;
+    setMinutes(DEFAULT_MINUTES);
+    setReason('');
+    setTicket('');
+  }, [open]);
+
+  /** A modal: focus moves in, Tab cannot leave, Escape closes, and focus goes back to the trigger. */
+  useEffect(() => {
+    if (!open) return undefined;
+    const root = dialogRef.current;
+    if (!root) return undefined;
+    opener.current = document.activeElement;
+    // No layout-based visibility filter (`offsetParent`): jsdom has no layout, and a dialog that
+    // renders a control has it on screen — the selector already skips disabled and hidden ones.
+    const focusable = () => Array.from(root.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((element) => !element.hidden);
+    (root.querySelector<HTMLElement>('textarea') ?? focusable()[0] ?? root).focus();
+
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        // Claim the key: the drawer this was opened from must not also close.
+        event.preventDefault();
+        event.stopPropagation();
+        cancelRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const nodes = focusable();
+      if (!nodes.length) {
+        event.preventDefault();
+        root.focus();
+        return;
+      }
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      const target = opener.current as HTMLElement | null;
+      if (target?.isConnected) target.focus();
+    };
+  }, [open]);
 
   if (!open) {
     return null;
@@ -41,10 +109,12 @@ export function ElevationDialog({
   return (
     <div className="ajm-modal-backdrop" role="presentation" onMouseDown={onCancel}>
       <div
+        ref={dialogRef}
         className="ajm-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${fieldId}-title`}
+        tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header className="ajm-modal__header">
@@ -63,7 +133,6 @@ export function ElevationDialog({
             id={`${fieldId}-reason`}
             value={reason}
             rows={2}
-            autoFocus
             onChange={(event) => setReason(event.target.value)}
             placeholder="Change window, incident id, why writes are needed"
           />
