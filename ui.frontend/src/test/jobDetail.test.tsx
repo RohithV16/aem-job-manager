@@ -443,6 +443,21 @@ describe('leaving the page', () => {
     expect(summary).toHaveFocus();
   });
 
+  it('closes the open More menu when the operator clicks outside it', () => {
+    const { container } = renderDetail();
+    const more = container.querySelector<HTMLDetailsElement>('details.ajm-jobdetail__more');
+    expect(more).not.toBeNull();
+    more!.open = true;
+
+    // A click inside the menu keeps it open — the refusals are read with the menu up.
+    fireEvent.mouseDown(within(more!).getByText(/Stop isn't available/));
+    expect(more!.open).toBe(true);
+
+    // A click anywhere else dismisses it and leaves the page where it is.
+    fireEvent.mouseDown(document.body);
+    expect(more!.open).toBe(false);
+  });
+
   it('titles the document after the job, and puts the list title back', () => {
     document.title = 'Jobs · AEM Job Manager';
     const { unmount } = renderDetail();

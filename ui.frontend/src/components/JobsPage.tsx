@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowUp, ChevronLeft, ChevronRight, Columns3, FilterX, RefreshCw, X,
+  AlertTriangle, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Columns3, FilterX, RefreshCw, X,
 } from 'lucide-react';
 import type {
   ActionPlan,
@@ -37,6 +37,7 @@ import {
   type SelectionSummary,
 } from '../lib/selection';
 import type { Filters } from '../lib/urlState';
+import { toggleState } from '../lib/filters';
 import { jobQueryFor } from '../lib/query';
 import { formatDate, shortId, stateLabel } from '../lib/format';
 import { captureTableReturn, returnFocusTarget, type TableReturn } from '../lib/route';
@@ -1126,7 +1127,13 @@ export function JobsPage({
         {/* F2/F4: fed only the pre-filter facet counts; absent counts hide the strip instead of
             mirroring the filtered summary. */}
         {facetCounts ? (
-          <KpiStrip summary={facetCounts} />
+          <KpiStrip
+            summary={facetCounts}
+            selected={filters.states}
+            // The chip row and the strip write the same selection, so a press in either place is
+            // the same filter change — and it survives the next poll because it lives in `filters`.
+            onToggleState={(state) => onFilters({ ...filters, states: toggleState(filters.states, state) })}
+          />
         ) : null}
 
         <div className="ajm-workspace">
@@ -1223,6 +1230,7 @@ export function JobsPage({
                           <summary>
                             {entry.info.skipped.length} will be skipped for {ACTION_LABEL[entry.action]}
                             {entry.info.firstReason ? ` · ${reasonLabel(entry.info.firstReason)}` : ''}
+                            <ChevronDown size={14} className="ajm-chevron" aria-hidden="true" />
                           </summary>
                           <ul>
                             {entry.info.skipped.slice(0, SKIP_ROWS_SHOWN).map((item) => (
@@ -1332,6 +1340,7 @@ export function JobsPage({
                   <summary>
                     <Columns3 size={13} aria-hidden="true" />
                     Columns &amp; density
+                    <ChevronDown size={14} className="ajm-chevron" aria-hidden="true" />
                   </summary>
                   <div className="ajm-tablesettings__panel">
                     <fieldset>

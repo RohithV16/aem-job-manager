@@ -2,6 +2,102 @@
 
 ## Unreleased
 
+### Changed — one chevron for every dropdown
+
+The dropdown triggers disagreed with each other: the Topics picker had a 14 px chevron, the job
+detail's `More actions` a 13 px one, `Saved views` had none at all, `Columns & density` had only its
+columns icon, and every native `<select>` kept the browser's own arrow — a different shape in each
+browser and impossible to theme. All of them now end in the same lucide `ChevronDown` at 14 px in
+`--ajm-muted`, and the glyph turns over while its panel is open
+(`details[open] > summary .ajm-chevron`, `[aria-expanded='true'] .ajm-chevron`). The flip is declared
+only under `prefers-reduced-motion: no-preference`.
+
+- `<select>`s get `appearance: none` and the same glyph as a background layer — one data URI per
+  theme, because a background image cannot inherit `currentColor` (`#475467` light, `#a4b0c2` dark,
+  each the theme's own `--ajm-muted`).
+- `.ajm-field--button` now declares `display: flex`: it set `flex-direction`, `gap` and
+  `align-items` but never `display`, so the Topics trigger was a block with two inline children and
+  its chevron sat wherever the text ended. The value is now `flex: 0 1 auto` and the row is
+  `space-between`, so the value ellipsises and the arrow keeps the field's trailing edge, in line with
+  the select arrows beside it.
+- Tests: `shell.test.tsx` — both topbar summaries carry exactly one `aria-hidden` chevron, and the
+  Topics trigger carries one too.
+
+### Added — the count strip sets the status filter
+
+The five facet counts were read-only context; they are now the second surface of the status filter.
+Pressing a cell toggles that state in `filters.states` — the same field the chip row writes, through
+the same `src/lib/filters.ts` `toggleState` — so `aria-pressed` on a cell and on its chip always
+agree, and the selection survives polls, saved views and reloads. Enter and Space press it natively;
+the focus ring is drawn inside the cell because the strip clips with `overflow: hidden`. A pressed
+cell takes the accent the chips take (soft background, accent count and label).
+
+- `KpiStrip` takes `selected` and `onToggleState`; `Filters` and `JobsPage` share one toggle helper
+  instead of two copies of the same array edit.
+- The strip is still fed `stateCounts` (pre-filter), so pressing a cell holds all five numbers steady
+  and moves only the table.
+- Tests: `presentational.test.tsx` (five toggle buttons, `aria-pressed` from the shared selection, a
+  press reported to the page), `jobsPage.test.tsx` (a cell press writes `filters.states`, stacks with
+  another state, and clears from the same cell).
+
+### Changed — the status strip's counts share one ink
+
+Four facet counts were tinted in their state colour (`--ajm-accent`, `--ajm-warning`, `--ajm-success`,
+`--ajm-danger`) and STOPPED had no rule at all, so it inherited body ink while its dot was grey: the
+row read as four coloured numbers and one stray white (light theme: near-black) figure, and a zero in
+ACTIVE or QUEUED shouted like an alert. All five counts now carry `var(--ajm-text)`; the state colour
+stays where the label is, on the dot.
+
+- `.ajm-kpi--stopped { --ajm-changed-tint: var(--ajm-stopped) }` — a STOPPED count that moved flashed
+  blue, because the change-tint map fell back to the accent (the other four facets had a rule).
+- Deleted the older duplicate `.ajm-kpis`/`.ajm-kpi` block in `styles.css`: the counts-row block has
+  overridden it since the design pass, so it only survived as dead weight plus the four state tints.
+  `.ajm-kpi:focus-visible` went too — the cell is a `<div>` and cannot match it.
+- Measured in mock mode at 1280 px, both themes: five values at 20 px / 600 on one baseline
+  (bottom y 97), ink `#101828` light / `#e6eaf0` dark, dots 7×7 centred on the label (centre y 90.5),
+  8 px between count and dot; STOPPED flash tints `rgb(36,41,49)` dark and `rgb(229,231,234)` light.
+  `impeccable detect` clean on source and on the rendered page; vitest 700 pass.
+
+### Fixed — the topbar menus close when the operator clicks outside them
+
+`Saved views`, `Preferences` and the job detail's `More actions` are `<details>` popovers. A native
+`<details>` only closes from its own summary, so clicking the table behind an open panel left the
+panel sitting over it. `src/lib/useDismissDetails.ts` adds a document `mousedown` listener that
+closes the menu when the click lands outside it; a click inside the panel still counts as inside
+(a preference is changed with the menu up), and Escape keeps returning focus to the summary.
+
+- Tests: `shell.test.tsx` (both topbar menus close on outside click, stay open on inside click),
+  `jobDetail.test.tsx` (the More actions menu does the same).
+
+### Changed — the summary counts read left to right
+
+The status strip stacked each count above its label (`.ajm-kpi` was a column, 56 px tall), so five
+facets read as five tiles. It is a single line again: the count first, then the state dot and the
+uppercase label on the same baseline, 44 px tall (`gap: 8px`, `padding: 8px 14px`). Measured in mock
+mode at 1440 / 1000 / 700 px: the number ends 8 px before the label, nothing wraps or clips, and the
+5 / 3 + 2 / 2 + 2 + 1 grid reflow is unchanged.
+
+### Added — the product mark inside AEM's own UI
+
+The mark in `docs/website-assets/brand/` now identifies the console where AEM renders it, instead of
+only in the repository and the website.
+
+- **Tab icon.** A Granite console page ships `/libs/granite/core/content/login/favicon.ico`, the same
+  icon every AEM console shows. `main.tsx` removes that link and points `rel="icon"` at the bundled
+  mark as soon as the bundle runs; the SVG is imported as an asset so it resolves the same in
+  `vite dev` and under `/etc.clientlibs`.
+- **Rail avatar and loading tile.** `Sidebar` rendered the initials "AJM" in a chip and the loading
+  screen "JM" in a bordered box. Both now render `src/assets/icon.svg` (a copy of the brand asset) at
+  26 px and 32 px, and the avatar keeps its `aria-hidden` role.
+- **Tools navigation entry.** `icon="gears"` → `viewList` in
+  `apps/cq/core/content/nav/tools/general/aem-job-manager`. That property only accepts CoralUI icon
+  names, and `viewList` is the CoralUI glyph closest to three queue rows; the rendered global nav
+  carries `<coral-icon icon="viewList">` next to "Job Manager".
+- **Component icon.** `cq:icon.svg` (20×20, `#707070` plate, no text) is unchanged and remains the
+  component-browser mark; the surfaces and their rules are tabulated in
+  `docs/website-assets/brand/README.md`.
+- **Tests:** `shell.test.tsx` asserts the rail avatar is the icon asset with an empty `alt`.
+
 ### Added — team-wide saved views, and one thing in the address bar
 
 A team can save a triage view for the instance instead of one browser, and a link hands over exactly

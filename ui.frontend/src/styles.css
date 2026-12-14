@@ -269,18 +269,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-brand__mark {
-  display: grid;
-  place-items: center;
+  display: block;
   width: 32px;
   height: 32px;
-  border: 1px solid var(--ajm-border);
-  border-radius: 6px;
-  background: var(--ajm-surface-3);
-  color: var(--ajm-muted);
-  font-family: var(--ajm-mono);
-  font-weight: 650;
-  font-size: var(--ajm-fs-2xs);
-  letter-spacing: 0.06em;
+  border-radius: 7px;
+  flex: none;
 }
 
 .ajm-breadcrumb {
@@ -467,69 +460,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: inherit;
 }
 
-/* KPI --------------------------------------------------------------------- */
-
-.ajm-kpis {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  border: 1px solid var(--ajm-border);
-  border-radius: var(--ajm-radius);
-  background: var(--ajm-surface);
-  overflow: hidden;
-}
-
-.ajm-kpi {
-  display: flex;
-  flex-direction: row;
-  align-items: baseline;
-  gap: 7px;
-  padding: 7px 12px;
-  border: 0;
-  border-left: 1px solid var(--ajm-border);
-  border-radius: 0;
-  background: var(--ajm-surface);
-  color: inherit;
-  text-align: left;
-  font: inherit;
-}
-
-.ajm-kpi:first-child {
-  border-left: 0;
-}
-
-/* A count, not a control (F3): no hover, no press, no bar. The status chips are the one state
-   filter; a cell here that could be clicked was a second control with a second vocabulary. */
-
-.ajm-kpi__label {
-  color: var(--ajm-muted);
-  font-size: var(--ajm-fs-2xs);
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-
-.ajm-kpi__value {
-  font-size: var(--ajm-fs-lg);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-}
-
-.ajm-kpi--active .ajm-kpi__value { color: var(--ajm-accent); }
-.ajm-kpi--queued .ajm-kpi__value { color: var(--ajm-warning); }
-.ajm-kpi--succeeded .ajm-kpi__value { color: var(--ajm-success); }
-.ajm-kpi--failed .ajm-kpi__value { color: var(--ajm-danger); }
-
-.ajm-kpi__note {
-  /* One dense summary line above the table, not a card wall: the percentage stays available as a
-     tooltip and in the button's aria-label, where it does not cost a row of vertical space. */
-  display: none;
-  color: var(--ajm-faint);
-  font-size: var(--ajm-fs-2xs);
-  white-space: nowrap;
-}
-
 /* Trends ------------------------------------------------------------------ */
 
 .ajm-trends {
@@ -646,6 +576,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-field--button {
+  /* It sets flex-direction, gap and align-items but never said `display: flex`, so the trigger was a
+     block with two inline children: the chevron sat right after the text and the 7 px gap did
+     nothing. A flex row puts the value at the left and the arrow at the trailing edge, like the
+     selects beside it. */
+  display: flex;
   flex-direction: row;
   align-items: center;
   gap: 7px;
@@ -1094,6 +1029,12 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-chip:focus-visible {
   outline: 2px solid var(--ajm-accent);
   outline-offset: 1px;
+}
+
+/* The strip clips with `overflow: hidden`, so a cell draws its ring inside its own box instead of
+   under the neighbouring one. */
+.ajm-kpi:focus-visible {
+  outline-offset: -2px;
 }
 
 .ajm-spin {
@@ -2952,6 +2893,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-kpi--queued { --ajm-changed-tint: var(--ajm-warning); }
 .ajm-kpi--succeeded { --ajm-changed-tint: var(--ajm-success); }
 .ajm-kpi--failed { --ajm-changed-tint: var(--ajm-danger); }
+.ajm-kpi--stopped { --ajm-changed-tint: var(--ajm-stopped); }
 
 /* A count that moved is tinted in its own state colour. Colour, not movement: the background
    transition inside the gate fades it in and out when motion is allowed, and the same rule paints
@@ -4458,17 +4400,10 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 }
 
 .ajm-rail__avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   width: 26px;
   height: 26px;
   border-radius: 6px;
-  background: var(--ajm-accent-soft);
-  color: var(--ajm-accent);
-  font-size: var(--ajm-fs-2xs);
-  font-weight: 700;
-  letter-spacing: 0.02em;
   flex: none;
 }
 
@@ -4918,6 +4853,11 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 
 /* Counts row -------------------------------------------------------------- */
 
+/* Five cells that count, and five toggles for the status filter. The chip row writes the same
+   `filters.states` through the same helper, so a press here and a press there are one action; the
+   cell borrows the chip's affordances (pointer, hover tint, accent when pressed) rather than
+   inventing a second vocabulary. */
+
 .ajm-kpis {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -4931,17 +4871,36 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 
 .ajm-kpi {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 1px;
-  min-height: 56px;
-  padding: 6px 14px;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 14px;
   border: 0;
   border-left: 1px solid var(--ajm-border);
   background: var(--ajm-surface);
   color: inherit;
   font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* `:where()` keeps these at one class of specificity, so the change flash below still wins on the
+   frame it paints: a count that moved is news, whatever the filter is set to. */
+:where(.ajm-kpi):hover {
+  background-color: var(--ajm-surface-2);
+}
+
+:where(.ajm-kpi)[aria-pressed='true'] {
+  background-color: var(--ajm-accent-soft);
+}
+
+/* The pressed cell borrows the chip's accent, count included. The one-ink rule above is about the
+   reading state; a selected cell is a control state, and it has to look like its chip. */
+:where(.ajm-kpi)[aria-pressed='true'] .ajm-kpi__value,
+:where(.ajm-kpi)[aria-pressed='true'] .ajm-kpi__label {
+  color: var(--ajm-accent);
 }
 
 .ajm-kpi:first-child {
@@ -4961,6 +4920,10 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 }
 
 .ajm-kpi__value {
+  /* One ink for all five counts: the number is the fact and the dot carries the state, so the strip
+     compares as five numbers and a zero stops reading like an alert. Tinting four of the five left
+     STOPPED in body ink, which made the row look like four states and a stray figure. */
+  color: var(--ajm-text);
   font-size: var(--ajm-fs-xl);
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -5361,4 +5324,70 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   .ajm-kpi:nth-child(n + 3) {
     border-top: 1px solid var(--ajm-border);
   }
+}
+
+/* Disclosures and selects -------------------------------------------------- */
+
+/* One chevron for every dropdown in the console: the same lucide glyph at 14 px, muted, sitting at
+   the end of the trigger. It turns over while the thing it opens is open, so "open" is legible
+   without reading the panel. Before this the triggers disagreed — the topics menu had a 14 px
+   chevron, More actions a 13 px one, Columns & density and Saved views none at all, and the native
+   <select>s kept the platform arrow, which is a different shape in every browser. */
+
+.ajm-shell .ajm-chevron,
+.ajm-portal .ajm-chevron {
+  flex: none;
+  /* An empty margin pushes it to the field's trailing edge, where a <select> keeps its arrow. */
+  color: var(--ajm-muted);
+  transform-origin: 50% 50%;
+}
+
+/* Scoped to the console: AEM's own chrome is full of <details> elements. */
+.ajm-shell details[open] > summary .ajm-chevron,
+.ajm-portal details[open] > summary .ajm-chevron,
+.ajm-shell [aria-expanded='true'] .ajm-chevron,
+.ajm-portal [aria-expanded='true'] .ajm-chevron {
+  transform: rotate(180deg);
+}
+
+/* A <select> cannot hold a pseudo-element, so the same chevron is painted as a background layer.
+   Two data URIs, because a background image cannot inherit `currentColor`: the light rule takes the
+   muted ink, the dark rule the dark theme's muted ink. */
+.ajm-shell select,
+.ajm-portal select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 26px;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23475467' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 14px 14px;
+}
+
+.ajm-shell--dark select,
+html:has(.ajm-shell--dark) .ajm-portal select {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a4b0c2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+
+/* The flip is motion, so it is declared only where motion is allowed; under reduced motion the
+   chevron changes state without animating. */
+@media (prefers-reduced-motion: no-preference) {
+  .ajm-shell[data-motion='full'] .ajm-chevron {
+    transition: transform var(--ajm-t-base) var(--ajm-ease);
+  }
+}
+
+/* The value text gives way, not the chevron: the trigger keeps its arrow at the field's trailing edge,
+   where a <select> keeps its own. `space-between` rather than an `auto` margin, because the arrow is
+   an inline SVG: a `flex: 1` value ate every free pixel, and an auto margin on a replaced inline
+   element resolve to nothing here. */
+.ajm-shell .ajm-field--button,
+.ajm-portal .ajm-field--button {
+  justify-content: space-between;
+}
+
+.ajm-shell .ajm-field--button .ajm-field__value,
+.ajm-portal .ajm-field--button .ajm-field__value {
+  flex: 0 1 auto;
+  min-width: 0;
 }

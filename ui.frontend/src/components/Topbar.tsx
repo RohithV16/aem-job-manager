@@ -1,14 +1,16 @@
-import { useEffect, useRef, type ReactNode } from 'react';
-import { Moon, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Sun, X } from 'lucide-react';
+import { useRef, type ReactNode } from 'react';
+import { ChevronDown, Moon, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Sun, X } from 'lucide-react';
 import type { Meta } from '../api/types';
 import { formatTime, relativeTime } from '../lib/format';
 import { readStoredView } from '../lib/route';
 import { readTab } from '../lib/urlState';
+import { useDismissDetails } from '../lib/useDismissDetails';
 import { findView, readSavedViews } from '../lib/views';
 
 /**
- * A topbar popover on `<details>`: keyboard-reachable without a focus trap, and Escape closes it.
- * One open at a time is not enforced — two small panels do not fight for the same space.
+ * A topbar popover on `<details>`: keyboard-reachable without a focus trap, and Escape or a click
+ * outside closes it. One open at a time is not enforced — two small panels do not fight for the
+ * same space.
  */
 function Menu({ label, icon, children, className }: {
   label: string;
@@ -17,24 +19,14 @@ function Menu({ label, icon, children, className }: {
   className?: string;
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && node.open) {
-        event.stopPropagation();
-        node.open = false;
-        node.querySelector('summary')?.focus();
-      }
-    };
-    node.addEventListener('keydown', onKey);
-    return () => node.removeEventListener('keydown', onKey);
-  }, []);
+  useDismissDetails(ref);
   return (
     <details className={`ajm-menu${className ? ` ${className}` : ''}`} ref={ref}>
       <summary className="ajm-menu__summary" aria-label={label} title={label}>
         {icon}
         <span className="ajm-menu__text">{label}</span>
+        {/* Every disclosure in the console ends in this chevron, and it turns over when open. */}
+        <ChevronDown size={14} className="ajm-chevron" aria-hidden="true" />
       </summary>
       <div className="ajm-menu__body">{children}</div>
     </details>

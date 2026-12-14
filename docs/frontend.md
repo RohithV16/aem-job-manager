@@ -251,14 +251,26 @@ no utility framework.
 * **The row is a CSS grid** whose template comes from `lib/columns.ts` (`gridFor(ids)`), so hiding a
   column removes its track instead of leaving a gap.
 
-### One control per decision
+### One selection, two surfaces
 
-The status filter is set in exactly one place: the chip row in `Filters`. The KPI strip is
-**read-only context** — five `<div role="group">` cells that print the window's facet counts — and
-carries no `button`, no `aria-pressed` and no press style, which `presentational.test.tsx` asserts.
-It used to be five buttons, so one decision had two vocabularies and a click on a cell could not
-persist, because the cell was never the thing holding the filter. `JobsPage` consequently has no
-`toggleState` of its own, and the `ajm-kpi--selected` class and its `::after` bar are gone with it.
+The status filter is one value — `filters.states` — and two surfaces set it: the chip row in
+`Filters` and the five count cells in the strip. Both write it through `lib/filters.ts`
+(`toggleState`), so a press on a cell and a press on its chip are the same action with the same
+result, and neither can show a selection the other does not have. The strip was read-only for a
+while (F3) because its cells were buttons holding their own `aria-pressed`: there were fourteen
+ways to set one filter, and a click on a cell persisted nothing, since the cell was never the thing
+holding the filter. The fix was one owner, not an inert cell — `KpiStrip` now takes `selected` and
+`onToggleState`, and `JobsPage` passes the same `filters.states` the chips read. A cell that is
+selected is `aria-pressed="true"` and takes the accent the chips take.
+
+What the strip must not do:
+
+* **Click a count to clear everything.** The Total cell is gone rather than relabelled: it printed a
+  fourth copy of the row count and wore it as the unlabelled "clear every status filter" button (F22).
+  Clearing stays the labelled `All` chip.
+* **Count the filtered list.** Every cell is counted over the window *before* the state filter
+  (`stateCounts`), so selecting Failed cannot blank the other four. Clicking a cell therefore keeps
+  all five numbers steady and moves the table underneath them.
 
 ### What the strip says when a count moves
 
@@ -280,6 +292,19 @@ motion level.
 The mock (`api/mock.ts`) therefore computes `stateCounts` over the window *before* the state filter,
 exactly as the server does — without it the strip hides in every mock-mode session and none of the
 above can be seen or captured.
+
+### One chevron per dropdown
+
+Every dropdown trigger ends in the same glyph — lucide's `ChevronDown` at 14 px in `--ajm-muted` —
+and it flips while the panel it owns is open (`details[open] > summary .ajm-chevron`,
+`[aria-expanded='true'] .ajm-chevron`). That covers the topbar menus (`Saved views`, `Preferences`),
+`Columns & density`, the job detail's `More actions`, the bulk-skip disclosure and the multi-select
+`Topics` trigger. Native `<select>`s cannot hold a pseudo-element, so they get `appearance: none` and
+the same glyph as a background layer, one data URI per theme (`#475467` light, `#a4b0c2` dark — a
+background image cannot inherit `currentColor`). The flip is motion, so the transition lives only
+under `prefers-reduced-motion: no-preference`; under reduced motion the glyph still changes
+direction, it just does not animate. `.ajm-field--button` is a flex row — a value that ellipsises on
+the left, the chevron at the field's trailing edge on the right, where a select keeps its arrow.
 
 ### The rail is anchored, not re-centred
 
@@ -346,9 +371,12 @@ Rules that keep it a scale rather than a pile of numbers:
 * **`<small>` is styled once**, on `.ajm-shell`/`.ajm-portal`, or it renders at the browser's 13.3333px
   — a size no step of the scale owns.
 
-Two consequences worth knowing before changing it: the KPI strip stacks its value above its label so
-the pair reads as one fact, and the status chips carry the same dots as the pills so a colour means one
-thing everywhere.
+Two consequences worth knowing before changing it: the KPI strip keeps its value and its label on
+one line — the count first, then the dot, then the uppercased state — so the five facets read left to
+right as one row of numbers, and every count carries the same ink (`--ajm-text`) while the dot beside
+the label carries the state colour, so a colour means one thing everywhere (status) and a zero is not
+an alarm. The status chips carry the same dots as the pills for the same reason. A cell whose count
+moved is tinted in its own state's colour (`--ajm-changed-tint`, STOPPED included).
 
 ## Design checks
 

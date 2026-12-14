@@ -4,6 +4,6 @@
           jcr:title="Job Manager"
           jcr:description="Monitor, operate and audit Sling jobs"
           href="/apps/aem-job-manager/content/dashboard.html"
-          icon="gears"
+          icon="viewList"
           id="aem-job-manager"
           target="_self"/>

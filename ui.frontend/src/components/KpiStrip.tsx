@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { JobState, Summary } from '../api/types';
+import type { JobState, StateFilter, Summary } from '../api/types';
 import { stateLabel } from '../lib/format';
 import { MOTION_MS } from '../lib/motion';
 
@@ -10,6 +10,12 @@ import { MOTION_MS } from '../lib/motion';
  * (`stateCounts`), so selecting Failed cannot blank Active/Queued/Succeeded. That is also why no
  * cell is captioned: "20% of tracked" and "matching the current filters" turned a facet into a
  * claim about the queue, and the claim was wrong exactly when someone was triaging it (F2).
+ *
+ * A cell is also a status filter: pressing it toggles that state in `filters.states`, the same
+ * selection the chip row writes, through the same `toggleState`. Two surfaces, one owner — the
+ * filter state — so a click here persists across polls and re-renders. This was five buttons with
+ * their own `aria-pressed` once, which made a click on a cell set nothing the rest of the console
+ * could see; the fix is a shared state, not an inert cell.
  *
  * The Total cell is gone rather than relabelled. It printed a fourth copy of the row count, and it
  * was the unlabelled "clear every status filter" button wearing a metric — an irreversible control
@@ -29,9 +35,15 @@ const NO_CHANGES: ReadonlySet<JobState> = new Set<JobState>();
 
 export function KpiStrip({
   summary,
+  selected,
+  onToggleState,
 }: {
   /** The per-state counts for this window, counted *before* the state filter. */
   summary: Summary;
+  /** The states the status filter currently holds; a cell is pressed when its state is in here. */
+  selected: readonly StateFilter[];
+  /** Toggle one state in that selection — the same call the chip row makes. */
+  onToggleState: (state: StateFilter) => void;
 }) {
   /**
    * F4.4 on the strip: a poll that moves a count says so, once, on the cell that moved.
@@ -89,17 +101,20 @@ export function KpiStrip({
       {FACETS.map((facet) => {
         const label = stateLabel(facet.state);
         const value = summary[facet.key];
-        // Read-only context, not a control (F3): the status chips are the one place a state filter
-        // is set, so a cell here is a count and nothing else. It was a button with aria-pressed,
-        // which made fourteen ways to set one filter and invited a click that could not persist.
+        const pressed = selected.includes(facet.state);
+        // A toggle for this state: the same selection the chip row writes, so pressing a cell and
+        // pressing its chip are one action with one result. `aria-pressed` reports the selection
+        // rather than a private copy of it.
         return (
-          <div
+          <button
             key={facet.state}
+            type="button"
             className={`ajm-kpi ajm-kpi--${facet.state.toLowerCase()}`}
-            // The accessible name states the fact and nothing else: a facet count, in this window.
+            // The accessible name states the fact; `aria-pressed` says whether it is selected.
             aria-label={`${label}: ${value} in this window`}
-            role="group"
+            aria-pressed={pressed}
             title={`${label}: ${value} in this window`}
+            onClick={() => onToggleState(facet.state)}
             data-changed={changed.has(facet.state) ? 'true' : undefined}
           >
             <span className="ajm-kpi__value">{value}</span>
@@ -107,7 +122,7 @@ export function KpiStrip({
               <span className={`ajm-dot ajm-dot--${facet.state.toLowerCase()}`} aria-hidden="true" />
               {label}
             </span>
-          </div>
+          </button>
         );
       })}
     </section>

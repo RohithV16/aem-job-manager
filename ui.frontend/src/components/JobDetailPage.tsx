@@ -13,6 +13,7 @@ import { StatusPill } from './StatusPill';
 import { ProgressBar } from './ProgressBar';
 import { EmptyState } from './EmptyState';
 import { closeOpenDisclosure } from '../lib/keyboard';
+import { useDismissDetails } from '../lib/useDismissDetails';
 
 type Tab = 'phases' | 'logs' | 'properties';
 type Action = JobActionName;
@@ -150,6 +151,9 @@ export function JobDetailPage({
   const Wrapper = (embedded ? 'div' : 'main') as 'div';
   /** The list's title, captured on the way in and put back on the way out. */
   const previousTitle = useRef(document.title);
+  /** The "More actions" menu: a click outside it dismisses it, like the topbar popovers. */
+  const moreRef = useRef<HTMLDetailsElement>(null);
+  useDismissDetails(moreRef);
 
   useEffect(() => () => {
     document.title = previousTitle.current;
@@ -284,9 +288,9 @@ export function JobDetailPage({
             );
           })}
           {hiddenCount > 0 ? (
-            <details className="ajm-menu ajm-jobdetail__more" data-blocked-actions={refusals.map((item) => item.action).join(',')}>
+            <details className="ajm-menu ajm-jobdetail__more" data-blocked-actions={refusals.map((item) => item.action).join(',')} ref={moreRef}>
               <summary className="ajm-menu__summary" aria-label={`More actions (${hiddenCount})`}>
-                More <ChevronDown size={13} aria-hidden />
+                More <ChevronDown size={14} className="ajm-chevron" aria-hidden />
               </summary>
               <div className="ajm-menu__body ajm-jobdetail__more-body">
                 <div className="ajm-jobdetail__more-body-actions">

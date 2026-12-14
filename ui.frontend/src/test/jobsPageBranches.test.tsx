@@ -647,20 +647,21 @@ describe('views, triage and the KPI strip wiring', () => {
     renderPage({ initialFilters: { ...defaultFilters, range: 'all' } });
     await ready();
 
-    // F3: the strip is context, and the chips are the one control. Clicking a facet count used to
-    // be a second way to set the same filter — with a second vocabulary and no way to hold state.
-    expect(screen.queryByTitle('Failed: 1 in this window')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Failed: 1 in this window' })).toBeNull();
+    // A cell is the second surface of the status filter: it toggles the same `filters.states` the
+    // chip row writes, so its `aria-pressed` is the selection rather than a private copy.
+    const cell = () => screen.getByRole('button', { name: 'Failed: 1 in this window' });
+    expect(cell()).toHaveAttribute('aria-pressed', 'false');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    fireEvent.click(cell());
     expect(filters().states).toContain('FAILED');
-    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    expect(cell()).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(cell());
     expect(filters().states).not.toContain('FAILED');
 
     // No metric-shaped reset: the strip has no Total cell at all.
     expect(screen.queryByTitle(/Total/)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    fireEvent.click(cell());
     fireEvent.click(screen.getByRole('button', { name: 'All states (clears the status filter)' }));
     expect(filters().states).toEqual([]);
   });

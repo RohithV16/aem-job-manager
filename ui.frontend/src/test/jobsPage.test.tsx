@@ -792,3 +792,46 @@ describe('the list’s motion hooks', () => {
     expect(container.querySelectorAll('[data-empty-enter]')).toHaveLength(1);
   });
 });
+
+describe('filtering from the count strip', () => {
+  it('writes the same status filter as the chip row, and clears it from the same cell', async () => {
+    jobsMock.mockResolvedValue(
+      listResponse({
+        stateCounts: { total: 9, active: 2, queued: 3, succeeded: 1, failed: 1, stopped: 2 },
+      }),
+    );
+    renderPage();
+    await ready();
+
+    const strip = screen.getByRole('region', { name: 'Job summary' });
+    const cell = within(strip).getByRole('button', { name: 'Failed: 1 in this window' });
+    expect(cell).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(cell);
+    // The selection is `filters.states` — the same field the chip row writes — so the next poll,
+    // a saved view and a reload all see it.
+    expect(filters().states).toEqual(['FAILED']);
+    expect(screen.getByRole('button', { name: 'Failed' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(strip).getByRole('button', { name: 'Failed: 1 in this window' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Failed: 1 in this window' }));
+    expect(filters().states).toEqual([]);
+  });
+
+  it('stacks with another state the way the chips do', async () => {
+    jobsMock.mockResolvedValue(
+      listResponse({
+        stateCounts: { total: 9, active: 2, queued: 3, succeeded: 1, failed: 1, stopped: 2 },
+      }),
+    );
+    renderPage();
+    await ready();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Queued: 3 in this window' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Failed: 1 in this window' }));
+    expect(filters().states).toEqual(['QUEUED', 'FAILED']);
+  });
+});

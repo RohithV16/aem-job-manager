@@ -19,6 +19,7 @@ import {
 import { copyText } from './lib/clipboard';
 import { readAnnounceEnabled, writeAnnounceEnabled } from './lib/announce';
 import type { PaletteEntry } from './lib/palette';
+import iconUrl from './assets/icon.svg';
 import { Sidebar, type Segment } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
 import { ViewBar } from './components/ViewBar';
@@ -560,7 +561,7 @@ function LoadingScreen({ motion }: { motion: MotionLevel }) {
   return (
     <div className="ajm-shell ajm-shell--loading" data-motion={motion}>
       <div className="ajm-loading-card">
-        <div className="ajm-brand__mark">JM</div>
+        <img className="ajm-brand__mark" src={iconUrl} width={32} height={32} alt="" aria-hidden="true" />
         <div>
           <h1>Jobs</h1>
           <p>Connecting to the AEM job manager…</p>

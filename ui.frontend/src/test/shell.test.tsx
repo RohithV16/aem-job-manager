@@ -274,6 +274,11 @@ describe('the mounted console', () => {
     expect(screen.getAllByText('admin').length).toBeGreaterThan(0);
     // The rail brands the console with the instance's own title.
     expect(document.querySelector('.ajm-rail__brand b')).toHaveTextContent('Jobs');
+    // …and with the product mark: the brand asset, not initials.
+    const mark = document.querySelector<HTMLImageElement>('img.ajm-rail__avatar');
+    expect(mark).not.toBeNull();
+    expect(mark?.getAttribute('src') ?? '').toMatch(/svg/i);
+    expect(mark?.getAttribute('alt')).toBe('');
     expect(document.querySelector('.ajm-crumbs')).toHaveTextContent('Tools');
   });
 
@@ -390,6 +395,49 @@ describe('the mounted console', () => {
     const select = screen.getByLabelText('Auto-refresh');
     fireEvent.change(select, { target: { value: '60' } });
     expect(window.localStorage.getItem('aem.jobmanager.refresh')).toBe('60');
+  });
+
+  it('closes the topbar menus when the operator clicks outside them', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+
+    for (const label of ['Saved views', 'Preferences']) {
+      const summary = document.querySelector<HTMLElement>(`.ajm-menu__summary[aria-label="${label}"]`);
+      const menu = summary?.closest('details') as HTMLDetailsElement;
+      fireEvent.click(summary!);
+      expect(menu.open).toBe(true);
+
+      // A click inside the panel is not a dismissal: a preference is changed with the menu up.
+      fireEvent.mouseDown(menu.querySelector('.ajm-menu__body')!);
+      expect(menu.open).toBe(true);
+
+      // A click anywhere else closes it, so the panel cannot outlive the thing it covered.
+      fireEvent.mouseDown(document.body);
+      expect(menu.open).toBe(false);
+    }
+  });
+
+  it('ends every dropdown trigger in the same chevron, and says so only once', async () => {
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+
+    for (const label of ['Saved views', 'Preferences']) {
+      const summary = document.querySelector<HTMLElement>(`.ajm-menu__summary[aria-label="${label}"]`);
+      const chevrons = summary!.querySelectorAll('svg.ajm-chevron');
+      // One glyph, at the end of the trigger: before this, Saved views had none, Preferences had
+      // its icon and More actions carried a 13 px chevron of its own.
+      expect(chevrons).toHaveLength(1);
+      expect(chevrons[0]).toHaveAttribute('aria-hidden', 'true');
+      // The flip is CSS on `[open] > summary`; the summary only has to carry the glyph.
+      const menu = summary!.closest('details') as HTMLDetailsElement;
+      fireEvent.click(summary!);
+      expect(menu.open).toBe(true);
+      fireEvent.mouseDown(document.body);
+    }
+
+    // The multi-select topics trigger is the third kind of dropdown in the same bar, and it carries
+    // the same chevron — the native <select>s beside it draw it as a background layer.
+    expect(document.querySelector('.ajm-field--button svg.ajm-chevron')).not.toBeNull();
   });
 });
 

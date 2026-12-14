@@ -4,6 +4,7 @@ import type { Capabilities, StateFilter, Topic, Vendor } from '../api/types';
 import { defaultFilters, type Filters, type Range } from '../lib/urlState';
 import { JOB_STATES } from '../api/client';
 import { stateLabel } from '../lib/format';
+import { toggleState as toggle } from '../lib/filters';
 
 /** Raw Sling states under the FAILED bucket; sent as `state=GIVEN_UP` / `state=DROPPED`. */
 const RAW_STATES = ['GIVEN_UP', 'DROPPED'] as const;
@@ -54,11 +55,7 @@ export function FiltersBar({
   }, [draft]);
 
   const toggleState = (state: StateFilter) => {
-    set({
-      states: filters.states.includes(state)
-        ? filters.states.filter((value) => value !== state)
-        : [...filters.states, state],
-    });
+    set({ states: toggle(filters.states, state) });
   };
 
   return (
@@ -307,7 +304,7 @@ function TopicPicker({
         <span className="ajm-field__value" id="ajm-topics-value">
           {selected.length === 0 ? 'All topics' : selected.length === 1 ? topics.find((topic) => topic.topic === selected[0])?.label ?? selected[0] : `${selected.length} selected`}
         </span>
-        <ChevronDown size={14} />
+        <ChevronDown size={14} className="ajm-chevron" aria-hidden />
       </button>
       {open ? (
         <div className="ajm-popover" role="listbox" aria-multiselectable="true">
