@@ -8,7 +8,7 @@
         <relativePath>../pom.xml</relativePath>
         <groupId>io.github.rohithv16</groupId>
         <artifactId>aem-job-manager</artifactId>
-        <version>1.0.0</version>
+        <version>1.0.1-SNAPSHOT</version>
     </parent>
 
     <artifactId>aem-job-manager.dispatcher</artifactId>
