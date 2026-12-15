@@ -1,7 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.api.support;
 
 import io.github.rohithv16.aem.jobmanager.api.model.DiagnosticsModel;
-import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 
 import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.sling.api.SlingHttpServletRequest;
@@ -10,6 +9,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Map;
 
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -23,6 +24,7 @@ import static org.mockito.Mockito.when;
  * F6.2: the client may suggest a correlation id, but only in a safe, bounded form; the log line
  * must stay valid JSON and carry no request input beyond the path and the id.
  */
+@SuppressWarnings("java:S5778")
 class RequestCorrelationTest {
 
     @Test
@@ -155,7 +157,7 @@ class RequestCorrelationTest {
         when(request.getAttribute(RequestCorrelation.ATTRIBUTE)).thenReturn("req-existing");
 
         assertEquals("req-existing", RequestCorrelation.begin(request, response));
-        org.mockito.Mockito.verify(response, org.mockito.Mockito.never())
+        verify(response, never())
                 .setHeader(org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.anyString());
     }

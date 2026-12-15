@@ -152,8 +152,8 @@ class JobMapperBranchesTest {
     void aNullAnnotationsBlobBehavesLikeNoAnnotations() {
         Job job = job(Job.JobState.SUCCEEDED);
 
-        JobDtos.Job dto = JobMapper.toDto(job, null, false, admin(), null, null, false, null,
-                (JobMapper.Annotations) null);
+        JobDtos.Job dto = JobMapper.toDtoWithDetails(job, null, false, admin(), null,
+                new JobMapper.Details(null, false, null, null, null));
 
         assertNull(dto.site());
         assertFalse(dto.slaBreached());
@@ -356,8 +356,8 @@ class JobMapperBranchesTest {
     void annotationsNeverPrefixTheTopicLabel() {
         Job job = job(Job.JobState.ERROR);
 
-        JobDtos.Job dto = JobMapper.toDto(job, null, false, admin(), null, null, false, null,
-                new JobMapper.Annotations("acme", "Acme", 30));
+        JobDtos.Job dto = JobMapper.toDtoWithDetails(job, null, false, admin(), null,
+                new JobMapper.Details(null, false, null, new JobMapper.Annotations("acme", "Acme", 30), null));
 
         assertFalse(dto.topicLabel().startsWith("·"), dto.topicLabel());
         assertEquals("acme", dto.site());

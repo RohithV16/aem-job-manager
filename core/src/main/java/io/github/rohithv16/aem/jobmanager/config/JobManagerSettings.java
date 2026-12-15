@@ -13,6 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 /**
@@ -25,11 +26,21 @@ public class JobManagerSettings {
 
     private static final Logger LOG = LoggerFactory.getLogger(JobManagerSettings.class);
 
+    /** Compliance floor for the audit retention window (days). */
+    public static final int MIN_AUDIT_RETENTION_DAYS = 7;
+
+    /**
+     * A pattern that matches no input. Returned for an invalid configured ticket pattern so the
+     * ticket check fails closed instead of silently switching off.
+     */
+    private static final java.util.regex.Pattern NEVER_MATCHES =
+            java.util.regex.Pattern.compile("[^\\s\\S]");
+
     private volatile String consoleTitle = "Jobs";
-    private volatile String[] topicMappings = new String[0];
-    private volatile Set<String> topicPrefixes = Set.of();
+    private final AtomicReference<String[]> topicMappings = new AtomicReference<>(new String[0]);
+    private final AtomicReference<Set<String>> topicPrefixes = new AtomicReference<>(Set.of());
     private volatile boolean dynamicDiscovery = true;
-    private volatile Set<String> hiddenTopics = Set.of();
+    private final AtomicReference<Set<String>> hiddenTopics = new AtomicReference<>(Set.of());
     private volatile String defaultScope = "custom";
     private volatile int defaultLimit = 100;
     private volatile int maxLimit = 500;
@@ -37,13 +48,13 @@ public class JobManagerSettings {
     private volatile int queryCacheSeconds = 3;
     // BYO principals: the add-on ships none. With every list empty, only `admin` and members of a
     // configured admin group can read data; everyone else gets the 403 that names these keys.
-    private volatile Set<String> viewerGroups = Set.of();
-    private volatile Set<String> operatorGroups = Set.of();
-    private volatile Set<String> adminGroups = Set.of();
+    private final AtomicReference<Set<String>> viewerGroups = new AtomicReference<>(Set.of());
+    private final AtomicReference<Set<String>> operatorGroups = new AtomicReference<>(Set.of());
+    private final AtomicReference<Set<String>> adminGroups = new AtomicReference<>(Set.of());
     // Phase 7: prefix -> the groups allowed to operate on it. Empty keeps the global behaviour.
-    private volatile Map<String, Set<String>> topicOperatorGroups = Map.of();
+    private final AtomicReference<Map<String, Set<String>>> topicOperatorGroups = new AtomicReference<>(Map.of());
     // Phase 9: compiled glob patterns for sensitive property names, applied before the DTO exists.
-    private volatile List<java.util.regex.Pattern> redactPropertyPatterns = List.of();
+    private final AtomicReference<List<java.util.regex.Pattern>> redactPropertyPatterns = new AtomicReference<>(List.of());
     private volatile boolean managedGroups;
     private volatile boolean topicPrefixesAbsent;
     private volatile boolean ootbOperationsAbsent;
@@ -62,6 +73,8 @@ public class JobManagerSettings {
     private volatile int quarantineRetentionDays = 14;
     private volatile int quarantineMaxMegabytes = 64;
     private volatile int requestRetentionHours = 24;
+    private volatile String quarantinePath = "";
+    private volatile String idempotencyPath = "";
     private volatile boolean allowOotbOperations;
     private volatile int maxBulkActions = 25;
     // T10.1: the background batch bound and its inter-chunk pause. Clamped at activation so a
@@ -81,27 +94,27 @@ public class JobManagerSettings {
     private volatile boolean allowElevation = true;
     private volatile int maxElevationMinutes = 120;
     /** Null when no pattern is configured (or the configured one does not compile). */
-    private volatile java.util.regex.Pattern elevationTicketPattern;
+    private final AtomicReference<java.util.regex.Pattern> elevationTicketPattern = new AtomicReference<>();
     /** The raw configured ticket pattern, kept so readiness can WARN about an invalid regex. */
     private volatile String elevationTicketPatternRaw = "";
     private volatile boolean vendorEnabled;
     private volatile String vendorId = "";
     private volatile String vendorName = "";
-    private volatile String[] vendorTopicPatterns = new String[0];
+    private final AtomicReference<String[]> vendorTopicPatterns = new AtomicReference<>(new String[0]);
     private volatile String vendorOwner = "";
     private volatile String vendorContact = "";
     private volatile int vendorSlaMinutes;
     private volatile int maxExportRows = 5000;
     private volatile long queueWaitSloMs = 300000;
     private volatile int queueBoardStaleAfterSeconds = 180;
-    private volatile Set<String> auditSinks = Set.of("jcr");
+    private final AtomicReference<Set<String>> auditSinks = new AtomicReference<>(Set.of("jcr"));
     private volatile int auditSinkTimeoutMs = 2000;
     private volatile String readSubservice = "aem-job-manager-read";
     private volatile String writeSubservice = "aem-job-manager-write";
     private volatile String auditSubservice = "aem-job-manager-audit";
     private volatile String retentionSubservice = "aem-job-manager-retention";
     private volatile String allowedImsOrg = "";
-    private volatile Set<String> allowedEmailDomains = Set.of();
+    private final AtomicReference<Set<String>> allowedEmailDomains = new AtomicReference<>(Set.of());
     private volatile boolean allowImsBypass;
     private volatile String imsOrgHeader = "x-ims-org";
     private volatile String imsEmailHeader = "x-ims-email";
@@ -112,7 +125,7 @@ public class JobManagerSettings {
     private volatile boolean relayEnabled = true;
     private volatile String relaySlackWebhookUrl = "";
     private volatile String relayTeamsWebhookUrl = "";
-    private volatile List<String> relayEmailRecipients = List.of();
+    private final AtomicReference<List<String>> relayEmailRecipients = new AtomicReference<>(List.of());
     private volatile String relayConsoleUrl = "";
     private volatile int relayTimeoutMs = 3000;
     private volatile int relayMaxPerInterval = 30;
@@ -123,15 +136,15 @@ public class JobManagerSettings {
     @Activate
     @Modified
     void activate(JobManagerConfig config, Map<String, Object> properties) {
-        topicMappings = config.topicMappings() == null ? new String[0] : config.topicMappings().clone();
-        topicPrefixes = set(config.topicPrefixes());
+        topicMappings.set(config.topicMappings() == null ? new String[0] : config.topicMappings().clone());
+        topicPrefixes.set(set(config.topicPrefixes()));
         dynamicDiscovery = config.enableDynamicDiscovery();
-        hiddenTopics = set(config.hiddenTopics());
-        viewerGroups = set(config.viewerGroups());
-        operatorGroups = set(config.operatorGroups());
-        adminGroups = set(config.adminGroups());
-        topicOperatorGroups = parseTopicRules(config.topicOperatorGroups());
-        redactPropertyPatterns = parseRedactPatterns(config.redactPropertyPatterns());
+        hiddenTopics.set(set(config.hiddenTopics()));
+        viewerGroups.set(set(config.viewerGroups()));
+        operatorGroups.set(set(config.operatorGroups()));
+        adminGroups.set(set(config.adminGroups()));
+        topicOperatorGroups.set(parseTopicRules(config.topicOperatorGroups()));
+        redactPropertyPatterns.set(parseRedactPatterns(config.redactPropertyPatterns()));
         // H3: absent key != annotation default that changes behaviour. Record which of the two
         // upgrade-sensitive keys the PID did not set so the doctor can name them instead of
         // silently changing which jobs are in scope or operable.
@@ -144,22 +157,24 @@ public class JobManagerSettings {
         readOnlyMode = config.readOnlyMode();
         allowRerun = config.allowRerun();
         quarantineRetentionDays = Math.max(1, config.quarantineRetentionDays());
+        quarantinePath = trim(config.quarantinePath());
+        idempotencyPath = trim(config.idempotencyPath());
         bulkRecoveryMaxJobs = Math.clamp(config.bulkRecoveryMaxJobs(), 1, 10_000);
         bulkRecoveryPauseMs = Math.clamp(config.bulkRecoveryPauseMs(), 0, 5_000);
         allowOotbOperations = config.allowOotbOperations();
-        auditRetentionDays = Math.max(1, config.auditRetentionDays());
+        auditRetentionDays = Math.max(MIN_AUDIT_RETENTION_DAYS, config.auditRetentionDays());
         auditReadOperations = config.auditReadOperations();
         allowElevation = config.allowElevation();
         elevationTicketPatternRaw = trim(config.elevationTicketPattern());
-        elevationTicketPattern = ticketPattern(elevationTicketPatternRaw);
-        auditSinks = set(config.auditSinks());
+        elevationTicketPattern.set(ticketPattern(elevationTicketPatternRaw));
+        auditSinks.set(set(config.auditSinks()));
         allowedImsOrg = trim(config.allowedImsOrg());
-        allowedEmailDomains = set(config.allowedEmailDomains());
+        allowedEmailDomains.set(set(config.allowedEmailDomains()));
         blockWritesWhileImpersonating = config.blockWritesWhileImpersonating();
         relayEnabled = config.relayEnabled();
         relaySlackWebhookUrl = trim(config.relaySlackWebhookUrl());
         relayTeamsWebhookUrl = trim(config.relayTeamsWebhookUrl());
-        relayEmailRecipients = List.copyOf(set(config.relayEmailRecipients()));
+        relayEmailRecipients.set(List.copyOf(set(config.relayEmailRecipients())));
         relayConsoleUrl = trim(config.relayConsoleUrl());
         warnOnPlaceholders();
         revision.incrementAndGet();
@@ -173,13 +188,13 @@ public class JobManagerSettings {
         StringBuilder unresolved = new StringBuilder();
         for (String value : new String[] { environmentId, regionId, environmentLabel }) {
             if (io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.isPlaceholder(value)) {
-                if (unresolved.length() > 0) {
+                if (!unresolved.isEmpty()) {
                     unresolved.append(", ");
                 }
                 unresolved.append(value);
             }
         }
-        if (unresolved.length() > 0) {
+        if (!unresolved.isEmpty()) {
             LOG.warn("AEM Job Manager: environment identity placeholders were not substituted: {}. "
                     + "Set the deployment variable or the configuration value; the console reports "
                     + "environment.unresolved=true until this is fixed.", unresolved);
@@ -211,10 +226,10 @@ public class JobManagerSettings {
     /**
      * Compiles the optional ticket pattern, or returns null when the check is off.
      *
-     * <p>A pattern that does not compile disables the check instead of deactivating this component:
-     * taking the settings down would take the whole console down, and a broken regex must not be
-     * able to lock an operator out of break-glass during the incident it exists for. The warning is
-     * the signal; the grant still needs the administrator role, a reason and an audit row.</p>
+     * <p>A pattern that does not compile fails closed: it is replaced by a pattern that matches no
+     * input, so the ticket check stays on and every grant is refused until the configuration is
+     * fixed. The readiness probe reports the invalid pattern as a FAIL, rather than silently
+     * disabling ticket enforcement.</p>
      */
     static java.util.regex.Pattern ticketPattern(String value) {
         String pattern = trim(value);
@@ -224,15 +239,10 @@ public class JobManagerSettings {
         try {
             return java.util.regex.Pattern.compile(pattern);
         } catch (java.util.regex.PatternSyntaxException exception) {
-            LOG.warn("AEM Job Manager: the elevation ticket pattern '{}' is not a valid regular "
-                    + "expression, so the ticket check is disabled.", pattern);
-            return null;
+            LOG.error("AEM Job Manager: the elevation ticket pattern '{}' is not a valid regular "
+                    + "expression; ticket validation fails closed until it is fixed.", pattern);
+            return NEVER_MATCHES;
         }
-    }
-
-    private static String name(String value, String fallback) {
-        String trimmed = trim(value);
-        return trimmed.isEmpty() ? fallback : trimmed;
     }
 
     private static Set<String> set(String[] values) {
@@ -258,25 +268,38 @@ public class JobManagerSettings {
             return rules;
         }
         for (String entry : entries) {
-            if (entry == null || entry.isBlank()) {
-                continue;
-            }
-            int bar = entry.indexOf('|');
-            if (bar <= 0 || bar == entry.length() - 1) {
-                continue;
-            }
-            String prefix = entry.substring(0, bar).trim();
-            Set<String> groups = new LinkedHashSet<>();
-            for (String group : entry.substring(bar + 1).split(",")) {
-                if (!group.isBlank()) {
-                    groups.add(group.trim());
+            String prefix = topicPrefix(entry);
+            if (prefix != null) {
+                Set<String> groups = topicGroups(entry);
+                if (!groups.isEmpty()) {
+                    rules.put(prefix, groups);
                 }
-            }
-            if (!prefix.isEmpty() && !groups.isEmpty()) {
-                rules.put(prefix, groups);
             }
         }
         return Map.copyOf(rules);
+    }
+
+    private static String topicPrefix(String entry) {
+        if (entry == null || entry.isBlank()) {
+            return null;
+        }
+        int bar = entry.indexOf('|');
+        if (bar <= 0 || bar == entry.length() - 1) {
+            return null;
+        }
+        String prefix = entry.substring(0, bar).trim();
+        return prefix.isEmpty() ? null : prefix;
+    }
+
+    private static Set<String> topicGroups(String entry) {
+        int bar = entry.indexOf('|');
+        Set<String> groups = new LinkedHashSet<>();
+        for (String group : entry.substring(bar + 1).split(",")) {
+            if (!group.isBlank()) {
+                groups.add(group.trim());
+            }
+        }
+        return groups;
     }
 
     /**
@@ -309,22 +332,22 @@ public class JobManagerSettings {
     }
 
     public String consoleTitle() { return consoleTitle; }
-    public String[] topicMappings() { return topicMappings.clone(); }
-    public Set<String> topicPrefixes() { return topicPrefixes; }
+    public String[] topicMappings() { return topicMappings.get().clone(); }
+    public Set<String> topicPrefixes() { return topicPrefixes.get(); }
     public boolean dynamicDiscovery() { return dynamicDiscovery; }
-    public Set<String> hiddenTopics() { return hiddenTopics; }
+    public Set<String> hiddenTopics() { return hiddenTopics.get(); }
     public String defaultScope() { return defaultScope; }
     public int defaultLimit() { return defaultLimit; }
     public int maxLimit() { return maxLimit; }
     public int maxQueryLimit() { return maxQueryLimit; }
     public int queryCacheSeconds() { return queryCacheSeconds; }
-    public Set<String> viewerGroups() { return viewerGroups; }
-    public Set<String> operatorGroups() { return operatorGroups; }
-    public Set<String> adminGroups() { return adminGroups; }
+    public Set<String> viewerGroups() { return viewerGroups.get(); }
+    public Set<String> operatorGroups() { return operatorGroups.get(); }
+    public Set<String> adminGroups() { return adminGroups.get(); }
     /** Phase 7: prefix → the groups allowed to operate on it. Empty means no topic scope. */
-    public Map<String, Set<String>> topicOperatorGroups() { return topicOperatorGroups; }
+    public Map<String, Set<String>> topicOperatorGroups() { return topicOperatorGroups.get(); }
     /** Phase 9: compiled, case-insensitive glob patterns for sensitive property names. */
-    public List<java.util.regex.Pattern> redactPropertyPatterns() { return redactPropertyPatterns; }
+    public List<java.util.regex.Pattern> redactPropertyPatterns() { return redactPropertyPatterns.get(); }
     public boolean managedGroups() { return managedGroups; }
     /** H3: true when the PID did not set {@code topicPrefixes}; empty then means "no custom topics". */
     public boolean topicPrefixesAbsent() { return topicPrefixesAbsent; }
@@ -345,6 +368,8 @@ public class JobManagerSettings {
     public int quarantineRetentionDays() { return quarantineRetentionDays; }
     public int quarantineMaxMegabytes() { return quarantineMaxMegabytes; }
     public int requestRetentionHours() { return requestRetentionHours; }
+    public String quarantinePath() { return quarantinePath; }
+    public String idempotencyPath() { return idempotencyPath; }
     public boolean allowOotbOperations() { return allowOotbOperations; }
     public int maxBulkActions() { return maxBulkActions; }
     /** T10.1: the largest batch {@code POST /api/bulk} may start (clamped 1..10000). */
@@ -362,27 +387,27 @@ public class JobManagerSettings {
     public boolean allowElevation() { return allowElevation; }
     public int maxElevationMinutes() { return maxElevationMinutes; }
     /** The optional ticket pattern a grant must match, or null when the check is off. */
-    public java.util.regex.Pattern elevationTicketPattern() { return elevationTicketPattern; }
+    public java.util.regex.Pattern elevationTicketPattern() { return elevationTicketPattern.get(); }
     /** The raw configured pattern, so readiness can report a pattern that does not compile. */
     public String elevationTicketPatternRaw() { return elevationTicketPatternRaw; }
     public boolean vendorEnabled() { return vendorEnabled; }
     public String vendorId() { return vendorId; }
     public String vendorName() { return vendorName; }
-    public String[] vendorTopicPatterns() { return vendorTopicPatterns.clone(); }
+    public String[] vendorTopicPatterns() { return vendorTopicPatterns.get().clone(); }
     public String vendorOwner() { return vendorOwner; }
     public String vendorContact() { return vendorContact; }
     public int vendorSlaMinutes() { return vendorSlaMinutes; }
     public int maxExportRows() { return maxExportRows; }
     public long queueWaitSloMs() { return queueWaitSloMs; }
     public int queueBoardStaleAfterSeconds() { return queueBoardStaleAfterSeconds; }
-    public Set<String> auditSinks() { return auditSinks; }
+    public Set<String> auditSinks() { return auditSinks.get(); }
     public int auditSinkTimeoutMs() { return auditSinkTimeoutMs; }
     public String readSubservice() { return readSubservice; }
     public String writeSubservice() { return writeSubservice; }
     public String auditSubservice() { return auditSubservice; }
     public String retentionSubservice() { return retentionSubservice; }
     public String allowedImsOrg() { return allowedImsOrg; }
-    public Set<String> allowedEmailDomains() { return allowedEmailDomains; }
+    public Set<String> allowedEmailDomains() { return allowedEmailDomains.get(); }
     public boolean allowImsBypass() { return allowImsBypass; }
     public String imsOrgHeader() { return imsOrgHeader; }
     public String imsEmailHeader() { return imsEmailHeader; }
@@ -391,7 +416,7 @@ public class JobManagerSettings {
     public boolean relayEnabled() { return relayEnabled; }
     public String relaySlackWebhookUrl() { return relaySlackWebhookUrl; }
     public String relayTeamsWebhookUrl() { return relayTeamsWebhookUrl; }
-    public List<String> relayEmailRecipients() { return relayEmailRecipients; }
+    public List<String> relayEmailRecipients() { return relayEmailRecipients.get(); }
     public String relayConsoleUrl() { return relayConsoleUrl; }
     public int relayTimeoutMs() { return relayTimeoutMs; }
     public int relayMaxPerInterval() { return relayMaxPerInterval; }

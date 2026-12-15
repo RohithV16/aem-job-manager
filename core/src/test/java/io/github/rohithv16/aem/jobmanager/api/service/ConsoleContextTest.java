@@ -151,7 +151,7 @@ class ConsoleContextTest {
         ConsoleContext context = new ConsoleContextImpl();
         AuditService audit = mock(AuditService.class);
         AuditEvent event = mock(AuditEvent.class);
-        when(audit.record(event)).thenReturn(true);
+        when(audit.append(event)).thenReturn(true);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         ElevationService elevation = mock(ElevationService.class);
         EnvironmentIdentity identity = mock(EnvironmentIdentity.class);
@@ -165,10 +165,6 @@ class ConsoleContextTest {
         assertSame(settings, context.settings());
         assertSame(elevation, context.elevation());
         assertEquals("us-east-1", context.environment().region());
-    }
-
-    private static ResourceResolver anyResolver() {
-        return mock(ResourceResolver.class);
     }
 
     private static void inject(Object target, String field, Object value) throws Exception {

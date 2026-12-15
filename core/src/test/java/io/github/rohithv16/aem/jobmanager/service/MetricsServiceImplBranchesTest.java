@@ -19,6 +19,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
+import static org.mockito.Mockito.doReturn;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -34,6 +35,7 @@ import static org.mockito.Mockito.when;
  * elsewhere; these are the refusals and failures around it, because each one decides what the
  * console health check and the trend chart are told.
  */
+@SuppressWarnings("unchecked")
 class MetricsServiceImplBranchesTest {
 
     // Deliberately far in the past: history() must use the same clock seam as the writer. If it
@@ -160,7 +162,8 @@ class MetricsServiceImplBranchesTest {
     @Test
     void theMetricsPathIsCreatedSegmentBySegment() throws Exception {
         when(resolver.getResource(MetricsService.BASE_PATH)).thenReturn(null);
-        when(resolver.getResource("/var")).thenReturn(mock(Resource.class));
+        Resource varResource = mock(Resource.class);
+        when(resolver.getResource("/var")).thenReturn(varResource);
         when(resolver.create(any(), anyString(), any())).thenAnswer(invocation -> mock(Resource.class));
 
         assertEquals(MetricsService.SnapshotOutcome.WRITTEN,
@@ -181,7 +184,7 @@ class MetricsServiceImplBranchesTest {
         when(factory.getServiceResourceResolver(any())).thenThrow(new LoginException("no mapping"));
         assertTrue(service.history(24).isEmpty());
 
-        org.mockito.Mockito.doReturn(resolver).when(factory).getServiceResourceResolver(any());
+        doReturn(resolver).when(factory).getServiceResourceResolver(any());
         when(resolver.getResource(MetricsService.BASE_PATH)).thenReturn(null);
         assertTrue(service.history(24).isEmpty());
     }

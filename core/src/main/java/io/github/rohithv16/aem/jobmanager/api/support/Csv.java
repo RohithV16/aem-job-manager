@@ -25,16 +25,47 @@ public final class Csv {
             return "";
         }
         String safe = value;
-        if (!safe.isEmpty()) {
-            char first = safe.charAt(0);
-            if (first == '=' || first == '+' || first == '-' || first == '@'
-                    || first == '\t' || first == '\r') {
-                safe = "'" + safe;
-            }
+        if (needsNeutralising(safe)) {
+            safe = "'" + safe;
         }
         boolean quote = safe.indexOf(',') >= 0 || safe.indexOf('"') >= 0
                 || safe.indexOf('\n') >= 0 || safe.indexOf('\r') >= 0;
         String escaped = safe.replace("\"", "\"\"");
         return quote ? "\"" + escaped + "\"" : escaped;
+    }
+
+    /**
+     * A formula can be hidden behind leading whitespace or a leading newline, so a formula
+     * character is neutralised when it is the first non-whitespace character, and any leading
+     * newline is neutralised on its own.
+     */
+    private static boolean needsNeutralising(String value) {
+        if (value.isEmpty()) {
+            return false;
+        }
+        if (isFormulaChar(value.charAt(0))) {
+            return true;
+        }
+        boolean sawWhitespace = false;
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (character == '\n') {
+                return true;
+            }
+            if (sawWhitespace && isFormulaChar(character)) {
+                return true;
+            }
+            if (Character.isWhitespace(character) || Character.isSpaceChar(character)) {
+                sawWhitespace = true;
+                continue;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static boolean isFormulaChar(char character) {
+        return character == '=' || character == '+' || character == '-' || character == '@'
+                || character == '\t' || character == '\r';
     }
 }

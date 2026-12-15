@@ -11,7 +11,6 @@ import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.Role;
 import io.github.rohithv16.aem.jobmanager.service.ScheduledJobs;
-import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.osgi.service.component.annotations.Component;
@@ -44,14 +43,17 @@ import java.util.Map;
 public class ScheduledServlet extends ApiServlet {
 
     @Reference
-    private ScheduledJobs scheduledJobs;
+    private transient ScheduledJobs scheduledJobs;
 
     @Reference
-    private ConsoleContext context;
+    private transient ConsoleContext context;
 
     /** F8.11: optional so a unit test or an instance without the relay still cancels schedules. */
     @Reference(cardinality = ReferenceCardinality.OPTIONAL)
-    private ChatOpsRelay relay;
+    private transient ChatOpsRelay relay;
+
+    private static final String ACTION_CANCEL = "SCHEDULE_CANCEL";
+    private static final String KEY_TOPIC = "topic";
 
     @Override
     protected void doPost(SlingHttpServletRequest request, SlingHttpServletResponse response)
@@ -66,62 +68,92 @@ public class ScheduledServlet extends ApiServlet {
             RequestGuard.requirePost(request);
             Map<String, Object> payload = ApiSupport.readPayload(request);
             String id = string(payload.get("id"));
-            String topic = string(payload.get("topic"));
+            String topic = string(payload.get(KEY_TOPIC));
             String reason = string(payload.get("reason"));
             if (id == null && topic == null) {
                 throw ApiException.badRequest("A schedule id or a topic is required.");
             }
-            if (!capabilities.writable()) {
-                throw new ApiException(403, JobActionPolicy.READ_ONLY,
-                        "The console is in read-only mode. A schedule cannot be cancelled.");
-            }
-            if (!role(capabilities.role()).atLeast(Role.OPERATOR)) {
-                throw new ApiException(403, JobActionPolicy.ROLE_TOO_LOW,
-                        "Your role does not allow cancelling scheduled jobs.");
-            }
+            requireCancelPermission(capabilities);
+            requireCancelReason(reason);
             // SEC-01: schedule cancel reaches Sling through its own path, so it must make the same
             // topic decision JobActionPolicy makes for a job action. For an id payload the topic
             // is encoded in the opaque id; an unreadable topic stays null and a scoped caller is
             // refused rather than allowed to probe.
             String scheduleTopic = topic != null ? topic : ScheduledJobs.topicOf(id);
             ApiSupport.requireTopic(capabilities, scheduleTopic);
-            Map<String, String> metadata = new LinkedHashMap<>();
-            metadata.put("reason", reason == null ? "" : reason);
-            if (id != null) {
-                metadata.put("scheduleId", id);
-            }
-            if (scheduleTopic != null) {
-                metadata.put("topic", scheduleTopic);
-            }
-            boolean intent = record(request, context, capabilities, "SCHEDULE_CANCEL", null,
+            Map<String, String> metadata = cancelMetadata(id, reason, scheduleTopic);
+            boolean intent = record(request, context, capabilities, ACTION_CANCEL, null,
                     scheduleTopic, "INTENT", "Cancel accepted for execution.", started, metadata);
             if (!intent) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so the schedule was not cancelled.");
             }
             int cancelled = scheduledJobs.cancel(id, topic);
+            String message = cancelledMessage(cancelled);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("cancelled", cancelled);
             body.put("id", id);
-            body.put("topic", topic);
-            body.put("message", cancelled == 0
-                    ? "No matching schedule was found; it may have already fired."
-                    : cancelled + " schedule" + (cancelled == 1 ? "" : "s") + " cancelled.");
-            record(request, context, capabilities, "SCHEDULE_CANCEL", null, scheduleTopic,
-                    cancelled == 0 ? "NOT_FOUND" : "OK", (String) body.get("message"), started,
-                    metadata);
-            if (relay != null && cancelled > 0) {
-                relay.afterOperation("SCHEDULE_CANCEL", ApiSupport.userId(request), capabilities.role(),
-                        reason, cancelled + " schedule" + (cancelled == 1 ? "" : "s") + " cancelled.",
-                        List.of(new ChatOpsRelay.Item(id, topic, "CANCELLED", (String) body.get("message"))),
-                        ApiSupport.consoleUrl(request, context));
-            }
+            body.put(KEY_TOPIC, topic);
+            body.put("message", message);
+            record(request, context, capabilities, ACTION_CANCEL, null, scheduleTopic,
+                    cancelled == 0 ? "NOT_FOUND" : "OK", message, started, metadata);
+            notifyRelay(request, capabilities, id, topic, reason, cancelled, message);
             noStore(response);
             writeJson(response, 200, body);
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {
             handle(response, exception);
+        }
+    }
+
+    private void requireCancelPermission(JobDtos.Capabilities capabilities) {
+        if (!capabilities.writable()) {
+            throw new ApiException(403, JobActionPolicy.READ_ONLY,
+                    "The console is in read-only mode. A schedule cannot be cancelled.");
+        }
+        if (!role(capabilities.role()).atLeast(Role.OPERATOR)) {
+            throw new ApiException(403, JobActionPolicy.ROLE_TOO_LOW,
+                    "Your role does not allow cancelling scheduled jobs.");
+        }
+    }
+
+    private void requireCancelReason(String reason) {
+        if (settings(context).requireReason()
+                && (reason == null || reason.trim().length() < settings(context).minReasonLength())) {
+            throw ApiException.badRequest("A reason of at least "
+                    + settings(context).minReasonLength()
+                    + " characters is required to cancel a scheduled job.");
+        }
+    }
+
+    private static Map<String, String> cancelMetadata(String id, String reason,
+            String scheduleTopic) {
+        Map<String, String> metadata = new LinkedHashMap<>();
+        metadata.put("reason", reason == null ? "" : reason);
+        if (id != null) {
+            metadata.put("scheduleId", id);
+        }
+        if (scheduleTopic != null) {
+            metadata.put(KEY_TOPIC, scheduleTopic);
+        }
+        return metadata;
+    }
+
+    private static String cancelledMessage(int cancelled) {
+        if (cancelled == 0) {
+            return "No matching schedule was found; it may have already fired.";
+        }
+        return cancelled + " schedule" + (cancelled == 1 ? "" : "s") + " cancelled.";
+    }
+
+    private void notifyRelay(SlingHttpServletRequest request, JobDtos.Capabilities capabilities,
+            String id, String topic, String reason, int cancelled, String message) {
+        if (relay != null && cancelled > 0) {
+            relay.afterOperation(ACTION_CANCEL, ApiSupport.userId(request), capabilities.role(),
+                    reason, message,
+                    List.of(new ChatOpsRelay.Item(id, topic, "CANCELLED", message)),
+                    ApiSupport.consoleUrl(request, context));
         }
     }
 

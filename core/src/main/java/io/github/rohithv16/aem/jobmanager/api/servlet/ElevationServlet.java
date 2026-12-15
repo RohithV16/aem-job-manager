@@ -10,7 +10,6 @@ import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
-import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.osgi.service.component.annotations.Component;
@@ -47,14 +46,17 @@ import java.util.Map;
 })
 public class ElevationServlet extends ApiServlet {
 
-    @Reference
-    private ElevationService elevation;
+    private static final String ACTION_ELEVATION = "ELEVATION";
+    private static final String KEY_TICKET = "ticket";
 
     @Reference
-    private ConsoleContext context;
+    private transient ElevationService elevation;
+
+    @Reference
+    private transient ConsoleContext context;
 
     @Reference(cardinality = ReferenceCardinality.OPTIONAL)
-    private ChatOpsRelay relay;
+    private transient ChatOpsRelay relay;
 
     @Override
     protected void doPost(SlingHttpServletRequest request, SlingHttpServletResponse response)
@@ -74,7 +76,7 @@ public class ElevationServlet extends ApiServlet {
             RequestGuard.requirePost(request);
             Map<String, Object> payload = ApiSupport.readPayload(request);
             String reason = string(payload.get("reason"));
-            String ticket = string(payload.get("ticket"));
+            String ticket = string(payload.get(KEY_TICKET));
             int minutes = number(payload.get("minutes"), 30);
             if (settings(context).requireReason()
                     && (reason == null || reason.trim().length() < settings(context).minReasonLength())) {
@@ -85,29 +87,21 @@ public class ElevationServlet extends ApiServlet {
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("minutes", Integer.toString(minutes));
             if (ticket != null) {
-                metadata.put("ticket", ticket);
+                metadata.put(KEY_TICKET, ticket);
             }
-            boolean audited = record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
+            boolean audited = record(request, context, capabilities, ACTION_ELEVATION, null, null, "INTENT",
                     "Write mode elevation requested for " + minutes + " minutes.", started, metadata);
             if (!audited) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so write mode was not enabled.");
             }
-            ElevationService.State state;
-            try {
-                // The grant is written for the caller only: elevation is per user, so this request
-                // can never lift the read-only switch for anybody else.
-                state = elevation.grant(actor, reason, ticket, minutes);
-            } catch (IllegalArgumentException exception) {
-                throw refused(exception);
-            } catch (IllegalStateException exception) {
-                throw new ApiException(503, "ELEVATION_UNAVAILABLE",
-                        "The elevation could not be recorded, so writes stay disabled.");
-            }
-            record(request, context, capabilities, "ELEVATION", null, null, "OK",
+            // The grant is written for the caller only: elevation is per user, so this request
+            // can never lift the read-only switch for anybody else.
+            ElevationService.State state = grant(actor, reason, ticket, minutes);
+            record(request, context, capabilities, ACTION_ELEVATION, null, null, "OK",
                     "Write mode enabled for " + actor + " until " + state.expiresAt() + ".", started, metadata);
             if (relay != null) {
-                relay.afterOperation("ELEVATION", actor, capabilities.role(), reason,
+                relay.afterOperation(ACTION_ELEVATION, actor, capabilities.role(), reason,
                         "Write mode enabled for " + actor + " for " + minutes + " minutes, until "
                                 + state.expiresAt() + ".",
                         List.of(), ApiSupport.consoleUrl(request, context));
@@ -127,18 +121,33 @@ public class ElevationServlet extends ApiServlet {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("changed", changed);
         body.put("elevation", state == null ? null : Map.of(
-                "id", state.id() == null ? "" : state.id(),
+                "id", text(state.id()),
                 // The holder of the grant. Elevation is per user, so the client can assert that the
                 // grant it just received is its own and not a colleague's.
-                "userId", state.userId() == null ? "" : state.userId(),
-                "reason", state.reason() == null ? "" : state.reason(),
-                "ticket", state.ticket() == null ? "" : state.ticket(),
-                "grantedAt", state.grantedAt() == null ? "" : state.grantedAt().toString(),
-                "expiresAt", state.expiresAt() == null ? "" : state.expiresAt().toString(),
+                "userId", text(state.userId()),
+                "reason", text(state.reason()),
+                KEY_TICKET, text(state.ticket()),
+                "grantedAt", text(state.grantedAt()),
+                "expiresAt", text(state.expiresAt()),
                 "active", state.active()));
         body.put("capabilities", context.capabilities(request.getResourceResolver()));
         body.put("readOnlyMode", settings(context).readOnlyMode());
         return body;
+    }
+
+    private ElevationService.State grant(String actor, String reason, String ticket, int minutes) {
+        try {
+            return elevation.grant(actor, reason, ticket, minutes);
+        } catch (IllegalArgumentException exception) {
+            throw refused(exception);
+        } catch (IllegalStateException exception) {
+            throw new ApiException(503, "ELEVATION_UNAVAILABLE",
+                    "The elevation could not be recorded, so writes stay disabled.");
+        }
+    }
+
+    private static String text(Object value) {
+        return value == null ? "" : value.toString();
     }
 
     /** Maps the service's reason codes to the endpoint's stable error codes. */
@@ -186,7 +195,7 @@ public class ElevationServlet extends ApiServlet {
             if (!target.equals(actor) && !capabilities.canViewAudit()) {
                 throw ApiException.forbidden("Only an administrator may revoke another user's elevation.");
             }
-            boolean audited = record(request, context, capabilities, "ELEVATION", null, null, "INTENT",
+            boolean audited = record(request, context, capabilities, ACTION_ELEVATION, null, null, "INTENT",
                     target.equals(actor) ? "Write mode disable requested."
                             : "Write mode disable requested for " + target + ".", started, Map.of());
             if (!audited) {
@@ -194,7 +203,7 @@ public class ElevationServlet extends ApiServlet {
                         "The audit trail is unavailable, so write mode was not disabled.");
             }
             boolean revoked = elevation.revoke(target);
-            record(request, context, capabilities, "ELEVATION", null, null, "OK",
+            record(request, context, capabilities, ACTION_ELEVATION, null, null, "OK",
                     revoked ? "Write mode disabled early for " + target + " by " + actor + "."
                             : "No elevation to disable for " + target + ".", started, Map.of());
             if (relay != null && revoked) {

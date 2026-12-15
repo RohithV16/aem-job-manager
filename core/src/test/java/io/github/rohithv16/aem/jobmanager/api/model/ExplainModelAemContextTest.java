@@ -213,7 +213,7 @@ class ExplainModelAemContextTest {
     }
 
     @Test
-    void theBuiltInAdminIsGrantedByTheUserItselfAndNotByAGroup() throws Exception {
+    void theBuiltInAdminIsGrantedByTheUserItselfAndNotByAGroup() {
         when(roleResolver.groupPaths(any(), any())).thenReturn(List.of());
 
         ExplainModel model = request(Map.of()).adaptTo(ExplainModel.class);
@@ -228,7 +228,7 @@ class ExplainModelAemContextTest {
     }
 
     @Test
-    void aUserWithNoConfiguredGroupIsGrantedByNothing() throws Exception {
+    void aUserWithNoConfiguredGroupIsGrantedByNothing() {
         when(roleResolver.groupPaths(any(), any())).thenReturn(List.of(
                 new RoleResolver.MembershipPath("jm-viewers", "none", List.of("bob", "jm-viewers"))));
 

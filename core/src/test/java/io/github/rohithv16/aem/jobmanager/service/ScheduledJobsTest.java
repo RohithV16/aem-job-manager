@@ -17,6 +17,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
+import static org.mockito.Mockito.doReturn;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -68,7 +69,7 @@ class ScheduledJobsTest {
         ScheduledJobInfo undated = info("com/acme/undated", null, 0);
         when(jobManager.getScheduledJobs()).thenReturn(List.of(later, undated, sooner));
 
-        JobDtos.ScheduledPage page = scheduledJobs.listPage();
+        JobDtos.ScheduledPage page = scheduledJobs.listPage(null);
 
         assertEquals(List.of("com/acme/sooner", "com/acme/later", "com/acme/undated"),
                 page.items().stream().map(JobDtos.ScheduledJob::topic).toList());
@@ -89,7 +90,7 @@ class ScheduledJobsTest {
         when(catalog.isHidden("com/acme/hidden")).thenReturn(true);
         when(catalog.isOperable("org/apache/sling/x")).thenReturn(false);
 
-        JobDtos.ScheduledPage page = scheduledJobs.listPage();
+        JobDtos.ScheduledPage page = scheduledJobs.listPage(null);
 
         assertEquals(1, page.items().size());
         assertEquals("com/acme/visible", page.items().get(0).topic());
@@ -103,7 +104,7 @@ class ScheduledJobsTest {
         when(anonymous.getJobTopic()).thenReturn(null);
         when(jobManager.getScheduledJobs()).thenReturn(List.of(anonymous));
 
-        assertTrue(scheduledJobs.listPage().items().isEmpty());
+        assertTrue(scheduledJobs.listPage(null).items().isEmpty());
     }
 
     @Test
@@ -116,7 +117,7 @@ class ScheduledJobsTest {
                 "password", "never"));
         when(jobManager.getScheduledJobs()).thenReturn(List.of(info));
 
-        JobDtos.ScheduledJob row = scheduledJobs.listPage().items().get(0);
+        JobDtos.ScheduledJob row = scheduledJobs.listPage(null).items().get(0);
 
         assertEquals(Map.of("payload", "keep me", "password", JobMapper.REDACTED), row.properties(),
                 "platform bookkeeping never reaches the page; a credential keeps its name and loses "
@@ -129,7 +130,7 @@ class ScheduledJobsTest {
         when(info.getJobProperties()).thenReturn(null);
         when(jobManager.getScheduledJobs()).thenReturn(List.of(info));
 
-        JobDtos.ScheduledJob row = scheduledJobs.listPage().items().get(0);
+        JobDtos.ScheduledJob row = scheduledJobs.listPage(null).items().get(0);
 
         assertEquals(Map.of(), row.properties());
         assertFalse(row.propertiesOmitted());
@@ -137,14 +138,12 @@ class ScheduledJobsTest {
     }
 
     @Test
-    void anUnreadableOrMissingScheduleListIsAnEmptyPage() {
+    void anUnreadableOrMissingScheduleListFailsClosed() {
         when(jobManager.getScheduledJobs()).thenThrow(new IllegalStateException("stopping"));
-        assertEquals(0, scheduledJobs.listPage().items().size());
+        assertThrows(IllegalStateException.class, () -> scheduledJobs.listPage(null));
 
-        org.mockito.Mockito.doReturn(null).when(jobManager).getScheduledJobs();
-        assertEquals(0, scheduledJobs.listPage().items().size());
-        assertFalse(scheduledJobs.listPage().scopedToConsole(),
-                "a page that could not be read claims nothing about scope");
+        doReturn(null).when(jobManager).getScheduledJobs();
+        assertThrows(IllegalStateException.class, () -> scheduledJobs.listPage(null));
     }
 
     @Test
@@ -167,7 +166,7 @@ class ScheduledJobsTest {
         ScheduledJobInfo info = info("com/acme/import", new Date(), 0);
         when(jobManager.getScheduledJobs()).thenReturn(List.of(info));
 
-        assertEquals(1, scheduledJobs.list().size());
+        assertEquals(1, scheduledJobs.listPage(null).items().size());
     }
 
     @Test
@@ -210,7 +209,7 @@ class ScheduledJobsTest {
         when(jobManager.getScheduledJobs()).thenThrow(new IllegalStateException("stopping"));
         assertEquals(0, scheduledJobs.cancel("id", null));
 
-        org.mockito.Mockito.doReturn(null).when(jobManager).getScheduledJobs();
+        doReturn(null).when(jobManager).getScheduledJobs();
         assertEquals(0, scheduledJobs.cancel("id", null));
     }
 

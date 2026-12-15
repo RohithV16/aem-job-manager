@@ -108,6 +108,14 @@ describe('the status chips', () => {
     expect(query.get('range')).toBe('7d');
   });
 
+  it('anchors the search icon in the same control wrapper as the input', () => {
+    render(<Harness />);
+    const input = screen.getByPlaceholderText(/Search id, topic, queue or result/);
+    const control = input.closest('.ajm-field__control');
+    expect(control).not.toBeNull();
+    expect(control?.querySelector('svg.ajm-field__icon')).not.toBeNull();
+  });
+
   it('puts the raw Sling states under the Failed family instead of beside Active and Queued', () => {
     render(<Harness />);
     const status = screen.getByRole('group', { name: 'Status' });
@@ -120,20 +128,14 @@ describe('the status chips', () => {
     expect(within(family).queryByRole('button', { name: 'Failed' })).toBeNull();
   });
 
-  it('explains the raw states in visible text reachable from the chips, not in a title', () => {
+  it('does not render the raw-state hint text', () => {
     render(<Harness />);
     const status = screen.getByRole('group', { name: 'Status' });
-    const hint = screen.getByText(/narrow the Failed bucket by raw Sling state/);
-    expect(hint).toBeVisible();
-    expect(hint.id).not.toBe('');
+    expect(screen.queryByText(/narrow the Failed bucket by raw Sling state/)).toBeNull();
 
     for (const name of ['Filter by the raw Sling state Given up', 'Filter by the raw Sling state Dropped']) {
       const chip = within(status).getByRole('button', { name });
-      expect(chip.getAttribute('aria-describedby')).toBe(hint.id);
-      // A tooltip is no longer the only carrier of the explanation.
-      expect(chip).not.toHaveAttribute('title');
-    }
-    for (const chip of within(status).getAllByRole('button')) {
+      expect(chip).not.toHaveAttribute('aria-describedby');
       expect(chip).not.toHaveAttribute('title');
     }
   });
@@ -154,20 +156,29 @@ describe('the filter summary', () => {
     expect(container.textContent).not.toContain('0 state filters');
   });
 
-  it('offers to clear nothing until something is off its default', () => {
+  it('keeps Reset filters visible but inert until something is off its default', () => {
     const { unmount } = render(<Harness />);
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reset filters' })).toBeDisabled();
     unmount();
 
     render(<Harness initial={{ ...defaultFilters, range: '7d' }} />);
-    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reset filters' })).toBeEnabled();
+  });
+
+  it('enables Reset filters for a sort-only change too', () => {
+    const { unmount } = render(<Harness initial={{ ...defaultFilters, sort: 'created', order: 'desc' }} />);
+    expect(screen.getByRole('button', { name: 'Reset filters' })).toBeEnabled();
+    unmount();
+
+    render(<Harness initial={{ ...defaultFilters, order: 'desc' }} />);
+    expect(screen.getByRole('button', { name: 'Reset filters' })).toBeEnabled();
   });
 
   it('puts every filter back to its default in one move', () => {
     render(<Harness initial={{
       ...defaultFilters, states: ['FAILED'], topics: ['com/acme/payments/import'], q: 'import', range: '7d',
     }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     expect(state()).toBe(filtersToQuery(defaultFilters));
   });
 
@@ -217,11 +228,20 @@ describe('scope, search, window and sort', () => {
     render(<Harness />);
     fireEvent.change(screen.getByLabelText('Window'), { target: { value: '7d' } });
     expect(new URLSearchParams(state()).get('range')).toBe('7d');
+    expect(screen.getByLabelText('Sort')).toHaveValue('state:asc');
 
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'created:desc' } });
+    let query = new URLSearchParams(state());
+    expect(query.get('sort')).toBe('created');
+    expect(query.get('order')).toBe('desc');
+
+    // Choosing the default Status order again drops the parameters rather than writing them.
     fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'state:asc' } });
-    const query = new URLSearchParams(state());
-    expect(query.get('sort')).toBe('state');
-    expect(query.get('order')).toBe('asc');
+    query = new URLSearchParams(state());
+    expect(query.get('sort')).toBeNull();
+    expect(query.get('order')).toBeNull();
+    // The sort option speaks the same Status vocabulary as the column and chip legend.
+    expect(screen.getByRole('option', { name: 'Status' })).toBeInTheDocument();
   });
 });
 
@@ -269,7 +289,31 @@ describe('the topic picker', () => {
 
     fireEvent.change(search, { target: { value: 'nothing here' } });
     expect(within(popover).queryAllByRole('option')).toHaveLength(0);
-    expect(screen.getByText('No topics match.')).toBeInTheDocument();
+    // The empty-state copy is outside the listbox, not an invalid non-option child of it.
+    const empty = screen.getByText('No topics match.');
+    expect(empty).toBeInTheDocument();
+    expect(empty.closest('[role="listbox"]')).toBeNull();
+  });
+
+  it('moves between options with Arrow keys, Home and End', () => {
+    render(<Harness />);
+    open();
+    const listbox = screen.getByRole('listbox');
+    const options = () => within(listbox).getAllByRole('option');
+    const search = screen.getByPlaceholderText('Filter topics…');
+
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(options()[0]).toHaveFocus();
+    fireEvent.keyDown(options()[0], { key: 'ArrowDown' });
+    expect(options()[1]).toHaveFocus();
+    fireEvent.keyDown(options()[1], { key: 'End' });
+    expect(options().at(-1)).toHaveFocus();
+    fireEvent.keyDown(options().at(-1)!, { key: 'ArrowUp' });
+    expect(options()[1]).toHaveFocus();
+    fireEvent.keyDown(options()[1], { key: 'Home' });
+    expect(options()[0]).toHaveFocus();
+    fireEvent.keyDown(options()[0], { key: 'ArrowUp' });
+    expect(options().at(-1)).toHaveFocus();
   });
 
   it('toggles a topic off again and clears them all with “All topics”', () => {

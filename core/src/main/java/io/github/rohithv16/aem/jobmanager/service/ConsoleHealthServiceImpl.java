@@ -36,7 +36,23 @@ import java.util.Map;
 @Component(service = ConsoleHealthService.class, immediate = true)
 public class ConsoleHealthServiceImpl implements ConsoleHealthService {
 
-    private static final Logger LOG = LoggerFactory.getLogger(ConsoleHealthService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ConsoleHealthServiceImpl.class);
+    private static final String STATUS_UNKNOWN = "UNKNOWN";
+    private static final String SCOPE_CONSOLE = "console";
+    private static final String SAMPLER_ID = "sampler";
+    private static final String SAMPLER_LABEL = "Metrics sampler";
+    private static final String SNAPSHOT_ID = "snapshot";
+    private static final String SNAPSHOT_LABEL = "Metrics persistence";
+    private static final String AUDIT_ID = "audit";
+    private static final String AUDIT_LABEL = "Audit writes";
+    private static final String SINKS_ID = "sinks";
+    private static final String SINKS_LABEL = "Audit sinks";
+    private static final String AUDIT_SINK_PREFIX = "Audit sink: ";
+    private static final String READINESS_ID = "readiness";
+    private static final String READINESS_LABEL = "Readiness doctor";
+    private static final String SCOPE_PLATFORM = "platform";
+    private static final String QUEUES_ID = "queues";
+    private static final String QUEUES_LABEL = "Queue wait SLO";
 
     @Reference
     private JobManagerSettings settings;
@@ -51,10 +67,12 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
     private ReadinessService readiness;
 
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    @SuppressWarnings("java:S3077")
     private volatile AuditSinkService sinks;
 
     /** Optional on purpose: its absence is itself a FAIL row, not a model-creation exception. */
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    @SuppressWarnings("java:S3077")
     private volatile JobManager jobManager;
 
     @Override
@@ -69,7 +87,7 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
         rows.addAll(queueRows());
         int fail = count(rows, "FAIL");
         int warn = count(rows, "WARN");
-        int unknown = count(rows, "UNKNOWN");
+        int unknown = count(rows, STATUS_UNKNOWN);
         return new Report(ConsoleHealthService.status(rows), fail, warn, unknown,
                 Instant.now().toString(), List.copyOf(rows));
     }
@@ -92,72 +110,72 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
                     "No org.apache.sling.event.jobs.JobManager service is registered. The console "
                             + "cannot list, measure or control any job.", "Start (or reinstall) the "
                             + "Sling Jobs bundle; check that the event handler bundle is active.",
-                    "console");
+                    SCOPE_CONSOLE);
         }
         return new Row("jobManager", "JobManager service", "PASS",
-                "The JobManager service is registered.", null, "console");
+                "The JobManager service is registered.", null, SCOPE_CONSOLE);
     }
 
     private Row samplerRow() {
         long intervalMs = Math.max(1, settings.metricsIntervalSeconds()) * 1000L;
         if (!settings.metricsEnabled()) {
-            return new Row("sampler", "Metrics sampler", "UNKNOWN",
+            return new Row(SAMPLER_ID, SAMPLER_LABEL, STATUS_UNKNOWN,
                     "Snapshot sampling is disabled (metricsEnabled=false); sampler freshness cannot "
-                            + "be judged. This is configuration, not a failure.", null, "console");
+                            + "be judged. This is configuration, not a failure.", null, SCOPE_CONSOLE);
         }
         long last = metrics.samplerLastTick();
         long now = System.currentTimeMillis();
         if (last <= 0) {
-            return new Row("sampler", "Metrics sampler", "UNKNOWN",
+            return new Row(SAMPLER_ID, SAMPLER_LABEL, STATUS_UNKNOWN,
                     "The sampler has not run on this instance yet; freshness cannot be judged.",
                     "Wait one interval (" + settings.metricsIntervalSeconds() + " s) or check the "
                             + "scheduler; the metrics sampler is registered as a Sling scheduled job.",
-                    "console");
+                    SCOPE_CONSOLE);
         }
         long age = now - last;
         if (age > 3 * intervalMs) {
-            return new Row("sampler", "Metrics sampler", "WARN",
+            return new Row(SAMPLER_ID, SAMPLER_LABEL, "WARN",
                     "The last sampler tick was " + age / 1000L + " s ago, more than 3 x the "
                             + settings.metricsIntervalSeconds() + " s interval. Trend history is "
                             + "lagging; the console itself is serving.",
                     "Check the Sling Scheduler health and the bundle's log for sampler warnings.",
-                    "console");
+                    SCOPE_CONSOLE);
         }
-        return new Row("sampler", "Metrics sampler", "PASS",
+        return new Row(SAMPLER_ID, SAMPLER_LABEL, "PASS",
                 "The sampler ticked " + age / 1000L + " s ago (interval "
-                        + settings.metricsIntervalSeconds() + " s).", null, "console");
+                        + settings.metricsIntervalSeconds() + " s).", null, SCOPE_CONSOLE);
     }
 
     private Row snapshotRow() {
         long intervalMs = Math.max(1, settings.metricsIntervalSeconds()) * 1000L;
         if (!settings.metricsEnabled()) {
-            return new Row("snapshot", "Metrics persistence", "UNKNOWN",
-                    "Snapshot persistence is disabled (metricsEnabled=false).", null, "console");
+            return new Row(SNAPSHOT_ID, SNAPSHOT_LABEL, STATUS_UNKNOWN,
+                    "Snapshot persistence is disabled (metricsEnabled=false).", null, SCOPE_CONSOLE);
         }
         long last = Math.max(metrics.snapshotLastWrite(), metrics.snapshotLastObserved());
         if (last <= 0) {
-            return new Row("snapshot", "Metrics persistence", "UNKNOWN",
+            return new Row(SNAPSHOT_ID, SNAPSHOT_LABEL, STATUS_UNKNOWN,
                     "No snapshot has been persisted yet on this instance; writability cannot be "
                             + "proven from the sampler alone.",
                     "Wait one interval, then re-run diagnostics; the audit write probe covers the "
-                            + "same service-user path.", "console");
+                            + "same service-user path.", SCOPE_CONSOLE);
         }
         long age = System.currentTimeMillis() - last;
         if (age > 3 * intervalMs) {
-            return new Row("snapshot", "Metrics persistence", "WARN",
+            return new Row(SNAPSHOT_ID, SNAPSHOT_LABEL, "WARN",
                     "The last metrics snapshot was written " + age / 1000L + " s ago (interval "
                             + settings.metricsIntervalSeconds() + " s).", "Inspect the metrics write "
-                    + "WARN in the log; the trend chart is behind.", "console");
+                    + "WARN in the log; the trend chart is behind.", SCOPE_CONSOLE);
         }
         if (metrics.snapshotLastWrite() <= 0) {
             // P6-12: the interval bucket is a cluster singleton. The pod that lost the race must
             // not report UNKNOWN (a permanent WARN) for a series that is demonstrably current.
-            return new Row("snapshot", "Metrics persistence", "PASS",
+            return new Row(SNAPSHOT_ID, SNAPSHOT_LABEL, "PASS",
                     "The current interval bucket was written by another instance " + age / 1000L
-                            + " s ago; snapshots are a cluster singleton.", null, "console");
+                            + " s ago; snapshots are a cluster singleton.", null, SCOPE_CONSOLE);
         }
-        return new Row("snapshot", "Metrics persistence", "PASS",
-                "A snapshot was written " + age / 1000L + " s ago.", null, "console");
+        return new Row(SNAPSHOT_ID, SNAPSHOT_LABEL, "PASS",
+                "A snapshot was written " + age / 1000L + " s ago.", null, SCOPE_CONSOLE);
     }
 
     private Row auditRow() {
@@ -165,89 +183,97 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
         long failed = metrics.auditLastFailure();
         long failures = metrics.count(ConsoleMetrics.Named.AUDIT_WRITE_FAILED);
         if (ok == 0 && failed == 0) {
-            return new Row("audit", "Audit writes", "UNKNOWN",
+            return new Row(AUDIT_ID, AUDIT_LABEL, STATUS_UNKNOWN,
                     "No audit write has been attempted on this instance yet; writability cannot be "
                             + "judged.", "Run the diagnostics probe or perform one audited action.",
-                    "console");
+                    SCOPE_CONSOLE);
         }
         if (failed > ok) {
-            return new Row("audit", "Audit writes", "FAIL",
+            return new Row(AUDIT_ID, AUDIT_LABEL, "FAIL",
                     "The most recent durable audit write failed (" + Instant.ofEpochMilli(failed)
                             + "), after " + failures + " failure(s) since start. Writes that must "
                             + "be audited are failing closed.",
                     "Check the service-user mapping and jcr:write on /var/aem-job-manager/audit; "
-                            + "run diagnostics for the probe result.", "console");
+                            + "run diagnostics for the probe result.", SCOPE_CONSOLE);
         }
-        return new Row("audit", "Audit writes", "PASS",
+        return new Row(AUDIT_ID, AUDIT_LABEL, "PASS",
                 "The most recent durable audit write succeeded (" + Instant.ofEpochMilli(ok) + "); "
-                        + failures + " failure(s) since start.", null, "console");
+                        + failures + " failure(s) since start.", null, SCOPE_CONSOLE);
     }
 
     private List<Row> sinkRows() {
         AuditSinkService current = sinks;
         if (current == null) {
-            return List.of(new Row("sinks", "Audit sinks", "UNKNOWN",
+            return List.of(new Row(SINKS_ID, SINKS_LABEL, STATUS_UNKNOWN,
                     "The sink dispatcher is not available; side-sink delivery cannot be judged.",
-                    null, "console"));
+                    null, SCOPE_CONSOLE));
         }
         List<Row> rows = new ArrayList<>();
-        boolean durable = false;
-        boolean anyEnabledSideSink = false;
+        SinkScan scan = new SinkScan();
         for (Map<String, Object> health : current.health()) {
-            String id = String.valueOf(health.getOrDefault("id", "sink"));
-            boolean enabled = Boolean.TRUE.equals(health.get("enabled"));
-            if (AuditSinkService.JCR_SINK_ID.equals(id)) {
-                durable = enabled;
-                // P6-05: the durable store gets its own row. Without it the fallback said PASS
-                // while jcr was disabled and every write was refused.
-                rows.add(enabled
-                        ? new Row("sink-jcr", "Audit store: jcr", "PASS",
-                                "The durable JCR store is enabled; its commit is what gates a write.",
-                                null, "console")
-                        : new Row("sink-jcr", "Audit store: jcr", "FAIL",
-                                "jcr is not in auditSinks, so there is no durable audit store. "
-                                        + "Every audited write is refused or, with a sink-only "
-                                        + "configuration, only as durable as that sink.",
-                                "Add 'jcr' to auditSinks; a side sink is not a durable record.",
-                                "console"));
-                continue;
-            }
+            addSinkRow(health, rows, scan);
+        }
+        if (!scan.durable && !scan.anyEnabledSideSink) {
+            rows.add(new Row(SINKS_ID, SINKS_LABEL, "FAIL",
+                    "No audit sink is enabled: auditSinks=" + configuredSinks(current)
+                            + ". Every audited write is refused.",
+                    "Set auditSinks to at least ['jcr'] or name a registered sink id.", SCOPE_CONSOLE));
+        }
+        // P6-05: a typo such as 'JCR' or 'loger' used to fall through to a PASS row.
+        for (String unknown : current.unregisteredSinkIds()) {
+            rows.add(new Row("sink-unknown-" + unknown, AUDIT_SINK_PREFIX + unknown, "WARN",
+                    "'" + unknown + "' is configured in auditSinks but no sink answers to that id "
+                            + "(ids are case-sensitive: jcr, logger).",
+                    "Correct the id or remove it; an unmapped id receives no record.", SCOPE_CONSOLE));
+        }
+        if (rows.isEmpty()) {
+            rows.add(new Row(SINKS_ID, SINKS_LABEL, STATUS_UNKNOWN,
+                    "No configured sink could be evaluated.", null, SCOPE_CONSOLE));
+        }
+        return rows;
+    }
+
+    private static void addSinkRow(Map<String, Object> health, List<Row> rows, SinkScan scan) {
+        String id = String.valueOf(health.getOrDefault("id", "sink"));
+        boolean enabled = Boolean.TRUE.equals(health.get("enabled"));
+        if (AuditSinkService.JCR_SINK_ID.equals(id)) {
+            scan.durable = enabled;
+            // P6-05: the durable store gets its own row. Without it the fallback said PASS
+            // while jcr was disabled and every write was refused.
+            rows.add(enabled
+                    ? new Row("sink-jcr", "Audit store: jcr", "PASS",
+                            "The durable JCR store is enabled; its commit is what gates a write.",
+                            null, SCOPE_CONSOLE)
+                    : new Row("sink-jcr", "Audit store: jcr", "FAIL",
+                            "jcr is not in auditSinks, so there is no durable audit store. "
+                                    + "Every audited write is refused or, with a sink-only "
+                                    + "configuration, only as durable as that sink.",
+                            "Add 'jcr' to auditSinks; a side sink is not a durable record.",
+                            SCOPE_CONSOLE));
+        } else if (enabled) {
+            scan.anyEnabledSideSink = true;
             Object lastError = health.get("lastError");
             if (lastError == null) {
                 lastError = health.get("dispatcherLastError");
             }
-            if (!enabled) {
-                continue;
-            }
-            anyEnabledSideSink = true;
-            if (lastError != null) {
-                rows.add(new Row("sink-" + id, "Audit sink: " + id, "WARN",
-                        "The sink is enabled and its last delivery reported: " + lastError,
-                        "Side sinks fail soft: actions still succeed. Fix the endpoint or disable "
-                                + "the sink in auditSinks.", "console"));
-            } else {
-                rows.add(new Row("sink-" + id, "Audit sink: " + id, "PASS",
-                        "Enabled, last delivery reported no error.", null, "console"));
-            }
+            rows.add(sideSinkRow(id, lastError));
         }
-        if (!durable && !anyEnabledSideSink) {
-            rows.add(new Row("sinks", "Audit sinks", "FAIL",
-                    "No audit sink is enabled: auditSinks=" + configuredSinks(current)
-                            + ". Every audited write is refused.",
-                    "Set auditSinks to at least ['jcr'] or name a registered sink id.", "console"));
+    }
+
+    private static Row sideSinkRow(String id, Object lastError) {
+        if (lastError != null) {
+            return new Row("sink-" + id, AUDIT_SINK_PREFIX + id, "WARN",
+                    "The sink is enabled and its last delivery reported: " + lastError,
+                    "Side sinks fail soft: actions still succeed. Fix the endpoint or disable "
+                            + "the sink in auditSinks.", SCOPE_CONSOLE);
         }
-        // P6-05: a typo such as 'JCR' or 'loger' used to fall through to a PASS row.
-        for (String unknown : current.unregisteredSinkIds()) {
-            rows.add(new Row("sink-unknown-" + unknown, "Audit sink: " + unknown, "WARN",
-                    "'" + unknown + "' is configured in auditSinks but no sink answers to that id "
-                            + "(ids are case-sensitive: jcr, logger).",
-                    "Correct the id or remove it; an unmapped id receives no record.", "console"));
-        }
-        if (rows.isEmpty()) {
-            rows.add(new Row("sinks", "Audit sinks", "UNKNOWN",
-                    "No configured sink could be evaluated.", null, "console"));
-        }
-        return rows;
+        return new Row("sink-" + id, AUDIT_SINK_PREFIX + id, "PASS",
+                "Enabled, last delivery reported no error.", null, SCOPE_CONSOLE);
+    }
+
+    private static final class SinkScan {
+        private boolean durable;
+        private boolean anyEnabledSideSink;
     }
 
     private static String configuredSinks(AuditSinkService service) {
@@ -271,20 +297,20 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
                         failed.add(check.label());
                     }
                 }
-                return new Row("readiness", "Readiness doctor", "WARN",
+                return new Row(READINESS_ID, READINESS_LABEL, "WARN",
                         report.fail() + " readiness check(s) failed: " + String.join(", ", failed)
                                 + ". The console is serving, but a configured capability is broken.",
                         "Open About > Readiness for the named FAIL rows and their fixes.",
-                        "platform");
+                        SCOPE_PLATFORM);
             }
-            return new Row("readiness", "Readiness doctor", "PASS",
+            return new Row(READINESS_ID, READINESS_LABEL, "PASS",
                     "All " + report.checks().size() + " readiness checks passed or skipped.", null,
-                    "platform");
+                    SCOPE_PLATFORM);
         } catch (RuntimeException exception) {
             LOG.debug("Readiness report unavailable for the health check", exception);
-            return new Row("readiness", "Readiness doctor", "UNKNOWN",
+            return new Row(READINESS_ID, READINESS_LABEL, STATUS_UNKNOWN,
                     "The readiness doctor could not run: " + exception.getClass().getSimpleName(),
-                    "Inspect the AEM error log.", "platform");
+                    "Inspect the AEM error log.", SCOPE_PLATFORM);
         }
     }
 
@@ -293,36 +319,36 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
         try {
             board = queueHealth.board();
         } catch (RuntimeException exception) {
-            return List.of(new Row("queues", "Queue wait SLO", "UNKNOWN",
+            return List.of(new Row(QUEUES_ID, QUEUES_LABEL, STATUS_UNKNOWN,
                     "The queue board could not be sampled: " + exception.getClass().getSimpleName(),
-                    "Inspect the AEM error log.", "platform"));
+                    "Inspect the AEM error log.", SCOPE_PLATFORM));
         }
         List<Row> rows = new ArrayList<>();
         if (board.stale()) {
             // P6-03: a health check that silently re-samples is the failure this fix removes.
             // The cached board is used, and its age is reported instead of hidden.
-            return List.of(new Row("queues", "Queue wait SLO", "UNKNOWN",
+            return List.of(new Row(QUEUES_ID, QUEUES_LABEL, STATUS_UNKNOWN,
                     "The queue board is " + (board.ageMs() < 0 ? "not sampled yet"
                             : Math.max(0, board.ageMs()) / 1000L + " s old")
                             + " (staleness bound " + board.staleAfterMs() / 1000L + " s). Sampling "
                             + "runs on the metrics tick; the health check does not re-sample.",
                     "Check the Sling Scheduler and metricsEnabled; the board clears on the next tick.",
-                    "platform"));
+                    SCOPE_PLATFORM));
         }
         for (Map<String, String> row : queueHealth.healthRows()) {
             rows.add(new Row(row.get("id"), "Queue " + row.get("queue"), "WARN",
-                    row.get("detail"), row.get("fix"), "platform"));
+                    row.get("detail"), row.get("fix"), SCOPE_PLATFORM));
         }
         if (rows.isEmpty()) {
             String state = board.sloState();
-            if ("NO_DATA".equals(state) || "UNKNOWN".equals(state)) {
-                rows.add(new Row("queues", "Queue wait SLO", "UNKNOWN",
+            if ("NO_DATA".equals(state) || STATUS_UNKNOWN.equals(state)) {
+                rows.add(new Row(QUEUES_ID, QUEUES_LABEL, STATUS_UNKNOWN,
                         "No waiting job has been sampled, so the wait SLO cannot be evaluated. "
-                                + "An empty board is not a passing SLO.", null, "platform"));
+                                + "An empty board is not a passing SLO.", null, SCOPE_PLATFORM));
             } else {
-                rows.add(new Row("queues", "Queue wait SLO", "PASS",
+                rows.add(new Row(QUEUES_ID, QUEUES_LABEL, "PASS",
                         "No queue is over its " + board.sloMs() / 1000L + " s wait SLO.", null,
-                        "platform"));
+                        SCOPE_PLATFORM));
             }
         }
         return rows;

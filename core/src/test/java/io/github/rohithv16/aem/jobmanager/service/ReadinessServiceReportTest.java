@@ -121,7 +121,7 @@ class ReadinessServiceReportTest {
     }
 
     @Test
-    void aConfiguredGroupThatDoesNotExistIsAFailNamingEveryMissingName() throws Exception {
+    void aConfiguredGroupThatDoesNotExistIsAFailNamingEveryMissingName() {
         when(settings.viewerGroups()).thenReturn(Set.of("viewers", "ghosts"));
         when(settings.operatorGroups()).thenReturn(Set.of("operators"));
 
@@ -305,6 +305,22 @@ class ReadinessServiceReportTest {
     }
 
     @Test
+    void staleInstanceHeartbeatsAreIgnoredByTheVersionSkewCheck() {
+        Resource root = mock(Resource.class);
+        Resource live = instance("1.0.0", "author");
+        Resource stale = instance("0.9.0", "publish",
+                System.currentTimeMillis() - 2 * ReadinessService.ORPHAN_WINDOW_MS);
+        when(resolver.getResource(ReadinessService.INSTANCES_PATH)).thenReturn(root);
+        when(root.getChildren()).thenReturn(List.of(live, stale));
+
+        ReadinessService.Check versions = check(service.report(null), "versions");
+
+        assertEquals("PASS", versions.status(), "an old heartbeat must not create false skew");
+        assertTrue(versions.detail().contains("1.0.0"), versions.detail());
+        assertFalse(versions.detail().contains("0.9.0"), versions.detail());
+    }
+
+    @Test
     void aPrefixThatMatchesNoKnownTopicIsAWarnAndAFullMatchIsAPass() {
         when(catalog.allCustomTopics()).thenReturn(List.of("com/other/import"));
 
@@ -328,7 +344,7 @@ class ReadinessServiceReportTest {
     }
 
     @Test
-    void aProbeThatCannotRunAtAllFailsAsOneReadinessRowInsteadOfThrowing() throws Exception {
+    void aProbeThatCannotRunAtAllFailsAsOneReadinessRowInsteadOfThrowing() {
         when(deployment.tierName()).thenThrow(new IllegalStateException("bundle wiring is broken"));
 
         ReadinessService.Report report = service.report(null);
@@ -399,14 +415,15 @@ class ReadinessServiceReportTest {
     // --- the ticket-pattern and relay-link readiness checks ------------------------------------
 
     @Test
-    void anInvalidConfiguredTicketPatternIsAWarnThatNamesOnlyItsLength() {
+    void anInvalidConfiguredTicketPatternFailsClosedAndNamesOnlyItsLength() {
         when(settings.elevationTicketPatternRaw()).thenReturn("^(INC");
         when(settings.elevationTicketPattern()).thenReturn(null);
 
         ReadinessService.Check check = check(service.report(null), "ticketPattern");
 
-        assertEquals("WARN", check.status());
+        assertEquals("FAIL", check.status());
         assertTrue(check.detail().contains("5 characters"), check.detail());
+        assertTrue(check.detail().contains("fails closed"), check.detail());
         assertFalse(check.detail().contains("^(INC"), "the message must not echo the pattern itself");
     }
 
@@ -438,10 +455,15 @@ class ReadinessServiceReportTest {
     }
 
     private static Resource instance(String version, String tier) {
+        return instance(version, tier, System.currentTimeMillis() - 1_000L);
+    }
+
+    private static Resource instance(String version, String tier, long lastSeen) {
         Resource resource = mock(Resource.class);
         ValueMap values = mock(ValueMap.class);
         when(values.get("version", String.class)).thenReturn(version);
         when(values.get("tier", String.class)).thenReturn(tier);
+        when(values.get("lastSeen")).thenReturn(lastSeen);
         when(resource.getValueMap()).thenReturn(values);
         return resource;
     }

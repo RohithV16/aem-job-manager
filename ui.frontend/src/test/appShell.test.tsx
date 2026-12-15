@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Health, ListResponse, Meta, QueueBoard, Summary } from '../api/types';
 import App from '../App';
-import { Topbar } from '../components/Topbar';
+import { Topbar, canOfferEnableWrites } from '../components/Topbar';
 import { defaultFilters } from '../lib/urlState';
 import { capabilities, job } from './fixtures';
 
@@ -122,6 +122,11 @@ function renderShell() {
 const shell = () => document.querySelector<HTMLElement>('.ajm-shell') as HTMLElement;
 const jobsReady = () => screen.findByRole('checkbox', { name: 'Select all visible jobs' });
 
+function openAdmin() {
+  const system = screen.getByRole('navigation', { name: 'System' });
+  fireEvent.click(within(system).getByRole('button', { name: 'Admin' }));
+}
+
 async function openPalette() {
   fireEvent.click(screen.getByRole('button', { name: /Search/ }));
   return screen.findByRole('dialog', { name: 'Command palette' });
@@ -137,8 +142,8 @@ async function runPaletteEntry(dialog: HTMLElement, name: string | RegExp) {
 
 describe('remembered preferences', () => {
   it('restores the saved theme and cadence, and persists a change from the header', async () => {
-    window.localStorage.setItem('aem.jobmanager.theme', 'dark');
-    window.localStorage.setItem('aem.jobmanager.refresh', '5');
+    window.localStorage.setItem('aem.jobmanager.theme', JSON.stringify({ v: 1, value: 'dark' }));
+    window.localStorage.setItem('aem.jobmanager.refresh', JSON.stringify({ v: 1, value: 5 }));
     renderShell();
 
     await jobsReady();
@@ -151,13 +156,17 @@ describe('remembered preferences', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Theme: / }));
     expect(shell()).toHaveAttribute('data-theme', 'light');
-    expect(window.localStorage.getItem('aem.jobmanager.theme')).toBe('light');
+    expect(JSON.parse(window.localStorage.getItem('aem.jobmanager.theme') as string)).toEqual({
+      v: 1, value: 'light',
+    });
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Auto-refresh' }), { target: { value: '60' } });
-    expect(window.localStorage.getItem('aem.jobmanager.refresh')).toBe('60');
+    expect(JSON.parse(window.localStorage.getItem('aem.jobmanager.refresh') as string)).toEqual({
+      v: 1, value: 60,
+    });
   });
 
-  it('starts light even when the OS asks for dark, and remembers that choice', async () => {
+  it('starts light when the OS asks for dark and no Spectrum theme is stored', async () => {
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       value: (query: string) => ({
@@ -172,11 +181,31 @@ describe('remembered preferences', () => {
       renderShell();
       await jobsReady();
       expect(shell()).toHaveAttribute('data-theme', 'light');
-      // Persisted, so a later OS appearance change cannot flip a console the operator left light.
-      expect(window.localStorage.getItem('aem.jobmanager.theme')).toBe('light');
+      // No explicit override is written on mount, so a later Spectrum theme can still apply.
+      expect(window.localStorage.getItem('aem.jobmanager.theme')).toBeNull();
     } finally {
       delete (window as unknown as Record<string, unknown>).matchMedia;
     }
+  });
+
+  it('adopts dark when Spectrum saved darkest, and an operator toggle overrides it', async () => {
+    window.localStorage.setItem('spectrumTheme', JSON.stringify({ '3782162603': 'darkest' }));
+    const first = renderShell();
+    await jobsReady();
+    expect(shell()).toHaveAttribute('data-theme', 'dark');
+
+    fireEvent.click(screen.getByText('Preferences'));
+    fireEvent.click(screen.getByRole('button', { name: /^Theme: / }));
+    expect(shell()).toHaveAttribute('data-theme', 'light');
+    expect(JSON.parse(window.localStorage.getItem('aem.jobmanager.theme') as string)).toEqual({
+      v: 1, value: 'light',
+    });
+
+    first.unmount();
+    renderShell();
+    await jobsReady();
+    // The explicit light choice still wins while Spectrum remains darkest.
+    expect(shell()).toHaveAttribute('data-theme', 'light');
   });
 
   it('defaults auto-refresh to 30 s on a fresh browser and survives refused storage', async () => {
@@ -259,6 +288,42 @@ describe('remembered preferences', () => {
   });
 });
 
+describe('the access screen error states', () => {
+  it('offers Retry for a timeout instead of mislabelling it as a permission error', async () => {
+    vi.mocked(fetchMeta).mockRejectedValueOnce(new ApiError(0, 'REQUEST_TIMEOUT', 'The request timed out.'));
+    renderShell();
+
+    expect(await screen.findByRole('heading', { name: 'The job manager is unavailable' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Jobs console access required' })).toBeNull();
+    expect(screen.getByText(/could not reach AEM in time/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(vi.mocked(fetchMeta).mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(await jobsReady()).toBeInTheDocument();
+  });
+
+  it('offers Retry for a 5xx failure and shows the server message', async () => {
+    vi.mocked(fetchMeta).mockRejectedValueOnce(
+      new ApiError(503, 'HTTP_503', 'The job manager bundle is not active.'),
+    );
+    renderShell();
+
+    expect(await screen.findByText('The job manager bundle is not active.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await jobsReady()).toBeInTheDocument();
+  });
+
+  it('treats a network failure like an unavailable server, not a missing group', async () => {
+    vi.mocked(fetchMeta).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    renderShell();
+
+    expect(await screen.findByRole('heading', { name: 'The job manager is unavailable' })).toBeInTheDocument();
+    expect(screen.getByText(/did not answer/)).toBeInTheDocument();
+    expect(screen.queryByText('viewerGroups')).toBeNull();
+  });
+});
+
 describe('toasts and the clipboard fallback', () => {
   it('offers the link as selectable text when neither clipboard path works, and can dismiss it', async () => {
     renderShell();
@@ -283,6 +348,20 @@ describe('toasts and the clipboard fallback', () => {
     const fallbackBanner = document.querySelector('[data-copy-fallback]') as HTMLElement;
     fireEvent.click(within(fallbackBanner).getByRole('button', { name: /Dismiss/ }));
     await waitFor(() => expect(screen.queryByLabelText('Link to this view')).toBeNull());
+  });
+});
+
+describe('portalled notifications', () => {
+  it('keeps live regions and toasts outside the inert shell subtree', async () => {
+    renderShell();
+    await jobsReady();
+
+    const polite = document.querySelector('[data-live="polite"]') as HTMLElement;
+    const toasts = document.querySelector('.ajm-toasts') as HTMLElement;
+    expect(polite).not.toBeNull();
+    expect(toasts).not.toBeNull();
+    expect(polite.closest('.ajm-shell')).toBeNull();
+    expect(toasts.closest('.ajm-shell')).toBeNull();
   });
 });
 
@@ -440,6 +519,19 @@ describe('the topbar chrome (F20, F26)', () => {
     expect(onClearView).toHaveBeenCalledTimes(1);
   });
 
+  it('offers Enable writes only to an administrator with elevation access', () => {
+    const base = meta();
+    expect(canOfferEnableWrites({ ...base, capabilities: { ...base.capabilities, writable: false, role: 'admin' }, elevation: { allowElevation: true, maxMinutes: 120, active: false } })).toBe(true);
+    expect(canOfferEnableWrites({ ...base, capabilities: { ...base.capabilities, writable: false, role: 'operator' }, elevation: { allowElevation: true, maxMinutes: 120, active: false } })).toBe(false);
+    expect(canOfferEnableWrites({ ...base, capabilities: { ...base.capabilities, writable: false, role: 'admin' }, elevation: { allowElevation: false, maxMinutes: 120, active: false } })).toBe(false);
+    expect(canOfferEnableWrites({
+      ...base,
+      capabilities: { ...base.capabilities, writable: false, role: 'admin' },
+      elevation: { allowElevation: true, maxMinutes: 120, active: false },
+      impersonation: { effectiveUser: 'author', authenticatedAs: 'alice', impersonator: 'alice', impersonating: true },
+    })).toBe(false);
+  });
+
   it('falls back to the stored tab when the shell passes none', () => {
     window.localStorage.setItem('aem.jobmanager.tab', JSON.stringify({ v: 1, value: 'admin' }));
     render(<Topbar {...chrome} />);
@@ -456,18 +548,14 @@ describe('the topbar chrome (F20, F26)', () => {
     expect(document.querySelector('.ajm-view-chip')).toHaveAttribute('data-active-view', 'running-now');
   });
 
-  it('offers an account menu with the user id, role and a sign-out link', () => {
+  it('shows the signed-in user as a static identity chip without a dropdown or sign-out link', () => {
     render(<Topbar {...chrome} />);
-    const summary = document.querySelector<HTMLElement>('.ajm-menu__summary[aria-label="Account menu for admin"]');
-    expect(summary).not.toBeNull();
-    const menu = summary!.closest('details') as HTMLDetailsElement;
-    fireEvent.click(summary!);
-    expect(menu.open).toBe(true);
-    const signOut = screen.getByRole('link', { name: /Sign out/ });
-    expect(signOut).toHaveAttribute('href',
-      '/libs/granite/core/content/login.html?logout=true&resource=/apps/aem-job-manager/content/dashboard.html');
-    expect(menu).toHaveTextContent('admin');
-    expect(menu).toHaveTextContent('admin');
+    const account = document.querySelector<HTMLElement>('.ajm-account');
+    expect(account).not.toBeNull();
+    expect(account).toHaveTextContent('admin');
+    expect(account?.querySelector('details, summary')).toBeNull();
+    expect(document.querySelector('details.ajm-account')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Sign out/ })).toBeNull();
   });
 
   it('names an impersonated session and degrades when the identity block is absent', () => {
@@ -533,7 +621,9 @@ describe('the command palette’s commands', () => {
     expect(new URLSearchParams(window.location.search).has('q')).toBe(false);
     expect(window.localStorage.getItem('aem.jobmanager.view')).toContain('vendor-incident');
 
-    // Saving posts the team view; the bar and the palette are re-read from the server's answer.
+    // Saving posts the team view; Admin settings and the palette re-read the server's answer.
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
     fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
     fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Fresh look' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -557,6 +647,8 @@ describe('the command palette’s commands', () => {
     await jobsReady();
 
     // Degrade, don't block: the personal view is still offered and the failure is named once.
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
     expect(await screen.findByRole('button', { name: 'Vendor incident' })).toBeInTheDocument();
     const toast = await screen.findByText('Shared views are unavailable');
     expect(toast).toBeInTheDocument();

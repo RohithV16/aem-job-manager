@@ -1,6 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.util.FailureFingerprint;
 
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
@@ -20,12 +19,18 @@ import org.mockito.AdditionalAnswers;
 
 import java.lang.reflect.Field;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.TimeZone;
 
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -36,7 +41,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +50,7 @@ import static org.mockito.Mockito.when;
  * as much as the writes - a record that is not readable is a record that is not evidence.
  */
 @ExtendWith(AemContextExtension.class)
+@SuppressWarnings("unchecked")
 class QuarantineStoreTest {
 
     private static final String BASE = "/var/aem-job-manager/quarantine";
@@ -68,6 +73,8 @@ class QuarantineStoreTest {
         when(settings.writeSubservice()).thenReturn("write");
         when(settings.quarantineRetentionDays()).thenReturn(14);
         when(settings.quarantineMaxMegabytes()).thenReturn(64);
+        when(settings.quarantinePath()).thenReturn(BASE);
+        when(settings.idempotencyPath()).thenReturn("/var/aem-job-manager/requests");
 
         jobManager = mock(JobManager.class);
         catalog = mock(TopicCatalog.class);
@@ -135,11 +142,11 @@ class QuarantineStoreTest {
 
     @Test
     void aCommitFailureLeavesNoHalfWrittenRecordAndReportsIt() throws Exception {
-        org.mockito.Mockito.doThrow(new org.apache.sling.api.resource.PersistenceException("no space"))
+        doThrow(new org.apache.sling.api.resource.PersistenceException("no space"))
                 .when(resolver).commit();
 
         assertFalse(service.capture(failedJob("job-1", "com/acme/import", "boom")));
-        org.mockito.Mockito.verify(resolver).revert();
+        verify(resolver).revert();
     }
 
     @Test
@@ -251,11 +258,13 @@ class QuarantineStoreTest {
         assertEquals(0, page.total(), "a hidden topic is never listed");
         assertEquals(0, page.filteredOut(),
                 "and it is not counted either: a count is a way of mentioning it");
+        assertTrue(page.fingerprints().isEmpty(),
+                "the fingerprint derived from a hidden failure is not mentioned either");
         assertEquals(404, assertThrows(ApiException.class, () -> service.read(id)).status(),
                 "a direct read of a record the console must never mention is not found");
         assertEquals(404, assertThrows(ApiException.class, () -> service.redrive(id, "admin")).status(),
                 "redrive is an operation, and the topic must never be operated on");
-        verify(jobManager, org.mockito.Mockito.never()).createJob(anyString());
+        verify(jobManager, never()).createJob(anyString());
     }
 
     @Test
@@ -309,7 +318,86 @@ class QuarantineStoreTest {
 
         assertEquals("REFUSED", response.outcome());
         assertNull(response.jobId());
-        org.mockito.Mockito.verify(jobManager, org.mockito.Mockito.never()).createJob(anyString());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void aRecordCapturedWithARedactedPropertyIsRefusedWithoutACaptureTimeOmittedFlag() {
+        Job job = failedJob("instance_1", "com/acme/import", "boom");
+        when(job.getPropertyNames()).thenReturn(java.util.Set.of("path", "secretToken"));
+        when(job.getProperty("secretToken")).thenReturn("super-secret");
+        service.capture(job);
+        String id = recordId(records());
+        assertFalse(service.read(id).propertiesOmitted());
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin");
+
+        assertEquals("REFUSED", response.outcome());
+        assertNull(response.jobId());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void primitiveDateAndArrayPropertiesSurviveCaptureAndRedrive() {
+        Job job = failedJob("instance_1", "com/acme/import", "boom");
+        java.util.Calendar when = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        when.setTimeInMillis(1_700_000_000_000L);
+        when(job.getPropertyNames()).thenReturn(java.util.Set.of(
+                "path", "count", "enabled", "when", "ids"));
+        when(job.getProperty("path")).thenReturn("/content/dam/a.jpg");
+        when(job.getProperty("count")).thenReturn(42);
+        when(job.getProperty("enabled")).thenReturn(Boolean.TRUE);
+        when(job.getProperty("when")).thenReturn(when);
+        when(job.getProperty("ids")).thenReturn(new int[] { 1, 2, 3 });
+        service.capture(job);
+        String id = recordId(records());
+
+        JobDtos.QuarantineRecord stored = service.read(id);
+        assertEquals(42, stored.properties().get("count"));
+        assertEquals(Boolean.TRUE, stored.properties().get("enabled"));
+        assertTrue(stored.properties().get("when") instanceof Calendar);
+        assertTrue(stored.properties().get("ids") instanceof int[]);
+
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn("job-2");
+        org.mockito.ArgumentCaptor<Map<String, Object>> captured =
+                org.mockito.ArgumentCaptor.forClass(Map.class);
+        org.apache.sling.event.jobs.JobBuilder builder =
+                mock(org.apache.sling.event.jobs.JobBuilder.class);
+        when(builder.properties(captured.capture())).thenReturn(builder);
+        when(builder.add()).thenReturn(created);
+        when(jobManager.createJob("com/acme/import")).thenReturn(builder);
+
+        assertEquals("REDRIVEN", service.redrive(id, "admin").outcome());
+
+        Map<String, Object> replayed = captured.getValue();
+        assertEquals(42, replayed.get("count"));
+        assertEquals(Boolean.TRUE, replayed.get("enabled"));
+        assertTrue(replayed.get("when") instanceof Calendar);
+        assertArrayEquals(new int[] { 1, 2, 3 }, (int[]) replayed.get("ids"));
+    }
+
+    @Test
+    void redriveIsIdempotentForTheSameRequestId() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn("job-2");
+        org.apache.sling.event.jobs.JobBuilder builder =
+                mock(org.apache.sling.event.jobs.JobBuilder.class);
+        when(builder.properties(any())).thenReturn(builder);
+        when(builder.add()).thenReturn(created);
+        when(jobManager.createJob("com/acme/import")).thenReturn(builder);
+
+        JobDtos.RedriveResponse first = service.redrive(id, "admin", "req-1");
+        JobDtos.RedriveResponse second = service.redrive(id, "admin", "req-1");
+
+        assertEquals("REDRIVEN", first.outcome());
+        assertEquals("job-2", first.jobId());
+        assertEquals("job-2", second.jobId());
+        assertEquals("REDRIVEN", second.outcome());
+        verify(jobManager, times(1))
+                .createJob("com/acme/import");
     }
 
     // --- redaction -----------------------------------------------------------------------------
@@ -429,7 +517,7 @@ class QuarantineStoreTest {
     private ResourceResolver serviceResolver() {
         ResourceResolver delegate = context.resourceResolver();
         ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(delegate));
-        org.mockito.Mockito.doReturn("service").when(wrapper).getUserID();
+        doReturn("service").when(wrapper).getUserID();
         org.mockito.Mockito.doNothing().when(wrapper).close();
         return wrapper;
     }

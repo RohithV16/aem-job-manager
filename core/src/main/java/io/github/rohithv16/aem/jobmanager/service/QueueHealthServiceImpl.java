@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.List;
 import java.util.Map;
 
@@ -28,6 +29,10 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     private static final Logger LOG = LoggerFactory.getLogger(QueueHealthServiceImpl.class);
 
     private static final int WINDOW_MINUTES = 60;
+    private static final String STATUS_UNKNOWN = "UNKNOWN";
+    private static final JobManager.QueryType[] SAMPLE_TYPES = {
+            JobManager.QueryType.QUEUED, JobManager.QueryType.ACTIVE
+    };
 
     @Reference
     private JobManager jobManager;
@@ -38,8 +43,9 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     @Reference
     private ConsoleMetrics metrics;
 
+    /** Queue state history, keyed by queue name. */
     private final Map<String, QueueState> states = new LinkedHashMap<>();
-    private volatile Board cached;
+    private final AtomicReference<Board> cached = new AtomicReference<>();
     private volatile long cachedAt;
     private volatile long lastSampleDurationMs;
 
@@ -60,23 +66,41 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     public synchronized void sample() {
         long startedAt = now();
         long sloMs = sloMs();
-        List<QueueRow> rows = new ArrayList<>();
-        boolean truncated = false;
         Iterable<Queue> queues;
         try {
             queues = jobManager.getQueues();
         } catch (RuntimeException exception) {
             LOG.debug("Unable to enumerate queues", exception);
-            cached = unknown("The JobManager could not enumerate queues: "
-                    + exception.getClass().getSimpleName(), sloMs);
+            cached.set(unknown("The JobManager could not enumerate queues: "
+                    + exception.getClass().getSimpleName(), sloMs));
             cachedAt = startedAt;
             return;
         }
         if (queues == null) {
-            cached = unknown("The JobManager reported no queue collection.", sloMs);
+            cached.set(unknown("The JobManager reported no queue collection.", sloMs));
             cachedAt = startedAt;
             return;
         }
+        List<QueueRow> rows = new ArrayList<>();
+        boolean truncated = collectRows(queues, startedAt, sloMs, rows);
+        rows.sort(Comparator
+                .comparing((QueueRow row) -> !row.stalled())
+                .thenComparing(row -> row.drainEtaSeconds() == null ? Long.MAX_VALUE
+                        : -row.drainEtaSeconds()));
+        String sloState = "NO_DATA";
+        for (QueueRow row : rows) {
+            sloState = worse(sloState, row.slo().state());
+        }
+        long duration = Math.max(0L, now() - startedAt);
+        lastSampleDurationMs = duration;
+        cached.set(new Board(Instant.now().toString(), sloState, sloMs, SAMPLE_PER_TOPIC,
+                truncated, List.copyOf(rows), List.of(), false, 0L, staleAfterMs(), duration));
+        cachedAt = startedAt;
+    }
+
+    private boolean collectRows(Iterable<Queue> queues, long startedAt, long sloMs,
+            List<QueueRow> rows) {
+        boolean truncated = false;
         List<Queue> snapshot = new ArrayList<>();
         for (Queue queue : queues) {
             if (queue != null && queue.getName() != null) {
@@ -102,32 +126,20 @@ public class QueueHealthServiceImpl implements QueueHealthService {
                 LOG.debug("Unable to describe queue {}", queue.getName(), exception);
             }
         }
-        rows.sort(Comparator
-                .comparing((QueueRow row) -> !row.stalled())
-                .thenComparing(row -> row.drainEtaSeconds() == null ? Long.MAX_VALUE
-                        : -row.drainEtaSeconds()));
-        String sloState = "NO_DATA";
-        for (QueueRow row : rows) {
-            sloState = worse(sloState, row.slo().state());
-        }
-        long duration = Math.max(0L, now() - startedAt);
-        lastSampleDurationMs = duration;
-        cached = new Board(Instant.now().toString(), sloState, sloMs, SAMPLE_PER_TOPIC,
-                truncated, List.copyOf(rows), List.of(), false, 0L, staleAfterMs(), duration);
-        cachedAt = startedAt;
+        return truncated;
     }
 
     private Board unknown(String note, long sloMs) {
-        return new Board(Instant.now().toString(), "UNKNOWN", sloMs, SAMPLE_PER_TOPIC, true,
+        return new Board(Instant.now().toString(), STATUS_UNKNOWN, sloMs, SAMPLE_PER_TOPIC, true,
                 List.of(), List.of(note), true, -1L, staleAfterMs(), lastSampleDurationMs);
     }
 
     @Override
     public Board board() {
-        Board current = cached;
+        Board current = cached.get();
         long staleAfter = staleAfterMs();
         if (current == null) {
-            return new Board(Instant.now().toString(), "UNKNOWN", sloMs(), SAMPLE_PER_TOPIC, true,
+            return new Board(Instant.now().toString(), STATUS_UNKNOWN, sloMs(), SAMPLE_PER_TOPIC, true,
                     List.of(), List.of("The queue board has not been sampled yet; sampling runs on "
                             + "the metrics tick (" + metricsIntervalSeconds() + " s)."),
                     true, -1L, staleAfter, 0L);
@@ -161,117 +173,154 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     }
 
     private QueueRow row(Queue queue, QueueState state, long now, long sloMs) {
-        long depth = 0;
-        long active = 0;
-        long finished = 0;
-        long serviceAvg = 0;
-        boolean suspended = false;
-        int maxParallel = 0;
-        boolean topicsTruncated = false;
-        boolean allTopics = false;
-        List<String> topics = new ArrayList<>();
-        try {
-            suspended = queue.isSuspended();
-            Statistics statistics = queue.getStatistics();
-            if (statistics != null) {
-                depth = statistics.getNumberOfQueuedJobs();
-                active = statistics.getNumberOfActiveJobs();
-                finished = statistics.getNumberOfFinishedJobs();
-                serviceAvg = statistics.getAverageProcessingTime();
-            }
-            QueueConfiguration configuration = queue.getConfiguration();
-            if (configuration != null) {
-                maxParallel = configuration.getMaxParallel();
-                String[] configured = configuration.getTopics();
-                if (configured != null) {
-                    for (String topic : configured) {
-                        if (topic == null || topic.isBlank()) {
-                            continue;
-                        }
-                        if ("*".equals(topic.trim())) {
-                            // Sling's default queue subscribes with "*"; there is no topic to query.
-                            allTopics = true;
-                            topics.add("*");
-                            continue;
-                        }
-                        if (topics.size() < TOPICS_PER_QUEUE) {
-                            topics.add(topic);
-                        } else {
-                            topicsTruncated = true;
-                        }
-                    }
-                }
-            }
-        } catch (RuntimeException exception) {
-            LOG.debug("Unable to read queue statistics for {}", queue.getName(), exception);
-        }
+        QueueFacts facts = readFacts(queue);
+        Rates rates = rates(state, facts, now);
+        long previousTick = state.lastTick;
+        updateState(state, facts, now);
 
-        List<String> sampleTopics = new ArrayList<>(topics);
+        List<String> sampleTopics = new ArrayList<>(facts.topics);
         sampleTopics.remove("*");
-        long[] waits = sampleWaits(queue.getName(), allTopics ? List.of() : sampleTopics, now);
+        long[] waits = sampleWaits(queue.getName(), facts.allTopics ? List.of() : sampleTopics, now);
         Long waitP50 = QueueHealthService.percentile(waits, 50);
         // P6-09: a "p95" computed from one observation is that observation, not a percentile.
         Long waitP95 = waits.length < MIN_SAMPLES ? null : QueueHealthService.percentile(waits, 95);
         Long oldest = waits.length == 0 ? null : max(waits);
 
-        // Rates need two observations; the first sample reports null rather than an invented zero.
-        Double completionPerMin = null;
-        Double arrivalPerMin = null;
+        DrainEta eta = drainEta(facts, rates.completionPerMin);
+        // Stalled: work waiting and nothing completed since the previous sample. The first sample
+        // cannot decide (no previous observation) and says so instead of guessing.
+        String stallDetail = stallDetail(facts, rates.completionPerMin, now, previousTick,
+                state.lastCompletionAt);
+        Slo slo = slo(state, waits, now, sloMs);
+        metrics.add(ConsoleMetrics.Named.QUEUE_SAMPLE_JOBS, waits.length);
+        boolean sampled = waits.length > 0 || !facts.topics.isEmpty();
+        List<String> topicsCopy = new ArrayList<>(facts.topics);
+        if (facts.topicsTruncated) {
+            topicsCopy.add("…");
+        }
+        return new QueueRow(queue.getName(), facts.depth, facts.active, List.copyOf(topicsCopy),
+                facts.suspended, rates.arrivalPerMin, rates.completionPerMin, waitP50, waitP95,
+                oldest, facts.serviceAvg, eta.seconds, eta.capped, stallDetail != null,
+                stallDetail, facts.maxParallel, slo, sampled);
+    }
+
+    private QueueFacts readFacts(Queue queue) {
+        QueueFacts facts = new QueueFacts();
+        try {
+            facts.suspended = queue.isSuspended();
+            Statistics statistics = queue.getStatistics();
+            if (statistics != null) {
+                facts.depth = statistics.getNumberOfQueuedJobs();
+                facts.active = statistics.getNumberOfActiveJobs();
+                facts.finished = statistics.getNumberOfFinishedJobs();
+                facts.serviceAvg = statistics.getAverageProcessingTime();
+            }
+            QueueConfiguration configuration = queue.getConfiguration();
+            if (configuration != null) {
+                facts.maxParallel = configuration.getMaxParallel();
+                collectTopics(configuration.getTopics(), facts);
+            }
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to read queue statistics for {}", queue.getName(), exception);
+        }
+        return facts;
+    }
+
+    private static void collectTopics(String[] configured, QueueFacts facts) {
+        if (configured == null) {
+            return;
+        }
+        for (String topic : configured) {
+            if (topic == null || topic.isBlank()) {
+                continue;
+            }
+            if ("*".equals(topic.trim())) {
+                // Sling's default queue subscribes with "*"; there is no topic to query.
+                facts.allTopics = true;
+                facts.topics.add("*");
+            } else if (facts.topics.size() < TOPICS_PER_QUEUE) {
+                facts.topics.add(topic);
+            } else {
+                facts.topicsTruncated = true;
+            }
+        }
+    }
+
+    private static Rates rates(QueueState state, QueueFacts facts, long now) {
+        Rates rates = new Rates();
         if (state.lastTick > 0 && now > state.lastTick && state.previousFinished >= 0
-                && finished >= state.previousFinished) {
+                && facts.finished >= state.previousFinished) {
             double minutes = (now - state.lastTick) / 60_000.0d;
             if (minutes > 0) {
-                double completion = (finished - state.previousFinished) / minutes;
-                completionPerMin = completion;
+                double completion = (facts.finished - state.previousFinished) / minutes;
+                rates.completionPerMin = completion;
                 if (state.previousDepth >= 0) {
                     // Flow balance: arrivals = completions + change in waiting depth.
-                    arrivalPerMin = Math.max(0d, completion + (depth - state.previousDepth) / minutes);
+                    rates.arrivalPerMin = Math.max(0d,
+                            completion + (facts.depth - state.previousDepth) / minutes);
                 }
             }
         }
-        if (state.previousFinished >= 0 && finished > state.previousFinished) {
+        return rates;
+    }
+
+    private static void updateState(QueueState state, QueueFacts facts, long now) {
+        if (state.previousFinished >= 0 && facts.finished > state.previousFinished) {
             state.lastCompletionAt = now;
         }
-        state.previousFinished = finished;
-        state.previousDepth = depth;
-        long previousTick = state.lastTick;
+        state.previousFinished = facts.finished;
+        state.previousDepth = facts.depth;
         state.lastTick = now;
+    }
 
-        Long drainEta = null;
-        boolean drainEtaCapped = false;
-        if (depth > 0 && completionPerMin != null && completionPerMin > 0) {
-            long raw = Math.round(depth / (completionPerMin / 60.0d));
+    private static DrainEta drainEta(QueueFacts facts, Double completionPerMin) {
+        DrainEta eta = new DrainEta();
+        if (facts.depth > 0 && completionPerMin != null && completionPerMin > 0) {
+            long raw = Math.round(facts.depth / (completionPerMin / 60.0d));
             if (raw > MAX_DRAIN_ETA_SECONDS) {
-                drainEta = MAX_DRAIN_ETA_SECONDS;
-                drainEtaCapped = true;
+                eta.seconds = MAX_DRAIN_ETA_SECONDS;
+                eta.capped = true;
             } else {
-                drainEta = raw;
+                eta.seconds = raw;
             }
         }
+        return eta;
+    }
 
-        // Stalled: work waiting and nothing completed since the previous sample. The first sample
-        // cannot decide (no previous observation) and says so instead of guessing.
-        boolean stalled = false;
-        String stallDetail = null;
-        if (depth > 0 && completionPerMin != null && completionPerMin <= 0) {
-            stalled = true;
-            stallDetail = depth + " job(s) waiting and no completion since the previous sample "
-                    + "(" + Math.max(1, Math.round((now - previousTick) / 1000.0d)) + " s ago)"
-                    + (state.lastCompletionAt > 0
-                    ? "; last observed completion " + Math.round((now - state.lastCompletionAt) / 60_000.0d)
-                    + " min ago" : "") + ".";
+    private static String stallDetail(QueueFacts facts, Double completionPerMin, long now,
+            long previousTick, long lastCompletionAt) {
+        if (facts.depth > 0 && completionPerMin != null && completionPerMin <= 0) {
+            String detail = facts.depth + " job(s) waiting and no completion since the previous sample "
+                    + "(" + Math.max(1, Math.round((now - previousTick) / 1000.0d)) + " s ago)";
+            if (lastCompletionAt > 0) {
+                detail += "; last observed completion "
+                        + Math.round((now - lastCompletionAt) / 60_000.0d) + " min ago";
+            }
+            return detail + ".";
         }
+        return null;
+    }
 
-        Slo slo = slo(state, waits, now, sloMs);
-        metrics.add(ConsoleMetrics.Named.QUEUE_SAMPLE_JOBS, waits.length);
-        boolean sampled = waits.length > 0 || !topics.isEmpty();
-        List<String> topicsCopy = new ArrayList<>(topics);
-        if (topicsTruncated) {
-            topicsCopy.add("…");
-        }
-        return new QueueRow(queue.getName(), depth, active, List.copyOf(topicsCopy), suspended,
-                arrivalPerMin, completionPerMin, waitP50, waitP95, oldest, serviceAvg, drainEta,
-                drainEtaCapped, stalled, stallDetail, maxParallel, slo, sampled);
+    private static final class QueueFacts {
+        private long depth;
+        private long active;
+        private long finished;
+        private long serviceAvg;
+        private boolean suspended;
+        private int maxParallel;
+        private boolean topicsTruncated;
+        private boolean allTopics;
+        private final List<String> topics = new ArrayList<>();
+    }
+
+    private static final class Rates {
+        private Double completionPerMin;
+        private Double arrivalPerMin;
+    }
+
+    private static final class DrainEta {
+        private Long seconds;
+        private boolean capped;
     }
 
     /** Samples waiting jobs. Only timestamps are read; no properties are touched. */
@@ -280,23 +329,8 @@ public class QueueHealthServiceImpl implements QueueHealthService {
         if (topics.isEmpty()) {
             // The default queue has no explicit topic list. Querying with a null topic is the
             // bounded "all topics" form; the results are then filtered to this queue by name.
-            for (JobManager.QueryType type : new JobManager.QueryType[] {
-                    JobManager.QueryType.QUEUED, JobManager.QueryType.ACTIVE }) {
-                try {
-                    java.util.Collection<Job> jobs = jobManager.findJobs(type, null,
-                            SAMPLE_PER_TOPIC, Map.of());
-                    if (jobs == null) {
-                        continue;
-                    }
-                    for (Job job : jobs) {
-                        if (job == null || !queueName.equals(job.getQueueName())) {
-                            continue;
-                        }
-                        addWait(waits, job, now);
-                    }
-                } catch (RuntimeException exception) {
-                    LOG.debug("Unable to sample {} jobs for queue {}", type, queueName, exception);
-                }
+            for (JobManager.QueryType type : SAMPLE_TYPES) {
+                sampleDefaultQueue(waits, type, now, queueName);
             }
             return toArray(waits);
         }
@@ -304,23 +338,46 @@ public class QueueHealthServiceImpl implements QueueHealthService {
             if (waits.size() >= SAMPLE_PER_TOPIC * TOPICS_PER_QUEUE) {
                 break;
             }
-            for (JobManager.QueryType type : new JobManager.QueryType[] {
-                    JobManager.QueryType.QUEUED, JobManager.QueryType.ACTIVE }) {
-                try {
-                    java.util.Collection<Job> jobs = jobManager.findJobs(type, topic,
-                            SAMPLE_PER_TOPIC, Map.of());
-                    if (jobs == null) {
-                        continue;
-                    }
-                    for (Job job : jobs) {
-                        addWait(waits, job, now);
-                    }
-                } catch (RuntimeException exception) {
-                    LOG.debug("Unable to sample {} jobs for topic {}", type, topic, exception);
-                }
+            for (JobManager.QueryType type : SAMPLE_TYPES) {
+                sampleTopic(waits, type, topic, now);
             }
         }
         return toArray(waits);
+    }
+
+    private void sampleDefaultQueue(List<Long> waits, JobManager.QueryType type, long now,
+            String queueName) {
+        java.util.Collection<Job> jobs;
+        try {
+            jobs = jobManager.findJobs(type, null, SAMPLE_PER_TOPIC, (Map<String, Object>[]) null);
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to sample {} jobs for queue {}", type, queueName, exception);
+            return;
+        }
+        if (jobs == null) {
+            return;
+        }
+        for (Job job : jobs) {
+            if (job != null && queueName.equals(job.getQueueName())) {
+                addWait(waits, job, now);
+            }
+        }
+    }
+
+    private void sampleTopic(List<Long> waits, JobManager.QueryType type, String topic, long now) {
+        java.util.Collection<Job> jobs;
+        try {
+            jobs = jobManager.findJobs(type, topic, SAMPLE_PER_TOPIC, (Map<String, Object>[]) null);
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to sample {} jobs for topic {}", type, topic, exception);
+            return;
+        }
+        if (jobs == null) {
+            return;
+        }
+        for (Job job : jobs) {
+            addWait(waits, job, now);
+        }
     }
 
     /** Only timestamps are read: no properties, no payloads. */
@@ -378,7 +435,14 @@ public class QueueHealthServiceImpl implements QueueHealthService {
         }
         // No waiting jobs now is NO_DATA, even if older buckets hold samples: the current state of
         // the queue is unknown, not proven good.
-        String status = waits.length == 0 ? "NO_DATA" : (breaches == 0 ? "PASS" : "BREACH");
+        String status;
+        if (waits.length == 0) {
+            status = "NO_DATA";
+        } else if (breaches == 0) {
+            status = "PASS";
+        } else {
+            status = "BREACH";
+        }
         // P6-08: below MIN_SAMPLES the "share" is one job, not a rate. Report null, not 1.0 or 0.0.
         Double burn5 = samples5 < MIN_SAMPLES ? null : (double) breaches5 / samples5;
         Double burn60 = samples < MIN_SAMPLES ? null : (double) breachTotal / samples;
@@ -444,7 +508,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     private static int rank(String status) {
         return switch (status) {
             case "BREACH" -> 4;
-            case "UNKNOWN" -> 3;
+            case STATUS_UNKNOWN -> 3;
             case "PASS" -> 2;
             default -> 1; // NO_DATA
         };

@@ -61,6 +61,19 @@ class FailureFingerprintTest {
     }
 
     @Test
+    void fingerprintsAreComputedFromTheRedactedMessage() {
+        String withSecret = FailureFingerprint.of("com/acme/import", "default",
+                "POST failed password=hunter2");
+        String withOtherSecret = FailureFingerprint.of("com/acme/import", "default",
+                "POST failed password=other-secret");
+        assertEquals(withSecret, withOtherSecret,
+                "secret values must not change the fingerprint");
+        assertEquals(FailureFingerprint.of("com/acme/import", "default",
+                        "POST failed password=[redacted]"),
+                withSecret);
+    }
+
+    @Test
     void normalisationKeepsDifferentWordingApart() {
         assertNotEquals(FailureFingerprint.normalise("asset not found"),
                 FailureFingerprint.normalise("permission denied"));

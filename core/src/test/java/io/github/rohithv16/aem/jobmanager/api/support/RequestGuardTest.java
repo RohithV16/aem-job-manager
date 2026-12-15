@@ -51,11 +51,43 @@ class RequestGuardTest {
 
     @Test
     void aSameOriginWriteIsAllowed() {
-        SlingHttpServletRequest request = request("application/json", "token-1", "https://author.example.com");
+        SlingHttpServletRequest request = request("application/json", "token-1",
+                "https://author.example.com:4502");
+        when(request.getScheme()).thenReturn("https");
         when(request.getHeader("Host")).thenReturn("author.example.com:4502");
 
         // The assertion is that nothing is thrown: a same-origin write passes every guard.
         assertDoesNotThrow(() -> RequestGuard.requirePost(request));
+    }
+
+    @Test
+    void schemeAndPortArePartOfTheOriginTuple() {
+        SlingHttpServletRequest wrongScheme = request("application/json", "token-1",
+                "http://author.example.com");
+        when(wrongScheme.getScheme()).thenReturn("https");
+        when(wrongScheme.getHeader("Host")).thenReturn("author.example.com");
+        assertEquals(403, assertThrows(ApiException.class,
+                () -> RequestGuard.requireWrite(wrongScheme)).status());
+
+        SlingHttpServletRequest wrongPort = request("application/json", "token-1",
+                "https://author.example.com:8443");
+        when(wrongPort.getScheme()).thenReturn("https");
+        when(wrongPort.getHeader("Host")).thenReturn("author.example.com");
+        assertEquals(403, assertThrows(ApiException.class,
+                () -> RequestGuard.requireWrite(wrongPort)).status());
+
+        SlingHttpServletRequest defaultPorts = request("application/json", "token-1",
+                "https://author.example.com");
+        when(defaultPorts.getScheme()).thenReturn("https");
+        when(defaultPorts.getHeader("Host")).thenReturn("author.example.com:443");
+        assertDoesNotThrow(() -> RequestGuard.requireWrite(defaultPorts));
+    }
+
+    @Test
+    void anOpaqueNullOriginIsRefused() {
+        ApiException failure = assertThrows(ApiException.class,
+                () -> RequestGuard.requireWrite(request("application/json", "token-1", "null")));
+        assertEquals(403, failure.status());
     }
 
     @Test
@@ -73,7 +105,9 @@ class RequestGuardTest {
     void anAbsentNullOrUnparseableOriginIsHandledSeparately() {
         RequestGuard.requireWrite(request("application/json", "token-1", null));
         RequestGuard.requireWrite(request("application/json", "token-1", "  "));
-        RequestGuard.requireWrite(request("application/json", "token-1", "null"));
+        assertEquals(403, assertThrows(ApiException.class,
+                () -> RequestGuard.requireWrite(request("application/json", "token-1", "null")))
+                .status());
 
         SlingHttpServletRequest unparseable = request("application/json", "token-1", "http://[::bad");
         assertEquals(403, assertThrows(ApiException.class,
@@ -89,16 +123,36 @@ class RequestGuardTest {
     @Test
     void theForwardedHostIsOnlyAFallbackAndAnIpv6LiteralKeepsItsBrackets() {
         SlingHttpServletRequest forwarded = request("application/json", "token-1", "http://[::1]:4502");
+        when(forwarded.getScheme()).thenReturn("http");
         when(forwarded.getHeader("X-Forwarded-Host")).thenReturn("[::1]:4502");
         RequestGuard.requireWrite(forwarded);
 
         SlingHttpServletRequest serverName = request("application/json", "token-1", "https://author.example.com");
+        when(serverName.getScheme()).thenReturn("https");
         when(serverName.getServerName()).thenReturn("author.example.com");
         RequestGuard.requireWrite(serverName);
 
         SlingHttpServletRequest mismatched = request("application/json", "token-1", "https://other.example.com");
+        when(mismatched.getScheme()).thenReturn("https");
         when(mismatched.getHeader("X-Forwarded-Host")).thenReturn("author.example.com");
         assertThrows(ApiException.class, () -> RequestGuard.requireWrite(mismatched));
+    }
+
+    @Test
+    void theBodyCapCountsUtf8BytesNotChars() throws Exception {
+        // 4,500 four-byte emoji = 18,000 bytes, while its Java char count is only 9,000.
+        String emojiBody = "😀".repeat(4_500);
+        assertTrue(emojiBody.length() < 16 * 1024);
+        SlingHttpServletRequest multibyte = mock(SlingHttpServletRequest.class);
+        when(multibyte.getReader()).thenReturn(
+                new java.io.BufferedReader(new StringReader(emojiBody)));
+        ApiException failure = assertThrows(ApiException.class, () -> RequestGuard.readBody(multibyte));
+        assertTrue(failure.getMessage().contains("too large"), failure.getMessage());
+
+        SlingHttpServletRequest fits = mock(SlingHttpServletRequest.class);
+        String small = "😀".repeat(100);
+        when(fits.getReader()).thenReturn(new java.io.BufferedReader(new StringReader(small)));
+        assertEquals(small, RequestGuard.readBody(fits));
     }
 
     @Test

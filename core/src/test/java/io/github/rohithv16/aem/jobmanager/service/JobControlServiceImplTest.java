@@ -70,7 +70,7 @@ class JobControlServiceImplTest {
         when(catalog.label(anyString())).thenReturn("Import");
 
         AuditService audit = mock(AuditService.class);
-        when(audit.record(any())).thenAnswer(invocation -> {
+        when(audit.append(any())).thenAnswer(invocation -> {
             events.add(invocation.getArgument(0));
             return true;
         });
@@ -242,8 +242,9 @@ class JobControlServiceImplTest {
         }
 
         @Override
-        public void markApplied(String requestId, String jobId) {
+        public boolean markApplied(String requestId, String jobId) {
             marked.put(jobId, requestId);
+            return true;
         }
 
         @Override

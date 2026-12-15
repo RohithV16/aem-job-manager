@@ -92,6 +92,6 @@ class OwnershipRegistryTest {
                 "an unowned application topic has no owner, which is not the same answer");
         OwnershipRegistry.Ownership owned = OwnershipRegistry.resolve(
                 List.of(rule("finance", 0, "com/acme/*")), "com/acme/x");
-        assertTrue(OwnershipRegistry.orPlatform(owned, true).site().equals("finance"));
+        assertEquals("finance", OwnershipRegistry.orPlatform(owned, true).site());
     }
 }

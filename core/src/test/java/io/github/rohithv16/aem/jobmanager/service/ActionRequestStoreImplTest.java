@@ -30,6 +30,7 @@ import static org.mockito.Mockito.when;
  * C1 + H1: the request store must fail loudly rather than pretend a result was stored, and it must
  * write the claim under {@code /var/aem-job-manager/requests} even when that folder is missing.
  */
+@SuppressWarnings("unchecked")
 class ActionRequestStoreImplTest {
 
     private ActionRequestStoreImpl store;
@@ -52,7 +53,8 @@ class ActionRequestStoreImplTest {
     void completeReturnsFalseWhenTheCommitFails() throws Exception {
         Resource node = mock(Resource.class);
         when(resolver.getResource(ActionRequestStore.BASE_PATH + "/abc")).thenReturn(node);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(mock(ModifiableValueMap.class));
+        ModifiableValueMap adaptedMap = mock(ModifiableValueMap.class);
+        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(adaptedMap);
         doThrow(new PersistenceException("commit failed")).when(resolver).commit();
 
         boolean stored = store.complete("abc", response());
@@ -62,10 +64,11 @@ class ActionRequestStoreImplTest {
     }
 
     @Test
-    void completeReturnsTrueWhenTheResultIsPersisted() throws Exception {
+    void completeReturnsTrueWhenTheResultIsPersisted() {
         Resource node = mock(Resource.class);
         when(resolver.getResource(ActionRequestStore.BASE_PATH + "/abc")).thenReturn(node);
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(mock(ModifiableValueMap.class));
+        ModifiableValueMap adaptedMap = mock(ModifiableValueMap.class);
+        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(adaptedMap);
 
         assertTrue(store.complete("abc", response()));
     }
@@ -78,12 +81,12 @@ class ActionRequestStoreImplTest {
 
     @Test
     void claimCreatesTheWholePathDownToTheRequestsFolder() throws Exception {
-        Resource var = mock(Resource.class);
+        Resource varResource = mock(Resource.class);
         Resource root = mock(Resource.class);
         Resource requests = mock(Resource.class);
         Resource created = mock(Resource.class);
-        when(resolver.getResource("/var")).thenReturn(var);
-        when(resolver.create(eq(var), eq("aem-job-manager"), any())).thenReturn(root);
+        when(resolver.getResource("/var")).thenReturn(varResource);
+        when(resolver.create(eq(varResource), eq("aem-job-manager"), any())).thenReturn(root);
         when(resolver.create(eq(root), eq("requests"), any())).thenReturn(requests);
         when(resolver.create(eq(requests), eq("6f1e0c64-2f3e-4c62-9d6a-8a1f0f0e1234"), any()))
                 .thenReturn(created);
@@ -92,7 +95,7 @@ class ActionRequestStoreImplTest {
 
         assertTrue(claimed);
         ArgumentCaptor<Map<String, Object>> properties = ArgumentCaptor.forClass(Map.class);
-        verify(resolver).create(eq(var), eq("aem-job-manager"), properties.capture());
+        verify(resolver).create(eq(varResource), eq("aem-job-manager"), properties.capture());
         verify(resolver).create(eq(root), eq("requests"), any());
         verify(resolver).create(eq(requests), eq("6f1e0c64-2f3e-4c62-9d6a-8a1f0f0e1234"),
                 any());
@@ -101,9 +104,9 @@ class ActionRequestStoreImplTest {
 
     @Test
     void claimThrowsWhenTheRequestsFolderCannotBeCreated() throws Exception {
-        Resource var = mock(Resource.class);
-        when(resolver.getResource("/var")).thenReturn(var);
-        when(resolver.create(eq(var), eq("aem-job-manager"), any()))
+        Resource varResource = mock(Resource.class);
+        when(resolver.getResource("/var")).thenReturn(varResource);
+        when(resolver.create(eq(varResource), eq("aem-job-manager"), any()))
                 .thenThrow(new PersistenceException("denied"));
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
@@ -120,12 +123,17 @@ class ActionRequestStoreImplTest {
         when(resolver.getResource(ActionRequestStore.BASE_PATH)).thenReturn(base);
 
         long now = System.currentTimeMillis();
-        Resource expired = recorded("COMPLETED", new java.util.Date(now - 2 * 3_600_000L));
-        Resource fresh = recorded("COMPLETED", new java.util.Date(now - 60_000L));
-        Resource noStamp = recorded("COMPLETED", null);
+        String expiredPath = ActionRequestStore.BASE_PATH + "/expired";
+        Resource expired = recorded(expiredPath, "COMPLETED",
+                new java.util.Date(now - 2 * 3_600_000L));
+        Resource fresh = recorded(ActionRequestStore.BASE_PATH + "/fresh", "COMPLETED",
+                new java.util.Date(now - 60_000L));
+        Resource noStamp = recorded(ActionRequestStore.BASE_PATH + "/nostamp", "COMPLETED", null);
         Resource foreign = mock(Resource.class);
-        when(foreign.getValueMap()).thenReturn(mock(org.apache.sling.api.resource.ValueMap.class));
+        org.apache.sling.api.resource.ValueMap valueMap = mock(org.apache.sling.api.resource.ValueMap.class);
+        when(foreign.getValueMap()).thenReturn(valueMap);
         when(base.getChildren()).thenReturn(List.of(expired, fresh, noStamp, foreign));
+        when(resolver.getResource(expiredPath)).thenReturn(expired);
 
         assertEquals(1, store.purgeOlderThan(3_600_000L), "only the stamped, expired record goes");
         verify(resolver).delete(expired);
@@ -145,9 +153,11 @@ class ActionRequestStoreImplTest {
     void purgeOlderThanRevertsAndReportsNothingWhenADeleteFails() throws Exception {
         Resource base = mock(Resource.class);
         when(resolver.getResource(ActionRequestStore.BASE_PATH)).thenReturn(base);
-        Resource expired = recorded("COMPLETED",
+        String expiredPath = ActionRequestStore.BASE_PATH + "/expired";
+        Resource expired = recorded(expiredPath, "COMPLETED",
                 new java.util.Date(System.currentTimeMillis() - 2 * 3_600_000L));
         when(base.getChildren()).thenReturn(List.of(expired));
+        when(resolver.getResource(expiredPath)).thenReturn(expired);
         doThrow(new PersistenceException("denied")).when(resolver).delete(expired);
 
         assertEquals(0, store.purgeOlderThan(3_600_000L));
@@ -155,8 +165,9 @@ class ActionRequestStoreImplTest {
         verify(resolver, never()).commit();
     }
 
-    private static Resource recorded(String status, java.util.Date created) {
+    private static Resource recorded(String path, String status, java.util.Date created) {
         Resource node = mock(Resource.class);
+        when(node.getPath()).thenReturn(path);
         org.apache.sling.api.resource.ValueMap values =
                 mock(org.apache.sling.api.resource.ValueMap.class);
         when(node.getValueMap()).thenReturn(values);

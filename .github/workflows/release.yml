@@ -101,7 +101,7 @@ jobs:
           set -euo pipefail
           LAST_TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
           LAST_TAG="${LAST_TAG#v}"
-          POM="$(mvn -B -ntp -q help:evaluate -Dexpression=project.version -DforceStdout)"
+          POM="$(mvn -B -ntp -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=project.version -DforceStdout)"
           VERSION="$(python3 scripts/next-version.py release "$LAST_TAG" "$POM" "$BUMP")"
           test -n "$VERSION" || { echo "::error::No version was computed"; exit 1; }
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
@@ -134,7 +134,7 @@ jobs:
           cache-dependency-path: ui.frontend/package-lock.json
 
       - name: Move the POMs to the release version
-        run: mvn -B -ntp versions:set -DnewVersion=${{ steps.release.outputs.version }} -DgenerateBackupPoms=false
+        run: mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.2:set -DnewVersion=${{ steps.release.outputs.version }} -DgenerateBackupPoms=false
 
       - name: Import the signing key
         if: env.CENTRAL_ENABLED == 'true'
@@ -227,7 +227,7 @@ jobs:
         run: |
           set -euo pipefail
           NEXT="$(python3 scripts/next-version.py snapshot "$VERSION")"
-          mvn -B -ntp versions:set -DnewVersion="$NEXT" -DgenerateBackupPoms=false
+          mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.2:set -DnewVersion="$NEXT" -DgenerateBackupPoms=false
           git add -A
           git commit -m "chore: begin ${NEXT}"
           git push origin HEAD:main

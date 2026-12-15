@@ -1,7 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
-import io.github.rohithv16.aem.jobmanager.audit.AuditDates;
 
 import java.time.LocalDate;
 
@@ -27,7 +26,7 @@ public record AuditQuery(LocalDate from, LocalDate to, String action, String act
         if (start.isBefore(end.minusDays(90))) {
             start = end.minusDays(90);
         }
-        int bounded = Math.max(1, Math.min(limit <= 0 ? 500 : limit, 5000));
+        int bounded = Math.clamp(limit <= 0 ? 500 : limit, 1, 5000);
         return new AuditQuery(start, end, blankToNull(action), blankToNull(actor), blankToNull(jobId),
                 blankToNull(outcome), blankToNull(requestId), bounded);
     }
@@ -36,17 +35,17 @@ public record AuditQuery(LocalDate from, LocalDate to, String action, String act
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    public boolean matches(JobDtos.AuditRecord record) {
-        return (action == null || action.equalsIgnoreCase(record.action()))
-                && (actor == null || record.actor() != null && record.actor().toLowerCase(java.util.Locale.ROOT)
+    public boolean matches(JobDtos.AuditRecord entry) {
+        return (action == null || action.equalsIgnoreCase(entry.action()))
+                && (actor == null || entry.actor() != null && entry.actor().toLowerCase(java.util.Locale.ROOT)
                         .contains(actor.toLowerCase(java.util.Locale.ROOT)))
-                && (jobId == null || jobId.equals(record.jobId()))
-                && (outcome == null || outcome.equalsIgnoreCase(record.outcome()))
+                && (jobId == null || jobId.equals(entry.jobId()))
+                && (outcome == null || outcome.equalsIgnoreCase(entry.outcome()))
                 // P6-18: the Request column is correlatable server-side, not only by eye.
-                && (requestId == null || requestId.equals(metadataValue(record, "requestId")));
+                && (requestId == null || requestId.equals(metadataValue(entry, "requestId")));
     }
 
-    private static String metadataValue(JobDtos.AuditRecord record, String key) {
-        return record.metadata() == null ? null : record.metadata().get(key);
+    private static String metadataValue(JobDtos.AuditRecord entry, String key) {
+        return entry.metadata() == null ? null : entry.metadata().get(key);
     }
 }

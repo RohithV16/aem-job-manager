@@ -110,12 +110,16 @@ export function parseRoute(
   options: { fromHistory?: boolean; tab?: string; filters?: Filters; view?: string | null } = {},
 ): RouteState {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const jobId = normalizeJobId(params.get(JOB_PARAM));
+  const requestedTab = options.tab !== undefined ? normalizeTab(options.tab) : normalizeTab(readTab());
   return {
-    tab: options.tab !== undefined ? normalizeTab(options.tab) : normalizeTab(readTab()),
+    // An open job is a place of its own: it only exists on the jobs tab, even when a previous
+    // visit left a different tab in storage (or a history step carries one).
+    tab: jobId !== null ? DEFAULT_TAB : requestedTab,
     filters: options.filters ? { ...options.filters } : readFilters(),
     // Decoded exactly once, by `URLSearchParams` itself. Adding a `decodeURIComponent` here would
     // be a second pass and would turn a `%2F` that belongs to an id into a path separator.
-    jobId: normalizeJobId(params.get(JOB_PARAM)),
+    jobId,
     view: options.view !== undefined ? normalizeView(options.view) : readStoredView(),
   };
 }
@@ -140,8 +144,12 @@ export function adoptStoredState(search = window.location.search,
   params.delete(VIEW_PARAM);
   // `motion` follows the OS, not a parameter; a link written under the old contract loses it.
   params.delete('motion');
-  const legacyTab = normalizeTab(tabFromHash(hash));
-  if (legacyTab !== DEFAULT_TAB) {
+  const hashTab = tabFromHash(hash).replace(/\/+$/, '').trim().toLowerCase();
+  const hasLegacyTab = (TABS as readonly string[]).includes(hashTab);
+  const legacyTab = hasLegacyTab ? (hashTab as Tab) : DEFAULT_TAB;
+  // A named `#/jobs` is a deliberate migration too, not "no fragment": it has to overwrite whatever
+  // tab this browser last stored, and the caller must still land on jobs even if storage refuses.
+  if (hasLegacyTab) {
     writeTab(legacyTab);
   }
   if (legacyFilters) {
@@ -156,7 +164,8 @@ export function adoptStoredState(search = window.location.search,
     window.history.replaceState(null, '',
       `${window.location.pathname}${nextSearch}`);
   }
-  return parseRoute(window.location.search);
+  const parsed = parseRoute(window.location.search);
+  return hasLegacyTab && parsed.jobId === null ? { ...parsed, tab: legacyTab } : parsed;
 }
 
 /** The selected triage view, or null when none is stored or the value is unreadable. */

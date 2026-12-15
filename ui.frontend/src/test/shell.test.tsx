@@ -216,6 +216,19 @@ function renderShell() {
   );
 }
 
+function openAdmin() {
+  const system = screen.getByRole('navigation', { name: 'System' });
+  fireEvent.click(within(system).getByRole('button', { name: 'Admin' }));
+}
+
+async function applyViewFromAdmin(name: string | RegExp) {
+  openAdmin();
+  await screen.findByRole('heading', { name: 'Admin' });
+  const card = screen.getByRole('region', { name: 'Saved views' });
+  fireEvent.click(within(card).getByRole('button', { name }));
+  await screen.findByRole('table', { name: 'Jobs' });
+}
+
 const shell = () => document.querySelector<HTMLElement>('.ajm-shell') as HTMLElement;
 
 /* ── the gates in front of the console ─────────────────────────────────────── */
@@ -306,29 +319,40 @@ describe('the mounted console', () => {
     }
   });
 
-  it('calls the preset menu “Saved views”, so it cannot be read as a job segment (F23)', async () => {
+  it('keeps saved views in Admin settings, not in the topbar (F23)', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
 
-    // `<details>/<summary>` is the menu control: the label is what an operator (and a screen reader)
-    // hears, and it now says which kind of view is in there.
-    const summary = document.querySelector('.ajm-menu__summary[aria-label="Saved views"]');
-    expect(summary).not.toBeNull();
-    expect(summary).toHaveAttribute('title', 'Saved views');
-    expect(summary).toHaveTextContent('Saved views');
-    // The old label is gone, so the menu cannot be mistaken for the rail's job segments.
+    // Saved views moved into Admin settings; the topbar no longer carries a "Saved views" menu.
+    expect(document.querySelector('.ajm-menu__summary[aria-label="Saved views"]')).toBeNull();
     expect(document.querySelector('.ajm-menu__summary[aria-label="Views"]')).toBeNull();
     // The rail keeps the short name: Jobs / Scheduled / Parked are segments, not saved filters.
     const rail = screen.getByRole('navigation', { name: 'Views' });
     expect(within(rail).getByRole('button', { name: /Jobs/ })).toHaveAttribute('aria-current', 'page');
-    // The presets themselves still live in that menu.
-    expect(document.querySelector('.ajm-menu__body .ajm-views')).not.toBeNull();
+
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
+    const card = screen.getByRole('region', { name: 'Saved views' });
+    expect(within(card).getByRole('button', { name: /Running now/ })).toBeInTheDocument();
+  });
+
+  it('shows Admin and Audit only to administrators', async () => {
+    metaMock.mockResolvedValue(meta({
+      user: { id: 'olga', role: 'operator' },
+      capabilities: { ...capabilities, role: 'operator', canViewAudit: false },
+    }));
+    renderShell();
+    await screen.findByRole('table', { name: 'Jobs' });
+    const system = screen.getByRole('navigation', { name: 'System' });
+    expect(within(system).queryByRole('button', { name: 'Audit' })).toBeNull();
+    expect(within(system).queryByRole('button', { name: 'Admin' })).toBeNull();
+    expect(within(system).getByRole('button', { name: 'About' })).toBeInTheDocument();
   });
 
   it('renders the counts, the filters and no triage lane', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
-    expect(screen.getByRole('region', { name: 'Job summary' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Job summary' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
     // The lane was removed with the redesign: the table is the console.
     expect(screen.queryByRole('region', { name: 'Triage' })).toBeNull();
@@ -386,7 +410,9 @@ describe('the mounted console', () => {
     // The control names the setting it changes now, not just the value it will switch to.
     fireEvent.click(screen.getByRole('button', { name: /^Theme: / }));
     expect(shell().getAttribute('data-theme')).not.toBe(before);
-    expect(window.localStorage.getItem('aem.jobmanager.theme')).toBe(shell().getAttribute('data-theme'));
+    expect(JSON.parse(window.localStorage.getItem('aem.jobmanager.theme') as string)).toEqual({
+      v: 1, value: shell().getAttribute('data-theme'),
+    });
   });
 
   it('changes the auto-refresh cadence from the preferences menu', async () => {
@@ -395,14 +421,16 @@ describe('the mounted console', () => {
     fireEvent.click(screen.getByText('Preferences'));
     const select = screen.getByLabelText('Auto-refresh');
     fireEvent.change(select, { target: { value: '60' } });
-    expect(window.localStorage.getItem('aem.jobmanager.refresh')).toBe('60');
+    expect(JSON.parse(window.localStorage.getItem('aem.jobmanager.refresh') as string)).toEqual({
+      v: 1, value: 60,
+    });
   });
 
   it('closes the topbar menus when the operator clicks outside them', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
 
-    for (const label of ['Saved views', 'Preferences']) {
+    for (const label of ['Preferences']) {
       const summary = document.querySelector<HTMLElement>(`.ajm-menu__summary[aria-label="${label}"]`);
       const menu = summary?.closest('details') as HTMLDetailsElement;
       fireEvent.click(summary!);
@@ -422,11 +450,10 @@ describe('the mounted console', () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
 
-    for (const label of ['Saved views', 'Preferences']) {
+    for (const label of ['Preferences']) {
       const summary = document.querySelector<HTMLElement>(`.ajm-menu__summary[aria-label="${label}"]`);
       const chevrons = summary!.querySelectorAll('svg.ajm-chevron');
-      // One glyph, at the end of the trigger: before this, Saved views had none, Preferences had
-      // its icon and More actions carried a 13 px chevron of its own.
+      // One glyph, at the end of the trigger: Preferences carries its icon and one chevron.
       expect(chevrons).toHaveLength(1);
       expect(chevrons[0]).toHaveAttribute('aria-hidden', 'true');
       // The flip is CSS on `[open] > summary`; the summary only has to carry the glyph.
@@ -451,10 +478,10 @@ describe('the address bar owns the view', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 2' })).toBeInTheDocument();
     // The list is not on screen behind the detail: the route replaced it.
-    expect(screen.queryByRole('table', { name: 'Jobs' })).toBeNull();
+    expect(screen.queryByRole('grid', { name: 'Jobs' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Back to jobs/ }));
-    await waitFor(() => expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('grid', { name: 'Jobs' })).toBeInTheDocument());
     expect(window.location.search).not.toContain('job=');
   });
 
@@ -468,7 +495,7 @@ describe('the address bar owns the view', () => {
     // Portalled to the body: AEM's transformed Granite panel would otherwise clip the backdrop.
     expect(dialog.closest('.ajm-dialog')?.parentElement).toBe(document.body);
     // The list stays on screen behind the popup, and the route names the job.
-    expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument();
+    expect(screen.getByRole('grid', { name: 'Jobs' })).toBeInTheDocument();
     const address = window.location.search;
     expect(address).toContain('job=');
 
@@ -476,7 +503,7 @@ describe('the address bar owns the view', () => {
 
     // Same job, now as the route's page: the popup closes and the address bar does not change.
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Job detail' })).toBeNull());
-    expect(screen.queryByRole('table', { name: 'Jobs' })).toBeNull();
+    expect(screen.queryByRole('grid', { name: 'Jobs' })).toBeNull();
     expect(window.location.search).toBe(address);
     expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeInTheDocument();
   });
@@ -524,8 +551,8 @@ describe('the address bar owns the view', () => {
 
     // F5: the notice explains the scope, it does not replace the content slot. Without the empty
     // state the shipped instance showed 540 px of blank scrollport with no way back.
-    expect(screen.getByRole('button', { name: /Reset filters/ })).toBeInTheDocument();
-    expect(document.querySelector('.ajm-table__empty')).not.toBeNull();
+    const emptySlot = document.querySelector('.ajm-table__empty') as HTMLElement;
+    expect(within(emptySlot).getByRole('button', { name: /Reset filters/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all topics' }));
     // The scope is console state: persisted for the next visit, never turned into a query parameter.
@@ -558,11 +585,11 @@ describe('the address bar owns the view', () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
 
-    fireEvent.click(screen.getByRole('button', { name: /Running now/ }));
+    await applyViewFromAdmin(/Running now/);
     await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.view') ?? '')
       .toContain('running-now'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
 
     // The view named the preset those filters came from: clearing them clears its id in storage,
     // which is where the selection lives.
@@ -571,7 +598,7 @@ describe('the address bar owns the view', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('lets an operator save a view even when STOP is denied to them', async () => {
+  it('does not show saved views to an operator or viewer (Admin is admin-only)', async () => {
     metaMock.mockResolvedValue(meta({
       user: { id: 'olga', role: 'operator' },
       // A topic-scoped operator: may retry, may not stop. `ViewsServlet` only requires the role.
@@ -580,7 +607,11 @@ describe('the address bar owns the view', () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
 
-    expect(screen.getByRole('button', { name: /Save view/ })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /Save view/ })).toBeNull();
+    expect(document.querySelector('.ajm-views')).toBeNull();
+    const system = screen.getByRole('navigation', { name: 'System' });
+    expect(within(system).queryByRole('button', { name: 'Admin' })).toBeNull();
+    expect(within(system).queryByRole('button', { name: 'Audit' })).toBeNull();
   });
 
   it('does not offer a viewer the save control, or a Delete beside a view', async () => {
@@ -594,8 +625,9 @@ describe('the address bar owns the view', () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
 
-    expect(screen.getByRole('button', { name: /Save view/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Save view/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Delete view / })).toBeNull();
+    expect(document.querySelector('.ajm-views')).toBeNull();
   });
 });
 
@@ -625,31 +657,33 @@ describe('the console’s own defaults', () => {
     await screen.findByRole('table', { name: 'Jobs' });
     await waitFor(() => expect(jobsMock).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole('button', { name: /Running now/ }));
+    await applyViewFromAdmin(/Running now/);
 
     await waitFor(() => expect(jobsMock.mock.calls.at(-1)?.[0].states).toEqual(['ACTIVE', 'QUEUED']));
+    expect(window.localStorage.getItem('aem.jobmanager.view') ?? '').toContain('running-now');
+    // The preset is console state, so it never appears in the address bar.
+    expect(window.location.search).toBe('');
+
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
     const current = document.querySelector('.ajm-views [aria-current="page"]');
     expect(current).toHaveTextContent('Running now');
     expect(document.querySelectorAll('.ajm-views [aria-current="page"]')).toHaveLength(1);
-    // The preset is console state, so it never appears in the address bar.
-    expect(window.location.search).toBe('');
   });
 
-  it('names the applied view in the chrome, not only inside the menu (F26)', async () => {
+  it('names the applied view in the chrome, not only inside Admin settings (F26)', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
     // Nothing applied: no chip, because a chip reading "View: every row" is noise.
     expect(document.querySelector('.ajm-view-chip')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /Needs triage/ }));
+    await applyViewFromAdmin(/Needs triage/);
 
     await waitFor(() => expect(document.querySelector('.ajm-view-chip')).toHaveTextContent('View: Needs triage'));
     expect(document.querySelector('.ajm-view-chip')).toHaveAttribute('data-active-view', 'needs-triage');
-    // The chip and the menu's own check name the same view, so the chrome cannot contradict the bar.
-    expect(document.querySelector('.ajm-views__button.is-active')).toHaveTextContent('Needs triage');
 
     // Clearing the filters clears the chip with them: it names the preset the visible rows came from.
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     await waitFor(() => expect(document.querySelector('.ajm-view-chip')).toBeNull());
   });
 });

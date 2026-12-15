@@ -100,6 +100,29 @@ class IdentityTest {
     }
 
     @Test
+    void unicodeControlsAndFormatCharactersAreStrippedAndTruncationCountsCodePoints() {
+        assertEquals("ab", Identity.sanitizeClaim("a\u0085\u202E\u2028\u2029b"));
+        assertEquals("a b", Identity.sanitizeClaim(" \u2028 a b \u2029 "));
+        String emoji = "😀".repeat(Identity.MAX_CLAIM_LENGTH + 5);
+        String cleaned = Identity.sanitizeClaim(emoji);
+        assertEquals(Identity.MAX_CLAIM_LENGTH,
+                cleaned.codePointCount(0, cleaned.length()));
+        assertFalse(Character.isHighSurrogate(cleaned.charAt(cleaned.length() - 1)),
+                "a surrogate pair must never be split");
+    }
+
+    @Test
+    void impersonatingWithoutAnEmailClaimAuthenticatesAsTheImpersonator() {
+        Identity identity = Identity.of("alice", null, null, "support@adobe.com");
+        assertTrue(identity.impersonating());
+        assertEquals("alice", identity.effectiveUser());
+        assertEquals("support@adobe.com", identity.authenticatedAs(),
+                "the credential belongs to the impersonator, not the impersonated user");
+        assertEquals("support@adobe.com", identity.impersonator());
+        assertFalse(identity.imsBound());
+    }
+
+    @Test
     void aMissingEmailClaimIsDeniedWhenDomainsAreConfigured() {
         JobManagerSettings settings = settings("ORG-1", Set.of("adobe.com"), false);
 

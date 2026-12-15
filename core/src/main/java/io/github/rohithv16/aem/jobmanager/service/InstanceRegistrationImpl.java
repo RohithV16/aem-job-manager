@@ -40,7 +40,7 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
     /** A registry entry that has not reported for 30 days is a dead pod, not a slow one. */
     private static final long STALE_AFTER_MS = 30L * 24 * 3600 * 1000;
 
-    private static final Logger LOG = LoggerFactory.getLogger(InstanceRegistration.class);
+    private static final Logger LOG = LoggerFactory.getLogger(InstanceRegistrationImpl.class);
 
     @Reference
     private JobManagerSettings settings;
@@ -62,9 +62,13 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
     public void activate() {
         register();
         try {
-            scheduler.schedule(this, scheduler.NOW(5, PERIOD_SECONDS)
+            boolean scheduled = scheduler.schedule(this, scheduler.NOW(-1, PERIOD_SECONDS)
                     .name(JOB_NAME)
                     .canRunConcurrently(false));
+            if (!scheduled) {
+                LOG.warn("Instance registration was not scheduled; this instance will not refresh "
+                        + "its registry entry on a timer");
+            }
         } catch (RuntimeException exception) {
             LOG.debug("Instance registration will not repeat on a timer", exception);
         }

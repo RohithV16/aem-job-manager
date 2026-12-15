@@ -43,6 +43,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>The resolver is a small in-memory fake, so a save is read back by the same code the list uses.</p>
  */
+@SuppressWarnings({"java:S5778", "unchecked"})
 class SharedViewStoreImplTest {
 
     private static final String STORE = SharedViewStore.BASE_PATH;
@@ -108,7 +109,7 @@ class SharedViewStoreImplTest {
     }
 
     @Test
-    void aSavedViewIsListedBack() throws Exception {
+    void aSavedViewIsListedBack() {
         folder();
 
         store.save("commerce-failures", "Commerce failures", "{}", "alice");
@@ -123,7 +124,7 @@ class SharedViewStoreImplTest {
     @Test
     void savingTheSameIdUpdatesInPlaceAndKeepsTheOriginalCreator() throws Exception {
         folder();
-        record("commerce-failures", "Commerce failures", "{}", "alice", 1L);
+        storedView("commerce-failures", "Commerce failures", "{}", "alice", 1L);
 
         SharedViewStore.View view = store.save("commerce-failures", "Commerce failures v2",
                 "{\"q\":\"import\"}", "bob");
@@ -140,17 +141,17 @@ class SharedViewStoreImplTest {
     }
 
     @Test
-    void theListIsNewestFirst() throws Exception {
+    void theListIsNewestFirst() {
         folder();
-        record("older", "Older", "{}", "alice", 100L);
-        record("newer", "Newer", "{}", "bob", 200L);
+        storedView("older", "Older", "{}", "alice", 100L);
+        storedView("newer", "Newer", "{}", "bob", 200L);
 
         assertEquals(List.of("newer", "older"),
                 store.list().stream().map(SharedViewStore.View::id).toList());
     }
 
     @Test
-    void theIdIsNormalisedToLowercaseAndTheNameIsTrimmed() throws Exception {
+    void theIdIsNormalisedToLowercaseAndTheNameIsTrimmed() {
         folder();
 
         SharedViewStore.View view = store.save("Commerce-Failures", "  Commerce   failures ",
@@ -177,7 +178,7 @@ class SharedViewStoreImplTest {
     }
 
     @Test
-    void aBlankOrTooLongNameIsRefused() throws Exception {
+    void aBlankOrTooLongNameIsRefused() {
         folder();
 
         for (String name : List.of("", "   ", "x".repeat(SharedViewStore.MAX_NAME_LENGTH + 1))) {
@@ -202,7 +203,7 @@ class SharedViewStoreImplTest {
     }
 
     @Test
-    void anEmptyFilterPayloadIsRefused() throws Exception {
+    void anEmptyFilterPayloadIsRefused() {
         folder();
 
         IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
@@ -220,28 +221,28 @@ class SharedViewStoreImplTest {
     }
 
     @Test
-    void aNodeTheConsoleDidNotWriteIsNotAView() throws Exception {
+    void aNodeTheConsoleDidNotWriteIsNotAView() {
         folder();
-        record("no-filters", "No filters", null, "alice", 1L);
-        record("Not An Id", "Bad id", "{}", "alice", 2L);
+        storedView("no-filters", "No filters", null, "alice", 1L);
+        storedView("Not An Id", "Bad id", "{}", "alice", 2L);
 
         assertEquals(List.of(), store.list());
     }
 
     @Test
-    void anUnreadableStoreListsNothing() throws Exception {
+    void anUnreadableStoreFailsClosedInsteadOfLookingEmpty() {
         when(resolver.getResource(anyString())).thenThrow(new IllegalStateException("repo down"));
 
-        assertEquals(List.of(), store.list());
-        assertNull(store.owner("commerce-failures"));
+        assertThrows(IllegalStateException.class, () -> store.list());
+        assertThrows(IllegalStateException.class, () -> store.owner("commerce-failures"));
     }
 
     @Test
     void withoutAServiceResolverNothingIsReadAndNothingIsWritten() throws Exception {
         when(factory.getServiceResourceResolver(any())).thenThrow(new LoginException("no mapping"));
 
-        assertEquals(List.of(), store.list());
-        assertNull(store.owner("commerce-failures"));
+        assertThrows(IllegalStateException.class, () -> store.list());
+        assertThrows(IllegalStateException.class, () -> store.owner("commerce-failures"));
         assertThrows(IllegalStateException.class,
                 () -> store.save("view-id", "Name", "{}", "alice"));
         assertThrows(IllegalStateException.class, () -> store.delete("view-id"));
@@ -265,9 +266,9 @@ class SharedViewStoreImplTest {
     // --- ownership and delete -------------------------------------------------------------------
 
     @Test
-    void ownerReportsTheCreatorAndNullForAnAbsentView() throws Exception {
+    void ownerReportsTheCreatorAndNullForAnAbsentView() {
         folder();
-        record("commerce-failures", "Commerce failures", "{}", "alice", 1L);
+        storedView("commerce-failures", "Commerce failures", "{}", "alice", 1L);
 
         assertEquals("alice", store.owner("commerce-failures"));
         assertNull(store.owner("nobody"));
@@ -278,7 +279,7 @@ class SharedViewStoreImplTest {
     @Test
     void deleteRemovesTheNode() throws Exception {
         folder();
-        Resource view = record("commerce-failures", "Commerce failures", "{}", "alice", 1L);
+        Resource view = storedView("commerce-failures", "Commerce failures", "{}", "alice", 1L);
 
         assertTrue(store.delete("commerce-failures"));
 
@@ -298,7 +299,7 @@ class SharedViewStoreImplTest {
     @Test
     void aDeleteThatCannotBeCommittedIsLoudRatherThanSilent() throws Exception {
         folder();
-        record("commerce-failures", "Commerce failures", "{}", "alice", 1L);
+        storedView("commerce-failures", "Commerce failures", "{}", "alice", 1L);
         doThrow(new PersistenceException("locked")).when(resolver).commit();
 
         assertThrows(IllegalStateException.class, () -> store.delete("commerce-failures"));
@@ -315,7 +316,7 @@ class SharedViewStoreImplTest {
     }
 
     /** Writes one record where the implementation would find it. */
-    private Resource record(String id, String name, String filters, String createdBy, long savedAt) {
+    private Resource storedView(String id, String name, String filters, String createdBy, long savedAt) {
         if (!nodes.containsKey(STORE)) {
             folder();
         }

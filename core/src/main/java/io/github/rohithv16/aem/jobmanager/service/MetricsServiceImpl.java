@@ -17,7 +17,6 @@ import org.slf4j.LoggerFactory;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +39,9 @@ import java.util.Optional;
 public class MetricsServiceImpl implements MetricsService {
 
     private static final Logger LOG = LoggerFactory.getLogger(MetricsServiceImpl.class);
+    private static final String KEY_ACTIVE = "active";
+    private static final String KEY_QUEUED = "queued";
+    private static final String KEY_FINISHED = "finished";
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -89,11 +91,11 @@ public class MetricsServiceImpl implements MetricsService {
             }
             Map<String, Object> properties = new LinkedHashMap<>();
             properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
-            properties.put("timestamp", Date.from(Instant.ofEpochMilli(now)));
+            properties.put("timestamp", java.util.Date.from(Instant.ofEpochMilli(now)));
             properties.put("instanceId", instanceId == null ? "" : instanceId);
-            properties.put("active", statistics.getNumberOfActiveJobs());
-            properties.put("queued", statistics.getNumberOfQueuedJobs());
-            properties.put("finished", statistics.getNumberOfFinishedJobs());
+            properties.put(KEY_ACTIVE, statistics.getNumberOfActiveJobs());
+            properties.put(KEY_QUEUED, statistics.getNumberOfQueuedJobs());
+            properties.put(KEY_FINISHED, statistics.getNumberOfFinishedJobs());
             properties.put("failed", statistics.getNumberOfFailedJobs());
             properties.put("cancelled", statistics.getNumberOfCancelledJobs());
             properties.put("processed", statistics.getNumberOfProcessedJobs());
@@ -150,13 +152,13 @@ public class MetricsServiceImpl implements MetricsService {
                     break;
                 }
                 ValueMap values = child.getValueMap();
-                Date timestamp = values.get("timestamp", Date.class);
+                java.util.Date timestamp = values.get("timestamp", java.util.Date.class);
                 long created = timestamp == null ? bucket : timestamp.getTime();
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("t", created);
-                row.put("active", values.get("active", 0L));
-                row.put("queued", values.get("queued", 0L));
-                row.put("finished", values.get("finished", 0L));
+                row.put(KEY_ACTIVE, values.get(KEY_ACTIVE, 0L));
+                row.put(KEY_QUEUED, values.get(KEY_QUEUED, 0L));
+                row.put(KEY_FINISHED, values.get(KEY_FINISHED, 0L));
                 row.put("failed", values.get("failed", 0L));
                 row.put("cancelled", values.get("cancelled", 0L));
                 row.put("processed", values.get("processed", 0L));

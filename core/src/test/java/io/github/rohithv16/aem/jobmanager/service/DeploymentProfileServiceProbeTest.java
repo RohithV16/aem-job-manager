@@ -58,7 +58,7 @@ class DeploymentProfileServiceProbeTest {
     }
 
     @Test
-    void aPublishInstanceIsReadOnlyAndSaysSoByTier() throws Exception {
+    void aPublishInstanceIsReadOnlyAndSaysSoByTier() {
         when(slingSettings.getRunModes()).thenReturn(Set.of("publish"));
 
         assertTrue(service.isPublish());
@@ -78,7 +78,7 @@ class DeploymentProfileServiceProbeTest {
     }
 
     @Test
-    void anAuthorInstanceAllowsWrites() throws Exception {
+    void anAuthorInstanceAllowsWrites() {
         assertFalse(service.isPublish());
         assertEquals("author", service.tierName());
         assertTrue(service.writesAllowedByTier());
@@ -137,7 +137,8 @@ class DeploymentProfileServiceProbeTest {
         Session session = mock(Session.class);
         when(session.hasPermission(anyString(), anyString())).thenReturn(false);
         when(resolver.adaptTo(Session.class)).thenReturn(session);
-        when(resolver.getResource("/libs/settings/cloudconfigs")).thenReturn(mock(Resource.class));
+        Resource cloudConfigs = mock(Resource.class);
+        when(resolver.getResource("/libs/settings/cloudconfigs")).thenReturn(cloudConfigs);
 
         DeploymentProfileService.Probe probe = service.probe();
 

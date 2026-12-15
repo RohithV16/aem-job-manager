@@ -5,7 +5,6 @@ import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.util.Json;
-import io.github.rohithv16.aem.jobmanager.audit.AuditDates;
 import org.apache.jackrabbit.JcrConstants;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
@@ -22,7 +21,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +47,11 @@ public class AuditServiceImpl implements AuditService {
 
     private static final Logger LOG = LoggerFactory.getLogger(AuditServiceImpl.class);
     private static final int SCHEMA_VERSION = 3;
+    private static final String KEY_CREATED = "created";
+    private static final String KEY_ACTOR = "actor";
+    private static final String KEY_AUTHENTICATED_AS = "authenticatedAs";
+    private static final String KEY_EFFECTIVE_USER = "effectiveUser";
+    private static final String PATH_SEPARATOR = "/";
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -62,10 +65,12 @@ public class AuditServiceImpl implements AuditService {
 
     /** F6.1/F6.3: optional so the store still writes when the metric component is absent. */
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    @SuppressWarnings("java:S3077")
     private volatile ConsoleMetrics metrics;
 
     /** F6.6: optional so a configuration that only wants the JCR store is unaffected. */
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    @SuppressWarnings("java:S3077")
     private volatile AuditSinkService sinks;
 
     /**
@@ -84,7 +89,7 @@ public class AuditServiceImpl implements AuditService {
      * side effect of adding a sink.</p>
      */
     @Override
-    public boolean record(AuditEvent event) {
+    public boolean append(AuditEvent event) {
         if (event == null) {
             return false;
         }
@@ -134,9 +139,9 @@ public class AuditServiceImpl implements AuditService {
             Map<String, Object> properties = new LinkedHashMap<>();
             properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
             properties.put("schemaVersion", (long) SCHEMA_VERSION);
-            properties.put("created", Date.from(Instant.ofEpochMilli(created)));
+            properties.put(KEY_CREATED, java.util.Date.from(Instant.ofEpochMilli(created)));
             put(properties, "action", event.action());
-            put(properties, "actor", event.actor());
+            put(properties, KEY_ACTOR, event.actor());
             put(properties, "role", event.role());
             put(properties, "jobId", event.jobId());
             put(properties, "topic", event.topic());
@@ -147,8 +152,8 @@ public class AuditServiceImpl implements AuditService {
             properties.put("durationMs", Math.max(0, event.durationMs()));
             // F7.5: both identities are first-class, not only metadata, so the audit table can
             // render an impersonated write without parsing a blob.
-            put(properties, "authenticatedAs", metadata.get("authenticatedAs"));
-            put(properties, "effectiveUser", metadata.get("effectiveUser"));
+            put(properties, KEY_AUTHENTICATED_AS, metadata.get(KEY_AUTHENTICATED_AS));
+            put(properties, KEY_EFFECTIVE_USER, metadata.get(KEY_EFFECTIVE_USER));
             if (!metadata.isEmpty()) {
                 properties.put("metadata", Json.MAPPER.writeValueAsString(metadata));
                 String requestId = metadata.get("requestId");
@@ -216,19 +221,7 @@ public class AuditServiceImpl implements AuditService {
         try {
             List<JobDtos.AuditRecord> records = new ArrayList<>();
             for (LocalDate day = normalized.from(); !day.isAfter(normalized.to()); day = day.plusDays(1)) {
-                Resource bucket = resolver.getResource(dayPath(day));
-                if (bucket == null) {
-                    continue;
-                }
-                for (Resource child : bucket.getChildren()) {
-                    if (reserved(child)) {
-                        continue;
-                    }
-                    JobDtos.AuditRecord record = map(child);
-                    if (record != null && normalized.matches(record)) {
-                        records.add(record);
-                    }
-                }
+                records.addAll(readDay(resolver, day, normalized));
             }
             records.sort(Comparator.comparingLong(JobDtos.AuditRecord::created).reversed());
             int total = records.size();
@@ -245,6 +238,24 @@ public class AuditServiceImpl implements AuditService {
         }
     }
 
+    private List<JobDtos.AuditRecord> readDay(ResourceResolver resolver, LocalDate day,
+            AuditQuery normalized) {
+        List<JobDtos.AuditRecord> found = new ArrayList<>();
+        Resource bucket = resolver.getResource(dayPath(day));
+        if (bucket == null) {
+            return found;
+        }
+        for (Resource child : bucket.getChildren()) {
+            if (!reserved(child)) {
+                JobDtos.AuditRecord entry = map(child);
+                if (entry != null && normalized.matches(entry)) {
+                    found.add(entry);
+                }
+            }
+        }
+        return found;
+    }
+
     // --- purge -----------------------------------------------------------------------------------
 
     @Override
@@ -253,61 +264,86 @@ public class AuditServiceImpl implements AuditService {
         LocalDate cutoff = AuditDates.today().minusDays(days);
         ResourceResolver resolver = retentionResolver();
         if (resolver == null) {
-            return new JobDtos.PurgeOutcome(0, 0, 0);
+            throw new AuditUnavailableException(
+                    "The audit retention store is unavailable, so the purge was not executed.");
         }
-        int deleted = 0;
-        long records = 0;
-        int failed = 0;
         try {
             Resource base = resolver.getResource(BASE_PATH);
             if (base == null) {
-                return new JobDtos.PurgeOutcome(0, 0, 0);
+                throw new AuditUnavailableException(
+                        "The audit tree is unavailable, so the purge was not executed.");
             }
             // Two phases: collect the expired day buckets while the iterators are stable, then
             // delete and prune. Deleting a day (or an emptied parent) inside getChildren() can
             // invalidate the live iterator and abort the whole purge.
-            List<String> expired = new ArrayList<>();
-            for (Resource year : base.getChildren()) {
-                for (Resource month : year.getChildren()) {
-                    for (Resource day : month.getChildren()) {
-                        LocalDate date = parseDay(year.getName(), month.getName(), day.getName());
-                        if (date != null && date.isBefore(cutoff)) {
-                            expired.add(day.getPath());
-                        }
-                    }
-                }
-            }
+            List<String> expired = collectExpiredBuckets(base, cutoff);
             java.util.Collections.sort(expired);
-            for (String path : expired) {
-                Resource day = resolver.getResource(path);
-                if (day == null) {
-                    continue;
-                }
-                long inBucket = countChildren(day);
-                try {
-                    resolver.delete(day);
-                    deleted++;
-                    records += inBucket;
-                } catch (Exception exception) {
-                    failed++;
-                    LOG.warn("Unable to delete the expired audit bucket {}", path, exception);
-                }
-            }
+            PurgeCounts counts = deleteExpiredBuckets(resolver, expired);
             pruneEmptyParents(resolver, base);
             resolver.commit();
             LOG.info("Audit retention removed {} day bucket(s) / {} record(s) older than {}; {} "
-                    + "bucket(s) failed", deleted, records, cutoff, failed);
+                    + "bucket(s) failed", counts.deleted, counts.records, cutoff, counts.failed);
+            return new JobDtos.PurgeOutcome(counts.deleted, counts.records, counts.failed);
+        } catch (AuditUnavailableException exception) {
+            resolver.revert();
+            throw exception;
         } catch (Exception exception) {
             LOG.warn("Audit retention failed", exception);
             resolver.revert();
-            return new JobDtos.PurgeOutcome(0, 0, failed);
+            throw new AuditUnavailableException(
+                    "The audit tree could not be read, so the purge did not complete.", exception);
         } finally {
             resolver.close();
         }
-        return new JobDtos.PurgeOutcome(deleted, records, failed);
     }
 
-    private void pruneEmptyParents(ResourceResolver resolver, Resource base) throws Exception {
+    private List<String> collectExpiredBuckets(Resource base, LocalDate cutoff) {
+        List<String> expired = new ArrayList<>();
+        for (Resource year : base.getChildren()) {
+            for (Resource month : year.getChildren()) {
+                for (Resource day : month.getChildren()) {
+                    LocalDate date = parseDay(year.getName(), month.getName(), day.getName());
+                    if (date != null && date.isBefore(cutoff)) {
+                        expired.add(day.getPath());
+                    }
+                }
+            }
+        }
+        return expired;
+    }
+
+    private PurgeCounts deleteExpiredBuckets(ResourceResolver resolver, List<String> expired) {
+        PurgeCounts counts = new PurgeCounts();
+        for (String path : expired) {
+            Resource day = resolver.getResource(path);
+            if (day != null) {
+                deleteBucket(resolver, path, day, counts);
+            }
+        }
+        return counts;
+    }
+
+    private static void deleteBucket(ResourceResolver resolver, String path, Resource day,
+            PurgeCounts counts) {
+        long inBucket = countChildren(day);
+        try {
+            resolver.delete(day);
+            counts.deleted++;
+            counts.records += inBucket;
+        } catch (Exception exception) {
+            counts.failed++;
+            LOG.warn("Unable to delete the expired audit bucket {}", path, exception);
+        }
+    }
+
+    private static final class PurgeCounts {
+        private int deleted;
+        private long records;
+        private int failed;
+    }
+
+    private void pruneEmptyParents(ResourceResolver resolver, Resource base)
+            throws org.apache.sling.api.resource.PersistenceException {
         List<String> emptyMonths = new ArrayList<>();
         List<String> emptyYears = new ArrayList<>();
         for (Resource year : base.getChildren()) {
@@ -336,41 +372,67 @@ public class AuditServiceImpl implements AuditService {
             return Map.of();
         }
         Map<String, Long> found = new LinkedHashMap<>();
-        int days = Math.max(1, Math.min(90, maxDays));
+        int days = Math.clamp(maxDays, 1, 90);
         LocalDate day = AuditDates.today();
         for (int index = 0; index < days && found.size() < userIds.size(); index++) {
             ResourceResolver resolver = auditResolver();
             if (resolver == null) {
-                return found;
+                throw new AuditUnavailableException(
+                        "The audit trail is unavailable, so last activity could not be read.");
             }
             try {
-                Resource bucket = resolver.getResource(dayPath(day));
+                Resource bucket = activityBucket(resolver, day);
                 if (bucket != null) {
-                    for (Resource child : bucket.getChildren()) {
-                        if (reserved(child)) {
-                            continue;
-                        }
-                        ValueMap values = child.getValueMap();
-                        Date created = values.get("created", Date.class);
-                        String actor = values.get("actor", "");
-                        String authenticatedAs = values.get("authenticatedAs", "");
-                        long millis = created == null ? 0L : created.getTime();
-                        for (String user : userIds) {
-                            boolean matches = user != null && (user.equals(actor)
-                                    || user.equals(authenticatedAs)
-                                    || (actor != null && actor.startsWith(user + " as ")));
-                            if (matches) {
-                                found.merge(user, millis, Math::max);
-                            }
-                        }
-                    }
+                    collectActivity(bucket, userIds, found);
                 }
+            } catch (AuditUnavailableException exception) {
+                throw exception;
+            } catch (RuntimeException exception) {
+                LOG.warn("Unable to read audit last activity", exception);
+                throw new AuditUnavailableException(
+                        "The audit trail could not be read, so last activity was refused.", exception);
             } finally {
                 resolver.close();
             }
             day = day.minusDays(1);
         }
         return found;
+    }
+
+    private Resource activityBucket(ResourceResolver resolver, LocalDate day) {
+        if (resolver.getResource(BASE_PATH) == null) {
+            throw new AuditUnavailableException(
+                    "The audit tree is unavailable, so last activity could not be read.");
+        }
+        return resolver.getResource(dayPath(day));
+    }
+
+    private static void collectActivity(Resource bucket, Set<String> userIds,
+            Map<String, Long> found) {
+        for (Resource child : bucket.getChildren()) {
+            if (!reserved(child)) {
+                recordUserActivity(child, userIds, found);
+            }
+        }
+    }
+
+    private static void recordUserActivity(Resource child, Set<String> userIds,
+            Map<String, Long> found) {
+        ValueMap values = child.getValueMap();
+        java.util.Date created = values.get(KEY_CREATED, java.util.Date.class);
+        String actor = values.get(KEY_ACTOR, "");
+        String authenticatedAs = values.get(KEY_AUTHENTICATED_AS, "");
+        long millis = created == null ? 0L : created.getTime();
+        for (String user : userIds) {
+            if (matchesUser(user, actor, authenticatedAs)) {
+                found.merge(user, millis, Math::max);
+            }
+        }
+    }
+
+    private static boolean matchesUser(String user, String actor, String authenticatedAs) {
+        return user != null && (user.equals(actor) || user.equals(authenticatedAs)
+                || (actor != null && actor.startsWith(user + " as ")));
     }
 
     @Override
@@ -415,9 +477,9 @@ public class AuditServiceImpl implements AuditService {
 
     private JobDtos.AuditRecord map(Resource resource) {
         ValueMap values = resource.getValueMap();
-        Date created = values.get("created", Date.class);
+        java.util.Date created = values.get(KEY_CREATED, java.util.Date.class);
         long createdMs = created == null ? nameTimestamp(resource.getName()) : created.getTime();
-        String actor = text(values, "actor", "unknown");
+        String actor = text(values, KEY_ACTOR, "unknown");
         return new JobDtos.AuditRecord(
                 resource.getName(),
                 createdMs,
@@ -432,8 +494,8 @@ public class AuditServiceImpl implements AuditService {
                 text(values, "userAgent", null),
                 values.get("durationMs", 0L),
                 metadata(values.get("metadata", String.class)),
-                text(values, "authenticatedAs", actor),
-                text(values, "effectiveUser", actor));
+                text(values, KEY_AUTHENTICATED_AS, actor),
+                text(values, KEY_EFFECTIVE_USER, actor));
     }
 
     private Map<String, String> metadata(String value) {
@@ -447,7 +509,8 @@ public class AuditServiceImpl implements AuditService {
         }
     }
 
-    private Resource ensurePath(ResourceResolver resolver, String path) throws Exception {
+    private Resource ensurePath(ResourceResolver resolver, String path)
+            throws org.apache.sling.api.resource.PersistenceException {
         Resource current = resolver.getResource(path);
         if (current != null) {
             return current;
@@ -468,27 +531,38 @@ public class AuditServiceImpl implements AuditService {
             }
         }
         for (String segment : missing) {
-            String segmentPath = parentPath + "/" + segment;
-            Resource child = resolver.getResource(segmentPath);
-            if (child == null) {
-                try {
-                    child = resolver.create(parent, segment,
-                            Map.of(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED));
-                } catch (org.apache.sling.api.resource.PersistenceException exception) {
-                    // Another writer created the same day bucket between our read and create.
-                    child = resolver.getResource(segmentPath);
-                    if (child == null) {
-                        throw exception;
-                    }
-                }
-            }
-            parent = child;
+            String segmentPath = joinPath(parentPath, segment);
+            parent = ensureSegment(resolver, parent, segmentPath, segment);
             parentPath = segmentPath;
         }
         return parent;
     }
 
-    private void pruneIfEmpty(ResourceResolver resolver, Resource resource) throws Exception {
+    private Resource ensureSegment(ResourceResolver resolver, Resource parent, String segmentPath,
+            String segment) throws org.apache.sling.api.resource.PersistenceException {
+        Resource child = resolver.getResource(segmentPath);
+        if (child != null) {
+            return child;
+        }
+        try {
+            return resolver.create(parent, segment,
+                    Map.of(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED));
+        } catch (org.apache.sling.api.resource.PersistenceException exception) {
+            // Another writer created the same day bucket between our read and create.
+            child = resolver.getResource(segmentPath);
+            if (child == null) {
+                throw exception;
+            }
+            return child;
+        }
+    }
+
+    private static String joinPath(String parentPath, String segment) {
+        return parentPath + PATH_SEPARATOR + segment;
+    }
+
+    private void pruneIfEmpty(ResourceResolver resolver, Resource resource)
+            throws org.apache.sling.api.resource.PersistenceException {
         if (resource != null && !resource.hasChildren() && !BASE_PATH.equals(resource.getPath())) {
             resolver.delete(resource);
         }

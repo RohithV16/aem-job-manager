@@ -319,6 +319,28 @@ describe('useJobs — the page chain', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(jobsMock.mock.calls.length).toBeGreaterThan(2);
   });
+
+  it('aborts an in-flight poll when the effect is torn down or the hook unmounts', async () => {
+    vi.useFakeTimers();
+    let pollSignal: AbortSignal | undefined;
+    let calls = 0;
+    jobsMock.mockImplementation(async (_params, signal) => {
+      calls += 1;
+      if (calls === 1) return page({ ids: ['job-1'], token: undefined });
+      pollSignal = signal;
+      return new Promise<ListResponse>(() => undefined);
+    });
+    const { result, unmount } = renderHook(() => useJobs({ scope: 'custom' }, 5), { wrapper });
+    await settle();
+    expect(result.current.loaded).toBe(1);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(pollSignal).toBeDefined();
+    expect(pollSignal?.aborted).toBe(false);
+
+    unmount();
+    expect(pollSignal?.aborted).toBe(true);
+  });
 });
 
 describe('useMeta — the elevation clock', () => {
@@ -350,6 +372,28 @@ describe('useMeta — the elevation clock', () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
     expect(fetchMeta).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops polling once the session has expired', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchMeta).mockResolvedValue(meta({
+      elevation: {
+        allowElevation: true, maxMinutes: 120, active: true, actor: 'admin',
+        reason: 'incident', ticket: 'INC-1', expiresAt: '2026-12-12T12:00:00Z',
+      },
+    }));
+    const { rerender } = renderHook(({ expired }: { expired: boolean }) => useMeta(expired), {
+      wrapper,
+      initialProps: { expired: false },
+    });
+    await flush();
+    expect(fetchMeta).toHaveBeenCalledTimes(1);
+
+    rerender({ expired: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(fetchMeta).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
  * directly: a console FAIL is CRITICAL, UNKNOWN is WARN (never OK), and a platform-scope row is
  * somebody else's check.
  */
+@SuppressWarnings("deprecation")
 class ConsoleHealthCheckTest {
 
     @Test

@@ -20,7 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -187,7 +186,6 @@ class QueueInspectorTest {
         assertTrue(inspector.inspect("queue3", "topic", null, null).explanation()
                 .contains("Waiting behind 1 other job"));
 
-        Queue busier = queue("queue4", false, 3, 2);
         Queue busierQueue = busy4(3, 2);
         when(jobManager.getQueue("queue4")).thenReturn(busierQueue);
         assertTrue(inspector.inspect("queue4", "topic", null, null).explanation()

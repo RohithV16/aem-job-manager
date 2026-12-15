@@ -375,6 +375,60 @@ describe('error envelopes', () => {
     vi.useRealTimers();
   });
 
+  it('keeps the timeout alive while reading a stalled response body', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const response = {
+      status: 200,
+      ok: true,
+      redirected: false,
+      statusText: 'OK',
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: () => new Promise<string>(() => undefined),
+    } as unknown as Response;
+    fetchMock.mockImplementation((_url: string, init: RequestInit) => {
+      signal = init.signal as AbortSignal;
+      return Promise.resolve(response);
+    });
+    try {
+      const api = await loadClient();
+      const pending = api.fetchJobs({});
+      const expectation = expect(pending).rejects.toMatchObject({ status: 0, code: 'REQUEST_TIMEOUT' });
+      await vi.advanceTimersByTimeAsync(api.REQUEST_TIMEOUT_MS);
+      await expectation;
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the timeout alive while reading a stalled CSRF token body', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const response = {
+      status: 200,
+      ok: true,
+      redirected: false,
+      statusText: 'OK',
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: () => new Promise<string>(() => undefined),
+    } as unknown as Response;
+    fetchMock.mockImplementation((_url: string, init: RequestInit) => {
+      signal = init.signal as AbortSignal;
+      return Promise.resolve(response);
+    });
+    try {
+      const api = await loadClient();
+      const pending = api.postAction('STOP', ['job-1'], 'why');
+      const expectation = expect(pending).rejects.toMatchObject({ status: 0, code: 'REQUEST_TIMEOUT' });
+      await vi.advanceTimersByTimeAsync(api.REQUEST_TIMEOUT_MS);
+      await expectation;
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('falls back to the status line when the body is not JSON', async () => {
     fetchMock.mockResolvedValueOnce(text('<html>Service Unavailable</html>', 503, 'Service Unavailable'));
     const api = await loadClient();

@@ -16,7 +16,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * Shared plumbing for the console API whether the endpoint is exposed as a Sling Models exporter
@@ -41,7 +46,93 @@ public final class ApiSupport {
             + "adminGroups in the AEM Job Manager OSGi configuration. Ask an administrator to add "
             + "your group to viewerGroups, or to add you to a group already listed there.";
 
+    /** Request attribute set by the filter after it has checked the rate limit for this dispatch. */
+    static final String RATE_CHECKED_ATTRIBUTE =
+            "io.github.rohithv16.aem.jobmanager.rateLimitChecked";
+
+    private static final long RATE_WINDOW_MS = 60_000L;
+    private static final int SCAN_LIMIT = 60;
+    private static final int EXPORT_LIMIT = 30;
+    private static final int WRITE_LIMIT = 30;
+    private static final Object NO_CONTEXT = new Object();
+    private static final Map<Object, Map<String, Window>> RATE_WINDOWS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private static final class Window {
+        long startedAt;
+        int count;
+    }
+
     private ApiSupport() {
+    }
+
+    /**
+     * Lightweight per-user fixed-window guard for expensive reads (job scans, statistics and
+     * metrics), CSV/attestation exports and writes. The keys are scoped to the console context so
+     * a unit test with a fresh context starts clean, and a missing context still shares a guard.
+     */
+    static void enforceRateLimit(SlingHttpServletRequest request, ConsoleContext context) {
+        if (request == null) {
+            return;
+        }
+        String userId;
+        try {
+            ResourceResolver resolver = request.getResourceResolver();
+            userId = resolver == null ? null : resolver.getUserID();
+        } catch (RuntimeException exception) {
+            return;
+        }
+        if (userId == null || userId.isBlank() || "anonymous".equals(userId)) {
+            return;
+        }
+        String category = rateCategory(request);
+        if (category == null) {
+            return;
+        }
+        int limit = switch (category) {
+            case "export" -> EXPORT_LIMIT;
+            case "write" -> WRITE_LIMIT;
+            default -> SCAN_LIMIT;
+        };
+        Object scope = context == null ? NO_CONTEXT : context;
+        Map<String, Window> buckets;
+        synchronized (RATE_WINDOWS) {
+            buckets = RATE_WINDOWS.computeIfAbsent(scope, key -> new HashMap<>());
+        }
+        long now = System.currentTimeMillis();
+        synchronized (buckets) {
+            String key = userId.toLowerCase(Locale.ROOT) + "|" + category;
+            Window window = buckets.get(key);
+            if (window == null || now - window.startedAt >= RATE_WINDOW_MS) {
+                window = new Window();
+                window.startedAt = now;
+                buckets.put(key, window);
+            }
+            window.count++;
+            if (window.count > limit) {
+                long retryAfter = Math.max(1L,
+                        (RATE_WINDOW_MS - (now - window.startedAt) + 999L) / 1000L);
+                throw new ApiException(429, "TOO_MANY_REQUESTS",
+                        "Too many requests for this user; retry after " + retryAfter + " seconds.");
+            }
+        }
+    }
+
+    private static String rateCategory(SlingHttpServletRequest request) {
+        String method = request.getMethod();
+        if (method != null && !"GET".equalsIgnoreCase(method)
+                && !"HEAD".equalsIgnoreCase(method) && !"OPTIONS".equalsIgnoreCase(method)) {
+            return "write";
+        }
+        String operation = RequestCorrelation.operationFor(request);
+        if ("export".equals(operation)) {
+            return "export";
+        }
+        if (List.of("list", "detail", "stats", "metrics", "audit", "queue", "diagnostics",
+                "explain").contains(operation)) {
+            return "scan";
+        }
+        return null;
     }
 
     public static JobDtos.Capabilities requireView(SlingHttpServletRequest request, ConsoleContext context) {
@@ -53,6 +144,9 @@ public final class ApiSupport {
             throw ApiException.unauthorized();
         }
         RequestCorrelation.begin(request, null);
+        if (!Boolean.TRUE.equals(request.getAttribute(RATE_CHECKED_ATTRIBUTE))) {
+            enforceRateLimit(request, context);
+        }
         ResourceResolver resolver = request.getResourceResolver();
         String userId = resolver == null ? null : resolver.getUserID();
         if (userId == null || "anonymous".equals(userId)) {

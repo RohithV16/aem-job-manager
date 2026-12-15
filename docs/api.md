@@ -212,7 +212,7 @@ count in a filtered-out field. See [topic-permissions.md](topic-permissions.md).
 | `from`, `to` | ISO-8601 instants |
 | `limit` | Page size, capped by `maxLimit` |
 | `cursor` | Opaque keyset cursor (`nextCursorToken`) from a previous page. Integer offsets are refused with `400`. |
-| `sort` | `created` (default), `started`, `finished`, `duration`, `state`, `topic` |
+| `sort` | `created` (default), `started`, `finished`, `duration`, `state`, `topic`. `state` puts ACTIVE first, then QUEUED, then every terminal state as one group, newest created first inside each group. |
 | `order` | `desc` (default), `asc` |
 | `includeDetails` | `true` to include phases/log/properties on every row |
 | `group` | `fingerprint` clusters identical failures (F2.4). `jobs` then holds one sample per issue and `issues` carries the groups. |

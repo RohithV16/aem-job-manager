@@ -15,6 +15,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -74,6 +76,7 @@ class AuditJobsAndSinkTest {
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.auditRetentionDays()).thenReturn(90);
+        when(audit.append(any())).thenReturn(true);
         when(audit.purge(90, "retention-task")).thenReturn(
                 new JobDtos.PurgeOutcome(2, 40L, 1));
         inject(task, "auditService", audit);
@@ -85,11 +88,31 @@ class AuditJobsAndSinkTest {
     }
 
     @Test
+    void retentionDoesNotPurgeWhenTheIntentCannotBeAudited() throws Exception {
+        AuditRetentionTask task = new AuditRetentionTask();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(audit.append(any())).thenReturn(false);
+        inject(task, "auditService", audit);
+        inject(task, "settings", settings);
+
+        task.run();
+
+        verify(audit, never()).purge(anyInt(), anyString());
+        org.mockito.ArgumentCaptor<AuditEvent> event =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(audit).append(event.capture());
+        assertEquals("INTENT", event.getValue().outcome());
+    }
+
+    @Test
     void retentionRecordsAPurgeAuditEvent() throws Exception {
         AuditRetentionTask task = new AuditRetentionTask();
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.auditRetentionDays()).thenReturn(90);
+        when(audit.append(any())).thenReturn(true);
         when(audit.purge(90, "retention-task")).thenReturn(
                 new JobDtos.PurgeOutcome(2, 40L, 1));
         inject(task, "auditService", audit);
@@ -97,16 +120,18 @@ class AuditJobsAndSinkTest {
 
         task.run();
 
-        org.mockito.ArgumentCaptor<AuditEvent> event =
+        org.mockito.ArgumentCaptor<AuditEvent> captor =
                 org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
-        verify(audit).record(event.capture());
-        assertEquals("PURGE", event.getValue().action());
-        assertEquals("retention-task", event.getValue().actor());
-        assertEquals("PARTIAL", event.getValue().outcome());
-        assertEquals("90", event.getValue().metadata().get("days"));
-        assertEquals("2", event.getValue().metadata().get("buckets"));
-        assertEquals("40", event.getValue().metadata().get("records"));
-        assertEquals("1", event.getValue().metadata().get("failed"));
+        verify(audit, times(2)).append(captor.capture());
+        assertEquals("INTENT", captor.getAllValues().get(0).outcome());
+        AuditEvent event = captor.getAllValues().get(1);
+        assertEquals("PURGE", event.action());
+        assertEquals("retention-task", event.actor());
+        assertEquals("PARTIAL", event.outcome());
+        assertEquals("90", event.metadata().get("days"));
+        assertEquals("2", event.metadata().get("buckets"));
+        assertEquals("40", event.metadata().get("records"));
+        assertEquals("1", event.metadata().get("failed"));
     }
 
     @Test
@@ -115,6 +140,7 @@ class AuditJobsAndSinkTest {
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.auditRetentionDays()).thenReturn(30);
+        when(audit.append(any())).thenReturn(true);
         when(audit.purge(anyInt(), anyString())).thenThrow(new IllegalStateException("store down"));
         inject(task, "auditService", audit);
         inject(task, "settings", settings);

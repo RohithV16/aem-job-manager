@@ -402,9 +402,10 @@ describe('the list’s own controls', () => {
   it('explains an empty window and offers to reset the filters', async () => {
     jobsMock.mockResolvedValue(listResponse({ jobs: [], summary: { ...summary, total: 0 } }));
     renderPage();
-    expect(await screen.findByRole('heading', { name: 'No jobs in this window' })).toBeInTheDocument();
+    const guidance = await screen.findByRole('heading', { name: 'No jobs in this window' });
+    const block = guidance.closest('.ajm-empty') as HTMLElement;
 
-    fireEvent.click(screen.getByRole('button', { name: /Reset filters/ }));
+    fireEvent.click(within(block).getByRole('button', { name: /Reset filters/ }));
     expect(filters().range).toBe('7d');
     expect(filters().states).toEqual([]);
   });
@@ -469,7 +470,7 @@ describe('the list’s own controls', () => {
     const dialog = screen.getByRole('dialog', { name: 'Job detail' });
     expect(dialog.closest('.ajm-dialog')?.parentElement).toBe(document.body);
     // The list is still there behind it - that is the point of the popup.
-    expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument();
+    expect(screen.getByRole('grid', { name: 'Jobs' })).toBeInTheDocument();
 
     // The escape hatch: the same job as the route's page, with the id unchanged.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Open full page' }));
@@ -512,14 +513,14 @@ describe('the list header', () => {
     expect(heading).toHaveTextContent('the last 7 days');
   });
 
-  it('prints how old the list is and how often it refreshes', async () => {
+  it('prints how old the list is and counts down to the next refresh', async () => {
     // F21: "is this view live?" was only answerable from the refresh icon's tooltip.
     jobsMock.mockResolvedValue(listResponse({
       generatedAt: new Date(Date.now() - 10_000).toISOString(),
     }));
     renderPage({ autoRefresh: 30 });
     await ready();
-    expect(await screen.findByText(/Updated \d+s ago · every 30s/)).toBeInTheDocument();
+    expect(await screen.findByText(/refresh in (19|20)s/)).toBeInTheDocument();
   });
 
   it('keeps the line in place when auto-refresh is off, and says so', async () => {
@@ -528,7 +529,7 @@ describe('the list header', () => {
     }));
     renderPage({ autoRefresh: 0 });
     await ready();
-    const line = await screen.findByText(/Updated \d+s ago · auto-refresh off/);
+    const line = await screen.findByText(/auto-refresh off/);
     expect(line).toHaveAttribute('data-liveness', 'fresh');
   });
 
@@ -538,7 +539,7 @@ describe('the list header', () => {
     }));
     renderPage({ autoRefresh: 5 });
     await ready();
-    const line = await screen.findByText(/every 5s/);
+    const line = await screen.findByText(/refresh in 0s/);
     expect(line).toHaveAttribute('data-liveness', 'stale');
     expect(line.className).toContain('ajm-liveness--stale');
   });
@@ -550,7 +551,7 @@ describe('the columns and density controls', () => {
     // `density="comfortable"`, so a hidden column and a compact row never happened.
     renderPage();
     await ready();
-    const table = () => screen.getByRole('table', { name: 'Jobs' });
+    const table = () => screen.getByRole('grid', { name: 'Jobs' });
     expect(table().querySelector('[data-col="queue"]')).not.toBeNull();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Queue' }));
@@ -569,10 +570,10 @@ describe('the columns and density controls', () => {
   it('switches density and stores it', async () => {
     renderPage();
     await ready();
-    expect(screen.getByRole('table', { name: 'Jobs' })).toHaveAttribute('data-density', 'comfortable');
+    expect(screen.getByRole('grid', { name: 'Jobs' })).toHaveAttribute('data-density', 'comfortable');
 
     fireEvent.click(screen.getByRole('radio', { name: 'Compact' }));
-    expect(screen.getByRole('table', { name: 'Jobs' })).toHaveAttribute('data-density', 'compact');
+    expect(screen.getByRole('grid', { name: 'Jobs' })).toHaveAttribute('data-density', 'compact');
     expect(window.localStorage.getItem('ajm.instance-1.density')).toBe('compact');
   });
 
@@ -582,11 +583,25 @@ describe('the columns and density controls', () => {
     renderPage();
     await ready();
 
-    const table = screen.getByRole('table', { name: 'Jobs' });
+    const table = screen.getByRole('grid', { name: 'Jobs' });
     expect(table).toHaveAttribute('data-density', 'compact');
     // The stored set is normalised: the structural columns come back, the rest stay hidden.
     expect(table.querySelector('[data-col="topic"]')).toBeNull();
     expect(table.querySelector('[data-col="actions"]')).not.toBeNull();
+  });
+
+  it('reorders columns with the move controls and stores the order', async () => {
+    renderPage();
+    await ready();
+    const headerCols = () => [...screen.getByRole('grid', { name: 'Jobs' })
+      .querySelectorAll('.ajm-table__header [role="columnheader"]')]
+      .map((header) => header.getAttribute('data-col'));
+    expect(headerCols().slice(0, 4)).toEqual(['select', 'job', 'created', 'status']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move Status up' }));
+    await waitFor(() => expect(headerCols().slice(0, 4)).toEqual(['select', 'job', 'status', 'created']));
+    const stored = JSON.parse(window.localStorage.getItem('ajm.instance-1.columns') ?? '[]') as string[];
+    expect(stored.indexOf('status')).toBeLessThan(stored.indexOf('created'));
   });
 });
 

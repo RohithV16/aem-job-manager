@@ -16,11 +16,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Optional;
@@ -52,6 +53,9 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
 
     /** The multi-value property that carries per-item completion markers. */
     public static final String APPLIED_PROPERTY = "applied";
+    private static final String KEY_STATUS = "status";
+    private static final String KEY_CREATED = "created";
+    private static final String KEY_FINGERPRINT = "fingerprint";
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -71,25 +75,30 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 return null;
             }
             ValueMap properties = node.getValueMap();
-            String status = properties.get("status", STATUS_IN_PROGRESS);
-            Date created = properties.get("created", Date.class);
+            String status = properties.get(KEY_STATUS, STATUS_IN_PROGRESS);
+            java.util.Date created = properties.get(KEY_CREATED, java.util.Date.class);
             String json = properties.get("result", String.class);
-            JobDtos.ActionResponse response = null;
-            if (json != null && !json.isBlank()) {
-                try {
-                    response = Json.MAPPER.readValue(json, JobDtos.ActionResponse.class);
-                } catch (Exception exception) {
-                    // A stored result we cannot read must not be replayed as if it were a success.
-                    LOG.warn("Stored action request {} has an unreadable result", requestId, exception);
-                }
-            }
-            return new Entry(status, properties.get("fingerprint", String.class),
+            JobDtos.ActionResponse response = parseResponse(json, requestId);
+            return new Entry(status, properties.get(KEY_FINGERPRINT, String.class),
                     created == null ? 0L : created.getTime(), response);
         } catch (RuntimeException exception) {
             LOG.warn("Unable to read action request {}", requestId, exception);
             return null;
         } finally {
             resolver.close();
+        }
+    }
+
+    private static JobDtos.ActionResponse parseResponse(String json, String requestId) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return Json.MAPPER.readValue(json, JobDtos.ActionResponse.class);
+        } catch (Exception exception) {
+            // A stored result we cannot read must not be replayed as if it were a success.
+            LOG.warn("Stored action request {} has an unreadable result", requestId, exception);
+            return null;
         }
     }
 
@@ -106,8 +115,8 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
             Resource existing = resolver.getResource(path);
             if (existing != null) {
                 ValueMap properties = existing.getValueMap();
-                String status = properties.get("status", STATUS_IN_PROGRESS);
-                Date created = properties.get("created", Date.class);
+                String status = properties.get(KEY_STATUS, STATUS_IN_PROGRESS);
+                java.util.Date created = properties.get(KEY_CREATED, java.util.Date.class);
                 boolean stale = created == null
                         || System.currentTimeMillis() - created.getTime() > STALE_CLAIM_MS;
                 // INCOMPLETE is reclaimable at once: it means the batch ran but its result was
@@ -120,42 +129,35 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 // Recover in place: keep the applied markers, restart the clock. A different
                 // fingerprint means the id was reused for another batch, so its markers belong to
                 // a different set of jobs: drop the node and start a clean claim instead.
-                String stored = properties.get("fingerprint", String.class);
+                String stored = properties.get(KEY_FINGERPRINT, String.class);
                 if (stored != null && !stored.equals(fingerprint)) {
                     resolver.delete(existing);
                     resolver.commit();
                 } else {
                     Map<String, Object> reclaim = new LinkedHashMap<>();
-                    reclaim.put("status", STATUS_IN_PROGRESS);
-                    reclaim.put("fingerprint", fingerprint);
+                    reclaim.put(KEY_STATUS, STATUS_IN_PROGRESS);
+                    reclaim.put(KEY_FINGERPRINT, fingerprint);
                     reclaim.put("action", action);
                     reclaim.put("actor", actor);
                     reclaim.put("jobCount", (long) jobCount);
-                    reclaim.put("created", Date.from(Instant.now()));
+                    reclaim.put(KEY_CREATED, java.util.Date.from(Instant.now()));
                     modify(existing, reclaim);
                     resolver.commit();
                     return true;
                 }
             }
-            Resource parent;
-            try {
-                parent = ensureParent(resolver);
-            } catch (PersistenceException exception) {
-                // The store itself is broken (missing path or ACL). That is not a conflict, and it
-                // must be loud: claim()'s caller maps a throw to 503 REQUEST_STORE_UNAVAILABLE. The
-                // session is reverted once, by the RuntimeException handler below.
-                LOG.warn("Unable to claim action request {}: the request store is not writable",
-                        requestId, exception);
-                throw new IllegalStateException("The action request store is not writable.", exception);
-            }
+            // The store itself is broken (missing path or ACL). That is not a conflict, and it
+            // must be loud: claim()'s caller maps a throw to 503 REQUEST_STORE_UNAVAILABLE. The
+            // session is reverted once, by the RuntimeException handler below.
+            Resource parent = ensureParentOrThrow(resolver, requestId);
             Map<String, Object> properties = new LinkedHashMap<>();
             properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
-            properties.put("status", STATUS_IN_PROGRESS);
-            properties.put("fingerprint", fingerprint);
+            properties.put(KEY_STATUS, STATUS_IN_PROGRESS);
+            properties.put(KEY_FINGERPRINT, fingerprint);
             properties.put("action", action);
             properties.put("actor", actor);
             properties.put("jobCount", (long) jobCount);
-            properties.put("created", Date.from(Instant.now()));
+            properties.put(KEY_CREATED, java.util.Date.from(Instant.now()));
             resolver.create(parent, requestId, properties);
             resolver.commit();
             return true;
@@ -173,11 +175,23 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
         }
     }
 
+    private Resource ensureParentOrThrow(ResourceResolver resolver, String requestId) {
+        try {
+            return ensureParent(resolver);
+        } catch (PersistenceException exception) {
+            LOG.warn("Unable to claim action request {}: the request store is not writable",
+                    requestId, exception);
+            throw new IllegalStateException("The action request store is not writable.", exception);
+        }
+    }
+
     @Override
     public Set<String> applied(String requestId) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return Set.of();
+            // Fail closed: treating an unreadable store as "nothing applied" would make a retry
+            // re-execute a whole batch that may already have been applied.
+            throw new IllegalStateException("The action request store is unavailable.");
         }
         try {
             Resource node = resolver.getResource(path(requestId));
@@ -187,39 +201,42 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
             return readApplied(node.getValueMap());
         } catch (RuntimeException exception) {
             LOG.warn("Unable to read applied markers for action request {}", requestId, exception);
-            return Set.of();
+            throw new IllegalStateException(
+                    "Unable to read the applied markers for this request.", exception);
         } finally {
             resolver.close();
         }
     }
 
     @Override
-    public void markApplied(String requestId, String jobId) {
+    public boolean markApplied(String requestId, String jobId) {
         if (jobId == null || jobId.isBlank()) {
-            return;
+            return true;
         }
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return;
+            return false;
         }
         try {
             Resource node = resolver.getResource(path(requestId));
             if (node == null) {
-                return;
+                return false;
             }
             Set<String> applied = new LinkedHashSet<>(readApplied(node.getValueMap()));
             if (!applied.add(jobId)) {
-                return;
+                return true;
             }
             Map<String, Object> properties = new LinkedHashMap<>();
             properties.put(APPLIED_PROPERTY, applied.toArray(new String[0]));
             modify(node, properties);
             resolver.commit();
+            return true;
         } catch (Exception exception) {
             // The marker is the recovery record. If it cannot be written the next reclaim may
-            // re-execute this item, so it is logged loudly rather than swallowed silently.
+            // re-execute this item, so the caller must stop the batch and fail the request.
             LOG.warn("Unable to record applied marker {} for action request {}", jobId, requestId, exception);
             resolver.revert();
+            return false;
         } finally {
             resolver.close();
         }
@@ -238,9 +255,9 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 return false;
             }
             Map<String, Object> properties = new LinkedHashMap<>();
-            properties.put("status", STATUS_COMPLETED);
+            properties.put(KEY_STATUS, STATUS_COMPLETED);
             properties.put("result", Json.MAPPER.writeValueAsString(response));
-            properties.put("completed", Date.from(Instant.now()));
+            properties.put("completed", java.util.Date.from(Instant.now()));
             modify(node, properties);
             resolver.commit();
             return true;
@@ -265,8 +282,8 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 return false;
             }
             Map<String, Object> values = new LinkedHashMap<>();
-            values.put("status", STATUS_INCOMPLETE);
-            values.put("incompleteAt", Date.from(Instant.now()));
+            values.put(KEY_STATUS, STATUS_INCOMPLETE);
+            values.put("incompleteAt", java.util.Date.from(Instant.now()));
             modify(node, values);
             resolver.commit();
             return true;
@@ -313,21 +330,23 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 return 0;
             }
             long cutoff = System.currentTimeMillis() - Math.max(60_000L, maxAgeMillis);
-            int removed = 0;
+            // Two phases: collect every expired path before deleting anything, so deleting a
+            // child cannot invalidate the live getChildren() iterator mid-sweep.
+            List<String> expired = new ArrayList<>();
             for (Resource child : base.getChildren()) {
-                ValueMap values = child.getValueMap();
                 // A request record always carries a status. A node without one is not ours (an
                 // older build wrote quarantine groups under this tree), so it is left alone.
-                if (!values.containsKey("status")) {
-                    continue;
+                if (isExpiredRequest(child.getValueMap(), cutoff)) {
+                    expired.add(child.getPath());
                 }
-                Date created = values.get("created", Date.class);
-                // No stamp means the age cannot be proven; a human decides, not the sweeper.
-                if (created == null || created.getTime() >= cutoff) {
-                    continue;
+            }
+            int removed = 0;
+            for (String path : expired) {
+                Resource child = resolver.getResource(path);
+                if (child != null) {
+                    resolver.delete(child);
+                    removed++;
                 }
-                resolver.delete(child);
-                removed++;
             }
             if (removed > 0) {
                 resolver.commit();
@@ -340,6 +359,15 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
         } finally {
             resolver.close();
         }
+    }
+
+    private static boolean isExpiredRequest(ValueMap values, long cutoff) {
+        if (!values.containsKey(KEY_STATUS)) {
+            return false;
+        }
+        java.util.Date created = values.get(KEY_CREATED, java.util.Date.class);
+        // No stamp means the age cannot be proven; a human decides, not the sweeper.
+        return created != null && created.getTime() < cutoff;
     }
 
     // --- plumbing -------------------------------------------------------------------------------
@@ -388,13 +416,13 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
         if (requests != null) {
             return requests;
         }
-        Resource var = resolver.getResource("/var");
-        if (var == null) {
+        Resource varResource = resolver.getResource("/var");
+        if (varResource == null) {
             throw new PersistenceException("/var does not exist");
         }
         Resource root = resolver.getResource("/var/aem-job-manager");
         if (root == null) {
-            root = resolver.create(var, "aem-job-manager", folder());
+            root = resolver.create(varResource, "aem-job-manager", folder());
         }
         requests = resolver.getResource(BASE_PATH);
         if (requests == null) {

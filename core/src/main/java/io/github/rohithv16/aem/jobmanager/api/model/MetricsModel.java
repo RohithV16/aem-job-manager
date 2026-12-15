@@ -7,6 +7,7 @@ import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
 import io.github.rohithv16.aem.jobmanager.config.InstanceId;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import org.apache.sling.api.SlingHttpServletRequest;
@@ -64,19 +65,26 @@ public class MetricsModel {
     private void initialize() {
         ApiSupport.noStore(response);
         try {
-            ApiSupport.requireView(request, context);
-            List<Map<String, Object>> series = metrics.snapshot();
+            JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
+            boolean topicScoped = capabilities != null && capabilities.topicPrefixes() != null;
+            // The console counters have no topic dimension. A topic-scoped caller must not receive
+            // instance-wide counters it is not allowed to see, so the series is omitted rather than
+            // filtered with a misleading subset.
+            List<Map<String, Object>> series = topicScoped ? List.of() : metrics.snapshot();
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("generatedAt", java.time.Instant.now().toString());
             body.put("apiCardinality", ConsoleMetrics.apiCardinality());
             body.put("sinkCardinality", ConsoleMetrics.sinkCardinality());
             body.put("series", series);
             Map<String, Object> sampler = new LinkedHashMap<>();
-            sampler.put("lastTick", metrics.samplerLastTick());
-            sampler.put("lastSuccess", metrics.samplerLastSuccess());
-            sampler.put("snapshotLastWrite", metrics.snapshotLastWrite());
-            sampler.put("snapshotLastFailure", metrics.snapshotLastFailure());
+            if (!topicScoped) {
+                sampler.put("lastTick", metrics.samplerLastTick());
+                sampler.put("lastSuccess", metrics.samplerLastSuccess());
+                sampler.put("snapshotLastWrite", metrics.snapshotLastWrite());
+                sampler.put("snapshotLastFailure", metrics.snapshotLastFailure());
+            }
             body.put("sampler", sampler);
+            body.put("topicScoped", topicScoped);
             body.put("info", Map.of("version", version(),
                     "tier", deployment == null ? "unknown" : deployment.tierName(),
                     "instanceId", instanceId()));

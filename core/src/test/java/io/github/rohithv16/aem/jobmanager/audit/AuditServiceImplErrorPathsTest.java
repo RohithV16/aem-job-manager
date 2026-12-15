@@ -21,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doReturn;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -40,6 +42,7 @@ import static org.mockito.Mockito.when;
  * API.
  */
 @ExtendWith(AemContextExtension.class)
+@SuppressWarnings("java:S5778")
 class AuditServiceImplErrorPathsTest {
 
     private final AemContext context = new AemContext();
@@ -83,18 +86,16 @@ class AuditServiceImplErrorPathsTest {
         when(factory.getServiceResourceResolver(any()))
                 .thenThrow(new IllegalStateException("no service user mapping"));
 
-        assertFalse(service.record(event("STOP")), "no durable row means the write must be refused");
+        assertFalse(service.append(event("STOP")), "no durable row means the write must be refused");
         AuditUnavailableException unavailable =
                 assertThrows(AuditUnavailableException.class, () -> service.query(null));
         assertTrue(unavailable.getMessage().contains("unavailable"),
                 "an unavailable audit store is fail-closed: " + unavailable.getMessage());
         assertEquals("AUDIT_UNAVAILABLE", AuditUnavailableException.CODE);
         assertEquals(0, service.count());
-        assertTrue(service.lastActivity(Set.of("admin"), 7).isEmpty());
-
-        JobDtos.PurgeOutcome purge = service.purge(30, "admin");
-        assertEquals(0, purge.buckets());
-        assertEquals(0, purge.failed());
+        assertThrows(AuditUnavailableException.class,
+                () -> service.lastActivity(Set.of("admin"), 7));
+        assertThrows(AuditUnavailableException.class, () -> service.purge(30, "admin"));
     }
 
     @Test
@@ -112,10 +113,10 @@ class AuditServiceImplErrorPathsTest {
                 throw new PersistenceException("node already exists");
             }
             return created;
-        }).when(wrapper).create(any(Resource.class), anyString(), any(Map.class));
+        }).when(wrapper).create(any(Resource.class), anyString(), any());
         when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
 
-        assertTrue(service.record(event("STOP")),
+        assertTrue(service.append(event("STOP")),
                 "losing a bucket-creation race must not refuse the audit write");
     }
 
@@ -125,7 +126,7 @@ class AuditServiceImplErrorPathsTest {
         // undid the four-way split. A blank name is a configuration fault and must fail closed.
         when(settings.auditSubservice()).thenReturn(null);
 
-        assertFalse(service.record(event("STOP")), "no resolver, no record");
+        assertFalse(service.append(event("STOP")), "no resolver, no record");
         verify(factory, never()).getServiceResourceResolver(any());
     }
 
@@ -135,14 +136,14 @@ class AuditServiceImplErrorPathsTest {
         when(factory.getServiceResourceResolver(any()))
                 .thenThrow(new IllegalStateException("no service user mapping"));
 
-        assertFalse(service.record(event("STOP")), "the write still fails, but for the real reason");
+        assertFalse(service.append(event("STOP")), "the write still fails, but for the real reason");
     }
 
     @Test
-    void anUnconfiguredEnvironmentStampIsNotWrittenIntoTheRow() throws Exception {
+    void anUnconfiguredEnvironmentStampIsNotWrittenIntoTheRow() {
         when(environment.current()).thenReturn(EnvironmentIdentity.of("", "", ""));
 
-        assertTrue(service.record(event("STOP")));
+        assertTrue(service.append(event("STOP")));
 
         Resource bucket = context.resourceResolver().getResource(bucket(LocalDate.now()));
         assertNotNull(bucket);
@@ -159,7 +160,7 @@ class AuditServiceImplErrorPathsTest {
     // --- purge ------------------------------------------------------------------------------------
 
     @Test
-    void aPurgeWithNoAuditBaseIsAZeroOutcome() {
+    void aPurgeWithNoAuditBaseFailsClosed() {
         Resource base = context.resourceResolver().getResource(AuditService.BASE_PATH);
         try {
             context.resourceResolver().delete(base);
@@ -168,11 +169,9 @@ class AuditServiceImplErrorPathsTest {
             throw new IllegalStateException(exception);
         }
 
-        JobDtos.PurgeOutcome outcome = service.purge(30, "admin");
-
-        assertEquals(0, outcome.buckets());
-        assertEquals(0, outcome.records());
-        assertEquals(0, outcome.failed());
+        AuditUnavailableException unavailable = assertThrows(AuditUnavailableException.class,
+                () -> service.purge(30, "admin"));
+        assertTrue(unavailable.getMessage().contains("unavailable"), unavailable.getMessage());
     }
 
     @Test
@@ -181,7 +180,7 @@ class AuditServiceImplErrorPathsTest {
         context.create().resource(bucket(2020, 1, 1) + "/0000000000001-abcd",
                 "jcr:primaryType", "nt:unstructured");
         ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(realResolver));
-        org.mockito.Mockito.doReturn(null).when(wrapper).getResource(bucket(2020, 1, 1));
+        doReturn(null).when(wrapper).getResource(bucket(2020, 1, 1));
         org.mockito.Mockito.doNothing().when(wrapper).close();
         when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
 
@@ -194,7 +193,7 @@ class AuditServiceImplErrorPathsTest {
     void aPurgeThatCannotDeleteABucketCountsItAsFailed() throws Exception {
         context.create().resource(bucket(2020, 1, 1), "jcr:primaryType", "sling:Folder");
         ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(realResolver));
-        org.mockito.Mockito.doThrow(new PersistenceException("delete refused"))
+        doThrow(new PersistenceException("delete refused"))
                 .when(wrapper).delete(any(Resource.class));
         org.mockito.Mockito.doNothing().when(wrapper).close();
         when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
@@ -206,15 +205,15 @@ class AuditServiceImplErrorPathsTest {
     }
 
     @Test
-    void anUnparseableDayNameIsNotTreatedAsAnExpiredBucket() throws Exception {
+    void anUnparseableDayNameIsNotTreatedAsAnExpiredBucket() {
         context.create().resource(AuditService.BASE_PATH + "/not-a-year/01/01",
                 "jcr:primaryType", "sling:Folder");
 
         JobDtos.PurgeOutcome outcome = service.purge(30, "admin");
 
         assertEquals(0, outcome.buckets(), "a malformed name is skipped, not guessed");
-        assertTrue(context.resourceResolver()
-                .getResource(AuditService.BASE_PATH + "/not-a-year/01/01") != null);
+        assertNotNull(context.resourceResolver()
+                .getResource(AuditService.BASE_PATH + "/not-a-year/01/01"));
     }
 
     @Test
@@ -232,10 +231,22 @@ class AuditServiceImplErrorPathsTest {
         verify(broken).close();
     }
 
+    @Test
+    void lastActivityThatCannotReadTheStoreFailsClosed() throws Exception {
+        ResourceResolver broken = mock(ResourceResolver.class);
+        when(broken.getResource(org.mockito.ArgumentMatchers.anyString()))
+                .thenThrow(new IllegalStateException("repository down"));
+        when(factory.getServiceResourceResolver(any())).thenReturn(broken);
+
+        assertThrows(AuditUnavailableException.class,
+                () -> service.lastActivity(Set.of("admin"), 7));
+        verify(broken).close();
+    }
+
     // --- reading rows -----------------------------------------------------------------------------
 
     @Test
-    void aRowWithUnparseableMetadataAndNoTimestampIsStillRead() throws Exception {
+    void aRowWithUnparseableMetadataAndNoTimestampIsStillRead() {
         String today = bucket(LocalDate.now());
         context.create().resource(today, "jcr:primaryType", "sling:Folder");
         context.create().resource(today + "/garbage-name",
@@ -245,17 +256,17 @@ class AuditServiceImplErrorPathsTest {
         JobDtos.AuditPage page = service.query(null);
 
         assertEquals(1, page.total());
-        JobDtos.AuditRecord record = page.records().get(0);
-        assertTrue(record.metadata().isEmpty(), "unreadable metadata is absent, never a parse error");
-        assertEquals(0L, record.created(), "a name with no timestamp is not guessed");
+        JobDtos.AuditRecord stored = page.records().get(0);
+        assertTrue(stored.metadata().isEmpty(), "unreadable metadata is absent, never a parse error");
+        assertEquals(0L, stored.created(), "a name with no timestamp is not guessed");
     }
 
     @Test
-    void theStoredRequestIdIsTruncatedToItsColumn() throws Exception {
+    void theStoredRequestIdIsTruncatedToItsColumn() {
         Map<String, String> metadata = new LinkedHashMap<>();
         metadata.put("requestId", "r".repeat(1_500));
 
-        assertTrue(service.record(new AuditEvent("STOP", "admin", "admin", "job-1", "com/acme/import",
+        assertTrue(service.append(new AuditEvent("STOP", "admin", "admin", "job-1", "com/acme/import",
                 "INTENT", "message", null, null, 0, metadata, System.currentTimeMillis())));
 
         Resource bucket = context.resourceResolver().getResource(bucket(LocalDate.now()));
@@ -274,7 +285,7 @@ class AuditServiceImplErrorPathsTest {
     private ResourceResolver delegatingResolver() {
         ResourceResolver delegate = context.resourceResolver();
         ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(delegate));
-        org.mockito.Mockito.doReturn("service").when(wrapper).getUserID();
+        doReturn("service").when(wrapper).getUserID();
         org.mockito.Mockito.doNothing().when(wrapper).close();
         return wrapper;
     }

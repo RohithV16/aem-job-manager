@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Check, X } from 'lucide-react';
 import type { ActionPlan, ActionPlanItem, ActionReason, Job, JobActionName } from '../api/types';
 import { ACTION_VERB } from '../lib/actions';
@@ -110,8 +111,7 @@ function DryRunPlan({ plan }: { plan: ActionPlan }) {
     <div
       className="ajm-plan ajm-plan--arrive"
       data-plan={`${plan.allowed}-${plan.blocked}`}
-      role="status"
-      aria-live="polite"
+      role="status" aria-live="polite"
       aria-atomic="true"
     >
       <p className="ajm-plan__summary">
@@ -233,7 +233,12 @@ export function ConfirmDialog({
     const previous = document.activeElement as HTMLElement | null;
     const focusable = () => Array.from(root.querySelectorAll<HTMLElement>(
       'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    )).filter((element) => element.offsetParent !== null);
+    )).filter((element) => {
+      if (element.hidden || element.closest('[hidden]') !== null) return false;
+      const details = element.closest('details');
+      if (details && !details.open && element.closest('summary') === null) return false;
+      return true;
+    });
     const initial = requireReason ? root.querySelector<HTMLElement>('textarea') : root.querySelector<HTMLElement>('[data-cancel]');
     (initial ?? focusable()[0])?.focus();
     const onKey = (event: KeyboardEvent) => {
@@ -256,11 +261,13 @@ export function ConfirmDialog({
         return;
       }
       const firstNode = nodes[0];
-      const lastNode = nodes[nodes.length - 1];
-      if (event.shiftKey && document.activeElement === firstNode) {
+      const lastNode = nodes.at(-1);
+      const active = document.activeElement;
+      const outside = active === root || !root.contains(active);
+      if (event.shiftKey && (outside || active === firstNode)) {
         event.preventDefault();
-        lastNode.focus();
-      } else if (!event.shiftKey && document.activeElement === lastNode) {
+        lastNode?.focus();
+      } else if (!event.shiftKey && (outside || active === lastNode)) {
         event.preventDefault();
         firstNode.focus();
       }
@@ -283,7 +290,12 @@ export function ConfirmDialog({
   const minimum = Math.max(1, minReasonLength);
   const trimmed = reason.trim();
   const reasonTooShort = requireReason && trimmed.length < minimum;
-  const needsAt = onAt !== undefined && !at;
+  const minAtMs = minAt ? new Date(minAt).getTime() : Number.NaN;
+  const atMs = at ? new Date(at).getTime() : Number.NaN;
+  const atBeforeMin = onAt !== undefined && Boolean(at)
+    && Number.isFinite(minAtMs)
+    && (!Number.isFinite(atMs) || atMs < minAtMs);
+  const needsAt = onAt !== undefined && (!at || atBeforeMin);
   const heading = subject
     ? `${confirmLabel} “${subject.topicLabel || subject.topic}” · ${shortId(subject.id)}`
     : title;
@@ -297,9 +309,9 @@ export function ConfirmDialog({
    */
   const blocked = Boolean(busy) || reasonTooShort || needsAt;
 
-  return (
+  return createPortal(
     <div
-      className="ajm-modal-backdrop"
+      className="ajm-modal-backdrop ajm-portal ajm-portal--bare"
       role="presentation"
       onMouseDown={() => {
         if (!busy) onCancel();
@@ -363,6 +375,7 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

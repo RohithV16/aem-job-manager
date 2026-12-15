@@ -55,10 +55,17 @@ public class TopicPolicy {
             // Rules exist and we could not read the caller's groups: nothing is in scope.
             return List.of();
         }
+        Set<String> normalizedGroups = new java.util.HashSet<>();
+        for (String group : groups) {
+            if (group != null) {
+                normalizedGroups.add(group.toLowerCase(java.util.Locale.ROOT));
+            }
+        }
         List<String> prefixes = new ArrayList<>();
         for (Map.Entry<String, Set<String>> rule : rules.entrySet()) {
             for (String group : rule.getValue()) {
-                if (groups.contains(group)) {
+                if (group != null
+                        && normalizedGroups.contains(group.toLowerCase(java.util.Locale.ROOT))) {
                     prefixes.add(rule.getKey());
                     break;
                 }

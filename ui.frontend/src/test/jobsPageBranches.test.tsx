@@ -6,6 +6,7 @@ import type {
   ActionResponse, ListResponse, Meta, QuarantineRecord, ScheduledJob, Summary,
 } from '../api/types';
 import { JobsPage } from '../components/JobsPage';
+import { localDateTimeInput } from '../lib/format';
 import { defaultFilters, type Filters } from '../lib/urlState';
 import { capabilities, job } from './fixtures';
 
@@ -217,8 +218,8 @@ describe('banners for a payload that needs explaining', () => {
     }));
     renderPage();
     const banner = await screen.findByText('The window was capped.');
-    expect(banner.closest('[role="status"]')).toHaveTextContent('Narrow the filters to see the rest.');
-    expect(screen.getByRole('table', { name: 'Jobs' })).toHaveAttribute('aria-rowcount');
+    expect(banner.closest('[aria-live="polite"]')).toHaveTextContent('Narrow the filters to see the rest.');
+    expect(screen.getByRole('grid', { name: 'Jobs' })).toHaveAttribute('aria-rowcount');
   });
 
   it('names the server’s warning when the window was capped for a reason', async () => {
@@ -578,7 +579,7 @@ describe('the confirm dialog’s copy for each action', () => {
     const at = within(dialog).getByLabelText(/Run at|when/i);
     // The minimum is a local datetime-local value, not a UTC ISO slice.
     expect(at).toHaveAttribute('min', expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/));
-    const when = new Date(Date.now() + 3_600_000).toISOString().slice(0, 16);
+    const when = localDateTimeInput(Date.now() + 3_600_000);
     fireEvent.change(at, { target: { value: when } });
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'later tonight' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Schedule' }));

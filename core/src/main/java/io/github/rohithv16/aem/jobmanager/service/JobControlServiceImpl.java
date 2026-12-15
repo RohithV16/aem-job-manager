@@ -53,6 +53,13 @@ public class JobControlServiceImpl implements JobControlService {
 
     private static final Logger LOG = LoggerFactory.getLogger(JobControlServiceImpl.class);
 
+    private static final String OUTCOME_ERROR = "ERROR";
+    private static final String OUTCOME_FORBIDDEN = "FORBIDDEN";
+    private static final String OUTCOME_NOT_FOUND = "NOT_FOUND";
+    private static final String KEY_POLICY_REASON = "policyReason";
+    private static final String ACTION_REQUEUE = "REQUEUE";
+    private static final String KEY_ROOT_JOB_ID = "rootJobId";
+
     /** Outcomes where our call took effect (or was accepted) and the job is accounted for. */
     private static final Set<String> APPLIED = Set.of(
             "STOPPED", "STOP_REQUESTED", "CANCELLED_OTHER", "RETRIED", "REMOVED", "REQUEUED",
@@ -62,16 +69,22 @@ public class JobControlServiceImpl implements JobControlService {
             "ALREADY_APPLIED");
     /** Outcomes where nothing was mutated: refused before the write, or nothing left to act on. */
     private static final Set<String> SKIPPED = Set.of(
-            "NOT_FOUND", "VANISHED", "FORBIDDEN", "CONFLICT");
-    /** Outcomes where the action was attempted and failed. Anything unknown lands here too. */
-    private static final Set<String> FAILED = Set.of("ERROR", "NOT_REMOVED");
-
+            OUTCOME_NOT_FOUND, "VANISHED", OUTCOME_FORBIDDEN, "CONFLICT");
     /** How long a stop is observed before the outcome is downgraded to STOP_REQUESTED. */
     static final long STOP_OBSERVE_MS = 500L;
     private static final long STOP_POLL_MS = 25L;
 
     private static final Pattern REQUEST_ID = Pattern.compile(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+
+    /** Striped locks that serialize the requeue duplicate check and clone creation. */
+    private static final Object[] REQUEUE_LOCKS = new Object[64];
+
+    static {
+        for (int index = 0; index < REQUEUE_LOCKS.length; index++) {
+            REQUEUE_LOCKS[index] = new Object();
+        }
+    }
 
     @Reference
     private JobManager jobManager;
@@ -150,10 +163,10 @@ public class JobControlServiceImpl implements JobControlService {
         // without parsing an English sentence.
         JobActionPolicy.Decision gate = JobActionPolicy.gate(action, capabilities, settings);
         if (!gate.allowed()) {
-            Map<String, String> metadata = elevationMetadata(Map.of("policyReason", gate.reason()), context.actor());
+            Map<String, String> metadata = elevationMetadata(Map.of(KEY_POLICY_REASON, gate.reason()), context.actor());
             withRequest(metadata, context);
-            audit.record(new AuditEvent(action.name(), context.actor(), context.role(), null, null,
-                    "FORBIDDEN", JobActionPolicy.message(gate), context.remoteIp(),
+            audit.append(new AuditEvent(action.name(), context.actor(), context.role(), null, null,
+                    OUTCOME_FORBIDDEN, JobActionPolicy.message(gate), context.remoteIp(),
                     context.userAgent(), 0, metadata, System.currentTimeMillis()));
             throw new ApiException(403, gate.reason(), JobActionPolicy.message(gate));
         }
@@ -189,8 +202,9 @@ public class JobControlServiceImpl implements JobControlService {
                 return replayOrRefuse(requestId, fingerprint);
             }
         }
-        JobDtos.ActionResponse response = apply(action, jobIds, reason, capabilities, context,
-                scheduledAt, requestId, alreadyApplied);
+        JobDtos.ActionResponse response = apply(
+                new ApplySpec(action, jobIds, reason, scheduledAt, requestId, alreadyApplied),
+                capabilities, context);
         if (requestId != null && !requestStore.complete(requestId, response)) {
             // The batch was applied but its result was not stored. Reporting success would leave an
             // IN_PROGRESS claim that is later reclaimed and replayed as if nothing had run, so the
@@ -226,27 +240,31 @@ public class JobControlServiceImpl implements JobControlService {
                 "An identical request is still being applied; retry once it completes.");
     }
 
-    private JobDtos.ActionResponse apply(JobActionPolicy.Action action, List<String> jobIds, String reason,
-                                         JobDtos.Capabilities capabilities, AuditContext context,
-                                         Instant scheduledAt, String requestId,
-                                         Set<String> alreadyApplied) {
+    private record ApplySpec(JobActionPolicy.Action action, List<String> jobIds, String reason,
+                             Instant scheduledAt, String requestId, Set<String> alreadyApplied) {
+    }
+
+    private JobDtos.ActionResponse apply(ApplySpec spec, JobDtos.Capabilities capabilities,
+                                         AuditContext context) {
         // STOP is a request, not a transition. Observing each stop as it is issued costs the
         // servlet thread STOP_OBSERVE_MS per id - a 25-job bulk stop held the thread for 12.5 s.
         // So the whole batch is issued first, then observed once, against one total budget.
-        if (action == JobActionPolicy.Action.STOP) {
-            return summarize(stopBatch(jobIds, reason, capabilities, context, requestId, alreadyApplied));
+        if (spec.action() == JobActionPolicy.Action.STOP) {
+            return summarize(stopBatch(spec.jobIds(), spec.reason(), capabilities, context,
+                    spec.requestId(), spec.alreadyApplied()));
         }
-        List<JobDtos.ActionOutcome> results = new ArrayList<>(jobIds.size());
-        for (String jobId : jobIds) {
-            if (alreadyApplied.contains(jobId)) {
-                results.add(alreadyAppliedOutcome(action, jobId, reason, context));
+        List<JobDtos.ActionOutcome> results = new ArrayList<>(spec.jobIds().size());
+        for (String jobId : spec.jobIds()) {
+            if (spec.alreadyApplied().contains(jobId)) {
+                results.add(alreadyAppliedOutcome(spec.action(), jobId, spec.reason(), context));
                 continue;
             }
-            results.add(executeOne(action, jobId, reason, capabilities, context, scheduledAt));
+            results.add(executeOne(spec.action(), jobId, spec.reason(), capabilities, context,
+                    spec.scheduledAt()));
             // The marker is written per item, as it finishes, so a reclaim after a dead pod skips
             // exactly the items that were executed - not the whole batch.
-            if (requestId != null && APPLIED.contains(results.get(results.size() - 1).outcome())) {
-                requestStore.markApplied(requestId, jobId);
+            if (spec.requestId() != null && APPLIED.contains(results.get(results.size() - 1).outcome())) {
+                recordAppliedOrFail(spec.requestId(), jobId);
             }
         }
         return summarize(results);
@@ -270,16 +288,52 @@ public class JobControlServiceImpl implements JobControlService {
         }
         boolean success = applied == results.size();
         String message = success
-                ? applied + " job" + (applied == 1 ? "" : "s") + " updated."
-                        + (pending ? " " + countPending(results) + " stop request"
-                        + (countPending(results) == 1 ? "" : "s") + " still pending." : "")
-                : applied + " of " + results.size() + " job" + (results.size() == 1 ? "" : "s")
-                        + " updated"
-                        + (skipped > 0 ? ", " + skipped + " skipped" : "")
-                        + (failed > 0 ? ", " + failed + " failed" : "")
-                        + ".";
+                ? successMessage(applied, results, pending)
+                : partialMessage(applied, results.size(), skipped, failed);
         return new JobDtos.ActionResponse(List.copyOf(results), success, message,
                 new JobDtos.ActionSummary(applied, skipped, failed), false);
+    }
+
+    private static String successMessage(int applied, List<JobDtos.ActionOutcome> results,
+            boolean pending) {
+        String base = applied + " job" + plural(applied) + " updated.";
+        if (!pending) {
+            return base;
+        }
+        long count = countPending(results);
+        return base + " " + count + " stop request" + plural(count) + " still pending.";
+    }
+
+    private static String partialMessage(int applied, int total, int skipped, int failed) {
+        StringBuilder message = new StringBuilder();
+        message.append(applied).append(" of ").append(total).append(" job").append(plural(total))
+                .append(" updated");
+        if (skipped > 0) {
+            message.append(", ").append(skipped).append(" skipped");
+        }
+        if (failed > 0) {
+            message.append(", ").append(failed).append(" failed");
+        }
+        return message.append('.').toString();
+    }
+
+    private static String plural(long count) {
+        return count == 1 ? "" : "s";
+    }
+
+    /**
+     * Persists one applied-item marker. A false return means the retry record is incomplete, so the
+     * batch stops immediately and the request fails with 503 instead of executing more items whose
+     * markers would also be missing.
+     */
+    private void recordAppliedOrFail(String requestId, String jobId) {
+        if (requestStore.markApplied(requestId, jobId)) {
+            return;
+        }
+        requestStore.markIncomplete(requestId);
+        throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                "The action was applied but its progress could not be recorded. Retry with the "
+                        + "same requestId: jobs that already ran will be skipped, not repeated.");
     }
 
     /**
@@ -319,7 +373,7 @@ public class JobControlServiceImpl implements JobControlService {
             throw exception;
         } catch (RuntimeException exception) {
             LOG.warn("Job action {} failed for {}", action, jobId, exception);
-            return finish(action.name(), jobId, job, "ERROR", safeMessage(exception), null, false, reason,
+            return finish(action.name(), jobId, job, OUTCOME_ERROR, safeMessage(), null, false, reason,
                     context, started);
         }
     }
@@ -334,7 +388,7 @@ public class JobControlServiceImpl implements JobControlService {
         // Ids go stale the instant a list renders: re-resolve, never trust the cached row.
         Job job = jobManager.getJobById(jobId);
         if (job == null) {
-            return new Prepared(null, finish(action.name(), jobId, null, "NOT_FOUND",
+            return new Prepared(null, finish(action.name(), jobId, null, OUTCOME_NOT_FOUND,
                     "The job is no longer available.", null, false, reason, context, started,
                     JobActionPolicy.NOT_FOUND, null, false));
         }
@@ -343,7 +397,7 @@ public class JobControlServiceImpl implements JobControlService {
         boolean outOfScope = capabilities != null
                 && !TopicPolicy.allows(capabilities.topicPrefixes(), job.getTopic());
         if (catalog.isHidden(job.getTopic()) || outOfScope) {
-            return new Prepared(null, finish(action.name(), jobId, null, "NOT_FOUND",
+            return new Prepared(null, finish(action.name(), jobId, null, OUTCOME_NOT_FOUND,
                     "The job is not available in this console.", null, false, reason, context,
                     started, JobActionPolicy.NOT_FOUND, null, false));
         }
@@ -357,7 +411,7 @@ public class JobControlServiceImpl implements JobControlService {
             String outcome = switch (decision.reason()) {
                 case JobActionPolicy.OOTB_PROTECTED, JobActionPolicy.READ_ONLY,
                      JobActionPolicy.ROLE_TOO_LOW, JobActionPolicy.ACTION_DISABLED,
-                     JobActionPolicy.TOPIC_NOT_PERMITTED -> "FORBIDDEN";
+                     JobActionPolicy.TOPIC_NOT_PERMITTED -> OUTCOME_FORBIDDEN;
                 default -> "CONFLICT";
             };
             return new Prepared(job, finish(action.name(), jobId, job, outcome,
@@ -396,24 +450,24 @@ public class JobControlServiceImpl implements JobControlService {
             String jobId = jobIds.get(index);
             if (alreadyApplied.contains(jobId)) {
                 results.set(index, alreadyAppliedOutcome(JobActionPolicy.Action.STOP, jobId, reason, context));
-                continue;
-            }
-            long started = System.currentTimeMillis();
-            try {
-                Prepared prepared = prepare(JobActionPolicy.Action.STOP, jobId, reason, capabilities,
-                        context, started);
-                if (prepared.outcome() != null) {
-                    results.set(index, prepared.outcome());
-                    continue;
+            } else {
+                long started = System.currentTimeMillis();
+                try {
+                    Prepared prepared = prepare(JobActionPolicy.Action.STOP, jobId, reason, capabilities,
+                            context, started);
+                    if (prepared.outcome() != null) {
+                        results.set(index, prepared.outcome());
+                    } else {
+                        jobManager.stopJobById(jobId);
+                        pending.add(new PendingStop(index, prepared.job(), started));
+                    }
+                } catch (ApiException exception) {
+                    throw exception;
+                } catch (RuntimeException exception) {
+                    LOG.warn("Job action STOP failed for {}", jobId, exception);
+                    results.set(index, finish("STOP", jobId, null, OUTCOME_ERROR, safeMessage(), null,
+                            false, reason, context, started));
                 }
-                jobManager.stopJobById(jobId);
-                pending.add(new PendingStop(index, prepared.job(), started));
-            } catch (ApiException exception) {
-                throw exception;
-            } catch (RuntimeException exception) {
-                LOG.warn("Job action STOP failed for {}", jobId, exception);
-                results.set(index, finish("STOP", jobId, null, "ERROR", safeMessage(exception), null,
-                        false, reason, context, started));
             }
         }
         observeStops(pending, results, reason, context, requestId);
@@ -429,42 +483,69 @@ public class JobControlServiceImpl implements JobControlService {
                               String reason, AuditContext context, String requestId) {
         long deadline = System.currentTimeMillis() + STOP_OBSERVE_MS;
         while (!pending.isEmpty() && System.currentTimeMillis() < deadline) {
-            for (Iterator<PendingStop> iterator = pending.iterator(); iterator.hasNext(); ) {
-                PendingStop item = iterator.next();
-                Job after = jobManager.getJobById(item.job().getId());
-                if (after == null) {
-                    results.set(item.index(), stopVanished(item, reason, context));
-                    iterator.remove();
-                    continue;
-                }
-                item.lastSeen(JobMapper.rawState(after));
-                if (after.getJobState() == Job.JobState.STOPPED) {
-                    results.set(item.index(), stopStopped(item, reason, context));
-                    iterator.remove();
-                } else if (JobMapper.terminal(after)) {
-                    results.set(item.index(), stopCancelledOther(item, reason, context));
-                    iterator.remove();
-                }
-            }
-            if (!pending.isEmpty() && System.currentTimeMillis() < deadline) {
-                try {
-                    Thread.sleep(STOP_POLL_MS);
-                } catch (InterruptedException exception) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
+            pollRound(pending, results, reason, context);
+            if (!pending.isEmpty() && System.currentTimeMillis() < deadline && !pollAgain(deadline)) {
+                break;
             }
         }
         for (PendingStop item : pending) {
             results.set(item.index(), stopRequested(item, reason, context));
         }
-        if (requestId != null) {
-            for (JobDtos.ActionOutcome result : results) {
-                if (result != null && APPLIED.contains(result.outcome())) {
-                    // Only a mutation is a marker: a refused or missing job must stay retryable,
-                    // otherwise a transient ERROR replays as "already applied".
-                    requestStore.markApplied(requestId, result.jobId());
-                }
+        recordStopMarkers(requestId, results);
+    }
+
+    private void pollRound(List<PendingStop> pending, List<JobDtos.ActionOutcome> results,
+                           String reason, AuditContext context) {
+        Iterator<PendingStop> iterator = pending.iterator();
+        while (iterator.hasNext()) {
+            PendingStop item = iterator.next();
+            if (pollStop(item, results, reason, context)) {
+                iterator.remove();
+            }
+        }
+    }
+
+    private boolean pollStop(PendingStop item, List<JobDtos.ActionOutcome> results, String reason,
+                             AuditContext context) {
+        Job after = jobManager.getJobById(item.job().getId());
+        if (after == null) {
+            results.set(item.index(), stopVanished(item, reason, context));
+            return true;
+        }
+        item.lastSeen(JobMapper.rawState(after));
+        if (after.getJobState() == Job.JobState.STOPPED) {
+            results.set(item.index(), stopStopped(item, reason, context));
+            return true;
+        }
+        if (JobMapper.terminal(after)) {
+            results.set(item.index(), stopCancelledOther(item, reason, context));
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean pollAgain(long deadline) {
+        if (System.currentTimeMillis() >= deadline) {
+            return false;
+        }
+        try {
+            Thread.sleep(STOP_POLL_MS);
+            return true;
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private void recordStopMarkers(String requestId, List<JobDtos.ActionOutcome> results) {
+        if (requestId == null) {
+            return;
+        }
+        for (JobDtos.ActionOutcome result : results) {
+            if (result != null && APPLIED.contains(result.outcome())) {
+                // Only a mutation is a marker: a refused or missing job must stay retryable,
+                // otherwise a transient ERROR replays as "already applied".
+                recordAppliedOrFail(requestId, result.jobId());
             }
         }
     }
@@ -538,7 +619,7 @@ public class JobControlServiceImpl implements JobControlService {
     private JobDtos.ActionOutcome retry(Job job, String reason, AuditContext context, long started) {
         Job retried = jobManager.retryJobById(job.getId());
         if (retried == null) {
-            return finish("RETRY", job.getId(), job, "ERROR",
+            return finish("RETRY", job.getId(), job, OUTCOME_ERROR,
                     "The job manager did not accept the retry.", null, false, reason, context, started);
         }
         return finish("RETRY", job.getId(), job, "RETRIED", "The job was queued for another attempt.",
@@ -569,23 +650,33 @@ public class JobControlServiceImpl implements JobControlService {
         properties.put(JobLineage.REQUEUED_BY, context.actor());
         properties.put(JobLineage.REQUEUED_AT, Instant.now().toString());
         properties.put(JobLineage.ROOT_JOB_ID, rootJobId);
-        Job existing = lineage == null ? null : lineage.cloneOf(job);
-        if (existing != null) {
-            return finish("REQUEUE", job.getId(), job, "ALREADY_REQUEUED",
-                    "This job was already requeued as " + existing.getId()
-                            + "; no second clone was created.", existing.getId(), true, reason,
+        // Check-then-create is a race: two concurrent requeues of the same job could both see no
+        // clone and each create one. Serialize the whole guard + create per source job id.
+        synchronized (requeueLock(job.getId())) {
+            Job existing = lineage == null ? null : lineage.cloneOf(job);
+            if (existing != null) {
+                return finish(ACTION_REQUEUE, job.getId(), job, "ALREADY_REQUEUED",
+                        "This job was already requeued as " + existing.getId()
+                                + "; no second clone was created.", existing.getId(), true, reason,
+                        context, started, JobActionPolicy.OK, null, false,
+                        Map.of(KEY_ROOT_JOB_ID, rootJobId, "reused", "true"));
+            }
+            Job created = jobManager.createJob(job.getTopic()).properties(properties).add();
+            if (created == null) {
+                return finish(ACTION_REQUEUE, job.getId(), job, OUTCOME_ERROR,
+                        "The job manager did not create a new job.", null, false, reason, context,
+                        started);
+            }
+            return finish(ACTION_REQUEUE, job.getId(), job, "REQUEUED",
+                    "A new job was created with the same properties.", created.getId(), true, reason,
                     context, started, JobActionPolicy.OK, null, false,
-                    Map.of("rootJobId", rootJobId, "reused", "true"));
+                    Map.of(KEY_ROOT_JOB_ID, rootJobId));
         }
-        Job created = jobManager.createJob(job.getTopic()).properties(properties).add();
-        if (created == null) {
-            return finish("REQUEUE", job.getId(), job, "ERROR",
-                    "The job manager did not create a new job.", null, false, reason, context, started);
-        }
-        return finish("REQUEUE", job.getId(), job, "REQUEUED",
-                "A new job was created with the same properties.", created.getId(), true, reason,
-                context, started, JobActionPolicy.OK, null, false,
-                Map.of("rootJobId", rootJobId));
+    }
+
+    private static Object requeueLock(String jobId) {
+        int hash = jobId == null ? 0 : jobId.hashCode();
+        return REQUEUE_LOCKS[Math.floorMod(hash, REQUEUE_LOCKS.length)];
     }
 
     /**
@@ -615,12 +706,12 @@ public class JobControlServiceImpl implements JobControlService {
             info = null;
         }
         if (info == null) {
-            return finish("SCHEDULE", job.getId(), job, "ERROR",
+            return finish("SCHEDULE", job.getId(), job, OUTCOME_ERROR,
                     "The job manager did not accept the schedule.", null, false, reason, context,
                     started);
         }
         Map<String, String> extra = new java.util.LinkedHashMap<>();
-        extra.put("rootJobId", rootJobId);
+        extra.put(KEY_ROOT_JOB_ID, rootJobId);
         extra.put("scheduledAt", at.toString());
         return finish("SCHEDULE", job.getId(), job, "SCHEDULED",
                 "Scheduled to run at " + at + ". A scheduled job is an announcement, not a guarantee: "
@@ -702,23 +793,24 @@ public class JobControlServiceImpl implements JobControlService {
                                          AuditContext context, long started) {
         Map<String, String> metadata = new LinkedHashMap<>();
         metadata.put("reason", reason);
-        metadata.put("policyReason", JobActionPolicy.OK);
+        metadata.put(KEY_POLICY_REASON, JobActionPolicy.OK);
         // H3: a write made while a break-glass grant was live names that grant, so an auditor can
         // tell it from an ordinary write without correlating timestamps.
         withElevation(metadata, context.actor());
         withRequest(metadata, context);
-        boolean recorded = audit.record(new AuditEvent(action, context.actor(), context.role(), job.getId(),
+        boolean recorded = audit.append(new AuditEvent(action, context.actor(), context.role(), job.getId(),
                 job.getTopic(), "INTENT", "Action accepted for execution.", context.remoteIp(),
                 context.userAgent(), System.currentTimeMillis() - started, metadata,
                 System.currentTimeMillis()));
         if (recorded) {
             return null;
         }
-        return new JobDtos.ActionOutcome(job.getId(), action, "ERROR",
+        return new JobDtos.ActionOutcome(job.getId(), action, OUTCOME_ERROR,
                 "The audit store is unavailable; the action was not executed.", null, false, false,
                 JobActionPolicy.OK, JobMapper.state(job), null, false);
     }
 
+    @SuppressWarnings("java:S107")
     private JobDtos.ActionOutcome finish(String action, String jobId, Job job, String outcome, String message,
                                          String newJobId, boolean verified, String reason,
                                          AuditContext context, long started) {
@@ -726,6 +818,7 @@ public class JobControlServiceImpl implements JobControlService {
                 JobActionPolicy.OK);
     }
 
+    @SuppressWarnings("java:S107")
     private JobDtos.ActionOutcome finish(String action, String jobId, Job job, String outcome, String message,
                                          String newJobId, boolean verified, String reason,
                                          AuditContext context, long started, String policyReason) {
@@ -742,6 +835,7 @@ public class JobControlServiceImpl implements JobControlService {
      * @param pending       true only when the job manager accepted the request but the job has not
      *                      transitioned yet.
      */
+    @SuppressWarnings("java:S107")
     private JobDtos.ActionOutcome finish(String action, String jobId, Job job, String outcome, String message,
                                          String newJobId, boolean verified, String reason,
                                          AuditContext context, long started, String policyReason,
@@ -754,13 +848,14 @@ public class JobControlServiceImpl implements JobControlService {
      * @param extra additional audit metadata (lineage, schedule timestamp). It is merged after the
      *              standard keys, so a caller cannot overwrite the reason or the previous state.
      */
+    @SuppressWarnings("java:S107")
     private JobDtos.ActionOutcome finish(String action, String jobId, Job job, String outcome, String message,
                                          String newJobId, boolean verified, String reason,
                                          AuditContext context, long started, String policyReason,
                                          String observedState, boolean pending, Map<String, String> extra) {
         Map<String, String> metadata = new LinkedHashMap<>();
         metadata.put("reason", reason);
-        metadata.put("policyReason", policyReason);
+        metadata.put(KEY_POLICY_REASON, policyReason);
         if (newJobId != null) {
             metadata.put("newJobId", newJobId);
         }
@@ -776,7 +871,7 @@ public class JobControlServiceImpl implements JobControlService {
         }
         withElevation(metadata, context.actor());
         withRequest(metadata, context);
-        boolean recorded = audit.record(new AuditEvent(action, context.actor(), context.role(), jobId,
+        boolean recorded = audit.append(new AuditEvent(action, context.actor(), context.role(), jobId,
                 job == null ? null : job.getTopic(), outcome, message, context.remoteIp(), context.userAgent(),
                 System.currentTimeMillis() - started, metadata, System.currentTimeMillis()));
         return new JobDtos.ActionOutcome(jobId, action, outcome, message, newJobId, verified, recorded,
@@ -859,7 +954,7 @@ public class JobControlServiceImpl implements JobControlService {
      * already carried into the audit record by {@code finish}), but it is not returned to the
      * caller: it can contain class names and repository paths that a viewer has no need to see.
      */
-    private String safeMessage(RuntimeException exception) {
+    private static String safeMessage() {
         return "The action failed unexpectedly. The failure was logged and recorded in the audit "
                 + "trail; check the AEM error log for details.";
     }

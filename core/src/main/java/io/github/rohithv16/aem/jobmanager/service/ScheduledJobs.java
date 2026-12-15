@@ -5,7 +5,6 @@ import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.Date;
 import java.util.List;
 
 /**
@@ -21,18 +20,14 @@ import java.util.List;
  */
 public interface ScheduledJobs {
 
-    List<JobDtos.ScheduledJob> list();
-
-    JobDtos.ScheduledPage listPage();
-
     /**
      * The page narrowed to the schedules whose topic the caller may see. {@code topicPrefixes} is
      * {@code null} for an unrestricted caller; the implementation applies
      * {@link io.github.rohithv16.aem.jobmanager.security.TopicPolicy#allows(List, String)}.
+     *
+     * @throws IllegalStateException when the scheduled jobs store cannot be read
      */
-    default JobDtos.ScheduledPage listPage(List<String> topicPrefixes) {
-        return listPage();
-    }
+    JobDtos.ScheduledPage listPage(List<String> topicPrefixes);
 
     /**
      * Cancels one schedule by id, or every schedule for a topic.
@@ -48,7 +43,7 @@ public interface ScheduledJobs {
      * The opaque id for a schedule. Topic + next execution is unique per scheduled job: Sling
      * permits several schedules for one topic and they can only be told apart by their next run.
      */
-    public static String id(String topic, Date next) {
+    public static String id(String topic, java.util.Date next) {
         if (topic == null) {
             return null;
         }

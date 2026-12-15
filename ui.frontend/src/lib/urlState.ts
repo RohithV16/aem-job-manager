@@ -1,5 +1,5 @@
 import type { StateFilter } from '../api/types';
-import { FILTERS_KEY, TAB_KEY, readStored, writeStored } from './storage';
+import { FILTERS_KEY, SORT_DEFAULT_KEY, TAB_KEY, readRaw, readStored, writeRaw, writeStored } from './storage';
 
 export type Range = '1h' | '6h' | '24h' | '7d' | 'all';
 
@@ -52,8 +52,10 @@ export const defaultFilters: Filters = {
   owner: '',
   slaOnly: false,
   group: '',
-  sort: 'created',
-  order: 'desc',
+  // Active first, then queued, then the terminal states: the list is a triage queue, not a
+  // chronological feed, so status order is the default until the operator picks another sort.
+  sort: 'state',
+  order: 'asc',
   pageSize: 0,
   triage: '',
 };
@@ -192,7 +194,20 @@ export function coerceFilters(value: unknown): Filters {
  */
 export function readFilters(): Filters {
   const stored = readStored<unknown>(FILTERS_KEY);
-  return stored === null ? defaultFilters : coerceFilters(stored);
+  if (stored === null) return defaultFilters;
+  const filters = coerceFilters(stored);
+  // The default sort used to be newest-first; a browser that still holds that default would keep
+  // showing a scrambled status mix after the change. Move it once, and leave any later explicit
+  // "Newest first" choice alone.
+  if (readRaw(SORT_DEFAULT_KEY) !== '1') {
+    writeRaw(SORT_DEFAULT_KEY, '1');
+    if (filters.sort === 'created' && filters.order === 'desc') {
+      const migrated = { ...filters, sort: defaultFilters.sort, order: defaultFilters.order };
+      writeFilters(migrated);
+      return migrated;
+    }
+  }
+  return filters;
 }
 
 /**

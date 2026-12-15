@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import {
   DEFAULT_TAB,
+  adoptStoredState,
   defaultRoute,
   encodeJobId,
   normalizeJobId,
@@ -12,7 +13,7 @@ import {
   useRoute,
   type RouteState,
 } from '../lib/route';
-import { defaultFilters, writeFilters, writeTab } from '../lib/urlState';
+import { defaultFilters, readTab, writeFilters, writeTab } from '../lib/urlState';
 
 /**
  * F3.1 (L6): the pure half of the route contract.
@@ -39,6 +40,40 @@ describe('route contract', () => {
 
   it('parses an empty address into the default route', () => {
     expect(parseRoute('')).toEqual(defaultRoute);
+  });
+
+  it('forces the jobs tab whenever a job id is in the address bar', () => {
+    writeTab('audit');
+    expect(parseRoute('?job=job-1').tab).toBe(DEFAULT_TAB);
+    expect(parseRoute('?job=job-1', { fromHistory: true, tab: 'audit' }).tab).toBe(DEFAULT_TAB);
+
+    const { result } = renderHook(() => useRoute());
+    expect(result.current.route.tab).toBe('audit');
+    window.history.pushState(null, '', '/content/aem-job-manager/dashboard.html?job=job-1');
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+    expect(result.current.route.tab).toBe(DEFAULT_TAB);
+    expect(result.current.route.jobId).toBe('job-1');
+  });
+
+  it('migrates a legacy #/jobs fragment over a stored non-jobs tab', () => {
+    writeTab('audit');
+    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html#/jobs');
+
+    expect(adoptStoredState().tab).toBe(DEFAULT_TAB);
+    expect(readTab()).toBe(DEFAULT_TAB);
+  });
+
+  it('still returns jobs for a legacy #/jobs fragment when storage refuses writes', () => {
+    writeTab('audit');
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota exceeded');
+    });
+    try {
+      window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html#/jobs');
+      expect(adoptStoredState().tab).toBe(DEFAULT_TAB);
+    } finally {
+      setItem.mockRestore();
+    }
   });
 
   it('writes the filters and the view into the address bar, which still carries the job id', () => {
@@ -71,9 +106,10 @@ describe('route contract', () => {
     // Motion is not console state at all; a link written under the old contract loses it.
     expect(params.has('motion')).toBe(false);
 
-    // Tab still lives in the hash, which is a fragment rather than a query parameter.
-    expect(parseRoute(search, { tab: 'audit' }).tab).toBe('audit');
-    // And the tab is remembered in storage, which is where a reload reads it from.
+    // An open job is a place of its own: even a caller-supplied non-jobs tab is overridden so a
+    // ?job= link never renders Audit/About/Admin instead of the job.
+    expect(parseRoute(search, { tab: 'audit' }).tab).toBe('jobs');
+    // With no job open, the tab is remembered in storage, which is where a reload reads it from.
     writeTab('about');
     expect(parseRoute('').tab).toBe('about');
   });

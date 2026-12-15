@@ -51,4 +51,8 @@ public class ApiException extends RuntimeException {
     public static ApiException unavailable(String message) {
         return new ApiException(503, "UNAVAILABLE", message);
     }
+
+    public static ApiException tooManyRequests(String message) {
+        return new ApiException(429, "TOO_MANY_REQUESTS", message);
+    }
 }

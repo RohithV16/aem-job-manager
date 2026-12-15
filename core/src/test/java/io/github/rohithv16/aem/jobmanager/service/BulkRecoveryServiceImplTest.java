@@ -23,6 +23,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -45,6 +47,7 @@ import static org.mockito.Mockito.when;
  * sleeping a fixed time, so a slow machine cannot turn a correct runner into a red suite.</p>
  */
 @ExtendWith(AemContextExtension.class)
+@SuppressWarnings({"java:S2925", "java:S5778"})
 class BulkRecoveryServiceImplTest {
 
     private static final long WAIT_MS = 15_000L;
@@ -290,7 +293,7 @@ class BulkRecoveryServiceImplTest {
         await(service.start(request("RETRY", ids(2)), operator, "bob").id());
 
         // The safety property: the runner never invents capabilities, it replays the caller's.
-        org.mockito.Mockito.verify(control, org.mockito.Mockito.atLeastOnce())
+        verify(control, atLeastOnce())
                 .execute(any(), org.mockito.ArgumentMatchers.eq(operator), any());
     }
 

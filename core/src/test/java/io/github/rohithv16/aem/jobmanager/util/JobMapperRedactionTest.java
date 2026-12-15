@@ -168,6 +168,53 @@ class JobMapperRedactionTest {
     }
 
     @Test
+    void redactTextHandlesJsonSnakeCaseCamelCaseAuthSchemesShortBearerAndQuotedValues() {
+        assertEquals("{\"password\":\"[redacted]\"}",
+                JobMapper.redactText("{\"password\":\"hunter2\"}"));
+        assertEquals("{\"password\":\"[redacted]\",\"user\":\"alice\"}",
+                JobMapper.redactText("{\"password\":\"foo bar\",\"user\":\"alice\"}"));
+        assertEquals("access_token=[redacted] client_secret=[redacted]",
+                JobMapper.redactText("access_token=abc123 client_secret=xyz"));
+        assertEquals("clientSecret=[redacted]",
+                JobMapper.redactText("clientSecret=abc"));
+        assertFalse(JobMapper.redactText("Authorization: Basic dXNlcjpwYXNz")
+                .contains("dXNlcjpwYXNz"));
+        assertFalse(JobMapper.redactText("Authorization: Bearer abc").contains("abc"));
+        assertFalse(JobMapper.redactText("Bearer abc").contains("abc"));
+        assertEquals("password=\"[redacted]\"",
+                JobMapper.redactText("password=\"foo bar\""));
+        assertEquals("passphrase=[redacted]",
+                JobMapper.redactText("passphrase=hello"));
+        assertFalse(JobMapper.redactText("signingKey=secret-value").contains("secret-value"));
+        assertEquals("author=alice", JobMapper.redactText("author=alice"));
+    }
+
+    @Test
+    void inlineCredentialsInPropertyValuesAreScrubbed() {
+        Map<String, Object> properties = properties(Map.of(
+                "note", "call with password=hunter2", "token", "abc", "orderId", "42"),
+                DEFAULT_PATTERNS);
+
+        assertFalse(String.valueOf(properties.get("note")).contains("hunter2"));
+        assertTrue(String.valueOf(properties.get("note")).contains("[redacted]"));
+        assertEquals("[REDACTED]", properties.get("token"));
+        assertEquals("42", properties.get("orderId"));
+    }
+
+    @Test
+    void passphraseAndCamelCaseKeySuffixesAreSensitiveNames() {
+        Map<String, Object> properties = properties(Map.of(
+                "passphrase", "a", "dbPassphrase", "b", "signingKey", "c",
+                "monkey", "keep", "author", "alice"), List.of());
+
+        assertEquals("[REDACTED]", properties.get("passphrase"));
+        assertEquals("[REDACTED]", properties.get("dbPassphrase"));
+        assertEquals("[REDACTED]", properties.get("signingKey"));
+        assertEquals("keep", properties.get("monkey"));
+        assertEquals("alice", properties.get("author"));
+    }
+
+    @Test
     void redactPropertiesKeepsEveryNameAndOnlyReplacesValues() {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("apiKey", "abc");

@@ -1,6 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.security.Identity;
 
 import org.junit.jupiter.api.Test;
 

@@ -23,6 +23,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -134,7 +135,7 @@ class QueueCsvServletHarnessTest {
     private static String golden(String path) throws IOException {
         try (InputStream stream = QueueCsvServletHarnessTest.class.getClassLoader()
                 .getResourceAsStream(path)) {
-            assertTrue(stream != null, "missing test resource " + path);
+            assertNotNull(stream, "missing test resource " + path);
             return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         }
     }

@@ -54,7 +54,7 @@ class JobLineageTest {
         Job original = job("job-1", "com/acme/x");
         Job clone = job("clone-1", "com/acme/x");
         when(jobManager.getJob(any(), anyMap())).thenThrow(new IllegalStateException("no index"));
-        when(jobManager.findJobs(JobManager.QueryType.ALL, "com/acme/x", 25, null))
+        when(jobManager.findJobs(JobManager.QueryType.ALL, "com/acme/x", 25, (Map<String, Object>[]) null))
                 .thenReturn(List.of(clone));
         when(clone.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("job-1");
         JobLineage lineage = lineage(jobManager);

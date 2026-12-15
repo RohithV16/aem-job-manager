@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Columns3, FilterX, RefreshCw, X,
+  AlertTriangle, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns3, FilterX, RefreshCw, X,
 } from 'lucide-react';
 import type {
   ActionPlan,
@@ -57,14 +57,15 @@ import {
   availableColumns,
   columnDef,
   gridFor,
+  moveColumn,
   readColumns,
   readDensity,
+  reorderColumn,
   toggleColumn,
   writeColumns,
   writeDensity,
   type ColumnId,
   type Density,
-  type SortKey,
 } from '../lib/columns';
 import { TableSkeleton } from './TableSkeleton';
 import { diffJobStates, shouldAnnounce, summarizeChanges } from '../lib/announce';
@@ -135,6 +136,7 @@ const SETTLE_MS = MOTION_MS.rowEnter;
 
 const emptySummary: Summary = { total: 0, active: 0, queued: 0, succeeded: 0, failed: 0, stopped: 0 };
 
+// NOSONAR - the page orchestrates multiple independent server-backed UI surfaces.
 export function JobsPage({
   meta,
   filters,
@@ -153,7 +155,7 @@ export function JobsPage({
   refreshSignal,
   onStatus,
   notify,
-}: {
+}: Readonly<{
   meta: Meta;
   filters: Filters;
   onFilters: (filters: Filters) => void;
@@ -173,7 +175,7 @@ export function JobsPage({
   refreshSignal: number;
   onStatus: (status: { lastUpdated?: string; busy: number; refreshing: boolean }) => void;
   notify: (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
-}) {
+}>) {
   /** F2.6: the scheduled instant, local datetime-local value. */
   const [at, setAt] = useState('');
   const [pendingSchedule, setPendingSchedule] = useState<ScheduledJob | null>(null);
@@ -237,9 +239,14 @@ export function JobsPage({
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [reason, setReason] = useState('');
   const [actionError, setActionError] = useState<string | undefined>();
+  const [planError, setPlanError] = useState<string | undefined>();
   const action = useJobAction();
   const planMutation = useJobPlan();
   const [plan, setPlan] = useState<ActionPlan | null>(null);
+  /** Guards the dry-run answer: a slow plan from an earlier dialog must not land in a newer one. */
+  const planSequence = useRef(0);
+  /** Chunks already applied in a multi-request action, preserved across a failed middle chunk. */
+  const chunkProgress = useRef<{ requestId: string; responses: ActionResponse[]; nextIndex: number } | null>(null);
   /**
    * T10.6: the background recovery this tab is watching. The server owns the batch; this holds the
    * last status it reported plus the dialog state that starts one.
@@ -257,6 +264,8 @@ export function JobsPage({
    */
   const bulkEpoch = useRef(0);
   const bulkInFlight = useRef(false);
+  const bulkPollToken = useRef(0);
+  const bulkBatchId = useRef<string | null>(null);
   const queryClient = useQueryClient();
   const detailQuery = useJob(jobId, autoRefresh);
   /** Where the list was when the open job was entered — consumed on return. */
@@ -297,8 +306,25 @@ export function JobsPage({
   }, [instanceId]);
   const hasSlingState = jobs.some((job) => Boolean(job.slingState) && job.slingState !== job.state);
   const columnChoices = useMemo(() => availableColumns(hasSlingState), [hasSlingState]);
+  const orderedColumnChoices = useMemo(
+    () => [
+      ...columns.filter((id) => columnChoices.includes(id)),
+      ...columnChoices.filter((id) => !columns.includes(id)),
+    ],
+    [columnChoices, columns],
+  );
   const chooseColumn = (id: ColumnId) => {
     const next = toggleColumn(columns, id, columnChoices);
+    setColumns(next);
+    writeColumns(instanceId, next);
+  };
+  const chooseMove = (id: ColumnId, direction: -1 | 1) => {
+    const next = moveColumn(columns, id, direction, columnChoices);
+    setColumns(next);
+    writeColumns(instanceId, next);
+  };
+  const chooseReorder = (from: ColumnId, to: ColumnId) => {
+    const next = reorderColumn(columns, from, to, columnChoices);
     setColumns(next);
     writeColumns(instanceId, next);
   };
@@ -369,7 +395,7 @@ export function JobsPage({
     return () => window.clearTimeout(timer);
   }, [feed.isFetching, feed.isLoadingMore, settleKey]);
 
-  /* F21: the liveness line owns its own 5 s tick (see `<Liveness>`); the page does not re-render
+  /* F21: the liveness line owns its own 1 s tick (see `<Liveness>`); the page does not re-render
      for it. */
   /** F1: the heading is worded from the filters that produced the rows, not from a constant. */
   const headingCount = data ? countLabel(matching, filters.states) : 'Jobs';
@@ -400,16 +426,6 @@ export function JobsPage({
     }
   };
   const previousPage = () => setPageIndex(Math.max(0, page - 1));
-
-  /** M7: a stable sort handler, so `memo(JobTable)` is not defeated by an inline arrow. */
-  const sortBy = useCallback((key: SortKey) => {
-    onFilters({
-      ...filters,
-      sort: key,
-      // The first click sorts a column descending (newest/worst first); the second flips it.
-      order: filters.sort === key && filters.order === 'desc' ? 'asc' : 'desc',
-    });
-  }, [filters, onFilters]);
 
   // F3.6: hand the loaded rows to the shell so the palette can rank them locally.
   useEffect(() => {
@@ -504,14 +520,28 @@ export function JobsPage({
    */
   const preparePending = useCallback(
     (next: Action, chosenJobs: Job[], notSent = 0, notSentReason?: ActionReason) => {
+      const sequence = planSequence.current + 1;
+      planSequence.current = sequence;
+      chunkProgress.current = null;
       setReason('');
       setActionError(undefined);
+      setPlanError(undefined);
       setPlan(null);
+      if (next === 'SCHEDULE') setAt('');
       const requestId = newRequestId();
       setPending({ action: next, jobs: chosenJobs, requestId, notSent, notSentReason });
       planMutation.mutate(
         { action: next, jobIds: chosenJobs.map((job) => job.id) },
-        { onSuccess: (result) => setPlan(result) },
+        {
+          onSuccess: (result) => {
+            if (planSequence.current !== sequence) return;
+            setPlan(result);
+          },
+          onError: (error: Error) => {
+            if (planSequence.current !== sequence) return;
+            setPlanError(error.message || 'The action could not be checked.');
+          },
+        },
       );
     },
     [planMutation],
@@ -607,6 +637,7 @@ export function JobsPage({
     bulkBatch && (bulkBatch.status === 'QUEUED' || bulkBatch.status === 'RUNNING'),
   );
   const bulkId = bulkBatch?.id ?? null;
+  bulkBatchId.current = bulkId;
 
   /**
    * T10.6: a finished batch has changed the jobs it retried, so every view of them is stale — the
@@ -634,16 +665,18 @@ export function JobsPage({
       // A slow answer must not be overtaken by the next tick: one request in flight at a time.
       if (bulkInFlight.current) return;
       bulkInFlight.current = true;
+      const token = bulkPollToken.current + 1;
+      bulkPollToken.current = token;
       const epoch = bulkEpoch.current;
       void bulkStatus(bulkId)
         .then((next) => {
-          if (stopped) return;
+          if (stopped || bulkPollToken.current !== token) return;
           setBulkBatch((current) => mergeBulkStatus(current, next, epoch, bulkEpoch.current));
           // An answer that predates a local transition is history: it may not announce an outcome.
           if (bulkEpoch.current === epoch) settleBatch(next);
         })
         .catch((error: unknown) => {
-          if (stopped) return;
+          if (stopped || bulkPollToken.current !== token) return;
           // Only a batch the server no longer knows is over. A 5xx or a dropped connection happens
           // while the server keeps working through the chunks, so the tab keeps asking; declaring
           // it FAILED would stop the poll and tell the operator a running recovery had failed.
@@ -656,13 +689,15 @@ export function JobsPage({
           invalidateAfterBatch();
         })
         .finally(() => {
-          bulkInFlight.current = false;
+          // A stale answer from an earlier batch/effect must not unlock a newer poll.
+          if (bulkPollToken.current === token) bulkInFlight.current = false;
         });
     };
     // 2 s: the record is written once per chunk, so a faster poll would only re-read the same row.
     const timer = window.setInterval(poll, 2000);
     return () => {
       stopped = true;
+      bulkPollToken.current += 1;
       bulkInFlight.current = false;
       window.clearInterval(timer);
     };
@@ -689,11 +724,18 @@ export function JobsPage({
     void startBulk(bulkRequest.action, bulkRequest.ids, bulkReason, bulkRequest.requestId)
       .then((status) => {
         bulkEpoch.current += 1;
+        bulkBatchId.current = status.id;
         setBulkBatch(status);
         setBulkRequest(null);
         setSelection(EMPTY_SELECTION);
-        notify('info', 'Recovery started',
-          `${status.total} jobs will be retried in the background, ${bulkLimit} at a time.`);
+        if (isTerminalBulk(status.status)) {
+          // The batch finished before the response came back: settle it now, because the poll
+          // effect will never run for a terminal batch.
+          settleBatch(status);
+        } else {
+          notify('info', 'Recovery started',
+            `${status.total} jobs will be retried in the background, ${bulkLimit} at a time.`);
+        }
       })
       .catch((error: Error) => setBulkError(error.message))
       .finally(() => setBulkBusy(false));
@@ -701,14 +743,24 @@ export function JobsPage({
 
   const cancelBatch = () => {
     if (!bulkBatch) return;
+    const targetId = bulkBatch.id;
     // The local clock moves now: a poll that is already in flight is older than this cancel and may
     // not report the batch as RUNNING after it.
     bulkEpoch.current += 1;
-    void cancelBulk(bulkBatch.id)
+    void cancelBulk(targetId)
       .then((result) => {
-        const batch = result.batch ?? { ...bulkBatch, status: 'CANCELLED' as const };
-        setBulkBatch(batch);
-        if (isTerminalBulk(batch.status)) invalidateAfterBatch();
+        // A cancel answer that arrives after a newer batch was started belongs to the old one.
+        if (bulkBatchId.current !== targetId) return;
+        const batch = result.batch ?? null;
+        if (batch) {
+          setBulkBatch((current) => {
+            if (!current || current.id !== targetId) return current;
+            // A terminal poll result already recorded is newer than a slow cancel answer.
+            if (isTerminalBulk(current.status) && current.status !== batch.status) return current;
+            return batch;
+          });
+          if (isTerminalBulk(batch.status)) invalidateAfterBatch();
+        }
         notify(result.changed ? 'info' : 'warning',
           result.changed ? 'Cancelling the recovery' : 'That batch had already finished',
           result.changed
@@ -731,13 +783,20 @@ export function JobsPage({
     // request, and never more than its own 100-id ceiling.
     const chunkSize = Math.max(1, Math.min(SUBMIT_CHUNK, meta.limits.maxBulkActions || SUBMIT_CHUNK));
     const chunks = chunkIds(jobIds, chunkSize);
+    if (pending.action === 'SCHEDULE') {
+      const minAt = localDateTimeInput(Date.now() + 60_000);
+      if (!at || at < minAt) {
+        setActionError('Choose a time at least a minute from now.');
+        return;
+      }
+    }
     const base = {
       action: pending.action,
       reason,
       at: pending.action === 'SCHEDULE' ? new Date(at).toISOString() : undefined,
     };
 
-    const finish = (responses: ActionResponse[]) => {
+    const tally = (responses: ActionResponse[]) => {
       // M3/M4: categorise from the server's summaries, not from a hand-kept list of strings.
       const applied = responses.reduce((total, response) =>
         total + (response.summary?.applied
@@ -760,6 +819,18 @@ export function JobsPage({
       const firstRefused = results.find(
         (result) => !APPLIED_OUTCOMES.has(result.outcome) && result.reason && result.reason !== 'OK',
       )?.reason;
+      const blockedDetail = results
+        .filter((result) => !APPLIED_OUTCOMES.has(result.outcome))
+        .map((result) => {
+          const reason = result.reason && result.reason !== 'OK' ? result.reason : result.outcome;
+          return `${result.jobId}: ${reason}: ${result.message}`;
+        })
+        .join(' · ');
+      return { applied, totalSkipped, failed, results, stopRequested, firstRefused, blockedDetail };
+    };
+
+    const finish = (responses: ActionResponse[]) => {
+      const { applied, totalSkipped, failed, results, stopRequested, firstRefused, blockedDetail } = tally(responses);
       const parts = [
         `${applied} applied`,
         stopRequested ? `${stopRequested} stop requested` : '',
@@ -768,13 +839,6 @@ export function JobsPage({
       ].filter(Boolean);
       if (chunks.length > 1) parts.push(`${chunks.length} batches`);
       const tone = failed ? 'error' : totalSkipped ? 'warning' : 'success';
-      const blockedDetail = results
-        .filter((result) => !APPLIED_OUTCOMES.has(result.outcome))
-        .map((result) => {
-          const reason = result.reason && result.reason !== 'OK' ? result.reason : result.outcome;
-          return `${result.jobId}: ${reason}: ${result.message}`;
-        })
-        .join(' · ');
       notify(tone, parts.join(' · '), blockedDetail || responses[0]?.message);
       // M1: the outcome outlives the selection bar. Clearing a selection is not an acknowledgement
       // of what was submitted, and the bar was the only place that said how many rows were skipped.
@@ -792,8 +856,11 @@ export function JobsPage({
       if (auditMissing) {
         notify('warning', 'Audit incomplete', `${auditMissing} action(s) were not recorded; check the audit service user mapping.`);
       }
+      chunkProgress.current = null;
+      planSequence.current += 1;
       setPending(null);
       setPlan(null);
+      setPlanError(undefined);
       setAt('');
       setSelection(EMPTY_SELECTION);
       if (pending.action === 'REMOVE' && jobId && jobIds.includes(jobId)) {
@@ -803,7 +870,32 @@ export function JobsPage({
       }
     };
 
+    /**
+     * A later chunk failed after earlier ones were applied. Keep the dialog open for the retry, but
+     * record and announce what already ran instead of discarding it with the error.
+     */
+    const reportPartial = (responses: ActionResponse[], error: string, failedIndex: number) => {
+      const { applied, totalSkipped, failed, stopRequested, firstRefused, blockedDetail } = tally(responses);
+      const parts = [
+        `${applied} applied`,
+        stopRequested ? `${stopRequested} stop requested` : '',
+        totalSkipped ? `${totalSkipped} skipped` : '',
+        failed ? `${failed} refused` : '',
+        `batch ${failedIndex + 1} of ${chunks.length} failed`,
+      ].filter(Boolean);
+      notify('error', `Partially applied: ${parts.join(' · ')}`, `${error}${blockedDetail ? ` · ${blockedDetail}` : ''}`);
+      setActionResult({
+        action: pending.action,
+        applied,
+        skipped: totalSkipped,
+        refused: failed,
+        reason: firstRefused ?? pending.notSentReason,
+      });
+      setActionError(error);
+    };
+
     if (chunks.length <= 1) {
+      chunkProgress.current = null;
       action.mutate(
         {
           ...base,
@@ -819,28 +911,41 @@ export function JobsPage({
       return;
     }
 
-    notify('info', 'Submitting in batches', `${jobIds.length} jobs in ${chunks.length} requests of up to ${chunkSize}.`);
+    const progress = chunkProgress.current && chunkProgress.current.requestId === pending.requestId
+      ? chunkProgress.current
+      : { requestId: pending.requestId, responses: [] as ActionResponse[], nextIndex: 0 };
+    chunkProgress.current = progress;
+    if (progress.responses.length === 0) {
+      notify('info', 'Submitting in batches', `${jobIds.length} jobs in ${chunks.length} requests of up to ${chunkSize}.`);
+    }
     void (async () => {
-      const responses: ActionResponse[] = [];
       try {
-        for (let index = 0; index < chunks.length; index += 1) {
+        for (let index = progress.nextIndex; index < chunks.length; index += 1) {
           // Batch i gets its own UUID derived from the dialog's id: valid for the server's
           // validator, and still the same id when the same batch is retried.
+          // NOSONAR - chunks must run sequentially so the requestId and progress stay ordered.
           const response = await action.mutateAsync({
             ...base,
             jobIds: chunks[index],
             requestId: batchRequestId(pending.requestId, index),
           });
-          responses.push(response);
+          progress.responses.push(response);
+          progress.nextIndex = index + 1;
         }
-        finish(responses);
+        finish(progress.responses);
       } catch (error) {
-        setActionError(error instanceof Error ? error.message : 'The batch failed.');
+        const message = error instanceof Error ? error.message : 'The batch failed.';
+        if (progress.responses.length > 0) {
+          reportPartial(progress.responses, message, progress.nextIndex);
+        } else {
+          setActionError(message);
+        }
       }
     })();
   };
 
   const refreshAll = () => {
+    // NOSONAR - void refetch is the existing refresh contract.
     void feed.refetch();
     if (jobId) void detailQuery.refetch();
   };
@@ -997,11 +1102,18 @@ export function JobsPage({
         plan={plan}
         planLoading={planMutation.isPending}
         busy={action.isPending}
-        error={actionError}
+        error={actionError ?? planError}
         at={pending?.action === 'SCHEDULE' ? at : undefined}
         onAt={pending?.action === 'SCHEDULE' ? setAt : undefined}
         minAt={localDateTimeInput(Date.now() + 60_000)}
-        onCancel={() => { setPending(null); setPlan(null); }}
+        onCancel={() => {
+          planSequence.current += 1;
+          chunkProgress.current = null;
+          setPending(null);
+          setPlan(null);
+          setPlanError(undefined);
+          setActionError(undefined);
+        }}
         onConfirm={runAction}
       />
     </>
@@ -1071,7 +1183,7 @@ export function JobsPage({
         ) : null}
 
         {data?.partial ? (
-          <div className="ajm-banner ajm-banner--warning" role="status">
+          <div className="ajm-banner ajm-banner--warning" role="status" aria-live="polite">
             <AlertTriangle size={16} />
             <div>
               <strong>Some job queries failed.</strong>
@@ -1082,7 +1194,7 @@ export function JobsPage({
 
         {/* M1: truncation is routine, not failure - so it has its own copy and its own banner. */}
         {data?.pagination.truncated && !data.partial ? (
-          <div className="ajm-banner ajm-banner--info" role="status">
+          <div className="ajm-banner ajm-banner--info" role="status" aria-live="polite">
             <AlertTriangle size={16} />
             <div>
               <strong>The window was capped.</strong>
@@ -1094,7 +1206,7 @@ export function JobsPage({
         {/* Scope honesty: an empty application-jobs scope is a configuration fact, not an empty
             queue. The callout says what to configure and offers the one scope that does work. */}
         {data?.notice ? (
-          <div className="ajm-banner ajm-banner--info" role="status" data-scope-notice={data.notice.code}>
+          <div className="ajm-banner ajm-banner--info" role="status" aria-live="polite" data-scope-notice={data.notice.code}>
             <AlertTriangle size={16} />
             <div>
               <strong>The application-jobs scope is empty.</strong>
@@ -1114,7 +1226,7 @@ export function JobsPage({
         {/* M9: worded from what actually happened. A poll refusal kept the refreshed head and
             dropped the pages below it; a next-page refusal had the list reset to page one. */}
         {cursorReset ? (
-          <div className="ajm-banner ajm-banner--info" role="status" data-cursor-notice={cursorReset.from}>
+          <div className="ajm-banner ajm-banner--info" role="status" aria-live="polite" data-cursor-notice={cursorReset.from}>
             <AlertTriangle size={16} />
             <div>
               <strong>The list was reset.</strong>
@@ -1268,7 +1380,7 @@ export function JobsPage({
             {/* T10.6: the background batch. Its progress outlives the selection: the work is on the
                 server, and this strip is the only place in the tab that reports it. */}
             {bulkBatch ? (
-              <div className="ajm-bulkbar ajm-bulkbar--progress" role="status" data-bulk-batch={bulkBatch.id}>
+              <div className="ajm-bulkbar ajm-bulkbar--progress" role="status" aria-live="polite" data-bulk-batch={bulkBatch.id}>
                 <strong>Recovery {bulkBatch.status.toLowerCase()}</strong>
                 <span className="ajm-bulkbar__summary" data-bulk-progress="">
                   {[
@@ -1301,7 +1413,7 @@ export function JobsPage({
                 was the only place that said how many selected rows were ineligible; clearing it
                 silently turned "10 applied of 20 selected" into a claim that all 20 ran. */}
             {actionResult ? (
-              <div className="ajm-bulkbar ajm-bulkbar--result" role="status" data-action-result={actionResult.action}>
+              <div className="ajm-bulkbar ajm-bulkbar--result" role="status" aria-live="polite" data-action-result={actionResult.action}>
                 <strong>{ACTION_LABEL[actionResult.action]} finished</strong>
                 <span className="ajm-bulkbar__summary" data-action-result-counts="">
                   {[
@@ -1344,19 +1456,45 @@ export function JobsPage({
                   <div className="ajm-tablesettings__panel">
                     <fieldset>
                       <legend>Columns</legend>
-                      {columnChoices.map((id) => {
+                      {orderedColumnChoices.map((id) => {
                         const definition = columnDef(id);
                         if (!definition) return null;
+                        const visible = columns.includes(id);
+                        const position = columns.indexOf(id);
                         return (
-                          <label key={id} className="ajm-tablesettings__option">
-                            <input
-                              type="checkbox"
-                              checked={columns.includes(id)}
-                              disabled={definition.required}
-                              onChange={() => chooseColumn(id)}
-                            />
-                            {definition.label}
-                          </label>
+                          <div key={id} className="ajm-tablesettings__row">
+                            <label className="ajm-tablesettings__option">
+                              <input
+                                type="checkbox"
+                                checked={visible}
+                                disabled={definition.required}
+                                onChange={() => chooseColumn(id)}
+                              />
+                              {definition.label}
+                            </label>
+                            {visible && id !== 'select' && id !== 'actions' ? (
+                              <span className="ajm-tablesettings__move">
+                                <button
+                                  type="button"
+                                  onClick={() => chooseMove(id, -1)}
+                                  disabled={position <= 1}
+                                  aria-label={`Move ${definition.label} up`}
+                                  title={`Move ${definition.label} up`}
+                                >
+                                  <ChevronUp size={12} aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => chooseMove(id, 1)}
+                                  disabled={position >= columns.length - 2}
+                                  aria-label={`Move ${definition.label} down`}
+                                  title={`Move ${definition.label} down`}
+                                >
+                                  <ChevronDown size={12} aria-hidden="true" />
+                                </button>
+                              </span>
+                            ) : null}
+                          </div>
                         );
                       })}
                     </fieldset>
@@ -1418,9 +1556,7 @@ export function JobsPage({
                       onOpen={openJob}
                       onAction={openAction}
                       available={matching}
-                      sort={filters.sort}
-                      order={filters.order}
-                      onSort={sortBy}
+                      onMoveColumn={chooseReorder}
                       focusJobId={restoreJobId}
                       focusToken={restoreToken}
                       columns={columns}
@@ -1770,27 +1906,18 @@ function emptyStateCopy(filters: Filters, catalogue: Topic[]): { title: string; 
   };
 }
 
-/** F21: how old the list is, in the shortest honest form ("12s ago"). */
-function ageText(generatedAt: string | undefined): string {
+/**
+ * `refresh in 18s` — when the next poll lands, printed instead of hidden in a tooltip. The age is
+ * in the `Fetched …` title, where it can be read on demand without competing with the countdown.
+ * With auto-refresh off the line says so.
+ */
+function livenessText(generatedAt: string | undefined, autoRefresh: number): string {
   if (!generatedAt) return '';
   const elapsed = Date.now() - Date.parse(generatedAt);
   if (!Number.isFinite(elapsed)) return '';
-  const seconds = Math.max(0, Math.round(elapsed / 1000));
-  if (seconds < 60) return `${seconds}s ago`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  return `${Math.round(minutes / 60)}h ago`;
-}
-
-/**
- * `Updated 12s ago · every 30s` — the answer to "is this view live?", printed instead of hidden in
- * a tooltip. With auto-refresh off the line stays where it is and says so.
- */
-function livenessText(generatedAt: string | undefined, autoRefresh: number): string {
-  const age = ageText(generatedAt);
-  if (!age) return '';
-  if (autoRefresh <= 0) return `Updated ${age} · auto-refresh off`;
-  return `Updated ${age} · every ${autoRefresh}s`;
+  if (autoRefresh <= 0) return 'auto-refresh off';
+  const remaining = Math.max(0, Math.ceil(autoRefresh - elapsed / 1000));
+  return `refresh in ${remaining}s`;
 }
 
 /** Past two poll intervals the rows are older than the cadence the line advertises. */
@@ -1828,13 +1955,13 @@ function EmptyList({
   title,
   message,
   onReset,
-}: {
+}: Readonly<{
   columns: ColumnId[];
   density: Density;
   title: string;
   message: string;
   onReset: () => void;
-}) {
+}>) {
   return (
     <div
       className="ajm-table ajm-table--jobs ajm-table--empty"
@@ -1881,16 +2008,16 @@ function EmptyList({
 }
 
 /**
- * "Updated 12s ago · every 30s", with its own clock.
+ * "refresh in 18s", with its own clock.
  *
- * The age has to keep moving when auto-refresh is off, or the line would still say "12s" hours
+ * The age and the countdown have to keep moving, or the line would still say "12s" hours
  * later. Ticking here rather than in `JobsPage` keeps that cost to this one text node instead of
- * re-rendering the filters, the counts and the table every five seconds.
+ * re-rendering the filters, the counts and the table every second.
  */
-function Liveness({ generatedAt, autoRefresh }: { generatedAt?: string; autoRefresh: number }) {
+function Liveness({ generatedAt, autoRefresh }: Readonly<{ generatedAt?: string; autoRefresh: number }>) {
   const [, tick] = useReducer((value: number) => value + 1, 0);
   useEffect(() => {
-    const timer = window.setInterval(tick, 5000);
+    const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, []);
 

@@ -62,7 +62,13 @@ public class ViewsServlet extends ApiServlet {
             // Any role at or above viewer: reading the team's saved views is reading the list.
             requireView(request, context);
             List<Map<String, Object>> body = new ArrayList<>();
-            for (SharedViewStore.View view : views.list()) {
+            List<SharedViewStore.View> stored;
+            try {
+                stored = views.list();
+            } catch (RuntimeException exception) {
+                throw storeUnavailable("The shared views could not be read.", exception);
+            }
+            for (SharedViewStore.View view : stored == null ? List.<SharedViewStore.View>of() : stored) {
                 body.add(map(view));
             }
             noStore(response);
@@ -104,7 +110,7 @@ public class ViewsServlet extends ApiServlet {
                                 + SharedViewStore.MAX_FILTERS_LENGTH + ".");
             }
             String actor = ApiSupport.userId(request);
-            String owner = views.owner(normalize(id));
+            String owner = readOwner(normalize(id));
             if (owner != null && !owner.equals(actor) && !capabilities.canViewAudit()) {
                 throw ApiException.forbidden(
                         "This view belongs to another operator. Only an administrator may replace it.");
@@ -160,7 +166,7 @@ public class ViewsServlet extends ApiServlet {
                 throw new ApiException(400, "VIEW_ID_REQUIRED", "A view id is required.");
             }
             String viewId = normalize(id);
-            String owner = views.owner(viewId);
+            String owner = readOwner(viewId);
             if (owner == null) {
                 throw ApiException.notFound("No shared view with that id exists.");
             }
@@ -246,6 +252,19 @@ public class ViewsServlet extends ApiServlet {
                             + SharedViewStore.MAX_NAME_LENGTH + " characters.");
         }
         return new ApiException(400, "VIEW_INVALID", "The view is not valid.");
+    }
+
+    /** Ownership is a security decision, so a store read failure must refuse rather than return null. */
+    private String readOwner(String id) {
+        try {
+            return views.owner(id);
+        } catch (RuntimeException exception) {
+            throw storeUnavailable("The shared view ownership could not be read.", exception);
+        }
+    }
+
+    private static ApiException storeUnavailable(String message, RuntimeException cause) {
+        return new ApiException(503, "VIEW_STORE_UNAVAILABLE", message, cause);
     }
 
     /** Ids are lowercase by contract; normalising here means a link and a save agree on one id. */

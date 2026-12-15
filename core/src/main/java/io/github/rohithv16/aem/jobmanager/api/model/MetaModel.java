@@ -19,6 +19,8 @@ import io.github.rohithv16.aem.jobmanager.service.VendorRegistry;
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import org.apache.jackrabbit.api.security.user.Authorizable;
+import org.apache.jackrabbit.api.security.user.UserManager;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.models.annotations.Exporter;
@@ -31,7 +33,10 @@ import org.apache.sling.settings.SlingSettingsService;
 import org.osgi.framework.FrameworkUtil;
 
 import javax.annotation.PostConstruct;
+import javax.jcr.Value;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -96,7 +101,7 @@ public class MetaModel {
             body.put("instanceId", instanceId());
             body.put("generatedAt", java.time.Instant.now().toString());
             body.put("csrfTokenUrl", "/libs/granite/csrf/token.json");
-            body.put("user", Map.of("id", ApiSupport.userId(request), "role", capabilities.role()));
+            body.put("user", user(ApiSupport.userId(request), capabilities));
             body.put("capabilities", capabilities);
             // The configured catalogue is shared, but a topic-scoped caller must not be told about
             // topics outside its prefix scope (the same predicate the list query applies).
@@ -183,6 +188,107 @@ public class MetaModel {
         } catch (Exception exception) {
             fail(500, "INTERNAL_ERROR", "The console metadata could not be read.");
         }
+    }
+
+
+    /**
+     * The account block for the signed-in user. Identity fields come from the user's Authorizable
+     * profile and the configured-group membership is read through the RoleResolver fallback, so
+     * the shell can show a name, an email and the caller's groups without a separate repository
+     * read from the browser.
+     */
+    private Map<String, Object> user(String userId, JobDtos.Capabilities capabilities) {
+        Map<String, Object> user = new LinkedHashMap<>();
+        user.put("id", userId);
+        user.put("role", capabilities == null ? null : capabilities.role());
+        Authorizable authorizable = authorizable(userId);
+        String displayName = firstNonBlank(
+                property(authorizable, "profile/displayName"),
+                joinNames(property(authorizable, "profile/givenName"),
+                        property(authorizable, "profile/familyName")),
+                property(authorizable, "profile/name"),
+                property(authorizable, "displayName"),
+                property(authorizable, "rep:displayName"),
+                userId);
+        String email = firstNonBlank(property(authorizable, "profile/email"),
+                property(authorizable, "email"));
+        if (email == null) {
+            String principal = property(authorizable, "rep:principalName");
+            if (principal != null && principal.contains("@")) {
+                email = principal;
+            }
+        }
+        user.put("displayName", displayName);
+        user.put("email", email);
+        List<String> groups = new ArrayList<>();
+        try {
+            if (roleResolver != null && request.getResourceResolver() != null && userId != null) {
+                java.util.Set<String> resolved = roleResolver.groupsOf(request.getResourceResolver(), userId);
+                if (resolved != null) {
+                    for (String group : resolved) {
+                        if (group != null && !group.isBlank()) {
+                            groups.add(group);
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException exception) {
+            // A group lookup failure must not take the shell metadata down.
+        }
+        groups.sort(String.CASE_INSENSITIVE_ORDER);
+        user.put("groups", List.copyOf(groups));
+        return user;
+    }
+
+    private Authorizable authorizable(String userId) {
+        if (userId == null || userId.isBlank() || request == null
+                || request.getResourceResolver() == null) {
+            return null;
+        }
+        try {
+            UserManager userManager = request.getResourceResolver().adaptTo(UserManager.class);
+            return userManager == null ? null : userManager.getAuthorizable(userId);
+        } catch (Exception exception) {
+            return null;
+        }
+    }
+
+    private static String property(Authorizable authorizable, String name) {
+        if (authorizable == null || name == null) {
+            return null;
+        }
+        try {
+            Value[] values = authorizable.getProperty(name);
+            if (values == null || values.length == 0 || values[0] == null) {
+                return null;
+            }
+            String value = values[0].getString();
+            return value == null || value.isBlank() ? null : value.trim();
+        } catch (Exception exception) {
+            return null;
+        }
+    }
+
+    private static String joinNames(String givenName, String familyName) {
+        if (givenName == null && familyName == null) {
+            return null;
+        }
+        if (givenName == null) {
+            return familyName;
+        }
+        if (familyName == null) {
+            return givenName;
+        }
+        return givenName + " " + familyName;
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return null;
     }
 
     @JsonAnyGetter

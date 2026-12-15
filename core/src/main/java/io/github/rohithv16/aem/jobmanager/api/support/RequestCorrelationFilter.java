@@ -80,6 +80,14 @@ public class RequestCorrelationFilter implements Filter {
         String operation = RequestCorrelation.operationFor(request);
         RequestCorrelation.begin(request, response);
         try {
+            try {
+                ApiSupport.enforceRateLimit(request, context);
+                request.setAttribute(ApiSupport.RATE_CHECKED_ATTRIBUTE, Boolean.TRUE);
+            } catch (ApiException exception) {
+                response.setHeader("Retry-After", "60");
+                ApiSupport.writeError(response, exception);
+                return;
+            }
             chain.doFilter(request, response);
         } finally {
             complete(request, response, operation, started);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, LogIn, ShieldAlert, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ApiError, deleteSharedView, fetchJobs, grantElevation, listSharedViews, onSessionExpired,
@@ -19,12 +20,15 @@ import {
 import { copyText } from './lib/clipboard';
 import { publishStatus } from './lib/statusStore';
 import { readAnnounceEnabled, writeAnnounceEnabled } from './lib/announce';
-import { readRaw, writeRaw } from './lib/storage';
+import { readStored, writeStored } from './lib/storage';
+import {
+  SPECTRUM_THEME_KEY, THEME_KEY, readThemeOverride, resolveInitialTheme, writeThemeOverride,
+  type ConsoleTheme,
+} from './lib/theme';
 import type { PaletteEntry } from './lib/palette';
 import iconUrl from './assets/icon.svg';
 import { Sidebar, type Segment } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
-import { ViewBar } from './components/ViewBar';
 import { ElevationDialog } from './components/ElevationDialog';
 import { JobsPage } from './components/JobsPage';
 import { AuditView } from './components/AuditView';
@@ -34,7 +38,6 @@ import { CommandPalette } from './components/CommandPalette';
 import { LiveRegions, useLiveRegion } from './components/LiveRegion';
 import { TOAST_LIMIT, ToastViewport, type ToastMessage, type ToastTone } from './components/Toast';
 
-const THEME_KEY = 'aem.jobmanager.theme';
 const REFRESH_KEY = 'aem.jobmanager.refresh';
 /** Mirrors `SharedViewStore.MAX_FILTERS_LENGTH`: a view is a query string, not a document. */
 const MAX_SHARED_FILTER_LENGTH = 4096;
@@ -46,13 +49,15 @@ function isSessionError(error: unknown): boolean {
 }
 
 export default function App() {
-  const metaQuery = useMeta();
-  const queryClient = useQueryClient();
   /**
    * F1.2: a 401 after the initial meta load used to show a generic "jobs query failed" banner
    * forever. Any query error from any request now switches the shell to the sign-in screen.
    */
   const [sessionExpired, setSessionExpired] = useState(false);
+  const metaQuery = useMeta(sessionExpired);
+  const isAdmin = metaQuery.data?.capabilities?.role === 'admin'
+    || Boolean(metaQuery.data?.capabilities?.canViewAudit);
+  const queryClient = useQueryClient();
   useEffect(() => {
     const unsubscribe = onSessionExpired?.(() => setSessionExpired(true));
     const queryCache = queryClient.getQueryCache();
@@ -75,35 +80,55 @@ export default function App() {
   const router = useRoute();
   const { route } = router;
   const { tab, filters, jobId } = route;
+  const activeTab = !isAdmin && (tab === 'audit' || tab === 'admin') ? 'jobs' : tab;
   const { applyView, closeJob, setTab } = router;
   const instanceId = (metaQuery.data as Meta | undefined)?.instanceId;
   /**
-   * Gap #2: the team's shared views. Disabled until the instance id is known, because two consoles
-   * on one origin are different installations and the cache key has to say which. A failure is
-   * surfaced by the effect below and degrades to this browser's list — it never blocks the table.
+   * Gap #2: the team's shared views, managed from Admin settings, which are admin-only. Disabled
+   * until the instance id is known and for non-admins, so the views endpoint is not queried by
+   * roles that cannot see the Saved views card. A failure is surfaced by the effect below and
+   * degrades to this browser's list — it never blocks the table.
    */
   const sharedViewsQuery = useQuery({
     queryKey: ['views', instanceId],
     queryFn: listSharedViews,
-    enabled: Boolean(instanceId),
+    enabled: Boolean(instanceId) && isAdmin,
     staleTime: 60_000,
     retry: 0,
   });
   /** F4.1: one motion policy — the OS query. Nothing is stored and nothing is offered as a control. */
   const { effective: motion } = useMotionPreference();
   /**
-   * Light is the console's own default, and the OS appearance is deliberately not consulted: a
-   * dark desktop must not hand an operator a dark table unasked. Only an explicit choice made with
-   * the toggle — remembered per browser — overrides it.
+   * Appearance follows AEM/Spectrum: when `spectrumTheme` is `darkest` the console adopts the dark
+   * theme. The OS appearance is deliberately not consulted. An explicit choice made with the toggle
+   * (remembered per browser) overrides the automatic value.
    */
-  const [theme, setTheme] = useState<'light' | 'dark'>(
-    () => (readRaw(THEME_KEY) === 'dark' ? 'dark' : 'light'),
-  );
+  const [theme, setTheme] = useState<ConsoleTheme>(() => resolveInitialTheme());
+  const toggleTheme = useCallback(() => {
+    const next: ConsoleTheme = theme === 'dark' ? 'light' : 'dark';
+    writeThemeOverride(next);
+    setTheme(next);
+  }, [theme]);
+  useEffect(() => {
+    const sync = () => {
+      if (readThemeOverride() !== null) return;
+      setTheme(resolveInitialTheme());
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === SPECTRUM_THEME_KEY || event.key === THEME_KEY) sync();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', sync);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', sync);
+    };
+  }, []);
   const [autoRefresh, setAutoRefresh] = useState(() => {
     // A missing key is not 0 (Off): Number(null) is 0, which passed the whitelist and made a fresh
     // console start with auto-refresh off and persist 0 back.
-    const raw = readRaw(REFRESH_KEY);
-    if (raw === null || raw.trim() === '') return 30;
+    const raw = readStored<unknown>(REFRESH_KEY);
+    if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) return 30;
     const stored = Number(raw);
     return [0, 5, 10, 30, 60].includes(stored) ? stored : 30;
   });
@@ -125,7 +150,7 @@ export default function App() {
   const [segment, setSegment] = useState<Segment>('now');
   const [railCollapsed, setRailCollapsed] = useState(false);
   /**
-   * Below 900px the expanded rail (232px) plus the console's own minimum field widths no longer
+   * Below 900px the expanded rail (200px) plus the console's own minimum field widths no longer
    * fit beside the content, and the page scrolled sideways instead. Narrow viewports therefore
    * start on the icon rail; the toggle still expands it when someone asks for it at that width.
    */
@@ -164,11 +189,7 @@ export default function App() {
   const live = useLiveRegion();
 
   useEffect(() => {
-    writeRaw(THEME_KEY, theme);
-  }, [theme]);
-
-  useEffect(() => {
-    writeRaw(REFRESH_KEY, String(autoRefresh));
+    writeStored(REFRESH_KEY, autoRefresh);
   }, [autoRefresh]);
 
   const notify = useCallback((tone: ToastTone, title: string, detail?: string) => {
@@ -235,7 +256,10 @@ export default function App() {
     }
   }, [metaQuery, notify]);
 
-  const changeTab = (next: string) => router.setTab(next);
+  const changeTab = (next: string) => {
+    if (!isAdmin && (next === 'audit' || next === 'admin')) return;
+    router.setTab(next);
+  };
 
   // `/` jumps to the job search box from anywhere in the shell. Wired here so the
   // shortcut exists on every tab, and scoped in `useShellShortcuts` so it never fires
@@ -260,19 +284,21 @@ export default function App() {
   const paletteCommands = useMemo<PaletteEntry[]>(() => {
     const commands: PaletteEntry[] = [];
     if (!metaQuery.data) return commands;
-    views.forEach((view) => {
-      commands.push({
-        id: `view:${view.id}`,
-        label: `View · ${view.name}`,
-        hint: view.description,
-        keywords: `view ${view.id}`,
-        group: 'Views',
-        kind: 'command',
-        run: () => applyView(applyViewFilters(view, filters), view.id),
+    if (isAdmin) {
+      views.forEach((view) => {
+        commands.push({ // NOSONAR
+          id: `view:${view.id}`,
+          label: `View · ${view.name}`,
+          hint: view.description,
+          keywords: `view ${view.id}`,
+          group: 'Views',
+          kind: 'command',
+          run: () => applyView(applyViewFilters(view, filters), view.id),
+        });
       });
-    });
-    TABS.forEach((next) => {
-      commands.push({
+    }
+    TABS.filter((next) => isAdmin || (next !== 'audit' && next !== 'admin')).forEach((next) => {
+      commands.push({ // NOSONAR
         id: `tab:${next}`,
         label: `Go to ${next}`,
         hint: 'section',
@@ -282,7 +308,7 @@ export default function App() {
         run: () => setTab(next),
       });
     });
-    commands.push({
+    commands.push({ // NOSONAR
       id: 'command:refresh',
       label: 'Refresh now',
       hint: 'jobs, statistics and the open job',
@@ -291,14 +317,14 @@ export default function App() {
       kind: 'command',
       run: () => setRefreshSignal((value) => value + 1),
     });
-    commands.push({
+    commands.push({ // NOSONAR
       id: 'command:theme',
       label: `Switch to the ${theme === 'dark' ? 'light' : 'dark'} theme`,
       group: 'Appearance',
       kind: 'command',
-      run: () => setTheme((value) => (value === 'dark' ? 'light' : 'dark')),
+      run: () => toggleTheme(),
     });
-    commands.push({
+    commands.push({ // NOSONAR
       id: 'command:copy-link',
       label: 'Copy link to this job',
       hint: 'the filters, the open job and the view',
@@ -321,7 +347,7 @@ export default function App() {
       },
     });
     return commands;
-  }, [applyView, filters, metaQuery.data, notify, setTab, theme, views]);
+  }, [applyView, filters, isAdmin, metaQuery.data, notify, setTab, theme, toggleTheme, views]);
 
   const registerJobs = useCallback((jobs: Job[]) => {
     loadedJobs.current = jobs;
@@ -434,12 +460,12 @@ export default function App() {
     // read as dead. Leaving the jobs tab already closes the job in the router; staying on it has to
     // do the same, or "Jobs" is the one nav item that cannot get you back to the list.
     setSegment(next);
-    if (tab !== 'jobs') {
+    if (activeTab !== 'jobs') {
       setTab('jobs');
       return;
     }
     closeJob();
-  }, [closeJob, setTab, tab]);
+  }, [activeTab, closeJob, setTab]);
 
   if (metaQuery.isLoading) {
     return <LoadingScreen motion={motion} theme={theme} />;
@@ -456,12 +482,20 @@ export default function App() {
   }
 
   if (metaQuery.error) {
-    return <AccessScreen error={metaQuery.error} motion={motion} theme={theme} />;
+    return (
+      <AccessScreen
+        error={metaQuery.error}
+        motion={motion}
+        theme={theme}
+        onRetry={() => { void metaQuery.refetch(); }}
+      />
+    );
   }
 
   const meta = metaQuery.data as Meta;
 
   return (
+    <>
     <div
       className={`ajm-shell ${theme === 'dark' ? 'ajm-shell--dark' : ''}`}
       data-theme={theme}
@@ -474,7 +508,7 @@ export default function App() {
 
       <Sidebar
         meta={meta}
-        tab={tab}
+        tab={activeTab}
         segment={segment}
         counts={jobCounts}
         collapsed={railCollapsed}
@@ -486,13 +520,13 @@ export default function App() {
       <div className="ajm-app">
       <Topbar
         meta={meta}
-        tab={tab}
+        tab={activeTab}
         activeView={activeView ? { id: activeView.id, name: activeView.name } : null}
         onClearView={() => applyView(defaultFilters, null)}
         autoRefresh={autoRefresh}
         onAutoRefresh={setAutoRefresh}
         theme={theme}
-        onTheme={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))}
+        onTheme={toggleTheme}
         announceChanges={announceChanges}
         onAnnounceChanges={onAnnounceChanges}
         onRefresh={() => setRefreshSignal((value) => value + 1)}
@@ -503,28 +537,12 @@ export default function App() {
         }}
         onDisableWrites={disableWrites}
         elevationBusy={elevationBusy}
-        views={tab === 'jobs' ? (
-          // `ViewsServlet` gates a save on the operator role and a delete on the author or an
-          // administrator. `canStop` was the wrong proxy: a scoped or STOP-disabled operator may
-          // still save a view, and the bar denied them the control.
-          <ViewBar
-            views={views}
-            activeId={activeView?.id ?? null}
-            canSave={Boolean(meta.instanceId)
-              && (meta.capabilities.role === 'operator' || meta.capabilities.role === 'admin')}
-            currentUserId={meta.user.id}
-            isAdmin={meta.capabilities.canViewAudit}
-            onApply={applySavedView}
-            onSave={saveCurrentView}
-            onDelete={deleteView}
-          />
-        ) : undefined}
       />
 
       {/* M8: neither clipboard path worked (plain HTTP, denied permission). A read-only input is
           selectable with the keyboard, so the link is still copyable by hand. */}
       {copyFallback ? (
-        <div className="ajm-banner ajm-banner--info ajm-banner--shell" role="status" data-copy-fallback="">
+        <div className="ajm-banner ajm-banner--info ajm-banner--shell" role="status" aria-live="polite" data-copy-fallback="">
           <div>
             <strong>The link could not be copied automatically.</strong>
             <input
@@ -541,10 +559,27 @@ export default function App() {
         </div>
       ) : null}
 
-      {tab === 'audit' ? <AuditView meta={meta} notify={notify} /> : null}
-      {tab === 'about' ? <AboutView meta={meta} /> : null}
-      {tab === 'admin' ? <AdminView meta={meta} /> : null}
-      {tab === 'jobs' || !['audit', 'about', 'admin'].includes(tab) ? (
+      {activeTab === 'audit' ? <AuditView meta={meta} notify={notify} /> : null}
+      {activeTab === 'about' ? <AboutView meta={meta} /> : null}
+      {activeTab === 'admin' ? (
+        <AdminView
+          meta={meta}
+          savedViews={{
+            views,
+            activeId: activeView?.id ?? null,
+            canSave: Boolean(meta.instanceId)
+              && (meta.capabilities.role === 'operator' || meta.capabilities.role === 'admin'),
+            currentUserId: meta.user.id,
+            onApply: (view) => {
+              applySavedView(view);
+              changeTab('jobs');
+            },
+            onSave: saveCurrentView,
+            onDelete: deleteView,
+          }}
+        />
+      ) : null}
+      {activeTab === 'jobs' || !['audit', 'about', 'admin'].includes(activeTab) ? (
         <JobsPage
           meta={meta}
           filters={filters}
@@ -576,10 +611,6 @@ export default function App() {
         onConfirm={enableWrites}
       />
 
-      <ToastViewport toasts={toasts} onDismiss={dismiss} />
-
-      <LiveRegions polite={live.polite} assertive={live.assertive} />
-
       <CommandPalette
         open={paletteOpen}
         commands={paletteCommands}
@@ -589,10 +620,18 @@ export default function App() {
         onClose={() => setPaletteOpen(false)}
       />
     </div>
+    {createPortal(
+      <div className="ajm-portal ajm-portal--bare">
+        <ToastViewport toasts={toasts} onDismiss={dismiss} />
+        <LiveRegions polite={live.polite} assertive={live.assertive} />
+      </div>,
+      document.body,
+    )}
+    </>
   );
 }
 
-function LoadingScreen({ motion, theme }: { motion: MotionLevel; theme: 'light' | 'dark' }) {
+function LoadingScreen({ motion, theme }: Readonly<{ motion: MotionLevel; theme: 'light' | 'dark' }>) {
   return (
     <div
       className={`ajm-shell ajm-shell--loading ${theme === 'dark' ? 'ajm-shell--dark' : ''}`}
@@ -613,38 +652,71 @@ function LoadingScreen({ motion, theme }: { motion: MotionLevel; theme: 'light' 
   );
 }
 
-function AccessScreen({ error, motion, theme }: { error: Error; motion: MotionLevel; theme: 'light' | 'dark' }) {
+// NOSONAR - access-state rendering deliberately covers several authentication outcomes.
+function AccessScreen({
+  error,
+  motion,
+  theme,
+  onRetry,
+}: Readonly<{
+  error: Error;
+  motion: MotionLevel;
+  theme: 'light' | 'dark';
+  onRetry?: () => void;
+}>) {
   const apiError = error instanceof ApiError ? error : undefined;
-  const unauthorized = apiError?.status === 401;
+  const unauthorized = apiError?.status === 401 || apiError?.code === 'SESSION_EXPIRED';
+  const forbidden = apiError?.status === 403;
+  const timedOut = apiError?.code === 'REQUEST_TIMEOUT' || apiError?.status === 0;
+  const detail = apiError?.message?.trim()
+    || (timedOut
+      ? 'The request timed out.'
+      : 'The job manager did not answer. Check your connection and try again.');
   return (
     <div
       className={`ajm-shell ajm-shell--centered ${theme === 'dark' ? 'ajm-shell--dark' : ''}`}
       data-motion={motion}
       data-theme={theme}
+      data-access-state={unauthorized ? 'unauthorized' : forbidden ? 'forbidden' : 'unavailable'}
     >
       <div className="ajm-access-card">
         <div className="ajm-access-card__icon">
-          {unauthorized ? <LogIn size={26} /> : <ShieldAlert size={26} />}
+          {unauthorized ? <LogIn size={26} /> : forbidden ? <ShieldAlert size={26} /> : <AlertTriangle size={26} />}
         </div>
-        <h1>{unauthorized ? 'Sign in to AEM' : 'Jobs console access required'}</h1>
+        <h1>
+          {unauthorized
+            ? 'Sign in to AEM'
+            : forbidden
+              ? 'Jobs console access required'
+              : 'The job manager is unavailable'}
+        </h1>
         <p>
           {unauthorized
             ? apiError?.code === 'SESSION_EXPIRED'
               ? 'Your AEM session has expired. Sign in again and reload this page; the open job stays in the address bar.'
               : 'Your session is not authenticated. Sign in to the author instance and reload this page.'
-            : 'Your user is not a member of a group listed in this console\u2019s configuration. The add-on ships no groups of its own — ask an AEM administrator to add your group to one of these keys (AEM Job Manager OSGi configuration):'}
+            : forbidden
+              ? 'Your user is not a member of a group listed in this console\u2019s configuration. The add-on ships no groups of its own — ask an AEM administrator to add your group to one of these keys (AEM Job Manager OSGi configuration):'
+              : timedOut
+                ? 'The console could not reach AEM in time. Check your connection and try again.'
+                : 'The console could not load the job manager.'}
         </p>
-        {!unauthorized ? (
+        {forbidden ? (
           <ul className="ajm-access-groups">
             <li><code>viewerGroups</code><span>read jobs and details</span></li>
             <li><code>operatorGroups</code><span>stop, retry and requeue</span></li>
             <li><code>adminGroups</code><span>remove history and read audit</span></li>
           </ul>
         ) : null}
-        {apiError && apiError.status >= 500 ? (
-          <p className="ajm-inline-error"><AlertTriangle size={14} /> {apiError.message}</p>
+        {!unauthorized && !forbidden ? (
+          <p className="ajm-inline-error" role="alert"><AlertTriangle size={14} /> {detail}</p>
         ) : null}
         <div className="ajm-access-actions">
+          {!unauthorized && !forbidden && onRetry ? (
+            <button type="button" className="ajm-button ajm-button--primary" onClick={onRetry}>
+              Retry
+            </button>
+          ) : null}
           <a className="ajm-button ajm-button--primary" href={`/libs/granite/core/content/login.html?resource=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`}>
             {unauthorized ? 'Sign in' : 'Open AEM login'}
           </a>

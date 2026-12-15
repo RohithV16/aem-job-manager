@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpen, ExternalLink, Github, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, BookOpen, ExternalLink, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import type { Meta } from '../api/types';
 import { useDiagnostics, useHealth, useQueue } from '../hooks';
@@ -32,7 +32,7 @@ export function AboutView({ meta }: { meta: Meta }) {
         </div>
         <div className="ajm-page-heading__actions">
           <a className="ajm-button ajm-button--secondary" href="https://github.com/rohithv16/aem-job-manager" target="_blank" rel="noreferrer">
-            <Github size={14} /> Source
+            Source
           </a>
           <a className="ajm-button ajm-button--secondary" href="https://github.com/rohithv16/aem-job-manager/tree/main/docs" target="_blank" rel="noreferrer">
             <BookOpen size={14} /> Documentation
@@ -41,7 +41,7 @@ export function AboutView({ meta }: { meta: Meta }) {
       </div>
 
       {banner ? (
-        <div className="ajm-banner ajm-banner--warning" role="status" data-environment-unresolved="true">
+        <div className="ajm-banner ajm-banner--warning" role="status" aria-live="polite" data-environment-unresolved="true">
           <AlertTriangle size={16} />
           <div>
             <strong>The environment identity is unresolved.</strong>

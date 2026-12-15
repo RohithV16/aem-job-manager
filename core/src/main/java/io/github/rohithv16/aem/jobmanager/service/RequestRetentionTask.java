@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
+import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -39,14 +41,46 @@ public class RequestRetentionTask implements Runnable {
     @Reference
     private JobManagerSettings settings;
 
+    @Reference
+    private AuditService audit;
+
     @Override
     public void run() {
+        int requestHours;
+        int auditDays;
         try {
-            long maxAgeMillis = settings.requestRetentionHours() * 3_600_000L;
+            requestHours = settings.requestRetentionHours();
+            auditDays = settings.auditRetentionDays();
+        } catch (RuntimeException exception) {
+            LOG.warn("Retention skipped: settings could not be read", exception);
+            return;
+        }
+        // Fail closed: if the write-ahead intent cannot be recorded, delete nothing. The same rule
+        // applies to audited purges performed through the API.
+        boolean intent;
+        try {
+            java.util.Map<String, String> metadata = new java.util.LinkedHashMap<>();
+            metadata.put("requestRetentionHours", Integer.toString(requestHours));
+            metadata.put("auditRetentionDays", Integer.toString(auditDays));
+            intent = audit != null && audit.append(new AuditEvent("RETENTION", "retention-task",
+                    "system", null, null, "INTENT",
+                    "Retention requested for idempotency records older than " + requestHours
+                            + " hour(s) and batch records older than " + auditDays + " day(s).",
+                    null, null, 0L, metadata, System.currentTimeMillis()));
+        } catch (RuntimeException exception) {
+            LOG.warn("Retention intent audit failed", exception);
+            intent = false;
+        }
+        if (!intent) {
+            LOG.warn("Retention skipped: the INTENT audit record could not be written");
+            return;
+        }
+        try {
+            long maxAgeMillis = requestHours * 3_600_000L;
             int removed = store.purgeOlderThan(maxAgeMillis);
             if (removed > 0) {
                 LOG.info("Idempotency retention removed {} record(s) older than {} hour(s)",
-                        removed, settings.requestRetentionHours());
+                        removed, requestHours);
             }
         } catch (RuntimeException exception) {
             LOG.warn("Idempotency retention failed", exception);
@@ -54,11 +88,11 @@ public class RequestRetentionTask implements Runnable {
         try {
             // Batch progress is operational history, so it follows the audit window rather than the
             // (much shorter) idempotency one.
-            long maxAgeMillis = settings.auditRetentionDays() * 86_400_000L;
+            long maxAgeMillis = auditDays * 86_400_000L;
             int removed = bulk.purgeOlderThan(maxAgeMillis);
             if (removed > 0) {
                 LOG.info("Batch retention removed {} record(s) older than {} day(s)",
-                        removed, settings.auditRetentionDays());
+                        removed, auditDays);
             }
         } catch (RuntimeException exception) {
             LOG.warn("Batch retention failed", exception);

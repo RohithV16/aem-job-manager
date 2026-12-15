@@ -89,7 +89,7 @@ class ReadinessServiceInstancesTest {
     }
 
     @Test
-    void aResolverThatCannotBeOpenedIsUnknown() throws Exception {
+    void aResolverThatCannotBeOpenedIsUnknown() {
         set(service, "resolverFactory", failingFactory());
 
         assertNull(service.activeInstances(WINDOW));

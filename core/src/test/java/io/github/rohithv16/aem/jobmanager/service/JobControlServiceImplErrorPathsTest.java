@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -41,6 +42,7 @@ import static org.mockito.Mockito.when;
  * requeue may carry, an unreadable queue or lineage property, a stop poll that is interrupted, and
  * the elevation stamp on a break-glass write.
  */
+@SuppressWarnings("java:S5778")
 class JobControlServiceImplErrorPathsTest {
 
     private static final String TOPIC = "com/acme/import";
@@ -79,7 +81,7 @@ class JobControlServiceImplErrorPathsTest {
         when(settings.scheduleHorizonDays()).thenReturn(30);
         when(catalog.isHidden(any())).thenReturn(false);
         when(catalog.isCustom(anyString())).thenReturn(true);
-        when(audit.record(any())).thenAnswer(invocation -> {
+        when(audit.append(any())).thenAnswer(invocation -> {
             events.add(invocation.getArgument(0));
             return true;
         });
@@ -153,8 +155,8 @@ class JobControlServiceImplErrorPathsTest {
                 request("RETRY", List.of(JOB_ID)), admin(), context()).results().get(0);
 
         assertEquals("CONFLICT", outcome.outcome());
-        assertFalse(JobActionPolicy.OK.equals(outcome.reason()), "a refusal always names its rule");
-        assertTrue(outcome.message().length() > 0);
+        assertNotEquals(JobActionPolicy.OK, outcome.reason(), "a refusal always names its rule");
+        assertFalse(outcome.message().isEmpty());
         verify(jobManager, never()).retryJobById(anyString());
     }
 
@@ -247,7 +249,6 @@ class JobControlServiceImplErrorPathsTest {
         assertEquals("clone-1", outcome.newJobId());
         assertEquals("root-9", events.get(events.size() - 1).metadata().get("rootJobId"),
                 "a clone of a clone roots at the original");
-        @SuppressWarnings("unchecked")
         Map<String, Object> carried = propertiesOf(builder);
         assertEquals("value", carried.get("payload"));
         assertFalse(carried.containsKey("event.job.id"));
@@ -470,8 +471,9 @@ class JobControlServiceImplErrorPathsTest {
         }
 
         @Override
-        public void markApplied(String requestId, String jobId) {
+        public boolean markApplied(String requestId, String jobId) {
             applied.add(jobId);
+            return true;
         }
 
         @Override

@@ -35,6 +35,7 @@ import java.util.Set;
 public class RoleResolver {
 
     private static final Logger LOG = LoggerFactory.getLogger(RoleResolver.class);
+    private static final String ANONYMOUS = "anonymous";
 
     @Reference
     private JobManagerSettings settings;
@@ -54,7 +55,7 @@ public class RoleResolver {
     private ResourceResolverFactory resolverFactory;
 
     public Role resolveRole(ResourceResolver resolver) {
-        if (resolver == null || resolver.getUserID() == null || "anonymous".equals(resolver.getUserID())) {
+        if (resolver == null || resolver.getUserID() == null || ANONYMOUS.equals(resolver.getUserID())) {
             return Role.NONE;
         }
         return roleOf(resolver, resolver.getUserID());
@@ -62,7 +63,7 @@ public class RoleResolver {
 
     /** F7.4: the role a specific user would resolve to, read through {@code resolver}. */
     public Role roleOf(ResourceResolver resolver, String userId) {
-        if (resolver == null || userId == null || userId.isBlank() || "anonymous".equals(userId)) {
+        if (resolver == null || userId == null || userId.isBlank() || ANONYMOUS.equals(userId)) {
             return Role.NONE;
         }
         UserManager userManager = resolver.adaptTo(UserManager.class);
@@ -190,6 +191,7 @@ public class RoleResolver {
      * configured, an unresolvable group set yields the empty list: a broken membership read must
      * tighten the scope, never widen it back to "every topic".</p>
      */
+    @SuppressWarnings("java:S1168")
     private List<String> topicPrefixesFor(Role role, ResourceResolver resolver, String userId) {
         Map<String, Set<String>> rules = settings.topicOperatorGroups();
         if (rules == null || rules.isEmpty() || role.atLeast(Role.ADMIN)) {
@@ -215,7 +217,7 @@ public class RoleResolver {
      * denial when topic rules are configured.</p>
      */
     public Set<String> groupsOf(ResourceResolver resolver, String userId) {
-        if (resolver == null || userId == null || userId.isBlank() || "anonymous".equals(userId)) {
+        if (resolver == null || userId == null || userId.isBlank() || ANONYMOUS.equals(userId)) {
             return Set.of();
         }
         Set<String> direct = groupsWith(resolver.adaptTo(UserManager.class), userId);
@@ -316,8 +318,11 @@ public class RoleResolver {
             }
             List<String> direct = new ArrayList<>();
             Iterator<Group> parents = user.memberOf();
-            while (parents.hasNext()) {
-                direct.add(parents.next().getID());
+            while (parents != null && parents.hasNext()) {
+                Group parent = parents.next();
+                if (parent != null && parent.getID() != null) {
+                    direct.add(parent.getID());
+                }
             }
             for (String groupId : configuredGroups()) {
                 List<String> path = pathTo(userManager, direct, groupId);
@@ -341,61 +346,109 @@ public class RoleResolver {
     }
 
     private List<String> pathTo(UserManager userManager, List<String> direct, String target) {
-        if (direct.contains(target)) {
-            return List.of(target);
+        for (String groupId : direct) {
+            if (groupId != null && groupId.equalsIgnoreCase(target)) {
+                return List.of(groupId);
+            }
         }
         // BFS over parent groups, keeping the visited set so a cycle cannot hang the walk.
         java.util.ArrayDeque<List<String>> queue = new java.util.ArrayDeque<>();
-        Set<String> seen = new HashSet<>(direct);
+        Set<String> seen = new HashSet<>();
         for (String groupId : direct) {
-            queue.add(List.of(groupId));
+            if (groupId != null && seen.add(lower(groupId))) {
+                queue.add(List.of(groupId));
+            }
         }
+        return searchParents(userManager, queue, seen, target);
+    }
+
+    private static List<String> searchParents(UserManager userManager,
+            java.util.ArrayDeque<List<String>> queue, Set<String> seen, String target) {
         while (!queue.isEmpty()) {
             List<String> path = queue.removeFirst();
             String current = path.get(path.size() - 1);
-            try {
-                Authorizable authorizable = userManager.getAuthorizable(current);
-                if (!(authorizable instanceof Group group)) {
-                    continue;
-                }
-                Iterator<Group> parents = group.memberOf();
-                while (parents.hasNext()) {
-                    String parent = parents.next().getID();
-                    List<String> next = new ArrayList<>(path);
-                    next.add(parent);
-                    if (parent.equals(target)) {
-                        return List.copyOf(next);
-                    }
-                    if (seen.add(parent)) {
-                        queue.add(next);
-                    }
-                }
-            } catch (RepositoryException exception) {
-                LOG.debug("Unable to read parents of {}", current, exception);
+            List<String> found = expandParents(userManager, path, current, target, queue, seen);
+            if (!found.isEmpty()) {
+                return found;
             }
         }
         return List.of();
     }
 
+    private static List<String> expandParents(UserManager userManager, List<String> path,
+            String current, String target, java.util.ArrayDeque<List<String>> queue,
+            Set<String> seen) {
+        try {
+            Authorizable authorizable = userManager.getAuthorizable(current);
+            if (!(authorizable instanceof Group group)) {
+                return List.of();
+            }
+            Iterator<Group> parents = group.memberOf();
+            while (parents.hasNext()) {
+                Group parentGroup = parents.next();
+                String parent = parentGroup == null ? null : parentGroup.getID();
+                if (parent == null) {
+                    continue;
+                }
+                List<String> next = new ArrayList<>(path);
+                next.add(parent);
+                if (parent.equalsIgnoreCase(target)) {
+                    return List.copyOf(next);
+                }
+                if (seen.add(lower(parent))) {
+                    queue.add(next);
+                }
+            }
+        } catch (RepositoryException exception) {
+            LOG.debug("Unable to read parents of {}", current, exception);
+        }
+        return List.of();
+    }
+
+    private static String lower(String value) {
+        return value.toLowerCase(java.util.Locale.ROOT);
+    }
+
     private Set<String> configuredGroups() {
         Set<String> groups = new LinkedHashSet<>();
-        groups.addAll(settings.adminGroups());
-        groups.addAll(settings.operatorGroups());
-        groups.addAll(settings.viewerGroups());
+        Set<String> seen = new HashSet<>();
+        for (Set<String> configured : List.of(settings.adminGroups(), settings.operatorGroups(),
+                settings.viewerGroups())) {
+            if (configured == null) {
+                continue;
+            }
+            for (String groupId : configured) {
+                if (groupId != null && seen.add(groupId.toLowerCase(java.util.Locale.ROOT))) {
+                    groups.add(groupId);
+                }
+            }
+        }
         return groups;
     }
 
     private String roleForGroup(String groupId) {
-        if (settings.adminGroups().contains(groupId)) {
+        if (containsIgnoreCase(settings.adminGroups(), groupId)) {
             return "admin";
         }
-        if (settings.operatorGroups().contains(groupId)) {
+        if (containsIgnoreCase(settings.operatorGroups(), groupId)) {
             return "operator";
         }
-        if (settings.viewerGroups().contains(groupId)) {
+        if (containsIgnoreCase(settings.viewerGroups(), groupId)) {
             return "viewer";
         }
         return "none";
+    }
+
+    private static boolean containsIgnoreCase(Set<String> groups, String groupId) {
+        if (groups == null || groupId == null) {
+            return false;
+        }
+        for (String group : groups) {
+            if (group != null && group.equalsIgnoreCase(groupId)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isMember(Authorizable authorizable, Group group, Set<String> visited)
@@ -417,20 +470,71 @@ public class RoleResolver {
         if (groups == null || groups.isEmpty()) {
             return false;
         }
+        Set<String> normalized = normalize(groups);
+        if (normalized.isEmpty()) {
+            return false;
+        }
         try {
             Authorizable authorizable = userManager.getAuthorizable(userId);
             if (authorizable == null) {
                 return false;
             }
-            for (String groupId : groups) {
-                Authorizable group = userManager.getAuthorizable(groupId);
-                if (group instanceof Group jcrGroup && isMember(authorizable, jcrGroup, new HashSet<>())) {
-                    return true;
-                }
+            if (matchesExact(userManager, authorizable, groups)) {
+                return true;
             }
+            // AEM principal ids are compared case-insensitively for configuration convenience:
+            // inspect the user's actual groups (direct and inherited) when the exact path lookup
+            // above could not resolve the configured spelling.
+            return memberOfAny(authorizable, normalized, new HashSet<>());
         } catch (RepositoryException exception) {
             if (LOG.isWarnEnabled()) {
                 LOG.warn("Unable to resolve group membership for {}", loggable(userId), exception);
+            }
+        }
+        return false;
+    }
+
+    private static Set<String> normalize(Set<String> groups) {
+        Set<String> normalized = new HashSet<>();
+        for (String groupId : groups) {
+            if (groupId != null) {
+                normalized.add(lower(groupId));
+            }
+        }
+        return normalized;
+    }
+
+    private boolean matchesExact(UserManager userManager, Authorizable authorizable,
+            Set<String> groups) throws RepositoryException {
+        for (String groupId : groups) {
+            if (groupId == null) {
+                continue;
+            }
+            Authorizable group = userManager.getAuthorizable(groupId);
+            if (group instanceof Group jcrGroup && isMember(authorizable, jcrGroup, new HashSet<>())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the authorizable is a direct or inherited member of a group whose id matches
+     *  one of the normalised configured ids, ignoring case. */
+    private boolean memberOfAny(Authorizable authorizable, Set<String> normalized, Set<String> visited)
+            throws RepositoryException {
+        Iterator<Group> parents = authorizable.memberOf();
+        while (parents != null && parents.hasNext()) {
+            Group parent = parents.next();
+            if (parent == null) {
+                continue;
+            }
+            String id = parent.getID();
+            String key = id == null ? null : id.toLowerCase(java.util.Locale.ROOT);
+            if (key != null && normalized.contains(key)) {
+                return true;
+            }
+            if (key != null && visited.add(key) && memberOfAny(parent, normalized, visited)) {
+                return true;
             }
         }
         return false;

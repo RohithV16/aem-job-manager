@@ -43,7 +43,8 @@ Shared across every console on the origin:
 | `aem.jobmanager.tab` | `{ v: 1, value: "audit" }` — the tab the console opens on (`jobs` when absent or unreadable) |
 | `aem.jobmanager.view` | `{ v: 1, value: "needs-triage" }` — the preset last applied |
 | `aem.jobmanager.refresh` | the auto-refresh interval in seconds — a bare number, `0`/`5`/`10`/`30`/`60` (default 30 when absent, blank or not in the list) |
-| `aem.jobmanager.theme` | `light` \| `dark` — a bare string, read by the shell before the first render |
+| `aem.jobmanager.theme` | `{ v: 1, value: "light" \| "dark" }` — explicit operator override; absent means follow `spectrumTheme` (`darkest` → dark, otherwise light) |
+| `spectrumTheme` | AEM/Spectrum's own theme JSON; the console reads it but never writes it |
 
 Per instance (`ajm.<instanceId>.<key>`, `unknown` when `meta` has not loaded):
 
@@ -55,11 +56,10 @@ Per instance (`ajm.<instanceId>.<key>`, `unknown` when `meta` has not loaded):
 | `ajm.<instanceId>.announce` | `on` \| `off` — the screen-reader announcer |
 
 The envelope `{ v, value }` covers the three console-wide settings that need schema migration —
-filters, the tab and the triage view. The rest are a bare string, number or JSON array: a theme or an
-interval cannot be half-read, so an envelope would only add a failure mode. Theme and refresh are
-still written through the guarded `readRaw`/`writeRaw` helpers in `lib/storage.ts` (never raw
-`localStorage` calls), so `lib/storage.ts` remains the only module that writes the shared
-`aem.jobmanager.*` keys; `lib/views.ts`, `lib/columns.ts` and `lib/announce.ts` own their own `ajm.*`
+filters, the tab and the triage view — plus the theme override. The rest are a bare string, number
+or JSON array. Refresh is still written through the guarded `readRaw`/`writeRaw` helpers in
+`lib/storage.ts` (never raw `localStorage` calls), so `lib/storage.ts` remains the only module that
+writes the shared `aem.jobmanager.*` keys; `lib/views.ts`, `lib/columns.ts` and `lib/announce.ts` own their own `ajm.*`
 keys. A value from a different schema version is ignored rather than half-read: starting from
 defaults is always safe, interpreting a stale shape is not. An old `aem.jobmanager.motion` or
 `ajm.<instanceId>.motion` key is simply never read again (motion follows the OS).
@@ -70,7 +70,7 @@ sees them (`docs/shared-views.md`). Nothing new was added to `localStorage` for 
 ## Behaviour
 
 - **First visit is pristine.** No stored filters → `defaultFilters`: no state chips selected,
-  `range=24h`, `sort=created desc`, and an empty query string. The console never pre-selects a preset
+  `range=24h`, `sort=state asc`, and an empty query string. The console never pre-selects a preset
   before the operator asks for one.
 - **A returning visit lands where it left off.** The stored filters are what loads, whether the URL
   is bare or names a job.

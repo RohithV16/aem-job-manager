@@ -8,6 +8,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
 import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
@@ -100,6 +101,11 @@ public class AuditPurgeServlet extends ApiServlet {
                         List.of(), ApiSupport.consoleUrl(request, context));
             }
             writeJson(response, 200, result);
+        } catch (AuditUnavailableException exception) {
+            writeError(response, new ApiException(503, AuditUnavailableException.CODE,
+                    exception.getMessage() == null
+                            ? "The audit trail is unavailable, so the purge was not executed."
+                            : exception.getMessage()));
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {

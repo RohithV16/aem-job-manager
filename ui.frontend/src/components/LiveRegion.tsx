@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * One polite region and one assertive region, mounted once for the whole shell
@@ -42,7 +43,7 @@ export function useLiveRegion(): {
 }
 
 export function LiveRegions({ polite, assertive }: { polite: string; assertive: string }) {
-  return (
+  const regions = (
     <>
       <div className="ajm-sr-only" role="status" aria-live="polite" aria-atomic="true" data-live="polite">
         {polite}
@@ -51,5 +52,11 @@ export function LiveRegions({ polite, assertive }: { polite: string; assertive: 
         {assertive}
       </div>
     </>
+  );
+  // Portalled to <body>: `useInertBackground` marks `.ajm-shell` inert while a dialog is open,
+  // and a live region inside it would stop announcing the dialog's own status messages.
+  return typeof document === 'undefined' ? regions : createPortal(
+    <div className="ajm-portal ajm-portal--bare">{regions}</div>,
+    document.body,
   );
 }

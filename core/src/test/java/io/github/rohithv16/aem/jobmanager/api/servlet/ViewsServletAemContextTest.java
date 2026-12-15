@@ -30,14 +30,10 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -115,6 +111,16 @@ class ViewsServletAemContextTest {
         assertEquals(List.of(), body(response).get("views"));
     }
 
+    @Test
+    void anUnreadableStoreListAnswers503RatherThanAnEmpty200() throws Exception {
+        when(store.list()).thenThrow(new IllegalStateException("repo down"));
+
+        MockSlingHttpServletResponse response = invoke("GET", "viewer", Map.of(), null, false);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("VIEW_STORE_UNAVAILABLE", errorCode(response));
+    }
+
     // --- save -----------------------------------------------------------------------------------
 
     @Test
@@ -130,7 +136,7 @@ class ViewsServletAemContextTest {
                 saveBody("commerce-failures", "Commerce failures", "{}"), true);
 
         assertEquals(200, response.getStatus());
-        verify(store).save(eq("commerce-failures"), eq("Commerce failures"), eq("{}"), eq("alice"));
+        verify(store).save("commerce-failures", "Commerce failures", "{}", "alice");
     }
 
     @Test
@@ -195,8 +201,8 @@ class ViewsServletAemContextTest {
         assertEquals(200, response.getStatus());
         assertEquals("commerce-failures", body(response).get("id"));
         assertEquals("alice", body(response).get("createdBy"));
-        verify(store).save(eq("commerce-failures"), eq("Commerce failures"), eq("{\"q\":\"orders\"}"),
-                eq("alice"));
+        verify(store).save("commerce-failures", "Commerce failures", "{\"q\":\"orders\"}",
+                "alice");
 
         List<AuditEvent> events = audits();
         assertEquals(2, events.size(), "INTENT before the act, OK after it");
@@ -227,6 +233,19 @@ class ViewsServletAemContextTest {
         assertEquals(400, response.getStatus());
         assertEquals("BAD_REQUEST", errorCode(response));
         verify(store, never()).save(any(), any(), any(), any());
+    }
+
+    @Test
+    void aSaveWhoseOwnerReadFailsAnswers503InsteadOfBypassingTheCheck() throws Exception {
+        when(store.owner("commerce-failures")).thenThrow(new IllegalStateException("repo down"));
+
+        MockSlingHttpServletResponse response = invoke("POST", "bob", Map.of(),
+                saveBody("commerce-failures", "Commerce failures", "{}"), true);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("VIEW_STORE_UNAVAILABLE", errorCode(response));
+        verify(store, never()).save(any(), any(), any(), any());
+        verify(console, never()).record(any());
     }
 
     @Test
@@ -304,6 +323,18 @@ class ViewsServletAemContextTest {
     // --- delete ---------------------------------------------------------------------------------
 
     @Test
+    void aDeleteWhoseOwnerReadFailsAnswers503InsteadOfBypassingTheCheck() throws Exception {
+        when(store.owner("commerce-failures")).thenThrow(new IllegalStateException("repo down"));
+
+        MockSlingHttpServletResponse response = invoke("DELETE", "bob",
+                Map.of("id", "commerce-failures"), null, true);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("VIEW_STORE_UNAVAILABLE", errorCode(response));
+        verify(store, never()).delete(any());
+    }
+
+    @Test
     void deletingAnotherOperatorsViewIs403() throws Exception {
         when(store.owner("commerce-failures")).thenReturn("alice");
 
@@ -369,7 +400,7 @@ class ViewsServletAemContextTest {
     }
 
     @Test
-    void theServletIsBoundToItsResourceTypeAndNotToAPath() throws Exception {
+    void theServletIsBoundToItsResourceTypeAndNotToAPath() {
         Resource resource = context.create().resource("/content/api/views-wiring",
                 "sling:resourceType", ApiResources.VIEWS);
 
@@ -377,7 +408,7 @@ class ViewsServletAemContextTest {
 
         assertSame(servlet, resolved, "sling.servlet.resourceTypes must be the only binding");
         assertFalse(ApiResources.VIEWS.startsWith("/"), "a resource type, never a servlet path");
-        assertTrue(ApiResources.VIEWS.equals("aem-job-manager/components/api/views"));
+        assertEquals("aem-job-manager/components/api/views", ApiResources.VIEWS);
     }
 
     // --- harness --------------------------------------------------------------------------------

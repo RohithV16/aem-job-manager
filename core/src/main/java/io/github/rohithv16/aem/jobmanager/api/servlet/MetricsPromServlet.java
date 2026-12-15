@@ -49,10 +49,17 @@ public class MetricsPromServlet extends ApiServlet {
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
             throws ServletException, IOException {
         try {
-            requireView(request, context);
+            io.github.rohithv16.aem.jobmanager.model.JobDtos.Capabilities capabilities =
+                    requireView(request, context);
             noStore(response);
             response.setStatus(200);
             response.setContentType("text/plain; version=0.0.4; charset=utf-8");
+            if (capabilities != null && capabilities.topicPrefixes() != null) {
+                // Prometheus counters are instance-wide and have no topic label, so a topic-scoped
+                // caller gets no global series at all rather than another team's traffic numbers.
+                response.getWriter().write("# topic-scoped view: instance-wide metrics are omitted\n");
+                return;
+            }
             response.getWriter().write(metrics.prometheus(version(), tier(), instanceId()));
         } catch (ApiException exception) {
             writeError(response, exception);

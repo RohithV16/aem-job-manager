@@ -49,13 +49,14 @@ class JobManagerSettingsTest {
     }
 
     @Test
-    void retentionDayCountsAreAtLeastOne() {
+    void retentionDayCountsRespectQuarantineFloorAndAuditComplianceFloor() {
         JobManagerSettings settings = settings(Map.of(
                 "quarantineRetentionDays", 0,
                 "auditRetentionDays", 0));
 
         assertEquals(1, settings.quarantineRetentionDays());
-        assertEquals(1, settings.auditRetentionDays());
+        assertEquals(7, settings.auditRetentionDays(),
+                "audit retention is clamped to the 7-day compliance floor");
     }
 
     @Test

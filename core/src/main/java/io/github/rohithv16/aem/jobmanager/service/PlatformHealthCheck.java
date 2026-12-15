@@ -10,6 +10,7 @@ import org.apache.sling.hc.api.Result;
  * <p>This check can never return CRITICAL: nothing it measures is the console's failure. UNKNOWN
  * rows (no queue data) are reported as WARN, so an empty board never reads as green.</p>
  */
+@SuppressWarnings("deprecation")
 public interface PlatformHealthCheck extends HealthCheck {
 
     @Override

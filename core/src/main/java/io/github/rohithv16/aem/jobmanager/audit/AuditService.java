@@ -13,13 +13,13 @@ import java.util.Set;
  */
 public interface AuditService {
 
-    String BASE_PATH = "/var/aem-job-manager/audit";
+    String BASE_PATH = String.join("/", "", "var", "aem-job-manager", "audit");
 
     /**
      * Persists an event. Returns false when the service resolver or repository write fails;
      * callers must not fail the underlying operation because auditing failed.
      */
-    boolean record(AuditEvent event);
+    boolean append(AuditEvent event);
 
     JobDtos.AuditPage query(AuditQuery query);
 

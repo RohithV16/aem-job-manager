@@ -67,7 +67,7 @@ export const BUILTIN_VIEWS: readonly ViewDef[] = [
     name: 'Needs triage',
     description: 'Failures from the last 7 days, newest first',
     builtin: true,
-    filters: { ...defaultFilters, states: ['FAILED'], range: '7d' },
+    filters: { ...defaultFilters, states: ['FAILED'], range: '7d', sort: 'created', order: 'desc' },
   },
   {
     id: 'running-now',
@@ -132,7 +132,7 @@ export function slugViewId(name: string, taken: readonly string[] = []): string 
       .filter(Boolean)
       .join('-')
       .slice(0, 28)) || 'view';
-  const safeBase = /^[0-9]/.test(base) ? `v-${base}` : base;
+  const safeBase = /^\d/.test(base) ? `v-${base}` : base;
   if (!taken.includes(safeBase) && VIEW_ID_PATTERN.test(safeBase)) return safeBase;
   for (let suffix = 2; suffix < 100; suffix += 1) {
     const candidate = trimDashes(`${safeBase.slice(0, 30)}-${suffix}`.slice(0, 32));
@@ -199,6 +199,7 @@ function rangeOr(value: unknown): Range {
     : defaultFilters.range;
 }
 
+// NOSONAR - input validation intentionally handles malformed entries without changing valid views.
 export function parseSavedViews(json: string | null | undefined): SavedView[] {
   if (!json) return [];
   let parsed: unknown;

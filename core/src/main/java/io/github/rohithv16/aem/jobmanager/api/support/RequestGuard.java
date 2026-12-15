@@ -4,6 +4,7 @@ import org.apache.sling.api.SlingHttpServletRequest;
 
 import javax.servlet.http.HttpServletRequest;
 import java.net.URI;
+import java.util.Locale;
 
 /**
  * Request-level guards shared by the servlets. AEM's Granite CSRF filter is the primary
@@ -20,7 +21,7 @@ public final class RequestGuard {
 
     public static void requirePost(SlingHttpServletRequest request) {
         String contentType = request.getContentType();
-        if (contentType == null || !contentType.toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
+        if (contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith("application/json")) {
             throw ApiException.badRequest("POST bodies must use application/json.");
         }
         requireWrite(request);
@@ -41,14 +42,43 @@ public final class RequestGuard {
         try (var reader = request.getReader()) {
             StringBuilder body = new StringBuilder();
             char[] buffer = new char[2048];
-            int total = 0;
+            int bytes = 0;
+            boolean pendingHighSurrogate = false;
             int read;
             while ((read = reader.read(buffer)) != -1) {
-                total += read;
-                if (total > MAX_BODY_BYTES) {
-                    throw ApiException.badRequest("Request body is too large.");
+                for (int index = 0; index < read; index++) {
+                    char character = buffer[index];
+                    if (pendingHighSurrogate) {
+                        if (Character.isLowSurrogate(character)) {
+                            bytes += 4;
+                            pendingHighSurrogate = false;
+                            continue;
+                        }
+                        bytes += 3;
+                        pendingHighSurrogate = false;
+                    }
+                    if (Character.isHighSurrogate(character)) {
+                        pendingHighSurrogate = true;
+                    } else if (Character.isLowSurrogate(character)) {
+                        bytes += 3;
+                    } else if (character < 0x80) {
+                        bytes += 1;
+                    } else if (character < 0x800) {
+                        bytes += 2;
+                    } else {
+                        bytes += 3;
+                    }
+                    if (bytes > MAX_BODY_BYTES) {
+                        throw ApiException.badRequest("Request body is too large.");
+                    }
                 }
                 body.append(buffer, 0, read);
+            }
+            if (pendingHighSurrogate) {
+                bytes += 3;
+            }
+            if (bytes > MAX_BODY_BYTES) {
+                throw ApiException.badRequest("Request body is too large.");
             }
             return body.toString();
         } catch (ApiException exception) {
@@ -60,41 +90,123 @@ public final class RequestGuard {
 
     private static void requireSameOrigin(HttpServletRequest request) {
         String origin = request.getHeader("Origin");
-        if (origin == null || origin.isBlank() || "null".equalsIgnoreCase(origin)) {
+        if (origin == null || origin.isBlank()) {
             // Non-browser clients and same-origin navigations may omit Origin. The CSRF header
             // remains mandatory, so this is not a bypass for a browser form post.
             return;
         }
+        if ("null".equalsIgnoreCase(origin.trim())) {
+            // An opaque origin (sandboxed iframe / data: URL) is not same-origin; never treat it
+            // as absent.
+            throw ApiException.forbidden("The request origin is not allowed.");
+        }
         try {
-            URI uri = URI.create(origin);
+            URI uri = URI.create(origin.trim());
+            String originScheme = uri.getScheme();
             String originHost = uri.getHost();
+            int originPort = uri.getPort();
+            if (originScheme == null || originHost == null
+                    || (!"http".equalsIgnoreCase(originScheme)
+                    && !"https".equalsIgnoreCase(originScheme))) {
+                throw ApiException.forbidden("The request origin is not allowed.");
+            }
             // Host is what the browser actually addressed and cannot be set by page script;
             // X-Forwarded-Host is client-controlled when AEM is reached without the dispatcher,
             // so it is only a fallback when no Host header was sent.
-            String requestHost = firstNonBlank(request.getHeader("Host"),
-                    request.getHeader("X-Forwarded-Host"), request.getServerName());
-            if (originHost == null || requestHost == null) {
-                throw ApiException.forbidden("The request origin is not allowed.");
+            String requestAuthority = firstNonBlank(request.getHeader("Host"),
+                    request.getHeader("X-Forwarded-Host"));
+            String requestHost;
+            Integer requestPort = null;
+            if (requestAuthority != null) {
+                HostPort parsed = parseAuthority(requestAuthority.trim());
+                requestHost = parsed.host();
+                requestPort = parsed.port();
+            } else {
+                requestHost = request.getServerName();
             }
-            if (!originHost.equalsIgnoreCase(hostOnly(requestHost))) {
+            String requestScheme = request.getScheme();
+            if (requestScheme == null || requestScheme.isBlank()) {
+                String forwardedProto = request.getHeader("X-Forwarded-Proto");
+                if (forwardedProto != null && !forwardedProto.isBlank()) {
+                    requestScheme = forwardedProto.split(",")[0].trim();
+                }
+            }
+            if (requestScheme == null || requestScheme.isBlank()) {
+                // The servlet container always provides a scheme; this only keeps minimal mocks
+                // and tests able to exercise host/port comparisons.
+                requestScheme = originScheme;
+            }
+            int serverPort = request.getServerPort();
+            if (requestPort == null || requestPort <= 0) {
+                requestPort = serverPort > 0 ? serverPort : defaultPort(requestScheme);
+            }
+            int effectiveOriginPort = originPort > 0 ? originPort : defaultPort(originScheme);
+            if (originHost == null || requestHost == null
+                    || !normalizeHost(originHost).equalsIgnoreCase(normalizeHost(requestHost))
+                    || !originScheme.equalsIgnoreCase(requestScheme)
+                    || effectiveOriginPort != requestPort) {
                 throw ApiException.forbidden("Cross-origin write operations are not allowed.");
             }
+        } catch (ApiException exception) {
+            throw exception;
         } catch (IllegalArgumentException exception) {
             throw ApiException.forbidden("The request origin is not valid.");
         }
     }
 
-    /**
-     * Strips the port, keeping IPv6 literals intact: {@code [::1]:4502} becomes {@code [::1]}.
-     */
-    private static String hostOnly(String value) {
-        String trimmed = value.trim();
-        if (trimmed.startsWith("[")) {
-            int end = trimmed.indexOf(']');
-            return end > 0 ? trimmed.substring(0, end + 1) : trimmed;
+    private record HostPort(String host, Integer port) {
+    }
+
+    private static HostPort parseAuthority(String authority) {
+        String host;
+        Integer port = null;
+        if (authority.startsWith("[")) {
+            int close = authority.indexOf(']');
+            if (close > 0) {
+                host = authority.substring(0, close + 1);
+                if (close + 1 < authority.length() && authority.charAt(close + 1) == ':') {
+                    port = parsePort(authority.substring(close + 2));
+                }
+            } else {
+                host = authority;
+            }
+        } else {
+            int firstColon = authority.indexOf(':');
+            int lastColon = authority.lastIndexOf(':');
+            if (firstColon > 0 && firstColon == lastColon) {
+                host = authority.substring(0, firstColon);
+                port = parsePort(authority.substring(firstColon + 1));
+            } else {
+                host = authority;
+            }
         }
-        int colon = trimmed.indexOf(':');
-        return colon > 0 ? trimmed.substring(0, colon) : trimmed;
+        return new HostPort(host, port);
+    }
+
+    private static Integer parsePort(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
+    private static int defaultPort(String scheme) {
+        if ("https".equalsIgnoreCase(scheme)) {
+            return 443;
+        }
+        if ("http".equalsIgnoreCase(scheme)) {
+            return 80;
+        }
+        return -1;
+    }
+
+    private static String normalizeHost(String host) {
+        String trimmed = host.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+            return trimmed.substring(1, trimmed.length() - 1);
+        }
+        return trimmed;
     }
 
     private static String firstNonBlank(String... values) {

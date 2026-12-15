@@ -38,8 +38,8 @@ class JobMapperAnnotationsTest {
         Calendar created = Calendar.getInstance();
         created.add(Calendar.HOUR_OF_DAY, -2);
         JobMapper.Annotations notes = new JobMapper.Annotations("payroll", "Payroll team", 30);
-        JobDtos.Job dto = JobMapper.toDto(job("com/acme/payroll/run", created), null, false,
-                admin(), null, null, false, null, notes);
+        JobDtos.Job dto = JobMapper.toDtoWithDetails(job("com/acme/payroll/run", created), null, false,
+                admin(), null, new JobMapper.Details(null, false, null, notes, null));
 
         assertEquals("payroll", dto.site());
         assertEquals("Payroll team", dto.owner());
@@ -49,8 +49,8 @@ class JobMapperAnnotationsTest {
 
     @Test
     void noAnnotationsLeaveTheJobExactlyAsBefore() {
-        JobDtos.Job dto = JobMapper.toDto(job("com/acme/payroll/run", null), null, false,
-                admin(), null, null, false, null, JobMapper.Annotations.NONE);
+        JobDtos.Job dto = JobMapper.toDtoWithDetails(job("com/acme/payroll/run", null), null, false,
+                admin(), null, new JobMapper.Details(null, false, null, JobMapper.Annotations.NONE, null));
 
         assertNull(dto.site());
         assertNull(dto.owner());
@@ -61,8 +61,8 @@ class JobMapperAnnotationsTest {
     void anSlaOfZeroNeverBreaches() {
         Calendar created = Calendar.getInstance();
         created.add(Calendar.DAY_OF_MONTH, -5);
-        JobDtos.Job dto = JobMapper.toDto(job("com/acme/x", created), null, false, admin(), null,
-                null, false, null, new JobMapper.Annotations("acme", "Acme", 0));
+        JobDtos.Job dto = JobMapper.toDtoWithDetails(job("com/acme/x", created), null, false, admin(), null,
+                new JobMapper.Details(null, false, null, new JobMapper.Annotations("acme", "Acme", 0), null));
         assertFalse(dto.slaBreached(), "0 disables SLA highlighting");
     }
 

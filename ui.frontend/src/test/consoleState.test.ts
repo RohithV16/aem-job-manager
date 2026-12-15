@@ -42,6 +42,19 @@ describe('console state: the job id is the only query parameter', () => {
     expect(parseRoute('?job=job-1').filters).toEqual(stored);
   });
 
+  it('moves a stored legacy default sort to status order once', () => {
+    writeFilters(filtersWith({ sort: 'created', order: 'desc', q: 'kept' }));
+
+    const migrated = readFilters();
+    expect(migrated.sort).toBe('state');
+    expect(migrated.order).toBe('asc');
+    expect(migrated.q).toBe('kept');
+
+    // An explicit Newest first chosen after the migration is left alone.
+    writeFilters(filtersWith({ sort: 'created', order: 'desc' }));
+    expect(readFilters().sort).toBe('created');
+  });
+
   it('does not touch the address bar when it persists filters', () => {
     window.history.replaceState(null, '', '/console?job=job-1&mock=1&state=FAILED&q=x');
 

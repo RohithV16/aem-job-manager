@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -54,6 +55,6 @@ class QuarantineServletCapabilityTest {
         JobDtos.QuarantinePage allowed = page.withCanRedrive(true);
         assertTrue(allowed.canRedrive());
         assertTrue(allowed.records().isEmpty());
-        assertTrue(page.withCanRedrive(false).generatedAt().equals(page.generatedAt()));
+        assertEquals(page.generatedAt(), page.withCanRedrive(false).generatedAt());
     }
 }

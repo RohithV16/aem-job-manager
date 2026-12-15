@@ -79,7 +79,7 @@ const TEXT_INPUT_TYPES = new Set([
 export function closeOpenDisclosure(root: ParentNode | null): boolean {
   if (!root) return false;
   const open = Array.from(root.querySelectorAll<HTMLDetailsElement>('details[open]'));
-  const disclosure = open[open.length - 1];
+  const disclosure = open.at(-1);
   if (!disclosure) return false;
   disclosure.open = false;
   disclosure.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });

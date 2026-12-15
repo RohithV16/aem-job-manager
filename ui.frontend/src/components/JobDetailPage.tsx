@@ -400,7 +400,7 @@ export function JobDetailPage({
                 : ' · not pinned to an instance'}
             </p>
             {job.orphaned ? (
-              <div className="ajm-banner ajm-banner--warning" role="status" data-orphaned="true">
+              <div className="ajm-banner ajm-banner--warning" role="status" aria-live="polite" data-orphaned="true">
                 <AlertTriangle size={16} />
                 <div>
                   <strong>This job&apos;s instance is no longer registered</strong>
@@ -439,9 +439,11 @@ export function JobDetailPage({
             ) : null}
           </Head>
 
-          {!job.terminal && job.queueState
+          {/* Only a queued job is "not processing now". An ACTIVE job is running, so a queue with
+              other pending jobs must not tell it that it is waiting behind them. */}
+          {!job.terminal && job.state === 'QUEUED' && job.queueState
             && (job.queueState.suspended || job.queueState.noHandler || job.queueState.explanation) ? (
-            <div className="ajm-banner ajm-banner--warning" role="status" data-queue-state={job.queueState.name}>
+            <div className="ajm-banner ajm-banner--warning" role="status" aria-live="polite" data-queue-state={job.queueState.name}>
               <AlertTriangle size={16} />
               <div>
                 <strong>Not processing now</strong>
@@ -497,7 +499,7 @@ export function JobDetailPage({
                         event.key === 'ArrowRight' ? order[(index + 1) % order.length]
                           : event.key === 'ArrowLeft' ? order[(index - 1 + order.length) % order.length]
                             : event.key === 'Home' ? order[0]
-                              : event.key === 'End' ? order[order.length - 1]
+                              : event.key === 'End' ? order.at(-1)
                                 : null;
                       if (!target) return;
                       event.preventDefault();

@@ -118,6 +118,7 @@ export const REQUEST_TIMEOUT_MS = 25_000;
 interface TimeoutContext {
   signal: AbortSignal;
   timedOut: Promise<never>;
+  aborted: Promise<never>;
   cleanup: () => void;
 }
 
@@ -130,6 +131,10 @@ function timeoutContext(caller?: AbortSignal): TimeoutContext {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
+  let rejectAborted: ((reason?: unknown) => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    rejectAborted = reject;
+  });
   const timedOut = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
@@ -137,16 +142,24 @@ function timeoutContext(caller?: AbortSignal): TimeoutContext {
     }, REQUEST_TIMEOUT_MS);
   });
   if (caller) {
-    if (caller.aborted) {
+    const abortFromCaller = () => {
       controller.abort(caller.reason);
+      const reason = caller.reason instanceof Error
+        ? caller.reason
+        : Object.assign(new Error('The request was aborted.'), { name: 'AbortError' });
+      rejectAborted?.(reason);
+    };
+    if (caller.aborted) {
+      abortFromCaller();
     } else {
-      onAbort = () => controller.abort(caller.reason);
+      onAbort = abortFromCaller;
       caller.addEventListener('abort', onAbort, { once: true });
     }
   }
   return {
     signal: controller.signal,
     timedOut,
+    aborted,
     cleanup: () => {
       if (timer !== undefined) clearTimeout(timer);
       if (caller && onAbort) caller.removeEventListener('abort', onAbort);
@@ -178,42 +191,43 @@ async function csrfToken(): Promise<string> {
     return csrf.value;
   }
   const timeout = timeoutContext();
-  let response: Response;
   try {
-    response = await Promise.race([
+    const response = await Promise.race([
       fetch('/libs/granite/csrf/token.json', {
         credentials: 'same-origin',
         signal: timeout.signal,
       }),
       timeout.timedOut,
     ]);
+    // The timeout and caller abort stay alive until the body has been read and parsed: a proxy
+    // that sends headers and then stalls the body would otherwise wedge the request forever.
+    const text = await Promise.race([response.text(), timeout.timedOut, timeout.aborted]);
+    const type = response.headers.get('content-type') ?? '';
+    // The token endpoint can expire, redirect or answer with the HTML login page just like any other
+    // request: classify it the same way so the shell learns the session is gone instead of treating
+    // the failure as a missing CSRF token.
+    if (response.status === 401 || response.redirected || (response.ok && !type.includes('json'))) {
+      throw sessionExpiredError();
+    }
+    let payload: { token?: string } = {};
+    if (text) {
+      try {
+        payload = JSON.parse(text) as { token?: string };
+      } catch {
+        throw new ApiError(response.status, 'CSRF_UNAVAILABLE', 'Could not obtain a CSRF token.');
+      }
+    }
+    if (!response.ok) {
+      throw new ApiError(response.status, 'CSRF_UNAVAILABLE', 'Could not obtain a CSRF token.');
+    }
+    if (!payload.token) {
+      throw new ApiError(500, 'CSRF_UNAVAILABLE', 'AEM returned an empty CSRF token.');
+    }
+    csrf = { value: payload.token, at: Date.now() };
+    return payload.token;
   } finally {
     timeout.cleanup();
   }
-  const text = await response.text();
-  const type = response.headers.get('content-type') ?? '';
-  // The token endpoint can expire, redirect or answer with the HTML login page just like any other
-  // request: classify it the same way so the shell learns the session is gone instead of treating
-  // the failure as a missing CSRF token.
-  if (response.status === 401 || response.redirected || (response.ok && !type.includes('json'))) {
-    throw sessionExpiredError();
-  }
-  let payload: { token?: string } = {};
-  if (text) {
-    try {
-      payload = JSON.parse(text) as { token?: string };
-    } catch {
-      throw new ApiError(response.status, 'CSRF_UNAVAILABLE', 'Could not obtain a CSRF token.');
-    }
-  }
-  if (!response.ok) {
-    throw new ApiError(response.status, 'CSRF_UNAVAILABLE', 'Could not obtain a CSRF token.');
-  }
-  if (!payload.token) {
-    throw new ApiError(500, 'CSRF_UNAVAILABLE', 'AEM returned an empty CSRF token.');
-  }
-  csrf = { value: payload.token, at: Date.now() };
-  return payload.token;
 }
 
 async function request<T>(path: string, init: RequestInit = {}, retry = true, base = resolveApiBase()): Promise<T> {
@@ -227,9 +241,8 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true, ba
     headers.set('CSRF-Token', await csrfToken());
   }
   const timeout = timeoutContext(init.signal ?? undefined);
-  let response: Response;
   try {
-    response = await Promise.race([
+    const response = await Promise.race([
       fetch(`${base}${path}`, {
         credentials: 'same-origin',
         ...init,
@@ -237,40 +250,43 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true, ba
         headers,
       }),
       timeout.timedOut,
+      timeout.aborted,
     ]);
+    if (response.status === 403 && method !== 'GET' && retry) {
+      csrf = null;
+      return request<T>(path, init, false, base);
+    }
+    // The body read is covered by the same timeout/abort context as the headers. Reading it after
+    // cleanup let a stalled response hold a caller (and its poll lock) forever.
+    const text = await Promise.race([response.text(), timeout.timedOut, timeout.aborted]);
+    const type = response.headers.get('content-type') ?? '';
+    // An expired AEM session is a 200 HTML login page, not a JSON error: the console used to accept it
+    // as an empty body and simply stop updating. One login URL is the only thing that means "sign in".
+    if (response.status === 401 || response.redirected || (response.ok && !type.includes('json'))) {
+      throw sessionExpiredError();
+    }
+    let payload: unknown;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        if (!response.ok) {
+          throw new ApiError(response.status, `HTTP_${response.status}`,
+            response.statusText || 'The request failed.');
+        }
+        throw new ApiError(response.status, 'MALFORMED_RESPONSE',
+          'The server answered with something that is not JSON.');
+      }
+    }
+    if (!response.ok) {
+      const error = (payload as { error?: { code?: string; message?: string } } | undefined)?.error;
+      throw new ApiError(response.status, error?.code ?? `HTTP_${response.status}`,
+        error?.message ?? (response.statusText || 'The request failed.'));
+    }
+    return payload as T;
   } finally {
     timeout.cleanup();
   }
-  if (response.status === 403 && method !== 'GET' && retry) {
-    csrf = null;
-    return request<T>(path, init, false, base);
-  }
-  const text = await response.text();
-  const type = response.headers.get('content-type') ?? '';
-  // An expired AEM session is a 200 HTML login page, not a JSON error: the console used to accept it
-  // as an empty body and simply stop updating. One login URL is the only thing that means "sign in".
-  if (response.status === 401 || response.redirected || (response.ok && !type.includes('json'))) {
-    throw sessionExpiredError();
-  }
-  let payload: unknown;
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      if (!response.ok) {
-        throw new ApiError(response.status, `HTTP_${response.status}`,
-          response.statusText || 'The request failed.');
-      }
-      throw new ApiError(response.status, 'MALFORMED_RESPONSE',
-        'The server answered with something that is not JSON.');
-    }
-  }
-  if (!response.ok) {
-    const error = (payload as { error?: { code?: string; message?: string } } | undefined)?.error;
-    throw new ApiError(response.status, error?.code ?? `HTTP_${response.status}`,
-      error?.message ?? (response.statusText || 'The request failed.'));
-  }
-  return payload as T;
 }
 
 export function jobQueryString(params: JobQueryParams): string {

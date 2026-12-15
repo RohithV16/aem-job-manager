@@ -36,6 +36,15 @@ public class AuditRetentionTask implements Runnable {
     @Override
     public void run() {
         int days = settings.auditRetentionDays();
+        // Write-ahead fail-closed: if the INTENT row cannot be durably recorded, do not purge
+        // evidence. This matches the INTENT-first rule every other destructive write follows.
+        boolean intent = recordPurge("INTENT",
+                "Audit retention requested for buckets older than " + days + " day(s).",
+                days, 0, 0L, 0);
+        if (!intent) {
+            LOG.warn("Audit retention skipped because the PURGE INTENT audit record could not be written");
+            return;
+        }
         try {
             JobDtos.PurgeOutcome outcome = auditService.purge(days, "retention-task");
             LOG.info("Audit retention complete: {} day bucket(s), {} record(s) removed; {} bucket(s) "
@@ -51,18 +60,19 @@ public class AuditRetentionTask implements Runnable {
         }
     }
 
-    private void recordPurge(String outcome, String message, int days, int buckets, long records,
-                             int failed) {
+    private boolean recordPurge(String outcome, String message, int days, int buckets, long records,
+                                int failed) {
         try {
             java.util.Map<String, String> metadata = new java.util.LinkedHashMap<>();
             metadata.put("days", Integer.toString(days));
             metadata.put("buckets", Integer.toString(buckets));
             metadata.put("records", Long.toString(records));
             metadata.put("failed", Integer.toString(failed));
-            auditService.record(new AuditEvent("PURGE", "retention-task", "system", null, null,
+            return auditService.append(new AuditEvent("PURGE", "retention-task", "system", null, null,
                     outcome, message, null, null, 0L, metadata, System.currentTimeMillis()));
         } catch (RuntimeException exception) {
             LOG.warn("Unable to record the retention PURGE audit event", exception);
+            return false;
         }
     }
 }

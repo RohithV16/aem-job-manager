@@ -19,7 +19,6 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -54,6 +53,9 @@ public class ElevationServiceImpl implements ElevationService {
 
     /** SHA-256 in hex, truncated: 160 bits is far more than a collision needs and keeps names short. */
     private static final int NAME_LENGTH = 40;
+    private static final String KEY_USER_ID = "userId";
+    private static final String KEY_EXPIRES_AT = "expiresAt";
+    private static final String KEY_REVOKED_AT = "revokedAt";
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -67,7 +69,6 @@ public class ElevationServiceImpl implements ElevationService {
      * record it just read.
      */
     private record Snapshot(State state, long readAt) {
-        static final Snapshot EMPTY = new Snapshot(null, 0L);
     }
 
     /**
@@ -125,36 +126,9 @@ public class ElevationServiceImpl implements ElevationService {
         }
         try {
             String id = Long.toString(now.toEpochMilli());
-            Map<String, Object> properties = new LinkedHashMap<>();
-            properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
-            properties.put("id", id);
-            properties.put("userId", userId);
-            properties.put("reason", reason == null ? "" : reason);
-            properties.put("ticket", trimmedTicket);
-            properties.put("grantedAt", Date.from(now));
-            properties.put("expiresAt", Date.from(expires));
-            properties.put("minutes", (long) bounded);
-            Resource node = resolver.getResource(path(userId));
-            if (node == null) {
-                Resource store = resolver.getResource(BASE_PATH);
-                if (store == null) {
-                    throw new IllegalStateException("The elevation store has no path.");
-                }
-                resolver.create(store, nodeName(userId), properties);
-            } else {
-                String stored = node.getValueMap().get("userId", String.class);
-                if (stored != null && !stored.equals(userId)) {
-                    // A cleared record has no owner and is reused; a record owned by someone else
-                    // must never be overwritten, however the name collided.
-                    throw new IllegalStateException("The elevation record for this user is occupied.");
-                }
-                ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
-                if (values == null) {
-                    throw new IllegalStateException("The elevation record is not modifiable.");
-                }
-                values.putAll(properties);
-                values.remove("revokedAt");
-            }
+            Map<String, Object> properties = grantProperties(id, userId, reason, trimmedTicket,
+                    now, expires, bounded);
+            storeGrant(resolver, userId, properties);
             resolver.commit();
             State state = new State(id, userId, reason, trimmedTicket, now, expires);
             remember(userId, state);
@@ -165,6 +139,45 @@ public class ElevationServiceImpl implements ElevationService {
         } finally {
             resolver.close();
         }
+    }
+
+    private static Map<String, Object> grantProperties(String id, String userId, String reason,
+            String trimmedTicket, Instant now, Instant expires, int bounded) {
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
+        properties.put("id", id);
+        properties.put(KEY_USER_ID, userId);
+        properties.put("reason", reason == null ? "" : reason);
+        properties.put("ticket", trimmedTicket);
+        properties.put("grantedAt", java.util.Date.from(now));
+        properties.put(KEY_EXPIRES_AT, java.util.Date.from(expires));
+        properties.put("minutes", (long) bounded);
+        return properties;
+    }
+
+    private void storeGrant(ResourceResolver resolver, String userId,
+            Map<String, Object> properties) throws PersistenceException {
+        Resource node = resolver.getResource(path(userId));
+        if (node == null) {
+            Resource store = resolver.getResource(BASE_PATH);
+            if (store == null) {
+                throw new IllegalStateException("The elevation store has no path.");
+            }
+            resolver.create(store, nodeName(userId), properties);
+            return;
+        }
+        String stored = node.getValueMap().get(KEY_USER_ID, String.class);
+        if (stored != null && !stored.equals(userId)) {
+            // A cleared record has no owner and is reused; a record owned by someone else
+            // must never be overwritten, however the name collided.
+            throw new IllegalStateException("The elevation record for this user is occupied.");
+        }
+        ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
+        if (values == null) {
+            throw new IllegalStateException("The elevation record is not modifiable.");
+        }
+        values.putAll(properties);
+        values.remove(KEY_REVOKED_AT);
     }
 
     @Override
@@ -187,7 +200,7 @@ public class ElevationServiceImpl implements ElevationService {
             }
             // Marked rather than wiped: the record is the evidence that a window existed, and the
             // expiry task clears it later. Who revoked it is named in the audit row of the request.
-            values.put("revokedAt", Date.from(Instant.now()));
+            values.put(KEY_REVOKED_AT, java.util.Date.from(Instant.now()));
             resolver.commit();
             remember(userId, null);
             return true;
@@ -200,6 +213,7 @@ public class ElevationServiceImpl implements ElevationService {
         }
     }
 
+    /** Expires every due elevation record in the store, clearing lapsed and revoked records. */
     @Override
     public List<State> expireIfDue() {
         ResourceResolver resolver = serviceResolver();
@@ -214,24 +228,7 @@ public class ElevationServiceImpl implements ElevationService {
             List<State> lapsed = new ArrayList<>();
             List<String> cleared = new ArrayList<>();
             for (Resource node : store.getChildren()) {
-                ValueMap values = node.getValueMap();
-                String owner = values.get("userId", String.class);
-                if (owner == null || owner.isBlank()) {
-                    // A node this service did not write, or one already cleared. Never touch it.
-                    continue;
-                }
-                Date revokedAt = values.get("revokedAt", Date.class);
-                Date expiresAt = values.get("expiresAt", Date.class);
-                boolean revoked = revokedAt != null;
-                boolean due = expiresAt != null && !expiresAt.toInstant().isAfter(Instant.now());
-                if (!revoked && !due) {
-                    continue;
-                }
-                if (!revoked) {
-                    lapsed.add(state(values, owner, expiresAt.toInstant()));
-                }
-                clearRecord(node);
-                cleared.add(owner);
+                expireNode(node, lapsed, cleared);
             }
             if (cleared.isEmpty()) {
                 return lapsed;
@@ -248,6 +245,28 @@ public class ElevationServiceImpl implements ElevationService {
         } finally {
             resolver.close();
         }
+    }
+
+    private void expireNode(Resource node, List<State> lapsed, List<String> cleared)
+            throws PersistenceException {
+        ValueMap values = node.getValueMap();
+        String owner = values.get(KEY_USER_ID, String.class);
+        if (owner == null || owner.isBlank()) {
+            // A node this service did not write, or one already cleared. Never touch it.
+            return;
+        }
+        java.util.Date revokedAt = values.get(KEY_REVOKED_AT, java.util.Date.class);
+        java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
+        boolean revoked = revokedAt != null;
+        boolean due = expiresAt != null && !expiresAt.toInstant().isAfter(Instant.now());
+        if (!revoked && !due) {
+            return;
+        }
+        if (!revoked) {
+            lapsed.add(state(values, owner, expiresAt.toInstant()));
+        }
+        clearRecord(node);
+        cleared.add(owner);
     }
 
     private State read(String userId) {
@@ -300,13 +319,13 @@ public class ElevationServiceImpl implements ElevationService {
         ValueMap values = node.getValueMap();
         // The node name is a hash, so the stored id is the only proof that this record is *this*
         // user's. A missing or different id is not a grant — the failure direction is closed.
-        if (!userId.equals(values.get("userId", String.class))) {
+        if (!userId.equals(values.get(KEY_USER_ID, String.class))) {
             return null;
         }
-        if (values.get("revokedAt", Date.class) != null) {
+        if (values.get(KEY_REVOKED_AT, java.util.Date.class) != null) {
             return null;
         }
-        Date expiresAt = values.get("expiresAt", Date.class);
+        java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
         if (expiresAt == null) {
             return null;
         }
@@ -314,7 +333,7 @@ public class ElevationServiceImpl implements ElevationService {
     }
 
     private boolean belongsTo(Resource node, String userId) {
-        return userId.equals(node.getValueMap().get("userId", String.class));
+        return userId.equals(node.getValueMap().get(KEY_USER_ID, String.class));
     }
 
     /**
@@ -322,7 +341,7 @@ public class ElevationServiceImpl implements ElevationService {
      * still resolves to a stable id instead of an empty string.
      */
     private static State state(ValueMap values, String userId, Instant expiresAt) {
-        Instant grantedAt = instant(values.get("grantedAt", Date.class));
+        Instant grantedAt = asInstant(values.get("grantedAt", java.util.Date.class));
         String id = values.get("id", String.class);
         if (id == null || id.isBlank()) {
             id = grantedAt == null ? "" : Long.toString(grantedAt.toEpochMilli());
@@ -331,7 +350,7 @@ public class ElevationServiceImpl implements ElevationService {
                 values.get("ticket", String.class), grantedAt, expiresAt);
     }
 
-    private static Instant instant(Date value) {
+    private static Instant asInstant(java.util.Date value) {
         return value == null ? null : value.toInstant();
     }
 

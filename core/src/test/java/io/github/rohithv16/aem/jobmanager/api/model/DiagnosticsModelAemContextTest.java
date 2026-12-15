@@ -5,7 +5,6 @@ import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentityImpl;
 
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
-import io.github.rohithv16.aem.jobmanager.security.Identity;
 
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;

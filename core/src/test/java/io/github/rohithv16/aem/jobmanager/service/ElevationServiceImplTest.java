@@ -49,6 +49,7 @@ import static org.mockito.Mockito.when;
  * <p>The resolver is a small in-memory fake rather than a set of per-call stubs, so a test can
  * grant, revoke and expire the same records the implementation actually reads back.</p>
  */
+@SuppressWarnings("unchecked")
 class ElevationServiceImplTest {
 
     private static final String STORE = ElevationService.BASE_PATH;
@@ -90,7 +91,7 @@ class ElevationServiceImplTest {
     // --- no record at all -----------------------------------------------------------------------
 
     @Test
-    void noRecordMeansNoGrant() throws Exception {
+    void noRecordMeansNoGrant() {
         assertNull(service.active("alice"));
         assertEquals(List.of(), service.expireIfDue());
         assertFalse(service.revoke("alice"));
@@ -106,7 +107,7 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void aBlankUserIsNeverAGrant() throws Exception {
+    void aBlankUserIsNeverAGrant() {
         assertNull(service.active(null));
         assertNull(service.active("  "));
         assertFalse(service.revoke(null));
@@ -115,7 +116,7 @@ class ElevationServiceImplTest {
     // --- the whole point: one grant, one user ---------------------------------------------------
 
     @Test
-    void aGrantForOneUserDoesNotElevateAnother() throws Exception {
+    void aGrantForOneUserDoesNotElevateAnother() {
         store();
         service.grant("alice", "incident", "INC-1", 30);
 
@@ -139,25 +140,25 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void aRecordWhoseStoredOwnerDiffersIsNotAGrant() throws Exception {
+    void aRecordWhoseStoredOwnerDiffersIsNotAGrant() {
         store();
         // The node sits where bob's record would be, but it belongs to alice.
-        record(ElevationServiceImpl.nodeName("bob"), "alice", Date.from(Instant.now().plusSeconds(600)), null);
+        storedRecord(ElevationServiceImpl.nodeName("bob"), "alice", Date.from(Instant.now().plusSeconds(600)), null);
 
         assertNull(service.active("bob"), "the stored id, not the node name, decides whose grant it is");
         assertNull(service.active("alice"), "and a record is only looked for at its holder's own slot");
     }
 
     @Test
-    void aRecordWithoutAStoredOwnerIsNotAGrant() throws Exception {
+    void aRecordWithoutAStoredOwnerIsNotAGrant() {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), null, Date.from(Instant.now().plusSeconds(600)), null);
+        storedRecord(ElevationServiceImpl.nodeName("alice"), null, Date.from(Instant.now().plusSeconds(600)), null);
 
         assertNull(service.active("alice"), "an unowned record cannot be attributed, so it is no grant");
     }
 
     @Test
-    void aLegacySingleRecordAtTheStorePathIsNotAGrant() throws Exception {
+    void aLegacySingleRecordAtTheStorePathIsNotAGrant() {
         // Before this phase the grant was the store node itself. It carries no userId, so it must
         // not elevate anyone after the upgrade: the failure direction is closed.
         node(STORE, Map.of("actor", "admin", "expiresAt", Date.from(Instant.now().plusSeconds(600))));
@@ -178,7 +179,7 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void aMissingTicketIsRefusedWhenThePatternIsSet() throws Exception {
+    void aMissingTicketIsRefusedWhenThePatternIsSet() {
         when(settings.elevationTicketPattern()).thenReturn(Pattern.compile("^(INC|CHG)-[0-9]+$"));
         store();
 
@@ -186,7 +187,7 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void aMatchingTicketIsAcceptedAndAnyTicketWhenNoPatternIsSet() throws Exception {
+    void aMatchingTicketIsAcceptedAndAnyTicketWhenNoPatternIsSet() {
         store();
         when(settings.elevationTicketPattern()).thenReturn(Pattern.compile("^(INC|CHG)-[0-9]+$"));
         assertEquals("CHG-42", service.grant("alice", "incident", " CHG-42 ", 30).ticket(),
@@ -207,14 +208,14 @@ class ElevationServiceImplTest {
     // --- grant ----------------------------------------------------------------------------------
 
     @Test
-    void aGrantRejectsABlankUser() throws Exception {
+    void aGrantRejectsABlankUser() {
         assertThrows(IllegalArgumentException.class, () -> service.grant("", "r", null, 5));
     }
 
     @Test
-    void aLiveRecordIsTheActiveGrantAndIsCachedForTheNextRead() throws Exception {
+    void aLiveRecordIsTheActiveGrantAndIsCachedForTheNextRead() {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), null);
 
         ElevationService.State state = service.active("alice");
@@ -232,33 +233,33 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void aLapsedOrRevokedRecordIsNotAGrantEvenWhenCached() throws Exception {
+    void aLapsedOrRevokedRecordIsNotAGrantEvenWhenCached() {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().minusSeconds(60)), null);
         assertNull(service.active("alice"), "an expired record must not permit writes");
         assertNull(service.active("alice"), "and the cached copy must not either");
     }
 
     @Test
-    void aRevokedRecordIsNotAGrant() throws Exception {
+    void aRevokedRecordIsNotAGrant() {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
 
         assertNull(service.active("alice"));
     }
 
     @Test
-    void aRecordWithoutAnExpiryIsNotAGrant() throws Exception {
+    void aRecordWithoutAnExpiryIsNotAGrant() {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice", null, null);
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice", null, null);
 
         assertNull(service.active("alice"), "a record with no expiry cannot be time-boxed, so it is not a grant");
     }
 
     @Test
-    void grantBoundsTheMinutesToTheInterfaceAndTheConfiguration() throws Exception {
+    void grantBoundsTheMinutesToTheInterfaceAndTheConfiguration() {
         store();
         when(settings.maxElevationMinutes()).thenReturn(30);
 
@@ -269,7 +270,7 @@ class ElevationServiceImplTest {
     @Test
     void grantWritesEveryFieldAndClearsAPreviousRevocation() throws Exception {
         Resource store = store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(60)), Date.from(Instant.now()));
 
         ElevationService.State state = service.grant("alice", "incident", "TICKET-1", 15);
@@ -288,7 +289,7 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void grantDefaultsMissingFieldsToEmptyStrings() throws Exception {
+    void grantDefaultsMissingFieldsToEmptyStrings() {
         store();
 
         ElevationService.State state = service.grant("alice", null, null, 10);
@@ -311,10 +312,10 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void grantRefusesARecordOwnedBySomeoneElse() throws Exception {
+    void grantRefusesARecordOwnedBySomeoneElse() {
         store();
         // A hash collision is not expected; overwriting would still be the wrong answer.
-        record(ElevationServiceImpl.nodeName("alice"), "mallory",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "mallory",
                 Date.from(Instant.now().plusSeconds(600)), null);
 
         assertThrows(IllegalStateException.class, () -> service.grant("alice", "r", null, 5));
@@ -346,7 +347,7 @@ class ElevationServiceImplTest {
     @Test
     void revokeMarksTheRecordAndDropsTheCachedGrant() throws Exception {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), null);
         assertNotNull(service.active("alice"));
 
@@ -359,9 +360,9 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void revokeOfAnotherUsersRecordIsRefused() throws Exception {
+    void revokeOfAnotherUsersRecordIsRefused() {
         store();
-        record(ElevationServiceImpl.nodeName("bob"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("bob"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), null);
 
         assertFalse(service.revoke("bob"), "the record belongs to alice, so bob has nothing to revoke");
@@ -370,7 +371,7 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void revokeOfAnAbsentRecordIsFalse() throws Exception {
+    void revokeOfAnAbsentRecordIsFalse() {
         store();
         assertFalse(service.revoke("nobody"));
     }
@@ -378,7 +379,7 @@ class ElevationServiceImplTest {
     @Test
     void aRevocationThatCannotBeCommittedIsReportedAsNotRevoked() throws Exception {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), null);
         doThrow(new PersistenceException("locked")).when(resolver).commit();
 
@@ -391,7 +392,7 @@ class ElevationServiceImplTest {
     @Test
     void aLapsedRecordIsReturnedAndCleared() throws Exception {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().minusSeconds(60)), null);
 
         List<ElevationService.State> lapsed = service.expireIfDue();
@@ -411,11 +412,11 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void everyLapsedRecordIsExpiredWhileALiveOneIsLeftAlone() throws Exception {
+    void everyLapsedRecordIsExpiredWhileALiveOneIsLeftAlone() {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().minusSeconds(60)), null);
-        record(ElevationServiceImpl.nodeName("bob"), "bob",
+        storedRecord(ElevationServiceImpl.nodeName("bob"), "bob",
                 Date.from(Instant.now().plusSeconds(600)), null);
 
         List<ElevationService.State> lapsed = service.expireIfDue();
@@ -429,7 +430,7 @@ class ElevationServiceImplTest {
     @Test
     void aRevokedRecordIsClearedWithoutBeingReportedAsLapsed() throws Exception {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
 
         assertEquals(List.of(), service.expireIfDue(), "a revocation is not a lapse");
@@ -441,7 +442,7 @@ class ElevationServiceImplTest {
     @Test
     void aRecordThatHasNotLapsedIsLeftAlone() throws Exception {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), null);
 
         assertEquals(List.of(), service.expireIfDue());
@@ -452,7 +453,7 @@ class ElevationServiceImplTest {
     @Test
     void aFailedExpiryRevertsAndReportsNothingCleared() throws Exception {
         store();
-        record(ElevationServiceImpl.nodeName("alice"), "alice",
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().minusSeconds(60)), null);
         doThrow(new PersistenceException("locked")).when(resolver).commit();
 
@@ -461,7 +462,7 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void anUnreadableRecordIsTreatedAsNoGrantRatherThanAnError() throws Exception {
+    void anUnreadableRecordIsTreatedAsNoGrantRatherThanAnError() {
         when(resolver.getResource(anyString())).thenThrow(new IllegalStateException("repo down"));
 
         assertNull(service.active("alice"));
@@ -477,7 +478,7 @@ class ElevationServiceImplTest {
     }
 
     /** Writes one record where the implementation would find it. */
-    private Resource record(String name, String userId, Date expiresAt, Date revokedAt) {
+    private Resource storedRecord(String name, String userId, Date expiresAt, Date revokedAt) {
         String path = STORE + "/" + name;
         if (!nodes.containsKey(STORE)) {
             store();

@@ -39,7 +39,7 @@ class AuditServiceImplTest {
         ConsoleMetrics metrics = new ConsoleMetricsImpl();
         AuditServiceImpl service = service(true, List.of(logger), metrics);
 
-        boolean recorded = service.record(event());
+        boolean recorded = service.append(event());
 
         assertFalse(recorded, "JCR is the record of truth: a logger ack cannot satisfy the gate");
         assertEquals(0, logger.calls.get(), "sinks are a fan-out after a successful commit, not a substitute");
@@ -51,7 +51,7 @@ class AuditServiceImplTest {
         ConsoleMetrics metrics = new ConsoleMetricsImpl();
         AuditServiceImpl service = service(false, List.of(new ThrowingSink()), metrics);
 
-        boolean recorded = service.record(event());
+        boolean recorded = service.append(event());
 
         assertTrue(recorded, "the durable row exists, so the action proceeds");
         assertEquals(1L, metrics.count(ConsoleMetrics.Named.AUDIT_WRITE_OK));

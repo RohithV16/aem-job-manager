@@ -11,7 +11,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.Role;
 import io.github.rohithv16.aem.jobmanager.service.QuarantineService;
-import io.github.rohithv16.aem.jobmanager.util.Json;
+import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.osgi.service.component.annotations.Component;
@@ -45,17 +45,22 @@ import java.util.Map;
 })
 public class QuarantineServlet extends ApiServlet {
 
-    @Reference
-    private QuarantineService quarantine;
+    private static final String ACTION_REDRIVE = "REDRIVE";
+    private static final String KEY_REASON = "reason";
+    private static final String KEY_QUARANTINE_ID = "quarantineId";
+    private static final String KEY_ROOT_JOB_ID = "rootJobId";
 
     @Reference
-    private ConsoleContext context;
+    private transient QuarantineService quarantine;
 
     @Reference
-    private io.github.rohithv16.aem.jobmanager.service.TopicCatalog catalog;
+    private transient ConsoleContext context;
+
+    @Reference
+    private transient io.github.rohithv16.aem.jobmanager.service.TopicCatalog catalog;
 
     @Reference(cardinality = ReferenceCardinality.OPTIONAL)
-    private ChatOpsRelay relay;
+    private transient ChatOpsRelay relay;
 
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
@@ -73,11 +78,11 @@ public class QuarantineServlet extends ApiServlet {
                 if (!id.matches("^[0-9a-f]{12}/[A-Za-z0-9_.-]+$")) {
                     throw ApiException.badRequest("The quarantine id is not valid.");
                 }
-                JobDtos.QuarantineRecord record = quarantine.read(id);
-                record(request, context, capabilities, "QUARANTINE_READ", record.jobId(),
-                        record.topic(), "OK", "Read a quarantined failure.", started,
-                        Map.of("quarantineId", record.id()));
-                writeJson(response, 200, record);
+                JobDtos.QuarantineRecord entry = quarantine.read(id);
+                record(request, context, capabilities, "QUARANTINE_READ", entry.jobId(),
+                        entry.topic(), "OK", "Read a quarantined failure.", started,
+                        Map.of(KEY_QUARANTINE_ID, entry.id()));
+                writeJson(response, 200, entry);
                 return;
             }
             JobDtos.QuarantinePage page = quarantine.list(param(request, "fingerprint", null),
@@ -110,68 +115,139 @@ public class QuarantineServlet extends ApiServlet {
             RequestGuard.requirePost(request);
             Map<String, Object> payload = ApiSupport.readPayload(request);
             String id = string(payload.get("id"));
-            String reason = string(payload.get("reason"));
-            if (id == null) {
-                throw ApiException.badRequest("A quarantine id is required.");
-            }
-            if (!id.matches("^[0-9a-f]{12}/[A-Za-z0-9_.-]+$")) {
-                throw ApiException.badRequest("The quarantine id is not valid.");
-            }
-            if (!capabilities.writable()) {
-                throw new ApiException(403, JobActionPolicy.READ_ONLY,
-                        "The console is in read-only mode. Redrive is not available.");
-            }
+            String reason = string(payload.get(KEY_REASON));
+            String requestId = string(payload.get("requestId"));
+            validateRequestId(requestId);
+            requireQuarantineId(id);
+            requireWritable(capabilities);
             // F7.3: redaction is a separate, administrator-only action on the same resource type.
             // It has its own audit action and its own refusal text; it is never a redrive.
             if ("redact".equalsIgnoreCase(string(payload.get("action")))) {
                 redact(request, response, capabilities, id, reason, started);
                 return;
             }
-            if (!roleAllowsRedrive(capabilities)) {
-                throw new ApiException(403, JobActionPolicy.ROLE_TOO_LOW,
-                        "Your role does not allow redriving quarantined jobs.");
-            }
-            if (settings(context).requireReason() && (reason == null
-                    || reason.trim().length() < settings(context).minReasonLength())) {
-                throw ApiException.badRequest("A reason of at least "
-                        + settings(context).minReasonLength() + " characters is required to redrive.");
-            }
-            JobDtos.QuarantineRecord record = quarantine.read(id);
-            if (!settings(context).allowOotbOperations() && !catalog.isCustom(record.topic())) {
-                throw new ApiException(403, JobActionPolicy.OOTB_PROTECTED,
-                        "Operations on out-of-the-box jobs are disabled.");
-            }
-            ApiSupport.requireTopic(capabilities, record.topic());
-            Map<String, String> metadata = new LinkedHashMap<>();
-            metadata.put("reason", reason);
-            metadata.put("topic", record.topic());
-            metadata.put("rootJobId", record.jobId());
-            boolean intent = record(request, context, capabilities, "REDRIVE", record.jobId(),
-                    record.topic(), "INTENT", "Redrive accepted for execution.", started, metadata);
-            if (!intent) {
-                throw new ApiException(503, "AUDIT_UNAVAILABLE",
-                        "The audit trail is unavailable, so nothing was redriven.");
-            }
-            JobDtos.RedriveResponse result = quarantine.redrive(id,
-                    ApiSupport.userId(request));
-            record(request, context, capabilities, "REDRIVE", record.jobId(), record.topic(),
-                    result.outcome(), result.message(), started,
-                    Map.of("reason", reason == null ? "" : reason, "newJobId",
-                            result.jobId() == null ? "" : result.jobId(),
-                            "rootJobId", record.jobId()));
-            if (relay != null && result.jobId() != null) {
-                relay.afterOperation("REDRIVE", ApiSupport.userId(request), capabilities.role(), reason,
-                        result.message(), List.of(new ChatOpsRelay.Item(record.jobId(), record.topic(),
-                        result.outcome(), result.message())), ApiSupport.consoleUrl(request, context));
-            }
-            noStore(response);
-            // The RedriveResponse outcome is the contract, including ERROR and REFUSED: a failed
-            // redrive is a normal 200 outcome the client reports, not a non-envelope 500.
-            writeJson(response, 200, result);
+            redrive(request, response, capabilities, id, reason, requestId, started);
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {
             handle(response, exception);
+        }
+    }
+
+    private static void validateRequestId(String requestId) {
+        if (requestId != null && (requestId.length() > 128 || ".".equals(requestId)
+                || "..".equals(requestId) || requestId.contains("..")
+                || requestId.indexOf('/') >= 0 || requestId.indexOf('\\') >= 0
+                || requestId.chars().anyMatch(Character::isISOControl))) {
+            throw ApiException.badRequest("The requestId is not valid.");
+        }
+    }
+
+    private static void requireQuarantineId(String id) {
+        if (id == null) {
+            throw ApiException.badRequest("A quarantine id is required.");
+        }
+        if (!id.matches("^[0-9a-f]{12}/[A-Za-z0-9_.-]+$")) {
+            throw ApiException.badRequest("The quarantine id is not valid.");
+        }
+    }
+
+    private static void requireWritable(JobDtos.Capabilities capabilities) {
+        if (!capabilities.writable()) {
+            throw new ApiException(403, JobActionPolicy.READ_ONLY,
+                    "The console is in read-only mode. Redrive is not available.");
+        }
+    }
+
+    private void redrive(SlingHttpServletRequest request, SlingHttpServletResponse response,
+            JobDtos.Capabilities capabilities, String id, String reason, String requestId,
+            long started) throws IOException {
+        if (!roleAllowsRedrive(capabilities)) {
+            throw new ApiException(403, JobActionPolicy.ROLE_TOO_LOW,
+                    "Your role does not allow redriving quarantined jobs.");
+        }
+        if (settings(context).requireReason() && (reason == null
+                || reason.trim().length() < settings(context).minReasonLength())) {
+            throw ApiException.badRequest("A reason of at least "
+                    + settings(context).minReasonLength() + " characters is required to redrive.");
+        }
+        JobDtos.QuarantineRecord entry = quarantine.read(id);
+        if (!settings(context).allowOotbOperations() && !catalog.isCustom(entry.topic())) {
+            throw new ApiException(403, JobActionPolicy.OOTB_PROTECTED,
+                    "Operations on out-of-the-box jobs are disabled.");
+        }
+        ApiSupport.requireTopic(capabilities, entry.topic());
+        if (entry.propertiesOmitted() || hasRedactedValue(entry.properties())) {
+            writeRefusal(request, response, capabilities, id, entry, reason, started);
+            return;
+        }
+        Map<String, String> metadata = redriveMetadata(entry, reason, requestId);
+        boolean intent = record(request, context, capabilities, ACTION_REDRIVE, entry.jobId(),
+                entry.topic(), "INTENT", "Redrive accepted for execution.", started, metadata);
+        if (!intent) {
+            throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                    "The audit trail is unavailable, so nothing was redriven.");
+        }
+        String actor = ApiSupport.userId(request);
+        JobDtos.RedriveResponse result = runRedrive(id, actor, requestId);
+        record(request, context, capabilities, ACTION_REDRIVE, entry.jobId(), entry.topic(),
+                result.outcome(), result.message(), started,
+                outcomeMetadata(entry, reason, result));
+        notifyRedrive(request, capabilities, entry, reason, result);
+        noStore(response);
+        // The RedriveResponse outcome is the contract, including ERROR and REFUSED: a failed
+        // redrive is a normal 200 outcome the client reports, not a non-envelope 500.
+        writeJson(response, 200, result);
+    }
+
+    private void writeRefusal(SlingHttpServletRequest request, SlingHttpServletResponse response,
+            JobDtos.Capabilities capabilities, String id, JobDtos.QuarantineRecord entry,
+            String reason, long started) throws IOException {
+        JobDtos.RedriveResponse refused = new JobDtos.RedriveResponse(id, null,
+                entry.topic(), "REFUSED",
+                "This record was stored with redacted or omitted properties, so it cannot "
+                        + "be redriven faithfully. Re-run the source pipeline instead.");
+        record(request, context, capabilities, ACTION_REDRIVE, entry.jobId(), entry.topic(),
+                "REFUSED", refused.message(), started,
+                Map.of(KEY_REASON, reason == null ? "" : reason, KEY_ROOT_JOB_ID, entry.jobId()));
+        noStore(response);
+        writeJson(response, 200, refused);
+    }
+
+    private static Map<String, String> redriveMetadata(JobDtos.QuarantineRecord entry,
+            String reason, String requestId) {
+        Map<String, String> metadata = new LinkedHashMap<>();
+        metadata.put(KEY_REASON, reason);
+        metadata.put("topic", entry.topic());
+        metadata.put(KEY_ROOT_JOB_ID, entry.jobId());
+        if (requestId != null) {
+            metadata.put("idempotencyKey", requestId);
+        }
+        return metadata;
+    }
+
+    private JobDtos.RedriveResponse runRedrive(String id, String actor, String requestId) {
+        return quarantine
+                instanceof io.github.rohithv16.aem.jobmanager.service.QuarantineServiceImpl impl
+                ? impl.redrive(id, actor, requestId)
+                : quarantine.redrive(id, actor);
+    }
+
+    private static Map<String, String> outcomeMetadata(JobDtos.QuarantineRecord entry,
+            String reason, JobDtos.RedriveResponse result) {
+        return Map.of(KEY_REASON, reason == null ? "" : reason, "newJobId",
+                result.jobId() == null ? "" : result.jobId(),
+                KEY_ROOT_JOB_ID, entry.jobId());
+    }
+
+    private void notifyRedrive(SlingHttpServletRequest request, JobDtos.Capabilities capabilities,
+            JobDtos.QuarantineRecord entry, String reason, JobDtos.RedriveResponse result) {
+        if (relay != null && result.jobId() != null) {
+            relay.afterOperation(ACTION_REDRIVE, ApiSupport.userId(request), capabilities.role(),
+                    reason, result.message(),
+                    List.of(new ChatOpsRelay.Item(entry.jobId(), entry.topic(),
+                            result.outcome(), result.message())),
+                    ApiSupport.consoleUrl(request, context));
         }
     }
 
@@ -197,7 +273,7 @@ public class QuarantineServlet extends ApiServlet {
         JobDtos.QuarantineRecord before = quarantine.read(id);
         boolean intent = record(request, context, capabilities, "REDACT", before.jobId(),
                 before.topic(), "INTENT", "Redaction requested for quarantine record " + id + ".",
-                started, Map.of("quarantineId", id, "reason", reason == null ? "" : reason));
+                started, Map.of(KEY_QUARANTINE_ID, id, KEY_REASON, reason == null ? "" : reason));
         if (!intent) {
             throw new ApiException(503, "AUDIT_UNAVAILABLE",
                     "The audit trail is unavailable, so the redaction was not executed.");
@@ -206,7 +282,7 @@ public class QuarantineServlet extends ApiServlet {
         record(request, context, capabilities, "REDACTED", before.jobId(), before.topic(), "OK",
                 "Cleared " + result.clearedFields().size() + " free-text field(s) from quarantine "
                         + "record " + id + "; versioning: " + result.versioningDetail() + ".",
-                started, Map.of("quarantineId", id,
+                started, Map.of(KEY_QUARANTINE_ID, id,
                         "clearedFields", String.join(",", result.clearedFields()),
                         "alreadyRedacted", Boolean.toString(result.alreadyRedacted()),
                         "versioned", Boolean.toString(result.versioned())));
@@ -263,6 +339,44 @@ public class QuarantineServlet extends ApiServlet {
         return Role.NONE;
     }
 
+
+    private static boolean hasRedactedValue(Object value) {
+        if (value instanceof String text) {
+            return text.toUpperCase(java.util.Locale.ROOT).contains(JobMapper.REDACTED);
+        }
+        if (value instanceof Map<?, ?> map) {
+            return containsRedaction(map.values());
+        }
+        if (value instanceof Iterable<?> iterable) {
+            return containsRedaction(iterable);
+        }
+        if (value != null && value.getClass().isArray()) {
+            return hasRedactedValueInArray(value);
+        }
+        return false;
+    }
+
+    private static boolean containsRedaction(Iterable<?> values) {
+        for (Object item : values) {
+            if (hasRedactedValue(item)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasRedactedValueInArray(Object array) {
+        if (array instanceof char[] chars) {
+            return hasRedactedValue(new String(chars));
+        }
+        int length = java.lang.reflect.Array.getLength(array);
+        for (int index = 0; index < length; index++) {
+            if (hasRedactedValue(java.lang.reflect.Array.get(array, index))) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static String string(Object value) {
         return value instanceof String text && !text.isBlank() ? text.trim() : null;

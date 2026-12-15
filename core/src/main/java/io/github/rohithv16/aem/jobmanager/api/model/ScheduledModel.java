@@ -93,6 +93,11 @@ public class ScheduledModel {
             data = Map.of("error", Map.of("code", exception.code() == null ? "FORBIDDEN" : exception.code(),
                     "message", exception.getMessage() == null ? "The request was refused."
                             : exception.getMessage()));
+        } catch (IllegalStateException exception) {
+            response.setStatus(503);
+            data = Map.of("error", Map.of("code", "SCHEDULE_STORE_UNAVAILABLE",
+                    "message", "The scheduled jobs could not be read because the job manager store is "
+                            + "unavailable."));
         } catch (Exception exception) {
             response.setStatus(500);
             data = Map.of("error", Map.of("code", "INTERNAL_ERROR",

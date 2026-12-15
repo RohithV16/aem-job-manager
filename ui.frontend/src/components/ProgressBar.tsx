@@ -82,7 +82,7 @@ export function ProgressBar({
         <span
           className="ajm-progress__fill"
           aria-hidden="true"
-          style={{ width: '100%', transform: `scaleX(${value / 100})` }}
+          style={{ transform: `scaleX(${value / 100})` }}
         />
       </span>
       <span className="ajm-progress__label">{value}%</span>

@@ -591,6 +591,26 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     @Test
+    void stateSortKeepsActiveAndQueuedFirstAndOrdersTheRestNewestFirst() {
+        Job activeOld = job("job-active-old", TOPIC, Job.JobState.ACTIVE, Instant.parse("2026-12-01T00:00:00Z"));
+        Job activeNew = job("job-active-new", TOPIC, Job.JobState.ACTIVE, Instant.parse("2026-12-01T01:00:00Z"));
+        Job queued = job("job-queued", TOPIC, Job.JobState.QUEUED, Instant.parse("2026-12-01T02:00:00Z"));
+        Job failedOld = job("job-failed-old", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-01T00:30:00Z"));
+        Job succeededNew = job("job-succeeded-new", TOPIC, Job.JobState.SUCCEEDED, Instant.parse("2026-12-01T03:00:00Z"));
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(
+                List.of(failedOld, succeededNew, activeOld, queued, activeNew));
+
+        JobDtos.ListResponse response = service.list(
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
+                        null, "state", "asc", false), admin());
+
+        assertEquals(List.of("job-active-new", "job-active-old", "job-queued", "job-succeeded-new",
+                        "job-failed-old"),
+                response.jobs().stream().map(JobDtos.Job::id).toList(),
+                "active first, then queued, then terminal states as one timeline");
+    }
+
+    @Test
     void everySortKeyIsComputedWithoutFallingBackToTheCreatedInstant() {
         Job job = job("job-1", TOPIC, Job.JobState.QUEUED, Instant.parse("2026-12-01T00:00:00Z"));
         when(job.getProcessingStarted()).thenReturn(calendar(1_000L));
@@ -917,8 +937,10 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals(0, JobQueryServiceImpl.stateRankStatic("ACTIVE"));
         assertEquals(1, JobQueryServiceImpl.stateRankStatic("QUEUED"));
         assertEquals(2, JobQueryServiceImpl.stateRankStatic("FAILED"));
-        assertEquals(3, JobQueryServiceImpl.stateRankStatic("STOPPED"));
-        assertEquals(4, JobQueryServiceImpl.stateRankStatic("SUCCEEDED"));
+        assertEquals(2, JobQueryServiceImpl.stateRankStatic("STOPPED"),
+                "terminal states share one bucket");
+        assertEquals(2, JobQueryServiceImpl.stateRankStatic("SUCCEEDED"),
+                "terminal states share one bucket");
 
         Job neverStarted = job("job-1", TOPIC, Job.JobState.QUEUED, null);
         assertEquals(-1L, JobQueryServiceImpl.durationStatic(neverStarted),

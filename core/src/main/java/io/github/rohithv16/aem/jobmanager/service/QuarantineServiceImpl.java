@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
@@ -21,11 +22,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,8 +48,24 @@ public class QuarantineServiceImpl implements QuarantineService {
 
     private static final Logger LOG = LoggerFactory.getLogger(QuarantineServiceImpl.class);
 
-    /** The dedicated quarantine tree; repoinit creates it and grants the service user write. */
-    static final String BASE_PATH = "/var/aem-job-manager/quarantine";
+    private static final String KEY_JOB_ID = "jobId";
+    private static final String KEY_FINGERPRINT = "fingerprint";
+    private static final String KEY_TOPIC = "topic";
+    private static final String KEY_QUEUE = "queue";
+    private static final String KEY_CAPTURED = "captured";
+    private static final String KEY_BYTES = "bytes";
+    private static final String KEY_PAYLOAD = "payload";
+    private static final String KEY_RESULT_MESSAGE = "resultMessage";
+    private static final String KEY_STACK = "stack";
+    private static final String KEY_LOG_TAIL = "logTail";
+    private static final String KEY_PROPERTIES = "properties";
+    private static final String KEY_PROPERTY_TYPES = "propertyTypes";
+    private static final String KEY_PROPERTIES_OMITTED = "propertiesOmitted";
+    private static final String KEY_REDACTED_AT = "redactedAt";
+    private static final String TRUNCATION_SUFFIX = "…[truncated]";
+    private static final String UNKNOWN = "unknown";
+    private static final String STORE_UNAVAILABLE = "The quarantine store is not available.";
+    private static final String RECORD_NOT_FOUND = "The quarantine record does not exist.";
 
     public static final int MAX_MESSAGE_BYTES = 1024;
     static final int MAX_PROPERTY_BYTES = 32 * 1024;
@@ -82,7 +96,7 @@ public class QuarantineServiceImpl implements QuarantineService {
             return false;
         }
         String fingerprint = FailureFingerprint.of(job.getTopic(), job.getQueueName(),
-                job.getResultMessage());
+                JobMapper.redactText(job.getResultMessage()));
         // Sling job ids contain slashes (yyyy/MM/dd/hh/m/<instance>_<n>), which are not valid
         // node names. The record id keeps the job id readable but path-safe.
         String id = fingerprint + "/" + safeName(job.getId());
@@ -91,22 +105,22 @@ public class QuarantineServiceImpl implements QuarantineService {
             return false;
         }
         try {
-            if (resolver.getResource(BASE_PATH + "/" + id) != null) {
+            if (resolver.getResource(quarantinePath() + "/" + id) != null) {
                 return false;
             }
             Map<String, Object> payload = snapshot(job, fingerprint, id);
             Map<String, Object> stored = new LinkedHashMap<>();
             stored.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
             stored.put("schemaVersion", 1L);
-            stored.put("jobId", job.getId());
-            stored.put("fingerprint", fingerprint);
-            stored.put("topic", job.getTopic());
-            stored.put("queue", job.getQueueName());
-            stored.put("captured", Date.from(Instant.now()));
+            stored.put(KEY_JOB_ID, job.getId());
+            stored.put(KEY_FINGERPRINT, fingerprint);
+            stored.put(KEY_TOPIC, job.getTopic());
+            stored.put(KEY_QUEUE, job.getQueueName());
+            stored.put(KEY_CAPTURED, java.util.Date.from(Instant.now()));
             String json = Json.MAPPER.writeValueAsString(payload);
-            stored.put("bytes", (long) json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
-            stored.put("payload", json);
-            Resource parent = ensurePath(resolver, BASE_PATH + "/" + fingerprint);
+            stored.put(KEY_BYTES, (long) json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+            stored.put(KEY_PAYLOAD, json);
+            Resource parent = ensurePath(resolver, quarantinePath() + "/" + fingerprint);
             resolver.create(parent, safeName(job.getId()), stored);
             resolver.commit();
             return true;
@@ -126,11 +140,11 @@ public class QuarantineServiceImpl implements QuarantineService {
     public Map<String, Object> snapshot(Job job, String fingerprint, String id) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("id", id);
-        payload.put("jobId", job.getId());
-        payload.put("fingerprint", fingerprint);
-        payload.put("topic", job.getTopic());
+        payload.put(KEY_JOB_ID, job.getId());
+        payload.put(KEY_FINGERPRINT, fingerprint);
+        payload.put(KEY_TOPIC, job.getTopic());
         payload.put("topicLabel", catalog == null ? job.getTopic() : catalog.label(job.getTopic()));
-        payload.put("queue", job.getQueueName());
+        payload.put(KEY_QUEUE, job.getQueueName());
         payload.put("state", JobMapper.state(job));
         payload.put("slingState", JobMapper.rawState(job));
         payload.put("createdInstance", job.getCreatedInstance());
@@ -140,15 +154,15 @@ public class QuarantineServiceImpl implements QuarantineService {
         payload.put("jobFinishedAt", iso(job.getFinishedDate()));
 
         String message = JobMapper.redactText(job.getResultMessage());
-        payload.put("resultMessage", truncate(message, MAX_MESSAGE_BYTES));
+        payload.put(KEY_RESULT_MESSAGE, truncate(message, MAX_MESSAGE_BYTES));
 
         String[] log = job.getProgressLog();
         String stack = stack(log, message);
-        payload.put("stack", stack);
-        payload.put("stackTruncated", stack != null && stack.endsWith("…[truncated]"));
+        payload.put(KEY_STACK, stack);
+        payload.put("stackTruncated", stack != null && stack.endsWith(TRUNCATION_SUFFIX));
         String tail = logTail(log);
-        payload.put("logTail", tail);
-        payload.put("logTruncated", tail != null && tail.endsWith("…[truncated]"));
+        payload.put(KEY_LOG_TAIL, tail);
+        payload.put("logTruncated", tail != null && tail.endsWith(TRUNCATION_SUFFIX));
 
         Map<String, Object> raw = new LinkedHashMap<>();
         for (String name : job.getPropertyNames()) {
@@ -165,13 +179,16 @@ public class QuarantineServiceImpl implements QuarantineService {
                 LOG.debug("Unable to read property {} of job {}", name, job.getId(), exception);
             }
         }
-        JobMapper.Sanitized sanitized = JobMapper.sanitize(raw, MAX_PROPERTY_BYTES);
-        // Phase 9 (Gap #5): the operator's own patterns are applied on top of the built-in rule, so
-        // the stored snapshot is redacted before it is written. A reader cannot opt out of it, and
-        // the names stay visible so support can see which payload keys the failure carried.
-        payload.put("properties", JobMapper.redactProperties(sanitized.properties(),
-                settings == null ? null : settings.redactPropertyPatterns()));
-        payload.put("propertiesOmitted", sanitized.omitted());
+        // Phase 9 (Gap #5) plus SEC-07: the operator's patterns and built-in rule are applied
+        // here, strings are scrubbed for inline credentials, and primitive types/arrays/dates keep
+        // their type through the JSON round-trip instead of being stringified for redrive.
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(raw, MAX_PROPERTY_BYTES,
+                settings == null ? null : settings.redactPropertyPatterns());
+        payload.put(KEY_PROPERTIES, sanitized.properties());
+        if (!sanitized.types().isEmpty()) {
+            payload.put(KEY_PROPERTY_TYPES, sanitized.types());
+        }
+        payload.put(KEY_PROPERTIES_OMITTED, sanitized.omitted());
 
         payload.put("handlerBundleVersion", JobMapper.redactText(job.getProperty("slingevent:jobHandler", String.class)));
         return payload;
@@ -206,7 +223,6 @@ public class QuarantineServiceImpl implements QuarantineService {
         return written;
     }
 
-    @SuppressWarnings("unchecked")
     private java.util.Collection<Job> find(JobManager.QueryType type) {
         return jobManager.findJobs(type, null, 100, (Map<String, Object>[]) null);
     }
@@ -217,47 +233,27 @@ public class QuarantineServiceImpl implements QuarantineService {
     public JobDtos.QuarantinePage list(String fingerprint, int limit) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            throw ApiException.unavailable("The quarantine store is not available.");
+            throw ApiException.unavailable(STORE_UNAVAILABLE);
         }
         try {
-            Resource base = resolver.getResource(BASE_PATH);
+            Resource base = resolver.getResource(quarantinePath());
             List<JobDtos.QuarantineRecord> records = new ArrayList<>();
             List<String> fingerprints = new ArrayList<>();
             int filteredOut = 0;
             if (base != null) {
                 for (Resource group : base.getChildren()) {
-                    fingerprints.add(group.getName());
-                    if (fingerprint != null && !fingerprint.isBlank()
-                            && !fingerprint.equals(group.getName())) {
-                        continue;
-                    }
-                    for (Resource child : group.getChildren()) {
-                        JobDtos.QuarantineRecord record = map(child, resolver);
-                        if (record == null) {
-                            continue;
-                        }
-                        // A topic configured as hidden is "never listed or operated on", so a
-                        // record captured for one is skipped silently - not even counted, because
-                        // counting it would be a way of mentioning it. Every other path in this
-                        // bundle asks this question; the Parked store used to be the exception,
-                        // and it is the one store that holds a failure's properties and message.
-                        if (catalog != null && catalog.isHidden(record.topic())) {
-                            continue;
-                        }
-                        // A captured platform failure is not this console's work; count it so the
-                        // Parked badge cannot quietly disagree with the list it opens.
-                        if (catalog != null && !catalog.isOperable(record.topic())) {
-                            filteredOut++;
-                            continue;
-                        }
-                        records.add(record);
+                    GroupScan scan = scanGroup(group, fingerprint);
+                    records.addAll(scan.records);
+                    filteredOut += scan.filteredOut;
+                    if (scan.visible) {
+                        fingerprints.add(group.getName());
                     }
                 }
             }
             records.sort(Comparator.comparing(JobDtos.QuarantineRecord::capturedAt,
                     Comparator.nullsLast(Comparator.reverseOrder())));
             int total = records.size();
-            int capped = Math.max(1, Math.min(limit <= 0 ? MAX_LIST : limit, MAX_LIST));
+            int capped = Math.clamp(limit <= 0 ? MAX_LIST : limit, 1, MAX_LIST);
             List<JobDtos.QuarantineRecord> page = records.size() > capped
                     ? new ArrayList<>(records.subList(0, capped)) : records;
             fingerprints.sort(String::compareTo);
@@ -268,22 +264,67 @@ public class QuarantineServiceImpl implements QuarantineService {
         }
     }
 
+    private GroupScan scanGroup(Resource group, String fingerprint) {
+        GroupScan scan = new GroupScan();
+        boolean matchesFingerprint = fingerprint == null || fingerprint.isBlank()
+                || fingerprint.equals(group.getName());
+        for (Resource child : group.getChildren()) {
+            JobDtos.QuarantineRecord entry = map(child);
+            if (entry == null) {
+                scan.visible = scan.visible || storedTopicVisible(child);
+            } else if (!isHidden(entry.topic())) {
+                scan.visible = true;
+                if (matchesFingerprint) {
+                    if (isOperable(entry.topic())) {
+                        scan.records.add(entry);
+                    } else {
+                        // A captured platform failure is not this console's work; count it so the
+                        // Parked badge cannot quietly disagree with the list it opens.
+                        scan.filteredOut++;
+                    }
+                }
+            }
+        }
+        // A topic configured as hidden is "never listed or operated on", so a record captured for
+        // one is skipped silently - not even counted, because counting it would be a way of
+        // mentioning it. The group fingerprint is withheld too: a fingerprint derived from the
+        // hidden failure would mention the topic even with every record hidden.
+        return scan;
+    }
+
+    private boolean storedTopicVisible(Resource child) {
+        String storedTopic = child.getValueMap().get(KEY_TOPIC, String.class);
+        return storedTopic != null && !isHidden(storedTopic);
+    }
+
+    private boolean isHidden(String topic) {
+        return catalog != null && catalog.isHidden(topic);
+    }
+
+    private boolean isOperable(String topic) {
+        return catalog == null || catalog.isOperable(topic);
+    }
+
+    private static final class GroupScan {
+        private final List<JobDtos.QuarantineRecord> records = new ArrayList<>();
+        private boolean visible;
+        private int filteredOut;
+    }
+
     @Override
     public JobDtos.QuarantineRecord read(String id) {
-        if (id == null || id.isBlank() || id.contains("..")) {
-            throw ApiException.badRequest("A quarantine id is required.");
-        }
+        requireId(id);
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            throw ApiException.unavailable("The quarantine store is not available.");
+            throw ApiException.unavailable(STORE_UNAVAILABLE);
         }
         try {
-            Resource node = resolver.getResource(BASE_PATH + "/" + id);
+            Resource node = resolver.getResource(quarantinePath() + "/" + id);
             if (node == null) {
-                throw ApiException.notFound("The quarantine record does not exist.");
+                throw ApiException.notFound(RECORD_NOT_FOUND);
             }
-            JobDtos.QuarantineRecord record = map(node, resolver);
-            if (record == null) {
+            JobDtos.QuarantineRecord entry = map(node);
+            if (entry == null) {
                 throw ApiException.notFound("The quarantine record could not be read.");
             }
             // Same rule as the list: a hidden topic's failure is not in this console, so neither a
@@ -291,12 +332,18 @@ public class QuarantineServiceImpl implements QuarantineService {
             // the action path gives for a hidden job - not found, not forbidden - because the
             // console was told the topic does not exist here. Redaction does not come through
             // here (it resolves the node itself), so evidence can still be blanked by id.
-            if (catalog != null && catalog.isHidden(record.topic())) {
-                throw ApiException.notFound("The quarantine record does not exist.");
+            if (isHidden(entry.topic())) {
+                throw ApiException.notFound(RECORD_NOT_FOUND);
             }
-            return record;
+            return entry;
         } finally {
             resolver.close();
+        }
+    }
+
+    private static void requireId(String id) {
+        if (id == null || id.isBlank() || id.contains("..")) {
+            throw ApiException.badRequest("A quarantine id is required.");
         }
     }
 
@@ -304,36 +351,198 @@ public class QuarantineServiceImpl implements QuarantineService {
 
     @Override
     public JobDtos.RedriveResponse redrive(String id, String actor) {
-        JobDtos.QuarantineRecord record = read(id);
-        if (record.propertiesOmitted()) {
-            // The stored snapshot is redacted (secrets replaced, primitives stringified). Redriving it
-            // would run the handler against different values than the original job, which is how a
-            // "retry" silently changes behaviour.
-            return new JobDtos.RedriveResponse(id, null, record.topic(), "REFUSED",
+        return redrive(id, actor, null);
+    }
+
+    /**
+     * Redrive with an optional caller-supplied idempotency key. Replaying the same requestId for
+     * the same record returns the original outcome without creating a second job; reusing the key
+     * for a different record is refused.
+     */
+    public JobDtos.RedriveResponse redrive(String id, String actor, String requestId) {
+        JobDtos.QuarantineRecord entry = read(id);
+        String key = normalizeRequestId(requestId);
+        if (key != null) {
+            JobDtos.RedriveResponse replayed = findIdempotent(key, id, entry.topic());
+            if (replayed != null) {
+                return replayed;
+            }
+        }
+        if (entry.propertiesOmitted() || hasRedactedValue(entry.properties())) {
+            // Secrets were replaced with [REDACTED] or properties were dropped at capture time:
+            // replaying them would run the handler against different values than the original job.
+            return new JobDtos.RedriveResponse(id, null, entry.topic(), "REFUSED",
                     "This record was stored with redacted or omitted properties, so it cannot be "
                             + "redriven faithfully. Re-run the source pipeline instead.");
         }
         Map<String, Object> properties = new LinkedHashMap<>();
-        // The stored values are all strings; Sling accepts them as job properties unchanged.
-        record.properties().forEach(properties::put);
-        properties.put("ajm:requeuedFrom", record.jobId());
-        properties.put("ajm:requeuedBy", actor == null ? "unknown" : actor);
+        // Types decoded from the typed payload (numbers, booleans, dates, arrays) are passed
+        // through unchanged; only the stored display text was ever a string.
+        entry.properties().forEach(properties::put);
+        properties.put("ajm:requeuedFrom", entry.jobId());
+        properties.put("ajm:requeuedBy", actor == null ? UNKNOWN : actor);
         properties.put("ajm:requeuedAt", Instant.now().toString());
-        properties.put("ajm:rootJobId", record.jobId());
+        properties.put("ajm:rootJobId", entry.jobId());
         Job created;
         try {
-            created = jobManager.createJob(record.topic()).properties(properties).add();
+            created = jobManager.createJob(entry.topic()).properties(properties).add();
         } catch (RuntimeException exception) {
             LOG.warn("Redrive of {} failed", id, exception);
             created = null;
         }
         if (created == null) {
-            return new JobDtos.RedriveResponse(id, null, record.topic(), "ERROR",
+            return new JobDtos.RedriveResponse(id, null, entry.topic(), "ERROR",
                     "The job manager did not create a new job.");
         }
         markRedriven(id, created.getId());
-        return new JobDtos.RedriveResponse(id, created.getId(), record.topic(), "REDRIVEN",
-                "A new job was created from the quarantined payload.");
+        JobDtos.RedriveResponse response = new JobDtos.RedriveResponse(id, created.getId(),
+                entry.topic(), "REDRIVEN", "A new job was created from the quarantined payload.");
+        if (key != null) {
+            storeIdempotent(key, id, response);
+        }
+        return response;
+    }
+
+    private static String normalizeRequestId(String requestId) {
+        if (requestId == null || requestId.isBlank()) {
+            return null;
+        }
+        String trimmed = requestId.trim();
+        if (trimmed.length() > 128 || ".".equals(trimmed) || "..".equals(trimmed)
+                || trimmed.contains("..") || trimmed.indexOf('/') >= 0
+                || trimmed.indexOf('\\') >= 0
+                || trimmed.chars().anyMatch(Character::isISOControl)) {
+            throw ApiException.badRequest("The requestId is not valid.");
+        }
+        return trimmed;
+    }
+
+    private static String idempotencyName(String requestId) {
+        StringBuilder builder = new StringBuilder(requestId.length());
+        for (int index = 0; index < requestId.length(); index++) {
+            char character = requestId.charAt(index);
+            if ((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
+                    || (character >= '0' && character <= '9') || character == '.' || character == '-'
+                    || character == '_') {
+                builder.append(character);
+            } else {
+                builder.append('_').append(Integer.toHexString(character));
+            }
+        }
+        return builder.toString();
+    }
+
+    private JobDtos.RedriveResponse findIdempotent(String requestId, String id, String topic) {
+        ResourceResolver resolver = serviceResolver();
+        if (resolver == null) {
+            return null;
+        }
+        try {
+            Resource node = resolver.getResource(idempotencyPath() + "/"
+                    + idempotencyName(requestId));
+            if (node == null) {
+                return null;
+            }
+            ValueMap values = node.getValueMap();
+            String storedId = values.get("quarantineId", String.class);
+            if (storedId != null && !storedId.equals(id)) {
+                return new JobDtos.RedriveResponse(id, null, topic, "REFUSED",
+                        "This requestId was already used for a different quarantine record.");
+            }
+            String jobId = values.get(KEY_JOB_ID, String.class);
+            if (jobId == null) {
+                return null;
+            }
+            return new JobDtos.RedriveResponse(id, jobId,
+                    values.get(KEY_TOPIC, topic), values.get("outcome", "REDRIVEN"),
+                    values.get("message", "A new job was created from the quarantined payload."));
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to read redrive request {}", requestId, exception);
+            return null;
+        } finally {
+            resolver.close();
+        }
+    }
+
+    private void storeIdempotent(String requestId, String id, JobDtos.RedriveResponse response) {
+        ResourceResolver resolver = serviceResolver();
+        if (resolver == null) {
+            return;
+        }
+        try {
+            Resource parent = ensurePath(resolver, idempotencyPath());
+            String name = idempotencyName(requestId);
+            if (resolver.getResource(idempotencyPath() + "/" + name) != null) {
+                return;
+            }
+            Map<String, Object> stored = new LinkedHashMap<>();
+            stored.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
+            stored.put("action", "REDRIVE");
+            stored.put("status", "COMPLETED");
+            stored.put("quarantineId", id);
+            stored.put(KEY_JOB_ID, response.jobId());
+            stored.put(KEY_TOPIC, response.topic());
+            stored.put("outcome", response.outcome());
+            stored.put("message", response.message());
+            stored.put("created", java.util.Date.from(Instant.now()));
+            resolver.create(parent, name, stored);
+            resolver.commit();
+        } catch (Exception exception) {
+            LOG.warn("Unable to store redrive request {}", requestId, exception);
+            resolver.revert();
+        } finally {
+            resolver.close();
+        }
+    }
+
+    private static boolean hasRedactedValue(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof String text) {
+            return text.toUpperCase(java.util.Locale.ROOT).contains(JobMapper.REDACTED);
+        }
+        if (value instanceof Map<?, ?> map) {
+            return containsRedaction(map.values());
+        }
+        if (value instanceof Iterable<?> iterable) {
+            return containsRedaction(iterable);
+        }
+        if (value.getClass().isArray()) {
+            return hasRedactedValueInArray(value);
+        }
+        return false;
+    }
+
+    private static boolean containsRedaction(Iterable<?> values) {
+        for (Object item : values) {
+            if (hasRedactedValue(item)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasRedactedValueInArray(Object array) {
+        if (array instanceof char[] chars) {
+            return hasRedactedValue(new String(chars));
+        }
+        if (isPrimitiveNonCharArray(array)) {
+            return false;
+        }
+        int length = java.lang.reflect.Array.getLength(array);
+        for (int index = 0; index < length; index++) {
+            if (hasRedactedValue(java.lang.reflect.Array.get(array, index))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isPrimitiveNonCharArray(Object array) {
+        return array instanceof byte[] || array instanceof int[] || array instanceof long[]
+                || array instanceof short[] || array instanceof double[]
+                || array instanceof float[] || array instanceof boolean[];
     }
 
     private void markRedriven(String id, String jobId) {
@@ -342,7 +551,7 @@ public class QuarantineServiceImpl implements QuarantineService {
             return;
         }
         try {
-            Resource node = resolver.getResource(BASE_PATH + "/" + id);
+            Resource node = resolver.getResource(quarantinePath() + "/" + id);
             if (node == null) {
                 return;
             }
@@ -351,7 +560,7 @@ public class QuarantineServiceImpl implements QuarantineService {
                 return;
             }
             map.put("redriveJobId", jobId);
-            map.put("redrivenAt", Date.from(Instant.now()));
+            map.put("redrivenAt", java.util.Date.from(Instant.now()));
             resolver.commit();
         } catch (Exception exception) {
             LOG.warn("Unable to mark quarantine record {} as redriven", id, exception);
@@ -373,57 +582,28 @@ public class QuarantineServiceImpl implements QuarantineService {
      */
     @Override
     public JobDtos.RedactionResult redact(String id, String actor, String reason) {
-        if (id == null || id.isBlank() || id.contains("..")) {
-            throw ApiException.badRequest("A quarantine id is required.");
-        }
+        requireId(id);
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            throw ApiException.unavailable("The quarantine store is not available.");
+            throw ApiException.unavailable(STORE_UNAVAILABLE);
         }
         try {
-            Resource node = resolver.getResource(BASE_PATH + "/" + id);
+            Resource node = resolver.getResource(quarantinePath() + "/" + id);
             if (node == null) {
-                throw ApiException.notFound("The quarantine record does not exist.");
+                throw ApiException.notFound(RECORD_NOT_FOUND);
             }
             ValueMap stored = node.getValueMap();
-            boolean already = stored.get("redactedAt", Date.class) != null;
+            boolean already = stored.get(KEY_REDACTED_AT, java.util.Date.class) != null;
             List<String> cleared = new ArrayList<>();
             String versioningDetail = versioningDetail(node);
-            boolean versioned = versioningDetail.startsWith("versionable");
-            if (!already) {
-                String json = stored.get("payload", String.class);
-                Map<String, Object> payload = json == null || json.isBlank()
-                        ? new LinkedHashMap<>()
-                        : Json.MAPPER.readValue(json, new TypeReference<Map<String, Object>>() { });
-                for (String field : List.of("resultMessage", "stack", "logTail")) {
-                    if (payload.get(field) != null) {
-                        payload.remove(field);
-                        cleared.add(field);
-                    }
-                }
-                if (payload.get("properties") instanceof Map<?, ?> properties && !properties.isEmpty()) {
-                    payload.remove("properties");
-                    payload.put("propertiesOmitted", true);
-                    cleared.add("properties");
-                }
-                payload.put("redactedAt", Instant.now().toString());
-                payload.put("redactedBy", actor == null ? "unknown" : actor);
-                ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
-                if (values == null) {
-                    throw ApiException.unavailable("The quarantine record cannot be modified.");
-                }
-                values.put("payload", Json.MAPPER.writeValueAsString(payload));
-                values.put("redactedAt", Date.from(Instant.now()));
-                values.put("redactedBy", actor == null ? "unknown" : actor);
-                values.put("redactionReason", reason == null ? "" : reason);
-                values.put("redactedFields", cleared.toArray(new String[0]));
-                resolver.commit();
-            } else {
+            if (already) {
                 cleared.addAll(List.of(stored.get("redactedFields", new String[0])));
+            } else {
+                cleared.addAll(applyRedaction(resolver, node, stored, actor, reason));
             }
             return new JobDtos.RedactionResult(id, actor, reason, List.copyOf(cleared), already,
-                    versioned, versioningDetail, IRREVERSIBILITY_CAVEAT,
-                    Instant.now().toString());
+                    versioningDetail.startsWith("versionable"), versioningDetail,
+                    IRREVERSIBILITY_CAVEAT, Instant.now().toString());
         } catch (ApiException exception) {
             throw exception;
         } catch (Exception exception) {
@@ -433,6 +613,48 @@ public class QuarantineServiceImpl implements QuarantineService {
         } finally {
             resolver.close();
         }
+    }
+
+    private static List<String> applyRedaction(ResourceResolver resolver, Resource node,
+            ValueMap stored, String actor, String reason)
+            throws JsonProcessingException, org.apache.sling.api.resource.PersistenceException {
+        Map<String, Object> payload = parsePayload(stored.get(KEY_PAYLOAD, String.class));
+        List<String> cleared = clearSensitiveFields(payload);
+        payload.put(KEY_REDACTED_AT, Instant.now().toString());
+        payload.put("redactedBy", actor == null ? UNKNOWN : actor);
+        ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
+        if (values == null) {
+            throw ApiException.unavailable("The quarantine record cannot be modified.");
+        }
+        values.put(KEY_PAYLOAD, Json.MAPPER.writeValueAsString(payload));
+        values.put(KEY_REDACTED_AT, java.util.Date.from(Instant.now()));
+        values.put("redactedBy", actor == null ? UNKNOWN : actor);
+        values.put("redactionReason", reason == null ? "" : reason);
+        values.put("redactedFields", cleared.toArray(new String[0]));
+        resolver.commit();
+        return cleared;
+    }
+
+    private static List<String> clearSensitiveFields(Map<String, Object> payload) {
+        List<String> cleared = new ArrayList<>();
+        for (String field : List.of(KEY_RESULT_MESSAGE, KEY_STACK, KEY_LOG_TAIL)) {
+            if (payload.remove(field) != null) {
+                cleared.add(field);
+            }
+        }
+        if (payload.get(KEY_PROPERTIES) instanceof Map<?, ?> properties && !properties.isEmpty()) {
+            payload.remove(KEY_PROPERTIES);
+            payload.remove(KEY_PROPERTY_TYPES);
+            payload.put(KEY_PROPERTIES_OMITTED, true);
+            cleared.add(KEY_PROPERTIES);
+        }
+        return cleared;
+    }
+
+    private static Map<String, Object> parsePayload(String json) throws JsonProcessingException {
+        return json == null || json.isBlank()
+                ? new LinkedHashMap<>()
+                : Json.MAPPER.readValue(json, new TypeReference<Map<String, Object>>() { });
     }
 
     static final String IRREVERSIBILITY_CAVEAT =
@@ -474,7 +696,7 @@ public class QuarantineServiceImpl implements QuarantineService {
             return;
         }
         try {
-            Resource base = resolver.getResource(BASE_PATH);
+            Resource base = resolver.getResource(quarantinePath());
             if (base == null) {
                 return;
             }
@@ -487,7 +709,7 @@ public class QuarantineServiceImpl implements QuarantineService {
             for (Resource group : base.getChildren()) {
                 for (Resource child : group.getChildren()) {
                     all.add(child);
-                    total += child.getValueMap().get("bytes", 0L);
+                    total += child.getValueMap().get(KEY_BYTES, 0L);
                 }
             }
             all.sort(Comparator.comparingLong(QuarantineServiceImpl::capturedMillis));
@@ -495,7 +717,7 @@ public class QuarantineServiceImpl implements QuarantineService {
                 long captured = capturedMillis(child);
                 boolean expired = captured > 0 && captured < cutoff;
                 if (expired || total > ceiling) {
-                    total -= child.getValueMap().get("bytes", 0L);
+                    total -= child.getValueMap().get(KEY_BYTES, 0L);
                     resolver.delete(child);
                     deleted = true;
                 }
@@ -518,14 +740,14 @@ public class QuarantineServiceImpl implements QuarantineService {
             return 0;
         }
         try {
-            Resource base = resolver.getResource(BASE_PATH);
+            Resource base = resolver.getResource(quarantinePath());
             if (base == null) {
                 return 0;
             }
             long total = 0;
             for (Resource group : base.getChildren()) {
                 for (Resource child : group.getChildren()) {
-                    total += child.getValueMap().get("bytes", 0L);
+                    total += child.getValueMap().get(KEY_BYTES, 0L);
                 }
             }
             return total;
@@ -535,54 +757,202 @@ public class QuarantineServiceImpl implements QuarantineService {
     }
 
     private static long capturedMillis(Resource node) {
-        Date captured = node.getValueMap().get("captured", Date.class);
+        java.util.Date captured = node.getValueMap().get(KEY_CAPTURED, java.util.Date.class);
         return captured == null ? 0L : captured.getTime();
     }
 
     // --- mapping --------------------------------------------------------------------------------
 
-    private JobDtos.QuarantineRecord map(Resource node, ResourceResolver resolver) {
+    private JobDtos.QuarantineRecord map(Resource node) {
         ValueMap stored = node.getValueMap();
-        String json = stored.get("payload", String.class);
+        String json = stored.get(KEY_PAYLOAD, String.class);
         if (json == null || json.isBlank()) {
             return null;
         }
         Map<String, Object> payload;
         try {
-            payload = Json.MAPPER.readValue(json, new TypeReference<Map<String, Object>>() { });
+            payload = parsePayload(json);
         } catch (Exception exception) {
             LOG.warn("Quarantine record {} has an unreadable payload", node.getPath(), exception);
             return null;
         }
-        Date captured = stored.get("captured", Date.class);
-        Date redriven = stored.get("redrivenAt", Date.class);
+        java.util.Date redriven = stored.get("redrivenAt", java.util.Date.class);
         return new JobDtos.QuarantineRecord(
                 string(payload.get("id")),
-                string(payload.get("jobId")),
-                string(payload.get("fingerprint")),
-                string(payload.get("topic")),
+                string(payload.get(KEY_JOB_ID)),
+                string(payload.get(KEY_FINGERPRINT)),
+                string(payload.get(KEY_TOPIC)),
                 string(payload.get("topicLabel")),
-                string(payload.get("queue")),
+                string(payload.get(KEY_QUEUE)),
                 string(payload.get("state")),
                 string(payload.get("slingState")),
-                string(payload.get("resultMessage")),
-                properties(payload.get("properties")),
-                Boolean.TRUE.equals(payload.get("propertiesOmitted")),
-                string(payload.get("stack")),
-                string(payload.get("logTail")),
+                string(payload.get(KEY_RESULT_MESSAGE)),
+                decodeProperties(payload.get(KEY_PROPERTIES), payload.get(KEY_PROPERTY_TYPES)),
+                Boolean.TRUE.equals(payload.get(KEY_PROPERTIES_OMITTED)),
+                string(payload.get(KEY_STACK)),
+                string(payload.get(KEY_LOG_TAIL)),
                 Boolean.TRUE.equals(payload.get("stackTruncated")),
                 Boolean.TRUE.equals(payload.get("logTruncated")),
                 string(payload.get("capturedAt")),
                 string(payload.get("createdInstance")),
                 string(payload.get("targetInstance")),
-                stored.get("bytes", 0L),
+                stored.get(KEY_BYTES, 0L),
                 stored.get("redriveJobId", String.class),
                 redriven == null ? null : redriven.toInstant().toString());
     }
 
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> properties(Object value) {
-        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+    private static Map<String, Object> decodeProperties(Object raw, Object rawTypes) {
+        if (!(raw instanceof Map<?, ?> map)) {
+            return Map.of();
+        }
+        Map<?, ?> types = rawTypes instanceof Map<?, ?> typeMap ? typeMap : Map.of();
+        Map<String, Object> decoded = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() == null) {
+                continue;
+            }
+            String name = String.valueOf(entry.getKey());
+            Object value = entry.getValue();
+            Object type = types.get(name);
+            decoded.put(name, type instanceof String typeName
+                    ? decodeTyped(value, typeName) : value);
+        }
+        return decoded;
+    }
+
+    private static Object decodeTyped(Object value, String type) {
+        try {
+            if ("date".equals(type) && value instanceof String text) {
+                return java.util.Date.from(Instant.parse(text));
+            }
+            if ("calendar".equals(type) && value instanceof String text) {
+                java.util.Calendar calendar = new java.util.GregorianCalendar(
+                        java.util.TimeZone.getTimeZone("UTC"));
+                calendar.setTime(java.util.Date.from(Instant.parse(text)));
+                return calendar;
+            }
+            if (type.startsWith("array:") && value instanceof List<?> list) {
+                Class<?> component = componentType(type.substring("array:".length()));
+                Object array = java.lang.reflect.Array.newInstance(component, list.size());
+                for (int index = 0; index < list.size(); index++) {
+                    java.lang.reflect.Array.set(array, index, coerce(list.get(index), component));
+                }
+                return array;
+            }
+            if ("list".equals(type) && value instanceof List<?> list) {
+                return new ArrayList<>(list);
+            }
+            if (type.startsWith("number:") && value instanceof Number number) {
+                return typedNumber(number, type.substring("number:".length()));
+            }
+        } catch (RuntimeException exception) {
+            // A type tag we cannot honour must not make the record unreadable; keep the JSON value.
+            LOG.debug("Unable to restore quarantine property type {}", type, exception);
+        }
+        return value;
+    }
+
+    private static Number typedNumber(Number number, String typeName) {
+        return switch (typeName) {
+            case "java.lang.Integer" -> number.intValue();
+            case "java.lang.Long" -> number.longValue();
+            case "java.lang.Short" -> number.shortValue();
+            case "java.lang.Byte" -> number.byteValue();
+            case "java.lang.Double" -> number.doubleValue();
+            case "java.lang.Float" -> number.floatValue();
+            case "java.math.BigInteger" -> new java.math.BigInteger(String.valueOf(number));
+            case "java.math.BigDecimal" -> new java.math.BigDecimal(String.valueOf(number));
+            default -> number;
+        };
+    }
+
+    private static Class<?> componentType(String name) {
+        return switch (name) {
+            case "int" -> int.class;
+            case "long" -> long.class;
+            case "short" -> short.class;
+            case "byte" -> byte.class;
+            case "double" -> double.class;
+            case "float" -> float.class;
+            case "boolean" -> boolean.class;
+            case "char" -> char.class;
+            case "java.lang.String" -> String.class;
+            case "java.lang.Integer" -> Integer.class;
+            case "java.lang.Long" -> Long.class;
+            case "java.lang.Short" -> Short.class;
+            case "java.lang.Byte" -> Byte.class;
+            case "java.lang.Double" -> Double.class;
+            case "java.lang.Float" -> Float.class;
+            case "java.lang.Boolean" -> Boolean.class;
+            case "java.lang.Character" -> Character.class;
+            default -> {
+                try {
+                    yield Class.forName(name);
+                } catch (ClassNotFoundException exception) {
+                    yield Object.class;
+                }
+            }
+        };
+    }
+
+    private static Object coerce(Object value, Class<?> component) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            Object numeric = coerceNumber(number, component);
+            if (numeric != null) {
+                return numeric;
+            }
+        }
+        if (needsConversion(component, boolean.class, Boolean.class)) {
+            return coerceBoolean(value);
+        }
+        if (needsConversion(component, char.class, Character.class)) {
+            return coerceChar(value);
+        }
+        if (component == String.class) {
+            return String.valueOf(value);
+        }
+        return value;
+    }
+
+    private static Object coerceNumber(Number number, Class<?> component) {
+        if (needsConversion(component, int.class, Integer.class)) {
+            return number.intValue();
+        }
+        if (needsConversion(component, long.class, Long.class)) {
+            return number.longValue();
+        }
+        if (needsConversion(component, short.class, Short.class)) {
+            return number.shortValue();
+        }
+        if (needsConversion(component, byte.class, Byte.class)) {
+            return number.byteValue();
+        }
+        if (needsConversion(component, double.class, Double.class)) {
+            return number.doubleValue();
+        }
+        if (needsConversion(component, float.class, Float.class)) {
+            return number.floatValue();
+        }
+        return null;
+    }
+
+    private static boolean needsConversion(Class<?> component, Class<?> primitive, Class<?> boxed) {
+        return component == primitive || component == boxed;
+    }
+
+    private static Boolean coerceBoolean(Object value) {
+        return value instanceof Boolean bool ? bool : Boolean.valueOf(String.valueOf(value));
+    }
+
+    private static Character coerceChar(Object value) {
+        if (value instanceof Character character) {
+            return character;
+        }
+        String text = String.valueOf(value);
+        return text.isEmpty() ? '\0' : text.charAt(0);
     }
 
     private static String string(Object value) {
@@ -599,25 +969,39 @@ public class QuarantineServiceImpl implements QuarantineService {
      */
     private static String stack(String[] log, String message) {
         StringBuilder builder = new StringBuilder();
-        if (message != null && (message.contains("\n\tat ") || message.contains("Caused by"))) {
+        if (isStackMessage(message)) {
             builder.append(message);
         }
-        if (log != null) {
-            for (String line : log) {
-                if (line == null) {
-                    continue;
-                }
-                String trimmed = line.trim();
-                if (trimmed.startsWith("at ") || trimmed.startsWith("Caused by:")
-                        || trimmed.contains("Exception:") || trimmed.contains("Error:")) {
-                    if (builder.length() > 0) {
-                        builder.append('\n');
-                    }
-                    builder.append(JobMapper.redactText(trimmed));
-                }
+        appendStackLines(builder, log);
+        return builder.isEmpty() ? null : truncate(builder.toString(), MAX_STACK_BYTES);
+    }
+
+    private static boolean isStackMessage(String message) {
+        return message != null
+                && (message.contains("\n\tat ") || message.contains("Caused by"));
+    }
+
+    private static void appendStackLines(StringBuilder builder, String[] log) {
+        if (log == null) {
+            return;
+        }
+        for (String line : log) {
+            if (line != null && isStackLine(line.trim())) {
+                appendLine(builder, JobMapper.redactText(line.trim()));
             }
         }
-        return builder.length() == 0 ? null : truncate(builder.toString(), MAX_STACK_BYTES);
+    }
+
+    private static boolean isStackLine(String trimmed) {
+        return trimmed.startsWith("at ") || trimmed.startsWith("Caused by:")
+                || trimmed.contains("Exception:") || trimmed.contains("Error:");
+    }
+
+    private static void appendLine(StringBuilder builder, String line) {
+        if (!builder.isEmpty()) {
+            builder.append('\n');
+        }
+        builder.append(line);
     }
 
     private static String logTail(String[] log) {
@@ -634,7 +1018,7 @@ public class QuarantineServiceImpl implements QuarantineService {
             }
             builder.insert(0, line + "\n");
         }
-        return builder.length() == 0 ? null : truncate(builder.toString().trim(), MAX_LOG_BYTES);
+        return builder.isEmpty() ? null : truncate(builder.toString().trim(), MAX_LOG_BYTES);
     }
 
     public static String truncate(String value, int maxBytes) {
@@ -645,8 +1029,7 @@ public class QuarantineServiceImpl implements QuarantineService {
         if (bytes.length <= maxBytes) {
             return value;
         }
-        String suffix = "…[truncated]";
-        byte[] suffixBytes = suffix.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] suffixBytes = TRUNCATION_SUFFIX.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         int budget = Math.max(0, maxBytes - suffixBytes.length);
         // Cutting at a byte boundary can split a multi-byte character; cut on a char boundary.
         StringBuilder builder = new StringBuilder();
@@ -660,15 +1043,23 @@ public class QuarantineServiceImpl implements QuarantineService {
             builder.append(character);
             used += size;
         }
-        return builder + suffix;
+        return builder + TRUNCATION_SUFFIX;
     }
 
     /** A job id is not a JCR name; replace everything a path segment cannot contain. */
     static String safeName(String value) {
-        return value == null ? "unknown" : value.replaceAll("[^A-Za-z0-9_.-]", "_");
+        return value == null ? UNKNOWN : value.replaceAll("[^A-Za-z0-9_.-]", "_");
     }
 
     // --- plumbing -------------------------------------------------------------------------------
+
+    private String quarantinePath() {
+        return settings.quarantinePath();
+    }
+
+    private String idempotencyPath() {
+        return settings.idempotencyPath();
+    }
 
     private Resource ensurePath(ResourceResolver resolver, String path) throws Exception {
         Resource existing = resolver.getResource(path);
