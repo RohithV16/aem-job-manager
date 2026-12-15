@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Job } from '../api/types';
-import { formatDuration, jobDuration, shortId, stateLabel, stateRank } from '../lib/format';
+import { formatDuration, jobDuration, localDateTimeInput, shortId, stateLabel, stateRank } from '../lib/format';
 
 describe('format helpers', () => {
   it('formats durations at each magnitude', () => {
@@ -37,5 +37,13 @@ describe('format helpers', () => {
     expect(stateRank('ACTIVE')).toBeLessThan(stateRank('QUEUED'));
     expect(stateRank('FAILED')).toBeLessThan(stateRank('SUCCEEDED'));
     expect(stateLabel('SUCCEEDED')).toBe('Succeeded');
+  });
+
+  it('formats a datetime-local minimum from local date parts, not UTC', () => {
+    // Constructed in local time so the expectation is identical in every timezone; with
+    // toISOString() an IST operator got a minimum 5.5 hours in the past.
+    expect(localDateTimeInput(new Date(2026, 11, 12, 9, 5))).toBe('2026-12-12T09:05');
+    expect(localDateTimeInput(new Date(2026, 0, 2, 23, 59))).toBe('2026-01-02T23:59');
+    expect(localDateTimeInput(Number.NaN)).toBe('');
   });
 });

@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ShieldCheck } from 'lucide-react';
 import { ticketMatches } from '../lib/elevation';
+import { useInertBackground } from '../lib/useInertBackground';
 
 /** The window the dialog offers when the operator has not chosen one. */
 const DEFAULT_MINUTES = 30;
@@ -31,6 +33,7 @@ export function ElevationDialog({
   onConfirm: (minutes: number, reason: string, ticket: string) => void;
 }) {
   const fieldId = useId();
+  useInertBackground(open);
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
   const [reason, setReason] = useState('');
   const [ticket, setTicket] = useState('');
@@ -41,6 +44,8 @@ export function ElevationDialog({
   // so it does not re-focus the dialog on every parent render.
   const cancelRef = useRef(onCancel);
   cancelRef.current = onCancel;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   /**
    * A grant describes one incident, so the next one starts blank. The dialog stays mounted while it
@@ -73,6 +78,8 @@ export function ElevationDialog({
         // Claim the key: the drawer this was opened from must not also close.
         event.preventDefault();
         event.stopPropagation();
+        // While the grant request is in flight the dialog cannot be dismissed.
+        if (busyRef.current) return;
         cancelRef.current();
         return;
       }
@@ -127,8 +134,16 @@ export function ElevationDialog({
     onConfirm(selected, reason.trim(), ticket.trim());
   };
 
-  return (
-    <div className="ajm-modal-backdrop" role="presentation" onMouseDown={onCancel}>
+  // Portalled like the other overlays: inside `.ajm-shell` under AEM's transformed layout panel a
+  // `position: fixed` backdrop is contained by the panel and cannot clear coral-shell-header.
+  return createPortal(
+    <div
+      className="ajm-modal-backdrop ajm-portal ajm-portal--bare"
+      role="presentation"
+      onMouseDown={() => {
+        if (!busy) onCancel();
+      }}
+    >
       <div
         ref={dialogRef}
         className="ajm-modal"
@@ -189,7 +204,7 @@ export function ElevationDialog({
           {error ? <p className="ajm-form__error" role="alert">{error}</p> : null}
         </div>
         <footer className="ajm-modal__actions">
-          <button type="button" className="ajm-button ajm-button--ghost" onClick={onCancel}>
+          <button type="button" className="ajm-button ajm-button--ghost" onClick={onCancel} disabled={busy}>
             Cancel
           </button>
           <button
@@ -202,6 +217,7 @@ export function ElevationDialog({
           </button>
         </footer>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Check } from 'lucide-react';
 import type { JobState, StateFilter, Summary } from '../api/types';
 import { stateLabel } from '../lib/format';
 import { MOTION_MS } from '../lib/motion';
@@ -121,6 +122,9 @@ export function KpiStrip({
             <span className="ajm-kpi__label">
               <span className={`ajm-dot ajm-dot--${facet.state.toLowerCase()}`} aria-hidden="true" />
               {label}
+              {/* A pressed cell used to be told apart by its tint alone — about 1.11:1 against the
+                  unpressed surface, which is not a difference every eye can see. */}
+              {pressed ? <Check size={12} className="ajm-kpi__check" aria-hidden="true" /> : null}
             </span>
           </button>
         );

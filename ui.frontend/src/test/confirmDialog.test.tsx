@@ -338,6 +338,17 @@ describe('the dialog contract', () => {
     expect(onCancel).toHaveBeenCalledTimes(3);
   });
 
+  it('stays open on Escape, the backdrop and Cancel while the request is in flight', () => {
+    const onCancel = vi.fn();
+    render(<ConfirmDialog {...base} open busy onCancel={onCancel} />);
+    const dialog = screen.getByRole('dialog');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.mouseDown(dialog.parentElement as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
   it('confirms the action the operator asked for', () => {
     const onConfirm = vi.fn();
     render(<ConfirmDialog {...base} open onConfirm={onConfirm} />);

@@ -12,8 +12,8 @@ import { firstJobId, gotoConsole, openTab } from './support';
  */
 function unstable(page: Page): Locator[] {
   return [
-    page.locator('.ajm-status'),
-    page.locator('.ajm-header__meta'),
+    // `.ajm-status` and `.ajm-header__meta` were removed with the previous UI generation; a mask
+    // that matches nothing hides a real regression instead of a flaky pixel.
     page.locator('time'),
     page.locator('.ajm-jobdetail__id'),
     page.locator('[data-request-id]'),

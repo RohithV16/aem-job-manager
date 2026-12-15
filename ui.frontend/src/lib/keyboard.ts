@@ -107,13 +107,35 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return false;
 }
 
-/** A modal that owns the keyboard: the console's own dialog or an AEM Coral dialog. */
-export function dialogIsOpen(root: ParentNode = document): boolean {
-  return Boolean(
-    root.querySelector(
-      '.ajm-modal[role="dialog"][aria-modal="true"], coral-dialog[open], [role="dialog"][aria-modal="true"][data-ajm-palette]',
-    ),
-  );
+/** Every overlay that owns the keyboard: console dialogs, the job popup, the palette and Coral. */
+export const MODAL_SELECTOR = [
+  '.ajm-modal[role="dialog"][aria-modal="true"]',
+  '.ajm-dialog__panel[role="dialog"][aria-modal="true"]',
+  '[role="dialog"][aria-modal="true"][data-ajm-palette]',
+  'coral-dialog[open]',
+].join(', ');
+
+/**
+ * A modal that owns the keyboard: one of the console's own dialogs, the job popup, the command
+ * palette or an AEM Coral dialog. `except` lets the job popup ignore itself while still yielding
+ * to a confirm dialog or the palette above it.
+ */
+export function dialogIsOpen(root: ParentNode = document, except?: Element | null): boolean {
+  const dialogs = Array.from(root.querySelectorAll(MODAL_SELECTOR));
+  if (!except) return dialogs.length > 0;
+  return dialogs.some((element) => element !== except && !except.contains(element));
+}
+
+/**
+ * Modals that block the command-palette shortcut. The job popup is deliberately not one of them:
+ * ⌘K opens the palette over the popup, as the overlay stack documents.
+ */
+export function paletteBlockingDialogIsOpen(root: ParentNode = document): boolean {
+  return Boolean(root.querySelector([
+    '.ajm-modal[role="dialog"][aria-modal="true"]',
+    '[role="dialog"][aria-modal="true"][data-ajm-palette]',
+    'coral-dialog[open]',
+  ].join(', ')));
 }
 
 /** Modifier check that works on macOS (⌘) and everywhere else (Ctrl). */
@@ -152,10 +174,10 @@ export function useShellShortcuts({ onPalette, onSearch, enabled = true }: Shell
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (!shellOwnsEvent(event.target)) return;
-      if (dialogIsOpen()) return;
 
       if (isCommandKey(event) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
         if (!onPalette) return;
+        if (paletteBlockingDialogIsOpen()) return;
         event.preventDefault();
         // AEM's shell binds its own shortcuts on document; capture + stopPropagation keeps this
         // one from racing the omnisearch handler for the same key.
@@ -165,6 +187,7 @@ export function useShellShortcuts({ onPalette, onSearch, enabled = true }: Shell
       }
       if (event.key === '/' && !isCommandKey(event) && !event.altKey && !isTypingTarget(event.target)) {
         if (!onSearch) return;
+        if (dialogIsOpen()) return;
         event.preventDefault();
         event.stopPropagation();
         onSearch();

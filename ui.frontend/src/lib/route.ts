@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  FILTER_KEYS, defaultFilters, filtersToQuery, readFilters, readTab, writeFilters, writeTab,
-  type Filters,
+  FILTER_KEYS, defaultFilters, filtersToQuery, parseFilters, readFilters, readTab, writeFilters,
+  writeTab, type Filters,
 } from './urlState';
 import { VIEW_KEY, readStored, writeStored } from './storage';
 
@@ -132,6 +132,10 @@ export function parseRoute(
 export function adoptStoredState(search = window.location.search,
                                  hash = window.location.hash): RouteState {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  // Legacy filter parameters are migrated once into console state before being stripped, so an
+  // old bookmark's filters are not silently lost.
+  const hasLegacyFilters = FILTER_KEYS.some((key) => params.has(key));
+  const legacyFilters = hasLegacyFilters ? parseFilters(params) : null;
   FILTER_KEYS.forEach((key) => params.delete(key));
   params.delete(VIEW_PARAM);
   // `motion` follows the OS, not a parameter; a link written under the old contract loses it.
@@ -139,6 +143,9 @@ export function adoptStoredState(search = window.location.search,
   const legacyTab = normalizeTab(tabFromHash(hash));
   if (legacyTab !== DEFAULT_TAB) {
     writeTab(legacyTab);
+  }
+  if (legacyFilters) {
+    writeFilters(legacyFilters);
   }
   const jobId = normalizeJobId(params.get(JOB_PARAM));
   params.delete(JOB_PARAM);
@@ -285,7 +292,7 @@ export interface RouteController {
  */
 export function useRoute(initial?: RouteState): RouteController {
   const [route, setRoute] = useState<RouteState>(
-    () => initial ?? parseRoute(window.location.search),
+    () => initial ?? adoptStoredState(),
   );
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -309,9 +316,28 @@ export function useRoute(initial?: RouteState): RouteController {
   }, []);
 
   useEffect(() => {
-    // One-time: adopt a link written before state moved to storage, then drop those parameters.
-    adoptStoredState();
-  }, []);
+    // One-time legacy migration is done by the initial state (`adoptStoredState`). A hand-edited
+    // `#/audit` after load is still honoured via `hashchange`, and the fragment is stripped.
+    const onHashChange = () => {
+      if (!window.location.hash) return;
+      const raw = tabFromHash(window.location.hash).replace(/\/+$/, '').toLowerCase();
+      if (!(TABS as readonly string[]).includes(raw)) return;
+      const legacyTab = raw as Tab;
+      const current = routeRef.current;
+      const next: RouteState = {
+        ...current,
+        tab: legacyTab,
+        jobId: legacyTab === DEFAULT_TAB ? current.jobId : null,
+      };
+      commit(next, 'replace');
+      if (window.location.hash) {
+        window.history.replaceState(null, '',
+          `${window.location.pathname}${window.location.search}`);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [commit]);
 
   useEffect(() => {
     const sync = () => {

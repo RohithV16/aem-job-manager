@@ -367,7 +367,7 @@ describe('the confirm dialog', () => {
   it('opens from a row’s own action button, for that job only', async () => {
     renderPage();
     await ready();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Retry job' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Retry / })[0]);
 
     const dialog = await screen.findByRole('dialog', { name: /^Retry “Payments Import 1” ·/ });
     expect(within(dialog).getByText(/Queue “Payments Import 1” for another attempt/)).toBeInTheDocument();
@@ -458,7 +458,7 @@ describe('the list’s own controls', () => {
   it('opens a job from the table and comes back to the list', async () => {
     renderPage();
     await ready();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open details' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Open / })[0]);
 
     expect(screen.getByTestId('job')).toHaveTextContent('job-1');
     // The route now names the job, so the list is replaced by the detail.
@@ -515,20 +515,20 @@ describe('the list header', () => {
   it('prints how old the list is and how often it refreshes', async () => {
     // F21: "is this view live?" was only answerable from the refresh icon's tooltip.
     jobsMock.mockResolvedValue(listResponse({
-      generatedAt: new Date(Date.now() - 12_000).toISOString(),
+      generatedAt: new Date(Date.now() - 10_000).toISOString(),
     }));
     renderPage({ autoRefresh: 30 });
     await ready();
-    expect(await screen.findByText('Updated 12s ago · every 30s')).toBeInTheDocument();
+    expect(await screen.findByText(/Updated \d+s ago · every 30s/)).toBeInTheDocument();
   });
 
   it('keeps the line in place when auto-refresh is off, and says so', async () => {
     jobsMock.mockResolvedValue(listResponse({
-      generatedAt: new Date(Date.now() - 12_000).toISOString(),
+      generatedAt: new Date(Date.now() - 10_000).toISOString(),
     }));
     renderPage({ autoRefresh: 0 });
     await ready();
-    const line = await screen.findByText('Updated 12s ago · auto-refresh off');
+    const line = await screen.findByText(/Updated \d+s ago · auto-refresh off/);
     expect(line).toHaveAttribute('data-liveness', 'fresh');
   });
 

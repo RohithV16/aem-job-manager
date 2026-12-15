@@ -23,7 +23,6 @@ const SCROLL_REGION_TAB_INDEX = 0; // NOSONAR typescript:S6845 — WCAG 2.1.1 sc
  * 140 px because the widest pill ("QUARANTINE_READ") measures 132 px and bled 22 px into Outcome
  * at the old 110 px.
  */
-const AUDIT_GRID = '170px 140px 120px minmax(0, 1fr) 130px minmax(0, 1fr) 80px 150px';
 
 
 const ACTIONS = ['ALL', 'LIST', 'VIEW', 'EXPORT', 'STOP', 'RETRY', 'REMOVE', 'REQUEUE', 'PURGE', 'ELEVATION'];
@@ -60,6 +59,9 @@ export function AuditView({
   };
   const audit = useAudit(params, meta.capabilities.canViewAudit);
   const purge = usePurgeAudit();
+  // The purge endpoint refuses a non-writable console (read-only mode / no elevation) and a role
+  // without `canPurgeAudit`; the control is not offered when either would refuse it.
+  const canPurge = meta.capabilities.canPurgeAudit && meta.capabilities.writable;
 
   if (!meta.capabilities.canViewAudit) {
     return (
@@ -107,9 +109,11 @@ export function AuditView({
              href={auditCsvUrl({ from, to, action: params.action, outcome: params.outcome, actor: params.actor })}>
             <Download size={14} /> Export CSV
           </a>
-          <button type="button" className="ajm-button ajm-button--danger-ghost" onClick={() => setConfirmPurge(true)}>
-            <Trash2 size={14} /> Purge retention
-          </button>
+          {canPurge ? (
+            <button type="button" className="ajm-button ajm-button--danger-ghost" onClick={() => setConfirmPurge(true)}>
+              <Trash2 size={14} /> Purge retention
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -157,8 +161,13 @@ export function AuditView({
         </div>
       ) : null}
 
-      <div className="ajm-table ajm-table--audit" role="table" aria-rowcount={audit.data?.records.length ?? 0}>
-        <div className="ajm-table__header" role="row" style={{ gridTemplateColumns: AUDIT_GRID }}>
+      <div
+        className="ajm-table ajm-table--audit"
+        role="table"
+        aria-label="Audit trail records"
+        aria-rowcount={audit.data?.records.length ?? 0}
+      >
+        <div className="ajm-table__header" role="row" >
           <div role="columnheader">Time</div>
           <div role="columnheader">Action</div>
           <div role="columnheader">Actor</div>
@@ -179,26 +188,28 @@ export function AuditView({
         {audit.data?.truncated ? <span className="ajm-muted">Increase the limit to see older records. The CSV export is not limited by this page size.</span> : null}
       </div>
 
-      <ConfirmDialog
-        open={confirmPurge}
-        title="Purge audit retention"
-        description={`Delete audit day buckets older than the configured retention period (${meta.limits.auditRetentionDays} days). This cannot be undone.`}
-        confirmLabel="Purge"
-        tone="danger"
-        reason=""
-        onReason={() => undefined}
-        requireReason={false}
-        busy={purge.isPending}
-        onCancel={() => setConfirmPurge(false)}
-        onConfirm={runPurge}
-      />
+      {canPurge ? (
+        <ConfirmDialog
+          open={confirmPurge}
+          title="Purge audit retention"
+          description={`Delete audit day buckets older than the configured retention period (${meta.limits.auditRetentionDays} days). This cannot be undone.`}
+          confirmLabel="Purge"
+          tone="danger"
+          reason=""
+          onReason={() => undefined}
+          requireReason={false}
+          busy={purge.isPending}
+          onCancel={() => setConfirmPurge(false)}
+          onConfirm={runPurge}
+        />
+      ) : null}
     </main>
   );
 }
 
 function AuditRow({ record }: { record: AuditRecord }) {
   return (
-    <div className="ajm-table__row ajm-table__row--static" role="row" style={{ gridTemplateColumns: AUDIT_GRID }}>
+    <div className="ajm-table__row ajm-table__row--static" role="row">
       <div role="cell">{formatDate(record.created)}</div>
       <div role="cell"><span className={`ajm-action ajm-action--${record.action.toLowerCase()}`}>{record.action}</span></div>
       <div role="cell">{record.actor}</div>

@@ -258,14 +258,17 @@ describe('the topic picker', () => {
   it('narrows the list as the operator types, and says when nothing matches', () => {
     render(<Harness />);
     open();
-    const search = within(screen.getByRole('listbox')).getByPlaceholderText('Filter topics…');
+    // The search field and "All topics" are siblings of the listbox now: only options are its
+    // children, which is what axe's aria-required-children rule asks for.
+    const popover = document.querySelector('.ajm-popover') as HTMLElement;
+    const search = screen.getByPlaceholderText('Filter topics…');
     expect(search).toHaveFocus();
 
     fireEvent.change(search, { target: { value: 'catalog' } });
-    expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(1);
+    expect(within(popover).getAllByRole('option')).toHaveLength(1);
 
     fireEvent.change(search, { target: { value: 'nothing here' } });
-    expect(within(screen.getByRole('listbox')).queryAllByRole('option')).toHaveLength(0);
+    expect(within(popover).queryAllByRole('option')).toHaveLength(0);
     expect(screen.getByText('No topics match.')).toBeInTheDocument();
   });
 
@@ -278,7 +281,7 @@ describe('the topic picker', () => {
     fireEvent.click(screen.getByRole('option', { name: /Catalog Sync/ }));
     expect(new URLSearchParams(state()).getAll('topic')).toEqual(['com/acme/catalog/sync']);
 
-    fireEvent.click(within(screen.getByRole('listbox')).getByRole('button', { name: 'All topics' }));
+    fireEvent.click(screen.getByRole('button', { name: 'All topics' }));
     expect(new URLSearchParams(state()).getAll('topic')).toEqual([]);
   });
 

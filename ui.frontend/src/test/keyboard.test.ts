@@ -1,13 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ROW_NAV_KEYS,
   closeOpenDisclosure,
+  dialogIsOpen,
   isCommandKey,
   isRowNavKey,
   isTypingTarget,
   nextRowIndex,
+  paletteBlockingDialogIsOpen,
   rowsPerPage,
   shellOwnsEvent,
+  useShellShortcuts,
 } from '../lib/keyboard';
 
 describe('row navigation arithmetic', () => {
@@ -98,5 +102,56 @@ describe('Escape closes the innermost thing that is open', () => {
     document.body.innerHTML = '<div id="root"><details><summary>More</summary></details></div>';
     expect(closeOpenDisclosure(document.getElementById('root'))).toBe(false);
     expect(closeOpenDisclosure(null)).toBe(false);
+  });
+});
+
+describe('the shared modal predicate', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('covers the confirm modal, the job popup panel, the palette and Coral', () => {
+    document.body.innerHTML = [
+      '<div class="ajm-modal" role="dialog" aria-modal="true"></div>',
+      '<div class="ajm-dialog__panel" role="dialog" aria-modal="true"></div>',
+      '<div role="dialog" aria-modal="true" data-ajm-palette=""></div>',
+      '<coral-dialog open></coral-dialog>',
+    ].join('');
+    expect(dialogIsOpen()).toBe(true);
+    // The job popup is excluded when it asks about dialogs above itself.
+    const panel = document.querySelector('.ajm-dialog__panel') as Element;
+    expect(dialogIsOpen(document, panel)).toBe(true);
+    document.querySelectorAll('.ajm-modal, [data-ajm-palette], coral-dialog').forEach((node) => node.remove());
+    expect(dialogIsOpen()).toBe(true);
+    expect(dialogIsOpen(document, panel)).toBe(false);
+    expect(paletteBlockingDialogIsOpen()).toBe(false);
+
+    document.body.innerHTML = '<div class="ajm-dialog__panel" role="dialog" aria-modal="true"></div>'
+      + '<div role="dialog" aria-modal="true" data-ajm-palette=""></div>';
+    expect(paletteBlockingDialogIsOpen()).toBe(true);
+  });
+
+  it('lets the palette shortcut open over the job popup but not over a confirm dialog', () => {
+    const onPalette = vi.fn();
+    const onSearch = vi.fn();
+    document.body.innerHTML = '<div class="ajm-dialog__panel" role="dialog" aria-modal="true">'
+      + '<input id="behind" /></div>';
+    renderHook(() => useShellShortcuts({ onPalette, onSearch }));
+
+    // `/` must not reach the search input behind the popup.
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+    expect(onSearch).not.toHaveBeenCalled();
+
+    // ⌘K still opens the palette over the popup.
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }));
+    expect(onPalette).toHaveBeenCalledTimes(1);
+
+    const confirm = document.createElement('div');
+    confirm.className = 'ajm-modal';
+    confirm.setAttribute('role', 'dialog');
+    confirm.setAttribute('aria-modal', 'true');
+    document.body.appendChild(confirm);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }));
+    expect(onPalette).toHaveBeenCalledTimes(1);
   });
 });

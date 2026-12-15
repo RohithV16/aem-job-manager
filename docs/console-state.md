@@ -8,7 +8,7 @@ Where the console keeps what the operator has set, what the URL says, and what i
 | In the URL | In `localStorage` |
 | --- | --- |
 | `job=<job id>` — the open job, and **the only thing in the URL** | the filter state (`aem.jobmanager.filters`) — the filters are console state, never a link |
-| `mock` — a development flag | the tab last open (`aem.jobmanager.tab`), the last applied view id (`aem.jobmanager.view`) |
+| `mock` — a development-only flag (`import.meta.env.DEV`; compiled out of production) | the tab last open (`aem.jobmanager.tab`), the last applied view id (`aem.jobmanager.view`) |
 | — | the personal view list (`ajm.<instanceId>.views`), theme, refresh cadence, columns, density, announcer |
 
 The rule the console follows: **a URL is a link to one job; everything else belongs to the console.**
@@ -27,9 +27,11 @@ dropped on the next route write.
 
 `scope`, `topics`, `states`, `rawStates`, `vendor`, `q`, `range`, `from`, `to`, `site`, `owner`,
 `slaOnly`, `group`, `sort`, `order`, `pageSize`, `triage` — the whole `Filters` object. It is stored
-as one object and serialised through one pair of functions (`filtersToQuery`/`filtersFromQuery` in
-`lib/urlState.ts`), which a saved view also uses, so storage and a saved view cannot describe
-different filter sets. That encoding never reaches the address bar.
+as one object through `writeStored`/`readStored` and validated on read by
+`coerceFilters`/`parseFilters` in `lib/urlState.ts`, so a corrupt or foreign value falls back per
+field instead of throwing. `filtersToQuery`/`filtersFromQuery` are used where a canonical query
+string is needed — canonicalising view filters and route equality (`sameFilters` in `lib/route.ts`) —
+not as the storage format. Neither encoding ever reaches the address bar.
 
 ## Storage keys
 
@@ -40,7 +42,7 @@ Shared across every console on the origin:
 | `aem.jobmanager.filters` | `{ v: 1, value: <Filters> }` — the filter state the console opens with |
 | `aem.jobmanager.tab` | `{ v: 1, value: "audit" }` — the tab the console opens on (`jobs` when absent or unreadable) |
 | `aem.jobmanager.view` | `{ v: 1, value: "needs-triage" }` — the preset last applied |
-| `aem.jobmanager.refresh` | the auto-refresh interval in seconds — a bare number, `0`/`5`/`10`/`30`/`60` (default 30) |
+| `aem.jobmanager.refresh` | the auto-refresh interval in seconds — a bare number, `0`/`5`/`10`/`30`/`60` (default 30 when absent, blank or not in the list) |
 | `aem.jobmanager.theme` | `light` \| `dark` — a bare string, read by the shell before the first render |
 
 Per instance (`ajm.<instanceId>.<key>`, `unknown` when `meta` has not loaded):
@@ -52,13 +54,15 @@ Per instance (`ajm.<instanceId>.<key>`, `unknown` when `meta` has not loaded):
 | `ajm.<instanceId>.density` | `comfortable` \| `compact` |
 | `ajm.<instanceId>.announce` | `on` \| `off` — the screen-reader announcer |
 
-The envelope `{ v, value }` covers only the two settings that need schema migration — filters and the
-triage view. The rest are a bare string, number or JSON array: a theme or an interval cannot be
-half-read, so an envelope would only add a failure mode. A value from a different schema version is
-ignored rather than half-read: starting from defaults is always safe, interpreting a stale shape is
-not. `lib/storage.ts` is the only module that writes the shared `aem.jobmanager.*` keys; `lib/views.ts`,
-`lib/columns.ts` and `lib/announce.ts` own their own `ajm.*` keys. An old `aem.jobmanager.motion` or
-`ajm.<instanceId>.motion` key is simply never read again.
+The envelope `{ v, value }` covers the three console-wide settings that need schema migration —
+filters, the tab and the triage view. The rest are a bare string, number or JSON array: a theme or an
+interval cannot be half-read, so an envelope would only add a failure mode. Theme and refresh are
+still written through the guarded `readRaw`/`writeRaw` helpers in `lib/storage.ts` (never raw
+`localStorage` calls), so `lib/storage.ts` remains the only module that writes the shared
+`aem.jobmanager.*` keys; `lib/views.ts`, `lib/columns.ts` and `lib/announce.ts` own their own `ajm.*`
+keys. A value from a different schema version is ignored rather than half-read: starting from
+defaults is always safe, interpreting a stale shape is not. An old `aem.jobmanager.motion` or
+`ajm.<instanceId>.motion` key is simply never read again (motion follows the OS).
 
 Team-wide views are **not** here: they live under `/conf/aem-job-manager/views` and every operator
 sees them (`docs/shared-views.md`). Nothing new was added to `localStorage` for them.
@@ -72,8 +76,11 @@ sees them (`docs/shared-views.md`). Nothing new was added to `localStorage` for 
   is bare or names a job.
 - **The URL is never console state.** `serializeRoute` writes `job` and nothing else; a `scope`,
   `state`, `q`, `view`, `motion` parameter or a `#/audit` fragment in an incoming link is legacy, is
-  ignored on load, and is stripped from the address bar once (`adoptStoredState` — a legacy tab is
-  migrated into storage first, so an old `#/audit` bookmark still opens the trail).
+  stripped from the address bar once, and the values that still have a home are migrated first
+  (`adoptStoredState`): legacy filter parameters are written into `aem.jobmanager.filters`, and a
+  legacy `#/audit` fragment is migrated into `aem.jobmanager.tab`, so an old bookmark keeps its
+  filters and still opens the trail. `view` and `motion` are dropped; a hand-edited `#/tab` after load
+  is also honoured through `hashchange`.
 - **Only opening a job touches the URL.** Filters, the tab and the view update state and storage only;
   opening a job pushes a history entry so Back returns to the list, and closing one replaces it. Back
   never steps through filter keystrokes or tabs, because they were never entries.
@@ -87,8 +94,8 @@ sees them (`docs/shared-views.md`). Nothing new was added to `localStorage` for 
 - **Storage that refuses to work is not an error.** Private mode, a full disk and a disabled store all
   make `localStorage` throw; every read returns `null`, every write is swallowed, and the console runs
   from its defaults (plus whatever job the URL names). Every module that owns a key follows that rule —
-  `lib/storage.ts` for the shared `aem.jobmanager.*` keys, `lib/views.ts`, `lib/columns.ts` and
-  `lib/announce.ts` for theirs.
+  `lib/storage.ts` for the shared `aem.jobmanager.*` keys (including `App.tsx`'s theme and refresh
+  cadence via `readRaw`/`writeRaw`), `lib/views.ts`, `lib/columns.ts` and `lib/announce.ts` for theirs.
 - **Each tab has its own copy.** A change in one tab does not re-filter another; `storage` events are
   deliberately not followed, because an operator watching a live queue should not have it move
   underneath them.

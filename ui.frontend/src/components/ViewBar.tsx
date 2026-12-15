@@ -165,7 +165,9 @@ export function ViewBar({
                 a shared one is the whole instance. Screened from the button's accessible name so the
                 control is still "Save view" / the view's name. */}
             {!view.builtin ? (
-              <span className="ajm-muted ajm-views__where" aria-hidden="true">
+              // Not aria-hidden: whether a view is shared or local decides whether a colleague can
+              // see it and whether deleting it affects anyone else.
+              <span className="ajm-muted ajm-views__where">
                 {view.kind === 'shared' ? 'shared' : 'this browser'}
               </span>
             ) : null}

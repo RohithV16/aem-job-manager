@@ -441,6 +441,17 @@ describe('ElevationDialog', () => {
     expect(onCancel).toHaveBeenCalledTimes(2);
   });
 
+  it('cannot be dismissed from Escape, the backdrop or Cancel while the request is in flight', () => {
+    const onCancel = vi.fn();
+    render(<ElevationDialog open maxMinutes={120} busy onCancel={onCancel} onConfirm={() => undefined} />);
+    const dialog = screen.getByRole('dialog');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.mouseDown(dialog.parentElement as HTMLElement);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
   it('starts from a clean form every time it is opened', () => {
     const { rerender } = render(
       <ElevationDialog open maxMinutes={120} busy={false} onCancel={() => undefined} onConfirm={() => undefined} />,

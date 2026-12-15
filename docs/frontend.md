@@ -15,16 +15,16 @@ IIFE bundle that ships inside an AEM clientlib.
 | --- | --- | --- |
 | `src/api/client.ts` | Every HTTP call, the `ApiError` class, `jobQueryString`, the CSV/export URL builders | The only module that calls `fetch` |
 | `src/api/types.ts` | The TypeScript mirror of `JobDtos` — interfaces consumed by the contract fixture | Renames here fail `src/test/dtoContract.test.ts` |
-| `src/api/mock.ts` | Hand-written responses used when the URL has `?mock` | Lazily imported, so it is not in the production path |
-| `src/hooks.ts` | **All** query and mutation hooks, in one file (there is no `hooks/` directory) | ~375 lines; query keys, polling policies and invalidation all live here |
-| `src/lib/*` | Pure logic, one concern per module: `route`, `urlState`, `views`, `motion`, `columns`, `triage`, `format`, `cursor`, `selection`, `palette`, `actions`, `storage`, `announce`, `clipboard`, `keyboard`, `observability`, `rowmarks`, `topology`, `query` | Each has a co-located `*.test.ts` (except `query.ts` and `storage.ts`, covered indirectly) |
-| `src/components/*` | One component per file, `.ajm-` class names | `App.tsx` composes the shell: `Sidebar` (navigation and counts), `Topbar` (views, preferences, writes, identity), the page (`JobsPage`, `AuditView`, `AboutView`, `AdminView`) and `JobDetailDialog` |
-| `src/styles.css` | The single stylesheet, tokens included | 3.5k lines, ~550 rule blocks |
+| `src/api/mock.ts` | Hand-written responses used when the URL has `?mock` | Development only: `?mock` is gated on `import.meta.env.DEV` and the module is tree-shaken from a production bundle |
+| `src/hooks.ts` | **All** query and mutation hooks, in one file (there is no `hooks/` directory) | Query keys, polling policies, poll timeouts/backoff and invalidation all live here |
+| `src/lib/*` | Pure logic, one concern per module: `route`, `urlState`, `views`, `motion`, `columns`, `bulk`, `elevation`, `format`, `cursor`, `selection`, `palette`, `actions`, `storage`, `announce`, `clipboard`, `keyboard`, `observability`, `rowmarks`, `topology`, `query`, `filters`, `useDismissDetails`, `useMenuPlacement`, `useInertBackground`, `statusStore` | Behaviour suites live under `src/test/` |
+| `src/components/*` | One component per file, `.ajm-` class names | `App.tsx` composes the shell: `Sidebar` (navigation and counts), `Topbar` (views, preferences, writes, account/sign-out), the page (`JobsPage`, `AuditView`, `AboutView`, `AdminView`); `JobsPage` mounts `JobDetailDialog` around `JobDetailPage` for the popup |
+| `src/styles.css` | The single stylesheet, tokens included | 5.0k lines |
 | `src/test/*` | Vitest suites, `setup.ts`, `fixtures.ts`, `apiClientMock.ts` | See [testing.md](./testing.md) |
 
 `src/lib` is where logic goes, `src/components` is where it is rendered. A piece of behaviour that a
 test should be able to call without React belongs in `lib/`: this is why `columns.ts` owns the grid
-template, `triage.ts` owns the lane definitions and `query.ts` owns the single `Filters` →
+template, `bulk.ts` owns batch-status merging and `query.ts` owns the single `Filters` →
 `JobQueryParams` mapping.
 
 ## Data flow
@@ -34,15 +34,17 @@ window.location ──lib/route.ts──► RouteState {tab, filters, jobId, vie
                                         │
 App.tsx ──useMeta/useHealth─────────────┤
     └──► JobsPage ──useJobs(filters)──► hooks.ts ──► api/client.ts ──► .model.json / POST servlets
-                          └── JobsPage renders JobTable, Filters, TriageLane, ViewBar, JobDetailPage
+                          └── JobsPage renders JobTable, FiltersBar, KpiStrip, JobDetailPage, JobDetailDialog, ConfirmDialog
+                              ViewBar is mounted by App.tsx inside Topbar's Saved views menu
 ```
 
 * **Route state** is parsed once by `useRoute()` (`lib/route.ts`) and passed down as props; components
   never read `window.location` themselves except through `lib/route.ts` and `lib/motion.ts`.
 * **Server state** is TanStack Query only. There is no Redux/Zustand, and no component keeps a copy of
   a server response in `useState` except as a derived, memoised projection.
-* **Preferences** (filters, triage view, motion, theme, refresh interval, columns, density, announcer)
-  live in `localStorage` behind helpers, never inline in a component.
+* **Preferences** (filters, view, tab, theme, refresh interval, columns, density, announcer)
+  live in `localStorage` behind helpers, never inline in a component. Motion follows the OS and is
+  not stored.
 
 ## Adding an API field
 
@@ -64,7 +66,9 @@ the frontend half is steps 3–4 here.
    `dtoContract.test.ts` fails.
 
 `?mock` mode exists for frontend work without an instance: `api/mock.ts` returns shaped responses for
-every fetch. It is excluded from coverage, and `isMockMode()` is exported so a component can tell.
+every fetch. It is available only in a development build (`import.meta.env.DEV`); in production the
+flag is compiled out and the module is tree-shaken from the bundle. `isMockMode(search, dev)` is the
+pure helper and `isMockMode()` is exported so a component can tell.
 
 ## Adding a hook
 
@@ -131,8 +135,12 @@ export function useJobAction() {
 
 * **Errors are `ApiError`.** `request()` throws `new ApiError(status, code, message)` with the server's
   `error.code` (or `HTTP_<status>` when the body has none), so a caller branches on `status` and
-  `code`, not on message text. `App.tsx` maps 401 to the sign-in screen and shows `message` for 5xx;
-  the elevation dialog shows `error instanceof ApiError ? error.message : "The elevation failed."`.
+  `code`, not on message text. A 401, a redirected response, or a 2xx that is not JSON (AEM's expired
+  session serves a 200 HTML login page) becomes `ApiError(401, 'SESSION_EXPIRED')`; `onSessionExpired`
+  notifies the shell, which returns to the sign-in screen from any query, not only the first meta load.
+  `App.tsx` keeps the sign-in link's `resource` (the page path plus `?job=`) so the open job survives
+  signing in. Requests are bounded by `REQUEST_TIMEOUT_MS` (25 s) and the list poll backs off on
+  failure. The elevation dialog shows `error instanceof ApiError ? error.message : "The elevation failed."`.
 * **Mutating requests carry CSRF.** `request()` fetches `/libs/granite/csrf/token.json`, caches the
   token for ten minutes, retries once on a 403 for a non-GET, and never retries a GET.
 
@@ -163,26 +171,31 @@ A **view** is a named filter preset, not a server object. Two kinds:
   (`readSavedViews`/`writeSavedViews`, cap `MAX_SAVED_VIEWS = 12`, name cap 40 chars). Nothing to add
   in code.
 
-`ViewBar` renders `allViews(saved)` and marks one `aria-current="page"`; the command palette picks the
-same list up from `allViews` in `App.tsx`, so a new built-in appears in both places with no extra
-wiring. The route carries `?view=<id>` alongside the expanded filters: the id names the view, the
-filters do the work, so a shared link shows the same rows for someone who never saved it.
+`ViewBar` renders `allViews(saved, shared)` and marks one `aria-current="page"`; the command palette
+picks the same list up from `allViews` in `App.tsx`, so a new built-in appears in both places with no
+extra wiring. The applied view id and its filters live together in console state (`aem.jobmanager.view`
+and `aem.jobmanager.filters`), never in the URL: a shared link names only `?job=<id>`.
 
 ## Adding a tab
 
-Four places, and one of them is automatic:
+Five places, plus one automatic:
 
-1. **`lib/route.ts`** — add the id to `TABS` (`['jobs', 'audit', 'about'] as const`). `Tab`,
+1. **`lib/route.ts`** — add the id to `TABS` (`['jobs', 'audit', 'about', 'admin'] as const`). `Tab`,
    `normalizeTab` derives from it, so an unreadable stored tab falls back to `jobs`.
-2. **`components/Header.tsx`** — the `tabs` array (line ~59) with its label, plus the capability gate
-   if only some roles may see it (`audit` is gated on `meta.capabilities.canViewAudit`).
-3. **`App.tsx`** — the render branch (`tab === 'audit' ? <AuditView .../> : ...`). The default branch
+2. **`lib/urlState.ts`** — add the id to the `readTab()` whitelist (it hardcodes the four ids today),
+   otherwise a stored tab of the new id is read back as `jobs`.
+3. **`components/Sidebar.tsx`** — the `pages` array in the System navigation (`audit` is gated on
+   `meta.capabilities.canViewAudit`; jobs segments live in the `views` array).
+4. **`App.tsx`** — the render branch (`tab === 'audit' ? <AuditView .../> : ...`). The default branch
    renders `JobsPage`.
-4. **Nothing else** — the command palette iterates `TABS`, so "Go to <tab>" appears for free.
+5. **`components/Topbar.tsx`** — add the label to `TAB_LABEL`, which the breadcrumb reads; without
+   it the crumb falls back to the console title.
+6. **Automatic** — the command palette iterates `TABS`, so "Go to <tab>" appears for free.
 
 A new *section inside* the jobs tab is different: `JobsPage.tsx` owns the table, the filters, the
-the filters, the paged table and the drawer mount; `JobDetailPage.tsx` owns the detail tabs (`phases`, `logs`, `properties`) and renders either as the route's page or inside `JobDetailDialog`
-and holds them in local `useState`, because that choice is not worth a URL entry.
+paged table and the popup mount (`JobDetailDialog`); `JobDetailPage.tsx` owns the detail tabs
+(`phases`, `logs`, `properties`) and renders either as the route's page or inside `JobDetailDialog`,
+holding the selected tab in local `useState` because that choice is not worth a URL entry.
 
 ## Storage rules
 
@@ -191,11 +204,10 @@ Two namespaces, and which one you use depends on the lifetime of the value.
 | Key | Encoding | Written by | Read by |
 | --- | --- | --- | --- |
 | `aem.jobmanager.filters` | `{ v: 1, value: <Filters> }` | `lib/urlState.ts` via `lib/storage.ts` | `lib/urlState.ts` |
-| `aem.jobmanager.view` | `{ v: 1, value: "<view id>" }` | `lib/route.ts` | `lib/route.ts` |
-| `aem.jobmanager.motion` | `{ v: 1, value: "full" \| "subtle" \| "off" }` | `lib/motion.ts` | `lib/motion.ts` |
-| `aem.jobmanager.theme` | plain `light` \| `dark` | `App.tsx` | `App.tsx` |
-| `aem.jobmanager.refresh` | plain integer seconds | `App.tsx` | `App.tsx` |
-| `ajm.<instanceId>.motion` | plain level string | `lib/motion.ts` | `lib/motion.ts` |
+| `aem.jobmanager.view` | `{ v: 1, value: "<view id>" }` | `lib/route.ts` via `lib/storage.ts` | `lib/route.ts` |
+| `aem.jobmanager.tab` | `{ v: 1, value: "jobs" \| "audit" \| "about" \| "admin" }` | `lib/urlState.ts` via `lib/storage.ts` | `lib/urlState.ts` |
+| `aem.jobmanager.theme` | plain `light` \| `dark` | `App.tsx` via `writeRaw` in `lib/storage.ts` | `App.tsx` via `readRaw` |
+| `aem.jobmanager.refresh` | plain integer seconds | `App.tsx` via `writeRaw` in `lib/storage.ts` | `App.tsx` via `readRaw` |
 | `ajm.<instanceId>.views` | JSON array of saved views | `lib/views.ts` | `lib/views.ts` |
 | `ajm.<instanceId>.columns` | JSON array of column ids | `lib/columns.ts` | `lib/columns.ts` |
 | `ajm.<instanceId>.density` | plain `comfortable` \| `compact` | `lib/columns.ts` | `lib/columns.ts` |
@@ -204,15 +216,16 @@ Two namespaces, and which one you use depends on the lifetime of the value.
 Rules that follow from that table:
 
 * **The `{v, value}` envelope belongs to `lib/storage.ts`** (`readStored`/`writeStored`/`removeStored`,
-  `STORAGE_VERSION = 1`). It is used for the three console-wide preferences that can be re-read by
-  more than one module. A value from a different version is ignored, not half-read.
-* **Theme and refresh are the exceptions**: `App.tsx` reads and writes them as plain strings directly
-  (`window.localStorage.getItem(THEME_KEY)`), because they are shell state with a single scalar value
-  and an explicit whitelist — `[0, 5, 10, 30, 60].includes(stored) ? stored : 30` for the refresh
-  interval, `=== 'dark' ? 'dark' : 'light'` for the theme. There is no shape to version.
+  `STORAGE_VERSION = 1`). It covers the three console-wide structured preferences — filters, the
+  last applied view and the tab. A value from a different version is ignored, not half-read.
+* **Theme and refresh are the bare-value exceptions**: `App.tsx` reads and writes them as plain
+  strings through the guarded `readRaw`/`writeRaw` helpers in `lib/storage.ts`, because they are
+  shell state with a single scalar value and an explicit whitelist — a missing/blank refresh value
+  defaults to `30`, `[0, 5, 10, 30, 60].includes(stored) ? stored : 30` — and `=== 'dark' ? 'dark' :
+  'light'` for the theme. There is no shape to version, but the access is still failure-tolerant.
 * **Anything that can differ between two consoles on one origin is instance-scoped**, keyed
   `ajm.<instanceId>.…` and defaulting to `unknown` when meta has not loaded. Saved views, column
-  layout, density, the announcer and the per-instance motion preference are in this family.
+  layout, density and the announcer are in this family. Motion is not stored.
 * **Never throw.** Every accessor is wrapped in `try/catch` and falls back to a default: Safari private
   mode, a full disk and a hand-edited value all throw from `localStorage`, and none of them is a reason
   for the console to stop loading.
@@ -237,11 +250,20 @@ no utility framework.
 * **Scoping**: every selector is `.ajm-`-prefixed and lives under the shell, so the clientlib cannot
   restyle Granite. The only unprefixed rules are at the end of the file: the `html, body` background
   reset and the `html:has(.ajm-shell--dark) …` bridge that darkens the AEM chrome
-  (`#GraniteShell`, `coral-shell`, `foundation-layout-panel`) — that bridge is the one place the
-  console is allowed to touch the page around it.
+  (`#GraniteShell`, `coral-shell`, `coral-shell-header`, `foundation-layout-panel`) — that bridge is
+  the one place the console is allowed to touch the page around it. `.ajm-portal` is a wrapper, not
+  a bridge: the job dialog and the command palette are portalled to `<body>` (AEM's layout panel
+  carries a transform, which traps `position: fixed` inside it), and the wrapper re-establishes the
+  token scope so the same rules style them outside `.ajm-shell`.
 * **State is attributes, not classes**, where a stylesheet needs to branch: `data-theme="dark"` and
   `data-motion="full|off"` are set on `.ajm-shell` by `App.tsx`, and the shell also gets
   `ajm-shell--dark` for the token override.
+* **Type is px, spacing is rem.** The type ramp (`--ajm-fs-2xs` … `--ajm-fs-xl`) is declared in
+  `px` on purpose: the console is embedded in Granite's 13 px chrome and a root font-size change
+  (200% zoom emulation) would otherwise leave the labels at 11–13 px while `--ajm-row-h: 3.5rem`
+  doubled the rows to 112 px, which is a broken compromise rather than a graceful zoom. Rem rooms
+  keep their scale with the operator's browser setting; the table's own density control covers the
+  row height. Revisit this only together with a full rem ramp.
 * **Motion follows the operating system and nothing else.** Decorative animation is declared only
   inside `@media (prefers-reduced-motion: no-preference)`, and `[data-motion='off']` — set when the
   OS asks for reduced motion — narrows it further. There is no stored preference, no URL parameter
@@ -321,8 +343,9 @@ the layout doing its job, not a second animation.
 The console is an embedded page under AEM's chrome, and `coral-shell-header` owns `z-index: 10010`.
 Anything the console floats has to clear that instead of sitting inside the shell's stacking order: at
 `1000`/`1100` the confirm scrim painted *under* the header, so an open dialog left the AEM search, app
-launcher and avatar at full brightness — and clickable — over it. Four tokens carry the whole stack, and
-no overlay rule writes a literal `z-index`:
+launcher and avatar at full brightness — and clickable — over it. Four tokens carry the whole stack,
+and no floating layer writes a literal `z-index` (in-flow stacking — a sticky table header, the rail,
+the phone rail drawer — stays in the 2–40 range, far below AEM's chrome):
 
 | Token | Value | Element |
 |---|---|---|
@@ -334,12 +357,16 @@ no overlay rule writes a literal `z-index`:
 Two rules go with the stack:
 
 * **Escape is bound in the capture phase, on `document`** — `ConfirmDialog`, `ElevationDialog`,
-  `JobDetailPage`. AEM's shell binds a body-level `keydown` handler that calls `stopPropagation`, so a
-  bubble-bound listener on `document` never ran and Escape did nothing in a confirm dialog (a synthetic
-  event closed it, a real key press did not). Capture runs ahead of the shell; the modal handlers still
-  call `stopPropagation` so the key cannot also close the drawer underneath. The full-page detail
-  ignores the key while `.ajm-modal` or a `coral-dialog[open]` is up: the shell keeps one Coral dialog
-  mounted permanently, so only `open` means it is showing.
+  `JobDetailDialog`, `JobDetailPage`. AEM's shell binds a body-level `keydown` handler that calls
+  `stopPropagation`, so a bubble-bound listener on `document` never ran and Escape did nothing in a
+  confirm dialog (a synthetic event closed it, a real key press did not). Capture runs ahead of the
+  shell; the modal handlers still call `stopPropagation` so the key cannot also close the drawer
+  underneath. One shared predicate (`dialogIsOpen` in `lib/keyboard.ts`) covers the confirm modal
+  (`.ajm-modal`), the job popup (`.ajm-dialog__panel[aria-modal=true]`), the command palette
+  (`[data-ajm-palette]`) and a `coral-dialog[open]` (the shell keeps one mounted permanently, so only
+  `open` means it is showing); the job popup ignores itself while still yielding to a dialog/palette
+  above it. `/` does not reach the search box behind any of them, while ⌘K may open the palette over
+  the job popup.
 * **Overlays are portalled to `<body>`** (`JobDetailDialog`, the action dialogs). AEM's Granite layout
   panel carries a transform, and a transformed ancestor turns `position: fixed` into a box positioned
   inside that panel instead of the viewport.
@@ -412,11 +439,12 @@ regenerates `js.txt` (`#base=js\napp.js`) and `css.txt` (`#base=css\napp.css`), 
 gzip size of each. It deletes `js/`, `css/` and `assets/` first, so a removed asset does not linger.
 
 The clientlib descriptor sets `categories="[aem.jobmanager.dashboard]"`,
-`dependencies="[granite.ui.coral.foundation]"`, `jsProcessor="[min:none]"` and
-`allowProxy="{Boolean}false"`. `min:none` is deliberate: the bundle is already minified by Vite, and a
-second pass through the clientlib minifier would rewrite it. `allowProxy` false means the assets are
-served from `/apps/aem-job-manager/clientlibs/jobmanager-dashboard`, not from `/etc.clientlibs`, which is
-consistent with this being an author-tier tool — the console page itself lives under
+`jsProcessor="[min:none]"` and `allowProxy="{Boolean}true"`; it declares no `dependencies` — the
+Granite/Coral libraries come from the dashboard page's `<clientlibs categories="[coralui3,
+granite.ui.coral.foundation,aem.jobmanager.dashboard]"/>` trey. `min:none` is deliberate: the bundle
+is already minified by Vite, and a second pass through the clientlib minifier would rewrite it.
+Because `allowProxy` is true, AEM serves the assets through `/etc.clientlibs/aem-job-manager/
+clientlibs/jobmanager-dashboard/…`, while the console page itself lives under
 `/apps/aem-job-manager/content/dashboard`.
 
 In the Maven build, `ui.frontend/pom.xml` runs `npm ci` and `npm run build` at `generate-resources`

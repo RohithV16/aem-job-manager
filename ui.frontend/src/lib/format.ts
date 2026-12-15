@@ -25,6 +25,19 @@ export function formatTime(value?: string | number): string {
   return timeOnly.format(date);
 }
 
+/**
+ * The value a `datetime-local` input expects (`YYYY-MM-DDTHH:mm`), built from **local** date parts.
+ * `toISOString()` is UTC and the input reads its value as local time, so an IST operator saw a
+ * minimum 5.5 hours in the past.
+ */
+export function localDateTimeInput(value: number | Date): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function relativeTime(value?: string | number): string {
   if (value === undefined || value === null) return '—';
   const date = new Date(value);

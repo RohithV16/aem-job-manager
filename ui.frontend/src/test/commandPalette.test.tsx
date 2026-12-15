@@ -66,15 +66,19 @@ describe('opening and closing', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('renders nothing when the shell it portals into is not on the page', () => {
+  it('portals to <body> even when the console shell is absent', () => {
+    // It used to portal into `.ajm-shell`; under AEM's transformed layout panel that turned the
+    // fixed overlay into a box inside the panel. The portal target is the body now.
     host.remove();
     renderPalette();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"][aria-label="Command palette"]')).not.toBeNull();
   });
 
-  it('portals into the console shell so the theme applies', () => {
+  it('keeps the console token scope on the portal so the theme applies', () => {
     renderPalette();
-    expect(host.querySelector('[role="dialog"][aria-label="Command palette"]')).not.toBeNull();
+    const wrapper = document.body.querySelector('.ajm-portal');
+    expect(wrapper).not.toBeNull();
+    expect(wrapper?.querySelector('[role="dialog"][aria-label="Command palette"]')).not.toBeNull();
     expect(document.body.contains(screen.getByRole('combobox'))).toBe(true);
   });
 
@@ -100,7 +104,7 @@ describe('opening and closing', () => {
     fireEvent.mouseDown(screen.getByRole('dialog'));
     expect(onClose).not.toHaveBeenCalled();
 
-    fireEvent.mouseDown(screen.getByRole('button', { name: 'Close the command palette' }));
+    fireEvent.mouseDown(document.body.querySelector('.ajm-palette-backdrop')!);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

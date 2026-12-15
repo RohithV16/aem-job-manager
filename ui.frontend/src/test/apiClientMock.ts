@@ -18,6 +18,8 @@ export interface ApiClientMockOptions {
   auditCsvUrl?: (params: Record<string, unknown>) => string;
   /** Defaults to a fixed id; a test that asserts on it overrides this. */
   newRequestId?: () => string;
+  /** Defaults to a deterministic valid UUID per batch index. */
+  batchRequestId?: (base: string, index: number) => string;
 }
 
 export function apiClientMock(options: ApiClientMockOptions = {}) {
@@ -52,6 +54,10 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
     saveSharedView: vi.fn(),
     deleteSharedView: vi.fn(),
     newRequestId: options.newRequestId ?? (() => 'req-1'),
+    batchRequestId: options.batchRequestId ?? ((_base: string, index: number) =>
+      `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`),
+    onSessionExpired: vi.fn(() => () => undefined),
+    REQUEST_TIMEOUT_MS: 25_000,
     auditCsvUrl:
       options.auditCsvUrl ??
       ((params: Record<string, unknown>) =>

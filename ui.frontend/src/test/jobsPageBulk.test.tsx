@@ -266,6 +266,31 @@ describe('the progress strip', () => {
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   });
 
+  it('stops polling and notifies when a stale batch is abandoned', async () => {
+    vi.mocked(bulkStatus).mockResolvedValue(batch('ABANDONED', {
+      total: 30, processed: 25, applied: 25,
+      message: 'The batch was abandoned after the pod recycled.',
+    }));
+
+    await startBackgroundRecovery();
+    await screen.findByText(/Recovery running/);
+    await waitFor(
+      () => expect(screen.getByText(/Recovery abandoned/)).toBeInTheDocument(),
+      { timeout: 4000 },
+    );
+    expect(notify).toHaveBeenCalledWith(
+      'error', 'Background recovery abandoned', expect.any(String),
+    );
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+
+    // ABANDONED is terminal: the next interval does not ask again.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2500)); });
+    expect(bulkStatus).toHaveBeenCalledTimes(1);
+    // The progress bar is terminal (failed-ish), not still moving.
+    const progress = document.querySelector('[role="progressbar"][aria-label="Background recovery progress"]');
+    expect(progress).toHaveAttribute('data-terminal', 'true');
+  }, 10_000);
+
   it('keeps a refused start in the dialog', async () => {
     vi.mocked(startBulk).mockRejectedValue(new Error('A background recovery may contain at most 2000 jobs.'));
     await startBackgroundRecovery();

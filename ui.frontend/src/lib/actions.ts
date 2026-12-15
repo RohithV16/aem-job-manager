@@ -39,6 +39,8 @@ export const REASON_LABEL: Record<ActionReason, string> = {
   ACTION_DISABLED: 'This console has the action switched off',
   RERUN_NOT_ALLOWED: 'The job already succeeded; re-runs are not enabled',
   QUEUE_SUSPENDED: 'The queue is suspended and is not processing now',
+  NOT_FOUND: 'The job is no longer available',
+  TOPIC_NOT_PERMITTED: 'Your team is not scoped to the topic of this job',
 };
 
 const CAPABILITY: Record<JobActionName, keyof Capabilities> = {

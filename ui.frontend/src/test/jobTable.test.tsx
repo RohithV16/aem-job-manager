@@ -280,30 +280,30 @@ describe('the row checkbox and the select-all box', () => {
 describe('actions come from the server’s matrix', () => {
   it('offers Retry and Open, and no Stop, for a finished job', () => {
     renderTable();
-    expect(screen.queryByRole('button', { name: 'Stop job' })).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'Retry job' })).toHaveLength(jobs.length);
-    expect(screen.getAllByRole('button', { name: 'Open details' })).toHaveLength(jobs.length);
+    expect(screen.queryByRole('button', { name: /^Stop / })).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^Retry / })).toHaveLength(jobs.length);
+    expect(screen.getAllByRole('button', { name: /^Open / })).toHaveLength(jobs.length);
   });
 
   it('offers Stop only while the job can be stopped', () => {
     renderTable({ jobs: [job(1, { state: 'ACTIVE', terminal: false, stoppable: true, allowedActions: ['STOP'], blockedReasons: {} })] });
-    fireEvent.click(screen.getByRole('button', { name: 'Stop job' }));
-    expect(screen.getAllByRole('button', { name: 'Stop job' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /^Stop / }));
+    expect(screen.getAllByRole('button', { name: /^Stop / })).toHaveLength(1);
   });
 
   it('runs the action the operator picked without opening the row', () => {
     const onAction = vi.fn();
     const onOpen = vi.fn();
     renderTable({ onAction, onOpen });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Retry job' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Retry / })[0]);
     expect(onAction).toHaveBeenCalledWith(jobs[0], 'RETRY');
     expect(onOpen).not.toHaveBeenCalled();
   });
 
   it('hides an action the role may not take even when the job allows it', () => {
     renderTable({ capabilities: { ...capabilities, canRetry: false } });
-    expect(screen.queryByRole('button', { name: 'Retry job' })).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'Open details' })).toHaveLength(jobs.length);
+    expect(screen.queryByRole('button', { name: /^Retry / })).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^Open / })).toHaveLength(jobs.length);
   });
 });
 
@@ -354,9 +354,12 @@ describe('the narrow card layout', () => {
     const first = rows(container)[0];
     // Without the header row, the row's own label is the only thing naming topic, state and age.
     expect(first.getAttribute('aria-label')).toMatch(/^Import 1, FAILED, /);
-    expect(container.querySelector('[data-row-index="0"] [data-col="job"]')).toHaveAttribute(
-      'aria-label', 'Job: Import 1, id job-1',
-    );
+    // The job cell lost its `aria-label` when its label became a real button: the button's own
+    // name — topic and short id — is what names the job now.
+    const openButton = container.querySelector('[data-row-index="0"] [data-col="job"] button');
+    expect(openButton).not.toBeNull();
+    expect(openButton?.textContent).toMatch(/Import 1/);
+    expect(openButton?.textContent).toMatch(/job-1/);
   });
 
   it('drops a hidden column from the column count and the indexes', () => {
@@ -776,9 +779,10 @@ describe('the select control (F18)', () => {
 
     expect(hit).not.toBeNull();
     expect(hit.querySelector('input[type="checkbox"]')).not.toBeNull();
-    // The hit area, not the box, carries the size: 40 px tall inside a 56 px row.
-    expect(hit.style.minHeight).toBe('40px');
-    expect(hit.style.width).toBe('100%');
+    // The hit area, not the box, carries the size: min-height 40px and width 100% live on
+    // `.ajm-table__select-hit` in styles.css. The test used to read inline copies of the same two
+    // declarations, which is why the stylesheet's rule was dead weight.
+    expect(hit).toHaveClass('ajm-table__select-hit');
 
     fireEvent.click(hit);
     expect(onSelect).toHaveBeenCalledWith('job-1', true);

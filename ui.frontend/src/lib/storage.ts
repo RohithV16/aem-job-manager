@@ -61,3 +61,23 @@ export function removeStored(key: string): void {
     // Same reasoning as writeStored.
   }
 }
+
+/**
+ * Bare-value accessors for preferences that have no shape to version (theme, refresh cadence).
+ * Still guarded: Safari private mode, a full disk and disabled storage throw from localStorage.
+ */
+export function readRaw(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function writeRaw(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // A preference that cannot be persisted must not break the console.
+  }
+}

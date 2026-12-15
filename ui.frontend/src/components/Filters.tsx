@@ -256,6 +256,7 @@ function TopicPicker({
 }) {
   const [open, setOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   useEffect(() => {
     if (open) searchRef.current?.focus();
@@ -268,7 +269,10 @@ function TopicPicker({
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      // Escape is a dismissal, not a jump to the top of the page: focus goes back to the trigger.
+      triggerRef.current?.focus();
     };
     document.addEventListener('mousedown', onPointer);
     document.addEventListener('keydown', onKey);
@@ -294,6 +298,7 @@ function TopicPicker({
           "Topics, All topics" rather than only the value. */}
       <span className="ajm-field__label" id="ajm-topics-label">Topics</span>
       <button
+        ref={triggerRef}
         type="button"
         className={`ajm-field--button ${open ? 'ajm-field--open' : ''}`}
         aria-expanded={open}
@@ -307,12 +312,15 @@ function TopicPicker({
         <ChevronDown size={14} className="ajm-chevron" aria-hidden />
       </button>
       {open ? (
-        <div className="ajm-popover" role="listbox" aria-multiselectable="true">
+        <div className="ajm-popover" role="group" aria-label="Topics">
           <div className="ajm-popover__search">
-            <Search size={14} />
+            <Search size={14} aria-hidden />
             <input
               ref={searchRef}
               type="search"
+              // The placeholder is not a label: it disappears on the first keystroke and AT does
+              // not read it as a name.
+              aria-label="Filter topics"
               placeholder="Filter topics…"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -322,7 +330,10 @@ function TopicPicker({
             <span className="ajm-checkbox">{selected.length === 0 ? <Check size={13} /> : null}</span>
             All topics
           </button>
-          <div className="ajm-popover__list">
+          {/* Only options are children of the listbox; the search field and "All topics" are
+              siblings. axe failed the old shape with aria-required-children on a listbox full of
+              DIVs and BUTTONs. */}
+          <div className="ajm-popover__list" role="listbox" aria-multiselectable="true" aria-labelledby="ajm-topics-label">
             {filtered.length === 0 ? <div className="ajm-popover__empty">No topics match.</div> : null}
             {filtered.map((topic) => {
               const checked = selected.includes(topic.topic);

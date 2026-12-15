@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, LogIn, ShieldAlert, X } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ApiError, deleteSharedView, fetchJobs, grantElevation, listSharedViews, revokeElevation,
-  saveSharedView,
+  ApiError, deleteSharedView, fetchJobs, grantElevation, listSharedViews, onSessionExpired,
+  revokeElevation, saveSharedView,
 } from './api/client';
 import type { Job, Meta } from './api/types';
 import { useMeta } from './hooks';
@@ -17,7 +17,9 @@ import {
   type ViewDef,
 } from './lib/views';
 import { copyText } from './lib/clipboard';
+import { publishStatus } from './lib/statusStore';
 import { readAnnounceEnabled, writeAnnounceEnabled } from './lib/announce';
+import { readRaw, writeRaw } from './lib/storage';
 import type { PaletteEntry } from './lib/palette';
 import iconUrl from './assets/icon.svg';
 import { Sidebar, type Segment } from './components/Sidebar';
@@ -37,8 +39,35 @@ const REFRESH_KEY = 'aem.jobmanager.refresh';
 /** Mirrors `SharedViewStore.MAX_FILTERS_LENGTH`: a view is a query string, not a document. */
 const MAX_SHARED_FILTER_LENGTH = 4096;
 
+function isSessionError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { status?: number; code?: string };
+  return candidate.status === 401 || candidate.code === 'SESSION_EXPIRED';
+}
+
 export default function App() {
   const metaQuery = useMeta();
+  const queryClient = useQueryClient();
+  /**
+   * F1.2: a 401 after the initial meta load used to show a generic "jobs query failed" banner
+   * forever. Any query error from any request now switches the shell to the sign-in screen.
+   */
+  const [sessionExpired, setSessionExpired] = useState(false);
+  useEffect(() => {
+    const unsubscribe = onSessionExpired?.(() => setSessionExpired(true));
+    const queryCache = queryClient.getQueryCache();
+    const check = () => {
+      if (queryCache.getAll().some((query) => query.state.status === 'error' && isSessionError(query.state.error))) {
+        setSessionExpired(true);
+      }
+    };
+    check();
+    const unsubscribeCache = queryCache.subscribe(check);
+    return () => {
+      unsubscribeCache();
+      unsubscribe?.();
+    };
+  }, [queryClient]);
   // F1.8 removed: anonymous reachability is checked from outside AEM (CI against the Dispatcher
   // URL), not by the Author JVM probing its own public URL. About explains the external check.
   // Navigation state lives in the URL: one route object, pushState for deliberate
@@ -68,20 +97,20 @@ export default function App() {
    * the toggle — remembered per browser — overrides it.
    */
   const [theme, setTheme] = useState<'light' | 'dark'>(
-    () => (window.localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'),
+    () => (readRaw(THEME_KEY) === 'dark' ? 'dark' : 'light'),
   );
   const [autoRefresh, setAutoRefresh] = useState(() => {
-    const stored = Number(window.localStorage.getItem(REFRESH_KEY));
+    // A missing key is not 0 (Off): Number(null) is 0, which passed the whitelist and made a fresh
+    // console start with auto-refresh off and persist 0 back.
+    const raw = readRaw(REFRESH_KEY);
+    if (raw === null || raw.trim() === '') return 30;
+    const stored = Number(raw);
     return [0, 5, 10, 30, 60].includes(stored) ? stored : 30;
   });
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [elevationOpen, setElevationOpen] = useState(false);
   const [elevationBusy, setElevationBusy] = useState(false);
   const [elevationError, setElevationError] = useState<string | undefined>(undefined);
-  const [status, setStatus] = useState<{ lastUpdated?: string; busy: number; refreshing: boolean }>({
-    busy: 0,
-    refreshing: false,
-  });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastId = useRef(0);
   /** F3.6: the palette is shell state; the rows it searches come from the list. */
@@ -135,11 +164,11 @@ export default function App() {
   const live = useLiveRegion();
 
   useEffect(() => {
-    window.localStorage.setItem(THEME_KEY, theme);
+    writeRaw(THEME_KEY, theme);
   }, [theme]);
 
   useEffect(() => {
-    window.localStorage.setItem(REFRESH_KEY, String(autoRefresh));
+    writeRaw(REFRESH_KEY, String(autoRefresh));
   }, [autoRefresh]);
 
   const notify = useCallback((tone: ToastTone, title: string, detail?: string) => {
@@ -170,12 +199,10 @@ export default function App() {
     notify('error', 'Shared views are unavailable', `${detail} Showing this browser's views instead.`);
   }, [notify, sharedViewsQuery.error, sharedViewsQuery.isError]);
 
+  // The refresh state goes to the store the topbar's refresh button subscribes to, not to `App`
+  // state: every poll used to re-render the whole shell to change one icon's title.
   const onStatus = useCallback((next: { lastUpdated?: string; busy: number; refreshing: boolean }) => {
-    setStatus((current) =>
-      current.lastUpdated === next.lastUpdated && current.busy === next.busy && current.refreshing === next.refreshing
-        ? current
-        : next,
-    );
+    publishStatus(next);
   }, []);
 
   const enableWrites = useCallback(async (minutes: number, reason: string, ticket: string) => {
@@ -415,11 +442,21 @@ export default function App() {
   }, [closeJob, setTab, tab]);
 
   if (metaQuery.isLoading) {
-    return <LoadingScreen motion={motion} />;
+    return <LoadingScreen motion={motion} theme={theme} />;
+  }
+
+  if (sessionExpired) {
+    return (
+      <AccessScreen
+        error={new ApiError(401, 'SESSION_EXPIRED', 'Your AEM session has expired. Sign in again and reload this page.')}
+        motion={motion}
+        theme={theme}
+      />
+    );
   }
 
   if (metaQuery.error) {
-    return <AccessScreen error={metaQuery.error} motion={motion} />;
+    return <AccessScreen error={metaQuery.error} motion={motion} theme={theme} />;
   }
 
   const meta = metaQuery.data as Meta;
@@ -456,8 +493,6 @@ export default function App() {
         onAutoRefresh={setAutoRefresh}
         theme={theme}
         onTheme={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))}
-        refreshing={status.refreshing}
-        lastUpdated={status.lastUpdated}
         announceChanges={announceChanges}
         onAnnounceChanges={onAnnounceChanges}
         onRefresh={() => setRefreshSignal((value) => value + 1)}
@@ -557,9 +592,13 @@ export default function App() {
   );
 }
 
-function LoadingScreen({ motion }: { motion: MotionLevel }) {
+function LoadingScreen({ motion, theme }: { motion: MotionLevel; theme: 'light' | 'dark' }) {
   return (
-    <div className="ajm-shell ajm-shell--loading" data-motion={motion}>
+    <div
+      className={`ajm-shell ajm-shell--loading ${theme === 'dark' ? 'ajm-shell--dark' : ''}`}
+      data-motion={motion}
+      data-theme={theme}
+    >
       <div className="ajm-loading-card">
         <img className="ajm-brand__mark" src={iconUrl} width={32} height={32} alt="" aria-hidden="true" />
         <div>
@@ -574,11 +613,15 @@ function LoadingScreen({ motion }: { motion: MotionLevel }) {
   );
 }
 
-function AccessScreen({ error, motion }: { error: Error; motion: MotionLevel }) {
+function AccessScreen({ error, motion, theme }: { error: Error; motion: MotionLevel; theme: 'light' | 'dark' }) {
   const apiError = error instanceof ApiError ? error : undefined;
   const unauthorized = apiError?.status === 401;
   return (
-    <div className="ajm-shell ajm-shell--centered" data-motion={motion}>
+    <div
+      className={`ajm-shell ajm-shell--centered ${theme === 'dark' ? 'ajm-shell--dark' : ''}`}
+      data-motion={motion}
+      data-theme={theme}
+    >
       <div className="ajm-access-card">
         <div className="ajm-access-card__icon">
           {unauthorized ? <LogIn size={26} /> : <ShieldAlert size={26} />}
@@ -586,7 +629,9 @@ function AccessScreen({ error, motion }: { error: Error; motion: MotionLevel }) 
         <h1>{unauthorized ? 'Sign in to AEM' : 'Jobs console access required'}</h1>
         <p>
           {unauthorized
-            ? 'Your session is not authenticated. Sign in to the author instance and reload this page.'
+            ? apiError?.code === 'SESSION_EXPIRED'
+              ? 'Your AEM session has expired. Sign in again and reload this page; the open job stays in the address bar.'
+              : 'Your session is not authenticated. Sign in to the author instance and reload this page.'
             : 'Your user is not a member of a group listed in this console\u2019s configuration. The add-on ships no groups of its own — ask an AEM administrator to add your group to one of these keys (AEM Job Manager OSGi configuration):'}
         </p>
         {!unauthorized ? (
@@ -600,7 +645,7 @@ function AccessScreen({ error, motion }: { error: Error; motion: MotionLevel }) 
           <p className="ajm-inline-error"><AlertTriangle size={14} /> {apiError.message}</p>
         ) : null}
         <div className="ajm-access-actions">
-          <a className="ajm-button ajm-button--primary" href={`/libs/granite/core/content/login.html?resource=${encodeURIComponent(window.location.pathname)}`}>
+          <a className="ajm-button ajm-button--primary" href={`/libs/granite/core/content/login.html?resource=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`}>
             {unauthorized ? 'Sign in' : 'Open AEM login'}
           </a>
           <button type="button" className="ajm-button ajm-button--ghost" onClick={() => window.location.reload()}>

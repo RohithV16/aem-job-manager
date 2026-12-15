@@ -29,8 +29,17 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     if (!error) {
       return this.props.children;
     }
+    // The boundary renders outside App, so it reads the same stored preference directly: a crash
+    // in dark mode must not hand the operator a white page.
+    const dark = (() => {
+      try {
+        return window.localStorage.getItem('aem.jobmanager.theme') === 'dark';
+      } catch {
+        return false;
+      }
+    })();
     return (
-      <div className="ajm-shell" role="alert" data-render-error="">
+      <div className={`ajm-shell${dark ? ' ajm-shell--dark' : ''}`} role="alert" data-render-error="">
         <div className="ajm-crash">
           <h1>The console hit an unexpected error</h1>
           <p>

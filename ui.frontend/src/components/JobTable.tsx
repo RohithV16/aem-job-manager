@@ -199,6 +199,12 @@ export const JobTable = memo(function JobTable({
     getItemKey: (index) => jobs[index]?.id ?? index,
   });
   const allSelected = jobs.length > 0 && jobs.every((job) => selected.has(job.id));
+  const someSelected = jobs.some((job) => selected.has(job.id));
+  /** The header box is a tri-state control: `checked` alone reports "nothing" for a partial pick. */
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected && !allSelected;
+  }, [someSelected, allSelected]);
   const grid = gridFor(columns);
   const active = jobs.length ? Math.min(activeRow, jobs.length - 1) : -1;
 
@@ -279,9 +285,21 @@ export const JobTable = memo(function JobTable({
   useEffect(() => {
     const element = scrollRef.current;
     if (!element || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => virtualizer.measure());
+    // One measure per frame, not one per observation: the rail's width transition fires the
+    // observer on every frame, and each `measure()` re-reads the whole list.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        virtualizer.measure();
+      });
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [virtualizer]);
 
   /**
@@ -310,16 +328,14 @@ export const JobTable = memo(function JobTable({
       observer.unobserve(sentinel);
       state.load();
     };
-    const nearBottom = () => {
-      const rootBox = root.getBoundingClientRect();
-      const sentinelBox = sentinel.getBoundingClientRect();
-      // Matches the observer's 200 px rootMargin.
-      return sentinelBox.top - rootBox.bottom <= 200;
-    };
+    // The observer's own answer, remembered: the scroll handler needs to know whether the sentinel
+    // is inside the trigger zone, and measuring it there cost two forced reflows per scroll event.
+    let sentinelInZone = false;
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[entries.length - 1];
         if (!entry) return;
+        sentinelInZone = entry.isIntersecting;
         if (!entry.isIntersecting) {
           // Left the trigger zone: the next approach may load again.
           armed.current = true;
@@ -332,10 +348,14 @@ export const JobTable = memo(function JobTable({
     observerRef.current = observer;
     const onScroll = () => {
       // A real scroll is what arms the sentinel: a mutation or a re-observe must not load a page
-      // the operator did not ask for. If the trigger is already inside the viewport (a short
-      // list), the observer reports no change, so the scroll itself has to fire the load.
+      // the operator did not ask for. This used to also read two `getBoundingClientRect`s per
+      // scroll event — 50 forced reflows over 25 wheel steps in the 402-row trace — to decide the
+      // same thing the observer's 200 px rootMargin already decides. The observer reports the
+      // crossing; the scroll only arms it.
       armed.current = true;
-      if (nearBottom()) tryLoad();
+      // A short list is already inside the trigger zone when it mounts, so the observer never
+      // reports a crossing; the scroll itself is the only event that can load the next page.
+      if (sentinelInZone) tryLoad();
     };
     root.addEventListener('scroll', onScroll, { passive: true });
     return () => {
@@ -453,7 +473,9 @@ export const JobTable = memo(function JobTable({
              32 px tall, so the label fills the cell instead of reserving the row's 40 px. */
           <label className="ajm-table__select-hit">
             <input
+              ref={selectAllRef}
               type="checkbox"
+              // The mixed state is the checkbox's own `indeterminate`, so the name stays constant.
               aria-label="Select all visible jobs"
               checked={allSelected}
               onChange={(event) => onToggleAll(event.target.checked)}
@@ -487,26 +509,18 @@ export const JobTable = memo(function JobTable({
       <div
         {...cellProps('select', index)}
         className="ajm-table__select"
-        aria-label={`Select ${job.topicLabel}`}
+        aria-label={`Select ${job.topicLabel} ${shortId(job.id)}`}
         onClick={(event) => event.stopPropagation()}
       >
         {/* F18: the label is the hit area — 40 px square inside a 44–56 px row — while the box
             itself stays 16 px. The box shares the row's roving tabindex, so one Tab from the
             focused row reaches the control the operator can see. */}
-        <label
-          className="ajm-table__select-hit"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '100%',
-            minHeight: 40,
-            cursor: 'pointer',
-          }}
-        >
+        {/* The padded hit area is `.ajm-table__select-hit` in the stylesheet; the inline copy that
+            used to sit here duplicated every declaration in it. */}
+        <label className="ajm-table__select-hit">
           <input
             type="checkbox"
-            aria-label={`Select ${job.topicLabel}`}
+            aria-label={`Select ${job.topicLabel} ${shortId(job.id)}`}
             checked={selected.has(job.id)}
             tabIndex={rowIndex === active ? 0 : -1}
             onChange={(event) => onSelect(job.id, event.target.checked)}
@@ -515,13 +529,24 @@ export const JobTable = memo(function JobTable({
       </div>
     ),
     job: ({ job, index }) => (
-      <div
-        {...cellProps('job', index)}
-        className="ajm-table__topic"
-        aria-label={`Job: ${job.topicLabel}, id ${job.id}`}
-      >
-        <strong>{job.topicLabel}</strong>
-        <span className="ajm-mono" title={job.id}>{shortId(job.id)}</span>
+      // The row is a grid row with a click handler, which gives assistive technology a row with no
+      // action in it. The label is a real button now: "Open" with the job's name and id as its
+      // name, tabbable, Enter opens — the row click stays as the pointer shortcut.
+      <div {...cellProps('job', index)} className="ajm-table__topic">
+        <button
+          type="button"
+          className="ajm-table__open"
+          /* Two inline spans concatenate without a space in the accessible name; say it here. */
+          aria-label={`${job.topicLabel}, ${shortId(job.id)}`}
+          title={`${job.topicLabel} ${job.id}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen(job);
+          }}
+        >
+          <strong title={job.topicLabel}>{job.topicLabel}</strong>
+          <span className="ajm-mono" title={job.id}>{shortId(job.id)}</span>
+        </button>
       </div>
     ),
     created: ({ job, index }) => (
@@ -654,13 +679,6 @@ export const JobTable = memo(function JobTable({
             className="ajm-progress-note"
             data-state={job.state}
             title={note.title}
-            style={{
-              ...TABULAR,
-              display: 'block',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
           >
             {note.text}
           </span>
@@ -676,16 +694,16 @@ export const JobTable = memo(function JobTable({
       >
         {/* Rendered from the server's matrix: a row never offers a call the endpoint refuses. */}
         {canAct(job, 'STOP', capabilities) ? (
-          <button type="button" className="ajm-icon-button" data-action="STOP" title="Stop job" aria-label="Stop job" onClick={() => onAction(job, 'STOP')}>
+          <button type="button" className="ajm-icon-button" data-action="STOP" title="Stop job" aria-label={`Stop ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onAction(job, 'STOP')}>
             <Square size={14} />
           </button>
         ) : null}
         {canAct(job, 'RETRY', capabilities) ? (
-          <button type="button" className="ajm-icon-button" data-action="RETRY" title="Retry job" aria-label="Retry job" onClick={() => onAction(job, 'RETRY')}>
+          <button type="button" className="ajm-icon-button" data-action="RETRY" title="Retry job" aria-label={`Retry ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onAction(job, 'RETRY')}>
             <RotateCcw size={14} />
           </button>
         ) : null}
-        <button type="button" className="ajm-icon-button" title="Open details" aria-label="Open details" onClick={() => onOpen(job)}>
+        <button type="button" className="ajm-icon-button" title="Open details" aria-label={`Open ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onOpen(job)}>
           <ArrowRight size={14} />
         </button>
       </div>
