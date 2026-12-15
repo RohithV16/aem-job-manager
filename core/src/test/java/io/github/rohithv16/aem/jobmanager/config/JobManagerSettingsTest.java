@@ -49,6 +49,64 @@ class JobManagerSettingsTest {
     }
 
     @Test
+    void everyConfiguredGetterExposesTheSnapshot() {
+        JobManagerSettings settings = settings(EXPLICIT);
+
+        assertEquals("Jobs", settings.consoleTitle());
+        assertArrayEquals(new String[0], settings.topicMappings());
+        assertTrue(settings.dynamicDiscovery());
+        assertTrue(settings.hiddenTopics().isEmpty());
+        assertEquals(3, settings.queryCacheSeconds());
+        assertTrue(settings.topicOperatorGroups().isEmpty());
+        assertFalse(settings.redactPropertyPatterns().isEmpty());
+        assertFalse(settings.managedGroups());
+        assertFalse(settings.topicPrefixesAbsent());
+        assertFalse(settings.ootbOperationsAbsent());
+        assertEquals("", settings.topologyOverride());
+        assertTrue(settings.allowStop());
+        assertTrue(settings.allowRetry());
+        assertTrue(settings.allowRemove());
+        assertTrue(settings.allowRequeue());
+        assertFalse(settings.allowRerun());
+        assertTrue(settings.allowSchedule());
+        assertEquals(30, settings.scheduleHorizonDays());
+        assertEquals(14, settings.quarantineRetentionDays());
+        assertEquals(64, settings.quarantineMaxMegabytes());
+        assertEquals(24, settings.requestRetentionHours());
+        assertEquals("/var/aem-job-manager/quarantine", settings.quarantinePath());
+        assertEquals("/var/aem-job-manager/requests", settings.idempotencyPath());
+        assertEquals(25, settings.maxBulkActions());
+        assertEquals(2000, settings.bulkRecoveryMaxJobs());
+        assertEquals(250, settings.bulkRecoveryPauseMs());
+        assertEquals(3, settings.minReasonLength());
+        assertFalse(settings.auditReadOperations());
+        assertTrue(settings.auditExports());
+        assertTrue(settings.metricsEnabled());
+        assertEquals(60, settings.metricsIntervalSeconds());
+        assertEquals(168, settings.metricsRetentionHours());
+        assertTrue(settings.allowElevation());
+        assertEquals(120, settings.maxElevationMinutes());
+        assertEquals(null, settings.elevationTicketPattern());
+        assertEquals("", settings.elevationTicketPatternRaw());
+        assertFalse(settings.vendorEnabled());
+        assertEquals("", settings.vendorId());
+        assertEquals("", settings.vendorName());
+        assertArrayEquals(new String[0], settings.vendorTopicPatterns());
+        assertEquals("", settings.vendorOwner());
+        assertEquals("", settings.vendorContact());
+        assertEquals(0, settings.vendorSlaMinutes());
+        assertEquals(5000, settings.maxExportRows());
+        assertEquals(300000L, settings.queueWaitSloMs());
+        assertEquals(180, settings.queueBoardStaleAfterSeconds());
+        assertEquals(2000, settings.auditSinkTimeoutMs());
+        assertEquals("aem-job-manager-read", settings.readSubservice());
+        assertEquals("aem-job-manager-write", settings.writeSubservice());
+        assertEquals("aem-job-manager-retention", settings.retentionSubservice());
+        assertTrue(settings.allowedEmailDomains().isEmpty());
+        assertFalse(settings.allowImsBypass());
+    }
+
+    @Test
     void retentionDayCountsRespectQuarantineFloorAndAuditComplianceFloor() {
         JobManagerSettings settings = settings(Map.of(
                 "quarantineRetentionDays", 0,

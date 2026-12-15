@@ -716,7 +716,7 @@ public final class JobMapper {
             "(?i)([\"']" + SENSITIVE_KEY + "[\"']\\s*:\\s*)"
                     + "(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^,}\\]\\s]+)");
 
-    /** Authorization headers, including Basic and short Bearer credentials. */
+    /** Authorization headers, including Basic and scheme-prefixed credentials. */
     @SuppressWarnings({"java:S5843", "java:S5852", "java:S5998", "java:S8786"})
     private static final java.util.regex.Pattern AUTH_HEADER_IN_TEXT =
             java.util.regex.Pattern.compile(
