@@ -215,6 +215,94 @@ class JobMapperRedactionTest {
     }
 
     @Test
+    void theLegacyToDtoOverloadsCarryTheSameCapabilities() {
+        Job job = job(Map.of("orderId", "42"));
+        JobDtos.QueueState queueState = new JobDtos.QueueState("queue", false,
+                List.of("com/acme/import"), 0, 1, false, null, null, 1, 0, 0, "running");
+        JobDtos.Job plain = JobMapper.toDto(job, null, false, admin(), settings(List.of()));
+        JobDtos.Job withQueue = JobMapper.toDto(job, null, false, admin(), settings(List.of()),
+                queueState);
+        JobDtos.Job withSuspension = JobMapper.toDto(job, null, false, admin(), settings(List.of()),
+                queueState, true);
+
+        assertEquals("job-1", plain.id());
+        assertEquals("job-1", withQueue.id());
+        assertEquals("job-1", withSuspension.id());
+    }
+
+    @Test
+    void toDtoWithDetailsAcceptsNullDetailsAndNullAnnotations() {
+        Job job = job(Map.of("orderId", "42"));
+        assertTrue(JobMapper.toDtoWithDetails(job, null, false, admin(), settings(List.of()), null)
+                .id().equals("job-1"));
+        JobMapper.Details details = new JobMapper.Details(null, false, null, null, null);
+        assertTrue(JobMapper.toDtoWithDetails(job, null, false, admin(), settings(List.of()), details)
+                .id().equals("job-1"));
+    }
+
+    @Test
+    void thePropertyMapCapsAtTwoHundredEntries() {
+        Job job = job(Map.of("path", "/x"));
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        for (int index = 0; index < 205; index++) {
+            names.add(String.format("p%03d", index));
+        }
+        when(job.getPropertyNames()).thenReturn(names);
+        when(job.getProperty(org.mockito.ArgumentMatchers.anyString())).thenReturn("value");
+
+        JobDtos.Job dto = JobMapper.toDto(job, null, true, admin(), settings(List.of()));
+
+        assertEquals(200, dto.properties().size());
+    }
+
+    @Test
+    void aNullNameIsNotSensitiveAndItsValueIsStillScrubbed() {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put(null, "password=hunter2");
+        source.put("plain", null);
+
+        Map<String, Object> redacted = JobMapper.redactProperties(source, null);
+
+        assertFalse(String.valueOf(redacted.get(null)).contains("hunter2"));
+        assertTrue(redacted.containsKey("plain"));
+        assertNull(redacted.get("plain"));
+    }
+
+    @Test
+    void everySensitiveKeywordFamilyIsRecognised() {
+        Map<String, Object> properties = properties(Map.ofEntries(
+                Map.entry("authToken", "a"), Map.entry("author", "b"),
+                Map.entry("authorEmail", "c"), Map.entry("dbPass", "d"),
+                Map.entry("key", "e"), Map.entry("signing_key", "f"),
+                Map.entry("signing-key", "g"), Map.entry("key_name", "h"),
+                Map.entry("clientKey", "i"), Map.entry("dsn", "j"),
+                Map.entry("connectionString", "k"), Map.entry("passcode", "l"),
+                Map.entry("cookie", "m"), Map.entry("sessionId", "n"),
+                Map.entry("private_key", "o"), Map.entry("privatekey", "p"),
+                Map.entry("credentialRef", "q"), Map.entry("api-key", "r"),
+                Map.entry("pwd", "s"), Map.entry("monkey", "keep")), List.of());
+
+        for (String name : List.of("authToken", "dbPass", "key", "signing_key", "signing-key",
+                "key_name", "clientKey", "dsn", "connectionString", "passcode", "cookie",
+                "sessionId", "private_key", "privatekey", "credentialRef", "api-key", "pwd")) {
+            assertEquals("[REDACTED]", properties.get(name), name + " must be redacted");
+        }
+        assertEquals("b", properties.get("author"));
+        assertEquals("c", properties.get("authorEmail"));
+        assertEquals("keep", properties.get("monkey"));
+    }
+
+    @Test
+    void quotedAndAlreadyRedactedValuesAreNotDoubleReplaced() {
+        assertEquals("password=[redacted]", JobMapper.redactText("password=[redacted]"));
+        assertEquals("{\"password\":\"[redacted]\"}",
+                JobMapper.redactText("{\"password\":\"[redacted]\"}"));
+        assertEquals("password='[redacted]'", JobMapper.redactText("password='hunter2'"));
+        assertEquals("password='[redacted]'", JobMapper.redactText("password='[redacted]'"));
+        assertEquals("password=[redacted]", JobMapper.redactText("password=hunter2"));
+    }
+
+    @Test
     void redactPropertiesKeepsEveryNameAndOnlyReplacesValues() {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("apiKey", "abc");

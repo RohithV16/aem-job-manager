@@ -489,6 +489,144 @@ class QuarantineStoreTest {
 
     // --- harness ------------------------------------------------------------------------------
 
+    // --- snapshot and edge paths ---------------------------------------------------------------
+
+    @Test
+    void snapshotToleratesUnreadableAndMissingProperties() {
+        Job job = failedJob("job-1", "com/acme/import", "boom");
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>(
+                java.util.Arrays.asList(null, "throws", "missing", "path"));
+        when(job.getPropertyNames()).thenReturn(names);
+        when(job.getProperty("throws")).thenThrow(new IllegalStateException("denied"));
+        when(job.getProperty("missing")).thenReturn(null);
+
+        Map<String, Object> payload = service.snapshot(job, "fp", "id");
+
+        assertEquals("/content/dam/a.jpg", ((Map<?, ?>) payload.get("properties")).get("path"));
+    }
+
+    @Test
+    void snapshotTruncatesLongStackAndLogAndHandlesMissingLogs() {
+        Job job = failedJob("job-1", "com/acme/import",
+                "Caused by: java.lang.IllegalStateException: boom");
+        when(job.getProgressLog()).thenReturn(new String[] {
+                "at " + "a".repeat(9000), "at " + "b".repeat(9000) });
+
+        Map<String, Object> payload = service.snapshot(job, "fp", "id");
+
+        assertEquals(true, payload.get("stackTruncated"));
+        assertEquals(true, payload.get("logTruncated"));
+
+        when(job.getProgressLog()).thenReturn(null);
+        Map<String, Object> noLog = service.snapshot(job, "fp", "id");
+        assertNull(noLog.get("logTail"));
+        assertEquals(false, noLog.get("logTruncated"));
+        assertNotNull(noLog.get("stack"), "the message itself is still a stack source");
+    }
+
+    @Test
+    void truncateHandlesNullShortAndMultibyteStrings() {
+        assertNull(QuarantineServiceImpl.truncate(null, 10));
+        assertEquals("short", QuarantineServiceImpl.truncate("short", 10));
+        String cut = QuarantineServiceImpl.truncate("é".repeat(20), 20);
+        assertTrue(cut.endsWith("…[truncated]"));
+        assertFalse(cut.contains("\uFFFD"));
+    }
+
+    @Test
+    void aSweepWithANullQueryResultStillEvictsAndReportsZero() {
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(null);
+        assertEquals(0, service.sweep());
+    }
+
+    @Test
+    void aNonPositiveLimitFallsBackToTheDefaultPageSize() {
+        service.capture(failedJob("job-1", "com/acme/import", "boom"));
+        assertEquals(1, service.list(null, 0).total());
+    }
+
+    @Test
+    void anUnavailableStoreFailsAReadWith503() {
+        inject("resolverFactory", failingFactory());
+        assertEquals(503, assertThrows(ApiException.class,
+                () -> service.read("abcdef012345/missing")).status());
+    }
+
+    @Test
+    void aPayloadLessRecordWithAVisibleTopicKeepsItsGroupVisible() {
+        context.create().resource(BASE + "/abcdef012345/instance_1", "topic", "com/acme/import");
+
+        JobDtos.QuarantinePage page = service.list(null, 10);
+
+        assertEquals(0, page.total());
+        assertEquals(List.of("abcdef012345"), page.fingerprints());
+    }
+
+    @Test
+    void invalidRequestIdsAreRefusedBeforeARedriveIsAttempted() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        for (String bad : List.of("a..b", "a/b", "a\\b", ".", "..", "x".repeat(129), "a\u0001b")) {
+            assertEquals(400, assertThrows(ApiException.class,
+                    () -> service.redrive(id, "admin", bad)).status(), bad);
+        }
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void anIdempotencyKeyWithNonAlphanumericCharactersRoundTrips() {
+        stubCreateJob("com/acme/import", "job-2");
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+
+        JobDtos.RedriveResponse first = service.redrive(id, "admin", "req id:1");
+        JobDtos.RedriveResponse second = service.redrive(id, "admin", "req id:1");
+
+        assertEquals("REDRIVEN", first.outcome());
+        assertEquals("job-2", second.jobId());
+        verify(jobManager, times(1)).createJob("com/acme/import");
+    }
+
+    @Test
+    void reusingARequestIdForADifferentRecordIsRefused() {
+        stubCreateJob("com/acme/import", "job-2");
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String firstId = recordId(records());
+        assertEquals("REDRIVEN", service.redrive(firstId, "admin", "req-shared").outcome());
+
+        service.capture(failedJob("instance_2", "com/acme/other", "pow"));
+        String secondId = records().stream().filter(record -> "instance_2".equals(record.jobId()))
+                .findFirst().orElseThrow().id();
+
+        JobDtos.RedriveResponse second = service.redrive(secondId, "admin", "req-shared");
+
+        assertEquals("REFUSED", second.outcome());
+        assertTrue(second.message().contains("already used"));
+    }
+
+    @Test
+    void anIdempotencyRecordWithoutAJobIdIsNotReplayedAndIsNotOverwritten() {
+        stubCreateJob("com/acme/import", "job-2");
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        context.create().resource("/var/aem-job-manager/requests/req-2", "quarantineId", id);
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-2");
+
+        assertEquals("REDRIVEN", response.outcome());
+        assertEquals("job-2", response.jobId());
+    }
+
+    private void stubCreateJob(String topic, String newId) {
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn(newId);
+        org.apache.sling.event.jobs.JobBuilder builder =
+                mock(org.apache.sling.event.jobs.JobBuilder.class);
+        when(builder.properties(any())).thenReturn(builder);
+        when(builder.add()).thenReturn(created);
+        when(jobManager.createJob(topic)).thenReturn(builder);
+    }
+
     private List<JobDtos.QuarantineRecord> records() {
         return service.list(null, 100).records();
     }

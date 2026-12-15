@@ -118,6 +118,58 @@ class ConsoleMetricsTest {
     }
 
     @Test
+    void nullCountersAreIgnored() {
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
+        metrics.increment(null);
+        metrics.add(null, 5);
+        assertEquals(0L, metrics.count(null));
+        assertTrue(metrics.snapshot().isEmpty());
+        assertEquals(0L, metrics.count(ConsoleMetrics.Named.AUDIT_WRITE_OK));
+        metrics.increment(ConsoleMetrics.Named.AUDIT_WRITE_OK);
+        metrics.add(ConsoleMetrics.Named.AUDIT_WRITE_OK, 4);
+        assertEquals(5L, metrics.count(ConsoleMetrics.Named.AUDIT_WRITE_OK));
+    }
+
+    @Test
+    void timestampsOfZeroUseTheClockAndSuccessFlagsAreRecorded() {
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
+        long before = System.currentTimeMillis();
+        metrics.samplerTick(false, 0);
+        metrics.auditResult(true, 0);
+        metrics.snapshotWritten(true, 0);
+        metrics.snapshotObserved(0);
+
+        assertTrue(metrics.samplerLastTick() >= before);
+        assertEquals(0L, metrics.samplerLastSuccess());
+        assertTrue(metrics.auditLastOk() >= before);
+        assertEquals(0L, metrics.auditLastFailure());
+        assertTrue(metrics.snapshotLastWrite() >= before);
+        assertTrue(metrics.snapshotLastObserved() >= before);
+        assertEquals(0L, metrics.snapshotLastFailure());
+
+        metrics.samplerTick(true, 1234L);
+        assertEquals(1234L, metrics.samplerLastSuccess());
+        metrics.snapshotWritten(false, 2345L);
+        assertEquals(2345L, metrics.snapshotLastFailure());
+        metrics.auditResult(false, 3456L);
+        assertEquals(3456L, metrics.auditLastFailure());
+    }
+
+    @Test
+    void prometheusEscapesSpecialCharactersAndOmitsNullAsUnknown() {
+        ConsoleMetrics metrics = new ConsoleMetricsImpl();
+        metrics.samplerTick(true, 1_700_000_000_000L);
+        metrics.snapshotWritten(true, 1_700_000_000_000L);
+
+        String text = metrics.prometheus(null, "ti\"er", "pod\nx\\y");
+
+        assertTrue(text.contains("aem_jobmanager_sampler_last_success_timestamp_seconds 1700000000"));
+        assertTrue(text.contains("aem_jobmanager_snapshot_last_write_timestamp_seconds 1700000000"));
+        assertTrue(text.contains("version=\"unknown\""));
+        assertFalse(text.contains("\"pod\nx"));
+    }
+
+    @Test
     void resetClearsEveryCell() {
         ConsoleMetrics metrics = new ConsoleMetricsImpl();
         metrics.api("meta", "author", "success", 1);
