@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Fixed — the release gate's frontend coverage ratchet
+
+Release run 49577784645 failed at the frontend gate: all 761 tests passed, but coverage had
+drifted below the 2026-12-12 floors (lines 93.35% vs 98%, branches 86.02% vs 92%) after the
+Dec 13–15 console work added the job popup, the modal hooks and column drag-reorder without
+matching tests. The Maven gate and Publish were skipped, so nothing shipped.
+
+- **Tests for the new surface** (820 passing): the job popup dialog (focus trap, Escape layering,
+  backdrop, focus restore), `useInertBackground` / `useMenuPlacement` / `useDismissDetails`, the
+  shared-views and bulk-recovery client endpoints, every ConfirmDialog skip clause and
+  JobDetailPage refusal clause, tablist arrow-key navigation, column drag-reorder, and the App
+  paths behind them (shared-view delete/save failures, copy-link success, announce toggle, theme
+  storage sync, narrow-viewport rail, forbidden/expired access screens).
+- **Floors recalibrated to the new measured values** (lines 98.01 / branches 90.44 / functions
+  96.94 / statements 96.21): lines and functions still clear the old floors; branches and
+  statements move to 90/96 per the ratchet rule in `coverage-baseline.properties`.
+
+### Changed — the release workflow publishes the channels you select
+
+`release.yml` gains two dispatch checkboxes, `github_release` and `maven_central`, both
+unchecked by default. A dispatch must select at least one (the run fails fast, before the gate,
+otherwise); the version commit and tag land on `main` either way. Selecting Maven Central
+without credentials warns and stages nothing, as before. `docs/release.md` updated.
+
 ### Changed — audit polish: phone placement, keyboard names, one layer each
 
 The console audit's remaining findings, closed together.

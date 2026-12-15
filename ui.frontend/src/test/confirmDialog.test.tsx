@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { ActionPlan, Job } from '../api/types';
+import type { ActionPlan, ActionReason, Job } from '../api/types';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
 function job(over: Partial<Job> = {}): Job {
@@ -96,6 +96,32 @@ describe('the dry-run plan', () => {
     render(<ConfirmDialog {...base} open plan={plan({ allowed: 0, blocked: 2, items })} />);
     expect(screen.getByText(/0 jobs will be stopped/)).toBeInTheDocument();
     expect(screen.getByText(/2 will be skipped — the state doesn.t allow Stop/)).toBeInTheDocument();
+  });
+
+  it('words every other refusal reason in the operator’s terms', () => {
+    const cases: Array<[ActionReason, string, string]> = [
+      ['RETRIES_EXHAUSTED', 'RETRY', 'the retry budget is spent'],
+      ['OOTB_PROTECTED', 'REMOVE', 'out-of-the-box jobs are protected'],
+      ['READ_ONLY', 'STOP', 'the console is read-only'],
+      ['ROLE_TOO_LOW', 'STOP', 'the role is too low for it'],
+      ['ACTION_DISABLED', 'STOP', 'the action is switched off'],
+      ['RERUN_NOT_ALLOWED', 'RETRY', 're-runs are not enabled'],
+      ['QUEUE_SUSPENDED', 'REQUEUE', 'the queue is suspended'],
+      ['UNKNOWN_STATE', 'STOP', 'its state could not be read'],
+      ['NOT_FOUND', 'STOP', 'the job is no longer available'],
+      ['TOPIC_NOT_PERMITTED', 'STOP', 'this job is outside your topic scope'],
+      ['OK', 'STOP', 'the server refused it'],
+    ];
+    for (const [reason, action, clause] of cases) {
+      const { unmount } = render(
+        <ConfirmDialog {...base} open plan={plan({
+          action: action as ActionPlan['action'], allowed: 0, blocked: 1,
+          items: [{ jobId: 'job-x', action: action as ActionPlan['action'], allowed: false, reason }],
+        })} />,
+      );
+      expect(screen.getByText(new RegExp(`1 will be skipped — ${clause}`)), reason).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it('does not mention skips when the whole batch is allowed', () => {

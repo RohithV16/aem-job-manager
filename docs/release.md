@@ -27,13 +27,22 @@ does **not** attach the core jar or the content packages to the GitHub Release.
 
 Do not deploy a `-SNAPSHOT` to Maven Central. Staging repositories reject it.
 
-## Releasing: one dispatch, both channels
+## Releasing: one dispatch, chosen channels
 
-Releases are **manual only** — no push and no tag starts one. One dispatch publishes both channels:
-the staged upload to Maven Central and the GitHub Release with the installable `all` package.
+Releases are **manual only** — no push and no tag starts one. The dispatch takes two checkboxes,
+`github_release` and `maven_central`, both **unchecked by default**: select at least one, or the
+run fails immediately (before the gate) with "Select at least one publish target". The version
+commit and tag land on `main` either way — the tag drives the next version calculation and Central
+versions are immutable, so a Maven-only run without a tag would make the next release recompute
+the same version and collide.
 
 ```bash
-gh workflow run release.yml -f bump=patch     # or minor / major
+# Both channels:
+gh workflow run release.yml -f bump=patch -f github_release=true -f maven_central=true
+# GitHub Release only:
+gh workflow run release.yml -f bump=patch -f github_release=true
+# Maven Central only (still commits and tags vX.Y.Z):
+gh workflow run release.yml -f bump=patch -f maven_central=true
 gh run watch "$(gh run list --workflow=release.yml --limit 1 --json databaseId -q '.[0].databaseId')"
 ```
 
@@ -43,13 +52,16 @@ What the run does, in order (and why in that order):
 2. **Identify** — `scripts/next-version.py release <last-tag> <pom> <bump>`; refuses a tag that
    already exists, before anything is built.
 3. **Version POMs** — `mvn versions:set`, so every module and the parent reference move together.
-4. **Build** — `mvn -Prelease -DskipTests clean deploy` when the Central credentials exist
-   (signs, then stages on the Portal), otherwise `mvn -DskipTests clean package` with a warning.
-   The tests already ran in the gate; this build only has to produce the publishable set.
+4. **Build** — `mvn -Prelease -DskipTests clean deploy` only when `maven_central` was selected
+   **and** the Central credentials exist (signs, then stages on the Portal); otherwise
+   `mvn -DskipTests clean package`. Selecting Maven Central without credentials warns and stages
+   nothing. The tests already ran in the gate; this build only has to produce the publishable set.
 5. **Inspect** — the `all` zip must contain the install containers, the vault filter, and the three
    deployables *embedded* (not merely referenced); `SHA256SUMS` is written over it.
-6. **Commit and tag** — `release: vX.Y.Z` + annotated tag, pushed to `main`.
-7. **GitHub Release** — the zip and `SHA256SUMS` attached (`--verify-tag`, `--generate-notes`).
+6. **Commit and tag** — `release: vX.Y.Z` + annotated tag, pushed to `main` (every run, whichever
+   channels were selected).
+7. **GitHub Release** — only when `github_release` was selected: the zip and `SHA256SUMS` attached
+   (`--verify-tag`, `--generate-notes`).
 8. **Next snapshot** — `chore: begin X.Y.Z+1-SNAPSHOT` pushed to `main`.
 
 A failure in steps 1–5 leaves `main`, the tags and GitHub untouched. A failed Central upload is
@@ -193,8 +205,9 @@ Three workflows, with one full build per analysis run:
   requests** (`opened`, `synchronize`, `reopened`), **pushes to `main`** and manual
   **`workflow_dispatch`**; the `main` run keeps Sonar's default-branch quality gate current after a
   merge. Its actions are pinned to full commit SHAs.
-- **`.github/workflows/release.yml`** — the release. One manual dispatch with a `bump` input gates,
-  versions, publishes both channels and moves `main` on; a release never depends on a green PR run.
+- **`.github/workflows/release.yml`** — the release. One manual dispatch with a `bump` input and
+  the `github_release` / `maven_central` target checkboxes gates, versions, publishes the selected
+  channels and moves `main` on; a release never depends on a green PR run.
 - **`.github/workflows/deploy-site.yml`** — the static product site in `site/`, deployed to Vercel
   on a push to `main` that touches `site/`. It needs `VERCEL_TOKEN`; without it the job skips with a
   notice instead of failing every push.
