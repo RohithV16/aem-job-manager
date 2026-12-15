@@ -18,7 +18,7 @@ import { capabilities, job } from './fixtures';
 vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ auditCsvUrl: () => '/apps/x/jcr:content/api/audit.csv' }));
 
 import {
-  ApiError, fetchAudit, fetchHealth, fetchJob, fetchJobs, fetchMeta, fetchQueue, fetchQuarantine,
+  ApiError, deleteSharedView, fetchAudit, fetchHealth, fetchJob, fetchJobs, fetchMeta, fetchQueue, fetchQuarantine,
   fetchScheduled, fetchStats, grantElevation, listSharedViews, revokeElevation, saveSharedView,
 } from '../api/client';
 
@@ -322,6 +322,38 @@ describe('the access screen error states', () => {
     expect(screen.getByText(/did not answer/)).toBeInTheDocument();
     expect(screen.queryByText('viewerGroups')).toBeNull();
   });
+
+  it('names the groups a forbidden user is missing, with no retry to offer', async () => {
+    vi.mocked(fetchMeta).mockRejectedValueOnce(new ApiError(403, 'FORBIDDEN', 'Not a member.'));
+    renderShell();
+
+    expect(await screen.findByRole('heading', { name: 'Jobs console access required' })).toBeInTheDocument();
+    expect(screen.getByText('viewerGroups')).toBeInTheDocument();
+    expect(screen.getByText('operatorGroups')).toBeInTheDocument();
+    expect(screen.getByText('adminGroups')).toBeInTheDocument();
+    // A permission refusal will not heal on retry; the way out is the sign-in link.
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open AEM login' })).toBeInTheDocument();
+  });
+
+  it('tells an unauthenticated user to sign in rather than retrying', async () => {
+    // Any 401 flips the shell to the session-expired screen (F1.2), whatever the code says.
+    vi.mocked(fetchMeta).mockRejectedValueOnce(new ApiError(401, 'UNAUTHORIZED', 'Authentication required.'));
+    renderShell();
+
+    expect(await screen.findByRole('heading', { name: 'Sign in to AEM' })).toBeInTheDocument();
+    expect(screen.getByText(/session has expired/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('explains an expired session without losing the open job', async () => {
+    vi.mocked(fetchMeta).mockRejectedValueOnce(new ApiError(401, 'SESSION_EXPIRED', ''));
+    renderShell();
+
+    expect(await screen.findByRole('heading', { name: 'Sign in to AEM' })).toBeInTheDocument();
+    expect(screen.getByText(/session has expired/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
 });
 
 describe('toasts and the clipboard fallback', () => {
@@ -348,6 +380,187 @@ describe('toasts and the clipboard fallback', () => {
     const fallbackBanner = document.querySelector('[data-copy-fallback]') as HTMLElement;
     fireEvent.click(within(fallbackBanner).getByRole('button', { name: /Dismiss/ }));
     await waitFor(() => expect(screen.queryByLabelText('Link to this view')).toBeNull());
+  });
+});
+
+describe('shared view deletion and save failures', () => {
+  const sharedView = {
+    id: 'team-view', name: 'Team view', filters: JSON.stringify({ ...defaultFilters, q: 'team' }),
+    createdBy: 'admin', savedAt: 3,
+  };
+
+  it('deletes a shared view through the server and says so', async () => {
+    vi.mocked(listSharedViews).mockResolvedValue([sharedView]);
+    vi.mocked(deleteSharedView).mockResolvedValue({ id: 'team-view', deleted: true });
+    renderShell();
+    await jobsReady();
+
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete view Team view' }));
+
+    await waitFor(() => expect(vi.mocked(deleteSharedView)).toHaveBeenCalledWith('team-view'));
+    expect(await screen.findByText('View deleted')).toBeInTheDocument();
+    expect(screen.getByText(/"Team view" is gone for everyone/)).toBeInTheDocument();
+  });
+
+  it('reports a refused shared-view delete instead of pretending it worked', async () => {
+    vi.mocked(listSharedViews).mockResolvedValue([sharedView]);
+    vi.mocked(deleteSharedView).mockRejectedValue(new ApiError(403, 'FORBIDDEN', 'Only the creator may delete it.'));
+    renderShell();
+    await jobsReady();
+
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete view Team view' }));
+
+    expect(await screen.findByText('The view was not deleted')).toBeInTheDocument();
+    expect(screen.getByText('Only the creator may delete it.')).toBeInTheDocument();
+    // The view is still there: a failed delete must not clear it from the bar.
+    expect(screen.getByRole('button', { name: 'Delete view Team view' })).toBeInTheDocument();
+  });
+
+  it('deletes a personal view from this browser only', async () => {
+    window.localStorage.setItem('ajm.test-instance.views', JSON.stringify([{
+      id: 'my-desk', name: 'My desk', savedAt: 1, filters: { ...defaultFilters, q: 'import' },
+    }]));
+    renderShell();
+    await jobsReady();
+
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete view My desk' }));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete view My desk' })).toBeNull());
+    expect(vi.mocked(deleteSharedView)).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem('ajm.test-instance.views')).not.toContain('My desk');
+  });
+
+  it('keeps the save form open with the server’s refusal when the shared store refuses', async () => {
+    vi.mocked(saveSharedView).mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'The views store is down.'));
+    renderShell();
+    await jobsReady();
+
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
+    fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
+    fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Fresh look' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('The shared view could not be saved.')).toBeInTheDocument();
+    expect(await screen.findByText('The view was not saved')).toBeInTheDocument();
+    expect(screen.getByText('The views store is down.')).toBeInTheDocument();
+    // The form stays open with the name intact, so the operator can retry without retyping.
+    expect(screen.getByLabelText('View name')).toHaveValue('Fresh look');
+  });
+
+  it('refuses a filter set too large to share before any round trip', async () => {
+    renderShell();
+    await jobsReady();
+
+    // A search term long enough to push the serialised filters past the shared cap.
+    const search = screen.getByPlaceholderText(/Search id, topic, queue or result/);
+    fireEvent.change(search, { target: { value: 'x'.repeat(5000) } });
+    // The search box debounces into the filter state; wait for the long term to land there.
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters')).toContain('xxxx'));
+
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
+    fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
+    fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Huge' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText(/That filter set is too large to share/)).toBeInTheDocument();
+    expect(vi.mocked(saveSharedView)).not.toHaveBeenCalled();
+  });
+});
+
+describe('the copy-link command', () => {
+  it('confirms the copy when the clipboard accepts the link', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    try {
+      renderShell();
+      await jobsReady();
+
+      const dialog = await openPalette();
+      await runPaletteEntry(dialog, /Copy link to this job/);
+
+      expect(writeText).toHaveBeenCalledWith(window.location.href);
+      expect(await screen.findByText('Link copied')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Link to this view')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('remembered shell preferences', () => {
+  it('persists the screen-reader announcement toggle per instance', async () => {
+    renderShell();
+    await jobsReady();
+
+    fireEvent.click(screen.getByText('Preferences'));
+    const toggle = screen.getByRole('checkbox', { name: 'Announce job changes to the screen reader' });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(window.localStorage.getItem('ajm.test-instance.announce')).toBe('off');
+
+    fireEvent.click(toggle);
+    expect(window.localStorage.getItem('ajm.test-instance.announce')).toBe('on');
+  });
+
+  it('follows a Spectrum theme change from another tab until the operator overrides it', async () => {
+    renderShell();
+    await jobsReady();
+    expect(shell()).toHaveAttribute('data-theme', 'light');
+
+    window.localStorage.setItem('spectrumTheme', JSON.stringify({ '3782162603': 'darkest' }));
+    fireEvent(window, new StorageEvent('storage', { key: 'spectrumTheme' }));
+    await waitFor(() => expect(shell()).toHaveAttribute('data-theme', 'dark'));
+
+    // An explicit choice wins: later Spectrum changes no longer move the console.
+    fireEvent.click(screen.getByText('Preferences'));
+    fireEvent.click(screen.getByRole('button', { name: /^Theme: / }));
+    expect(shell()).toHaveAttribute('data-theme', 'light');
+    window.localStorage.setItem('spectrumTheme', JSON.stringify({ '3782162603': 'lightest' }));
+    fireEvent(window, new StorageEvent('storage', { key: 'spectrumTheme' }));
+    expect(shell()).toHaveAttribute('data-theme', 'light');
+
+    // Unrelated storage keys do not re-sync the theme.
+    window.localStorage.removeItem('aem.jobmanager.theme');
+    fireEvent(window, new StorageEvent('storage', { key: 'unrelated' }));
+    expect(shell()).toHaveAttribute('data-theme', 'light');
+  });
+
+  it('collapses the rail on a narrow viewport and expands it again when the window grows', async () => {
+    // One stable query object: the effect reads `query.matches` when the change fires, so the
+    // stub must flip the flag on the object the effect captured, not on a fresh one per call.
+    const listeners = new Set<(event: { matches: boolean }) => void>();
+    const query = {
+      matches: true,
+      media: '(max-width: 900px)',
+      onchange: null,
+      addEventListener: (_event: string, listener: (event: { matches: boolean }) => void) => listeners.add(listener),
+      removeEventListener: (_event: string, listener: (event: { matches: boolean }) => void) => listeners.delete(listener),
+    };
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: () => query,
+    });
+    try {
+      renderShell();
+      await jobsReady();
+      const rail = () => document.querySelector('.ajm-rail') as HTMLElement;
+      expect(rail()).toHaveClass('ajm-rail--collapsed');
+
+      query.matches = false;
+      listeners.forEach((listener) => listener({ matches: false }));
+      await waitFor(() => expect(rail()).not.toHaveClass('ajm-rail--collapsed'));
+    } finally {
+      delete (window as unknown as Record<string, unknown>).matchMedia;
+    }
   });
 });
 

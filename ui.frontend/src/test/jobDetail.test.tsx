@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Capabilities, Job } from '../api/types';
+import type { ActionReason, Capabilities, Job } from '../api/types';
 import { JobDetailPage } from '../components/JobDetailPage';
 
 const capabilities: Capabilities = {
@@ -134,6 +134,10 @@ describe('the job header', () => {
 
     fireEvent.click(within(screen.getByText(/Requeued as/).closest('p') as HTMLElement).getByRole('button'));
     expect(onOpenJob).toHaveBeenCalledWith('2026/12/11/job-import-2');
+
+    // The root link is the third way back along the lineage.
+    fireEvent.click(links[1]);
+    expect(onOpenJob).toHaveBeenCalledWith('2026/12/09/job-import-root');
   });
 
   it('copies the job id and confirms it', async () => {
@@ -332,6 +336,56 @@ describe('the detail tabs', () => {
     expect(screen.getByRole('heading', { name: 'No properties' })).toBeInTheDocument();
   });
 
+  it('moves between tabs with the arrow keys, wrapping at the ends', () => {
+    renderDetail();
+    const phases = screen.getByRole('tab', { name: /Phases/ });
+    const logs = screen.getByRole('tab', { name: /Logs/ });
+    const properties = screen.getByRole('tab', { name: /Properties/ });
+
+    fireEvent.keyDown(phases, { key: 'ArrowRight' });
+    expect(logs).toHaveAttribute('aria-selected', 'true');
+    expect(logs).toHaveFocus();
+
+    fireEvent.keyDown(logs, { key: 'ArrowRight' });
+    expect(properties).toHaveAttribute('aria-selected', 'true');
+    expect(properties).toHaveFocus();
+
+    // Past the last tab wraps to the first, and Home/End jump straight there.
+    fireEvent.keyDown(properties, { key: 'ArrowRight' });
+    expect(phases).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(phases, { key: 'End' });
+    expect(properties).toHaveAttribute('aria-selected', 'true');
+    expect(properties).toHaveFocus();
+
+    fireEvent.keyDown(properties, { key: 'Home' });
+    expect(phases).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(phases, { key: 'ArrowLeft' });
+    expect(properties).toHaveAttribute('aria-selected', 'true');
+
+    // Keys the tablist does not own leave the selection alone.
+    fireEvent.keyDown(properties, { key: 'Enter' });
+    expect(properties).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('copies the whole progress log', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const onNotify = vi.fn();
+    try {
+      renderDetail({ onNotify });
+      fireEvent.click(screen.getByRole('tab', { name: /Logs/ }));
+      fireEvent.click(screen.getByRole('button', { name: /Copy log/ }));
+      expect(writeText).toHaveBeenCalledWith(
+        '[09:00:12] Phase 1: payload received\n[09:03:00] ERROR: 2 records rejected',
+      );
+      await waitFor(() => expect(onNotify).toHaveBeenCalledWith('success', 'Log copied'));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('lists the properties in a readable order', () => {
     renderDetail();
     fireEvent.click(screen.getByRole('tab', { name: /Properties/ }));
@@ -415,6 +469,39 @@ describe('the actions the server allows', () => {
     expect(within(more).queryByText(/role is too low/)).toBeNull();
     // Stop is still refused by the job's state, so the bar names no single cause.
     expect(screen.getByText('No actions available for this job')).toBeInTheDocument();
+  });
+
+  it('words every other refusal reason beside its verb', () => {
+    const cases: Array<[ActionReason, string]> = [
+      ['TERMINAL', 'the job has to finish first'],
+      ['RETRIES_EXHAUSTED', 'the retry budget is spent'],
+      ['OOTB_PROTECTED', 'out-of-the-box jobs are protected'],
+      ['ACTION_DISABLED', 'this console has it switched off'],
+      ['RERUN_NOT_ALLOWED', 're-runs are not enabled here'],
+      ['QUEUE_SUSPENDED', 'the queue is suspended'],
+      ['UNKNOWN_STATE', 'its state could not be read'],
+      ['NOT_FOUND', 'the job is no longer available'],
+      ['TOPIC_NOT_PERMITTED', 'this job is outside your topic scope'],
+    ];
+    for (const [reason, clause] of cases) {
+      const { unmount } = renderDetail({
+        job: job({ allowedActions: ['RETRY'], blockedReasons: { STOP: reason } }),
+      });
+      const more = document.querySelector('.ajm-jobdetail__more') as HTMLElement;
+      expect(within(more).getByText(new RegExp(`Stop isn't available — ${clause}`)), reason).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('says a non-terminal job is not running right now when Stop is refused by its state', () => {
+    renderDetail({
+      job: job({
+        state: 'QUEUED', terminal: false, stoppable: false,
+        allowedActions: ['RETRY'], blockedReasons: { STOP: 'STATE_NOT_STOPPABLE' },
+      }),
+    });
+    const more = document.querySelector('.ajm-jobdetail__more') as HTMLElement;
+    expect(within(more).getByText(/Stop isn't available — the job is not running right now/)).toBeInTheDocument();
   });
 
   it('names the read-only mode in the bar when the whole row is frozen', () => {

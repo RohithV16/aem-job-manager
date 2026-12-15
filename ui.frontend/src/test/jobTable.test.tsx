@@ -332,6 +332,85 @@ describe('actions come from the server’s matrix', () => {
   });
 });
 
+describe('column reordering by drag', () => {
+  const dataTransfer = () => ({
+    effectAllowed: '',
+    dropEffect: '',
+    setData: vi.fn(),
+    getData: vi.fn(() => ''),
+  });
+
+  const header = (container: HTMLElement, id: string) =>
+    container.querySelector<HTMLElement>(`[role="columnheader"][data-col="${id}"]`) as HTMLElement;
+
+  it('moves the dragged column to the drop target', () => {
+    const onMoveColumn = vi.fn();
+    const { container } = renderTable({ onMoveColumn });
+    const transfer = dataTransfer();
+
+    fireEvent.dragStart(header(container, 'status'), { dataTransfer: transfer });
+    expect(transfer.effectAllowed).toBe('move');
+    expect(transfer.setData).toHaveBeenCalledWith('text/plain', 'status');
+    expect(header(container, 'status')).toHaveClass('is-dragging');
+
+    fireEvent.dragOver(header(container, 'queue'), { dataTransfer: transfer });
+    expect(transfer.dropEffect).toBe('move');
+    expect(header(container, 'queue')).toHaveClass('is-drop-target');
+
+    fireEvent.drop(header(container, 'queue'), { dataTransfer: transfer });
+    expect(onMoveColumn).toHaveBeenCalledWith('status', 'queue');
+    expect(header(container, 'queue')).not.toHaveClass('is-drop-target');
+  });
+
+  it('clears the drag state on drag end and on leaving a target', () => {
+    const onMoveColumn = vi.fn();
+    const { container } = renderTable({ onMoveColumn });
+    const transfer = dataTransfer();
+
+    fireEvent.dragStart(header(container, 'status'), { dataTransfer: transfer });
+    fireEvent.dragOver(header(container, 'queue'), { dataTransfer: transfer });
+    fireEvent.dragLeave(header(container, 'queue'));
+    expect(header(container, 'queue')).not.toHaveClass('is-drop-target');
+
+    fireEvent.dragEnd(header(container, 'status'));
+    expect(header(container, 'status')).not.toHaveClass('is-dragging');
+    expect(onMoveColumn).not.toHaveBeenCalled();
+  });
+
+  it('does not reorder onto itself, and ignores drags without a source column', () => {
+    const onMoveColumn = vi.fn();
+    const { container } = renderTable({ onMoveColumn });
+    const transfer = dataTransfer();
+
+    // No drag in progress: a stray dragover/drop must not move anything.
+    fireEvent.dragOver(header(container, 'queue'), { dataTransfer: transfer });
+    fireEvent.drop(header(container, 'queue'), { dataTransfer: transfer });
+    expect(onMoveColumn).not.toHaveBeenCalled();
+
+    fireEvent.dragStart(header(container, 'status'), { dataTransfer: transfer });
+    fireEvent.drop(header(container, 'status'), { dataTransfer: transfer });
+    expect(onMoveColumn).not.toHaveBeenCalled();
+  });
+
+  it('keeps structural columns out of the drag', () => {
+    const onMoveColumn = vi.fn();
+    const { container } = renderTable({ onMoveColumn });
+    const transfer = dataTransfer();
+
+    expect(header(container, 'select')).not.toHaveAttribute('draggable', 'true');
+    expect(header(container, 'actions')).not.toHaveAttribute('draggable', 'true');
+    fireEvent.dragStart(header(container, 'select'), { dataTransfer: transfer });
+    expect(transfer.setData).not.toHaveBeenCalled();
+    expect(header(container, 'select')).not.toHaveClass('is-dragging');
+  });
+
+  it('renders no draggable headers when no move handler is supplied', () => {
+    const { container } = renderTable();
+    expect(header(container, 'status')).not.toHaveAttribute('draggable', 'true');
+    expect(header(container, 'status')).not.toHaveAttribute('title');
+  });
+});
+
 describe('column headers', () => {
   it('renders static headers in the supplied order with no sort controls', () => {
     const columns: ColumnId[] = ['select', 'status', 'job', 'actions'];

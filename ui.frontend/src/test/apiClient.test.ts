@@ -492,6 +492,127 @@ describe('error envelopes', () => {
       status: 500, code: 'CSRF_UNAVAILABLE', message: 'AEM returned an empty CSRF token.',
     });
   });
+
+  it('refuses to write when the CSRF endpoint answers with non-JSON', async () => {
+    // A JSON content-type with an unparseable body: a 200 without one is the login page,
+    // which the client (correctly) reads as an expired session instead.
+    fetchMock.mockResolvedValueOnce(new Response('not json', {
+      status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' },
+    }));
+    const api = await loadClient();
+    await expect(api.postAction('STOP', ['job-1'], 'why')).rejects.toMatchObject({
+      status: 200, code: 'CSRF_UNAVAILABLE', message: 'Could not obtain a CSRF token.',
+    });
+  });
+
+  it('reports a malformed JSON body on an otherwise successful response', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{broken', {
+      status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' },
+    }));
+    const api = await loadClient();
+    await expect(api.fetchJobs({})).rejects.toMatchObject({
+      status: 200, code: 'MALFORMED_RESPONSE',
+    });
+  });
+
+  it('falls back to a generic message when an error body has no status text', async () => {
+    fetchMock.mockResolvedValueOnce(text('oops', 502, ''));
+    const api = await loadClient();
+    await expect(api.fetchJobs({})).rejects.toMatchObject({
+      status: 502, code: 'HTTP_502', message: 'The request failed.',
+    });
+  });
+
+  it('rejects with an AbortError when the caller aborts with a non-Error reason', async () => {
+    const api = await loadClient();
+    const controller = new AbortController();
+    fetchMock.mockImplementation(() => new Promise(() => undefined));
+    const pending = api.fetchJobs({}, controller.signal);
+    controller.abort('stop' as unknown as Error);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('the rolling job window', () => {
+  it('resolves a relative range to an absolute from at request time', async () => {
+    fetchMock.mockResolvedValueOnce(json({ jobs: [] }));
+    const api = await loadClient();
+    const before = Date.now();
+    await api.fetchJobs({ range: '24h' });
+    const params = new URLSearchParams(callUrl(0).split('?')[1]);
+    const from = Date.parse(params.get('from') ?? '');
+    expect(Number.isFinite(from)).toBe(true);
+    expect(from).toBeLessThanOrEqual(before);
+    expect(from).toBeGreaterThan(before - 24 * 60 * 60_000 - 5_000);
+    // The relative range itself never travels: the server only understands instants.
+    expect(params.has('range')).toBe(false);
+  });
+
+  it('leaves an absolute window untouched', async () => {
+    const api = await loadClient();
+    const params = { from: '2026-12-01T00:00:00Z', range: '7d' };
+    expect(api.resolveJobWindow(params)).toBe(params);
+    expect(api.resolveJobWindow({})).toEqual({});
+  });
+});
+
+describe('shared views and background bulk recovery', () => {
+  function stubWrite(write: (url: string, init: RequestInit) => Response, token = 'tok-1') {
+    fetchMock.mockImplementation(async (input: string, init: RequestInit) => {
+      if (String(input) === CSRF_URL) return json({ token });
+      return write(String(input), init);
+    });
+  }
+
+  it('reads the shared views and tolerates a payload without the list', async () => {
+    const api = await loadClient();
+    fetchMock.mockResolvedValueOnce(json({ views: [{ id: 'v1', name: 'One' }] }));
+    await expect(api.listSharedViews()).resolves.toEqual([{ id: 'v1', name: 'One' }]);
+    expect(callUrl(0)).toBe(`${api.apiBase}/views.json`);
+
+    fetchMock.mockResolvedValueOnce(json({}));
+    await expect(api.listSharedViews()).resolves.toEqual([]);
+  });
+
+  it('saves and deletes a shared view by id', async () => {
+    stubWrite(() => json({ id: 'v1', name: 'One' }));
+    const api = await loadClient();
+    await api.saveSharedView({ id: 'v1', name: 'One', filters: '{}' });
+    expect(callUrl(1)).toBe(`${api.apiBase}/views.json`);
+    expect(callInit(1).method).toBe('POST');
+    expect(bodyOf(1)).toEqual({ id: 'v1', name: 'One', filters: '{}' });
+
+    await api.deleteSharedView('v 1');
+    expect(callUrl(2)).toBe(`${api.apiBase}/views.json?id=v%201`);
+    expect(callInit(2).method).toBe('DELETE');
+  });
+
+  it('starts, polls and cancels a background bulk batch', async () => {
+    stubWrite(() => json({ id: 'batch-1', status: 'QUEUED' }));
+    const api = await loadClient();
+
+    await api.startBulk('RETRY', ['job-1', 'job-2'], 'vendor incident', 'req-1');
+    expect(callUrl(1)).toBe(`${api.apiBase}/bulk`);
+    expect(callInit(1).method).toBe('POST');
+    expect(bodyOf(1)).toEqual({
+      action: 'RETRY', jobIds: ['job-1', 'job-2'], reason: 'vendor incident', requestId: 'req-1',
+    });
+
+    fetchMock.mockResolvedValueOnce(json({ id: 'batch-1', status: 'RUNNING' }));
+    await api.bulkStatus('batch 1');
+    expect(callUrl(2)).toBe(`${api.apiBase}/bulk?id=batch%201`);
+
+    await api.cancelBulk('batch-1');
+    expect(callUrl(3)).toBe(`${api.apiBase}/bulk?id=batch-1`);
+    expect(callInit(3).method).toBe('DELETE');
+  });
+
+  it('omits the request id when the caller has none to replay', async () => {
+    stubWrite(() => json({ id: 'batch-2', status: 'QUEUED' }));
+    const api = await loadClient();
+    await api.startBulk('STOP', ['job-1'], 'why');
+    expect(bodyOf(1)).toEqual({ action: 'STOP', jobIds: ['job-1'], reason: 'why' });
+  });
 });
 
 describe('request ids', () => {
@@ -570,6 +691,25 @@ describe('mock mode', () => {
 
     await expect(api.fetchQuarantineRecord('q-1')).rejects.toMatchObject({ status: 404 });
     await expect(api.redrive('q-1', 'why')).rejects.toMatchObject({ status: 403, code: 'READ_ONLY' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('answers shared views and bulk recovery locally', async () => {
+    const api = await loadClient();
+
+    const views = await api.listSharedViews();
+    expect(Array.isArray(views)).toBe(true);
+    const saved = await api.saveSharedView({ id: 'mock-view', name: 'Mock view', filters: '{}' });
+    expect(saved.name).toBe('Mock view');
+    expect((await api.listSharedViews()).some((view) => view.id === 'mock-view')).toBe(true);
+    expect((await api.deleteSharedView('mock-view')).deleted).toBe(true);
+    expect((await api.deleteSharedView('mock-view')).deleted).toBe(false);
+
+    const started = await api.startBulk('RETRY', ['job-1', 'job-2'], 'why');
+    expect(started.status).toBe('RUNNING');
+    expect(started.total).toBe(2);
+    expect((await api.bulkStatus(started.id)).id).toBe(started.id);
+    expect((await api.cancelBulk(started.id)).batch?.status).toBe('CANCELLED');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

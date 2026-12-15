@@ -1,9 +1,14 @@
 name: release
 
-# Manual only — nothing here runs on a push or a tag. One dispatch publishes **both** channels:
+# Manual only — nothing here runs on a push or a tag. The operator picks the publish targets
+# per dispatch (`github_release` and/or `maven_central`, both unchecked by default; at least
+# one is required):
 #   * the staged upload to Maven Central (the Portal still needs an explicit Publish click;
-#     `autoPublish` is false in the `release` profile), and
+#     `autoPublish` is false in the `release` profile), and/or
 #   * the GitHub Release carrying the installable `all` package with checksums.
+# The version commit and tag land on `main` either way: the tag drives the next version
+# calculation and Central versions are immutable, so a Maven-only run without a tag would
+# make the next release recompute the same version and collide.
 #
 # `bump` is relative to the last `v*` tag, not to the POM: `main` carries a `-SNAPSHOT` development
 # number that is never published by itself, so "patch" after v1.0.0 always means 1.0.1. The first
@@ -26,6 +31,16 @@ on:
           - patch
           - minor
           - major
+      github_release:
+        description: Publish the GitHub Release (all zip + SHA256SUMS)
+        required: true
+        type: boolean
+        default: false
+      maven_central:
+        description: Stage the upload to Maven Central (signs; the Portal Publish click is still required)
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,6 +55,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      # Fail fast, before the ~45-minute gate: a dispatch with no publish target can never
+      # publish anything, and both checkboxes default to unchecked on purpose.
+      - name: Require a publish target
+        if: ${{ !inputs.github_release && !inputs.maven_central }}
+        run: |
+          echo "::error::Select at least one publish target (github_release and/or maven_central)."
+          exit 1
+
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,9 +105,11 @@ jobs:
       contents: write
     env:
       # `secrets` may not appear in a step-level `if:` — GitHub rejects the whole workflow file as
-      # unparseable. Resolved once here instead; until the Central token is added the run degrades
-      # to a GitHub-only release and says so, rather than failing at the upload.
-      CENTRAL_ENABLED: ${{ secrets.MAVEN_CENTRAL_USERNAME != '' }}
+      # unparseable. Resolved once here instead: Central is staged only when the operator asked
+      # for it (`maven_central`) AND the token exists. Asked-for-but-unconfigured degrades to a
+      # plain package build with a warning, rather than failing at the upload.
+      CENTRAL_ENABLED: ${{ inputs.maven_central && secrets.MAVEN_CENTRAL_USERNAME != '' }}
+      CENTRAL_REQUESTED: ${{ inputs.maven_central }}
     steps:
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -145,9 +170,10 @@ jobs:
           printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
           gpg --list-secret-keys --keyid-format=long
 
-      # One build either way: `deploy` under the `release` profile (signs, stages on Central) when
-      # the credentials exist, a plain `package` when they do not. The tests ran in the gate, so
-      # they are skipped here — this build exists to produce the signed, publishable set.
+      # One build either way: `deploy` under the `release` profile (signs, stages on Central) only
+      # when Central was requested and the credentials exist; a plain `package` otherwise. The
+      # tests ran in the gate, so they are skipped here — this build exists to produce the
+      # publishable set.
       - name: Build (and stage on Maven Central)
         env:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
@@ -155,8 +181,11 @@ jobs:
           set -euo pipefail
           if [ "$CENTRAL_ENABLED" = "true" ]; then
             mvn -B -ntp -Prelease -DskipTests clean deploy
+          elif [ "$CENTRAL_REQUESTED" = "true" ]; then
+            echo "::warning::Maven Central was requested but MAVEN_CENTRAL_USERNAME is not set — nothing will be staged on Central."
+            mvn -B -ntp -DskipTests clean package
           else
-            echo "::warning::MAVEN_CENTRAL_USERNAME is not set — this run publishes the GitHub Release only."
+            echo "Maven Central not selected — building the package only."
             mvn -B -ntp -DskipTests clean package
           fi
 
@@ -207,11 +236,17 @@ jobs:
           git push origin "v${VERSION}"
 
       - name: Publish the GitHub release
+        if: ${{ inputs.github_release }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
+          NOTES="Installable package: **aem-job-manager.all-${VERSION}.zip**. Verify with \`shasum -a 256 -c SHA256SUMS\` before installing."
+          if [ "$CENTRAL_ENABLED" = "true" ]; then
+            NOTES="${NOTES} Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` (staged by this run; the Portal Publish click may still be pending)."
+          fi
+          NOTES="${NOTES} See CHANGELOG.md for the per-feature record and docs/release-readiness.md for what is proven and what is not."
           gh release create "v${VERSION}" \
             "all/target/aem-job-manager.all-${VERSION}.zip" \
             "all/target/SHA256SUMS" \
@@ -219,7 +254,7 @@ jobs:
             --verify-tag \
             --title "AEM Job Manager v${VERSION}" \
             --generate-notes \
-            --notes "Installable package: **aem-job-manager.all-${VERSION}.zip**. Verify with \`shasum -a 256 -c SHA256SUMS\` before installing. Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` (staged by this run; the Portal Publish click may still be pending). See CHANGELOG.md for the per-feature record and docs/release-readiness.md for what is proven and what is not."
+            --notes "$NOTES"
 
       - name: Begin the next development version
         env:
