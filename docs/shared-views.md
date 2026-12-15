@@ -26,8 +26,10 @@ URL full of filter parameters:
 That is the whole contract. `serializeRoute` writes `job` and nothing else, and rewrites only the
 parameters the console owns, so `?mock=1` and other debugging parameters survive a job open. Applying a
 view writes the filters to storage; it writes nothing to the URL. A legacy link that carries `scope`,
-`state`, `q`, `view` or `motion` is read for its job id only, and those parameters are stripped on
-load (`adoptStoredState`) so old bookmarks converge on the one contract.
+`state`, `q`, `view` or `motion` is migrated once on load (`adoptStoredState`): legacy filter
+parameters are parsed and written into `aem.jobmanager.filters`, and a legacy `#/tab` fragment into
+`aem.jobmanager.tab`; the parameters are then stripped so old bookmarks converge on the one contract.
+`view` and `motion` are dropped.
 
 ## Views: three kinds
 
@@ -72,8 +74,8 @@ registered with `sling.servlet.extensions=json` — so the client calls `…/api
 | Method | Behaviour |
 | --- | --- |
 | `GET …/api/views.json` | `{"views":[…]}` — any role ≥ viewer |
-| `POST …/api/views.json` with `{id,name,filters}` | Upsert; requires the **operator role** (not an action flag — `canStop` is false whenever `allowStop` is off, and saving a view has nothing to do with stopping jobs); `400 VIEW_TOO_LARGE` above 4096 chars; audited `VIEW_SAVE` |
-| `DELETE …/api/views.json?id=<id>` | The creator or an admin; audited `VIEW_DELETE` |
+| `POST …/api/views.json` with `{id,name,filters}` | Upsert; requires the **operator role** (not an action flag — `canStop` is false whenever `allowStop` is off, and saving a view has nothing to do with stopping jobs) **and the effective write mode** (`readOnlyMode` off or a live per-user elevation; otherwise `403 READ_ONLY`); `400 VIEW_TOO_LARGE` above 4096 chars; audited `VIEW_SAVE` |
+| `DELETE …/api/views.json?id=<id>` | The creator (or an admin), requires the effective write mode (`403 READ_ONLY` otherwise); audited `VIEW_DELETE` |
 
 The servlet is registered with `sling.servlet.extensions=json`, so the path carries a `.json` suffix —
 unlike the other write endpoints, which answer the bare resource path. The client uses the suffix
@@ -98,9 +100,12 @@ the endpoint is down is not queued for later — the operator is told it failed.
 ## Migration
 
 The address-bar-filters release wrote filters (and `?view=`) into the URL. On load after this change,
-`adoptStoredState` ignores them and strips them: a bookmark written then opens on this browser's own
-filters and the job it named. Nothing to migrate — stored filters and saved views were always the
-durable copy.
+`adoptStoredState` migrates them: legacy filter parameters are parsed and written into
+`aem.jobmanager.filters` via `writeFilters`, and a legacy `#/tab` fragment is written into
+`aem.jobmanager.tab` via `writeTab`. The parameters and fragment are then stripped from the address
+bar, so an old bookmark opens with the filters and tab it named (plus the job it named). `view` and
+`motion` have no stored home and are dropped; stored filters and saved views were always the durable
+copy.
 
 ## Failure modes
 

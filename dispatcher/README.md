@@ -1,12 +1,13 @@
 # Dispatcher protection for AEM Job Manager
 
-The console is an **author-tier operations tool**. Its reads are Sling Models exporters
+The console is an **author-tier operations tool**. The package installs it under
+`/apps/aem-job-manager/content/dashboard`; its reads are Sling Models exporters
 (`…/jcr:content/api/*.model.json`) and its writes are resource-type servlets on the same tree. None
 of that belongs on a CDN.
 
-This module ships one dispatcher filter fragment that denies the console subtree, so an enterprise
-that installs the console cannot accidentally publish its job data, topic names, KPI counters or
-audit trail.
+This module ships one dispatcher filter fragment that denies the installed console subtree (and the
+legacy `/content` paths), so an enterprise that installs the console cannot accidentally publish
+its job data, topic names, KPI counters or audit trail.
 
 ## Why it is needed
 
@@ -17,9 +18,9 @@ The stock AEMaaCS filter set allows exactly the shape this API uses:
 ```
 
 With that rule in place — and it is in `dispatcher/src/conf.dispatcher.d/filters/filters.any` of a
-default AEMaaCS project — an unauthenticated `GET /content/aem-job-manager/…/api/list.model.json`
-is answered by the dispatcher cache. The application's own `/apps` ACL deny does not help there,
-because the request never reaches the publish instance.
+default AEMaaCS project — an unauthenticated `GET /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json`
+(and the equivalent `/content/...` mount) can be answered by the dispatcher cache. The application's
+own ACLs do not help there, because the request never reaches the publish instance.
 
 ## How to install it
 
@@ -35,8 +36,10 @@ $include "./filters.any"
 Rules are evaluated in order and the first match wins, so a deny that appears after the allow is
 dead configuration. Including this file first is the whole point.
 
-3. If your console is mounted outside `/content/aem-job-manager`, adjust rule `/0001`. The other
-   three rules are path-independent safety nets.
+3. If your console is mounted outside `/apps/aem-job-manager`, adjust rule `/0001`. The other rules
+   are path-independent safety nets covering `/apps/*/aem-job-manager/**`, the API paths under both
+   `jcr:content` and `_jcr_content`, the legacy `/content` tree, `/conf/aem-job-manager*`,
+   `/var/aem-job-manager*` and `/bin/aem-job-manager/*`.
 
 ## How to verify it
 
@@ -44,6 +47,9 @@ From a network that reaches the CDN (no AEM session, no VPN):
 
 ```bash
 # must NOT return JSON — expect 403, or a redirect to a login page
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  "https://www.example.com/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json"
+# the legacy mount path, if the console was ever served there
 curl -sS -o /dev/null -w '%{http_code}\n' \
   "https://www.example.com/content/aem-job-manager/dashboard/jcr:content/api/list.model.json"
 ```

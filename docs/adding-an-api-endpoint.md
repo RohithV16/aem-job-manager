@@ -6,9 +6,10 @@ Every console endpoint is one JCR resource under
 /apps/aem-job-manager/content/dashboard/jcr:content/api
 ```
 
-bound to a resource type declared in `ApiResources`. There is no request filter on that tree and no
-`/bin` servlet: the verb split lives in each endpoint's own registration, so a new endpoint is
-always the same five edits.
+bound to a resource type declared in `ApiResources`. There is no `/bin` servlet and no
+filter-based dispatch: the verb split lives in each endpoint's own registration, so a new endpoint
+is always the same five edits. (The `RequestCorrelationFilter` only observes API requests for
+correlation/access logging; it does not route them.)
 
 | # | File | Edit |
 | --- | --- | --- |
@@ -215,10 +216,14 @@ public class JobActionServlet extends ApiServlet {
 - `service = Servlet.class`, not the concrete class: Sling resolves the servlet service by the
   `sling.servlet.resourceTypes` service property, and `ServletHarness` (the test resolver) queries
   the registry with exactly that filter.
-- One `sling.servlet.methods` entry per verb. Two forms are in use and both work: the key repeated
-  (`QuarantineServlet` with `GET` then `POST`, `HoldServlet` with `GET`, `POST`, `DELETE`) and a
-  single comma-joined value (`ElevationServlet`: `"sling.servlet.methods=POST,DELETE"`). Match the
-  form of the file you are editing.
+- One `sling.servlet.methods` entry per verb. The key must be **repeated** — `GET`, then `POST`,
+  then `DELETE` as separate entries, as `QuarantineServlet`, `ElevationServlet` and `ViewsServlet`
+  do. A single comma-joined value (`"sling.servlet.methods=POST,DELETE"`) does not work: Sling reads
+  the property as a `String[]` and never splits a value, so `POST,DELETE` is one verb by that name
+  and the servlet is registered for neither — every request falls through to Sling's default
+  servlet, which answers "Content modified" and writes nodes under `/apps` instead of running the
+  endpoint. `ArchitectureRulesTest.servlet_methods_are_one_property_per_verb` fails the build on the
+  comma form, and `ServletHarness` matches a single string exactly rather than splitting it.
 - `sling.servlet.description` is the label the Felix console shows. Keep the `AEM Job Manager - `
   prefix.
 - Extend `ApiServlet`. Its `doGet`/`doPost` answer `405`, so a POST-only endpoint that inherits

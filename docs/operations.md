@@ -40,7 +40,8 @@ mvn clean install
 
 What happens:
 
-1. `ui.frontend` runs `npm ci` and `vite build`.
+1. `ui.frontend` runs `npm ci` and `npm run build`, which runs `tsc --noEmit`, the Vite build and
+   `ui.frontend/scripts/publish-clientlib.mjs` (which copies the clientlib).
 2. The built `js/app.js` and `css/app.css` are copied to
    `ui.apps/.../clientlibs/jobmanager-dashboard`.
 3. `core` compiles the bundle with bnd metadata.
@@ -57,7 +58,7 @@ lockfile, so the frontend is reproducible without a global Node install.
 mvn clean install -PautoInstallSinglePackage
 
 # only the bundle
-mvn clean install -PautoInstallBundle
+mvn clean install -pl core -PautoInstallBundle
 
 # only a content package
 mvn clean install -pl ui.apps -PautoInstallPackage
@@ -145,7 +146,8 @@ com/other-vendor|other-operators
   ignored rather than guessed at, so a typo cannot widen the scope.
 
 The refusal is the same decision the console renders: `blockedReasons.TOPIC_NOT_PERMITTED` on the
-job, HTTP `403` with `TOPIC_NOT_PERMITTED` from `POST /api/action`. Because the check lives in the one
+job. On `POST /api/action` an out-of-scope job is reported as `NOT_FOUND` with no state, identical to
+a missing job, so the write endpoint is not an existence oracle. Because the check lives in the one
 authorization path, a bulk request (or any other caller) cannot route around it.
 
 ## Redacting sensitive job properties (Phase 9, Gap #5)
@@ -260,8 +262,8 @@ There are six scheduled tasks. Four are registered **programmatically** with
 | --- | --- | --- | --- |
 | `audit.AuditRetentionTask` | Sling Scheduler whiteboard | `0 30 3 * * ?`, `runOn=SINGLE` | Purges audit day buckets older than `auditRetentionDays` |
 | `service.RequestRetentionTask` | Sling Scheduler whiteboard | `0 15 * * * ?`, `runOn=SINGLE` | Deletes action idempotency records older than `requestRetentionHours` (default 24) |
-| `service.MetricsSamplerTask` | Programmatic (`scheduler.NOW(-1, interval)`) | `metricsIntervalSeconds` (default 60, clamped ≥ 15) | Calls `MetricsService.recordIfDue` so snapshots land without console traffic |
-| `service.ElevationExpiryTask` | Programmatic (`scheduler.NOW(300, 300)`) | Every 300 s | Clears every lapsed per-user elevation record (properties only, the node stays) and audits one `EXPIRED` row per holder |
+| `service.MetricsSamplerTask` | Programmatic (`scheduler.NOW(-1, interval)`) | 60 s (fixed default in `JobManagerSettings`; not an OSGi setting) | Calls `MetricsService.recordIfDue` so snapshots land without console traffic |
+| `service.ElevationExpiryTask` | Programmatic (`scheduler.NOW(300, 300)`, `onSingleInstanceOnly(true)`) | Every 300 s, one pod | Clears every lapsed per-user elevation record (properties only, the node stays) and audits one `EXPIRED` row per holder |
 | `service.QuarantineSamplerTask` | Programmatic (`scheduler.NOW(-1, 60)`) | Every 60 s | Captures terminal failures into quarantine and evicts expired / over-ceiling records (F2.5) |
 | `service.InstanceRegistration` | Programmatic (`scheduler.NOW(5, 900)`) | Every 900 s | Writes this instance's bundle version and tier to `/var/aem-job-manager/instances/<slingId>`; the doctor compares them to detect author/publish version skew |
 
@@ -282,8 +284,7 @@ The two newer tasks avoid the trap entirely by scheduling themselves with
 `ScheduleOptions.canRunConcurrently(false)`, which takes a boolean rather than a component property.
 Use the programmatic form whenever the period is a runtime configuration value.
 
-Both programmatic tasks run on every pod; the single-writer guarantees live in the services
-(an interval bucket for metrics, one record node per user for elevation), not in the scheduler.
+`ElevationExpiryTask` is single-instance (`onSingleInstanceOnly(true)`), so one pod sweeps lapsed records and audits each lapse once. The other three programmatic tasks (`MetricsSamplerTask`, `QuarantineSamplerTask` and `InstanceRegistration`) run on every pod; the single-writer or dedupe guarantees live in the services (an interval bucket for metrics, one record node per user for elevation, one node per slingId for instance registration), not in the scheduler.
 
 ## Metrics sampling
 
@@ -293,11 +294,12 @@ render `/stats`. Sampling is periodic and independent of console traffic: snapsh
 while nobody has the page open, so a flat section of the chart means the sampler is not running,
 not that the console was closed.
 
-- The interval is `metricsIntervalSeconds` (default `60`). Values below 15 are clamped to 15 by
-  `JobManagerSettings`. The interval is the sampling resolution: two points are never closer
+- The interval is fixed at `metricsIntervalSeconds` = 60 in `JobManagerSettings`; it is not exposed
+  as an OSGi setting in this build. `MetricsSamplerTaskImpl` floors the scheduled period at 1 s, so
+  the default 60 s applies. The interval is the sampling resolution: two points are never closer
   together than one interval, and a point is the state at the sample, not "right now".
-- `metricsEnabled=false` stops the sampler. The charts then show the history that already exists and
-  it stops growing.
+- Metrics are enabled by default (`metricsEnabled` is a fixed `true` in this build); when false the
+  sampler stops. The charts then show the history that already exists and it stops growing.
 - Every node in the cluster runs the sampler. Inside one JVM the interval compare-and-set in
   `MetricsServiceImpl.recordIfDue` rejects the second attempt; across pods the snapshot node is named
   after the interval bucket it belongs to, so the write that finds the bucket already present (or
@@ -324,33 +326,32 @@ schedule` means the bundle is up but nothing samples — the charts freeze at th
 
 ## Observability (F6)
 
-### One line per API request — not implemented in 1.0
+### One line per API request
 
-The design was one JSON line per request under `/content/.../jcr:content/api` on the
-`io.github.rohithv16.aem.jobmanager.access` logger. **The Sling request filter that produced it was
-removed**, and `RequestCorrelation.begin()`/`complete()` have no caller, so nothing is written to
-that logger today: `grep 'api.request' error.log` finds nothing.
-
-What does still identify a request:
-
-- `audit.metadata.requestId` on every audit row — the action rows (`STOP`, `RETRY`, `REMOVE`,
-  `REQUEUE`, `SCHEDULE`), the `FORBIDDEN` refusal and the SIEM logger line. This is the only
-  correlation id that exists in 1.0.
-- `audit.metadata.idempotencyKey`, when the client sent one.
+`RequestCorrelationFilter` (`api.support`) is a Sling `REQUEST` filter ranked above the API
+endpoints. For requests under the console API tree it calls `RequestCorrelation.begin(request,
+response)` before dispatch and `RequestCorrelation.complete(...)` in `finally`, producing one JSON
+line per request on the `io.github.rohithv16.aem.jobmanager.access` logger (`msg=api.request`, with
+`requestId`, `actor`, `operation`, `outcome`, `status`, `durationMs`, `tier`, `instanceId`, `path`).
+The response carries `X-AJM-Request-Id`, the id is present in the request MDC for the duration of
+the dispatch (and cleared in `finally`), and every audit row stamps it as `metadata.requestId` —
+action rows (`STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE`), `FORBIDDEN` refusals and the SIEM
+logger line. When the client sends `metadata.idempotencyKey` (bulk/action idempotency), it is
+recorded alongside under that key.
 
 Client-supplied ids are accepted only as `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`; an unsafe value is
 replaced by a UUID (never echoed, never used as a path or node name).
 
 ```bash
-# The correlation that exists: audit rows for one request id
-grep '"requestId":"<id>"' crx-quickstart/logs/error.log
+# One request across the console log, audit row and SIEM line
+grep '\"msg\":\"api.request\".*\"requestId\":\"<id>\"' crx-quickstart/logs/error.log
+grep '\"requestId\":\"<id>\"' crx-quickstart/logs/error.log
 ```
 
-Re-wiring this is confined to two places: call `RequestCorrelation.begin(request, response)` at the
-start of the servlet/exporter and `complete(...)` when it answers, and let the filter feed
-`ConsoleMetrics.api(...)`. Until then the `aem_jobmanager_api_calls_total` /
-`aem_jobmanager_api_duration_seconds_*` series stay at zero — see
-[docs/api.md](api.md#get-apimetricsmodelson-and-apimetricspron-f61).
+The same filter feeds `ConsoleMetrics.api(...)`, so
+`aem_jobmanager_api_calls_total{operation,outcome,tier}` and
+`aem_jobmanager_api_duration_seconds_*` are populated (see
+[docs/api.md](api.md#get-apimetricsmodelson-and-apimetricspron-f61)).
 
 ### Metric store and the Prometheus endpoint
 
@@ -406,7 +407,8 @@ older than `queueBoardStaleAfterSeconds` (default 180) is reported `stale:true` 
 the health row is UNKNOWN. If you see stale, the sampler is not running — check
 `metricsEnabled` and the Sling Scheduler.
 
-`queueWaitSloMs` (default 300000 = 5 min, floor 60 s) is the target for **created → processing
+`queueWaitSloMs` is fixed at 300000 (5 min) in `JobManagerSettings` in this build; it is not an OSGi
+setting. `QueueHealthServiceImpl` floors it at 1000 ms. It is the target for **created → processing
 start, per queue**, measured over the jobs waiting at sample time: the wait so far for queued jobs
 and the served wait for active jobs. The board reports `PASS`, `BREACH`, `NO_DATA` or `UNKNOWN` per
 queue. `NO_DATA` means nothing was waiting — an empty board is a fact, not a 100% success, and the
@@ -565,9 +567,9 @@ Cloud secret and never appears in the config package.
   connects to SMTP itself. On AEM as a Cloud Service, SMTP egress needs Advanced Networking with
   port forwarding for 465/587 through the customer proxy. `relayEmailRecipients` only names
   recipients; an empty list disables the email transport.
-- **Link.** `relayConsoleUrl` sets the absolute console URL used in every summary. When it is
-  empty, the URL is derived from the write request (scheme, host and the dashboard path), so a
-  notification never points at another tier.
+- **Link.** `relayConsoleUrl` sets the absolute console URL used in every summary. A blank value
+  omits the "Open:" link from notifications (the link is no longer derived from the request's Host
+  header, which is client-controlled) and the readiness report shows a `WARN` until it is set.
 - **HTTPS only.** A webhook URL is used only when it is `https`. `http` is accepted only for
   `127.0.0.1`/`localhost` (tests). Anything else is logged once and the transport stays off.
 
@@ -682,22 +684,26 @@ it with a plain filter root or the overlay will hide the platform entries.
 
 **`The audit trail requires the administrator role`**
 
-Expected for viewers and operators. Add the user to `aem-job-manager-admins`.
+Expected for viewers and operators. Add the user to one of the groups named in `adminGroups`, or use
+the local `admin` user. The add-on creates no `aem-job-manager-admins` group; the administrator
+group name is whatever your deployment configured.
 
 ## Performance
 
-- `maxQueryLimit` bounds the number of jobs fetched per topic query.
-- `queryCacheSeconds` (default 3) memoises identical list queries inside the bundle; responses
+- `maxQueryLimit` (fixed default 1000) bounds the number of jobs fetched per topic query.
+- `queryCacheSeconds` (fixed default 3) memoises identical list queries inside the bundle; responses
   themselves are never cached by the browser (`Cache-Control: no-store, private`).
 - The UI virtualizes the table, so a 500-row page does not create 500 DOM nodes.
 - Auto-refresh is chosen in the header (off / 5 / 10 / 30 / 60 s, default 30 s). While active or
   queued jobs exist it is shortened to at most 5 s; it pauses while the tab is hidden, and `off`
   stops list, stats and job detail polling.
-- Audit reads are capped at 90 days per query; the CSV export is capped at `maxExportRows` and
-  reports truncation in `X-Audit-Truncated`.
+- Audit reads are capped at 90 days per query; the CSV export is capped at `maxExportRows` (fixed
+  default 5000) and reports truncation in `X-Audit-Truncated`.
 
-For a busy author, start with `defaultLimit=100`, `maxLimit=500`, `queryCacheSeconds=5`. Increase
-only after checking heap and response time.
+The query and action bounds are fixed defaults in `JobManagerSettings` in this build, not OSGi
+settings: `defaultLimit=100`, `maxLimit=500`, `maxQueryLimit=1000`, `queryCacheSeconds=3`,
+`maxBulkActions=25`, `maxExportRows=5000`. Changing them requires a code change; check heap and
+response time first.
 
 ## Freeze procedure
 
@@ -767,6 +773,6 @@ means the API is being served anonymously and the dispatcher filters need fixing
 ```bash
 # CI: the only trustworthy check
 curl -s -o /dev/null -w '%{http_code}\n' \
-  https://www.example.com/content/aem-job-manager/dashboard/jcr:content/api/list.model.json
+  https://www.example.com/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json
 # 200 = exposed; 302/401/403 = protected
 ```

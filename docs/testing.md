@@ -5,9 +5,9 @@ whole reactor.
 
 | Layer | Lives in | Runs with | Proves |
 | --- | --- | --- | --- |
-| Plain JUnit 5 | `core/src/test/java` (79 classes) | `mvn -o -B -ntp -pl core test` | Pure logic: parsing, mapping, policy decisions, cursors, formatting |
-| JUnit + wcm.io AEM Mocks | `core/src/test/java` (12 classes) | same | Sling Models exporters and servlets resolve by **resource type**, and the response envelope/status is what the browser keys on |
-| Vitest + Testing Library | `ui.frontend/src/test` (40 files) | `npm test` | Component rendering, hooks, and every `src/lib/*` module |
+| Plain JUnit 5 | `core/src/test/java` (76 classes) | `mvn -o -B -ntp -pl core test` | Pure logic: parsing, mapping, policy decisions, cursors, formatting |
+| JUnit + wcm.io AEM Mocks | `core/src/test/java` (17 classes) | same | Sling Models exporters and servlets resolve by **resource type**, and the response envelope/status is what the browser keys on |
+| Vitest + Testing Library | `ui.frontend/src/test` (44 test files) | `npm test` | Component rendering, hooks, and every `src/lib/*` module |
 | Playwright | `ui.frontend/e2e` | `npm run e2e` | A real AEM instance: axe, console behaviour, visual baselines |
 
 The Maven build already runs both unit layers: `ui.frontend/pom.xml` binds `npm ci`, `npm run build`,
@@ -17,15 +17,22 @@ a red frontend test. Playwright is deliberately **not** in the Maven build (it n
 ## What exists, verified
 
 ```
-core/src/test/java   92 .java files = 91 test classes + 1 helper (api/ServletHarness.java)
-                     1085 @Test annotations, 1084 executed by the default profile
-                     0 failures, BUILD SUCCESS in ~22 s
-ui.frontend/src/test 43 files = 40 *.test.ts(x) + setup.ts + fixtures.ts + apiClientMock.ts
-                     571 tests, 0 failures, ~10 s
+core/src/test/java   94 .java files = 93 test classes + 1 helper (api/ServletHarness.java)
+                     1135 @Test annotations, 1134 executed by the default profile
+                     run `mvn -o -B -ntp -pl core test` for the current pass/fail summary
+ui.frontend/src/test 47 files = 44 *.test.ts(x) + setup.ts + fixtures.ts + apiClientMock.ts
+                     run `npm test` for the current test count and result
 ```
 
-The 1085-vs-1084 difference is the quarantine group: `QuarantineMechanismTest` is tagged and excluded
-by default (see [Quarantine](#quarantine)).
+The 1135-vs-1134 difference is the quarantine group: `QuarantineMechanismTest` is tagged and excluded
+by default (see [Quarantine](#quarantine)). Recompute the counts from the tree rather than trusting
+this snapshot after adding tests:
+
+```bash
+find core/src/test/java -name '*.java' | wc -l
+grep -rE '^[[:space:]]*@Test([[:space:]]|$|\()' core/src/test/java | wc -l
+find ui.frontend/src/test -name '*.test.ts*' | wc -l
+```
 
 ## The Java suite
 

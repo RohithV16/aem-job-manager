@@ -98,7 +98,7 @@ tabular numbers, 13 px type, a full-width data table and a full-page job detail 
 2. In AEM, open **Tools → Deployment → Packages** and upload/install the zip.
 3. Open **Tools → Jobs** (`/apps/aem-job-manager/content/dashboard.html`).
 
-`ui.config` creates the five service users and the `/var/aem-job-manager` stores. It creates **no
+`ui.config` creates the four service users and the `/var/aem-job-manager` stores. It creates **no
 groups**: the role groups are yours, named in configuration (see *First-run setup*).
 
 ### Cloud Manager / Maven
@@ -196,9 +196,9 @@ history to open. A job detail is fetched from:
 ```
 
 The dashboard must be installed as `aem-job-manager.all` so the page has the `jcr:content/api`
-resources. There are 15 of them: `meta`, `health`, `stats`, `metrics`, `diagnostics`, `queue`,
+resources. There are 17 of them: `meta`, `health`, `stats`, `metrics`, `diagnostics`, `queue`,
 `list`, `detail`, `explain`, `audit`, `attestation`, `action`, `elevation`, `quarantine`,
-`scheduled` (listed with verbs in [docs/api.md](docs/api.md)). Reinstalling only the
+`scheduled`, `views`, `bulk` (listed with verbs in [docs/api.md](docs/api.md)). Reinstalling only the
 core bundle leaves the UI without those resources.
 
 ## Permissions
@@ -257,6 +257,8 @@ All endpoints are resources under `/apps/aem-job-manager/content/dashboard/jcr:c
 | GET | `attestation.model.json` / `.csv` | Point-in-time access attestation (administrators) |
 | GET / POST | `quarantine` | List/read the Parked store (administrator); redrive or redact |
 | GET / POST | `scheduled.model.json` / `scheduled` | List one-shot schedules; `POST` cancels one |
+| GET / POST / DELETE | `views.json` | Shared filter views: list (viewer), save (operator), remove (creator or admin) |
+| GET / POST / DELETE | `bulk` | Background recovery batch: status, start (`202`), cancel |
 | POST | `action` | Stop / retry / remove / requeue / schedule one or more jobs; accepts `dryRun` and `requestId` |
 | POST | `elevation` | Open a break-glass write window (administrators) |
 | DELETE | `elevation` | Close the write window early (administrators) |
@@ -297,14 +299,13 @@ the day-one setup and [docs/testing.md](docs/testing.md) for what each suite pro
 
 ## Release and distribution
 
-- **GitHub Releases** carry the `all` zip and the core bundle. This is the supported way to install
-  the console into an AEM project or upload it manually.
-- **Maven Central** is the release target for the parent POM and the core bundle
-  (`io.github.rohithv16:aem-job-manager.core`) — see [docs/release.md](docs/release.md). It is not
-  published yet: the coordinates and the publishing workflow exist, the first upload happens with
-  the 1.0.0 release. Until then, install the bundle from a local build. Content packages are also
-  attached to the GitHub release because AEM projects normally consume a single `all` zip, not a
-  set of library jars.
+- **GitHub Releases** carry the `all` zip and its `SHA256SUMS` checksum. This is the supported way to
+  install the console into an AEM project or upload it manually.
+- **Maven Central** is the release target for the parent POM, the core bundle
+  (`io.github.rohithv16:aem-job-manager.core`) and the reactor's content packages — see
+  [docs/release.md](docs/release.md). It is not published yet: the coordinates and the publishing
+  workflow exist, the first upload happens with the 1.0.0 release. Until then, install the bundle
+  from a local build.
 - **GitHub Packages** can host snapshots if a team wants a Maven-repository dependency before a
   Central release.
 

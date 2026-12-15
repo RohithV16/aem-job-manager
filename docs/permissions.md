@@ -3,7 +3,12 @@
 ## Model
 
 Roles are derived from AEM group membership on the **request** resource resolver. There is no
-impersonation and no service-resolver shortcut for user-facing reads or writes.
+service-resolver shortcut for user-facing reads or writes. Impersonation is supported and recorded
+explicitly: when the IMS impersonator header is present, every audit row carries both
+`authenticatedAs` (the credential) and `effectiveUser` (the resolver identity) plus an `actor` of
+`<impersonator> as <effectiveUser>`; `blockWritesWhileImpersonating` (OSGi; annotation default
+`false`, but the shipped `config.author` configuration sets it to `true`) makes an impersonated session
+read-only.
 
 | Capability | Viewer | Operator | Administrator |
 | --- | --- | --- | --- |
@@ -133,8 +138,10 @@ publish) that creates:
 - four service users: `aem-job-manager-read`, `-write`, `-audit` and `-retention`, under
   `/home/users/system/aem-job-manager/<name>`
 - the stores under `/var/aem-job-manager`: `/audit`, `/metrics`, `/requests`, `/elevation`,
-  `/quarantine`, `/instances`. `/quarantine` holds the captured failure evidence; `/requests` holds
-  only the action idempotency records
+  `/bulk`, `/quarantine`, `/instances`, plus the shared-view store `/conf/aem-job-manager/views`.
+  `/quarantine` holds the captured failure evidence; `/requests` holds only the action idempotency
+  records; `/bulk` holds background recovery batch records; `/conf/aem-job-manager/views` holds
+  team-wide saved views
 - the ownership root `/conf/aem-job-manager/ownership`
 - `deny jcr:read` for `everyone` on `/apps/aem-job-manager`, then `allow jcr:read` for `everyone`
   on `clientlibs`, `components` and `content/dashboard`. The platform grants `jcr:read` on `/apps`
@@ -186,8 +193,8 @@ path, and the shipped repoinit gives each the minimum paths it needs:
 
 | Subservice | Used by | Can | Cannot |
 | --- | --- | --- | --- |
-| `aem-job-manager-read` | ownership and deployment profiles; readiness; the instance view | read `/conf/aem-job-manager`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances` | read the audit, requests, elevation or metrics trees; write anything |
-| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration | read/write those five subtrees (`jcr:write` + `jcr:nodeTypeManagement`, which Oak needs to create a node under a `sling:Folder`) | read or write the audit tree |
+| `aem-job-manager-read` | ownership and deployment profiles; readiness; the instance view | read `/conf/aem-job-manager`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances` | read the audit, requests, bulk, elevation or metrics trees; write anything |
+| `aem-job-manager-write` | quarantine, request store, bulk recovery, elevation record, metrics, instance registration, shared views | read/write `requests`, `bulk`, `elevation`, `quarantine`, `metrics`, `instances` and `/conf/aem-job-manager/views` (`jcr:write` + `jcr:nodeTypeManagement`, which Oak needs to create a node under a `sling:Folder`) | read or write the audit tree |
 | `aem-job-manager-audit` | appending an audit record | read, add child, node-type management and modify-properties on `/var/aem-job-manager/audit` | delete a node anywhere in the audit tree (`jcr:removeNode`/`jcr:removeChildNodes` denied), and reach any other path |
 | `aem-job-manager-retention` | the nightly retention task and the manual purge | `jcr:write` on the audit tree | append an audit record on the normal path (it is not used by `AuditServiceImpl.record`) |
 
@@ -235,19 +242,22 @@ the endpoint reports `versioned:false` with the reason it checked (`mix:versiona
 ## IMS binding and impersonation (F7.5)
 
 `allowedImsOrg` (plus optional `allowedEmailDomains`) is fail-closed: with an org configured, a
-mismatched claim is `403 IMS_ORG_DENIED`, a request with no claim is `403 IMS_CLAIM_MISSING`, and only
-`allowImsBypass` (logged at WARN on every use) lets a claim-less request through. Empty
-`allowedImsOrg` is the shipped default and means "not enforced", exactly the pre-F7.5 behaviour.
+mismatched claim is `403 IMS_ORG_DENIED` and a request with no claim is `403 IMS_CLAIM_MISSING`.
+`allowImsBypass` is a fixed `false` in this build (it is not an OSGi setting), so there is no
+bypass switch. Empty `allowedImsOrg` is the shipped default and means "not enforced", exactly the
+pre-F7.5 behaviour.
 
-**Trust boundary:** the console reads the claim from request headers (`x-ims-org`, `x-ims-email`,
-`x-ims-impersonator`, all configurable). That is only sound if the edge strips client-supplied
-copies; a request that reaches AEM directly can set them. Run the console behind the dispatcher with
-those headers cleaned, or leave the binding off.
+**Trust boundary:** the console reads the claim from fixed request headers (`x-ims-org`,
+`x-ims-email`, `x-ims-impersonator`; the header names are constants, not configuration). That is only
+sound if the edge strips client-supplied copies; a request that reaches AEM directly can set them.
+Run the console behind the dispatcher with those headers cleaned, or leave the binding off.
 
 Impersonation records **both** identities: `authenticatedAs` (the credential), `effectiveUser` (the
 resolver the request ran as), and an `actor` of the form `<impersonator> as <effectiveUser>`, so no
 row can be read as the impersonated user's own act. `blockWritesWhileImpersonating` makes an
-impersonated session read-only (reads, including the banner and the audit trail, still work).
+impersonated session read-only in the shipped configuration (the OSGi annotation default is `false`,
+but the shipped `config.author` configuration sets it to `true`); reads, including the banner and the
+audit trail, still work.
 
 
 ### Break-glass elevation
@@ -256,8 +266,9 @@ impersonated session read-only (reads, including the banner and the audit trail,
 window without editing configuration:
 
 - `POST …/api/elevation` with `{"reason": "...", "ticket": "CHG-1234", "minutes": 30}` grants writes
-  until `now + minutes`. The duration is clamped to at least 5 minutes and to
-  `min(240, maxElevationMinutes)`; `maxElevationMinutes` defaults to 120.
+  until `now + minutes`. The duration is clamped to at least 5 minutes and to `min(240, 120)`; the
+  build fixes the ceiling at 120 minutes (`maxElevationMinutes` is a constant in
+  `JobManagerSettings`, not an OSGi setting).
 - `elevationTicketPattern` (OSGi, empty by default) is an optional regular expression the ticket
   must match, for example `^(INC|CHG)-[0-9]+$`. A non-matching ticket is `400 TICKET_INVALID`; an
   invalid expression is logged and disables the check rather than breaking the settings component.
@@ -273,7 +284,9 @@ window without editing configuration:
   as "Writes on until 14:35 · admin" with a Disable action.
 - The grant lapses on its own; `ElevationExpiryTask` runs every five minutes, clears the record's
   properties (the node stays — deleting it would need a permission the service users must not hold)
-  and audits `EXPIRED`. A lapsed record is also refused on read, so a late task cannot extend it.
+  and audits `EXPIRED`. Early revoke writes only `revokedAt` (no `revokedBy` property; the audit row
+  names the caller) and audits `ELEVATION` INTENT/OK. A lapsed record is also refused on read, so a
+  late task cannot extend it.
 - `allowElevation: false` in the configuration makes the read-only switch a hard lock that nothing in
   the console can lift — use it where change control forbids in-console elevation.
 - Role: administrators only. The effective write mode is exposed as `capabilities.writable`; every

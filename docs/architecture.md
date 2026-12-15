@@ -93,9 +93,10 @@ documented as supported API for other bundles — in practice `PhaseLog`; see
 subservices reference them, not because they are a compatibility promise.
 
 Reads are GET through a model exporter; writes are POST (and, where the thing can be released,
-DELETE) through a resource-type servlet. There is no request filter on the API tree: the verb split
-is expressed in each endpoint's own registration, and the endpoint's servlet or exporter answers
-the request.
+DELETE) through a resource-type servlet. Routing has no filter-based dispatch: the verb split is
+expressed in each endpoint's own registration, and the endpoint's servlet or exporter answers the
+request. A request-scoped `RequestCorrelationFilter` only adds correlation headers, the access-log
+line and API metrics for this tree; it does not route requests.
 
 One pair is deliberately split: `security.ElevationService` (the interface) stays in `security` and
 `service.ElevationServiceImpl` lives with the implementations, because `RoleResolver` — in

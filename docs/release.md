@@ -5,13 +5,15 @@
 | Artifact | Coordinates | Where |
 | --- | --- | --- |
 | Parent POM | `io.github.rohithv16:aem-job-manager` | Maven Central |
-| Core bundle | `io.github.rohithv16:aem-job-manager.core` | Maven Central + GitHub |
-| All package | `io.github.rohithv16:aem-job-manager.all` (zip) | GitHub Releases; optional Central |
-| UI apps | `io.github.rohithv16:aem-job-manager.ui.apps` (zip) | GitHub / project dependency |
-| UI config | `io.github.rohithv16:aem-job-manager.ui.config` (zip) | GitHub / project dependency |
+| Core bundle | `io.github.rohithv16:aem-job-manager.core` | Maven Central |
+| All package | `io.github.rohithv16:aem-job-manager.all` (zip) | GitHub Releases (zip + `SHA256SUMS`); staged to Central when credentials exist |
+| UI apps | `io.github.rohithv16:aem-job-manager.ui.apps` (zip) | Maven Central reactor deploy when credentials exist; not a GitHub Release asset |
+| UI config | `io.github.rohithv16:aem-job-manager.ui.config` (zip) | Maven Central reactor deploy when credentials exist; not a GitHub Release asset |
 
-The supported install artifact is the **`all` zip**. Maven Central is used for the Java bundle and
-the parent POM so other AEM projects can compile against the API and inherit the build metadata.
+The supported install artifact is the **`all` zip**, attached to the GitHub Release with
+`SHA256SUMS`. Maven Central is used for the Java bundle and the parent POM (and the content packages
+when the whole reactor is deployed) so other AEM projects can depend on them; the release workflow
+does **not** attach the core jar or the content packages to the GitHub Release.
 
 ## Versioning
 
@@ -168,25 +170,29 @@ Maven uses (`which gpg`, `gpg --version`).
 
 ### Publishing content packages
 
-Maven Central is a Java library repository; AEM content packages are not the primary artifact. Two
-options:
+Maven Central is a Java library repository; AEM content packages are not the primary artifact. The
+release workflow:
 
-1. **Recommended:** attach the `all`, `ui.apps` and `ui.config` zips to the GitHub Release and let
-   consumers download or use a package dependency.
-2. If a team needs a Maven coordinate, deploy the `all` zip to an internal Nexus/Artifactory or
-   GitHub Packages, with `<type>zip</type>` and `<classifier>package</classifier>` in the consuming
-   POM.
+- attaches only `aem-job-manager.all-<version>.zip` and `SHA256SUMS` to the GitHub Release;
+- when `MAVEN_CENTRAL_USERNAME` is configured, deploys the whole reactor under the `release`
+  profile, so the parent POM, the core bundle (with sources/javadoc) and the content-package zips
+  are staged on the Central Portal.
+
+If a team needs a content-package coordinate from another repository, deploy the `all` zip to an
+internal Nexus/Artifactory or GitHub Packages, with `<type>zip</type>` and
+`<classifier>package</classifier>` in the consuming POM.
 
 ## GitHub Actions
 
-Three workflows, and the build happens **once**:
+Three workflows, with one full build per analysis run:
 
 - **`.github/workflows/sonarcloud.yml`** — the gate. Job *Build and analyze* runs
   `mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar`, so the full reactor
   (frontend `npm ci`, typecheck, Vitest, JaCoCo ratchet, ArchUnit, DTO contract) and the Sonar
   analysis come from the same build, then uploads the installable `all` zip. It runs on **pull
-  requests only**: a merge to `main` starts nothing, because the code it would rebuild was just
-  built and analysed on the PR, and `release.yml` gates every commit it pushes to `main`.
+  requests** (`opened`, `synchronize`, `reopened`), **pushes to `main`** and manual
+  **`workflow_dispatch`**; the `main` run keeps Sonar's default-branch quality gate current after a
+  merge. Its actions are pinned to full commit SHAs.
 - **`.github/workflows/release.yml`** — the release. One manual dispatch with a `bump` input gates,
   versions, publishes both channels and moves `main` on; a release never depends on a green PR run.
 - **`.github/workflows/deploy-site.yml`** — the static product site in `site/`, deployed to Vercel
@@ -202,17 +208,20 @@ name: SonarQube
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
 jobs:
   build:
     name: Build and analyze
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with: { fetch-depth: 0 }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '21' }
-      - uses: SonarSource/sonarqube-auth-action@v1.2
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with: { distribution: temurin, java-version: 25 }
+      - uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
         id: auth
       - run: >-
           mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
@@ -220,8 +229,10 @@ jobs:
           -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
 ```
 
-A release workflow should be `workflow_dispatch` only, with a `version` input, and should require
-the `central` credentials and GPG key as repository secrets. Never publish from a pull request.
+The release workflow is `workflow_dispatch` only, with a `bump` input (`patch`, `minor` or `major`)
+relative to the last `v*` tag; it computes the version, runs `mvn versions:set`, builds and tags, and
+requires the `central` credentials and GPG key as repository secrets. Never publish from a pull
+request.
 
 Required secrets for a Central release:
 
@@ -265,18 +276,20 @@ scripts/release-gate.sh --stage all       # the three in order, stopping at the 
 ```
 
 Each stage writes its own log to `target/release-gate/<stage>.log` and appends to
-`target/release-gate/stages.jsonl`. There is **no receipt mechanism between stages**: running
+`target/release-gate/stages.jsonl`; only `--stage all` resets `stages.jsonl`, so separate stage runs
+accumulate in one history. `target/release-gate/status.json` is written even when a stage fails.
+There is **no receipt mechanism between stages**: running
 `--stage all` is what guarantees the order, and `--stage publish` refuses a `-SNAPSHOT` when
-`AJM_PUBLISH=1`. The upload itself stays outside the script (`mvn -Prelease deploy`), because it
-needs the Central profile and the GPG key.
+`AJM_PUBLISH=1`. When `AJM_PUBLISH=1`, `--stage publish` performs the upload itself with
+`mvn -B -ntp -Prelease deploy`; without it, the stage only writes the manifest and stops.
 
 ### What each stage proves
 
 | Stage | Proves | Does not prove |
 | --- | --- | --- |
 | `build` | The reactor compiles and packages every module offline, and the analyser reports no warnings | That the SPA type-checks or its coverage gates pass |
-| `verify` | The SPA type-checks, Vitest coverage meets `vitest.config.ts`, no test is quarantined, the DTO fixture exists | That the Java suites ran — `build` does that |
-| `publish` | Artifacts, checksums and a manifest are produced; a `-SNAPSHOT` is refused when publishing | That a consumer can install them |
+| `verify` | The SPA type-checks, Vitest coverage meets `vitest.config.ts`, `ci/quarantine-list.sh` lists the quarantined tests (it always exits 0, so this is a listing, not a gate), the DTO fixture exists | That the Java suites ran — `build` does that |
+| `publish` | Artifacts, checksums and a manifest are produced; a `-SNAPSHOT` is refused when publishing; with `AJM_PUBLISH=1` it runs `mvn -Prelease deploy` | That a consumer can install them |
 
 The UI gates that need a browser (`npm run e2e`, axe, visual snapshots) are deliberately **not** in
 `mvn verify`: they need a running instance and a browser build. Run them before a release and paste

@@ -109,6 +109,11 @@ which of the 25 landed. `status` becomes `CANCELLED` with the count reached.
 The runner is in memory. A pod that dies mid-batch leaves a record in `RUNNING` state; nothing resumes
 it and nothing retries it automatically. `processed` is the honest count of what was applied, so the
 operator starts a new batch for the remainder (the failed-state filter makes that a two-click job).
+A `QUEUED` or `RUNNING` record older than two hours is marked `ABANDONED` by the hourly retention
+sweep (`status()` keeps returning the persisted `RUNNING` until that sweep runs), with a message that
+the pod recycled and the remaining jobs were not attempted, and becomes eligible for retention;
+submitting to a rejected/deactivated executor marks the record `FAILED` instead of leaving it
+`QUEUED`.
 
 This is deliberate: automatic resume would need a lease, a fencing token and a decision about
 at-most-once versus at-least-once for each action. The plan does not promise it, and the doc should
@@ -128,14 +133,17 @@ remote address. `BULK_DONE` is written by the runner itself, on its own thread, 
 the batch actually settles — a client that navigated away must still leave a row.
 
 Each chunk's own `JobControlService` rows carry the per-job INTENT and outcome. The batch id travels
-as the prefix of each row's request id (`<batchId>-<offset>`) and the caller's own `requestId` as the
-idempotency metadata, so a job's history shows which batch touched it.
+as the prefix of each row's request id (`<batchId>-<offset>`) and the caller's own `requestId` as
+`metadata.idempotencyKey` (the server's correlation id stays `metadata.requestId`), so a job's
+history shows which batch touched it without conflating the two ids.
 
 ## Retention
 
-Finished batch records are swept hourly by `RequestRetentionTask` (the same singleton that purges the
-idempotency store) once they are older than `auditRetentionDays`. A `QUEUED`/`RUNNING` record is never
-removed — it is the only evidence of what the batch was doing.
+Batch records are swept hourly by `RequestRetentionTask` (the same singleton that purges the
+idempotency store): finished records (`DONE`/`CANCELLED`/`FAILED`) once they are older than the
+retention window, and records left `QUEUED`/`RUNNING` once they have been stale for more than two
+hours (marked `ABANDONED` first) and are older than the retention window. A fresh `QUEUED`/`RUNNING`
+record is kept as the evidence of what the batch is doing.
 
 ## In the console
 
