@@ -26,5 +26,7 @@ class CsvTest {
         assertEquals("  text", Csv.cell("  text"));
         assertEquals("\"a,b\"", Csv.cell("a,b"));
         assertEquals("\"a\"\"b\"", Csv.cell("a\"b"));
+        assertEquals("   ", Csv.cell("   "));
+        assertEquals("'\u00A0=1", Csv.cell("\u00A0=1"));
     }
 }
