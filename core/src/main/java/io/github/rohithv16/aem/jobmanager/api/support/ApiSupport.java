@@ -49,6 +49,9 @@ public final class ApiSupport {
         // response header, the access log and an audit row carry the same value. The request filter
         // normally establishes it (with the response header); this call stays as an idempotent,
         // reuse-safe fallback for direct dispatches and tests.
+        if (request == null) {
+            throw ApiException.unauthorized();
+        }
         RequestCorrelation.begin(request, null);
         ResourceResolver resolver = request.getResourceResolver();
         String userId = resolver == null ? null : resolver.getUserID();
