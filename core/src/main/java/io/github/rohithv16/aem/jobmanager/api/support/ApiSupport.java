@@ -11,6 +11,7 @@ import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.api.resource.ResourceResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -49,7 +50,8 @@ public final class ApiSupport {
         // normally establishes it (with the response header); this call stays as an idempotent,
         // reuse-safe fallback for direct dispatches and tests.
         RequestCorrelation.begin(request, null);
-        String userId = request.getResourceResolver().getUserID();
+        ResourceResolver resolver = request.getResourceResolver();
+        String userId = resolver == null ? null : resolver.getUserID();
         if (userId == null || "anonymous".equals(userId)) {
             throw ApiException.unauthorized();
         }
