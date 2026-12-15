@@ -76,7 +76,7 @@
         <junit.version>5.14.5</junit.version>
         <mockito.version>5.25.0</mockito.version>
         <aem.mock.version>5.8.0</aem.mock.version>
-        <slf4j.test.version>1.0.1</slf4j.test.version>
+        <slf4j.test.version>1.2.0</slf4j.test.version>
         <archunit.version>1.5.1</archunit.version>
         <jsonassert.version>1.5.3</jsonassert.version>
 
