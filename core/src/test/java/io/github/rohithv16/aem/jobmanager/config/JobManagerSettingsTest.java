@@ -12,6 +12,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -104,6 +105,30 @@ class JobManagerSettingsTest {
         assertEquals("aem-job-manager-retention", settings.retentionSubservice());
         assertTrue(settings.allowedEmailDomains().isEmpty());
         assertFalse(settings.allowImsBypass());
+    }
+
+    @Test
+    void missingUpgradeKeysInvalidTicketPatternAndPlaceholdersAreHandled() {
+        JobManagerSettings missing = settings(Map.of());
+        assertTrue(missing.topicPrefixesAbsent());
+        assertTrue(missing.ootbOperationsAbsent());
+
+        JobManagerSettings placeholders = settings(cfg(
+                "environmentId", "$[env:A]", "regionId", "$[env:B]"));
+        assertEquals("$[env:A]", placeholders.environmentId());
+
+        JobManagerSettings invalid = settings(cfg("elevationTicketPattern", "["));
+        assertNotNull(invalid.elevationTicketPattern(),
+                "an invalid ticket pattern must fail closed rather than switch the check off");
+    }
+
+    @Test
+    void malformedTopicRulesAreDroppedRatherThanMatchingEverything() {
+        Map<String, Set<String>> rules = JobManagerSettings.parseTopicRules(
+                new String[] {null, " ", "|group", "prefix|", " |group", "prefix| , ",
+                        "com/acme|operators"});
+
+        assertEquals(Map.of("com/acme", Set.of("operators")), rules);
     }
 
     @Test
