@@ -8,6 +8,7 @@ import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
+import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
 import org.apache.sling.api.resource.Resource;
@@ -21,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -45,6 +47,7 @@ class QueueCsvServletHarnessTest {
 
     private ConsoleContext console;
     private QueueHealthService queues;
+    private TopicCatalog catalog;
 
     @BeforeEach
     void setUp() {
@@ -59,7 +62,37 @@ class QueueCsvServletHarnessTest {
         when(queues.board()).thenReturn(board());
         context.registerService(QueueHealthService.class, queues);
 
+        catalog = mock(TopicCatalog.class);
+        context.registerService(TopicCatalog.class, catalog);
+
         context.registerInjectActivateService(new QueueCsvServlet());
+    }
+
+    @Test
+    void theCsvBoardOmitsHiddenAndOutOfScopeQueuesForAScopedCaller() throws Exception {
+        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("viewer", true,
+                false, false, false, false, false, false, true, false, List.of("com/payments/")));
+        when(catalog.isHidden("com/secret/hidden")).thenReturn(true);
+        QueueHealthService.Board board = new QueueHealthService.Board("2026-12-11T00:00:00Z",
+                "PASS", 300_000L, 50, false, List.of(
+                        row("payments-queue", List.of("com/payments/import", "com/hr/import",
+                                "com/secret/hidden")),
+                        row("hr-queue", List.of("com/hr/import")),
+                        row("default", List.of("*"))),
+                List.of(), false, 0L, 180_000L, 4L);
+        when(queues.board()).thenReturn(board);
+
+        Resource resource = context.create().resource(
+                "/content/aem-job-manager/dashboard/jcr:content/api/queue-scoped",
+                "sling:resourceType", ApiResources.QUEUE);
+
+        var response = ServletHarness.invoke(context, resource, "GET", "csv");
+
+        assertEquals(200, response.getStatus());
+        String output = response.getOutputAsString();
+        assertTrue(output.contains("payments-queue"), output);
+        assertFalse(output.contains("hr-queue"), output);
+        assertFalse(output.contains("default"), output);
     }
 
     @Test
@@ -107,12 +140,15 @@ class QueueCsvServletHarnessTest {
     }
 
     private static QueueHealthService.Board board() {
+        return new QueueHealthService.Board("2026-12-11T00:00:00Z", "PASS", 300_000L, 50, false,
+                List.of(row("acme/ingest", List.of("com/acme/ingest"))), List.of(), false, 0L,
+                180_000L, 4L);
+    }
+
+    private static QueueHealthService.QueueRow row(String name, List<String> topics) {
         QueueHealthService.Slo slo = new QueueHealthService.Slo(300_000L, "PASS", 3, 0,
                 0.0, 0.0, 3, 3);
-        QueueHealthService.QueueRow row = new QueueHealthService.QueueRow("acme/ingest", 2, 1,
-                List.of("com/acme/ingest"), false, 12.0, 30.0, 1_000L, 4_000L, 9_000L, 2_500L,
-                null, false, false, null, 4, slo, true);
-        return new QueueHealthService.Board("2026-12-11T00:00:00Z", "PASS", 300_000L, 50, false,
-                List.of(row), List.of(), false, 0L, 180_000L, 4L);
+        return new QueueHealthService.QueueRow(name, 2, 1, topics, false, 12.0, 30.0, 1_000L,
+                4_000L, 9_000L, 2_500L, null, false, false, null, 4, slo, true);
     }
 }

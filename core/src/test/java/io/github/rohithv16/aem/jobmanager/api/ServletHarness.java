@@ -95,8 +95,12 @@ public final class ServletHarness {
         if (property instanceof String[] array) {
             return Arrays.asList(array).contains(value);
         }
+        // Sling reads the property as a String[], and DS turns a single string into a one-element
+        // array. Splitting on commas here would make `"sling.servlet.methods=POST,DELETE"` look like
+        // two verbs in the harness while the container registers neither — which is exactly how the
+        // elevation endpoint shipped unreachable. One entry per verb, and the harness matches it.
         if (property instanceof String text) {
-            return Arrays.asList(text.split(",")).contains(value);
+            return text.equals(value);
         }
         return false;
     }

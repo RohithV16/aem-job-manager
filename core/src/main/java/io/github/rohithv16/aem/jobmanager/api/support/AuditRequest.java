@@ -108,16 +108,9 @@ public final class AuditRequest {
     }
 
     private static String escape(String value) {
-        if (value == null) {
-            return "";
-        }
-        String safe = value.replace('\r', ' ').replace('\n', ' ');
-        if (!safe.isEmpty() && "=+-@".indexOf(safe.charAt(0)) >= 0) {
-            safe = "'" + safe;
-        }
-        String escaped = safe.replace("\"", "\"\"");
-        return escaped.contains(",") || escaped.contains("\"") || escaped.contains("\n")
-                ? "\"" + escaped + "\"" : escaped;
+        // One escaped-cell implementation for every export: the audit CSV uses the shared writer so
+        // a leading tab or carriage return is neutralised the same way as = + - @.
+        return Csv.cell(value);
     }
 
     private static LocalDate date(SlingHttpServletRequest request, String name, LocalDate fallback) {

@@ -2,6 +2,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
+import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
@@ -114,7 +115,12 @@ public class JobControlServiceImpl implements JobControlService {
         List<JobDtos.ActionPlanItem> items = new ArrayList<>();
         for (String jobId : jobIds) {
             Job job = jobManager.getJobById(jobId);
-            if (job == null || catalog.isHidden(job.getTopic())) {
+            // A scoped caller must not be able to probe another team's job through the reason code
+            // or the state fields a plan reports: an out-of-scope job is indistinguishable from a
+            // missing one (NOT_FOUND with no state), exactly as the detail read does.
+            boolean outOfScope = capabilities != null
+                    && !TopicPolicy.allows(capabilities.topicPrefixes(), job == null ? null : job.getTopic());
+            if (job == null || catalog.isHidden(job.getTopic()) || outOfScope) {
                 items.add(new JobDtos.ActionPlanItem(jobId, action.name(), false,
                         JobActionPolicy.NOT_FOUND, null, null));
                 continue;
@@ -159,7 +165,7 @@ public class JobControlServiceImpl implements JobControlService {
         }
 
         String requestId = requestId(request.requestId());
-        String fingerprint = fingerprint(action, jobIds, reason);
+        String fingerprint = fingerprint(action, jobIds, reason, context.actor(), capabilities);
         Instant scheduledAt = scheduledAt(action, request.at());
         // Items an earlier, interrupted attempt of this same request already applied. A stale claim
         // is re-claimed in place and carries these markers, so a retry never re-executes a stop or
@@ -332,8 +338,12 @@ public class JobControlServiceImpl implements JobControlService {
                     "The job is no longer available.", null, false, reason, context, started,
                     JobActionPolicy.NOT_FOUND, null, false));
         }
-        if (catalog.isHidden(job.getTopic())) {
-            return new Prepared(job, finish(action.name(), jobId, job, "NOT_FOUND",
+        // A scoped caller must not be able to probe another team's job through its existence, state
+        // or message: an out-of-scope job is indistinguishable from a missing one, as in plan().
+        boolean outOfScope = capabilities != null
+                && !TopicPolicy.allows(capabilities.topicPrefixes(), job.getTopic());
+        if (catalog.isHidden(job.getTopic()) || outOfScope) {
+            return new Prepared(null, finish(action.name(), jobId, null, "NOT_FOUND",
                     "The job is not available in this console.", null, false, reason, context,
                     started, JobActionPolicy.NOT_FOUND, null, false));
         }
@@ -802,8 +812,14 @@ public class JobControlServiceImpl implements JobControlService {
     }
 
     /** Identifies the request a requestId belongs to, so a reused id is refused rather than replayed. */
-    private static String fingerprint(JobActionPolicy.Action action, List<String> jobIds, String reason) {
-        String canonical = action.name() + "|" + new TreeSet<>(jobIds) + "|" + reason;
+    private static String fingerprint(JobActionPolicy.Action action, List<String> jobIds, String reason,
+                                      String actor, JobDtos.Capabilities capabilities) {
+        List<String> prefixes = capabilities == null ? null : capabilities.topicPrefixes();
+        String scope = prefixes == null
+                ? "<unrestricted>"
+                : "scoped:" + String.join(",", new TreeSet<>(prefixes));
+        String canonical = action.name() + "|" + new TreeSet<>(jobIds) + "|" + reason
+                + "|" + (actor == null ? "" : actor) + "|" + scope;
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(canonical.getBytes(StandardCharsets.UTF_8));

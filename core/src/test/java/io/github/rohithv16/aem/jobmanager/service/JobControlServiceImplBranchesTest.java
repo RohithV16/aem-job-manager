@@ -22,6 +22,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -142,6 +143,25 @@ class JobControlServiceImplBranchesTest {
     }
 
     @Test
+    void aScopedPlanReportsAnOutOfScopeJobAsNotFoundWithNoState() {
+        Job job = job(JOB_ID, Job.JobState.ERROR);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(job);
+        when(catalog.isHidden(any())).thenReturn(false);
+        JobDtos.Capabilities scoped = new JobDtos.Capabilities("operator", true, true, true,
+                false, true, false, false, false, true, List.of("com/payments/"));
+
+        JobDtos.ActionPlan plan = service.plan(request("RETRY", List.of(JOB_ID), null), scoped);
+
+        JobDtos.ActionPlanItem item = plan.items().get(0);
+        assertFalse(item.allowed());
+        assertEquals(JobActionPolicy.NOT_FOUND, item.reason(),
+                "a scoped caller must not be able to probe another team's job");
+        assertEquals(null, item.previousState(), "the job's state is not leaked");
+        assertEquals(null, item.slingState(), "the raw state is not leaked");
+        assertTrue(events.isEmpty(), "a plan writes no audit row");
+    }
+
+    @Test
     void aPolicyRefusalIsCarriedIntoThePlanItemWithItsReasonCode() {
         Job active = job(JOB_ID, Job.JobState.ACTIVE);
         when(jobManager.getJobById(JOB_ID)).thenReturn(active);
@@ -240,6 +260,43 @@ class JobControlServiceImplBranchesTest {
 
         assertEquals(409, failure.status());
         assertEquals("REQUEST_ID_REUSED", failure.code());
+    }
+
+    @Test
+    void aRequestFingerprintIsBoundToTheActorAndTopicScope() {
+        Job failed = job(JOB_ID, Job.JobState.ERROR);
+        Job retried = job("job-2", Job.JobState.QUEUED);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
+        when(jobManager.retryJobById(JOB_ID)).thenReturn(retried);
+        JobDtos.Capabilities payments = new JobDtos.Capabilities("operator", true, true, true,
+                false, true, false, false, false, true, List.of("com/payments/"));
+
+        service.execute(request("RETRY", List.of(JOB_ID), "a reason", UUID), admin(),
+                new JobControlService.AuditContext("alice", "admin", "127.0.0.1", "junit",
+                        "corr-1", UUID));
+        String aliceAdmin = store.lastFingerprint;
+
+        service.execute(request("RETRY", List.of(JOB_ID), "a reason", UUID), admin(),
+                new JobControlService.AuditContext("bob", "admin", "127.0.0.1", "junit",
+                        "corr-1", UUID));
+        String bobAdmin = store.lastFingerprint;
+        assertNotEquals(aliceAdmin, bobAdmin, "a different actor must not replay the same requestId");
+
+        service.execute(request("RETRY", List.of(JOB_ID), "a reason", UUID), payments,
+                new JobControlService.AuditContext("alice", "operator", "127.0.0.1", "junit",
+                        "corr-1", UUID));
+        String alicePayments = store.lastFingerprint;
+        assertNotEquals(aliceAdmin, alicePayments,
+                "a differently scoped caller must not replay the same requestId");
+
+        store.claimGranted = false;
+        store.entry = new ActionRequestStore.Entry("COMPLETED", aliceAdmin, 0L, null);
+        ApiException reused = assertThrows(ApiException.class, () -> service.execute(
+                request("RETRY", List.of(JOB_ID), "a reason", UUID), admin(),
+                new JobControlService.AuditContext("bob", "admin", "127.0.0.1", "junit",
+                        "corr-1", UUID)));
+        assertEquals("REQUEST_ID_REUSED", reused.code(),
+                "another operator's requestId must be refused rather than replayed");
     }
 
     @Test
@@ -571,6 +628,7 @@ class JobControlServiceImplBranchesTest {
         private boolean markedIncomplete;
         private boolean abandoned;
         private Entry entry;
+        private String lastFingerprint;
         private final Set<String> applied = new java.util.LinkedHashSet<>();
 
         @Override
@@ -584,6 +642,7 @@ class JobControlServiceImplBranchesTest {
             if (claimFails) {
                 throw new IllegalStateException("store down");
             }
+            this.lastFingerprint = fingerprint;
             return claimGranted;
         }
 

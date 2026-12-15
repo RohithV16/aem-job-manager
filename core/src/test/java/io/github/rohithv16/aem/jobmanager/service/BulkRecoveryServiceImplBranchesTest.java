@@ -193,13 +193,88 @@ class BulkRecoveryServiceImplBranchesTest {
                 "status", "DONE", "createdAt", new java.util.Date(1_000L),
                 "finishedAt", new java.util.Date(2_000L));
         context.create().resource(BulkRecoveryService.BASE_PATH + "/1700000000001-bbbbbb",
-                "status", "RUNNING", "createdAt", new java.util.Date(1_000L));
+                "status", "RUNNING", "createdAt", new java.util.Date(System.currentTimeMillis()));
 
         int removed = service.purgeOlderThan(3_600_000L);
 
         assertEquals(1, removed);
         assertNull(service.status("1700000000000-aaaaaa"), "the finished record is gone");
-        assertNotNull(service.status("1700000000001-bbbbbb"), "a running batch is never removed");
+        JobDtos.BulkStatus running = service.status("1700000000001-bbbbbb");
+        assertNotNull(running, "a fresh running batch is never removed");
+        assertEquals("RUNNING", running.status());
+    }
+
+    @Test
+    void anAbandonedRunningRecordIsMarkedAbandonedAfterTwoHours() {
+        long created = System.currentTimeMillis() - 3 * 3_600_000L;
+        context.create().resource(BulkRecoveryService.BASE_PATH + "/1700000000002-cccccc",
+                "status", "RUNNING", "createdAt", new java.util.Date(created));
+        context.create().resource(BulkRecoveryService.BASE_PATH + "/1700000000003-dddddd",
+                "status", "QUEUED", "createdAt", new java.util.Date(created));
+
+        int removed = service.purgeOlderThan(90L * 86_400_000L);
+
+        assertEquals(0, removed, "within retention the record is kept as evidence");
+        assertEquals("ABANDONED", service.status("1700000000002-cccccc").status());
+        assertEquals("ABANDONED", service.status("1700000000003-dddddd").status());
+        assertTrue(service.status("1700000000002-cccccc").message().contains("recycled"));
+    }
+
+    @Test
+    void aRunningBatchUpdatedAfterItsFirstWriteIsNotMarkedAbandoned() {
+        long old = System.currentTimeMillis() - 3 * 3_600_000L;
+        String id = "1700000000005-ffffff";
+        context.create().resource(BulkRecoveryService.BASE_PATH + "/" + id,
+                "status", "RUNNING", "createdAt", new java.util.Date(old),
+                "updated", new java.util.Date(old));
+
+        assertTrue(service.cancel(id), "cancelling writes an update to the record");
+        int removed = service.purgeOlderThan(90L * 86_400_000L);
+
+        assertEquals(0, removed, "within retention the record is kept as evidence");
+        JobDtos.BulkStatus running = service.status(id);
+        assertNotNull(running);
+        assertEquals("RUNNING", running.status(),
+                "the update advanced lastActivity, so a live batch is not reaped as ABANDONED");
+    }
+
+    @Test
+    void anAbandonedNonTerminalRecordOlderThanRetentionAgesOut() {
+        long created = System.currentTimeMillis() - 40L * 86_400_000L;
+        context.create().resource(BulkRecoveryService.BASE_PATH + "/1700000000004-eeeeee",
+                "status", "RUNNING", "createdAt", new java.util.Date(created));
+
+        int removed = service.purgeOlderThan(30L * 86_400_000L);
+
+        assertEquals(1, removed, "a non-terminal record past retention must not live forever");
+        assertNull(service.status("1700000000004-eeeeee"));
+    }
+
+    @Test
+    void anExecutorRejectionMarksTheNewRecordFailed() throws Exception {
+        BulkRecoveryServiceImpl rejecting = new BulkRecoveryServiceImpl() {
+            @Override
+            void submit(Runnable task) {
+                throw new java.util.concurrent.RejectedExecutionException("executor shut down");
+            }
+        };
+        set(rejecting, "settings", settings);
+        set(rejecting, "resolverFactory", factory());
+        set(rejecting, "control", control);
+        set(rejecting, "audit", audit);
+        set(rejecting, "elevation", elevation);
+        try {
+            JobDtos.BulkStatus status = rejecting.start(
+                    request("RETRY", List.of("job-1")), admin(), "alice");
+
+            assertEquals(BulkRecoveryServiceImpl.FAILED, status.status());
+            assertEquals(BulkRecoveryServiceImpl.FAILED, rejecting.status(status.id()).status());
+            assertNotNull(rejecting.status(status.id()).finishedAt());
+            org.mockito.Mockito.verify(control, org.mockito.Mockito.never())
+                    .execute(any(), any(), any());
+        } finally {
+            rejecting.deactivate();
+        }
     }
 
     @Test
@@ -280,10 +355,14 @@ class BulkRecoveryServiceImplBranchesTest {
     }
 
     private void set(String field, Object value) {
+        set(service, field, value);
+    }
+
+    private static void set(Object target, String field, Object value) {
         try {
             Field declared = BulkRecoveryServiceImpl.class.getDeclaredField(field);
             declared.setAccessible(true);
-            declared.set(service, value);
+            declared.set(target, value);
         } catch (ReflectiveOperationException exception) {
             throw new IllegalStateException(exception);
         }

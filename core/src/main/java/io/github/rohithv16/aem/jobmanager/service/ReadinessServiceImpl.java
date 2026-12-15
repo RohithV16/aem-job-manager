@@ -62,6 +62,8 @@ public class ReadinessServiceImpl implements ReadinessService {
             checks.add(prefixes());
             checks.add(ownership());
             checks.add(environmentCheck());
+            checks.add(ticketPattern());
+            checks.add(relayLinks());
             checks.add(topology(service));
             checks.add(versions(service));
         } catch (RuntimeException exception) {
@@ -308,6 +310,38 @@ public class ReadinessServiceImpl implements ReadinessService {
                     identity.detail() + " Set environmentId to attribute audit rows and exports to one environment.");
         }
         return Check.pass("environment", "Environment identity", identity.detail());
+    }
+
+    /** SEC-04: a configured ticket regex that does not compile disables the check; say so. */
+    private Check ticketPattern() {
+        String raw = settings.elevationTicketPatternRaw();
+        if (raw == null || raw.isBlank()) {
+            return Check.skip("ticketPattern", "Elevation ticket pattern",
+                    "No elevation ticket pattern is configured; the ticket check is off.");
+        }
+        if (settings.elevationTicketPattern() != null) {
+            return Check.pass("ticketPattern", "Elevation ticket pattern",
+                    "The configured elevation ticket pattern compiles.");
+        }
+        return Check.warn("ticketPattern", "Elevation ticket pattern",
+                "The configured elevation ticket pattern (" + raw.length()
+                        + " characters) does not compile as a regular expression, so the ticket check is disabled.",
+                "Fix or clear elevationTicketPattern in the AEM Job Manager configuration.");
+    }
+
+    /** SEC-16: notification links need a configured absolute console URL (no Host fallback). */
+    private Check relayLinks() {
+        if (!settings.relayEnabled()) {
+            return Check.skip("relayLinks", "Notification console URL",
+                    "Outbound notifications are disabled; no console link is needed.");
+        }
+        String url = settings.relayConsoleUrl();
+        if (url == null || url.isBlank()) {
+            return Check.warn("relayLinks", "Notification console URL",
+                    "relayEnabled is true but relayConsoleUrl is blank, so notifications omit the console link.",
+                    "Set relayConsoleUrl to the absolute console URL for this environment.");
+        }
+        return Check.pass("relayLinks", "Notification console URL", "Notifications link to " + url.trim() + ".");
     }
 
     private Check topology(ResourceResolver service) {

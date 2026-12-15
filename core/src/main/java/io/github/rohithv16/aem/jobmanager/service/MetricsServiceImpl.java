@@ -234,13 +234,13 @@ public class MetricsServiceImpl implements MetricsService {
     }
 
     private Resource ensurePath(ResourceResolver resolver, String path) throws Exception {
-        Resource existing = resolver.getResource(path);
-        if (existing != null) {
-            return existing;
+        Resource current = resolver.getResource(path);
+        if (current != null) {
+            return current;
         }
         java.util.Deque<String> missing = new java.util.ArrayDeque<>();
         String parentPath = path;
-        Resource current = null;
+        Resource parent = null;
         while (true) {
             int slash = parentPath.lastIndexOf('/');
             if (slash <= 0) {
@@ -248,16 +248,30 @@ public class MetricsServiceImpl implements MetricsService {
             }
             missing.addFirst(parentPath.substring(slash + 1));
             parentPath = parentPath.substring(0, slash);
-            current = resolver.getResource(parentPath);
-            if (current != null) {
+            parent = resolver.getResource(parentPath);
+            if (parent != null) {
                 break;
             }
         }
         for (String segment : missing) {
-            current = resolver.create(current, segment,
-                    Map.of(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED));
+            String segmentPath = parentPath + "/" + segment;
+            Resource child = resolver.getResource(segmentPath);
+            if (child == null) {
+                try {
+                    child = resolver.create(parent, segment,
+                            Map.of(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED));
+                } catch (org.apache.sling.api.resource.PersistenceException exception) {
+                    // Another writer created the same path between our read and create.
+                    child = resolver.getResource(segmentPath);
+                    if (child == null) {
+                        throw exception;
+                    }
+                }
+            }
+            parent = child;
+            parentPath = segmentPath;
         }
-        return current;
+        return parent;
     }
 
     private ResourceResolver serviceResolver() {

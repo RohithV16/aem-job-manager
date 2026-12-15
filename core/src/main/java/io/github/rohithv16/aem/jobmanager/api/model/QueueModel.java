@@ -6,7 +6,10 @@ import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.service.QueueBoardScoping;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
+import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.models.annotations.Exporter;
@@ -46,14 +49,18 @@ public class QueueModel {
     @OSGiService
     private QueueHealthService queues;
 
+    @OSGiService
+    private TopicCatalog catalog;
+
     private Map<String, Object> data = Map.of();
 
     @PostConstruct
     private void initialize() {
         ApiSupport.noStore(response);
         try {
-            ApiSupport.requireView(request, context);
-            QueueHealthService.Board board = queues.board();
+            JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
+            QueueHealthService.Board board = QueueBoardScoping.scope(queues.board(), capabilities,
+                    catalog);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("generatedAt", board.generatedAt());
             body.put("sloMs", board.sloMs());

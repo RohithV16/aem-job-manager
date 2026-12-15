@@ -156,6 +156,24 @@ class ApiSupportTest {
     // --- handle -----------------------------------------------------------------------------------
 
     @Test
+    void anErrorResponseCarriesNoStore() throws Exception {
+        ApiSupport.writeError(response, new ApiException(403, "READ_ONLY", "read-only"));
+        verify(response).setHeader("Cache-Control", "no-store, private");
+    }
+
+    @Test
+    void consoleUrlReturnsOnlyTheConfiguredValueAndNeverTheHostHeader() {
+        when(settings.relayConsoleUrl()).thenReturn("");
+        when(request.getHeader("Host")).thenReturn("evil.example");
+        assertNull(ApiSupport.consoleUrl(request, context),
+                "a blank relayConsoleUrl must not fall back to the Host header");
+
+        when(settings.relayConsoleUrl()).thenReturn("  https://console.example/apps.html  ");
+        assertEquals("https://console.example/apps.html",
+                ApiSupport.consoleUrl(request, context));
+    }
+
+    @Test
     void anApiExceptionIsRenderedWithItsOwnStatusAndCodeAndNothingIsLoggedAsAFailure() throws Exception {
         ApiSupport.handle(response, new ApiException(409, "CONFLICT", "already running"));
 

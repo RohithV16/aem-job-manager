@@ -53,6 +53,14 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
     public static final String DONE = "DONE";
     public static final String CANCELLED = "CANCELLED";
     public static final String FAILED = "FAILED";
+    /** A non-terminal batch whose pod stopped updating it for longer than the reaper window. */
+    public static final String ABANDONED = "ABANDONED";
+
+    /** A RUNNING/QUEUED batch with no update for this long is reaped as ABANDONED. */
+    static final long ABANDONED_AFTER_MS = 2 * 3_600_000L;
+
+    private static final String ABANDONED_MESSAGE =
+            "The pod running this batch recycled; the remaining jobs were not attempted.";
 
     /** Stable refusal codes: the servlet maps each to its own HTTP status and message. */
     public static final String ACTION_UNSUPPORTED = BulkRecoveryService.ACTION_UNSUPPORTED;
@@ -146,9 +154,29 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
         }
         String reason = request.reason();
         String requestId = request.requestId();
-        executor.execute(() -> run(id, action, ids, reason, requestId, capabilities, createdBy));
+        try {
+            submit(() -> run(id, action, ids, reason, requestId, capabilities, createdBy));
+        } catch (java.util.concurrent.RejectedExecutionException exception) {
+            // The executor is shut down (typically during bundle deactivation). The record must
+            // not stay QUEUED forever pretending it will run.
+            LOG.warn("Bulk batch {} could not be scheduled on this instance", id, exception);
+            String message = "The batch could not be scheduled on this instance.";
+            Map<String, Object> failed = new LinkedHashMap<>();
+            failed.put(PROP_STATUS, FAILED);
+            failed.put("message", message);
+            failed.put("finishedAt", Date.from(Instant.now()));
+            update(id, failed);
+            long finishedAt = System.currentTimeMillis();
+            return new JobDtos.BulkStatus(id, action, FAILED, ids.size(), 0, 0, 0, 0, createdBy,
+                    createdAt, finishedAt, message);
+        }
         return new JobDtos.BulkStatus(id, action, QUEUED, ids.size(), 0, 0, 0, 0, createdBy,
                 createdAt, null, null);
+    }
+
+    /** Test seam: submit one batch task. */
+    void submit(Runnable task) {
+        executor.execute(task);
     }
 
     // --- status and cancel -----------------------------------------------------------------------
@@ -192,7 +220,9 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
 
     @Override
     public int purgeOlderThan(long maxAgeMillis) {
-        long cutoff = System.currentTimeMillis() - Math.max(0L, maxAgeMillis);
+        long now = System.currentTimeMillis();
+        long cutoff = now - Math.max(0L, maxAgeMillis);
+        long abandonedCutoff = now - ABANDONED_AFTER_MS;
         Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(
                 resolverFactory, settings.writeSubservice());
         if (opened.isEmpty()) {
@@ -204,12 +234,53 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
             if (parent == null) {
                 return 0;
             }
+            // Collect while the iterator is live; mutate/delete afterwards so a commit (or a node
+            // removal) cannot invalidate the getChildren() iterator mid-sweep.
+            List<String> remove = new ArrayList<>();
+            boolean changed = false;
             for (Resource child : parent.getChildren()) {
-                if (removable(child, cutoff)) {
+                ValueMap values = child.getValueMap();
+                String status = values.get(PROP_STATUS, "");
+                long last = lastActivity(values);
+                Date finished = values.get("finishedAt", Date.class);
+                if (QUEUED.equals(status) || RUNNING.equals(status)) {
+                    if (last > 0 && last < abandonedCutoff) {
+                        ModifiableValueMap map = child.adaptTo(ModifiableValueMap.class);
+                        if (map != null) {
+                            map.put(PROP_STATUS, ABANDONED);
+                            map.put("message", ABANDONED_MESSAGE);
+                            map.put("finishedAt", new Date(last));
+                            map.put("updated", new Date(now));
+                            changed = true;
+                            status = ABANDONED;
+                            finished = new Date(last);
+                        }
+                    } else {
+                        // Non-terminal and not yet abandoned; still age out if the retention window
+                        // is shorter than the abandonment window.
+                        if (last > 0 && last < cutoff) {
+                            remove.add(child.getPath());
+                        }
+                        continue;
+                    }
+                }
+                if (!isTerminal(status)) {
+                    continue;
+                }
+                long at = finished != null ? finished.getTime() : last;
+                if (at > 0 && at < cutoff) {
+                    remove.add(child.getPath());
+                }
+            }
+            for (String path : remove) {
+                Resource child = resolver.getResource(path);
+                if (child != null) {
                     resolver.delete(child);
-                    resolver.commit();
                     removed++;
                 }
+            }
+            if (changed || removed > 0) {
+                resolver.commit();
             }
         } catch (PersistenceException | RuntimeException exception) {
             LOG.warn("Bulk batch retention failed after {} record(s)", removed, exception);
@@ -217,16 +288,19 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
         return removed;
     }
 
-    /** A finished record older than the cutoff; a running batch is never removed. */
-    private static boolean removable(Resource node, long cutoff) {
-        ValueMap values = node.getValueMap();
-        String status = values.get(PROP_STATUS, "");
-        if (!DONE.equals(status) && !CANCELLED.equals(status) && !FAILED.equals(status)) {
-            return false;
+    private static boolean isTerminal(String status) {
+        return DONE.equals(status) || CANCELLED.equals(status) || FAILED.equals(status)
+                || ABANDONED.equals(status);
+    }
+
+    /** Last observed activity: the updated stamp when written, else creation. */
+    private static long lastActivity(ValueMap values) {
+        Date updated = values.get("updated", Date.class);
+        if (updated != null) {
+            return updated.getTime();
         }
-        Date finished = values.get("finishedAt", Date.class);
-        long at = finished == null ? values.get("createdAt", 0L) : finished.getTime();
-        return at > 0 && at < cutoff;
+        Date created = values.get("createdAt", Date.class);
+        return created == null ? 0L : created.getTime();
     }
 
     /** The record path for an id the caller supplied, or null when the id is not one we minted. */
@@ -517,6 +591,9 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
                 return false;
             }
             map.putAll(values);
+            // Every progress/cancel update advances lastActivity, so a long-running batch is not
+            // reaped as ABANDONED while its runner is still writing chunks.
+            map.put("updated", Date.from(Instant.now()));
             resolver.commit();
             return true;
         } catch (PersistenceException | RuntimeException exception) {

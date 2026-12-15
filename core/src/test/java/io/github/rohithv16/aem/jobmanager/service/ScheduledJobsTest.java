@@ -148,6 +148,21 @@ class ScheduledJobsTest {
     }
 
     @Test
+    void aScopedViewerSeesOnlyTheSchedulesInTheirTopicPrefixes() {
+        ScheduledJobInfo payments = info("com/payments/import", new Date(1_000L), 0);
+        ScheduledJobInfo hr = info("com/hr/import", new Date(2_000L), 0);
+        when(jobManager.getScheduledJobs()).thenReturn(List.of(payments, hr));
+
+        JobDtos.ScheduledPage page = scheduledJobs.listPage(List.of("com/payments/"));
+
+        assertEquals(List.of("com/payments/import"),
+                page.items().stream().map(JobDtos.ScheduledJob::topic).toList(),
+                "a schedule for another team's topic must not leak through the page");
+        assertEquals(0, page.filteredOut(),
+                "an out-of-scope schedule is omitted silently, not counted");
+    }
+
+    @Test
     void listIsThePageItems() {
         ScheduledJobInfo info = info("com/acme/import", new Date(), 0);
         when(jobManager.getScheduledJobs()).thenReturn(List.of(info));

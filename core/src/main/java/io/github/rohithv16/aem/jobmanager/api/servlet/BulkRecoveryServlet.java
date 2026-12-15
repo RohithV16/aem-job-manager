@@ -41,7 +41,9 @@ import java.util.Map;
  */
 @Component(service = Servlet.class, property = {
         "sling.servlet.resourceTypes=" + ApiResources.BULK,
-        "sling.servlet.methods=GET,POST,DELETE",
+        "sling.servlet.methods=GET",
+        "sling.servlet.methods=POST",
+        "sling.servlet.methods=DELETE",
         "sling.servlet.description=AEM Job Manager - background bulk recovery"
 })
 public class BulkRecoveryServlet extends ApiServlet {
@@ -80,7 +82,9 @@ public class BulkRecoveryServlet extends ApiServlet {
             metadata.put("action", action == null ? "" : action);
             metadata.put("count", Integer.toString(jobIds.size()));
             if (requestId != null) {
-                metadata.put("requestId", requestId);
+                // The caller's own key is idempotency metadata, never the server correlation id:
+                // metadata.requestId is stamped by ApiSupport.record from RequestCorrelation.
+                metadata.put("idempotencyKey", requestId);
             }
             // INTENT first: a batch that cannot be audited does not start.
             boolean intent = record(request, context, capabilities, "BULK_START", null, null,
@@ -141,6 +145,10 @@ public class BulkRecoveryServlet extends ApiServlet {
             JobDtos.Capabilities capabilities = requireView(request, context);
             context.requireWriteTier();
             RequestGuard.requireWrite(request);
+            if (!capabilities.writable()) {
+                throw new ApiException(403, JobActionPolicy.READ_ONLY,
+                        "The console is in read-only mode. A recovery batch cannot be cancelled.");
+            }
             String id = id(request);
             JobDtos.BulkStatus status = bulk.status(id);
             if (status == null) {
@@ -227,7 +235,7 @@ public class BulkRecoveryServlet extends ApiServlet {
      */
     private static void requireBatchPermission(JobActionPolicy.Action action,
                                                JobDtos.Capabilities capabilities) {
-        if (action == null) {
+        if (action == null || action == JobActionPolicy.Action.SCHEDULE) {
             throw new ApiException(400, BulkRecoveryService.ACTION_UNSUPPORTED,
                     "A recovery batch runs STOP, RETRY, REQUEUE or REMOVE.");
         }

@@ -147,6 +147,32 @@ class ViewsServletAemContextTest {
     }
 
     @Test
+    void aReadOnlyOperatorCannotSaveAView() throws Exception {
+        when(console.capabilities(any())).thenReturn(readOnlyOperator());
+
+        MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
+                saveBody("commerce-failures", "Commerce failures", "{}"), true);
+
+        assertEquals(403, response.getStatus());
+        assertEquals("READ_ONLY", errorCode(response));
+        verify(store, never()).save(any(), any(), any(), any());
+        verify(console, never()).record(any());
+    }
+
+    @Test
+    void aReadOnlyOperatorCannotDeleteAView() throws Exception {
+        when(console.capabilities(any())).thenReturn(readOnlyOperator());
+
+        MockSlingHttpServletResponse response = invoke("DELETE", "alice",
+                Map.of("id", "commerce-failures"), null, true);
+
+        assertEquals(403, response.getStatus());
+        assertEquals("READ_ONLY", errorCode(response));
+        verify(store, never()).delete(any());
+        verify(console, never()).record(any());
+    }
+
+    @Test
     void aSaveThatCannotBeAuditedIsRefusedBeforeTheStoreIsTouched() throws Exception {
         when(console.record(any())).thenReturn(false);
 
@@ -412,6 +438,11 @@ class ViewsServletAemContextTest {
     private static JobDtos.Capabilities operator() {
         return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
                 false, true);
+    }
+
+    private static JobDtos.Capabilities readOnlyOperator() {
+        return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+                true, false);
     }
 
     private static JobDtos.Capabilities viewer() {

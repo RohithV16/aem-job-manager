@@ -296,6 +296,7 @@
       "tsExtras": [
         "console",
         "environment",
+        "monitor",
         "readiness",
         "tier",
         "topology"
@@ -381,7 +382,8 @@
         "writable",
         "canCancel",
         "horizonDays",
-        "note"
+        "note",
+        "capabilities"
       ]
     },
     {

@@ -163,6 +163,25 @@ class TopicCatalogTest {
     }
 
     @Test
+    void labelVendorIdAndSnapshotRefreshAfterAConfigurationChange() {
+        when(settings.topicMappings()).thenReturn(new String[] { "com/acme/one|One|acme" });
+        assertEquals("One", catalog.label("com/acme/one"));
+        assertEquals("acme", catalog.vendorId("com/acme/one"));
+        assertEquals(1, catalog.snapshot().size());
+
+        when(settings.revision()).thenReturn(2L);
+        when(settings.topicMappings()).thenReturn(new String[] { "com/acme/two|Two|beta" });
+
+        assertEquals("Two", catalog.label("com/acme/two"),
+                "label() must refresh the cached catalogue");
+        assertEquals("beta", catalog.vendorId("com/acme/two"),
+                "vendorId() must refresh the cached catalogue");
+        assertEquals(1, catalog.snapshot().size());
+        assertTrue(catalog.snapshot().containsKey("com/acme/two"),
+                "snapshot() must refresh the cached catalogue");
+    }
+
+    @Test
     void theCatalogueIsRebuiltOnlyWhenTheConfigurationRevisionChanges() {
         when(settings.topicMappings()).thenReturn(new String[] {"com/acme/one"});
         assertEquals(1, catalog.topics().size());

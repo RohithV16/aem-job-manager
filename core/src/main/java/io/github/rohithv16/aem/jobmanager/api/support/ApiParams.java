@@ -21,7 +21,7 @@ public final class ApiParams {
         Set<String> result = new LinkedHashSet<>();
         if (values != null) {
             for (String value : values) {
-                if (value != null && !value.isBlank() && !"ALL".equalsIgnoreCase(value.trim())) {
+                if (value != null && !value.isBlank()) {
                     result.add(value.trim());
                 }
             }
@@ -94,12 +94,14 @@ public final class ApiParams {
         if (value == null) {
             return null;
         }
+        // Only the documented buckets (plus the raw GIVEN_UP/DROPPED handled above) are accepted;
+        // undocumented aliases and ALL are a 400 rather than a silently dropped filter.
         return switch (value.trim().toUpperCase(Locale.ROOT)) {
-            case "ACTIVE", "PROCESSING", "RUNNING" -> "ACTIVE";
-            case "QUEUED", "SUBMITTED", "SCHEDULED", "UNASSIGNED" -> "QUEUED";
-            case "SUCCEEDED", "SUCCESS", "COMPLETED", "OK" -> "SUCCEEDED";
-            case "STOPPED", "CANCELLED" -> "STOPPED";
-            case "FAILED", "ERROR", "GIVEN_UP", "DROPPED", "PARTIAL_SUCCESS" -> "FAILED";
+            case "ACTIVE" -> "ACTIVE";
+            case "QUEUED" -> "QUEUED";
+            case "SUCCEEDED" -> "SUCCEEDED";
+            case "STOPPED" -> "STOPPED";
+            case "FAILED", "GIVEN_UP", "DROPPED" -> "FAILED";
             default -> null;
         };
     }

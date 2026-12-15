@@ -298,6 +298,20 @@ class QuarantineStoreTest {
         assertNull(response.jobId());
     }
 
+    @Test
+    void aRecordWithRedactedOrOmittedPropertiesIsRefusedRatherThanReplayed() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        service.redact(id, "admin", "PII");
+        assertTrue(service.read(id).propertiesOmitted());
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin");
+
+        assertEquals("REFUSED", response.outcome());
+        assertNull(response.jobId());
+        org.mockito.Mockito.verify(jobManager, org.mockito.Mockito.never()).createJob(anyString());
+    }
+
     // --- redaction -----------------------------------------------------------------------------
 
     @Test

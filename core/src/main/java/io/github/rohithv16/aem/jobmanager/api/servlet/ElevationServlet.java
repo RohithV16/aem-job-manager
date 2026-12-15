@@ -32,12 +32,17 @@ import java.util.Map;
  * {@code allowElevation}, and it is audited before and after like every other write.</p>
  *
  * <p>Grant and revoke are registered as <em>one</em> component on the {@code elevation} resource type
- * with {@code sling.servlet.methods=POST,DELETE}: one class per resource type is the deliberate
- * form, and a single registration cannot drift from the pair of methods it answers.</p>
+ * with one {@code sling.servlet.methods} entry per verb: one class per resource type is the
+ * deliberate form, and a single registration cannot drift from the pair of methods it answers.
+ * The entries are repeated rather than comma-joined because Sling reads the property as a
+ * {@code String[]} and never splits a value — {@code "POST,DELETE"} is one verb named
+ * "POST,DELETE", which matches neither POST nor DELETE, so the request fell through to Sling's
+ * default POST servlet and the grant never ran.</p>
  */
 @Component(service = Servlet.class, property = {
         "sling.servlet.resourceTypes=" + ApiResources.ELEVATION,
-        "sling.servlet.methods=POST,DELETE",
+        "sling.servlet.methods=POST",
+        "sling.servlet.methods=DELETE",
         "sling.servlet.description=AEM Job Manager - break-glass elevation grant and revoke"
 })
 public class ElevationServlet extends ApiServlet {
@@ -163,6 +168,10 @@ public class ElevationServlet extends ApiServlet {
             JobDtos.Capabilities capabilities = requireView(request, context);
             if (!capabilities.canViewAudit()) {
                 throw ApiException.forbidden("Disabling writes requires the administrator role.");
+            }
+            if (!settings(context).allowElevation()) {
+                throw new ApiException(403, "ELEVATION_DISABLED",
+                        "Break-glass elevation is disabled in the AEM Job Manager configuration.");
             }
             // M4: the tier gate is an invariant for every write endpoint, including one whose
             // direction is benign (it ends a write window).

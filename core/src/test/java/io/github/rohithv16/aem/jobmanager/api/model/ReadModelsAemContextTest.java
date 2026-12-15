@@ -5,10 +5,12 @@ import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentityImpl;
 
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
+import io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelationFilter;
 import io.github.rohithv16.aem.jobmanager.security.Identity;
 import io.github.rohithv16.aem.jobmanager.security.Role;
 
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
@@ -48,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -120,7 +123,7 @@ class ReadModelsAemContextTest {
 
         readiness = mock(ReadinessService.class);
         scheduled = mock(ScheduledJobs.class);
-        when(scheduled.listPage()).thenReturn(new JobDtos.ScheduledPage(List.of(), 0, true));
+        when(scheduled.listPage(any())).thenReturn(new JobDtos.ScheduledPage(List.of(), 0, true));
 
         queryService = mock(JobQueryService.class);
         when(queryService.statistics(any(), any(), any(), any())).thenReturn(
@@ -184,6 +187,58 @@ class ReadModelsAemContextTest {
         assertEquals(Boolean.FALSE, model.getData().get("stale"));
         assertTrue(model.getData().get("what").toString().contains("NO_DATA"),
                 "the model must state that an empty queue is not a pass");
+    }
+
+    @Test
+    void theQueueModelFiltersTopicsAndQueuesByHiddenAndCallerScope() {
+        when(catalog.isHidden("com/secret/hidden")).thenReturn(true);
+        when(console.capabilities(any())).thenReturn(scopedViewer(List.of("com/payments/")));
+        when(queues.board()).thenReturn(new QueueHealthService.Board("2026-12-11T00:00:00Z",
+                "PASS", 300_000L, 50, false, List.of(
+                        queueRow("payments-queue", List.of("com/payments/import",
+                                "com/hr/import", "com/secret/hidden")),
+                        queueRow("hr-queue", List.of("com/hr/import")),
+                        queueRow("default", List.of("*"))),
+                List.of(), false, 0L, 180_000L, 12L));
+        MockSlingHttpServletRequest request = request(ApiResources.QUEUE, Map.of());
+
+        QueueModel model = request.adaptTo(QueueModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        @SuppressWarnings("unchecked")
+        List<QueueHealthService.QueueRow> rows =
+                (List<QueueHealthService.QueueRow>) model.getData().get("queues");
+        assertEquals(1, rows.size());
+        assertEquals("payments-queue", rows.get(0).name());
+        assertEquals(List.of("com/payments/import"), rows.get(0).topics());
+    }
+
+    @Test
+    void theQueueModelKeepsUnscopedQueuesAndOnlyRemovesHiddenTopics() {
+        when(catalog.isHidden("com/secret/hidden")).thenReturn(true);
+        when(queues.board()).thenReturn(new QueueHealthService.Board("2026-12-11T00:00:00Z",
+                "PASS", 300_000L, 50, false, List.of(
+                        queueRow("mixed", List.of("com/payments/import", "com/secret/hidden")),
+                        queueRow("default", List.of("*"))),
+                List.of(), false, 0L, 180_000L, 12L));
+        MockSlingHttpServletRequest request = request(ApiResources.QUEUE, Map.of());
+
+        QueueModel model = request.adaptTo(QueueModel.class);
+
+        @SuppressWarnings("unchecked")
+        List<QueueHealthService.QueueRow> rows =
+                (List<QueueHealthService.QueueRow>) model.getData().get("queues");
+        assertEquals(2, rows.size());
+        assertEquals(List.of("com/payments/import"), rows.get(0).topics());
+        assertEquals(List.of("*"), rows.get(1).topics(),
+                "an unrestricted caller still sees the wildcard queue");
+    }
+
+    private static QueueHealthService.QueueRow queueRow(String name, List<String> topics) {
+        QueueHealthService.Slo slo = new QueueHealthService.Slo(300_000L, "PASS", 1, 0,
+                0.0, 0.0, 1, 1);
+        return new QueueHealthService.QueueRow(name, 2, 1, topics, false, null, null, null, null,
+                null, 1_000L, null, false, false, null, 2, slo, true);
     }
 
     @Test
@@ -252,7 +307,7 @@ class ReadModelsAemContextTest {
 
     @Test
     void theScheduledModelStatesWhetherCancelIsAvailableAndWhyRowsWereFiltered() {
-        when(scheduled.listPage()).thenReturn(new JobDtos.ScheduledPage(List.of(), 4, true));
+        when(scheduled.listPage(any())).thenReturn(new JobDtos.ScheduledPage(List.of(), 4, true));
         when(roleResolver.capabilities(any())).thenReturn(operator());
         MockSlingHttpServletRequest request = request(ApiResources.SCHEDULED, Map.of());
 
@@ -265,6 +320,18 @@ class ReadModelsAemContextTest {
         assertEquals(Boolean.TRUE, model.getData().get("canCancel"));
         assertTrue(model.getData().get("note").toString().contains("filteredOut"));
         assertEquals(30, model.getData().get("horizonDays"));
+    }
+
+    @Test
+    void theScheduledModelPassesTheCallersTopicPrefixesToTheList() {
+        when(console.capabilities(any())).thenReturn(scopedViewer(List.of("com/payments/")));
+        when(scheduled.listPage(any())).thenReturn(new JobDtos.ScheduledPage(List.of(), 0, true));
+        MockSlingHttpServletRequest request = request(ApiResources.SCHEDULED, Map.of());
+
+        request.adaptTo(ScheduledModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        verify(scheduled).listPage(List.of("com/payments/"));
     }
 
     @Test
@@ -294,6 +361,17 @@ class ReadModelsAemContextTest {
         assertFalse(model.getData().containsKey("receipts"), "purge receipts are gone");
         assertFalse(model.getData().containsKey("holds"), "legal holds are gone");
         assertNotNull(model.getData().get("generatedAt"));
+    }
+
+    @Test
+    void theAuditModelAnswers503WhenTheStoreIsUnavailable() {
+        when(auditService.query(any())).thenThrow(new AuditUnavailableException("store down"));
+        MockSlingHttpServletRequest request = request(ApiResources.AUDIT, Map.of());
+
+        AuditModel model = request.adaptTo(AuditModel.class);
+
+        assertEquals(503, context.response().getStatus(), "an unavailable store is not an empty page");
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(model.getData()));
     }
 
     @Test
@@ -405,6 +483,40 @@ class ReadModelsAemContextTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> elevation = (Map<String, Object>) model.getData().get("elevation");
         assertNull(elevation.get("expiresAt"), "no expiry is null, not the string 'null'");
+    }
+
+    @Test
+    void aScopedViewerOnlySeesItsOwnTopicsInMeta() {
+        when(console.capabilities(any())).thenReturn(scopedViewer(List.of("com/payments/")));
+        when(catalog.topics()).thenReturn(List.of(
+                new JobDtos.Topic("com/payments/import", "Payments import", null),
+                new JobDtos.Topic("com/hr/import", "HR import", null)));
+
+        MetaModel model = request(ApiResources.META, Map.of()).adaptTo(MetaModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        @SuppressWarnings("unchecked")
+        List<JobDtos.Topic> topics = (List<JobDtos.Topic>) model.getData().get("topics");
+        assertEquals(List.of("com/payments/import"),
+                topics.stream().map(JobDtos.Topic::topic).toList(),
+                "the shell metadata must not advertise another team's topics");
+    }
+
+    @Test
+    void aModelExportThroughTheFilterCarriesTheCorrelationHeaderAndClearsTheMdc() throws Exception {
+        MockSlingHttpServletRequest request = request(ApiResources.META, Map.of());
+        request.setHeader("X-AJM-Request-Id", "model-trace-1");
+        RequestCorrelationFilter filter = new RequestCorrelationFilter();
+        java.util.concurrent.atomic.AtomicReference<MetaModel> adapted =
+                new java.util.concurrent.atomic.AtomicReference<>();
+
+        filter.doFilter(request, context.response(),
+                (req, res) -> adapted.set(((org.apache.sling.api.SlingHttpServletRequest) req)
+                        .adaptTo(MetaModel.class)));
+
+        assertNotNull(adapted.get(), "the exporter must run through the filter chain");
+        assertEquals("model-trace-1", context.response().getHeader("X-AJM-Request-Id"));
+        assertNull(org.slf4j.MDC.get("ajmRequestId"), "the MDC must not leak after the model answered");
     }
 
     @Test
@@ -531,6 +643,11 @@ class ReadModelsAemContextTest {
     private static JobDtos.Capabilities operator() {
         return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
                 false, true);
+    }
+
+    private static JobDtos.Capabilities scopedViewer(List<String> prefixes) {
+        return new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false,
+                false, false, prefixes);
     }
 
     private static QueueHealthService.Board board(String sloState, boolean stale) {

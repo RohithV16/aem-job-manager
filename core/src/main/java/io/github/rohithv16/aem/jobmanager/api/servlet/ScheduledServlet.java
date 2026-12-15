@@ -79,16 +79,26 @@ public class ScheduledServlet extends ApiServlet {
                 throw new ApiException(403, JobActionPolicy.ROLE_TOO_LOW,
                         "Your role does not allow cancelling scheduled jobs.");
             }
+            // SEC-01: schedule cancel reaches Sling through its own path, so it must make the same
+            // topic decision JobActionPolicy makes for a job action. For an id payload the topic
+            // is encoded in the opaque id; an unreadable topic stays null and a scoped caller is
+            // refused rather than allowed to probe.
+            String scheduleTopic = topic != null ? topic : ScheduledJobs.topicOf(id);
+            ApiSupport.requireTopic(capabilities, scheduleTopic);
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("reason", reason == null ? "" : reason);
             if (id != null) {
                 metadata.put("scheduleId", id);
             }
-            if (topic != null) {
-                metadata.put("topic", topic);
+            if (scheduleTopic != null) {
+                metadata.put("topic", scheduleTopic);
             }
-            record(request, context, capabilities, "SCHEDULE_CANCEL", null, topic, "INTENT",
-                    "Cancel accepted for execution.", started, metadata);
+            boolean intent = record(request, context, capabilities, "SCHEDULE_CANCEL", null,
+                    scheduleTopic, "INTENT", "Cancel accepted for execution.", started, metadata);
+            if (!intent) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so the schedule was not cancelled.");
+            }
             int cancelled = scheduledJobs.cancel(id, topic);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("cancelled", cancelled);
@@ -97,7 +107,7 @@ public class ScheduledServlet extends ApiServlet {
             body.put("message", cancelled == 0
                     ? "No matching schedule was found; it may have already fired."
                     : cancelled + " schedule" + (cancelled == 1 ? "" : "s") + " cancelled.");
-            record(request, context, capabilities, "SCHEDULE_CANCEL", null, topic,
+            record(request, context, capabilities, "SCHEDULE_CANCEL", null, scheduleTopic,
                     cancelled == 0 ? "NOT_FOUND" : "OK", (String) body.get("message"), started,
                     metadata);
             if (relay != null && cancelled > 0) {

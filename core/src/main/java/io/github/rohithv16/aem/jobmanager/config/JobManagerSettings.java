@@ -82,6 +82,8 @@ public class JobManagerSettings {
     private volatile int maxElevationMinutes = 120;
     /** Null when no pattern is configured (or the configured one does not compile). */
     private volatile java.util.regex.Pattern elevationTicketPattern;
+    /** The raw configured ticket pattern, kept so readiness can WARN about an invalid regex. */
+    private volatile String elevationTicketPatternRaw = "";
     private volatile boolean vendorEnabled;
     private volatile String vendorId = "";
     private volatile String vendorName = "";
@@ -148,7 +150,8 @@ public class JobManagerSettings {
         auditRetentionDays = Math.max(1, config.auditRetentionDays());
         auditReadOperations = config.auditReadOperations();
         allowElevation = config.allowElevation();
-        elevationTicketPattern = ticketPattern(config.elevationTicketPattern());
+        elevationTicketPatternRaw = trim(config.elevationTicketPattern());
+        elevationTicketPattern = ticketPattern(elevationTicketPatternRaw);
         auditSinks = set(config.auditSinks());
         allowedImsOrg = trim(config.allowedImsOrg());
         allowedEmailDomains = set(config.allowedEmailDomains());
@@ -360,6 +363,8 @@ public class JobManagerSettings {
     public int maxElevationMinutes() { return maxElevationMinutes; }
     /** The optional ticket pattern a grant must match, or null when the check is off. */
     public java.util.regex.Pattern elevationTicketPattern() { return elevationTicketPattern; }
+    /** The raw configured pattern, so readiness can report a pattern that does not compile. */
+    public String elevationTicketPatternRaw() { return elevationTicketPatternRaw; }
     public boolean vendorEnabled() { return vendorEnabled; }
     public String vendorId() { return vendorId; }
     public String vendorName() { return vendorName; }

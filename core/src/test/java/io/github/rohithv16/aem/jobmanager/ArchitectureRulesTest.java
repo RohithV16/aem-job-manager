@@ -102,6 +102,32 @@ class ArchitectureRulesTest {
                 "Servlets must declare a resource type:\n  " + String.join("\n  ", offences));
     }
 
+    /**
+     * One `sling.servlet.methods` entry per verb.
+     *
+     * <p>Sling reads the property as a {@code String[]} and never splits a value. A comma-joined
+     * {@code "sling.servlet.methods=POST,DELETE"} is one verb literally named {@code POST,DELETE},
+     * so the servlet is registered for neither and every request falls through to Sling's default
+     * servlet. That is how the elevation endpoint shipped unreachable while its tests passed — the
+     * test resolver split on commas.</p>
+     */
+    @Test
+    void servlet_methods_are_one_property_per_verb() {
+        Pattern pattern = Pattern.compile("\"sling\\.servlet\\.methods=([^\"]*)\"");
+        List<String> offences = new ArrayList<>();
+        for (SourceFile file : sourceFiles()) {
+            Matcher matcher = pattern.matcher(file.text());
+            while (matcher.find()) {
+                if (matcher.group(1).contains(",")) {
+                    offences.add(file.relative() + " — " + matcher.group(0)
+                            + " is one string; Sling matches neither verb");
+                }
+            }
+        }
+        assertTrue(offences.isEmpty(),
+                "Declare sling.servlet.methods once per verb:\n  " + String.join("\n  ", offences));
+    }
+
     /** Repository access stays in the tiers that own a resolver; shape code stays resolver-free. */
     @Test
     void repository_access_stays_in_the_service_tier() {

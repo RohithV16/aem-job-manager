@@ -77,12 +77,14 @@ public class TopicCatalogImpl implements TopicCatalog {
 
     @Override
     public String label(String topic) {
+        refresh();
         TopicEntry entry = entries.get(topic);
         return entry == null ? TopicLabels.format(topic) : entry.label();
     }
 
     @Override
     public String vendorId(String topic) {
+        refresh();
         TopicEntry entry = entries.get(topic);
         if (entry != null && entry.vendorId() != null) {
             return entry.vendorId();
@@ -276,6 +278,7 @@ public class TopicCatalogImpl implements TopicCatalog {
 
     @Override
     public Map<String, TopicEntry> snapshot() {
+        refresh();
         return Map.copyOf(entries);
     }
 

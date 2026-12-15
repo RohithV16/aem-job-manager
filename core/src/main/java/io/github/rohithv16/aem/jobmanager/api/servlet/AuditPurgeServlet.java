@@ -1,6 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.api.servlet;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
@@ -10,7 +9,6 @@ import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
-import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.osgi.service.component.annotations.Component;
@@ -59,14 +57,11 @@ public class AuditPurgeServlet extends ApiServlet {
                 throw ApiException.forbidden("Purging the audit trail requires the administrator role.");
             }
             RequestGuard.requirePost(request);
-            String body = RequestGuard.readBody(request);
+            Map<String, Object> payload = ApiSupport.readPayload(request);
             int days = settings(context).auditRetentionDays();
-            if (!body.isBlank()) {
-                Map<String, Object> payload = Json.MAPPER.readValue(body, new TypeReference<Map<String, Object>>() { });
-                Object requested = payload.get("days");
-                if (requested instanceof Number number) {
-                    days = number.intValue();
-                }
+            Object requested = payload.get("days");
+            if (requested instanceof Number number) {
+                days = number.intValue();
             }
             days = Math.max(settings(context).auditRetentionDays(), days);
             // Write-ahead: if the intent cannot be recorded, do not destroy evidence. This matches

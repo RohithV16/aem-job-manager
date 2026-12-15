@@ -276,14 +276,53 @@ class QuarantineServletAemContextTest {
     }
 
     @Test
-    void aRedriveThatProducedNoJobAnswers500SoTheClientDoesNotLinkToNothing() throws Exception {
+    void aRedriveThatProducedNoJobAnswers200WithTheErrorOutcome() throws Exception {
         when(quarantine.redrive(anyString(), anyString())).thenReturn(
                 new JobDtos.RedriveResponse(VALID_ID, null, "com/acme/import", "ERROR", "Payload gone."));
 
         MockSlingHttpServletResponse response = post("{\"id\":\"" + VALID_ID + "\"}", true);
 
-        assertEquals(500, response.getStatus());
+        assertEquals(200, response.getStatus(), "an outcome, not a non-envelope 500");
         assertEquals("ERROR", body(response).get("outcome"));
+        assertEquals("Payload gone.", body(response).get("message"));
+    }
+
+    @Test
+    void aRedriveOfARecordWithRedactedPropertiesAnswers200WithRefused() throws Exception {
+        when(quarantine.redrive(anyString(), anyString())).thenReturn(
+                new JobDtos.RedriveResponse(VALID_ID, null, "com/acme/import", "REFUSED",
+                        "Properties were redacted."));
+
+        MockSlingHttpServletResponse response = post("{\"id\":\"" + VALID_ID + "\"}", true);
+
+        assertEquals(200, response.getStatus());
+        assertEquals("REFUSED", body(response).get("outcome"));
+    }
+
+    @Test
+    void anOperatorScopedToAnotherTopicCannotRedrive() throws Exception {
+        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities(
+                "operator", true, true, true, false, true, false, false, false, true,
+                List.of("com/payments/")));
+
+        MockSlingHttpServletResponse response = post(
+                "{\"id\":\"" + VALID_ID + "\",\"reason\":\"incident\"}", true);
+
+        assertEquals(403, response.getStatus());
+        assertEquals("TOPIC_NOT_PERMITTED", errorCode(response));
+        verify(quarantine, never()).redrive(anyString(), anyString());
+    }
+
+    @Test
+    void aRedriveWhoseIntentCannotBeAuditedIsNotExecuted() throws Exception {
+        when(console.record(any())).thenReturn(false);
+
+        MockSlingHttpServletResponse response = post(
+                "{\"id\":\"" + VALID_ID + "\",\"reason\":\"incident\"}", true);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+        verify(quarantine, never()).redrive(anyString(), anyString());
     }
 
     @Test
@@ -298,6 +337,16 @@ class QuarantineServletAemContextTest {
         verify(console, org.mockito.Mockito.atLeastOnce()).record(event.capture());
         assertEquals("", event.getAllValues().get(event.getAllValues().size() - 1).metadata().get("reason"),
                 "an absent reason is an empty cell, not a missing audit row");
+    }
+
+    @Test
+    void theRedriveErrorResponseStillCarriesNoStore() throws Exception {
+        when(quarantine.redrive(anyString(), anyString())).thenReturn(
+                new JobDtos.RedriveResponse(VALID_ID, null, "com/acme/import", "ERROR", "gone."));
+
+        MockSlingHttpServletResponse response = post("{\"id\":\"" + VALID_ID + "\"}", true);
+
+        assertTrue(response.getHeader("Cache-Control").contains("no-store"));
     }
 
     // --- POST: redaction -------------------------------------------------------------------------

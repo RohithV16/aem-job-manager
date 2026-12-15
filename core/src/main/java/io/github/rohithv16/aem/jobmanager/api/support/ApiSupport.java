@@ -7,6 +7,7 @@ import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.Identity;
+import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
@@ -43,6 +44,11 @@ public final class ApiSupport {
     }
 
     public static JobDtos.Capabilities requireView(SlingHttpServletRequest request, ConsoleContext context) {
+        // F6.2: every API request gets one correlation id, before any guard can refuse it, so the
+        // response header, the access log and an audit row carry the same value. The request filter
+        // normally establishes it (with the response header); this call stays as an idempotent,
+        // reuse-safe fallback for direct dispatches and tests.
+        RequestCorrelation.begin(request, null);
         String userId = request.getResourceResolver().getUserID();
         if (userId == null || "anonymous".equals(userId)) {
             throw ApiException.unauthorized();
@@ -77,10 +83,26 @@ public final class ApiSupport {
     }
 
     static void writeError(SlingHttpServletResponse response, ApiException exception) throws IOException {
+        // F8.x: the no-store directive is promised for every API response, including the ones that
+        // are refused before an endpoint reaches its own noStore(response) call.
+        noStore(response);
         Map<String, Object> error = new java.util.LinkedHashMap<>();
         error.put("code", exception.code());
         error.put("message", exception.getMessage());
         writeJson(response, exception.status(), Map.of("error", error));
+    }
+
+    /**
+     * The topic decision every write must make. {@code JobActionPolicy} makes it for job actions;
+     * redrive and schedule cancel reach Sling through their own paths and were the two gates that
+     * forgot, so an operator scoped to {@code com/payments} could act on {@code com/hr}.
+     */
+    public static void requireTopic(JobDtos.Capabilities capabilities, String topic) {
+        if (capabilities == null
+                || !TopicPolicy.allows(capabilities.topicPrefixes(), topic)) {
+            throw new ApiException(403, "TOPIC_NOT_PERMITTED",
+                    "This job is outside the topics your role may operate on.");
+        }
     }
 
     static void handle(SlingHttpServletResponse response, Exception exception) throws IOException {
@@ -199,28 +221,14 @@ public final class ApiSupport {
     }
 
     /**
-     * F8.11: the link line in a notification. An explicit {@code relayConsoleUrl} wins; otherwise
-     * the request's own scheme and host are used, so a notification never points at another tier.
+     * F8.11: the link line in a notification. Only an explicit {@code relayConsoleUrl} is used;
+     * the Host header is client-controlled and must never become a link in an outbound message.
+     * A blank configuration therefore omits the link, and readiness warns about it.
      */
     public static String consoleUrl(SlingHttpServletRequest request, ConsoleContext context) {
         JobManagerSettings settings = context == null ? null : context.settings();
         String configured = settings == null ? "" : settings.relayConsoleUrl();
-        if (configured != null && !configured.isBlank()) {
-            return configured.trim();
-        }
-        if (request == null) {
-            return null;
-        }
-        String scheme = request.getScheme() == null ? "https" : request.getScheme();
-        String host = request.getHeader("Host");
-        if (host == null || host.isBlank()) {
-            host = request.getServerName();
-            int port = request.getServerPort();
-            if (port > 0 && port != 80 && port != 443) {
-                host = host + ":" + port;
-            }
-        }
-        return scheme + "://" + host + "/apps/aem-job-manager/content/dashboard.html";
+        return configured == null || configured.isBlank() ? null : configured.trim();
     }
 
     /**
