@@ -43,6 +43,10 @@ The bar says which is which ("shared" / "this browser"), because "where did my v
 different question on another machine. A personal view whose name is taken by a shared one is not
 shown twice: the shared record is the one the team sees.
 
+The ViewBar is mounted only inside Admin settings (`AdminView`), which is visible to administrators;
+the topbar no longer carries a Saved views menu, and non-admin roles neither see the control nor
+query the views endpoint.
+
 Built-in presets keep the list's current **scope and topics** when applied: an operator looking at one
 vendor who clicks "Needs triage" means that vendor. Saved views restore every dimension they were
 saved with.

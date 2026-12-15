@@ -12,9 +12,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Calendar;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,6 +31,7 @@ public final class JobMapper {
     private static final int MAX_PROPERTIES = 200;
     private static final int MAX_PHASES = 40;
     private static final int MAX_PROPERTY_LENGTH = 4000;
+    private static final String REDACTED_LOWER = "[redacted]";
 
     private JobMapper() {
     }
@@ -67,7 +66,7 @@ public final class JobMapper {
     }
 
     public static boolean terminal(String state) {
-        return !"ACTIVE".equals(state) && !"QUEUED".equals(state);
+        return !ACTIVE.equals(state) && !QUEUED.equals(state);
     }
 
     /**
@@ -91,40 +90,21 @@ public final class JobMapper {
      */
     public static JobDtos.Job toDto(Job job, TopicCatalog catalog, boolean includeDetails,
                                     JobDtos.Capabilities capabilities, JobManagerSettings settings) {
-        return toDto(job, catalog, includeDetails, capabilities, settings, null);
+        return toDtoWithDetails(job, catalog, includeDetails, capabilities, settings, Details.NONE);
     }
 
-    /**
-     * @param queueState F2.2's explanation of the queue, or null when it could not be read. It is
-     *                   passed in rather than looked up here so this class stays a pure mapper.
-     */
     public static JobDtos.Job toDto(Job job, TopicCatalog catalog, boolean includeDetails,
                                     JobDtos.Capabilities capabilities, JobManagerSettings settings,
                                     JobDtos.QueueState queueState) {
-        return toDto(job, catalog, includeDetails, capabilities, settings, queueState, false);
+        return toDtoWithDetails(job, catalog, includeDetails, capabilities, settings,
+                new Details(queueState, false, null, Annotations.NONE, null));
     }
 
-    /**
-     * @param queueSuspended whether the job's queue is suspended. Only REQUEUE consults it, so the
-     *                       affordance and the write path agree (F2.2).
-     */
     public static JobDtos.Job toDto(Job job, TopicCatalog catalog, boolean includeDetails,
                                     JobDtos.Capabilities capabilities, JobManagerSettings settings,
                                     JobDtos.QueueState queueState, boolean queueSuspended) {
-        return toDto(job, catalog, includeDetails, capabilities, settings, queueState, queueSuspended,
-                null);
-    }
-
-    /**
-     * @param requeuedAs the id of the clone this job produced, resolved by the caller (the detail
-     *                   path only), so the source can link to it.
-     */
-    public static JobDtos.Job toDto(Job job, TopicCatalog catalog, boolean includeDetails,
-                                    JobDtos.Capabilities capabilities, JobManagerSettings settings,
-                                    JobDtos.QueueState queueState, boolean queueSuspended,
-                                    String requeuedAs) {
-        return toDto(job, catalog, includeDetails, capabilities, settings, queueState,
-                queueSuspended, requeuedAs, Annotations.NONE);
+        return toDtoWithDetails(job, catalog, includeDetails, capabilities, settings,
+                new Details(queueState, queueSuspended, null, Annotations.NONE, null));
     }
 
     /**
@@ -138,25 +118,19 @@ public final class JobMapper {
         public static final Annotations NONE = new Annotations(null, null, 0);
     }
 
-    public static JobDtos.Job toDto(Job job, TopicCatalog catalog, boolean includeDetails,
-                                    JobDtos.Capabilities capabilities, JobManagerSettings settings,
-                                    JobDtos.QueueState queueState, boolean queueSuspended,
-                                    String requeuedAs, Annotations annotations) {
-        return toDto(job, catalog, includeDetails, capabilities, settings, queueState, queueSuspended,
-                requeuedAs, annotations, null);
+    /** Optional per-call mapping context, grouped so the mapper does not take ten parameters. */
+    public record Details(JobDtos.QueueState queueState, boolean queueSuspended,
+                          String requeuedAs, Annotations annotations,
+                          Set<String> activeInstances) {
+
+        public static final Details NONE = new Details(null, false, null, Annotations.NONE, null);
     }
 
-    /**
-     * @param activeInstances T8.2: the {@code slingId}s the heartbeat registry reports as live.
-     *                        {@code null} means the topology is unknown, in which case nothing is
-     *                        flagged - see {@link #orphaned(Job, Set)}.
-     */
-    public static JobDtos.Job toDto(Job job, TopicCatalog catalog, boolean includeDetails,
-                                    JobDtos.Capabilities capabilities, JobManagerSettings settings,
-                                    JobDtos.QueueState queueState, boolean queueSuspended,
-                                    String requeuedAs, Annotations annotations,
-                                    Set<String> activeInstances) {
-        Annotations notes = annotations == null ? Annotations.NONE : annotations;
+    public static JobDtos.Job toDtoWithDetails(Job job, TopicCatalog catalog, boolean includeDetails,
+                                               JobDtos.Capabilities capabilities,
+                                               JobManagerSettings settings, Details details) {
+        Details view = details == null ? Details.NONE : details;
+        Annotations notes = view.annotations() == null ? Annotations.NONE : view.annotations();
         String state = state(job);
         String slingState = rawState(job);
         Instant created = instant(job.getCreated());
@@ -184,16 +158,8 @@ public final class JobMapper {
         Map<String, Object> properties = includeDetails ? properties(job, settings) : null;
         boolean terminal = terminal(job);
         Map<JobActionPolicy.Action, JobActionPolicy.Decision> decisions =
-                JobActionPolicy.decide(job, capabilities, catalog, settings, queueSuspended);
-        List<String> allowedActions = new ArrayList<>();
-        Map<String, String> blockedReasons = new LinkedHashMap<>();
-        for (JobActionPolicy.Decision decision : decisions.values()) {
-            if (decision.allowed()) {
-                allowedActions.add(decision.action().name());
-            } else {
-                blockedReasons.put(decision.action().name(), decision.reason());
-            }
-        }
+                JobActionPolicy.decide(job, capabilities, catalog, settings, view.queueSuspended());
+        ActionDecisions actions = actionDecisions(decisions);
         String topicLabel = catalog == null ? TopicLabels.format(topic) : catalog.label(topic);
         return new JobDtos.Job(
                 job.getId(),
@@ -223,20 +189,38 @@ public final class JobMapper {
                 phases,
                 log,
                 properties,
-                List.copyOf(allowedActions),
-                java.util.Collections.unmodifiableMap(new LinkedHashMap<>(blockedReasons)),
+                actions.allowed(),
+                actions.blocked(),
                 lineage(job, "ajm:requeuedFrom"),
                 lineage(job, "ajm:requeuedAt"),
                 lineage(job, "ajm:requeuedBy"),
                 lineage(job, "ajm:rootJobId"),
                 job.getCreatedInstance(),
                 job.getTargetInstance(),
-                queueState,
-                requeuedAs,
+                view.queueState(),
+                view.requeuedAs(),
                 notes.site(),
                 notes.owner(),
                 slaBreached(notes.slaMinutes(), created, finished, state),
-                orphaned(job, activeInstances));
+                orphaned(job, view.activeInstances()));
+    }
+
+    private record ActionDecisions(List<String> allowed, Map<String, String> blocked) {
+    }
+
+    private static ActionDecisions actionDecisions(
+            Map<JobActionPolicy.Action, JobActionPolicy.Decision> decisions) {
+        List<String> allowed = new ArrayList<>();
+        Map<String, String> blocked = new LinkedHashMap<>();
+        for (JobActionPolicy.Decision decision : decisions.values()) {
+            if (decision.allowed()) {
+                allowed.add(decision.action().name());
+            } else {
+                blocked.put(decision.action().name(), decision.reason());
+            }
+        }
+        return new ActionDecisions(List.copyOf(allowed),
+                java.util.Collections.unmodifiableMap(new LinkedHashMap<>(blocked)));
     }
 
     /**
@@ -334,7 +318,7 @@ public final class JobMapper {
             return "IN_PROGRESS";
         }
         if (FAILED.equals(state) && completedStep == number - 1) {
-            return "FAILED";
+            return FAILED;
         }
         return "PENDING";
     }
@@ -416,9 +400,42 @@ public final class JobMapper {
         Map<String, Object> redacted = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : properties.entrySet()) {
             String name = entry.getKey();
-            redacted.put(name, redactName(name, patterns) ? REDACTED : entry.getValue());
+            redacted.put(name, redactName(name, patterns) ? REDACTED : scrubValue(entry.getValue()));
         }
         return redacted;
+    }
+
+    /** Scrubs inline credentials from a property value without changing its primitive type. */
+    private static Object scrubValue(Object value) {
+        if (value instanceof String string) {
+            return redactText(string);
+        }
+        if (value instanceof Map<?, ?> map) {
+            Map<Object, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                Object nested = entry.getValue();
+                copy.put(entry.getKey(),
+                        entry.getKey() instanceof String key && redactName(key, null)
+                                ? REDACTED : scrubValue(nested));
+            }
+            return copy;
+        }
+        if (value instanceof java.util.Collection<?> collection) {
+            List<Object> copy = new ArrayList<>(collection.size());
+            for (Object item : collection) {
+                copy.add(scrubValue(item));
+            }
+            return copy;
+        }
+        if (value != null && value.getClass().isArray()) {
+            int length = java.lang.reflect.Array.getLength(value);
+            List<Object> copy = new ArrayList<>(length);
+            for (int index = 0; index < length; index++) {
+                copy.add(scrubValue(java.lang.reflect.Array.get(value, index)));
+            }
+            return copy;
+        }
+        return value;
     }
 
     /** Whether this property name is sensitive by the configured patterns or the built-in rule. */
@@ -459,36 +476,200 @@ public final class JobMapper {
         }
         List<String> names = new ArrayList<>(source.keySet());
         names.sort(Comparator.naturalOrder());
-        boolean omitted = false;
-        int bytes = 0;
+        Budget budget = new Budget();
         for (String name : names) {
-            if (name == null || name.startsWith("event.job.") || name.startsWith("slingevent:")
-                    || name.startsWith("sling:") || name.startsWith("jcr:") || name.startsWith("rep:")) {
-                // Platform keys are not payload: dropping them is not a truncation, so the flag
-                // stays false and "payload truncated" keeps meaning what it says.
-                continue;
+            if (!isPlatformKey(name)) {
+                Object value = source.get(name);
+                if (value != null) {
+                    addSanitizedEntry(name, value, maxBytes, values, budget);
+                }
             }
-            Object value = source.get(name);
-            if (value == null) {
-                continue;
-            }
-            String text = redactName(name, null) ? REDACTED : format(value);
-            // Size the cap on the value as it exists, not on the already length-limited rendering,
-            // or a huge value would slip under the ceiling and lose its tail silently.
-            String raw = REDACTED.equals(text) ? REDACTED
-                    : value instanceof String string ? string : text;
-            int size = name.length() + raw.length();
-            if (values.size() >= MAX_PROPERTIES || bytes + size > maxBytes) {
-                omitted = true;
-                continue;
-            }
-            if (text.length() < raw.length()) {
-                omitted = true;
-            }
-            values.put(name, text);
-            bytes += size;
         }
-        return new Sanitized(values, omitted);
+        return new Sanitized(values, budget.omitted);
+    }
+
+    private static void addSanitizedEntry(String name, Object value, int maxBytes,
+            Map<String, Object> values, Budget budget) {
+        SanitizeEntry entry = sanitizeEntry(name, value);
+        int size = name.length() + entry.raw().length();
+        if (values.size() >= MAX_PROPERTIES || budget.bytes + size > maxBytes) {
+            budget.omitted = true;
+        } else {
+            if (entry.text().length() < entry.raw().length()) {
+                budget.omitted = true;
+            }
+            values.put(name, entry.text());
+            budget.bytes += size;
+        }
+    }
+
+    private static SanitizeEntry sanitizeEntry(String name, Object value) {
+        boolean sensitive = redactName(name, null);
+        String text = sensitive ? REDACTED : redactText(format(value));
+        String raw;
+        if (sensitive) {
+            raw = REDACTED;
+        } else if (value instanceof String string) {
+            raw = redactText(string);
+        } else {
+            raw = redactText(format(value));
+        }
+        return new SanitizeEntry(text, raw);
+    }
+
+    private record SanitizeEntry(String text, String raw) {
+    }
+
+    private static final class Budget {
+        private int bytes;
+        private boolean omitted;
+    }
+
+    /** A sanitized typed property map, the type tags needed to restore dates/arrays, and omissions. */
+    public record TypedSanitized(Map<String, Object> properties, Map<String, String> types,
+                                 boolean omitted) {
+    }
+
+    /**
+     * The quarantine/schedule variant of {@link #sanitize(Map, int)} that keeps numbers, booleans,
+     * dates and arrays typed across the JSON round-trip instead of turning every value into text.
+     * Credential-shaped names still lose their value and inline secrets are scrubbed from strings.
+     */
+    public static TypedSanitized sanitizeTyped(Map<String, Object> source, int maxBytes,
+                                               List<java.util.regex.Pattern> patterns) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        Map<String, String> types = new LinkedHashMap<>();
+        if (source == null) {
+            return new TypedSanitized(values, types, false);
+        }
+        List<String> names = new ArrayList<>(source.keySet());
+        names.sort(Comparator.naturalOrder());
+        Budget budget = new Budget();
+        for (String name : names) {
+            if (!isPlatformKey(name)) {
+                Object value = source.get(name);
+                if (value != null) {
+                    addTypedEntry(name, value, maxBytes, patterns, values, types, budget);
+                }
+            }
+        }
+        return new TypedSanitized(values, types, budget.omitted);
+    }
+
+    private static void addTypedEntry(String name, Object value, int maxBytes,
+            List<java.util.regex.Pattern> patterns, Map<String, Object> values,
+            Map<String, String> types, Budget budget) {
+        StoredValue stored = storedValue(value, redactName(name, patterns));
+        int size = name.length() + stored.raw().length();
+        if (values.size() >= MAX_PROPERTIES || budget.bytes + size > maxBytes) {
+            budget.omitted = true;
+        } else {
+            if (stored.truncated()) {
+                budget.omitted = true;
+            }
+            values.put(name, stored.value());
+            if (stored.type() != null) {
+                types.put(name, stored.type());
+            }
+            budget.bytes += size;
+        }
+    }
+
+    private static StoredValue storedValue(Object value, boolean sensitive) {
+        if (sensitive) {
+            return new StoredValue(REDACTED, null, REDACTED, false);
+        }
+        if (value instanceof String string) {
+            String scrubbed = redactText(string);
+            String stored = limit(scrubbed);
+            return new StoredValue(stored, null, scrubbed, stored.length() < scrubbed.length());
+        }
+        if (value instanceof Number number) {
+            return new StoredValue(number, "number:" + number.getClass().getName(),
+                    String.valueOf(number), false);
+        }
+        if (value instanceof Boolean) {
+            return new StoredValue(value, null, String.valueOf(value), false);
+        }
+        if (value instanceof Character character) {
+            return new StoredValue(redactText(String.valueOf(character)), null,
+                    String.valueOf(character), false);
+        }
+        if (value instanceof java.util.Date date) {
+            String iso = iso(date.toInstant());
+            return new StoredValue(iso, "date", iso, false);
+        }
+        if (value instanceof java.util.Calendar calendar) {
+            String iso = iso(calendar.toInstant());
+            return new StoredValue(iso, "calendar", iso, false);
+        }
+        if (value.getClass().isArray()) {
+            return storedArray(value);
+        }
+        if (value instanceof java.util.Collection<?> collection) {
+            return storedCollection(value, collection);
+        }
+        if (value instanceof Map<?, ?> map) {
+            String raw = format(value);
+            return new StoredValue(scrubValue(map), null, raw, false);
+        }
+        String rendered = redactText(format(value));
+        return new StoredValue(rendered, null, rendered, rendered.length() < format(value).length());
+    }
+
+    private static StoredValue storedArray(Object value) {
+        int length = java.lang.reflect.Array.getLength(value);
+        List<Object> items = new ArrayList<>(length);
+        boolean truncated = false;
+        for (int index = 0; index < length; index++) {
+            SanitizedItem item = sanitizeArrayItem(java.lang.reflect.Array.get(value, index));
+            items.add(item.value());
+            truncated = truncated || item.truncated();
+        }
+        return new StoredValue(items, "array:" + value.getClass().getComponentType().getName(),
+                format(value), truncated);
+    }
+
+    private static StoredValue storedCollection(Object value,
+            java.util.Collection<?> collection) {
+        List<Object> items = new ArrayList<>(collection.size());
+        for (Object item : collection) {
+            items.add(sanitizeCollectionItem(item));
+        }
+        return new StoredValue(items, "list", format(value), false);
+    }
+
+    private static SanitizedItem sanitizeArrayItem(Object item) {
+        return switch (item) {
+            case null -> new SanitizedItem(null, false);
+            case String text -> {
+                String scrubbed = redactText(text);
+                String limited = limit(scrubbed);
+                yield new SanitizedItem(limited, limited.length() < scrubbed.length());
+            }
+            case Character character -> new SanitizedItem(String.valueOf(character), false);
+            default -> new SanitizedItem(item, false);
+        };
+    }
+
+    private static Object sanitizeCollectionItem(Object item) {
+        return switch (item) {
+            case null -> null;
+            case String text -> redactText(text);
+            case Character character -> String.valueOf(character);
+            default -> item;
+        };
+    }
+
+    private record StoredValue(Object value, String type, String raw, boolean truncated) {
+    }
+
+    private record SanitizedItem(Object value, boolean truncated) {
+    }
+
+    private static boolean isPlatformKey(String name) {
+        return name == null || name.startsWith("event.job.") || name.startsWith("slingevent:")
+                || name.startsWith("sling:") || name.startsWith("jcr:") || name.startsWith("rep:");
     }
 
     /** A sanitized property map plus whether anything was dropped. */
@@ -509,8 +690,12 @@ public final class JobMapper {
                 || lower.contains("cookie")
                 || lower.contains("session") || lower.contains("privatekey") || lower.contains("private_key")
                 || lower.contains("dsn") || lower.contains("connectionstring")
+                || lower.contains("passphrase") || lower.contains("passcode")
                 || lower.endsWith("pass") || lower.equals("key") || lower.endsWith("_key")
-                || lower.endsWith("-key") || lower.startsWith("key_");
+                || lower.endsWith("-key") || lower.startsWith("key_")
+                // Camel-case suffixes such as signingKey/clientKey are key material, while a
+                // lowercase word that merely ends in "key" (monkey) is not.
+                || name.endsWith("Key") || name.endsWith("Passphrase");
     }
 
     /**
@@ -518,27 +703,116 @@ public final class JobMapper {
      * Names are covered by {@link #isSensitive(String)}; this covers values that mention a secret
      * inline, which a viewer-level read would otherwise expose.
      */
+    @SuppressWarnings({"java:S5843", "java:S5855", "java:S5869"})
+    private static final String SENSITIVE_KEY = "(?:[\\w.-]*"
+            + "(?:password|passwd|pwd|passphrase|passcode|secret|token|api[_-]?key"
+            + "|authorization|credential|private[_-]?key|cookie|session|dsn"
+            + "|connection[_-]?string|auth(?!or))[\\w.-]*"
+            + "|(?-i:[\\w.-]*Key[\\w.-]*))";
+
+    /** JSON/quoted key form, including values with spaces: {"password":"foo bar"}. */
+    @SuppressWarnings({"java:S5843", "java:S5852", "java:S5998", "java:S8786"})
+    private static final java.util.regex.Pattern JSON_SECRET = java.util.regex.Pattern.compile(
+            "(?i)([\"']" + SENSITIVE_KEY + "[\"']\\s*:\\s*)"
+                    + "(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^,}\\]\\s]+)");
+
+    /** Authorization headers, including Basic and scheme-prefixed credentials. */
+    @SuppressWarnings({"java:S5843", "java:S5852", "java:S5998", "java:S8786"})
+    private static final java.util.regex.Pattern AUTH_HEADER_IN_TEXT =
+            java.util.regex.Pattern.compile(
+                    "(?i)\\b((?:proxy-)?authorization)(\\s*[:=]\\s*)"
+                            + "(?:(bearer|basic)\\s+)?"
+                            + "(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\s,;}\\]]+)");
+
+    /** Snake_case, camelCase and ordinary key assignments; quoted values may contain spaces. */
+    @SuppressWarnings({"java:S5843", "java:S5852", "java:S5998", "java:S8786"})
     private static final java.util.regex.Pattern SECRET_IN_TEXT = java.util.regex.Pattern.compile(
-            "(?i)\\b(password|passwd|pwd|secret|token|api[_-]?key|authorization|bearer|credential)\\b"
-                    + "(\\s*[:=]\\s*|\\s+)(\\S+)");
+            "(?i)(?<![\\w.-])(" + SENSITIVE_KEY + ")(\\s*[:=]\\s*|\\s+)"
+                    + "(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\s,;]+)");
 
     /** Scrubs credential-shaped values out of free text; public for the quarantine/schedule paths. */
     public static String redactText(String value) {
         if (value == null || value.isEmpty()) {
             return value;
         }
-        // Bearer first: the generic rule below would consume the word "Bearer" as if it were the
-        // credential and leave the token itself in place.
-        String bearer = BEARER_IN_TEXT.matcher(value).replaceAll("$1 [redacted]");
-        return SECRET_IN_TEXT.matcher(bearer).replaceAll("$1$2[redacted]");
+        // JSON/quoted keys first, so a quoted value with spaces is replaced as one credential.
+        String text = replaceJsonSecrets(value);
+        // Authorization headers before the generic rule: otherwise the rule consumes the scheme
+        // word ("Bearer"/"Basic") and leaves the actual credential in place.
+        text = replaceAuthHeaders(text);
+        // Standalone Bearer tokens, regardless of their length.
+        text = BEARER_IN_TEXT.matcher(text).replaceAll("$1 [redacted]");
+        return replaceAssignments(text);
+    }
+
+    private static String replaceJsonSecrets(String input) {
+        java.util.regex.Matcher matcher = JSON_SECRET.matcher(input);
+        StringBuilder builder = new StringBuilder();
+        int last = 0;
+        while (matcher.find()) {
+            builder.append(input, last, matcher.start());
+            builder.append(matcher.group(1));
+            builder.append(replacement(matcher.group(2)));
+            last = matcher.end();
+        }
+        builder.append(input, last, input.length());
+        return builder.toString();
+    }
+
+    private static String replaceAuthHeaders(String input) {
+        java.util.regex.Matcher matcher = AUTH_HEADER_IN_TEXT.matcher(input);
+        StringBuilder builder = new StringBuilder();
+        int last = 0;
+        while (matcher.find()) {
+            builder.append(input, last, matcher.start());
+            builder.append(matcher.group(1)).append(matcher.group(2));
+            builder.append(REDACTED_LOWER);
+            last = matcher.end();
+        }
+        builder.append(input, last, input.length());
+        return builder.toString();
+    }
+
+    private static String replaceAssignments(String input) {
+        java.util.regex.Matcher matcher = SECRET_IN_TEXT.matcher(input);
+        StringBuilder builder = new StringBuilder();
+        int last = 0;
+        while (matcher.find()) {
+            builder.append(input, last, matcher.start());
+            String raw = matcher.group(3);
+            if (isRedacted(raw)) {
+                builder.append(input, matcher.start(), matcher.end());
+            } else {
+                builder.append(matcher.group(1)).append(matcher.group(2));
+                builder.append(replacement(raw));
+            }
+            last = matcher.end();
+        }
+        builder.append(input, last, input.length());
+        return builder.toString();
+    }
+
+    private static boolean isRedacted(String raw) {
+        return REDACTED_LOWER.equals(raw) || "\"[redacted]\"".equals(raw)
+                || "'[redacted]'".equals(raw);
+    }
+
+    private static String replacement(String raw) {
+        if (raw.startsWith("\"")) {
+            return "\"[redacted]\"";
+        }
+        if (raw.startsWith("'")) {
+            return "'[redacted]'";
+        }
+        return REDACTED_LOWER;
     }
 
     /**
-     * {@code Authorization: Bearer <jwt>} needs its own rule: the generic pattern consumes the word
-     * "Bearer" as the credential and leaves the token itself in the text.
+     * Standalone {@code Bearer <token>} needs its own rule: the generic pattern consumes the word
+     * "Bearer" as if it were the credential and leaves the token itself in the text.
      */
     private static final java.util.regex.Pattern BEARER_IN_TEXT = java.util.regex.Pattern.compile(
-            "(?i)\\b(bearer)\\s+([A-Za-z0-9._~+/=-]{8,})");
+            "(?i)\\b(bearer)\\s+([^\\s\"',;]+)");
 
     /** Redacts every line of a job progress log. */
     private static String[] redactAll(String[] lines) {
@@ -550,10 +824,10 @@ public final class JobMapper {
     }
 
     public static String format(Object value) {
-        if (value instanceof Calendar calendar) {
+        if (value instanceof java.util.Calendar calendar) {
             return iso(calendar.toInstant());
         }
-        if (value instanceof Date date) {
+        if (value instanceof java.util.Date date) {
             return iso(date.toInstant());
         }
         if (value.getClass().isArray()) {
@@ -567,7 +841,7 @@ public final class JobMapper {
         return value.length() <= MAX_PROPERTY_LENGTH ? value : value.substring(0, MAX_PROPERTY_LENGTH) + "…";
     }
 
-    private static Instant instant(Calendar value) {
+    private static Instant instant(java.util.Calendar value) {
         return value == null ? null : value.toInstant();
     }
 

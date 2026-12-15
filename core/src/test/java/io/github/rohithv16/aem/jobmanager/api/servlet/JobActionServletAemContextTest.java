@@ -58,7 +58,7 @@ class JobActionServletAemContextTest {
     private int requestCount;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.defaultScope()).thenReturn("custom");
         when(settings.requireReason()).thenReturn(false);

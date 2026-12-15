@@ -32,6 +32,23 @@ import java.util.Set;
 public class ReadinessServiceImpl implements ReadinessService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ReadinessServiceImpl.class);
+    private static final String UNKNOWN = "unknown";
+    private static final String GROUP_ID = "groups";
+    private static final String GROUP_LABEL = "Console groups";
+    private static final String AUDIT_ID = "audit";
+    private static final String AUDIT_LABEL = "Audit write path";
+    private static final String PREFIXES_ID = "prefixes";
+    private static final String PREFIXES_LABEL = "Topic prefixes";
+    private static final String OWNERSHIP_ID = "ownership";
+    private static final String OWNERSHIP_LABEL = "Topic ownership";
+    private static final String ENVIRONMENT_ID = "environment";
+    private static final String ENVIRONMENT_LABEL = "Environment identity";
+    private static final String TICKET_ID = "ticketPattern";
+    private static final String TICKET_LABEL = "Elevation ticket pattern";
+    private static final String RELAY_ID = "relayLinks";
+    private static final String RELAY_LABEL = "Notification console URL";
+    private static final String VERSIONS_ID = "versions";
+    private static final String VERSIONS_LABEL = "Instance versions";
 
     @Reference
     private JobManagerSettings settings;
@@ -75,7 +92,14 @@ public class ReadinessServiceImpl implements ReadinessService {
         int fail = count(checks, "FAIL");
         int warn = count(checks, "WARN");
         int skip = count(checks, "SKIP");
-        String status = fail > 0 ? "FAIL" : (warn > 0 ? "WARN" : "PASS");
+        String status;
+        if (fail > 0) {
+            status = "FAIL";
+        } else if (warn > 0) {
+            status = "WARN";
+        } else {
+            status = "PASS";
+        }
         return new Report(status, fail, warn, skip, Instant.now().toString(), List.copyOf(checks));
     }
 
@@ -91,12 +115,9 @@ public class ReadinessServiceImpl implements ReadinessService {
      * </p>
      */
     private Check groups(ResourceResolver service) {
-        String tier = deployment == null ? "unknown" : deployment.tierName();
+        String tier = deployment == null ? UNKNOWN : deployment.tierName();
         boolean readOnlyTier = "publish".equals(tier);
-        Map<String, Set<String>> roles = new LinkedHashMap<>();
-        roles.put("admin", settings.adminGroups());
-        roles.put("operator", settings.operatorGroups());
-        roles.put("viewer", settings.viewerGroups());
+        Map<String, Set<String>> roles = roles();
         if (!readOnlyTier && settings.viewerGroups().isEmpty()) {
             return noViewerGroups();
         }
@@ -104,58 +125,93 @@ public class ReadinessServiceImpl implements ReadinessService {
         if (userManager == null) {
             // Counting the configured names without resolving them would be a PASS for a check
             // that never ran (H2). Name the missing input and skip.
-            return Check.skip("groups", "Console groups",
+            return Check.skip(GROUP_ID, GROUP_LABEL,
                     "The service user's UserManager is unavailable, so no configured group name could be verified.");
         }
-        List<String> missing = new ArrayList<>();
-        List<String> warnings = new ArrayList<>();
-        List<String> skippedRoles = new ArrayList<>();
-        int verified = 0;
+        GroupScan scan = scanGroups(userManager, roles, readOnlyTier);
+        if (!scan.missing.isEmpty()) {
+            return Check.fail(GROUP_ID, GROUP_LABEL,
+                    String.join("; ", scan.missing),
+                    missingGroupsFix());
+        }
+        if (!scan.warnings.isEmpty()) {
+            return Check.warn(GROUP_ID, GROUP_LABEL,
+                    String.join("; ", scan.warnings),
+                    "Set the missing group list(s) if you rely on that role; an empty list is a configuration choice, not an error.");
+        }
+        if (scan.verified == 0) {
+            return Check.skip(GROUP_ID, GROUP_LABEL,
+                    "No console group is configured for the " + tier + " tier"
+                            + (scan.skippedRoles.isEmpty() ? "" : " (" + String.join(", ", scan.skippedRoles) + ")")
+                            + "; there is nothing to resolve.");
+        }
+        return Check.pass(GROUP_ID, GROUP_LABEL,
+                scan.verified + " configured group(s) resolve on this instance"
+                        + (readOnlyTier ? " (read-only tier: admin/operator not required)" : "")
+                        + " (bring your own groups: the add-on creates none)");
+    }
+
+    private Map<String, Set<String>> roles() {
+        Map<String, Set<String>> roles = new LinkedHashMap<>();
+        roles.put("admin", settings.adminGroups());
+        roles.put("operator", settings.operatorGroups());
+        roles.put("viewer", settings.viewerGroups());
+        return roles;
+    }
+
+    private static GroupScan scanGroups(UserManager userManager, Map<String, Set<String>> roles,
+            boolean readOnlyTier) {
+        GroupScan scan = new GroupScan();
         for (Map.Entry<String, Set<String>> entry : roles.entrySet()) {
             if (entry.getValue().isEmpty()) {
-                if (readOnlyTier) {
-                    skippedRoles.add(entry.getKey());
-                } else {
-                    warnings.add("no " + entry.getKey() + " group is configured (viewerGroups/"
-                            + "operatorGroups/adminGroups): " + consequence(entry.getKey()));
-                }
-                continue;
+                scan.addEmpty(entry.getKey(), readOnlyTier);
+            } else {
+                scan.verify(userManager, entry.getKey(), entry.getValue());
             }
-            for (String groupId : entry.getValue()) {
+        }
+        return scan;
+    }
+
+    private static final class GroupScan {
+        private final List<String> missing = new ArrayList<>();
+        private final List<String> warnings = new ArrayList<>();
+        private final List<String> skippedRoles = new ArrayList<>();
+        private int verified;
+
+        private void addEmpty(String role, boolean readOnlyTier) {
+            if (readOnlyTier) {
+                skippedRoles.add(role);
+            } else {
+                warnings.add("no " + role + " group is configured (viewerGroups/"
+                        + "operatorGroups/adminGroups): " + consequence(role));
+            }
+        }
+
+        private static String consequence(String role) {
+            return switch (role) {
+                case "viewer" -> "nobody can open the console.";
+                case "operator" -> "no role can stop, retry or requeue jobs.";
+                case "admin" -> "audit export, purge and history removal are unreachable.";
+                default -> "that role is unavailable.";
+            };
+        }
+
+        private void verify(UserManager userManager, String role, Set<String> groupIds) {
+            for (String groupId : groupIds) {
                 try {
                     Authorizable authorizable = userManager.getAuthorizable(groupId);
                     if (authorizable instanceof Group) {
                         verified++;
                     } else {
-                        missing.add("group '" + groupId + "' (" + entry.getKey()
+                        missing.add("group '" + groupId + "' (" + role
                                 + ") does not exist in the repository");
                     }
                 } catch (Exception exception) {
-                    missing.add("group '" + groupId + "' (" + entry.getKey()
+                    missing.add("group '" + groupId + "' (" + role
                             + ") could not be resolved: " + exception.getClass().getSimpleName());
                 }
             }
         }
-        if (!missing.isEmpty()) {
-            return Check.fail("groups", "Console groups",
-                    String.join("; ", missing),
-                    missingGroupsFix());
-        }
-        if (!warnings.isEmpty()) {
-            return Check.warn("groups", "Console groups",
-                    String.join("; ", warnings),
-                    "Set the missing group list(s) if you rely on that role; an empty list is a configuration choice, not an error.");
-        }
-        if (verified == 0) {
-            return Check.skip("groups", "Console groups",
-                    "No console group is configured for the " + tier + " tier"
-                            + (skippedRoles.isEmpty() ? "" : " (" + String.join(", ", skippedRoles) + ")")
-                            + "; there is nothing to resolve.");
-        }
-        return Check.pass("groups", "Console groups",
-                verified + " configured group(s) resolve on this instance"
-                        + (readOnlyTier ? " (read-only tier: admin/operator not required)" : "")
-                        + " (bring your own groups: the add-on creates none)");
     }
 
     /**
@@ -163,7 +219,7 @@ public class ReadinessServiceImpl implements ReadinessService {
      * must name all three keys) is a unit test rather than a promise.
      */
     public static Check noViewerGroups() {
-        return Check.fail("groups", "Console groups",
+        return Check.fail(GROUP_ID, GROUP_LABEL,
                 "No viewer group is configured: viewerGroups, operatorGroups and adminGroups are "
                         + "all empty, so only the AEM 'admin' user can read console data. Every "
                         + "other principal gets 403.",
@@ -176,15 +232,6 @@ public class ReadinessServiceImpl implements ReadinessService {
         return "Create the named group(s), or set viewerGroups/operatorGroups/adminGroups to groups "
                 + "that already exist. The add-on creates no principals, so the names must match "
                 + "groups your organization manages (see docs/permissions.md).";
-    }
-
-    private static String consequence(String role) {
-        return switch (role) {
-            case "viewer" -> "nobody can open the console.";
-            case "operator" -> "no role can stop, retry or requeue jobs.";
-            case "admin" -> "audit export, purge and history removal are unreachable.";
-            default -> "that role is unavailable.";
-        };
     }
 
     private Check serviceUser(ResourceResolver service) {
@@ -206,7 +253,7 @@ public class ReadinessServiceImpl implements ReadinessService {
         Optional<ResourceResolver> opened =
                 ServiceResolvers.tryOpen(resolverFactory, settings.auditSubservice());
         if (opened.isEmpty()) {
-            return Check.fail("audit", "Audit write path",
+            return Check.fail(AUDIT_ID, AUDIT_LABEL,
                     "No service resolver could be created for subservice '"
                             + settings.auditSubservice() + "'.",
                     "Check the ServiceUserMapper amendment and the aem-job-manager-audit service user.");
@@ -223,12 +270,12 @@ public class ReadinessServiceImpl implements ReadinessService {
                 canAdd = false;
             }
             if (!canAdd) {
-                return Check.fail("audit", "Audit write path",
+                return Check.fail(AUDIT_ID, AUDIT_LABEL,
                         "The audit service user cannot write to " + AUDIT_PATH + ".",
                         "Grant jcr:addChildNodes,jcr:nodeTypeManagement,jcr:setProperties on "
                                 + "/var/aem-job-manager/audit to the audit service user in the repoinit config.");
             }
-            return Check.pass("audit", "Audit write path",
+            return Check.pass(AUDIT_ID, AUDIT_LABEL,
                     AUDIT_PATH + " is writable by the audit service user ("
                             + service.getUserID() + ").");
         }
@@ -247,14 +294,14 @@ public class ReadinessServiceImpl implements ReadinessService {
         if (absent) {
             // H3: an absent key is not "everything is custom". Say which key is missing and what
             // the console does without it, instead of silently changing which jobs are in scope.
-            return Check.warn("prefixes", "Topic prefixes",
+            return Check.warn(PREFIXES_ID, PREFIXES_LABEL,
                     "topicPrefixes is not set in this instance's configuration. An absent key means no topic is "
                             + "treated as custom by prefix, so platform jobs stay out of scope=custom.",
                     "Set topicPrefixes explicitly (an explicit empty list means the application-jobs scope is "
                             + "empty; scope=all still lists every topic).");
         }
         if (configured.isEmpty()) {
-            return Check.warn("prefixes", "Topic prefixes",
+            return Check.warn(PREFIXES_ID, PREFIXES_LABEL,
                     "No topic prefixes are configured, so the application-jobs scope (scope=custom) is "
                             + "empty and says so. Only scope=all lists jobs on this instance.",
                     "Set topicPrefixes to your application's topic prefixes (or topicMappings/vendor "
@@ -268,86 +315,89 @@ public class ReadinessServiceImpl implements ReadinessService {
             }
         }
         if (!unmatched.isEmpty()) {
-            return Check.warn("prefixes", "Topic prefixes",
+            return Check.warn(PREFIXES_ID, PREFIXES_LABEL,
                     "These prefixes match no known topic: " + String.join(", ", unmatched)
                             + " (known topics: " + known.size() + ").",
                     "Remove the prefix or fix its spelling; a stale prefix is how a whole application's jobs go missing from scope=custom.");
         }
-        return Check.pass("prefixes", "Topic prefixes",
+        return Check.pass(PREFIXES_ID, PREFIXES_LABEL,
                 String.join(", ", configured) + " each match at least one known topic.");
     }
 
     private Check ownership() {
         List<String> conflicts = ownership.conflicts();
         if (!conflicts.isEmpty()) {
-            return Check.fail("ownership", "Topic ownership",
+            return Check.fail(OWNERSHIP_ID, OWNERSHIP_LABEL,
                     "More than one owner claims these topics at the same specificity: "
                             + String.join("; ", conflicts),
                     "Narrow the topicPatterns under /conf/aem-job-manager/ownership so each topic has one owner at the same specificity. Nested prefixes are fine: the longest prefix wins.");
         }
         List<String> unsupported = ownership.unsupportedPatterns();
         if (!unsupported.isEmpty()) {
-            return Check.warn("ownership", "Topic ownership",
+            return Check.warn(OWNERSHIP_ID, OWNERSHIP_LABEL,
                     "These ownership patterns contain a '*' that is not the last character, so they cannot match: "
                             + String.join(", ", unsupported),
                     "Use a trailing '*' (com/acme/*) or an exact topic; an interior wildcard is not supported.");
         }
-        return Check.pass("ownership", "Topic ownership",
+        return Check.pass(OWNERSHIP_ID, OWNERSHIP_LABEL,
                 ownership.rules().size() + " ownership rule(s) resolved without conflict.");
     }
 
     private Check environmentCheck() {
         EnvironmentIdentity.Identity identity = environment.current();
         if (identity.unresolved()) {
-            return Check.fail("environment", "Environment identity",
+            return Check.fail(ENVIRONMENT_ID, ENVIRONMENT_LABEL,
                     identity.detail(),
                     "Set environmentId/regionId/environmentLabel to a real value, or define the referenced deployment variable.");
         }
         if (!identity.configured()) {
             // An unconfigured environment id is the honest default, not a defect: a single-instance
             // trial should report a clean doctor. Only a configured-but-unresolved value is a FAIL.
-            return Check.skip("environment", "Environment identity",
+            return Check.skip(ENVIRONMENT_ID, ENVIRONMENT_LABEL,
                     identity.detail() + " Set environmentId to attribute audit rows and exports to one environment.");
         }
-        return Check.pass("environment", "Environment identity", identity.detail());
+        return Check.pass(ENVIRONMENT_ID, ENVIRONMENT_LABEL, identity.detail());
     }
 
-    /** SEC-04: a configured ticket regex that does not compile disables the check; say so. */
+    /** SEC-04: a configured ticket regex that does not compile fails closed and is reported as FAIL. */
     private Check ticketPattern() {
         String raw = settings.elevationTicketPatternRaw();
         if (raw == null || raw.isBlank()) {
-            return Check.skip("ticketPattern", "Elevation ticket pattern",
+            return Check.skip(TICKET_ID, TICKET_LABEL,
                     "No elevation ticket pattern is configured; the ticket check is off.");
         }
-        if (settings.elevationTicketPattern() != null) {
-            return Check.pass("ticketPattern", "Elevation ticket pattern",
+        try {
+            java.util.regex.Pattern.compile(raw.trim());
+            return Check.pass(TICKET_ID, TICKET_LABEL,
                     "The configured elevation ticket pattern compiles.");
+        } catch (java.util.regex.PatternSyntaxException exception) {
+            return Check.fail(TICKET_ID, TICKET_LABEL,
+                    "The configured elevation ticket pattern (" + raw.length()
+                            + " characters) does not compile as a regular expression; ticket "
+                            + "validation fails closed and refuses every elevation until it is fixed.",
+                    "Fix or clear elevationTicketPattern in the AEM Job Manager configuration.");
         }
-        return Check.warn("ticketPattern", "Elevation ticket pattern",
-                "The configured elevation ticket pattern (" + raw.length()
-                        + " characters) does not compile as a regular expression, so the ticket check is disabled.",
-                "Fix or clear elevationTicketPattern in the AEM Job Manager configuration.");
     }
 
     /** SEC-16: notification links need a configured absolute console URL (no Host fallback). */
     private Check relayLinks() {
         if (!settings.relayEnabled()) {
-            return Check.skip("relayLinks", "Notification console URL",
+            return Check.skip(RELAY_ID, RELAY_LABEL,
                     "Outbound notifications are disabled; no console link is needed.");
         }
         String url = settings.relayConsoleUrl();
         if (url == null || url.isBlank()) {
-            return Check.warn("relayLinks", "Notification console URL",
+            return Check.warn(RELAY_ID, RELAY_LABEL,
                     "relayEnabled is true but relayConsoleUrl is blank, so notifications omit the console link.",
                     "Set relayConsoleUrl to the absolute console URL for this environment.");
         }
-        return Check.pass("relayLinks", "Notification console URL", "Notifications link to " + url.trim() + ".");
+        return Check.pass(RELAY_ID, RELAY_LABEL, "Notifications link to " + url.trim() + ".");
     }
 
     private Check topology(ResourceResolver service) {
         DeploymentProfileService.Topology topology = deployment.topology(service);
         String detail = topology.profile() + " · tier " + topology.tier() + " · " + topology.detail();
-        if ("unknown".equals(topology.profile())) {
+        if (UNKNOWN.equals(topology.profile())) {
             return Check.warn("topology", "Deployment topology", detail,
                     "The probe could not prove the platform. The console hides instance-admin links until it can.");
         }
@@ -356,31 +406,46 @@ public class ReadinessServiceImpl implements ReadinessService {
 
     private Check versions(ResourceResolver service) {
         if (service == null) {
-            return Check.skip("versions", "Instance versions", "No service resolver; instances cannot be listed.");
+            return Check.skip(VERSIONS_ID, VERSIONS_LABEL, "No service resolver; instances cannot be listed.");
         }
-        Resource root = service.getResource(INSTANCES_PATH);
-        Map<String, String> versions = new LinkedHashMap<>();
-        if (root != null) {
-            for (Resource child : root.getChildren()) {
-                ValueMap values = child.getValueMap();
-                String version = values.get("version", String.class);
-                String tier = values.get("tier", String.class);
-                if (version != null) {
-                    versions.merge(version, tier == null ? "unknown" : tier, (a, b) -> a + "," + b);
-                }
-            }
-        }
+        Map<String, String> versions = collectVersions(service.getResource(INSTANCES_PATH));
         if (versions.size() > 1) {
-            return Check.warn("versions", "Instance versions",
+            return Check.warn(VERSIONS_ID, VERSIONS_LABEL,
                     "Instances report different bundle versions: " + versions,
                     "Deploy the same release to every instance in this environment.");
         }
         if (versions.isEmpty()) {
-            return Check.skip("versions", "Instance versions", "No instance has registered a version yet.");
+            return Check.skip(VERSIONS_ID, VERSIONS_LABEL, "No instance has registered a version yet.");
         }
         Map.Entry<String, String> only = versions.entrySet().iterator().next();
-        return Check.pass("versions", "Instance versions",
+        return Check.pass(VERSIONS_ID, VERSIONS_LABEL,
                 "Every registered instance reports " + only.getKey() + ".");
+    }
+
+    private static Map<String, String> collectVersions(Resource root) {
+        Map<String, String> versions = new LinkedHashMap<>();
+        if (root == null) {
+            return versions;
+        }
+        long now = System.currentTimeMillis();
+        long window = ReadinessService.ORPHAN_WINDOW_MS;
+        for (Resource child : root.getChildren()) {
+            collectVersion(child, now, window, versions);
+        }
+        return versions;
+    }
+
+    private static void collectVersion(Resource child, long now, long window,
+            Map<String, String> versions) {
+        ValueMap values = child.getValueMap();
+        if (!seenWithin(values.get("lastSeen"), now, window)) {
+            return;
+        }
+        String version = values.get("version", String.class);
+        String tier = values.get("tier", String.class);
+        if (version != null) {
+            versions.merge(version, tier == null ? UNKNOWN : tier, (a, b) -> a + "," + b);
+        }
     }
 
     private static int count(List<Check> checks, String status) {
@@ -392,7 +457,7 @@ public class ReadinessServiceImpl implements ReadinessService {
         try {
             return FrameworkUtil.getBundle(ReadinessServiceImpl.class).getVersion().toString();
         } catch (RuntimeException exception) {
-            return "unknown";
+            return UNKNOWN;
         }
     }
 
@@ -405,6 +470,7 @@ public class ReadinessServiceImpl implements ReadinessService {
      * registry as empty would paint every active job as orphaned on the first bad read after a
      * deployment.</p>
      */
+    @SuppressWarnings("java:S1168")
     @Override
     public Set<String> activeInstances(long withinMillis) {
         Optional<ResourceResolver> opened =

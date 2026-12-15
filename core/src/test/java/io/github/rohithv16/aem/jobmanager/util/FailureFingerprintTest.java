@@ -61,8 +61,49 @@ class FailureFingerprintTest {
     }
 
     @Test
+    void fingerprintsAreComputedFromTheRedactedMessage() {
+        String withSecret = FailureFingerprint.of("com/acme/import", "default",
+                "POST failed password=hunter2");
+        String withOtherSecret = FailureFingerprint.of("com/acme/import", "default",
+                "POST failed password=other-secret");
+        assertEquals(withSecret, withOtherSecret,
+                "secret values must not change the fingerprint");
+        assertEquals(FailureFingerprint.of("com/acme/import", "default",
+                        "POST failed password=[redacted]"),
+                withSecret);
+    }
+
+    @Test
     void normalisationKeepsDifferentWordingApart() {
         assertNotEquals(FailureFingerprint.normalise("asset not found"),
                 FailureFingerprint.normalise("permission denied"));
+    }
+
+    @Test
+    void blankInputsProduceEmptyNormalisedTextAndNoExceptionClass() {
+        assertEquals("", FailureFingerprint.exceptionClass(null));
+        assertEquals("", FailureFingerprint.exceptionClass("   "));
+        assertEquals("", FailureFingerprint.normalise(null));
+        assertEquals("", FailureFingerprint.normalise("   "));
+    }
+
+    @Test
+    void theLongerExceptionClassWinsAndRepeatedClassesKeepTheFirst() {
+        assertEquals("java.io.IOException", FailureFingerprint.exceptionClass(
+                "caused by io.IOException and java.io.IOException"));
+        assertEquals("java.io.IOException", FailureFingerprint.exceptionClass(
+                "java.io.IOException then io.IOException"));
+    }
+
+    @Test
+    void normalisedMessagesAreCappedAtFourHundredCharacters() {
+        String normalised = FailureFingerprint.normalise("word ".repeat(200));
+        assertEquals(400, normalised.length());
+    }
+
+    @Test
+    void falsePositiveLookingTextStillMatchesNothing() {
+        assertEquals("", FailureFingerprint.exceptionClass("no exception type here"));
+        assertEquals("", FailureFingerprint.exceptionClass("contains Error: but no class"));
     }
 }

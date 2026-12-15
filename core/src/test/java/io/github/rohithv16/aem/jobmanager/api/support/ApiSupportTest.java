@@ -9,6 +9,7 @@ import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.api.request.RequestPathInfo;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -372,6 +374,80 @@ class ApiSupportTest {
 
         assertFalse(ApiSupport.record(request, context, admin(), "STOP", "job-1", "t", "OK", "m",
                 System.currentTimeMillis(), new LinkedHashMap<>()));
+    }
+
+    // --- rate limiting ---------------------------------------------------------------------------
+
+    @Test
+    void rateLimitIgnoresNullRequestsAndUnidentifiableCallers() {
+        assertDoesNotThrow(() -> ApiSupport.enforceRateLimit(null, context));
+
+        SlingHttpServletRequest noResolver = mock(SlingHttpServletRequest.class);
+        when(noResolver.getResourceResolver()).thenReturn(null);
+        assertDoesNotThrow(() -> ApiSupport.enforceRateLimit(noResolver, context));
+
+        SlingHttpServletRequest brokenResolver = mock(SlingHttpServletRequest.class);
+        when(brokenResolver.getResourceResolver()).thenThrow(new IllegalStateException("boom"));
+        assertDoesNotThrow(() -> ApiSupport.enforceRateLimit(brokenResolver, context));
+
+        assertDoesNotThrow(() -> ApiSupport.enforceRateLimit(request("anonymous", "POST"), context));
+        assertDoesNotThrow(() -> ApiSupport.enforceRateLimit(request("  ", "POST"), context));
+    }
+
+    @Test
+    void anUnrecognisedReadOperationIsNotRateLimited() {
+        SlingHttpServletRequest unknown = mock(SlingHttpServletRequest.class);
+        when(unknown.getMethod()).thenReturn("GET");
+
+        assertDoesNotThrow(() -> ApiSupport.enforceRateLimit(unknown, mock(ConsoleContext.class)));
+    }
+
+    @Test
+    void writesAreLimitedPerUserAndReturn429AfterTheWindowBudget() {
+        ConsoleContext fresh = mock(ConsoleContext.class);
+        SlingHttpServletRequest post = request("rate-writer", "POST");
+
+        for (int count = 0; count < 30; count++) {
+            assertDoesNotThrow(() -> ApiSupport.enforceRateLimit(post, fresh));
+        }
+        ApiException refused = assertThrows(ApiException.class,
+                () -> ApiSupport.enforceRateLimit(post, fresh));
+
+        assertEquals(429, refused.status());
+        assertEquals("TOO_MANY_REQUESTS", refused.code());
+        assertTrue(refused.getMessage().contains("seconds"));
+    }
+
+    @Test
+    void exportsAndScansUseTheirOwnCategoryBuckets() {
+        SlingHttpServletRequest export = mock(SlingHttpServletRequest.class);
+        ResourceResolver exportResolver = mock(ResourceResolver.class);
+        when(exportResolver.getUserID()).thenReturn("rate-exporter");
+        RequestPathInfo exportInfo = mock(RequestPathInfo.class);
+        when(exportInfo.getExtension()).thenReturn("csv");
+        when(exportInfo.getResourcePath()).thenReturn("/api/list");
+        when(export.getResourceResolver()).thenReturn(exportResolver);
+        when(export.getMethod()).thenReturn("GET");
+        when(export.getRequestPathInfo()).thenReturn(exportInfo);
+        assertDoesNotThrow(() -> ApiSupport.enforceRateLimit(export, mock(ConsoleContext.class)));
+
+        SlingHttpServletRequest scan = mock(SlingHttpServletRequest.class);
+        ResourceResolver scanResolver = mock(ResourceResolver.class);
+        when(scanResolver.getUserID()).thenReturn("rate-scanner");
+        RequestPathInfo scanInfo = mock(RequestPathInfo.class);
+        when(scanInfo.getExtension()).thenReturn("json");
+        when(scanInfo.getResourcePath()).thenReturn("/api/list");
+        when(scan.getResourceResolver()).thenReturn(scanResolver);
+        when(scan.getMethod()).thenReturn("GET");
+        when(scan.getRequestPathInfo()).thenReturn(scanInfo);
+        assertDoesNotThrow(() -> ApiSupport.enforceRateLimit(scan, mock(ConsoleContext.class)));
+    }
+
+    @Test
+    void rateLimitingWorksWithoutAConsoleContext() {
+        SlingHttpServletRequest post = request("rate-no-context", "POST");
+
+        assertDoesNotThrow(() -> ApiSupport.enforceRateLimit(post, null));
     }
 
     // --- harness ----------------------------------------------------------------------------------

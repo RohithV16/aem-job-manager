@@ -7,7 +7,7 @@
  * rule in the dialog, and defers to the server when the pattern cannot be compiled here.</p>
  */
 export function ticketMatches(pattern: string | null | undefined, ticket: string): boolean {
-  if (!pattern || !pattern.trim()) {
+  if (!pattern?.trim()) {
     return true;
   }
   try {

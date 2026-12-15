@@ -41,7 +41,8 @@ import java.util.Optional;
 @Component(service = DeploymentProfileService.class, immediate = true)
 public class DeploymentProfileServiceImpl implements DeploymentProfileService {
 
-    private static final Logger LOG = LoggerFactory.getLogger(DeploymentProfileService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(DeploymentProfileServiceImpl.class);
+    private static final String PUBLISH = "publish";
 
     @Reference
     private JobManagerSettings settings;
@@ -52,21 +53,23 @@ public class DeploymentProfileServiceImpl implements DeploymentProfileService {
     @Reference
     private ResourceResolverFactory resolverFactory;
 
-    private volatile Probe cached;
+    private final java.util.concurrent.atomic.AtomicReference<Probe> cached =
+            new java.util.concurrent.atomic.AtomicReference<>();
     private volatile long cachedRevision = Long.MIN_VALUE;
 
     @Activate
     @Modified
     @Override
     public void activate() {
-        cached = null;
+        cached.set(null);
         cachedRevision = Long.MIN_VALUE;
     }
 
     @Override
     public void deactivate() {
-        cached = null;
+        cached.set(null);
         cachedRevision = Long.MIN_VALUE;
+        LOG.debug("Deployment profile cache cleared");
     }
 
     @Override
@@ -76,33 +79,33 @@ public class DeploymentProfileServiceImpl implements DeploymentProfileService {
 
     @Override
     public boolean isPublish() {
-        return runModes().contains("publish");
+        return runModes().contains(PUBLISH);
     }
 
     @Override
     public boolean writesAllowedByTier() {
         String override = override();
-        if ("publish".equals(override)) {
+        if (PUBLISH.equals(override)) {
             return false;
         }
-        return !runModes().contains("publish");
+        return !runModes().contains(PUBLISH);
     }
 
     @Override
     public String tierName() {
-        return DeploymentProfileService.tier(isPublish() || "publish".equals(override()),
+        return DeploymentProfileService.tier(isPublish() || PUBLISH.equals(override()),
                 runModes().contains("author"));
     }
 
     @Override
     public Probe probe() {
         long revision = settings.revision();
-        Probe snapshot = cached;
+        Probe snapshot = cached.get();
         if (snapshot != null && cachedRevision == revision) {
             return snapshot;
         }
         Probe built = buildProbe();
-        cached = built;
+        cached.set(built);
         cachedRevision = revision;
         return built;
     }
@@ -111,7 +114,7 @@ public class DeploymentProfileServiceImpl implements DeploymentProfileService {
         Set<String> runModes = runModes();
         String override = override();
         boolean author = runModes.contains("author");
-        boolean publish = runModes.contains("publish");
+        boolean publish = runModes.contains(PUBLISH);
         boolean cloudMarker = runModes.contains("cloud");
         boolean sdkMarker = runModes.contains("sdk");
         boolean serviceInstallPermitted = false;
@@ -149,14 +152,14 @@ public class DeploymentProfileServiceImpl implements DeploymentProfileService {
             detail += "; probe failed (" + failure + "), reporting unknown";
         }
         if (!override.isBlank()) {
-            if ("publish".equals(override)) {
+            if (PUBLISH.equals(override)) {
                 detail += "; tier forced to publish by topologyOverride";
             } else {
                 profile = override;
                 detail += "; profile forced to " + override + " by topologyOverride";
             }
         }
-        String tier = DeploymentProfileService.tier(publish || "publish".equals(override), author);
+        String tier = DeploymentProfileService.tier(publish || PUBLISH.equals(override), author);
         boolean managed = "aemaacs".equals(profile);
         boolean mutable = !managed && !probeFailed && ("sdk".equals(profile) || "ams".equals(profile));
         return new Probe(profile, tier, mutable, packageManager, cloudMarker || managed, sdkMarker,

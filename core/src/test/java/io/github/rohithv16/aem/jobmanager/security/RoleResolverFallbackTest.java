@@ -107,7 +107,8 @@ class RoleResolverFallbackTest {
         when(settings.adminGroups()).thenReturn(Set.of());
         ResourceResolver requestResolver = mock(ResourceResolver.class);
         when(requestResolver.getUserID()).thenReturn("admin");
-        when(requestResolver.adaptTo(UserManager.class)).thenReturn(mock(UserManager.class));
+        UserManager userManager = mock(UserManager.class);
+        when(requestResolver.adaptTo(UserManager.class)).thenReturn(userManager);
 
         RoleResolver resolver = new RoleResolver();
         inject(resolver, "settings", settings);

@@ -19,7 +19,8 @@ public class VendorRegistryImpl implements VendorRegistry {
     @Reference
     private JobManagerSettings settings;
 
-    private volatile VendorDef definition;
+    private final java.util.concurrent.atomic.AtomicReference<VendorDef> definition =
+            new java.util.concurrent.atomic.AtomicReference<>();
     private volatile long definitionRevision = -1L;
 
     @Override
@@ -31,10 +32,10 @@ public class VendorRegistryImpl implements VendorRegistry {
     @Override
     public VendorDef definition() {
         long revision = settings.revision();
-        VendorDef current = definition;
+        VendorDef current = definition.get();
         if (current == null || revision != definitionRevision) {
             current = buildDefinition();
-            definition = current;
+            definition.set(current);
             definitionRevision = revision;
         }
         return current;

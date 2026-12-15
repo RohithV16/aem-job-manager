@@ -6,8 +6,6 @@ import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentityImpl;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelationFilter;
-import io.github.rohithv16.aem.jobmanager.security.Identity;
-import io.github.rohithv16.aem.jobmanager.security.Role;
 
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
@@ -36,7 +34,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.AdditionalAnswers;
 
-import javax.servlet.http.HttpServletResponse;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
@@ -106,7 +103,8 @@ class ReadModelsAemContextTest {
         when(console.capabilities(any())).thenReturn(admin());
         when(console.tierName()).thenReturn("author");
         when(console.environment()).thenReturn(EnvironmentIdentity.of("prod", "eu", "Production"));
-        when(console.elevation()).thenReturn(mock(ElevationService.class));
+        ElevationService elevation = mock(ElevationService.class);
+        when(console.elevation()).thenReturn(elevation);
 
         auditService = mock(AuditService.class);
         when(auditService.query(any())).thenReturn(new JobDtos.AuditPage(List.of(), 0, false));
@@ -272,7 +270,7 @@ class ReadModelsAemContextTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> info = (Map<String, Object>) model.getData().get("info");
         assertEquals("author", info.get("tier"));
-        assertTrue(info.get("instanceId") != null, "the instance id is reported");
+        assertNotNull(info.get("instanceId"), "the instance id is reported");
         assertNotNull(model.getData().get("apiCardinality"));
     }
 
@@ -332,6 +330,17 @@ class ReadModelsAemContextTest {
 
         assertEquals(200, context.response().getStatus());
         verify(scheduled).listPage(List.of("com/payments/"));
+    }
+
+    @Test
+    void theScheduledModelAnswers503WhenTheStoreIsUnavailable() {
+        when(scheduled.listPage(any())).thenThrow(new IllegalStateException("job manager down"));
+        MockSlingHttpServletRequest request = request(ApiResources.SCHEDULED, Map.of());
+
+        ScheduledModel model = request.adaptTo(ScheduledModel.class);
+
+        assertEquals(503, context.response().getStatus());
+        assertEquals("SCHEDULE_STORE_UNAVAILABLE", errorCode(model.getData()));
     }
 
     @Test
@@ -428,7 +437,7 @@ class ReadModelsAemContextTest {
 
         assertEquals(200, context.response().getStatus());
         assertEquals("Jobs", model.getData().get("title"));
-        assertTrue(model.getData().get("instanceId") != null, "the instance id is reported");
+        assertNotNull(model.getData().get("instanceId"), "the instance id is reported");
         @SuppressWarnings("unchecked")
         Map<String, Object> elevation = (Map<String, Object>) model.getData().get("elevation");
         assertEquals(Boolean.FALSE, elevation.get("active"));
@@ -667,10 +676,5 @@ class ReadModelsAemContextTest {
                 return EnvironmentIdentity.of("prod", "eu", "Production");
             }
         };
-    }
-
-    /** The response the script-variable injector hands the model, exposed for status assertions. */
-    private HttpServletResponse response() {
-        return context.response();
     }
 }

@@ -12,12 +12,12 @@ import org.mockito.ArgumentCaptor;
 import java.lang.reflect.Field;
 import java.time.Instant;
 
+import static org.mockito.Mockito.times;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -41,13 +41,14 @@ class PeriodicTasksTest {
         ElevationService.State bob = new ElevationService.State("grant-2", "bob", "incident",
                 null, Instant.now().minusSeconds(1800), Instant.now().minusSeconds(30));
         when(elevation.expireIfDue()).thenReturn(java.util.List.of(alice, bob));
+        when(audit.append(any())).thenReturn(true);
         inject(task, "elevation", elevation);
         inject(task, "audit", audit);
 
         task.run();
 
         ArgumentCaptor<AuditEvent> event = ArgumentCaptor.forClass(AuditEvent.class);
-        verify(audit, org.mockito.Mockito.times(2)).record(event.capture());
+        verify(audit, times(2)).append(event.capture());
         java.util.List<AuditEvent> rows = event.getAllValues();
         assertEquals("ELEVATION", rows.get(0).action());
         assertEquals("EXPIRED", rows.get(0).outcome());
@@ -67,7 +68,7 @@ class PeriodicTasksTest {
         inject(task, "audit", audit);
 
         task.run();
-        verify(audit, never()).record(any());
+        verify(audit, never()).append(any());
 
         when(elevation.expireIfDue()).thenThrow(new IllegalStateException("store unavailable"));
         task.run();
@@ -81,7 +82,7 @@ class PeriodicTasksTest {
         when(options.name(ElevationExpiryTask.JOB_NAME)).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
         when(options.onSingleInstanceOnly(true)).thenReturn(options);
-        when(scheduler.NOW(300, 300)).thenReturn(options);
+        when(scheduler.NOW(-1, 300)).thenReturn(options);
         when(scheduler.schedule(task, options)).thenReturn(true);
         inject(task, "scheduler", scheduler);
 
@@ -100,7 +101,7 @@ class PeriodicTasksTest {
         when(options.name(any())).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
         when(options.onSingleInstanceOnly(true)).thenReturn(options);
-        when(scheduler.NOW(300, 300)).thenReturn(options);
+        when(scheduler.NOW(-1, 300)).thenReturn(options);
         when(scheduler.schedule(task, options)).thenReturn(false);
         inject(task, "scheduler", scheduler);
 
@@ -109,7 +110,7 @@ class PeriodicTasksTest {
         verify(scheduler, never()).unschedule(any());
 
         Scheduler broken = mock(Scheduler.class);
-        when(broken.NOW(300, 300)).thenThrow(new IllegalStateException("no scheduler"));
+        when(broken.NOW(-1, 300)).thenThrow(new IllegalStateException("no scheduler"));
         inject(task, "scheduler", broken);
         task.activate();
     }
@@ -186,7 +187,7 @@ class PeriodicTasksTest {
         QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
         Scheduler scheduler = mock(Scheduler.class);
         ScheduleOptions options = mock(ScheduleOptions.class);
-        when(options.name(eq(QuarantineSamplerTask.JOB_NAME))).thenReturn(options);
+        when(options.name(QuarantineSamplerTask.JOB_NAME)).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
         when(options.onSingleInstanceOnly(true)).thenReturn(options);
         when(scheduler.NOW(-1, 60)).thenReturn(options);
@@ -220,17 +221,23 @@ class PeriodicTasksTest {
         RequestRetentionTask task = new RequestRetentionTask();
         ActionRequestStore store = mock(ActionRequestStore.class);
         BulkRecoveryService bulk = mock(BulkRecoveryService.class);
+        AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.requestRetentionHours()).thenReturn(24);
         when(settings.auditRetentionDays()).thenReturn(90);
+        when(audit.append(any())).thenReturn(true);
         when(store.purgeOlderThan(anyLong())).thenReturn(3);
         when(bulk.purgeOlderThan(anyLong())).thenReturn(2);
         inject(task, "store", store);
         inject(task, "bulk", bulk);
+        inject(task, "audit", audit);
         inject(task, "settings", settings);
 
         task.run();
 
+        ArgumentCaptor<AuditEvent> event = ArgumentCaptor.forClass(AuditEvent.class);
+        verify(audit).append(event.capture());
+        assertEquals("INTENT", event.getValue().outcome());
         verify(store).purgeOlderThan(24L * 3_600_000L);
         verify(bulk).purgeOlderThan(90L * 86_400_000L);
     }
@@ -240,15 +247,40 @@ class PeriodicTasksTest {
         RequestRetentionTask task = new RequestRetentionTask();
         ActionRequestStore store = mock(ActionRequestStore.class);
         BulkRecoveryService bulk = mock(BulkRecoveryService.class);
+        AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.requestRetentionHours()).thenReturn(24);
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(audit.append(any())).thenReturn(true);
         when(store.purgeOlderThan(anyLong())).thenThrow(new IllegalStateException("store down"));
         when(bulk.purgeOlderThan(anyLong())).thenThrow(new IllegalStateException("bulk down"));
         inject(task, "store", store);
         inject(task, "bulk", bulk);
+        inject(task, "audit", audit);
         inject(task, "settings", settings);
 
         assertDoesNotThrow(task::run, "the hourly sweep must not take the bundle down");
+    }
+
+    @Test
+    void theRequestRetentionTaskFailsClosedWhenTheIntentCannotBeAudited() throws Exception {
+        RequestRetentionTask task = new RequestRetentionTask();
+        ActionRequestStore store = mock(ActionRequestStore.class);
+        BulkRecoveryService bulk = mock(BulkRecoveryService.class);
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(audit.append(any())).thenReturn(false);
+        inject(task, "store", store);
+        inject(task, "bulk", bulk);
+        inject(task, "audit", audit);
+        inject(task, "settings", settings);
+
+        task.run();
+
+        verify(store, never()).purgeOlderThan(anyLong());
+        verify(bulk, never()).purgeOlderThan(anyLong());
     }
 
     private static void inject(Object target, String field, Object value) throws Exception {

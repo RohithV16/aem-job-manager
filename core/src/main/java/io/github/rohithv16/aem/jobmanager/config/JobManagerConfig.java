@@ -153,7 +153,8 @@ public @interface JobManagerConfig {
 
     @AttributeDefinition(
             name = "Audit retention (days)",
-            description = "Audit records older than this are deleted by the nightly retention task.",
+            description = "Audit records older than this are deleted by the nightly retention task. "
+                    + "Minimum 7 days (values below the floor are clamped to 7).",
             type = AttributeType.INTEGER
     )
     int auditRetentionDays() default 90;
@@ -164,6 +165,20 @@ public @interface JobManagerConfig {
             type = AttributeType.INTEGER
     )
     int quarantineRetentionDays() default 14;
+
+    @AttributeDefinition(
+            name = "Quarantine store path",
+            description = "Absolute JCR path under which quarantined failures are stored. The "
+                    + "service user must have read and write permission on this path."
+    )
+    String quarantinePath() default "/var/aem-job-manager/quarantine";
+
+    @AttributeDefinition(
+            name = "Idempotency store path",
+            description = "Absolute JCR path for redrive idempotency records. The service user "
+                    + "must have read and write permission on this path."
+    )
+    String idempotencyPath() default "/var/aem-job-manager/requests";
 
     @AttributeDefinition(
             name = "Bulk recovery maximum jobs",

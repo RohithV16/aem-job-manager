@@ -22,6 +22,9 @@ export const VIEW_KEY = `${STORAGE_PREFIX}view`;
 /** The tab the operator was last on (`jobs`, `audit`, `about`, `admin`). */
 export const TAB_KEY = `${STORAGE_PREFIX}tab`;
 
+/** One-time marker for the default sort moving from newest-first to status order. */
+export const SORT_DEFAULT_KEY = `${STORAGE_PREFIX}sort-default`;
+
 export const STORAGE_VERSION = 1;
 
 interface Envelope<T> {

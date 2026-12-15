@@ -95,10 +95,10 @@ class QuarantineSnapshotTest {
     @Test
     void theRedriveTargetCarriesLineage() {
         // The DTO contract the UI links from: a redrive is a clone of the quarantined job.
-        JobDtos.QuarantineRecord record = new JobDtos.QuarantineRecord("fp/job-1", "job-1", "fp",
+        JobDtos.QuarantineRecord stored = new JobDtos.QuarantineRecord("fp/job-1", "job-1", "fp",
                 "com/acme/import", "Import", "default", "FAILED", "ERROR", "boom", Map.of(), false,
                 null, null, false, false, "2026-12-11T00:00:00Z", null, null, 42, null, null);
-        assertEquals("job-1", record.jobId());
-        assertEquals("fp/job-1", record.id());
+        assertEquals("job-1", stored.jobId());
+        assertEquals("fp/job-1", stored.id());
     }
 }

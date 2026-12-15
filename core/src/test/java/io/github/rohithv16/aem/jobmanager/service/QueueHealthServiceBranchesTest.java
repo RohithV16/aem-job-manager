@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static org.mockito.Mockito.doThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -101,7 +102,7 @@ class QueueHealthServiceBranchesTest {
     void aQueueThatCannotBeDescribedIsSkippedInsteadOfFailingTheWholeBoard() {
         when(statistics.getNumberOfQueuedJobs()).thenReturn(2L);
         stubNone();
-        org.mockito.Mockito.doThrow(new IllegalStateException("metrics down"))
+        doThrow(new IllegalStateException("metrics down"))
                 .when(metrics).add(eq(ConsoleMetrics.Named.QUEUE_SAMPLE_JOBS), anyLong());
 
         service.sample();
@@ -402,7 +403,8 @@ class QueueHealthServiceBranchesTest {
         when(fast.getConfiguration()).thenReturn(null);
         Queue quiet = mock(Queue.class);
         when(quiet.getName()).thenReturn("quiet");
-        when(quiet.getStatistics()).thenReturn(mock(Statistics.class));
+        Statistics statsMock = mock(Statistics.class);
+        when(quiet.getStatistics()).thenReturn(statsMock);
         when(quiet.getConfiguration()).thenReturn(null);
         when(jobManager.getQueues()).thenReturn(List.of(quiet, fast));
         stubNone();

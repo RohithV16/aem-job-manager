@@ -10,6 +10,7 @@ import java.lang.reflect.Field;
 import java.util.List;
 import java.util.stream.StreamSupport;
 
+import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -20,6 +21,7 @@ import static org.mockito.Mockito.when;
  * The two AEM-facing health checks: the platform check can never be CRITICAL, and the readiness
  * check turns a FAIL row into CRITICAL because a broken configuration is the console's own fault.
  */
+@SuppressWarnings("deprecation")
 class HealthChecksTest {
 
     @Test
@@ -126,7 +128,7 @@ class HealthChecksTest {
         inject(check, "resolverFactory", factory);
 
         assertEquals(Result.Status.OK, check.execute().getStatus());
-        org.mockito.Mockito.verify(resolver).close();
+        verify(resolver).close();
     }
 
     // --- fixtures -------------------------------------------------------------------------------
@@ -147,7 +149,8 @@ class HealthChecksTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.readSubservice()).thenReturn("read");
         ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
-        when(factory.getServiceResourceResolver(any())).thenReturn(mock(ResourceResolver.class));
+        ResourceResolver resolver = mock(ResourceResolver.class);
+        when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
         inject(check, "readiness", readiness);
         inject(check, "settings", settings);
         inject(check, "resolverFactory", factory);

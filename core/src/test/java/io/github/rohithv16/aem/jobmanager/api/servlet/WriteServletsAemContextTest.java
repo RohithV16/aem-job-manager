@@ -5,10 +5,10 @@ import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
-import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
@@ -49,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -114,7 +115,7 @@ class WriteServletsAemContextTest {
 
         quarantine = mock(QuarantineService.class);
         when(quarantine.list(any(), any(Integer.class).intValue())).thenReturn(page());
-        when(quarantine.read(anyString())).thenReturn(record());
+        when(quarantine.read(anyString())).thenReturn(quarantineRecord());
         when(quarantine.redrive(anyString(), any())).thenReturn(
                 new JobDtos.RedriveResponse("abcdef012345/instance_1", "job-2", "com/acme/import",
                         "REDRIVEN", "A new job was created from the quarantined payload."));
@@ -235,7 +236,7 @@ class WriteServletsAemContextTest {
 
     @Test
     void redactingAParkedFailureClearsFieldsAndReportsTheBeforeAfterCounts() throws Exception {
-        when(quarantine.read(anyString())).thenReturn(record(), redactedRecord());
+        when(quarantine.read(anyString())).thenReturn(quarantineRecord(), redactedRecord());
         QuarantineServlet servlet = inject(new QuarantineServlet());
 
         var response = invoke(servlet, "POST", Map.of(), "application/json",
@@ -348,6 +349,18 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void anAttestationWhoseAuditTrailIsUnavailableAnswers503() throws Exception {
+        when(auditService.lastActivity(any(), anyInt()))
+                .thenThrow(new AuditUnavailableException("audit store down"));
+        AttestationServlet servlet = inject(new AttestationServlet());
+
+        var response = invoke(servlet, "GET", Map.of(), null, null, null);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+    }
+
+    @Test
     void attestationRequiresTheAuditRole() throws Exception {
         when(console.capabilities(any())).thenReturn(operator());
         AttestationServlet servlet = inject(new AttestationServlet());
@@ -384,6 +397,19 @@ class WriteServletsAemContextTest {
                 "a caller cannot shorten retention below the configured floor");
         assertEquals(2, body(response).get("removedBuckets"));
         assertEquals(1, body(response).get("failedBuckets"));
+    }
+
+    @Test
+    void aPurgeWhoseRetentionStoreIsUnavailableAnswers503() throws Exception {
+        when(auditService.purge(anyInt(), any()))
+                .thenThrow(new AuditUnavailableException("retention store down"));
+        AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json", "{\"days\":365}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
     }
 
     @Test
@@ -427,7 +453,7 @@ class WriteServletsAemContextTest {
         assertEquals("17", state.get("id"));
         assertEquals(Boolean.TRUE, state.get("active"));
         assertEquals("admin", state.get("userId"), "the grant is written for the caller, and says so");
-        verify(elevation).grant(eq("admin"), eq("incident"), eq("INC-1"), eq(30));
+        verify(elevation).grant("admin", "incident", "INC-1", 30);
     }
 
     @Test
@@ -603,6 +629,34 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void aScheduleCancelWithoutARequiredReasonIs400() throws Exception {
+        ScheduledServlet servlet = inject(new ScheduledServlet());
+
+        var missing = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"topic\":\"com/acme/import\"}", Map.of("CSRF-Token", "token"));
+        assertEquals(400, missing.getStatus());
+        assertTrue(message(missing).contains("reason"), message(missing));
+
+        var shortReason = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"topic\":\"com/acme/import\",\"reason\":\"ab\"}",
+                Map.of("CSRF-Token", "token"));
+        assertEquals(400, shortReason.getStatus());
+        assertTrue(message(shortReason).contains("reason"), message(shortReason));
+        verify(scheduledJobs, never()).cancel(any(), any());
+    }
+
+    @Test
+    void aScheduleCancelNeedsNoReasonWhenTheConsoleDoesNotRequireOne() throws Exception {
+        when(settings.requireReason()).thenReturn(false);
+        ScheduledServlet servlet = inject(new ScheduledServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"topic\":\"com/acme/import\"}", Map.of("CSRF-Token", "token"));
+
+        assertEquals(200, response.getStatus());
+    }
+
+    @Test
     void aScheduleCancelWhoseIntentCannotBeAuditedIsRefusedWith503() throws Exception {
         auditAccepted = false;
         ScheduledServlet servlet = inject(new ScheduledServlet());
@@ -734,7 +788,7 @@ class WriteServletsAemContextTest {
 
     // --- fixtures ------------------------------------------------------------------------------
 
-    private static JobDtos.QuarantineRecord record() {
+    private static JobDtos.QuarantineRecord quarantineRecord() {
         return new JobDtos.QuarantineRecord("abcdef012345/instance_1", "job-1", "abcdef012345",
                 "com/acme/import", "Import", "default", "FAILED", "ERROR", "boom",
                 Map.of("path", "/content/dam/a.jpg"), false, "stack", "log", false, false,
@@ -748,7 +802,7 @@ class WriteServletsAemContextTest {
     }
 
     private static JobDtos.QuarantinePage page() {
-        return new JobDtos.QuarantinePage(List.of(record()), 1, false, List.of("abcdef012345"),
+        return new JobDtos.QuarantinePage(List.of(quarantineRecord()), 1, false, List.of("abcdef012345"),
                 "2026-12-11T00:00:00Z", false, 0);
     }
 

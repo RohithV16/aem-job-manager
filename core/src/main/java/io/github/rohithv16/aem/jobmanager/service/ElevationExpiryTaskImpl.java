@@ -24,7 +24,7 @@ import org.slf4j.LoggerFactory;
 @Component(service = ElevationExpiryTask.class, immediate = true)
 public class ElevationExpiryTaskImpl implements ElevationExpiryTask {
 
-    private static final Logger LOG = LoggerFactory.getLogger(ElevationExpiryTask.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ElevationExpiryTaskImpl.class);
 
     /** Five minutes: an elevation lapses within five minutes of its deadline, not later. */
     private static final int PERIOD_SECONDS = 300;
@@ -44,7 +44,7 @@ public class ElevationExpiryTaskImpl implements ElevationExpiryTask {
     @Activate
     public void activate() {
         try {
-            ScheduleOptions options = scheduler.NOW(PERIOD_SECONDS, PERIOD_SECONDS)
+            ScheduleOptions options = scheduler.NOW(-1, PERIOD_SECONDS)
                     .name(JOB_NAME)
                     .canRunConcurrently(false)
                     // One instance clears the records; without this every pod audits the same
@@ -74,20 +74,36 @@ public class ElevationExpiryTaskImpl implements ElevationExpiryTask {
 
     @Override
     public void run() {
+        java.util.List<ElevationService.State> lapsed;
         try {
-            java.util.List<ElevationService.State> lapsed = elevation.expireIfDue();
-            if (lapsed == null || lapsed.isEmpty()) {
-                return;
-            }
-            for (ElevationService.State state : lapsed) {
-                LOG.info("Write mode elevation for {} lapsed at {}", state.userId(), state.expiresAt());
-                // One row per holder: the audit trail names who lost the window, not "someone did".
-                audit.record(new AuditEvent("ELEVATION", state.userId(), "system", null, null, "EXPIRED",
-                        "Write mode elevation lapsed at " + state.expiresAt() + ".", null, null, 0,
-                        java.util.Map.of(), System.currentTimeMillis()));
-            }
+            lapsed = elevation.expireIfDue();
         } catch (RuntimeException exception) {
             LOG.warn("Elevation expiry run failed", exception);
+            return;
+        }
+        if (lapsed == null || lapsed.isEmpty()) {
+            return;
+        }
+        for (ElevationService.State state : lapsed) {
+            if (state == null) {
+                continue;
+            }
+            try {
+                LOG.info("Write mode elevation for {} lapsed at {}", state.userId(), state.expiresAt());
+                // One row per holder: the audit trail names who lost the window, not "someone did".
+                // A false return is as much a lost audit row as an exception, so both are logged and
+                // isolated per holder so one failure cannot suppress the remaining rows.
+                boolean recorded = audit.append(new AuditEvent("ELEVATION", state.userId(), "system",
+                        null, null, "EXPIRED",
+                        "Write mode elevation lapsed at " + state.expiresAt() + ".", null, null, 0,
+                        java.util.Map.of(), System.currentTimeMillis()));
+                if (!recorded) {
+                    LOG.warn("Unable to audit the expired write mode elevation for {}", state.userId());
+                }
+            } catch (RuntimeException exception) {
+                LOG.warn("Unable to audit the expired write mode elevation for {}", state.userId(),
+                        exception);
+            }
         }
     }
 }

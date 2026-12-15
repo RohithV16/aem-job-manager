@@ -20,7 +20,10 @@ import org.slf4j.LoggerFactory;
 
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -78,6 +81,16 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     private volatile String lastOutcome;
     private volatile String lastError;
     private volatile long lastErrorAt;
+
+    /**
+     * Explicit test-only hook. Production configuration must never set this: it permits loopback
+     * HTTP and private webhook hosts so the transport tests can use a local HTTP server.
+     */
+    private volatile boolean allowPrivateHostsForTests;
+
+    void allowPrivateHostsForTests(boolean allow) {
+        this.allowPrivateHostsForTests = allow;
+    }
 
     @Activate
     void activate() {
@@ -236,9 +249,39 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             }
         }
         if (notification.consoleUrl() != null && !notification.consoleUrl().isBlank()) {
-            text.append("Open: ").append(notification.consoleUrl().trim()).append('\n');
+            String link = safeConsoleUrl(notification.consoleUrl());
+            if (link != null) {
+                text.append("Open: ").append(redact(link)).append('\n');
+            }
         }
         return text.toString();
+    }
+
+    /** An absolute HTTP(S) console link with no credentials or control characters, or null. */
+    private static String safeConsoleUrl(String value) {
+        String trimmed = value == null ? "" : value.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 2048) {
+            return null;
+        }
+        for (int index = 0; index < trimmed.length(); index++) {
+            char character = trimmed.charAt(index);
+            if (character < 0x20 || character == 0x7f || Character.isWhitespace(character)) {
+                return null;
+            }
+        }
+        try {
+            URI uri = URI.create(trimmed);
+            String scheme = uri.getScheme();
+            if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
+                return null;
+            }
+            if (uri.getHost() == null || uri.getHost().isBlank() || uri.getUserInfo() != null) {
+                return null;
+            }
+            return trimmed;
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
     }
 
     /**
@@ -367,8 +410,14 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     private int post(String url, String body) throws Exception {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
+        URI uri = URI.create(url);
+        // Re-check right before the socket is opened, with unresolvable hosts failing closed.
+        if (!permittedWebhookUri(uri, true)) {
+            throw new IllegalArgumentException("The webhook URL host is not permitted.");
+        }
+        HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
         try {
+            connection.setInstanceFollowRedirects(false);
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(settings.relayTimeoutMs());
             connection.setReadTimeout(settings.relayTimeoutMs());
@@ -405,12 +454,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         }
         try {
             URI uri = URI.create(value);
-            if ("https".equalsIgnoreCase(uri.getScheme())) {
-                return value;
-            }
-            String host = uri.getHost();
-            if ("http".equalsIgnoreCase(uri.getScheme())
-                    && ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host))) {
+            if (permittedWebhookUri(uri, false)) {
                 return value;
             }
         } catch (IllegalArgumentException exception) {
@@ -419,11 +463,141 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         // status() probes the configuration on every meta read; only a write path is worth a
         // warning, or an operator would see one per console load.
         if (warn) {
-            LOG.warn("AEM Job Manager: the {} webhook URL must be HTTPS; the transport is disabled.", name);
+            LOG.warn("AEM Job Manager: the {} webhook URL must be HTTPS and must not target a "
+                    + "loopback, private, link-local or otherwise non-public host; the transport is disabled.",
+                    name);
         } else {
-            LOG.debug("AEM Job Manager: the {} webhook URL is not HTTPS.", name);
+            LOG.debug("AEM Job Manager: the {} webhook URL is not permitted.", name);
         }
         return null;
+    }
+
+    /**
+     * A webhook URL is permitted only when it is HTTPS to a public host. The explicit test hook
+     * permits the local HTTP server the transport tests use; production never enables it.
+     */
+    private boolean permittedWebhookUri(URI uri, boolean rejectUnresolvable) {
+        String scheme = uri.getScheme();
+        String host = normaliseHost(uri.getHost());
+        if (scheme == null || host == null || host.isEmpty() || uri.getUserInfo() != null) {
+            return false;
+        }
+        if (!"https".equalsIgnoreCase(scheme)) {
+            return "http".equalsIgnoreCase(scheme)
+                    && allowPrivateHostsForTests
+                    && isLoopbackHost(host);
+        }
+        if (allowPrivateHostsForTests) {
+            return true;
+        }
+        return isPublicHost(host, rejectUnresolvable);
+    }
+
+    private static String normaliseHost(String host) {
+        if (host == null) {
+            return null;
+        }
+        String value = host.trim().toLowerCase(java.util.Locale.ROOT);
+        if (value.startsWith("[") && value.endsWith("]") && value.length() > 2) {
+            value = value.substring(1, value.length() - 1);
+        }
+        while (value.endsWith(".") && value.length() > 1) {
+            value = value.substring(0, value.length() - 1);
+        }
+        return value;
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        if ("localhost".equals(host) || "::1".equals(host)) {
+            return true;
+        }
+        try {
+            return InetAddress.getByName(host).isLoopbackAddress();
+        } catch (UnknownHostException | SecurityException exception) {
+            return false;
+        }
+    }
+
+    private static boolean isPublicHost(String host, boolean rejectUnresolvable) {
+        if ("localhost".equals(host) || host.endsWith(".localhost")
+                || host.endsWith(".local") || host.endsWith(".internal")
+                || host.endsWith(".home.arpa")) {
+            return false;
+        }
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(host);
+            if (addresses == null || addresses.length == 0) {
+                return false;
+            }
+            for (InetAddress address : addresses) {
+                if (isBlockedAddress(address)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (UnknownHostException | SecurityException exception) {
+            // At configuration time an unresolvable name is not yet known to be public; the
+            // connection path re-checks and refuses it before any socket is opened.
+            return !rejectUnresolvable;
+        }
+    }
+
+    private static boolean isBlockedAddress(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress()
+                || address.isLinkLocalAddress() || address.isSiteLocalAddress()
+                || address.isMulticastAddress()) {
+            return true;
+        }
+        byte[] bytes = address.getAddress();
+        if (address instanceof Inet4Address && bytes.length == 4) {
+            return isBlockedIpv4(bytes);
+        }
+        if (bytes.length == 16) {
+            int first = bytes[0] & 0xff;
+            // Unique local IPv6 (fc00::/7) and deprecated site-local (fec0::/10) are not public.
+            if ((first & 0xfe) == 0xfc || (first == 0xfe && (bytes[1] & 0xc0) == 0xc0)) {
+                return true;
+            }
+            boolean ipv4Mapped = true;
+            for (int index = 0; index < 10; index++) {
+                if (bytes[index] != 0) {
+                    ipv4Mapped = false;
+                    break;
+                }
+            }
+            if (ipv4Mapped && (bytes[10] & 0xff) == 0xff && (bytes[11] & 0xff) == 0xff) {
+                return isBlockedIpv4(new byte[] {bytes[12], bytes[13], bytes[14], bytes[15]});
+            }
+        }
+        return false;
+    }
+
+    private static boolean isBlockedIpv4(byte[] bytes) {
+        int first = bytes[0] & 0xff;
+        int second = bytes[1] & 0xff;
+        int third = bytes[2] & 0xff;
+        if (first == 0 || first == 10 || first == 127) {
+            return true;
+        }
+        if (first == 100 && second >= 64 && second <= 127) {
+            return true;
+        }
+        if (first == 169 && second == 254) {
+            return true;
+        }
+        if (first == 172 && second >= 16 && second <= 31) {
+            return true;
+        }
+        if (first == 192 && second == 168) {
+            return true;
+        }
+        if (first == 192 && second == 0 && third == 0) {
+            return true;
+        }
+        if (first == 198 && (second == 18 || second == 19)) {
+            return true;
+        }
+        return first >= 224;
     }
 
     /**
@@ -482,7 +656,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("action", notification.action() == null ? "" : notification.action());
             metadata.put("transport", transport);
-            audit.record(new AuditEvent("RELAY", notification.actor(), notification.role(), null, null,
+            audit.append(new AuditEvent("RELAY", notification.actor(), notification.role(), null, null,
                     code, detail, null, null, 0, metadata, System.currentTimeMillis()));
         } catch (RuntimeException exception) {
             LOG.debug("Unable to audit relay outcome", exception);

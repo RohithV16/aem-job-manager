@@ -5,6 +5,7 @@ import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
 import org.apache.jackrabbit.JcrConstants;
 import org.apache.sling.api.resource.ModifiableValueMap;
 import org.apache.sling.api.resource.PersistenceException;
@@ -21,7 +22,6 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.UUID;
 
 /**
  * T10.3: the background recovery runner.
@@ -59,6 +60,9 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
     /** A RUNNING/QUEUED batch with no update for this long is reaped as ABANDONED. */
     static final long ABANDONED_AFTER_MS = 2 * 3_600_000L;
 
+    /** The maximum number of QUEUED/RUNNING batch records the cluster may hold at once. */
+    public static final int MAX_ACTIVE_BATCHES = 10;
+
     private static final String ABANDONED_MESSAGE =
             "The pod running this batch recycled; the remaining jobs were not attempted.";
 
@@ -67,6 +71,7 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
     public static final String IDS_REQUIRED = BulkRecoveryService.IDS_REQUIRED;
     public static final String TOO_LARGE = BulkRecoveryService.TOO_LARGE;
     public static final String STORE_UNAVAILABLE = BulkRecoveryService.STORE_UNAVAILABLE;
+    public static final String ACTIVE_LIMIT = "BULK_ACTIVE_LIMIT";
 
     private static final Logger LOG = LoggerFactory.getLogger(BulkRecoveryServiceImpl.class);
 
@@ -77,6 +82,18 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
 
     private static final String PROP_STATUS = "status";
     private static final String PROP_CANCELLED = "cancelled";
+    private static final String PROP_LEASE = "runnerLease";
+    private static final String PROP_ACTION = "action";
+    private static final String PROP_TOTAL = "total";
+    private static final String PROP_PROCESSED = "processed";
+    private static final String PROP_APPLIED = "applied";
+    private static final String PROP_SKIPPED = "skipped";
+    private static final String PROP_FAILED = "failed";
+    private static final String PROP_CREATED_AT = "createdAt";
+    private static final String PROP_UPDATED = "updated";
+    private static final String PROP_MESSAGE = "message";
+    private static final String PROP_FINISHED_AT = "finishedAt";
+    private static final Object START_LOCK = new Object();
 
     /**
      * The batch id the service mints: epoch millis, a dash, six hex digits.
@@ -87,7 +104,7 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
      * write.</p>
      */
     private static final java.util.regex.Pattern ID_PATTERN =
-            java.util.regex.Pattern.compile("^[0-9]{1,19}-[0-9a-f]{6}$");
+            java.util.regex.Pattern.compile("^\\d{1,19}-[0-9a-f]{6}$");
 
     @Reference
     private JobManagerSettings settings;
@@ -95,6 +112,10 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
     /** Optional: absence means the read-only switch alone decides whether a chunk may run. */
     @Reference(cardinality = ReferenceCardinality.OPTIONAL)
     private io.github.rohithv16.aem.jobmanager.security.ElevationService elevation;
+
+    /** Optional: re-resolves the caller's role and topic scope before every chunk. */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
+    private RoleResolver roleResolver;
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -135,27 +156,37 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
             throw new IllegalArgumentException(TOO_LARGE);
         }
         String id = id();
+        String lease = UUID.randomUUID().toString();
         long createdAt = System.currentTimeMillis();
         String createdBy = actor == null || actor.isBlank() ? "unknown" : actor;
-        Map<String, Object> record = new LinkedHashMap<>();
-        record.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
-        record.put(PROP_STATUS, QUEUED);
-        record.put("action", action);
-        record.put("total", (long) ids.size());
-        record.put("processed", 0L);
-        record.put("applied", 0L);
-        record.put("skipped", 0L);
-        record.put("failed", 0L);
-        record.put(PROP_CANCELLED, false);
-        record.put("createdBy", createdBy);
-        record.put("createdAt", new Date(createdAt));
-        if (!create(id, record)) {
-            throw new IllegalStateException(STORE_UNAVAILABLE);
+        Map<String, Object> batchValues = new LinkedHashMap<>();
+        batchValues.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
+        batchValues.put(PROP_STATUS, QUEUED);
+        batchValues.put(PROP_LEASE, lease);
+        batchValues.put(PROP_ACTION, action);
+        batchValues.put(PROP_TOTAL, (long) ids.size());
+        batchValues.put(PROP_PROCESSED, 0L);
+        batchValues.put(PROP_APPLIED, 0L);
+        batchValues.put(PROP_SKIPPED, 0L);
+        batchValues.put(PROP_FAILED, 0L);
+        batchValues.put(PROP_CANCELLED, false);
+        batchValues.put("createdBy", createdBy);
+        batchValues.put(PROP_CREATED_AT, java.util.Date.from(Instant.ofEpochMilli(createdAt)));
+        synchronized (START_LOCK) {
+            if (activeBatchCount() >= MAX_ACTIVE_BATCHES) {
+                throw new IllegalStateException(ACTIVE_LIMIT);
+            }
+            if (!create(id, batchValues)) {
+                throw new IllegalStateException(STORE_UNAVAILABLE);
+            }
         }
         String reason = request.reason();
         String requestId = request.requestId();
+        BatchRun batch = new BatchRun(id,
+                new JobDtos.BulkRequest(action, ids, reason, requestId),
+                capabilities, createdBy, lease);
         try {
-            submit(() -> run(id, action, ids, reason, requestId, capabilities, createdBy));
+            submit(() -> run(batch));
         } catch (java.util.concurrent.RejectedExecutionException exception) {
             // The executor is shut down (typically during bundle deactivation). The record must
             // not stay QUEUED forever pretending it will run.
@@ -163,9 +194,11 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
             String message = "The batch could not be scheduled on this instance.";
             Map<String, Object> failed = new LinkedHashMap<>();
             failed.put(PROP_STATUS, FAILED);
-            failed.put("message", message);
-            failed.put("finishedAt", Date.from(Instant.now()));
-            update(id, failed);
+            failed.put(PROP_MESSAGE, message);
+            failed.put(PROP_FINISHED_AT, java.util.Date.from(Instant.now()));
+            if (!update(id, failed)) {
+                LOG.warn("Unable to mark rejected bulk batch {} as FAILED", id);
+            }
             long finishedAt = System.currentTimeMillis();
             return new JobDtos.BulkStatus(id, action, FAILED, ids.size(), 0, 0, 0, 0, createdBy,
                     createdAt, finishedAt, message);
@@ -190,32 +223,30 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
         Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(
                 resolverFactory, settings.writeSubservice());
         if (opened.isEmpty()) {
-            return null;
+            throw new IllegalStateException(STORE_UNAVAILABLE);
         }
         try (ResourceResolver resolver = opened.get()) {
             Resource node = resolver.getResource(path);
             return node == null ? null : statusOf(id, node.getValueMap());
         } catch (RuntimeException exception) {
             LOG.warn("Unable to read bulk batch {}", id, exception);
-            return null;
+            throw new IllegalStateException(STORE_UNAVAILABLE, exception);
         }
     }
 
     @Override
     public boolean cancel(String id) {
         JobDtos.BulkStatus current = status(id);
-        if (current == null || DONE.equals(current.status()) || CANCELLED.equals(current.status())
-                || FAILED.equals(current.status())) {
+        if (current == null || !(QUEUED.equals(current.status()) || RUNNING.equals(current.status()))) {
+            // Only an active batch can be cancelled; in particular ABANDONED is already terminal
+            // and must not be turned back into a cancellable record.
             return false;
         }
         Map<String, Object> values = new LinkedHashMap<>();
         values.put(PROP_CANCELLED, true);
-        values.put("message", "Cancellation requested; the chunk in flight will finish.");
-        if (!update(id, values)) {
-            return false;
-        }
+        values.put(PROP_MESSAGE, "Cancellation requested; the chunk in flight will finish.");
         // The runner observes the flag between chunks and writes the final CANCELLED status.
-        return true;
+        return write(id, java.util.Set.of(QUEUED, RUNNING), null, values);
     }
 
     @Override
@@ -228,8 +259,9 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
         if (opened.isEmpty()) {
             return 0;
         }
+        ResourceResolver resolver = opened.get();
         int removed = 0;
-        try (ResourceResolver resolver = opened.get()) {
+        try {
             Resource parent = resolver.getResource(BASE_PATH);
             if (parent == null) {
                 return 0;
@@ -239,53 +271,113 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
             List<String> remove = new ArrayList<>();
             boolean changed = false;
             for (Resource child : parent.getChildren()) {
-                ValueMap values = child.getValueMap();
-                String status = values.get(PROP_STATUS, "");
-                long last = lastActivity(values);
-                Date finished = values.get("finishedAt", Date.class);
-                if (QUEUED.equals(status) || RUNNING.equals(status)) {
-                    if (last > 0 && last < abandonedCutoff) {
-                        ModifiableValueMap map = child.adaptTo(ModifiableValueMap.class);
-                        if (map != null) {
-                            map.put(PROP_STATUS, ABANDONED);
-                            map.put("message", ABANDONED_MESSAGE);
-                            map.put("finishedAt", new Date(last));
-                            map.put("updated", new Date(now));
-                            changed = true;
-                            status = ABANDONED;
-                            finished = new Date(last);
-                        }
-                    } else {
-                        // Non-terminal and not yet abandoned; still age out if the retention window
-                        // is shorter than the abandonment window.
-                        if (last > 0 && last < cutoff) {
-                            remove.add(child.getPath());
-                        }
-                        continue;
-                    }
-                }
-                if (!isTerminal(status)) {
-                    continue;
-                }
-                long at = finished != null ? finished.getTime() : last;
-                if (at > 0 && at < cutoff) {
-                    remove.add(child.getPath());
+                if (sweepChild(child, now, cutoff, abandonedCutoff, remove)) {
+                    changed = true;
                 }
             }
-            for (String path : remove) {
-                Resource child = resolver.getResource(path);
-                if (child != null) {
-                    resolver.delete(child);
-                    removed++;
-                }
-            }
+            removed = deleteChildren(resolver, remove);
             if (changed || removed > 0) {
                 resolver.commit();
             }
         } catch (PersistenceException | RuntimeException exception) {
-            LOG.warn("Bulk batch retention failed after {} record(s)", removed, exception);
+            // Nothing was committed: report zero removed, not the tentative delete count.
+            removed = 0;
+            try {
+                resolver.revert();
+            } catch (RuntimeException revertFailure) {
+                LOG.debug("Unable to revert bulk retention session", revertFailure);
+            }
+            LOG.warn("Bulk batch retention failed; no records were removed", exception);
+        } finally {
+            resolver.close();
         }
         return removed;
+    }
+
+    private static int deleteChildren(ResourceResolver resolver, List<String> paths)
+            throws PersistenceException {
+        int removed = 0;
+        for (String path : paths) {
+            Resource child = resolver.getResource(path);
+            if (child != null) {
+                resolver.delete(child);
+                removed++;
+            }
+        }
+        return removed;
+    }
+
+    @SuppressWarnings("java:S3776")
+    private static boolean sweepChild(Resource child, long now, long cutoff, long abandonedCutoff,
+            List<String> remove) {
+        ValueMap values = child.getValueMap();
+        String status = values.get(PROP_STATUS, "");
+        long last = lastActivity(values);
+        java.util.Date finished = values.get(PROP_FINISHED_AT, java.util.Date.class);
+        boolean changed = false;
+        if (QUEUED.equals(status) || RUNNING.equals(status)) {
+            if (last <= 0 || last < abandonedCutoff) {
+                long finishedAt = last > 0 ? last : now;
+                changed = abandonChild(child, finishedAt, now);
+                if (changed) {
+                    status = ABANDONED;
+                    finished = java.util.Date.from(Instant.ofEpochMilli(finishedAt));
+                }
+            } else {
+                // Non-terminal and not yet abandoned; still age out if the retention window
+                // is shorter than the abandonment window.
+                if (last > 0 && last < cutoff) {
+                    remove.add(child.getPath());
+                }
+                return false;
+            }
+        }
+        if (!isTerminal(status)) {
+            return changed;
+        }
+        long at = finished != null ? finished.getTime() : last;
+        if (at <= 0 || at < cutoff) {
+            remove.add(child.getPath());
+        }
+        return changed;
+    }
+
+    private static boolean abandonChild(Resource child, long finishedAt, long now) {
+        ModifiableValueMap map = child.adaptTo(ModifiableValueMap.class);
+        if (map == null) {
+            return false;
+        }
+        map.put(PROP_STATUS, ABANDONED);
+        map.put(PROP_MESSAGE, ABANDONED_MESSAGE);
+        map.put(PROP_FINISHED_AT, java.util.Date.from(Instant.ofEpochMilli(finishedAt)));
+        map.put(PROP_UPDATED, java.util.Date.from(Instant.ofEpochMilli(now)));
+        return true;
+    }
+
+    /** Number of non-terminal batch records, used to enforce the cluster-wide active cap. */
+    private int activeBatchCount() {
+        Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(
+                resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
+            throw new IllegalStateException(STORE_UNAVAILABLE);
+        }
+        try (ResourceResolver resolver = opened.get()) {
+            Resource parent = resolver.getResource(BASE_PATH);
+            if (parent == null) {
+                return 0;
+            }
+            int active = 0;
+            for (Resource child : parent.getChildren()) {
+                String status = child.getValueMap().get(PROP_STATUS, "");
+                if (QUEUED.equals(status) || RUNNING.equals(status)) {
+                    active++;
+                }
+            }
+            return active;
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to count active bulk batches", exception);
+            throw new IllegalStateException(STORE_UNAVAILABLE, exception);
+        }
     }
 
     private static boolean isTerminal(String status) {
@@ -295,11 +387,11 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
 
     /** Last observed activity: the updated stamp when written, else creation. */
     private static long lastActivity(ValueMap values) {
-        Date updated = values.get("updated", Date.class);
+        java.util.Date updated = values.get(PROP_UPDATED, java.util.Date.class);
         if (updated != null) {
             return updated.getTime();
         }
-        Date created = values.get("createdAt", Date.class);
+        java.util.Date created = values.get(PROP_CREATED_AT, java.util.Date.class);
         return created == null ? 0L : created.getTime();
     }
 
@@ -310,92 +402,167 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
 
     // --- the runner ------------------------------------------------------------------------------
 
-    private void run(String id, String action, List<String> ids, String reason, String requestId,
-                     JobDtos.Capabilities capabilities, String actor) {
+    @SuppressWarnings("java:S3776")
+    private void run(BatchRun batch) {
         int chunk = Math.max(1, settings.maxBulkActions());
         long pause = Math.max(0L, settings.bulkRecoveryPauseMs());
-        int processed = 0;
-        int applied = 0;
-        int skipped = 0;
-        int failed = 0;
-        int chunksRun = 0;
-        int incomplete = 0;
-        String firstError = null;
-        long started = System.currentTimeMillis();
-        update(id, Map.of(PROP_STATUS, RUNNING));
+        Progress progress = new Progress(batch.request().jobIds().size(), System.currentTimeMillis());
+        if (!claimRun(batch.id(), batch.lease())) {
+            // The record may already have been reaped as ABANDONED, or another runner owns it.
+            // A stale queued task must never overwrite that terminal record back to RUNNING.
+            LOG.warn("Bulk batch {} is no longer QUEUED/RUNNING under this runner; not starting", batch.id());
+            return;
+        }
         try {
-            for (int start = 0; start < ids.size(); start += chunk) {
-                if (cancelled(id)) {
+            for (int start = 0; start < batch.request().jobIds().size(); start += chunk) {
+                if (cancelled(batch.id())) {
                     // The chunk in flight has finished by now: cancellation is checked between
                     // chunks so the caller always knows which of the ids landed.
-                    finish(id, CANCELLED, "Cancelled after " + processed + " jobs.",
-                            actor, capabilities, action, ids.size(), processed, applied, skipped,
-                            failed, started);
+                    finish(batch, CANCELLED, "Cancelled after " + progress.processed + " jobs.", progress);
                     return;
                 }
-                if (!writableNow(actor)) {
-                    // The capabilities were captured when the batch was submitted. Re-check the one
-                    // part that can change while it runs: read-only mode coming back (or a grant
-                    // lapsing) must stop the remaining chunks, not be inherited by them.
-                    finish(id, CANCELLED,
-                            "Stopped after " + processed + " jobs: writes were disabled.",
-                            actor, capabilities, action, ids.size(), processed, applied, skipped,
-                            failed, started);
+                if (!stillRunning(batch.id(), batch.lease())) {
+                    LOG.warn("Bulk batch {} is no longer RUNNING under this runner; stopping", batch.id());
                     return;
                 }
-                List<String> slice = new ArrayList<>(ids.subList(start, Math.min(ids.size(), start + chunk)));
-                try {
-                    // No per-chunk requestId: `execute` validates that field as a UUID for its
-                    // idempotency store, and a batch chunk is never replayed by the runner. The
-                    // batch correlation lives in the audit context instead, so every per-job row
-                    // names the batch and the caller's own requestId.
-                    JobDtos.ActionResponse response = control.execute(
-                            new JobDtos.ActionRequest(action, slice, reason, false, null, null),
-                            capabilities,
-                            new JobControlService.AuditContext(actor,
-                                    capabilities == null ? null : capabilities.role(),
-                                    null, null, id + "-" + start, requestId, Map.of()));
-                    int[] tally = tally(response, slice.size());
-                    applied += tally[0];
-                    skipped += tally[1];
-                    failed += tally[2];
-                    processed += tally[3];
-                    chunksRun++;
-                } catch (RuntimeException exception) {
-                    // One chunk failing is not the batch failing: the remaining jobs are still
-                    // worth attempting, and the count says exactly how many were refused here.
-                    incomplete++;
-                    failed += slice.size();
-                    processed += slice.size();
-                    if (firstError == null) {
-                        firstError = exception.getMessage();
-                    }
-                    LOG.warn("Bulk batch {}: chunk at {} failed", id, start, exception);
+                JobDtos.Capabilities chunkCapabilities = freshCapabilities(batch.actor(), batch.capabilities());
+                batch.capabilities = chunkCapabilities;
+                if (!writableNow(batch.actor()) || chunkCapabilities == null || !chunkCapabilities.writable()) {
+                    // Read-only mode coming back (or a grant lapsing, or the caller losing write
+                    // capability) must stop remaining chunks, not be inherited from submit time.
+                    finish(batch, CANCELLED,
+                            "Stopped after " + progress.processed + " jobs: writes were disabled.", progress);
+                    return;
                 }
-                update(id, counts(processed, applied, skipped, failed));
-                if (pause > 0 && start + chunk < ids.size()) {
+                executeChunk(batch, chunkCapabilities, start, chunk, progress);
+                if (!updateOwned(batch.id(), batch.lease(),
+                        counts(progress.processed, progress.applied, progress.skipped, progress.failed))) {
+                    LOG.warn("Bulk batch {} could not persist its progress; stopping", batch.id());
+                    return;
+                }
+                if (pause > 0 && start + chunk < batch.request().jobIds().size()) {
                     Thread.sleep(pause);
                 }
             }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            finish(id, FAILED, "The batch was interrupted after " + processed + " jobs.",
-                    actor, capabilities, action, ids.size(), processed, applied, skipped, failed,
-                    started);
+            finish(batch, FAILED, "The batch was interrupted after " + progress.processed + " jobs.", progress);
             return;
         } catch (RuntimeException exception) {
-            LOG.error("Bulk batch {} failed", id, exception);
-            finish(id, FAILED, "The batch failed after " + processed + " jobs: "
-                    + exception.getMessage(), actor, capabilities, action, ids.size(), processed,
-                    applied, skipped, failed, started);
+            LOG.error("Bulk batch {} failed", batch.id(), exception);
+            finish(batch, FAILED, "The batch failed after " + progress.processed + " jobs: "
+                    + exception.getMessage(), progress);
             return;
         }
-        boolean nothingRan = chunksRun == 0 && incomplete > 0;
-        String message = nothingRan
-                ? "No chunk could be executed: " + (firstError == null ? "unknown error" : firstError)
-                : "Applied " + applied + ", skipped " + skipped + ", failed " + failed + ".";
-        finish(id, nothingRan ? FAILED : DONE, message, actor, capabilities, action, ids.size(),
-                processed, applied, skipped, failed, started);
+        boolean nothingRan = progress.chunksRun == 0 && progress.incomplete > 0;
+        String message;
+        if (nothingRan) {
+            String error = progress.firstError == null ? "unknown error" : progress.firstError;
+            message = "No chunk could be executed: " + error;
+        } else {
+            message = "Applied " + progress.applied + ", skipped " + progress.skipped
+                    + ", failed " + progress.failed + ".";
+        }
+        finish(batch, nothingRan ? FAILED : DONE, message, progress);
+    }
+
+    private void executeChunk(BatchRun batch, JobDtos.Capabilities chunkCapabilities,
+            int start, int chunk, Progress progress) {
+        List<String> ids = batch.request().jobIds();
+        List<String> slice = new ArrayList<>(ids.subList(start, Math.min(ids.size(), start + chunk)));
+        try {
+            // No per-chunk requestId: `execute` validates that field as a UUID for its
+            // idempotency store, and a batch chunk is never replayed by the runner. The
+            // batch correlation lives in the audit context instead, so every per-job row
+            // names the batch and the caller's own requestId.
+            JobDtos.ActionResponse response = control.execute(
+                    new JobDtos.ActionRequest(batch.request().action(), slice,
+                            batch.request().reason(), false, null, null),
+                    chunkCapabilities,
+                    new JobControlService.AuditContext(batch.actor(),
+                            chunkCapabilities == null ? null : chunkCapabilities.role(),
+                            null, null, batch.id() + "-" + start, batch.request().requestId(),
+                            Map.of()));
+            int[] tally = tally(response, slice.size());
+            progress.applied += tally[0];
+            progress.skipped += tally[1];
+            progress.failed += tally[2];
+            progress.processed += tally[3];
+            progress.chunksRun++;
+        } catch (RuntimeException exception) {
+            // One chunk failing is not the batch failing: the remaining jobs are still worth
+            // attempting, and the count says exactly how many were refused here.
+            progress.incomplete++;
+            progress.failed += slice.size();
+            progress.processed += slice.size();
+            if (progress.firstError == null) {
+                progress.firstError = exception.getMessage();
+            }
+            LOG.warn("Bulk batch {}: chunk at {} failed", batch.id(), start, exception);
+        }
+    }
+
+    private static final class BatchRun {
+        private final String id;
+        private final JobDtos.BulkRequest request;
+        private final String actor;
+        private final String lease;
+        private JobDtos.Capabilities capabilities;
+
+        private BatchRun(String id, JobDtos.BulkRequest request, JobDtos.Capabilities capabilities,
+                String actor, String lease) {
+            this.id = id;
+            this.request = request;
+            this.capabilities = capabilities;
+            this.actor = actor;
+            this.lease = lease;
+        }
+
+        private String id() { return id; }
+        private JobDtos.BulkRequest request() { return request; }
+        private String actor() { return actor; }
+        private String lease() { return lease; }
+        private JobDtos.Capabilities capabilities() { return capabilities; }
+    }
+
+    private static final class Progress {
+        private final int total;
+        private final long started;
+        private int processed;
+        private int applied;
+        private int skipped;
+        private int failed;
+        private int chunksRun;
+        private int incomplete;
+        private String firstError;
+
+        private Progress(int total, long started) {
+            this.total = total;
+            this.started = started;
+        }
+    }
+
+    /** Resolves the caller's live capabilities for the next chunk; failures fail closed. */
+    private JobDtos.Capabilities freshCapabilities(String actor, JobDtos.Capabilities fallback) {
+        if (roleResolver == null) {
+            return fallback == null ? JobDtos.Capabilities.none() : fallback;
+        }
+        Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(
+                resolverFactory, settings.readSubservice());
+        if (opened.isEmpty()) {
+            opened = ServiceResolvers.tryOpen(resolverFactory, settings.writeSubservice());
+        }
+        if (opened.isEmpty()) {
+            LOG.warn("Unable to re-resolve capabilities for bulk runner {}", actor);
+            return JobDtos.Capabilities.none();
+        }
+        try (ResourceResolver resolver = opened.get()) {
+            JobDtos.Capabilities resolved = roleResolver.capabilitiesFor(resolver, actor);
+            return resolved == null ? JobDtos.Capabilities.none() : resolved;
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to re-resolve capabilities for bulk runner {}", actor, exception);
+            return JobDtos.Capabilities.none();
+        }
     }
 
     /**
@@ -424,8 +591,8 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
         }
         for (JobDtos.ActionOutcome result : results) {
             switch (outcomeKind(result.outcome())) {
-                case "applied" -> applied++;
-                case "failed" -> failed++;
+                case PROP_APPLIED -> applied++;
+                case PROP_FAILED -> failed++;
                 default -> skipped++;
             }
         }
@@ -435,84 +602,85 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
     /** How one outcome counts: the same three buckets {@code ActionSummary} reports. */
     static String outcomeKind(String outcome) {
         if (outcome == null) {
-            return "skipped";
+            return PROP_SKIPPED;
         }
         return switch (outcome) {
             case "STOPPED", "STOP_REQUESTED", "CANCELLED_OTHER", "RETRIED", "REMOVED", "REQUEUED",
-                 "ALREADY_REQUEUED", "SCHEDULED", "ALREADY_APPLIED" -> "applied";
-            case "ERROR", "NOT_REMOVED" -> "failed";
-            default -> "skipped";
+                 "ALREADY_REQUEUED", "SCHEDULED", "ALREADY_APPLIED" -> PROP_APPLIED;
+            case "ERROR", "NOT_REMOVED" -> PROP_FAILED;
+            default -> PROP_SKIPPED;
         };
     }
 
     // --- records ---------------------------------------------------------------------------------
 
-    private void finish(String id, String status, String message, String actor,
-                        JobDtos.Capabilities capabilities, String action, int total, int processed,
-                        int applied, int skipped, int failed, long started) {
+    private void finish(BatchRun batch, String status, String message, Progress progress) {
         Map<String, Object> values = new LinkedHashMap<>();
         values.put(PROP_STATUS, status);
-        values.put("message", message);
-        values.put("finishedAt", Date.from(Instant.now()));
-        values.putAll(counts(processed, applied, skipped, failed));
-        update(id, values);
-        auditDone(id, status, message, actor, capabilities, action, total, processed, applied,
-                skipped, failed, started);
+        values.put(PROP_MESSAGE, message);
+        values.put(PROP_FINISHED_AT, java.util.Date.from(Instant.now()));
+        values.putAll(counts(progress.processed, progress.applied, progress.skipped, progress.failed));
+        if (!updateOwned(batch.id(), batch.lease(), values)) {
+            LOG.warn("Unable to finalize bulk batch {} as {}; it may have been reaped or superseded",
+                    batch.id(), status);
+            return;
+        }
+        auditDone(batch, status, message, progress);
     }
 
     /**
      * One BULK_DONE row for the whole batch. The per-job rows the chunks produced are the detail;
      * this is the summary an incident review reads first, and it names the batch id.
      */
-    private void auditDone(String id, String status, String message, String actor,
-                           JobDtos.Capabilities capabilities, String action, int total,
-                           int processed, int applied, int skipped, int failed, long started) {
+    private void auditDone(BatchRun batch, String status, String message, Progress progress) {
         if (audit == null) {
             return;
         }
+        JobDtos.Capabilities capabilities = batch.capabilities();
         Map<String, String> metadata = new LinkedHashMap<>();
-        metadata.put("batchId", id);
-        metadata.put("action", action);
-        metadata.put("status", status);
-        metadata.put("total", Integer.toString(total));
-        metadata.put("processed", Integer.toString(processed));
-        metadata.put("applied", Integer.toString(applied));
-        metadata.put("skipped", Integer.toString(skipped));
-        metadata.put("failed", Integer.toString(failed));
+        metadata.put("batchId", batch.id());
+        metadata.put(PROP_ACTION, batch.request().action());
+        metadata.put(PROP_STATUS, status);
+        metadata.put(PROP_TOTAL, Integer.toString(progress.total));
+        metadata.put(PROP_PROCESSED, Integer.toString(progress.processed));
+        metadata.put(PROP_APPLIED, Integer.toString(progress.applied));
+        metadata.put(PROP_SKIPPED, Integer.toString(progress.skipped));
+        metadata.put(PROP_FAILED, Integer.toString(progress.failed));
         try {
-            audit.record(new AuditEvent("BULK_DONE", actor,
+            audit.append(new AuditEvent("BULK_DONE", batch.actor(),
                     capabilities == null ? null : capabilities.role(), null, null,
                     FAILED.equals(status) ? "ERROR" : "OK", message, null, null,
-                    System.currentTimeMillis() - started, metadata, System.currentTimeMillis()));
+                    System.currentTimeMillis() - progress.started, metadata,
+                    System.currentTimeMillis()));
         } catch (RuntimeException exception) {
-            LOG.warn("Unable to record the BULK_DONE audit row for batch {}", id, exception);
+            LOG.warn("Unable to record the BULK_DONE audit row for batch {}", batch.id(), exception);
         }
     }
 
     private static Map<String, Object> counts(int processed, int applied, int skipped, int failed) {
         Map<String, Object> values = new LinkedHashMap<>();
-        values.put("processed", (long) processed);
-        values.put("applied", (long) applied);
-        values.put("skipped", (long) skipped);
-        values.put("failed", (long) failed);
+        values.put(PROP_PROCESSED, (long) processed);
+        values.put(PROP_APPLIED, (long) applied);
+        values.put(PROP_SKIPPED, (long) skipped);
+        values.put(PROP_FAILED, (long) failed);
         return values;
     }
 
     private JobDtos.BulkStatus statusOf(String id, ValueMap values) {
-        Date created = values.get("createdAt", Date.class);
-        Date finished = values.get("finishedAt", Date.class);
+        java.util.Date created = values.get(PROP_CREATED_AT, java.util.Date.class);
+        java.util.Date finished = values.get(PROP_FINISHED_AT, java.util.Date.class);
         return new JobDtos.BulkStatus(id,
-                values.get("action", ""),
+                values.get(PROP_ACTION, ""),
                 values.get(PROP_STATUS, QUEUED),
-                number(values, "total"),
-                number(values, "processed"),
-                number(values, "applied"),
-                number(values, "skipped"),
-                number(values, "failed"),
+                number(values, PROP_TOTAL),
+                number(values, PROP_PROCESSED),
+                number(values, PROP_APPLIED),
+                number(values, PROP_SKIPPED),
+                number(values, PROP_FAILED),
                 values.get("createdBy", "unknown"),
                 created == null ? 0L : created.getTime(),
                 finished == null ? null : finished.getTime(),
-                values.get("message", String.class));
+                values.get(PROP_MESSAGE, String.class));
     }
 
     private static int number(ValueMap values, String name) {
@@ -572,6 +740,66 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
     }
 
     private boolean update(String id, Map<String, Object> values) {
+        return write(id, null, null, values);
+    }
+
+    /** Re-reads the record and only writes when it still has the expected status and lease. */
+    private boolean updateOwned(String id, String lease, Map<String, Object> values) {
+        return write(id, java.util.Set.of(RUNNING), lease, values);
+    }
+
+    private boolean write(String id, Set<String> allowedStatuses, String lease,
+                          Map<String, Object> values) {
+        String path = pathOf(id);
+        if (path == null) {
+            return false;
+        }
+        Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(
+                resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
+            return false;
+        }
+        ResourceResolver resolver = opened.get();
+        try {
+            Resource node = resolver.getResource(path);
+            if (node == null) {
+                return false;
+            }
+            if (allowedStatuses != null || lease != null) {
+                ValueMap current = node.getValueMap();
+                String status = current.get(PROP_STATUS, "");
+                if (allowedStatuses != null && !allowedStatuses.contains(status)) {
+                    return false;
+                }
+                if (lease != null && !lease.equals(current.get(PROP_LEASE, String.class))) {
+                    return false;
+                }
+            }
+            ModifiableValueMap map = node.adaptTo(ModifiableValueMap.class);
+            if (map == null) {
+                return false;
+            }
+            map.putAll(values);
+            // Every progress/cancel update advances lastActivity, so a long-running batch is not
+            // reaped as ABANDONED while its runner is still writing chunks.
+            map.put(PROP_UPDATED, java.util.Date.from(Instant.now()));
+            resolver.commit();
+            return true;
+        } catch (PersistenceException | RuntimeException exception) {
+            try {
+                resolver.revert();
+            } catch (RuntimeException revertFailure) {
+                LOG.debug("Unable to revert bulk batch update session for {}", id, revertFailure);
+            }
+            LOG.warn("Unable to update bulk batch {}", id, exception);
+            return false;
+        } finally {
+            resolver.close();
+        }
+    }
+
+    /** Moves a QUEUED batch to RUNNING, but only while this runner still holds its lease. */
+    private boolean claimRun(String id, String lease) {
         String path = pathOf(id);
         if (path == null) {
             return false;
@@ -586,18 +814,49 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
             if (node == null) {
                 return false;
             }
+            ValueMap current = node.getValueMap();
+            String status = current.get(PROP_STATUS, "");
+            if (!QUEUED.equals(status) && !RUNNING.equals(status)) {
+                return false;
+            }
+            if (!lease.equals(current.get(PROP_LEASE, String.class))) {
+                return false;
+            }
             ModifiableValueMap map = node.adaptTo(ModifiableValueMap.class);
             if (map == null) {
                 return false;
             }
-            map.putAll(values);
-            // Every progress/cancel update advances lastActivity, so a long-running batch is not
-            // reaped as ABANDONED while its runner is still writing chunks.
-            map.put("updated", Date.from(Instant.now()));
+            map.put(PROP_STATUS, RUNNING);
+            map.put(PROP_UPDATED, java.util.Date.from(Instant.now()));
             resolver.commit();
             return true;
         } catch (PersistenceException | RuntimeException exception) {
-            LOG.warn("Unable to update bulk batch {}", id, exception);
+            LOG.warn("Unable to claim the runner lease for bulk batch {}", id, exception);
+            return false;
+        }
+    }
+
+    /** True while the record is still RUNNING under this runner's lease. */
+    private boolean stillRunning(String id, String lease) {
+        String path = pathOf(id);
+        if (path == null) {
+            return false;
+        }
+        Optional<ResourceResolver> opened = ServiceResolvers.tryOpen(
+                resolverFactory, settings.writeSubservice());
+        if (opened.isEmpty()) {
+            return false;
+        }
+        try (ResourceResolver resolver = opened.get()) {
+            Resource node = resolver.getResource(path);
+            if (node == null) {
+                return false;
+            }
+            ValueMap current = node.getValueMap();
+            return RUNNING.equals(current.get(PROP_STATUS, ""))
+                    && lease.equals(current.get(PROP_LEASE, String.class));
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to re-check the runner lease for bulk batch {}", id, exception);
             return false;
         }
     }
@@ -608,13 +867,13 @@ public class BulkRecoveryServiceImpl implements BulkRecoveryService {
         if (bulk != null) {
             return bulk;
         }
-        Resource var = resolver.getResource("/var");
-        if (var == null) {
+        Resource varResource = resolver.getResource("/var");
+        if (varResource == null) {
             return null;
         }
         Resource root = resolver.getResource("/var/aem-job-manager");
         if (root == null) {
-            root = resolver.create(var, "aem-job-manager",
+            root = resolver.create(varResource, "aem-job-manager",
                     Map.of(JcrConstants.JCR_PRIMARYTYPE, "sling:Folder"));
         }
         try {

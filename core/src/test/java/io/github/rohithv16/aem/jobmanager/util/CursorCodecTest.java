@@ -4,7 +4,9 @@ import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.service.JobQuery;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,5 +109,82 @@ class CursorCodecTest {
         String token = CursorCodec.encode(query("custom", Set.of(), "created", "desc"), "1", "j");
         Instant asOf = CursorCodec.asOf(CursorCodec.decode(token));
         assertTrue(asOf != null && asOf.isBefore(Instant.now().plusSeconds(1)));
+    }
+
+    private static String token(String json) {
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void blankTokensDecodeToNull() {
+        assertNull(CursorCodec.decode(null));
+        assertNull(CursorCodec.decode("  "));
+    }
+
+    @Test
+    void aCursorFromAnOlderVersionIsRefused() {
+        ApiException exception = assertThrows(ApiException.class,
+                () -> CursorCodec.decode(token("{\"v\":1,\"s\":\"created\",\"o\":\"desc\",\"id\":\"j\"}")));
+        assertEquals(400, exception.status());
+        assertTrue(exception.getMessage().contains("older console version"));
+    }
+
+    @Test
+    void aMissingBodyOrMissingFieldsAreRefused() {
+        ApiException missingBody = assertThrows(ApiException.class,
+                () -> CursorCodec.decode(token("null")));
+        assertEquals(400, missingBody.status());
+
+        ApiException missingFields = assertThrows(ApiException.class,
+                () -> CursorCodec.decode(token("{\"v\":2,\"s\":\" \",\"o\":\"desc\"}")));
+        assertEquals(400, missingFields.status());
+        assertTrue(missingFields.getMessage().contains("incomplete"));
+
+        ApiException notAnObject = assertThrows(ApiException.class,
+                () -> CursorCodec.decode(token("[]")));
+        assertEquals("The cursor is not valid. Reload the list to start again.", notAnObject.getMessage());
+    }
+
+    @Test
+    void anOldOrMissingTimestampExpiresTheCursor() {
+        CursorCodec.Decoded old = CursorCodec.decode(token(
+                "{\"v\":2,\"s\":\"created\",\"o\":\"desc\",\"id\":\"j\",\"t\":1}"));
+        assertTrue(old.expired());
+        assertFalse(CursorCodec.sameQuery(old, query("custom", Set.of(), "created", "desc")));
+
+        CursorCodec.Decoded noTimestamp = CursorCodec.decode(token(
+                "{\"v\":2,\"s\":\"created\",\"o\":\"desc\",\"id\":\"j\"}"));
+        assertTrue(noTimestamp.expired());
+        assertNull(CursorCodec.asOf(noTimestamp));
+    }
+
+    @Test
+    void asOfIsNullForANullCursor() {
+        assertNull(CursorCodec.asOf(null));
+    }
+
+    @Test
+    void peekAndDescribeHandleMalformedAndNullValues() {
+        assertTrue(CursorCodec.peek("!!!").isEmpty());
+        assertEquals("no cursor", CursorCodec.describe(null));
+
+        CursorCodec.Decoded decoded = new CursorCodec.Decoded("created", "desc", null, "job-1",
+                1_700_000_000_000L, "sig", false);
+        assertTrue(CursorCodec.describe(decoded).contains("null/job-1"));
+
+        CursorCodec.Decoded withKey = new CursorCodec.Decoded("created", "desc", "k", "job-2",
+                1_700_000_000_000L, "sig", false);
+        assertTrue(CursorCodec.describe(withKey).contains("k/job-2"));
+    }
+
+    @Test
+    void utf8EncodesText() {
+        assertEquals("abc", new String(CursorCodec.utf8("abc"), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void aNullCursorIsNeverTheSameQuery() {
+        assertFalse(CursorCodec.sameQuery(null, query("custom", Set.of(), "created", "desc")));
     }
 }

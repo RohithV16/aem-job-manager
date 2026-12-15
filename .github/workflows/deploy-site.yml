@@ -35,19 +35,20 @@ jobs:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_CONFIGURED: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Note the missing configuration and stop
-        if: env.VERCEL_TOKEN == ''
+        if: env.VERCEL_CONFIGURED != 'true'
         run: |
-          echo "::notice::VERCEL_TOKEN is not set, so the site was not deployed. Add VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID to publish it."
+          echo "::notice::VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID must all be set, so the site was not deployed."
 
-      - name: Set up Node 24
-        if: env.VERCEL_TOKEN != ''
+      - name: Set up Node 22
+        if: env.VERCEL_CONFIGURED == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: '22'
 
       - name: Check the site is self-contained
         run: |
@@ -60,12 +61,12 @@ jobs:
       # Installed once, at a pinned version, with lifecycle scripts disabled: an on-demand
       # `npx` resolve would execute whatever the registry serves at deploy time.
       - name: Install the Vercel CLI
-        if: env.VERCEL_TOKEN != ''
+        if: env.VERCEL_CONFIGURED == 'true'
         run: npm install --global --ignore-scripts vercel@69.1.0
 
       # The site is static by design: no build step, so what is committed is what ships.
       - name: Deploy to production
-        if: env.VERCEL_TOKEN != ''
+        if: env.VERCEL_CONFIGURED == 'true'
         working-directory: site
         env:
           VERCEL_CLI: vercel

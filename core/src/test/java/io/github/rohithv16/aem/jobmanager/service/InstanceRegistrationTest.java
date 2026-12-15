@@ -68,7 +68,8 @@ class InstanceRegistrationTest {
         ScheduleOptions options = mock(ScheduleOptions.class);
         when(options.name(InstanceRegistration.JOB_NAME)).thenReturn(options);
         when(options.canRunConcurrently(false)).thenReturn(options);
-        when(scheduler.NOW(5, 900)).thenReturn(options);
+        when(scheduler.NOW(-1, 900)).thenReturn(options);
+        when(scheduler.schedule(eq(registration), eq(options))).thenReturn(true);
 
         registration.activate();
 
@@ -79,7 +80,7 @@ class InstanceRegistrationTest {
     @Test
     void aSchedulerThatRefusesDoesNotStopTheRegistration() throws Exception {
         stubExistingInstance();
-        when(scheduler.NOW(5, 900)).thenThrow(new IllegalStateException("scheduler gone"));
+        when(scheduler.NOW(-1, 900)).thenThrow(new IllegalStateException("scheduler gone"));
 
         registration.activate();
 

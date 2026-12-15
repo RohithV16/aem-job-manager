@@ -1,7 +1,9 @@
-import { AlertTriangle, CheckCircle2, ExternalLink, MinusCircle, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ExternalLink, MinusCircle, RefreshCw, XCircle } from 'lucide-react';
 import type { Meta, ReadinessCheck, TopologyLink } from '../api/types';
 import { useHealth } from '../hooks';
 import { formatTime } from '../lib/format';
+import type { ViewDef } from '../lib/views';
+import { ViewBar } from './ViewBar';
 
 /**
  * The destinations the server may report (F24).
@@ -97,7 +99,17 @@ function ReadinessRow({ row }: { row: ReadinessCheck }) {
  * access this identity actually has, the readiness doctor's rows, and the AEM tools this instance
  * offers. Nothing here writes; the actions that do live on the jobs they apply to.
  */
-export function AdminView({ meta }: { meta: Meta }) {
+export interface AdminSavedViews {
+  views: ViewDef[];
+  activeId?: string | null;
+  canSave: boolean;
+  currentUserId?: string | null;
+  onApply: (view: ViewDef) => void;
+  onSave: (name: string) => string | undefined | Promise<string | undefined>;
+  onDelete: (id: string) => void | Promise<void>;
+}
+
+export function AdminView({ meta, savedViews }: { meta: Meta; savedViews?: AdminSavedViews }) {
   const health = useHealth();
   const readiness = health.data?.readiness;
   const topology = topologyOf(meta, health.data?.topology);
@@ -206,6 +218,28 @@ export function AdminView({ meta }: { meta: Meta }) {
         </article>
       </section>
 
+      {savedViews ? (
+        <section className="ajm-card" aria-label="Saved views">
+          <h2>Saved views</h2>
+          <p className="ajm-hint">
+            Create, apply or remove filter views for the jobs list. Views saved here are shared with
+            everyone who can use this console.
+          </p>
+          <div className="ajm-admin__views">
+            <ViewBar
+              views={savedViews.views}
+              activeId={savedViews.activeId ?? null}
+              canSave={savedViews.canSave}
+              currentUserId={savedViews.currentUserId}
+              isAdmin
+              onApply={savedViews.onApply}
+              onSave={savedViews.onSave}
+              onDelete={savedViews.onDelete}
+            />
+          </div>
+        </section>
+      ) : null}
+
       <section className="ajm-card" aria-label="Readiness">
         <h2>
           Readiness{' '}
@@ -219,9 +253,20 @@ export function AdminView({ meta }: { meta: Meta }) {
         </h2>
         {health.isLoading ? <p className="ajm-muted">Running the doctor…</p> : null}
         {health.error ? (
-          <p className="ajm-banner ajm-banner--error" role="alert">
-            The health probe failed: {health.error.message}
-          </p>
+          <div className="ajm-banner ajm-banner--error" role="alert">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <div>
+              <strong>The health probe failed:</strong> <span>{health.error.message}</span>
+            </div>
+            <button
+              type="button"
+              className="ajm-button ajm-button--ghost"
+              onClick={() => health.refetch()}
+              disabled={health.isFetching}
+            >
+              <RefreshCw size={14} aria-hidden="true" /> Retry
+            </button>
+          </div>
         ) : null}
         {readiness ? (
           <ul className="ajm-admin__checks">

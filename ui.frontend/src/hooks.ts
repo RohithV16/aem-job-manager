@@ -32,15 +32,19 @@ import {
 } from './lib/cursor';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-export function useMeta() {
+export function useMeta(sessionExpired = false) {
   return useQuery({
     queryKey: ['meta'],
     queryFn: fetchMeta,
     staleTime: 5 * 60_000,
     retry: 0,
     // M6: while a break-glass grant is live the header must not keep claiming writes are on after
-    // the grant lapsed, so poll until it is gone.
-    refetchInterval: (query) => (query.state.data?.elevation?.active ? 30_000 : false),
+    // the grant lapsed, so poll until it is gone. Once the session is gone the shell is on the
+    // sign-in screen: polling would only keep firing 401s behind it.
+    refetchInterval: (query) => {
+      if (sessionExpired) return false;
+      return query.state.data?.elevation?.active ? 30_000 : false;
+    },
   });
 }
 
@@ -77,17 +81,35 @@ export function useDiagnostics(enabled: boolean) {
 }
 
 /** Bound one poll request so a fetch that never settles cannot hold the poll lock forever. */
-function withPollTimeout<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T> {
+function withPollTimeout<T>(
+  task: (signal: AbortSignal) => Promise<T>,
+  parentSignal?: AbortSignal,
+): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onParentAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onParentAbort = () => {
+      controller.abort(parentSignal?.reason);
+      const error = new Error('The poll was aborted.');
+      error.name = 'AbortError';
+      reject(error);
+    };
+    if (parentSignal?.aborted) {
+      onParentAbort();
+    } else {
+      parentSignal?.addEventListener('abort', onParentAbort, { once: true });
+    }
+  });
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
       reject(new Error('The poll timed out.'));
     }, REQUEST_TIMEOUT_MS);
   });
-  return Promise.race([task(controller.signal), timeout]).finally(() => {
+  return Promise.race([task(controller.signal), timeout, aborted]).finally(() => {
     if (timer !== undefined) clearTimeout(timer);
+    if (parentSignal && onParentAbort) parentSignal.removeEventListener('abort', onParentAbort);
   });
 }
 
@@ -173,6 +195,7 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
     const intervalMs = (busy > 0 ? Math.min(autoRefresh, 5) : autoRefresh) * 1000;
     let failures = 0;
     let nextAttempt = 0;
+    const lifetime = new AbortController();
     const tick = async () => {
       if (document.hidden || pollRef.current) return;
       if (Date.now() < nextAttempt) return;
@@ -192,10 +215,11 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
       const request = refetchSelectedPages(
         pageParams,
         old.pages,
-        (cursor) => withPollTimeout((signal) => fetchJobs({ ...windowed, cursor }, signal)),
+        (cursor) => withPollTimeout((signal) => fetchJobs({ ...windowed, cursor }, signal), lifetime.signal),
         indices,
       )
         .then((refreshed) => {
+          if (lifetime.signal.aborted) return;
           failures = 0;
           nextAttempt = 0;
           let applied = false;
@@ -209,18 +233,25 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
           if (applied && refreshed.expired) setCursorReset({ from: 'poll', at: Date.now() });
         })
         .catch(() => {
+          if (lifetime.signal.aborted) return;
           // A failed poll backs off (3 s, 6 s, 12 s … up to a minute) instead of retrying on the
           // next tick with the same broken connection.
           failures += 1;
           nextAttempt = Date.now() + Math.min(60_000, 3 * 2 ** (failures - 1));
         })
         .finally(() => {
-          pollRef.current = null;
+          if (pollRef.current === request) pollRef.current = null;
         });
       pollRef.current = request;
     };
     const timer = window.setInterval(tick, intervalMs);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      // An effect teardown (filter change, cadence change, unmount) must abort the in-flight poll
+      // instead of leaving it to mutate a query (or React state) after its owner is gone.
+      lifetime.abort();
+      pollRef.current = null;
+    };
     // `params` is a memoised object in the caller; the key already tracks its contents.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRefresh, busy, queryClient, queryKey, pages.length]);
@@ -236,7 +267,7 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
   const expired = anyCursorExpired(pages);
   useEffect(() => {
     if (!expired) return;
-    const last = pages[pages.length - 1];
+    const last = pages.at(-1);
     const fromPage = pages.length > 1 && last?.pagination.cursorExpired === true;
     if (fromPage) {
       resetPages();

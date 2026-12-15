@@ -9,6 +9,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.BulkRecoveryService;
+import io.github.rohithv16.aem.jobmanager.service.BulkRecoveryServiceImpl;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.osgi.service.component.annotations.Component;
@@ -66,12 +67,28 @@ public class BulkRecoveryServlet extends ApiServlet {
             // TIER_READ_ONLY before any id is resolved or any record is claimed.
             context.requireWriteTier();
             RequestGuard.requirePost(request);
+            if (!capabilities.writable()) {
+                throw new ApiException(403, JobActionPolicy.READ_ONLY,
+                        "The console is in read-only mode. A recovery batch cannot be started.");
+            }
             Map<String, Object> payload = ApiSupport.readPayload(request);
             String action = string(payload.get("action"));
             List<String> jobIds = strings(payload.get("jobIds"));
             String reason = string(payload.get("reason"));
             String requestId = string(payload.get("requestId"));
+            // Validate the whole request before recording an INTENT row: a malformed request must
+            // not leave an audit trail claiming a batch was requested.
             requireBatchPermission(JobActionPolicy.Action.parse(action), capabilities);
+            if (jobIds.isEmpty()) {
+                throw new ApiException(400, BulkRecoveryService.IDS_REQUIRED,
+                        "A recovery batch needs at least one job id.");
+            }
+            int maxJobs = Math.max(1, settings(context).bulkRecoveryMaxJobs());
+            if (uniqueCount(jobIds) > maxJobs) {
+                throw new ApiException(400, BulkRecoveryService.TOO_LARGE,
+                        "A background recovery may contain at most " + maxJobs
+                                + " jobs. Split the recovery by topic or state.");
+            }
             if (settings(context).requireReason()
                     && (reason == null || reason.trim().length() < settings(context).minReasonLength())) {
                 throw ApiException.badRequest("A reason of at least "
@@ -101,9 +118,20 @@ public class BulkRecoveryServlet extends ApiServlet {
             } catch (IllegalArgumentException exception) {
                 throw refused(exception);
             } catch (IllegalStateException exception) {
+                if (BulkRecoveryServiceImpl.ACTIVE_LIMIT.equals(exception.getMessage())) {
+                    throw new ApiException(503, BulkRecoveryServiceImpl.ACTIVE_LIMIT,
+                            "Too many recovery batches are already active; wait for one to finish.",
+                            exception);
+                }
                 throw new ApiException(503, "BULK_UNAVAILABLE",
                         "The recovery batch could not be recorded, so nothing was started.",
                         exception);
+            }
+            if (status == null || !BulkRecoveryServiceImpl.QUEUED.equals(status.status())) {
+                String detail = status == null || status.message() == null
+                        ? "The recovery batch could not be started."
+                        : status.message();
+                throw new ApiException(503, "BULK_UNAVAILABLE", detail);
             }
             record(request, context, capabilities, "BULK_START", null, null, "OK",
                     "Batch " + status.id() + " accepted: " + status.total() + " job(s) will run in "
@@ -132,6 +160,8 @@ public class BulkRecoveryServlet extends ApiServlet {
             writeJson(response, 200, status);
         } catch (ApiException exception) {
             writeError(response, exception);
+        } catch (IllegalStateException exception) {
+            writeUnavailable(response, exception);
         } catch (Exception exception) {
             handle(response, exception);
         }
@@ -180,9 +210,22 @@ public class BulkRecoveryServlet extends ApiServlet {
             writeJson(response, 200, body);
         } catch (ApiException exception) {
             writeError(response, exception);
+        } catch (IllegalStateException exception) {
+            writeUnavailable(response, exception);
         } catch (Exception exception) {
             handle(response, exception);
         }
+    }
+
+    /** A store outage is a 503, never a 404 that would claim the batch does not exist. */
+    private void writeUnavailable(SlingHttpServletResponse response,
+                                  IllegalStateException exception) throws IOException {
+        if (BulkRecoveryService.STORE_UNAVAILABLE.equals(exception.getMessage())) {
+            writeError(response, new ApiException(503, "BULK_UNAVAILABLE",
+                    "The recovery batch store is unavailable.", exception));
+            return;
+        }
+        handle(response, exception);
     }
 
     /** {@code ?id=} or a 400: a status read without one has nothing to read. */
@@ -223,6 +266,10 @@ public class BulkRecoveryServlet extends ApiServlet {
 
     private static String string(Object value) {
         return value instanceof String text && !text.isBlank() ? text.trim() : null;
+    }
+
+    private static int uniqueCount(List<String> values) {
+        return (int) values.stream().distinct().count();
     }
 
     /**

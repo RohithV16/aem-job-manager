@@ -39,7 +39,8 @@ public class TopicCatalogImpl implements TopicCatalog {
     private VendorRegistry vendorRegistry;
 
     private BundleContext bundleContext;
-    private volatile Map<String, TopicEntry> entries = Map.of();
+    private final java.util.concurrent.atomic.AtomicReference<Map<String, TopicEntry>> entries =
+            new java.util.concurrent.atomic.AtomicReference<>(Map.of());
     private volatile long builtRevision = -1;
     private volatile boolean primed;
 
@@ -51,7 +52,7 @@ public class TopicCatalogImpl implements TopicCatalog {
     @Override
     public List<JobDtos.Topic> topics() {
         refresh();
-        return entries.values().stream()
+        return entries.get().values().stream()
                 .sorted(Comparator.comparing(TopicEntry::label, String.CASE_INSENSITIVE_ORDER))
                 .map(entry -> new JobDtos.Topic(entry.topic(), entry.label(), entry.vendorId()))
                 .toList();
@@ -61,7 +62,7 @@ public class TopicCatalogImpl implements TopicCatalog {
     public Map<String, String> labels() {
         refresh();
         Map<String, String> labels = new LinkedHashMap<>();
-        entries.forEach((topic, entry) -> labels.put(topic, entry.label()));
+        entries.get().forEach((topic, entry) -> labels.put(topic, entry.label()));
         return labels;
     }
 
@@ -69,7 +70,7 @@ public class TopicCatalogImpl implements TopicCatalog {
     public Map<String, String> customTopicMap() {
         refresh();
         Map<String, String> labels = new LinkedHashMap<>();
-        entries.values().stream()
+        entries.get().values().stream()
                 .sorted(Comparator.comparing(TopicEntry::label, String.CASE_INSENSITIVE_ORDER))
                 .forEach(entry -> labels.put(entry.topic(), entry.label()));
         return labels;
@@ -78,14 +79,14 @@ public class TopicCatalogImpl implements TopicCatalog {
     @Override
     public String label(String topic) {
         refresh();
-        TopicEntry entry = entries.get(topic);
+        TopicEntry entry = entries.get().get(topic);
         return entry == null ? TopicLabels.format(topic) : entry.label();
     }
 
     @Override
     public String vendorId(String topic) {
         refresh();
-        TopicEntry entry = entries.get(topic);
+        TopicEntry entry = entries.get().get(topic);
         if (entry != null && entry.vendorId() != null) {
             return entry.vendorId();
         }
@@ -99,7 +100,7 @@ public class TopicCatalogImpl implements TopicCatalog {
             return false;
         }
         refresh();
-        if (entries.containsKey(topic)) {
+        if (entries.get().containsKey(topic)) {
             return true;
         }
         for (String prefix : settings.topicPrefixes()) {
@@ -123,14 +124,14 @@ public class TopicCatalogImpl implements TopicCatalog {
     @Override
     public List<String> allCustomTopics() {
         refresh();
-        return new ArrayList<>(entries.keySet());
+        return new ArrayList<>(entries.get().keySet());
     }
 
     @Override
     public Set<String> topicsForVendor(String vendorId) {
         refresh();
         Set<String> topics = new LinkedHashSet<>();
-        for (String topic : entries.keySet()) {
+        for (String topic : entries.get().keySet()) {
             VendorRegistry.VendorDef vendor = vendorRegistry.forTopic(topic);
             if (vendor != null && vendor.id().equals(vendorId)) {
                 topics.add(topic);
@@ -162,7 +163,7 @@ public class TopicCatalogImpl implements TopicCatalog {
             if (revision == builtRevision && primed) {
                 return;
             }
-            entries = build();
+            entries.set(build());
             builtRevision = revision;
             // An empty catalog is a valid result (no mapping or discovered topic matched the
             // configured prefixes). Without this flag every accessor re-runs the OSGi discovery.
@@ -279,12 +280,12 @@ public class TopicCatalogImpl implements TopicCatalog {
     @Override
     public Map<String, TopicEntry> snapshot() {
         refresh();
-        return Map.copyOf(entries);
+        return Map.copyOf(entries.get());
     }
 
     @Override
     public void overrideForTests(Map<String, TopicEntry> values) {
-        this.entries = Map.copyOf(values);
+        entries.set(Map.copyOf(values));
         this.builtRevision = settings.revision();
         this.primed = true;
     }

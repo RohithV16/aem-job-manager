@@ -58,7 +58,7 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
     @Override
     public void api(String operation, String tier, String outcome, long durationMs) {
         int index = index(operation, outcome, tier);
-        long bounded = Math.max(0L, Math.min(durationMs, 3_600_000L));
+        long bounded = Math.clamp(durationMs, 0L, 3_600_000L);
         apiCalls.incrementAndGet(index);
         apiTotalMs.addAndGet(index, bounded);
         // Bounded CAS loop: the array cell is the only place a value can grow to.
@@ -152,54 +152,78 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
     @Override
     public List<Map<String, Object>> snapshot() {
         List<Map<String, Object>> rows = new ArrayList<>();
+        addApiRows(rows);
+        addSinkRows(rows);
+        addCounterRows(rows);
+        return rows;
+    }
+
+    private void addApiRows(List<Map<String, Object>> rows) {
         for (int tier = 0; tier < TIERS.length; tier++) {
             for (int outcome = 0; outcome < OUTCOMES.length; outcome++) {
                 for (int operation = 0; operation < OPERATIONS.length; operation++) {
                     int index = cell(operation, outcome, tier);
                     long calls = apiCalls.get(index);
-                    if (calls == 0) {
-                        continue;
+                    if (calls != 0) {
+                        rows.add(apiRow(operation, outcome, tier, index, calls));
                     }
+                }
+            }
+        }
+    }
+
+    private Map<String, Object> apiRow(int operation, int outcome, int tier, int index,
+            long calls) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("operation", OPERATIONS[operation]);
+        row.put("outcome", OUTCOMES[outcome]);
+        row.put("tier", TIERS[tier]);
+        row.put("calls", calls);
+        row.put("totalMs", apiTotalMs.get(index));
+        row.put("maxMs", apiMaxMs.get(index));
+        return row;
+    }
+
+    private void addSinkRows(List<Map<String, Object>> rows) {
+        for (int sink = 0; sink < SINKS.length; sink++) {
+            for (int result = 0; result < SINK_RESULTS.length; result++) {
+                long value = sinkEvents.get(sink * SINK_RESULTS.length + result);
+                if (value != 0) {
                     Map<String, Object> row = new LinkedHashMap<>();
-                    row.put("operation", OPERATIONS[operation]);
-                    row.put("outcome", OUTCOMES[outcome]);
-                    row.put("tier", TIERS[tier]);
-                    row.put("calls", calls);
-                    row.put("totalMs", apiTotalMs.get(index));
-                    row.put("maxMs", apiMaxMs.get(index));
+                    row.put("sink", SINKS[sink]);
+                    row.put("result", SINK_RESULTS[result]);
+                    row.put("count", value);
                     rows.add(row);
                 }
             }
         }
-        for (int sink = 0; sink < SINKS.length; sink++) {
-            for (int result = 0; result < SINK_RESULTS.length; result++) {
-                long value = sinkEvents.get(sink * SINK_RESULTS.length + result);
-                if (value == 0) {
-                    continue;
-                }
+    }
+
+    private void addCounterRows(List<Map<String, Object>> rows) {
+        for (Named counter : Named.values()) {
+            long value = named[counter.ordinal()].get();
+            if (value != 0) {
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("sink", SINKS[sink]);
-                row.put("result", SINK_RESULTS[result]);
+                row.put("counter", counter.name().toLowerCase(java.util.Locale.ROOT));
                 row.put("count", value);
                 rows.add(row);
             }
         }
-        for (Named counter : Named.values()) {
-            long value = named[counter.ordinal()].get();
-            if (value == 0) {
-                continue;
-            }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("counter", counter.name().toLowerCase(java.util.Locale.ROOT));
-            row.put("count", value);
-            rows.add(row);
-        }
-        return rows;
     }
 
     @Override
     public String prometheus(String version, String tier, String instanceId) {
         StringBuilder out = new StringBuilder(4096);
+        appendApiCalls(out);
+        appendApiDuration(out);
+        appendSinkEvents(out);
+        appendAuditWrites(out);
+        appendSamplerAndSnapshot(out);
+        appendInfo(out, version, tier, instanceId);
+        return out.toString();
+    }
+
+    private void appendApiCalls(StringBuilder out) {
         out.append("# HELP aem_jobmanager_api_calls_total API requests handled by the console.\n");
         out.append("# TYPE aem_jobmanager_api_calls_total counter\n");
         for (int t = 0; t < TIERS.length; t++) {
@@ -207,15 +231,17 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
                 for (int op = 0; op < OPERATIONS.length; op++) {
                     int index = cell(op, o, t);
                     long calls = apiCalls.get(index);
-                    if (calls == 0) {
-                        continue;
+                    if (calls != 0) {
+                        String labels = labels(OPERATIONS[op], OUTCOMES[o], TIERS[t]);
+                        out.append("aem_jobmanager_api_calls_total").append(labels).append(' ')
+                                .append(calls).append('\n');
                     }
-                    String labels = labels(OPERATIONS[op], OUTCOMES[o], TIERS[t]);
-                    out.append("aem_jobmanager_api_calls_total").append(labels).append(' ')
-                            .append(calls).append('\n');
                 }
             }
         }
+    }
+
+    private void appendApiDuration(StringBuilder out) {
         out.append("# HELP aem_jobmanager_api_duration_seconds Wall time of API requests.\n");
         out.append("# TYPE aem_jobmanager_api_duration_seconds summary\n");
         for (int t = 0; t < TIERS.length; t++) {
@@ -223,39 +249,50 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
                 for (int op = 0; op < OPERATIONS.length; op++) {
                     int index = cell(op, o, t);
                     long calls = apiCalls.get(index);
-                    if (calls == 0) {
-                        continue;
+                    if (calls != 0) {
+                        appendDuration(out, op, o, t, index, calls);
                     }
-                    String labels = labels(OPERATIONS[op], OUTCOMES[o], TIERS[t]);
-                    double sum = apiTotalMs.get(index) / 1000.0d;
-                    out.append("aem_jobmanager_api_duration_seconds_sum").append(labels).append(' ')
-                            .append(format(sum)).append('\n');
-                    out.append("aem_jobmanager_api_duration_seconds_count").append(labels).append(' ')
-                            .append(calls).append('\n');
-                    out.append("aem_jobmanager_api_duration_seconds_max").append(labels).append(' ')
-                            .append(format(apiMaxMs.get(index) / 1000.0d)).append('\n');
                 }
             }
         }
+    }
+
+    private void appendDuration(StringBuilder out, int op, int o, int t, int index, long calls) {
+        String labels = labels(OPERATIONS[op], OUTCOMES[o], TIERS[t]);
+        double sum = apiTotalMs.get(index) / 1000.0d;
+        out.append("aem_jobmanager_api_duration_seconds_sum").append(labels).append(' ')
+                .append(format(sum)).append('\n');
+        out.append("aem_jobmanager_api_duration_seconds_count").append(labels).append(' ')
+                .append(calls).append('\n');
+        out.append("aem_jobmanager_api_duration_seconds_max").append(labels).append(' ')
+                .append(format(apiMaxMs.get(index) / 1000.0d)).append('\n');
+    }
+
+    private void appendSinkEvents(StringBuilder out) {
         out.append("# HELP aem_jobmanager_sink_events_total Audit fan-out per sink and result.\n");
         out.append("# TYPE aem_jobmanager_sink_events_total counter\n");
         for (int s = 0; s < SINKS.length; s++) {
             for (int r = 0; r < SINK_RESULTS.length; r++) {
                 long value = sinkEvents.get(s * SINK_RESULTS.length + r);
-                if (value == 0) {
-                    continue;
+                if (value != 0) {
+                    out.append("aem_jobmanager_sink_events_total{sink=\"").append(SINKS[s])
+                            .append("\",result=\"").append(SINK_RESULTS[r]).append("\"} ")
+                            .append(value).append('\n');
                 }
-                out.append("aem_jobmanager_sink_events_total{sink=\"").append(SINKS[s])
-                        .append("\",result=\"").append(SINK_RESULTS[r]).append("\"} ")
-                        .append(value).append('\n');
             }
         }
+    }
+
+    private void appendAuditWrites(StringBuilder out) {
         out.append("# HELP aem_jobmanager_audit_writes_total Audit store writes by result.\n");
         out.append("# TYPE aem_jobmanager_audit_writes_total counter\n");
         out.append("aem_jobmanager_audit_writes_total{result=\"ok\"} ")
                 .append(count(Named.AUDIT_WRITE_OK)).append('\n');
         out.append("aem_jobmanager_audit_writes_total{result=\"failed\"} ")
                 .append(count(Named.AUDIT_WRITE_FAILED)).append('\n');
+    }
+
+    private void appendSamplerAndSnapshot(StringBuilder out) {
         // P6-19: "never run" is not the epoch. Omitting the timestamp series and publishing an
         // explicit presence gauge keeps `time() - metric` alerts from firing on the first scrape.
         out.append("# HELP aem_jobmanager_sampler_present 1 when the sampler has ticked on this instance.\n");
@@ -274,12 +311,14 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
             out.append("aem_jobmanager_snapshot_last_write_timestamp_seconds ")
                     .append(snapshotLastWrite.get() / 1000L).append('\n');
         }
+    }
+
+    private void appendInfo(StringBuilder out, String version, String tier, String instanceId) {
         out.append("# HELP aem_jobmanager_info Build information for this instance.\n");
         out.append("# TYPE aem_jobmanager_info gauge\n");
         out.append("aem_jobmanager_info{version=\"").append(escape(version))
                 .append("\",tier=\"").append(escape(tier))
                 .append("\",instance=\"").append(escape(instanceId)).append("\"} 1\n");
-        return out.toString();
     }
 
     @Override

@@ -24,7 +24,7 @@ import java.util.Map;
 @Component(service = JobLineage.class, immediate = true)
 public class JobLineageImpl implements JobLineage {
 
-    private static final Logger LOG = LoggerFactory.getLogger(JobLineage.class);
+    private static final Logger LOG = LoggerFactory.getLogger(JobLineageImpl.class);
     /** Bounded: the guard only has to find a clone that was made from this exact job. */
     private static final int SCAN = 25;
 
@@ -57,7 +57,6 @@ public class JobLineageImpl implements JobLineage {
         return null;
     }
 
-    @SuppressWarnings("unchecked")
     private Job scan(JobManager.QueryType type, Job job) {
         try {
             Collection<Job> candidates = jobManager.findJobs(type, job.getTopic(), SCAN,

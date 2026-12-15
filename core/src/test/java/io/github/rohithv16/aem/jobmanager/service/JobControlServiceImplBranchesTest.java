@@ -20,6 +20,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -37,6 +39,7 @@ import static org.mockito.Mockito.when;
  * <p>The apply path is the one place where "the call returned" must never be mistaken for "the
  * job changed", so each outcome is asserted against what the audit row and the response say.</p>
  */
+@SuppressWarnings("java:S5778")
 class JobControlServiceImplBranchesTest {
 
     private JobControlServiceImpl service;
@@ -77,7 +80,7 @@ class JobControlServiceImplBranchesTest {
         when(catalog.isHidden(any())).thenReturn(false);
         when(catalog.isCustom(anyString())).thenReturn(true);
         when(catalog.label(any())).thenReturn("Import");
-        when(audit.record(any())).thenAnswer(invocation -> {
+        when(audit.append(any())).thenAnswer(invocation -> {
             events.add(invocation.getArgument(0));
             return true;
         });
@@ -374,6 +377,25 @@ class JobControlServiceImplBranchesTest {
     }
 
     @Test
+    void aFailedAppliedMarkerStopsTheBatchAndFailsClosed() {
+        Job failed = job(JOB_ID, Job.JobState.ERROR);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
+        when(jobManager.removeJobById(JOB_ID)).thenReturn(true);
+        store.markAppliedOk = false;
+
+        ApiException failure = assertThrows(ApiException.class, () -> service.execute(
+                new JobDtos.ActionRequest("REMOVE", List.of(JOB_ID, "job-2"), "a reason", false,
+                        "6f1e0c64-2f3e-4c62-9d6a-8a1f0f0e1234", null),
+                admin(), context()));
+
+        assertEquals("REQUEST_STORE_UNAVAILABLE", failure.code());
+        assertTrue(store.markedIncomplete, "the claim is kept with its markers for a retry");
+        verify(jobManager).removeJobById(JOB_ID);
+        verify(jobManager, never())
+                .removeJobById("job-2");
+    }
+
+    @Test
     void aRequeueReusesTheExistingCloneInsteadOfCreatingASecondOne() {
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         Job clone = job("clone-1", Job.JobState.QUEUED);
@@ -467,7 +489,8 @@ class JobControlServiceImplBranchesTest {
         when(builder.properties(any())).thenReturn(builder);
         when(builder.schedule()).thenReturn(schedule);
         when(schedule.at(any())).thenReturn(schedule);
-        when(schedule.add()).thenReturn(mock(ScheduledJobInfo.class));
+        ScheduledJobInfo scheduled = mock(ScheduledJobInfo.class);
+        when(schedule.add()).thenReturn(scheduled);
         String at = Instant.now().plusSeconds(3_600).toString();
 
         JobDtos.ActionOutcome outcome = service.execute(
@@ -482,7 +505,7 @@ class JobControlServiceImplBranchesTest {
     void anAuditStoreThatCannotRecordTheIntentStopsTheWrite() {
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
-        when(audit.record(any())).thenReturn(false);
+        when(audit.append(any())).thenReturn(false);
 
         JobDtos.ActionOutcome outcome = service.execute(
                 request("RETRY", List.of(JOB_ID), "a reason"), admin(), context()).results().get(0);
@@ -625,6 +648,7 @@ class JobControlServiceImplBranchesTest {
         private boolean claimGranted = true;
         private boolean claimFails;
         private boolean completeOk = true;
+        private boolean markAppliedOk = true;
         private boolean markedIncomplete;
         private boolean abandoned;
         private Entry entry;
@@ -652,8 +676,12 @@ class JobControlServiceImplBranchesTest {
         }
 
         @Override
-        public void markApplied(String requestId, String jobId) {
+        public boolean markApplied(String requestId, String jobId) {
+            if (!markAppliedOk) {
+                return false;
+            }
             applied.add(jobId);
+            return true;
         }
 
         @Override

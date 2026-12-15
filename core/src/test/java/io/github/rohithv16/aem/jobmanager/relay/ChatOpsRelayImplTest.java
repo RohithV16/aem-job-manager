@@ -71,7 +71,7 @@ class ChatOpsRelayImplTest {
         when(settings.relayQueueSize()).thenReturn(10);
 
         AuditService audit = mock(AuditService.class);
-        when(audit.record(any())).thenAnswer(invocation -> {
+        when(audit.append(any())).thenAnswer(invocation -> {
             audited.add(invocation.getArgument(0));
             return true;
         });
@@ -79,6 +79,7 @@ class ChatOpsRelayImplTest {
         when(settings.relayEmailRecipients()).thenReturn(List.of());
 
         relay = new ChatOpsRelayImpl();
+        relay.allowPrivateHostsForTests(true);
         set("settings", settings);
         set("audit", audit);
 
@@ -231,6 +232,69 @@ class ChatOpsRelayImplTest {
 
         assertEquals(ChatOpsRelay.Outcome.NOT_CONFIGURED, delivery.outcome());
         assertTrue(bodies.isEmpty());
+    }
+
+    @Test
+    void loopbackPrivateAndLinkLocalWebhookHostsAreRefusedWithoutTheTestHook() {
+        relay.allowPrivateHostsForTests(false);
+        when(settings.relayTeamsWebhookUrl()).thenReturn("");
+        for (String host : List.of("127.0.0.1", "localhost", "10.0.0.1", "172.16.0.1",
+                "192.168.1.1", "169.254.169.254", "[::1]", "[fe80::1]", "[fc00::1]")) {
+            when(settings.relaySlackWebhookUrl()).thenReturn("https://" + host + "/hook");
+            assertEquals(Boolean.FALSE, relay.status().get("slackConfigured"), host);
+        }
+        when(settings.relaySlackWebhookUrl()).thenReturn("https://127.0.0.1/hook");
+        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null);
+        assertEquals(ChatOpsRelay.Outcome.NOT_CONFIGURED, delivery.outcome());
+        assertTrue(bodies.isEmpty());
+    }
+
+    @Test
+    void webhookRedirectsAreNotFollowed() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger hits = new java.util.concurrent.atomic.AtomicInteger();
+        HttpServer redirector = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        redirector.createContext("/redirect", exchange -> {
+            hits.incrementAndGet();
+            exchange.getResponseHeaders().add("Location", "http://127.0.0.1:"
+                    + webhook.getAddress().getPort() + "/hook");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        redirector.start();
+        try {
+            String url = "http://127.0.0.1:" + redirector.getAddress().getPort() + "/redirect";
+            when(settings.relaySlackWebhookUrl()).thenReturn(url);
+            when(settings.relayTeamsWebhookUrl()).thenReturn("");
+            when(settings.relayMaxPerInterval()).thenReturn(5);
+            bodies.clear();
+
+            relay.afterOperation("STOP", "ana", "operator", "r", "One job stopped.", List.of(),
+                    null);
+
+            assertEquals(1, hits.get());
+            assertTrue(bodies.isEmpty(), "the redirect target must not be followed");
+        } finally {
+            redirector.stop(0);
+        }
+    }
+
+    @Test
+    void consoleUrlIsValidatedAndRedactedBeforeAppending() {
+        when(settings.relaySlackWebhookUrl()).thenReturn(
+                "http://127.0.0.1:" + webhook.getAddress().getPort() + "/hook");
+        when(settings.relayTeamsWebhookUrl()).thenReturn("");
+        when(settings.relayMaxPerInterval()).thenReturn(5);
+
+        relay.afterOperation("STOP", "ana", "operator", "r", "One job stopped.", List.of(),
+                "javascript:alert(1)");
+        assertFalse(bodies.get(0).contains("javascript"), bodies.get(0));
+
+        relay.afterOperation("STOP", "ana", "operator", "r", "One job stopped.", List.of(),
+                "https://console.example/dashboard?token=topsecret123");
+        String body = bodies.get(1);
+        assertFalse(body.contains("topsecret123"), body);
+        assertTrue(body.contains("token=[redacted]"), body);
     }
 
     @Test

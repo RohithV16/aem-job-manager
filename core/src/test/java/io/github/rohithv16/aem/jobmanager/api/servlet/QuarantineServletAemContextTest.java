@@ -6,8 +6,6 @@ import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
-import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
-import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
@@ -84,8 +82,8 @@ class QuarantineServletAemContextTest {
         when(console.tierName()).thenReturn("author");
 
         when(quarantine.list(any(), anyInt())).thenReturn(
-                new JobDtos.QuarantinePage(List.of(record()), 1, false, List.of(), "2026-12-12T00:00:00Z"));
-        when(quarantine.read(anyString())).thenReturn(record());
+                new JobDtos.QuarantinePage(List.of(quarantineRecord()), 1, false, List.of(), "2026-12-12T00:00:00Z"));
+        when(quarantine.read(anyString())).thenReturn(quarantineRecord());
         when(quarantine.redrive(anyString(), anyString()))
                 .thenReturn(new JobDtos.RedriveResponse(VALID_ID, "new-job-1", "com/acme/import",
                         "REQUEUED", "Requeued."));
@@ -354,8 +352,8 @@ class QuarantineServletAemContextTest {
     @Test
     void redactionClearsTheFreeTextAndReportsBeforeAndAfterWithoutTheValues() throws Exception {
         when(quarantine.read(anyString()))
-                .thenReturn(record("boom: secret /content/dam/a.jpg", "stack trace", "log tail"))
-                .thenReturn(record(null, null, null));
+                .thenReturn(quarantineRecord("boom: secret /content/dam/a.jpg", "stack trace", "log tail"))
+                .thenReturn(quarantineRecord(null, null, null));
         when(quarantine.redact(anyString(), anyString(), anyString())).thenReturn(
                 new JobDtos.RedactionResult(VALID_ID, "admin", "gdpr", List.of("resultMessage", "stack"),
                         false, true, "versioned", "Redaction cannot be undone.", "2026-12-12T00:00:00Z"));
@@ -420,7 +418,7 @@ class QuarantineServletAemContextTest {
 
     @Test
     void aRecordWithNoMessageAndNoStackRedactsWithoutInventingLengths() throws Exception {
-        when(quarantine.read(anyString())).thenReturn(record(null, null, null));
+        when(quarantine.read(anyString())).thenReturn(quarantineRecord(null, null, null));
         when(quarantine.redact(anyString(), anyString(), anyString())).thenReturn(
                 new JobDtos.RedactionResult(VALID_ID, "admin", "gdpr", List.of(), true, false, "n/a",
                         "Redaction cannot be undone.", "2026-12-12T00:00:00Z"));
@@ -509,11 +507,11 @@ class QuarantineServletAemContextTest {
         return error == null ? "" : String.valueOf(error.get("message"));
     }
 
-    private static JobDtos.QuarantineRecord record() {
-        return record("boom", "stack", "log");
+    private static JobDtos.QuarantineRecord quarantineRecord() {
+        return quarantineRecord("boom", "stack", "log");
     }
 
-    private static JobDtos.QuarantineRecord record(String message, String stack, String logTail) {
+    private static JobDtos.QuarantineRecord quarantineRecord(String message, String stack, String logTail) {
         return new JobDtos.QuarantineRecord(VALID_ID, "job-1", "0123456789ab", "com/acme/import",
                 "Import", "default", "FAILED", "ERROR", message, Map.of("path", "/content/dam/a.jpg"),
                 false, stack, logTail, false, false, "2026-12-12T00:00:00Z", "author", "author",

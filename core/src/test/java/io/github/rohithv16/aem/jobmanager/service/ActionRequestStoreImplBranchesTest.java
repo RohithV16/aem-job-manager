@@ -37,6 +37,7 @@ import static org.mockito.Mockito.when;
  * The idempotency store's failure modes. Each one is load-bearing: a claim that silently succeeds
  * without a record, or a marker that is written twice, is how a batch gets executed twice.
  */
+@SuppressWarnings("unchecked")
 class ActionRequestStoreImplBranchesTest {
 
     private static final String ID = "6f1e0c64-2f3e-4c62-9d6a-8a1f0f0e1234";
@@ -60,7 +61,7 @@ class ActionRequestStoreImplBranchesTest {
     }
 
     @Test
-    void findReadsTheStoredStatusFingerprintAndResponse() throws Exception {
+    void findReadsTheStoredStatusFingerprintAndResponse() {
         Resource node = mock(Resource.class);
         ValueMap values = mock(ValueMap.class);
         when(resolver.getResource(PATH)).thenReturn(node);
@@ -136,7 +137,7 @@ class ActionRequestStoreImplBranchesTest {
 
     @Test
     void aCompletedClaimIsNotClaimedAgain() throws Exception {
-        Resource node = existing(ActionRequestStore.STATUS_COMPLETED, new Date(), "fp");
+        existing(ActionRequestStore.STATUS_COMPLETED, new Date(), "fp");
 
         assertFalse(store.claim(ID, "fp", "STOP", "admin", 1));
         verify(resolver, never()).delete(any());
@@ -144,7 +145,7 @@ class ActionRequestStoreImplBranchesTest {
 
     @Test
     void aLiveInProgressClaimIsNotStolen() throws Exception {
-        Resource node = existing(ActionRequestStore.STATUS_IN_PROGRESS, new Date(), "fp");
+        existing(ActionRequestStore.STATUS_IN_PROGRESS, new Date(), "fp");
 
         assertFalse(store.claim(ID, "fp", "STOP", "admin", 1));
         verify(resolver, never()).delete(any());
@@ -168,17 +169,19 @@ class ActionRequestStoreImplBranchesTest {
     }
 
     @Test
-    void aClaimWithNoCreatedTimestampIsTreatedAsStale() throws Exception {
+    void aClaimWithNoCreatedTimestampIsTreatedAsStale() {
         Resource node = existing(ActionRequestStore.STATUS_IN_PROGRESS, null, "fp");
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(mock(ModifiableValueMap.class));
+        ModifiableValueMap adaptedMap = mock(ModifiableValueMap.class);
+        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(adaptedMap);
 
         assertTrue(store.claim(ID, "fp", "STOP", "admin", 1));
     }
 
     @Test
-    void anIncompleteClaimIsReclaimableAtOnce() throws Exception {
+    void anIncompleteClaimIsReclaimableAtOnce() {
         Resource node = existing(ActionRequestStore.STATUS_INCOMPLETE, new Date(), "fp");
-        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(mock(ModifiableValueMap.class));
+        ModifiableValueMap adaptedMap = mock(ModifiableValueMap.class);
+        when(node.adaptTo(ModifiableValueMap.class)).thenReturn(adaptedMap);
 
         assertTrue(store.claim(ID, "fp", "STOP", "admin", 1),
                 "INCOMPLETE means the retry must run now, not after a stale window");
@@ -211,7 +214,8 @@ class ActionRequestStoreImplBranchesTest {
 
     @Test
     void aBranchThatCannotBeCreatedAsksTheCallerToRefuseTheBatch() throws Exception {
-        when(resolver.getResource("/var")).thenReturn(mock(Resource.class));
+        Resource varResource = mock(Resource.class);
+        when(resolver.getResource("/var")).thenReturn(varResource);
         Resource root = mock(Resource.class);
         when(resolver.getResource("/var/aem-job-manager")).thenReturn(root);
         when(resolver.create(eq(root), eq("requests"), any()))
@@ -288,14 +292,16 @@ class ActionRequestStoreImplBranchesTest {
     }
 
     @Test
-    void appliedIsEmptyWithoutANodeOrAResolver() throws Exception {
+    void appliedIsEmptyWithoutANodeButFailsClosedOnAReadErrorOrMissingResolver() throws Exception {
         assertEquals(Set.of(), store.applied(ID));
 
         when(resolver.getResource(anyString())).thenThrow(new IllegalStateException("repo down"));
-        assertEquals(Set.of(), store.applied(ID));
+        assertThrows(IllegalStateException.class, () -> store.applied(ID),
+                "an unreadable marker set must not be mistaken for an empty one");
 
         when(factory.getServiceResourceResolver(any())).thenThrow(new LoginException("no mapping"));
-        assertEquals(Set.of(), store.applied(ID));
+        assertThrows(IllegalStateException.class, () -> store.applied(ID),
+                "a missing store must not let a retry re-execute the whole batch");
     }
 
     @Test
@@ -308,13 +314,13 @@ class ActionRequestStoreImplBranchesTest {
         when(node.adaptTo(ModifiableValueMap.class)).thenReturn(writable);
         when(values.get(ActionRequestStoreImpl.APPLIED_PROPERTY)).thenReturn(new String[] {"done"});
 
-        store.markApplied(ID, " ");
+        assertTrue(store.markApplied(ID, " "));
         verify(writable, never()).putAll(any());
 
-        store.markApplied(ID, "done");
+        assertTrue(store.markApplied(ID, "done"));
         verify(writable, never()).putAll(any());
 
-        store.markApplied(ID, "new");
+        assertTrue(store.markApplied(ID, "new"));
         ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.forClass(Map.class);
         verify(writable).putAll(written.capture());
         assertEquals(Set.of("done", "new"),
@@ -323,22 +329,23 @@ class ActionRequestStoreImplBranchesTest {
     }
 
     @Test
-    void markAppliedIsSilentWhenThereIsNoNodeOrResolver() throws Exception {
-        store.markApplied(ID, "job-1");
+    void markAppliedReportsFalseWhenThereIsNoNodeOrResolver() throws Exception {
+        assertFalse(store.markApplied(ID, "job-1"));
         verify(resolver, never()).commit();
 
         when(factory.getServiceResourceResolver(any())).thenThrow(new LoginException("no mapping"));
-        store.markApplied(ID, "job-1");
+        assertFalse(store.markApplied(ID, "job-1"));
     }
 
     @Test
-    void aMarkerThatCannotBeWrittenIsRevertedAndLogged() throws Exception {
+    void aMarkerThatCannotBeWrittenIsRevertedLoggedAndReportsFalse() {
         Resource node = mock(Resource.class);
         when(resolver.getResource(PATH)).thenReturn(node);
-        when(node.getValueMap()).thenReturn(mock(ValueMap.class));
+        ValueMap valueMap = mock(ValueMap.class);
+        when(node.getValueMap()).thenReturn(valueMap);
         when(node.adaptTo(ModifiableValueMap.class)).thenThrow(new IllegalStateException("read only"));
 
-        store.markApplied(ID, "job-1");
+        assertFalse(store.markApplied(ID, "job-1"));
 
         verify(resolver).revert();
     }

@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -63,8 +62,8 @@ class ConsoleHealthServiceTest {
 
         assertEquals("UNKNOWN", report.status());
         assertNotEquals("PASS", report.status());
-        assertTrue(row(report, "sampler").status().equals("UNKNOWN"));
-        assertTrue(row(report, "queues").status().equals("UNKNOWN"),
+        assertEquals("UNKNOWN", row(report, "sampler").status());
+        assertEquals("UNKNOWN", row(report, "queues").status(),
                 "an empty queue board is NO_DATA, which must not read as a passing SLO");
     }
 
@@ -139,7 +138,7 @@ class ConsoleHealthServiceTest {
         inject(health, "settings", settings);
         ConsoleHealthService.Report report = health.report();
         assertEquals("UNKNOWN", row(report, "sampler").status());
-        assertFalse("PASS".equals(row(report, "snapshot").status()));
+        assertNotEquals("PASS", row(report, "snapshot").status());
     }
 
     @Test

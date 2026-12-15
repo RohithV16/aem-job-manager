@@ -10,6 +10,11 @@ describe('url state', () => {
     expect(readFilters()).toEqual(defaultFilters);
   });
 
+  it('defaults to status order so active and queued work come first', () => {
+    expect(defaultFilters.sort).toBe('state');
+    expect(defaultFilters.order).toBe('asc');
+  });
+
   it('round-trips filters without dropping unrelated parameters', () => {
     window.history.replaceState(null, '', '/apps/aem-job-manager/content/dashboard.html?mock=1');
     const filters = {

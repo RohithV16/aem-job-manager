@@ -350,6 +350,7 @@ export interface AuditPage {
   records: AuditRecord[];
   total: number;
   truncated: boolean;
+  generatedAt?: string;
 }
 
 /** F5.2: one instance-admin affordance; only `enabled` may decide whether it is rendered. */
@@ -411,7 +412,7 @@ export interface Meta {
   instanceId: string;
   generatedAt: string;
   csrfTokenUrl: string;
-  user: { id: string; role: Role };
+  user: { id: string; role: Role; displayName?: string; email?: string; groups?: string[] };
   capabilities: Capabilities;
   topics: Topic[];
   vendors: Vendor[];
@@ -441,6 +442,15 @@ export interface Meta {
     imsBound?: boolean;
     imsOrg?: string | null;
     imsEmail?: string | null;
+  };
+  /** F7.5: the IMS org/domain binding report the server computed for this request. */
+  ims?: {
+    enforced: boolean;
+    allowedOrg?: string | null;
+    claimPresent?: boolean;
+    org?: string | null;
+    email?: string | null;
+    bypassAllowed?: boolean;
   };
   /** F8.11: which outbound transports are on; URLs are never returned. */
   relay?: { enabled: boolean; slack: boolean; teams: boolean; email: boolean; emailDefault?: boolean };
@@ -631,7 +641,13 @@ export interface Diagnostics {
   generatedAt: string;
   instanceId: string;
   version: string;
-  user: { id: string; role: string; derivation: string[] };
+  user: {
+    id: string;
+    role: string;
+    derivation: string[];
+    groups?: Record<string, Array<{ group: string; member: boolean }>>;
+    capabilities?: Capabilities;
+  };
   serviceUser: { subservice: string; mappingPid: string; resolved: boolean; resolvedUser?: string | null };
   csrf: { tokenUrl: string; enforcedBy: string; probe: string };
   jobManager: { available: boolean; bounds?: Record<string, number> };

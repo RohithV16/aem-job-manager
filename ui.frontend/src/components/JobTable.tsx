@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowRight, ArrowUpDown, RotateCcw, Square } from 'lucide-react';
+import { ArrowRight, RotateCcw, Square } from 'lucide-react';
 import type { Capabilities, Job, JobActionName } from '../api/types';
 import { formatDate, jobDuration, relativeTime, shortId } from '../lib/format';
 import { canAct } from '../lib/actions';
@@ -16,7 +16,6 @@ import {
   rowHeightVar,
   type ColumnId,
   type Density,
-  type SortKey,
 } from '../lib/columns';
 import { ProgressBar } from './ProgressBar';
 import { StatusPill } from './StatusPill';
@@ -38,9 +37,6 @@ type CellFactory = (context: CellContext) => ReactNode;
 
 /** What a cell prints when the payload had nothing to say — a dash, never an empty box. */
 const DASH = '—';
-
-/** Ages, durations and step counts: figures that must not jitter between polls (F6, F7). */
-const TABULAR = { fontVariantNumeric: 'tabular-nums' } as const;
 
 /* ── F8: what the progress column may say ─────────────────────────────────── */
 
@@ -154,9 +150,7 @@ export const JobTable = memo(function JobTable({
   hasMore,
   isLoadingMore,
   onLoadMore,
-  sort,
-  order,
-  onSort,
+  onMoveColumn,
   focusJobId,
   focusToken,
   columns,
@@ -174,9 +168,8 @@ export const JobTable = memo(function JobTable({
   hasMore?: boolean;
   isLoadingMore?: boolean;
   onLoadMore?: () => void;
-  sort?: string;
-  order?: 'asc' | 'desc';
-  onSort?: (key: SortKey) => void;
+  /** Reorder a middle column by dropping its header on another column's header. */
+  onMoveColumn?: (from: ColumnId, to: ColumnId) => void;
   /** A row to focus (the one that was open, on the way back from a job). */
   focusJobId?: string | null;
   /**
@@ -333,7 +326,7 @@ export const JobTable = memo(function JobTable({
     let sentinelInZone = false;
     const observer = new IntersectionObserver(
       (entries) => {
-        const entry = entries[entries.length - 1];
+        const entry = entries.at(-1);
         if (!entry) return;
         sentinelInZone = entry.isIntersecting;
         if (!entry.isIntersecting) {
@@ -422,6 +415,9 @@ export const JobTable = memo(function JobTable({
   }, [activeRow, jobs.length]);
 
   const onRowKeyDown = (event: React.KeyboardEvent<HTMLDivElement>, index: number, job: Job) => {
+    // Nested controls own their keys: Space/Enter on the open button, action buttons, notes or
+    // checkbox must not be hijacked by the row shortcut.
+    if (event.target !== event.currentTarget) return;
     if (isRowNavKey(event.key)) {
       const viewport = scrollRef.current?.clientHeight ?? 0;
       const next = nextRowIndex(event.key, index, jobs.length, rowsPerPage(viewport, rowHeight));
@@ -436,38 +432,56 @@ export const JobTable = memo(function JobTable({
       return;
     }
     if (event.key === ' ' || event.key === 'Spacebar') {
-      // Space selects; Enter opens. A checkbox inside a row still owns its own Space.
-      if ((event.target as HTMLElement).tagName === 'INPUT') return;
       event.preventDefault();
       onSelect(job.id, !selected.has(job.id));
     }
   };
 
-  const sortFor = (key: SortKey) => (sort === key ? (order === 'asc' ? 'ascending' : 'descending') : 'none');
+  const [dragColumn, setDragColumn] = useState<ColumnId | null>(null);
+  const [dropColumn, setDropColumn] = useState<ColumnId | null>(null);
 
   const header = (id: ColumnId, index: number) => {
     const column = columnDef(id);
     if (!column) return null;
+    const reorderable = Boolean(onMoveColumn) && id !== 'select' && id !== 'actions';
     return (
       <div
         key={id}
         role="columnheader"
         aria-colindex={index + 1}
         data-col={id}
-        aria-sort={column.sort ? sortFor(column.sort) : undefined}
+        draggable={reorderable}
+        title={reorderable ? `Drag ${column.label} to reorder columns` : undefined}
+        className={
+          dragColumn === id ? 'is-dragging' : dropColumn === id && dragColumn !== id ? 'is-drop-target' : undefined
+        }
+        onDragStart={(event) => {
+          if (!reorderable) return;
+          setDragColumn(id);
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', id);
+        }}
+        onDragOver={(event) => {
+          if (!dragColumn || dragColumn === id || !reorderable) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          setDropColumn(id);
+        }}
+        onDragLeave={() => {
+          if (dropColumn === id) setDropColumn(null);
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          if (dragColumn && dragColumn !== id && reorderable) onMoveColumn?.(dragColumn, id);
+          setDragColumn(null);
+          setDropColumn(null);
+        }}
+        onDragEnd={() => {
+          setDragColumn(null);
+          setDropColumn(null);
+        }}
       >
-        {column.sort ? (
-          <button
-            type="button"
-            className={`ajm-table__sort${sort === column.sort ? ' is-sorted' : ''}`}
-            onClick={() => onSort?.(column.sort as SortKey)}
-            disabled={!onSort}
-            title={onSort ? `Sort by ${column.label.toLowerCase()}` : undefined}
-          >
-            {column.label}
-            <ArrowUpDown size={11} aria-hidden="true" />
-          </button>
-        ) : id === 'select' ? (
+        {id === 'select' ? (
           /* The header's select-all is the same control a row has, so it gets the same padded hit
              area: the 16 px box alone was a 16 px target in a 40 px track. The header band is only
              32 px tall, so the label fills the cell instead of reserving the row's 40 px. */
@@ -494,7 +508,7 @@ export const JobTable = memo(function JobTable({
 
   /** One cell's shared ARIA plumbing: its role, its number and the column it fills. */
   const cellProps = (id: ColumnId, index: number) => ({
-    role: 'cell' as const,
+    role: 'gridcell' as const,
     'aria-colindex': index + 1,
     'data-col': id,
   });
@@ -528,7 +542,7 @@ export const JobTable = memo(function JobTable({
         </label>
       </div>
     ),
-    job: ({ job, index }) => (
+    job: ({ job, rowIndex, index }) => (
       // The row is a grid row with a click handler, which gives assistive technology a row with no
       // action in it. The label is a real button now: "Open" with the job's name and id as its
       // name, tabbable, Enter opens — the row click stays as the pointer shortcut.
@@ -536,6 +550,7 @@ export const JobTable = memo(function JobTable({
         <button
           type="button"
           className="ajm-table__open"
+          tabIndex={rowIndex === active ? 0 : -1}
           /* Two inline spans concatenate without a space in the accessible name; say it here. */
           aria-label={`${job.topicLabel}, ${shortId(job.id)}`}
           title={`${job.topicLabel} ${job.id}`}
@@ -555,29 +570,34 @@ export const JobTable = memo(function JobTable({
       <div
         {...cellProps('created', index)}
         className="ajm-table__time"
-        style={TABULAR}
         title={formatDate(job.created)}
         aria-label={`Created: ${relativeTime(job.created)}, ${formatDate(job.created)}`}
       >
         <span>{relativeTime(job.created)}</span>
       </div>
     ),
-    status: ({ job, index }) => {
+    status: ({ job, rowIndex, index }) => {
       const notes = statusExplanations(job);
       const noteId = notes.length ? `ajm-status-notes-${job.id}` : undefined;
+      const noteTabIndex = rowIndex === active ? 0 : -1;
       return (
         <div {...cellProps('status', index)} aria-label={`Status: ${job.state}`}>
           <StatusPill state={job.state} />
           {job.orphaned ? (
             // T8.4 + F17: focusable, and described by a real sentence rather than by a `title`.
-            <span className="ajm-table__note" tabIndex={0} aria-describedby={noteId} data-note="orphan">
+            <span
+              className="ajm-table__note"
+              tabIndex={noteTabIndex}
+              aria-describedby={noteId}
+              data-note="orphan"
+            >
               <StatusPill state="ORPHAN" compact title={orphanExplanation(job)} />
             </span>
           ) : null}
           {job.queueState?.suspended ? (
             <span
               className="ajm-chip ajm-chip--warn ajm-table__note"
-              tabIndex={0}
+              tabIndex={noteTabIndex}
               aria-describedby={noteId}
               data-note="suspended"
               title={job.queueState.explanation ?? SUSPENDED_COPY}
@@ -588,7 +608,7 @@ export const JobTable = memo(function JobTable({
           {job.queueState?.noHandler ? (
             <span
               className="ajm-chip ajm-chip--warn ajm-table__note"
-              tabIndex={0}
+              tabIndex={noteTabIndex}
               aria-describedby={noteId}
               data-note="no-consumer"
               title={job.queueState.explanation ?? NO_CONSUMER_COPY}
@@ -642,7 +662,6 @@ export const JobTable = memo(function JobTable({
         <div
           {...cellProps('duration', index)}
           className="ajm-mono ajm-table__time"
-          style={TABULAR}
           title={job.duration ?? undefined}
           aria-label={`Duration: ${label ?? 'not reported'}`}
         >
@@ -685,29 +704,32 @@ export const JobTable = memo(function JobTable({
         </div>
       );
     },
-    actions: ({ job, index }) => (
-      <div
-        {...cellProps('actions', index)}
-        className="ajm-table__actions"
-        aria-label={`Actions for ${job.topicLabel}`}
-        onClick={(event) => event.stopPropagation()}
-      >
-        {/* Rendered from the server's matrix: a row never offers a call the endpoint refuses. */}
-        {canAct(job, 'STOP', capabilities) ? (
-          <button type="button" className="ajm-icon-button" data-action="STOP" title="Stop job" aria-label={`Stop ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onAction(job, 'STOP')}>
-            <Square size={14} />
+    actions: ({ job, rowIndex, index }) => {
+      const actionTabIndex = rowIndex === active ? 0 : -1;
+      return (
+        <div
+          {...cellProps('actions', index)}
+          className="ajm-table__actions"
+          aria-label={`Actions for ${job.topicLabel}`}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {/* Rendered from the server's matrix: a row never offers a call the endpoint refuses. */}
+          {canAct(job, 'STOP', capabilities) ? (
+            <button type="button" className="ajm-icon-button" tabIndex={actionTabIndex} data-action="STOP" title="Stop job" aria-label={`Stop ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onAction(job, 'STOP')}>
+              <Square size={14} />
+            </button>
+          ) : null}
+          {canAct(job, 'RETRY', capabilities) ? (
+            <button type="button" className="ajm-icon-button" tabIndex={actionTabIndex} data-action="RETRY" title="Retry job" aria-label={`Retry ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onAction(job, 'RETRY')}>
+              <RotateCcw size={14} />
+            </button>
+          ) : null}
+          <button type="button" className="ajm-icon-button" tabIndex={actionTabIndex} title="Open details" aria-label={`Open ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onOpen(job)}>
+            <ArrowRight size={14} />
           </button>
-        ) : null}
-        {canAct(job, 'RETRY', capabilities) ? (
-          <button type="button" className="ajm-icon-button" data-action="RETRY" title="Retry job" aria-label={`Retry ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onAction(job, 'RETRY')}>
-            <RotateCcw size={14} />
-          </button>
-        ) : null}
-        <button type="button" className="ajm-icon-button" title="Open details" aria-label={`Open ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onOpen(job)}>
-          <ArrowRight size={14} />
-        </button>
-      </div>
-    ),
+        </div>
+      );
+    },
   };
 
   // H2: the header row is part of the row sequence (aria-rowindex=1), so the count includes it and
@@ -718,8 +740,9 @@ export const JobTable = memo(function JobTable({
     <div
       id="ajm-jobs-table"
       className="ajm-table ajm-table--jobs"
-      role="table"
+      role="grid"
       aria-label="Jobs"
+      aria-multiselectable="true"
       aria-rowcount={rowCount}
       aria-colcount={columns.length}
       data-density={density}
@@ -797,7 +820,7 @@ export const JobTable = memo(function JobTable({
         {/* Below the last row: the infinite-scroll trigger. Never focusable, never announced. */}
         <div ref={sentinelRef} className="ajm-table__sentinel" aria-hidden="true" />
         {isLoadingMore ? (
-          <div className="ajm-table__loading" role="status">
+          <div className="ajm-table__loading" role="status" aria-live="polite">
             Loading more jobs…
           </div>
         ) : null}

@@ -6,6 +6,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
 import io.github.rohithv16.aem.jobmanager.api.support.Csv;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
@@ -92,6 +93,11 @@ public class AttestationServlet extends ApiServlet {
             } else {
                 writeJson(response, 200, body(rows, generatedAt, configHash, groups));
             }
+        } catch (AuditUnavailableException exception) {
+            writeError(response, new ApiException(503, AuditUnavailableException.CODE,
+                    exception.getMessage() == null
+                            ? "The audit trail is unavailable, so the attestation was not generated."
+                            : exception.getMessage()));
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {

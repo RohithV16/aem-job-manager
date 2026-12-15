@@ -19,6 +19,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 
+import static org.mockito.Mockito.doReturn;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -86,7 +87,7 @@ class RoleResolverTest {
     }
 
     @Test
-    void eachConfiguredGroupGrantsItsRole() throws Exception {
+    void eachConfiguredGroupGrantsItsRole() {
         assertEquals(Role.ADMIN, resolver.roleOf(sessionFor("alice", UserManager("jm-admins")), "alice"));
         assertEquals(Role.OPERATOR,
                 resolver.roleOf(sessionFor("alice", UserManager("jm-operators")), "alice"));
@@ -157,10 +158,10 @@ class RoleResolverTest {
 
         ResourceResolver service = mock(ResourceResolver.class);
         when(service.adaptTo(UserManager.class)).thenReturn(null);
-        org.mockito.Mockito.doReturn(service).when(factory).getServiceResourceResolver(any());
+        doReturn(service).when(factory).getServiceResourceResolver(any());
         assertEquals(Role.NONE, resolver.roleOf(session, "alice"));
 
-        org.mockito.Mockito.doReturn(null).when(factory).getServiceResourceResolver(any());
+        doReturn(null).when(factory).getServiceResourceResolver(any());
         assertEquals(Role.NONE, resolver.roleOf(session, "alice"));
     }
 
@@ -185,7 +186,7 @@ class RoleResolverTest {
     }
 
     @Test
-    void aReadOnlyConsoleTurnsEveryWriteCapabilityOffButKeepsTheAuditReads() throws Exception {
+    void aReadOnlyConsoleTurnsEveryWriteCapabilityOffButKeepsTheAuditReads() {
         when(settings.readOnlyMode()).thenReturn(true);
         when(elevation.active(any())).thenReturn(null);
 
@@ -204,7 +205,7 @@ class RoleResolverTest {
     }
 
     @Test
-    void aLiveElevationLiftsTheReadOnlySwitch() throws Exception {
+    void aLiveElevationLiftsTheReadOnlySwitch() {
         when(settings.readOnlyMode()).thenReturn(true);
         when(elevation.active(any())).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
                 null, Instant.now(), Instant.now().plusSeconds(600)));
@@ -219,7 +220,7 @@ class RoleResolverTest {
     }
 
     @Test
-    void aGrantMakesOnlyItsHolderWritable() throws Exception {
+    void aGrantMakesOnlyItsHolderWritable() {
         when(settings.readOnlyMode()).thenReturn(true);
         when(elevation.active("alice")).thenReturn(new ElevationService.State("grant-1", "alice",
                 "incident", null, Instant.now(), Instant.now().plusSeconds(600)));
@@ -234,12 +235,12 @@ class RoleResolverTest {
         assertTrue(alice.canStop());
         assertFalse(bob.writable(), "a colleague's grant must never make this session writable");
         assertFalse(bob.canStop());
-        org.mockito.Mockito.verify(elevation).active("alice");
-        org.mockito.Mockito.verify(elevation).active("bob");
+        verify(elevation).active("alice");
+        verify(elevation).active("bob");
     }
 
     @Test
-    void aPerActionSwitchThatIsOffRemovesThatCapability() throws Exception {
+    void aPerActionSwitchThatIsOffRemovesThatCapability() {
         when(settings.allowStop()).thenReturn(false);
         when(settings.allowRetry()).thenReturn(false);
         when(settings.allowRequeue()).thenReturn(false);
@@ -254,7 +255,7 @@ class RoleResolverTest {
     }
 
     @Test
-    void aViewerCannotStopOrRemoveWhateverTheConfigurationSays() throws Exception {
+    void aViewerCannotStopOrRemoveWhateverTheConfigurationSays() {
         when(settings.readOnlyMode()).thenReturn(false);
 
         JobDtos.Capabilities capabilities =

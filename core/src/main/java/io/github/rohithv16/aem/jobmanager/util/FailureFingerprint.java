@@ -40,8 +40,12 @@ public final class FailureFingerprint {
     }
 
     public static String of(String topic, String queue, String resultMessage) {
-        String exceptionClass = exceptionClass(resultMessage);
-        String normalised = normalise(resultMessage);
+        // Fingerprint the redacted message, never the raw one: hashing raw secrets would let a
+        // caller probe credential values through the group fingerprint. Redacting here also covers
+        // every caller that did not remember to scrub the message first.
+        String redacted = JobMapper.redactText(resultMessage);
+        String exceptionClass = exceptionClass(redacted);
+        String normalised = normalise(redacted);
         return hash(topic + "|" + exceptionClass + "|" + normalised + "|" + queue);
     }
 

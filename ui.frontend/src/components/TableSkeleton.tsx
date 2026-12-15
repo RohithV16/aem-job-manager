@@ -43,7 +43,7 @@ export function TableSkeleton({
         ))}
       </div>
       <div className="ajm-table__scroll">
-        <p className="ajm-sr-only" role="status">Loading jobs</p>
+        <p className="ajm-sr-only" role="status" aria-live="polite">Loading jobs</p>
         {Array.from({ length: rows }).map((_, index) => (
           <div
             key={index}

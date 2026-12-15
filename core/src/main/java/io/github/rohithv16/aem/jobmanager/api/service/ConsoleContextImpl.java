@@ -72,7 +72,7 @@ public class ConsoleContextImpl implements ConsoleContext {
 
     @Override
     public boolean record(AuditEvent event) {
-        return auditService.record(event);
+        return auditService.append(event);
     }
 
     @Override

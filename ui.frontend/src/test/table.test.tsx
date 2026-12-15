@@ -52,7 +52,7 @@ describe('job table semantics', () => {
       />,
     );
     // H2: the old value was 42, one short of the last row's aria-rowindex (3 data rows => 4).
-    expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '43');
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '43');
   });
 
   it('keeps the last rendered row index inside aria-rowcount', () => {
@@ -70,7 +70,7 @@ describe('job table semantics', () => {
         density="comfortable"
       />,
     );
-    const table = screen.getByRole('table');
+    const table = screen.getByRole('grid');
     const rowCount = Number(table.getAttribute('aria-rowcount'));
     expect(rowCount).toBe(ariaRowCount(42, jobs.length));
     // The header is row 1; the last data row is jobs.length + 1 and must be in range.
@@ -98,7 +98,7 @@ describe('job table semantics', () => {
         density="comfortable"
       />,
     );
-    const table = screen.getByRole('table');
+    const table = screen.getByRole('grid');
     expect(table).toHaveAttribute('aria-rowcount', '4');
     expect(Number(table.getAttribute('aria-rowcount'))).toBeGreaterThanOrEqual(jobs.length + 1);
   });
@@ -130,7 +130,7 @@ describe('job table semantics', () => {
     expect(rows.every((row) => row.getAttribute('aria-rowindex'))).toBe(true);
   });
 
-  it('marks the sorted column with aria-sort and exposes its button', () => {
+  it('renders column headers without sort buttons or aria-sort', () => {
     const { container } = render(
       <JobTable
         jobs={jobs}
@@ -140,16 +140,14 @@ describe('job table semantics', () => {
         onToggleAll={() => undefined}
         onOpen={() => undefined}
         onAction={() => undefined}
-        sort="created"
-        order="desc"
-        onSort={() => undefined}
         columns={DEFAULT_COLUMNS}
         density="comfortable"
       />,
     );
-    const sorted = container.querySelector('[role="columnheader"][aria-sort="descending"]');
-    expect(sorted).not.toBeNull();
-    expect(sorted?.querySelector('button')).toHaveTextContent('Created');
-    expect(container.querySelectorAll('[aria-sort="none"]').length).toBeGreaterThan(0);
+    const created = container.querySelector('[role="columnheader"][data-col="created"]');
+    expect(created).toHaveTextContent('Created');
+    expect(created?.querySelector('button')).toBeNull();
+    expect(container.querySelector('[aria-sort]')).toBeNull();
+    expect(container.querySelector('.ajm-table__sort')).toBeNull();
   });
 });

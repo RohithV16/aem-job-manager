@@ -57,7 +57,8 @@ public class SharedViewStoreImpl implements SharedViewStore {
     public List<View> list() {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return List.of();
+            throw new IllegalStateException(
+                    "The shared views store is unavailable: no service resolver.");
         }
         try {
             Resource store = resolver.getResource(BASE_PATH);
@@ -77,9 +78,8 @@ public class SharedViewStoreImpl implements SharedViewStore {
                     .thenComparing(View::name, String.CASE_INSENSITIVE_ORDER));
             return views;
         } catch (RuntimeException exception) {
-            // An unreadable store must not take the jobs list down with it.
             LOG.warn("Unable to list the shared views", exception);
-            return List.of();
+            throw new IllegalStateException("The shared views store is unavailable.", exception);
         } finally {
             resolver.close();
         }
@@ -92,7 +92,8 @@ public class SharedViewStoreImpl implements SharedViewStore {
         String filters = requireFilters(filtersJson);
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            throw new IllegalStateException("The shared views store has no service resolver.");
+            throw new IllegalStateException(
+                    "The shared views store is unavailable: no service resolver.");
         }
         try {
             Resource store = resolver.getResource(BASE_PATH);
@@ -170,14 +171,15 @@ public class SharedViewStoreImpl implements SharedViewStore {
         }
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return null;
+            throw new IllegalStateException(
+                    "The shared views store is unavailable: no service resolver.");
         }
         try {
             Resource node = resolver.getResource(BASE_PATH + "/" + viewId);
             return node == null ? null : node.getValueMap().get(CREATED_BY, String.class);
         } catch (RuntimeException exception) {
             LOG.warn("Unable to read the owner of the shared view {}", viewId, exception);
-            return null;
+            throw new IllegalStateException("The shared views store is unavailable.", exception);
         } finally {
             resolver.close();
         }

@@ -218,6 +218,25 @@ describe('the job header', () => {
     expect(screen.queryByText(/Waiting behind/)).not.toBeInTheDocument();
   });
 
+  it('does not tell a running job that it is waiting to be processed', () => {
+    // A queue with other pending jobs used to put "Not processing now / Waiting behind N other
+    // jobs" over a job whose own state is ACTIVE — a contradiction on the same screen.
+    renderDetail({
+      job: job({
+        state: 'ACTIVE',
+        slingState: 'ACTIVE',
+        terminal: false,
+        queueState: {
+          name: 'demo hangs', suspended: false, topics: ['com/rohithaem/demo/hang'], pending: 8,
+          active: 2, noHandler: false, maxParallel: 1, maxRetries: 10, retryDelayMs: 1000,
+          explanation: 'Waiting behind 8 other jobs in the queue.',
+        },
+      }),
+    });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Waiting behind/)).not.toBeInTheDocument();
+  });
+
   it('does not raise a queue banner when the queue is healthy', () => {
     renderDetail({
       job: job({

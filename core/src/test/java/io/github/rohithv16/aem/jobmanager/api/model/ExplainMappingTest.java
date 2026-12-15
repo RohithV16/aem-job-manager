@@ -3,14 +3,12 @@ package io.github.rohithv16.aem.jobmanager.api.model;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.service.JobControlService;
 
-import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
 
 /**
  * F7.4: the explainer's mapping from the policy's own reason code to the fact that produced it.
@@ -20,8 +18,6 @@ import static org.mockito.Mockito.mock;
  * restate the verdict.</p>
  */
 class ExplainMappingTest {
-
-    private final JobManagerSettings settings = mock(JobManagerSettings.class);
 
     @Test
     void readOnlyNamesTheWriteSwitchAndNotTheRole() {

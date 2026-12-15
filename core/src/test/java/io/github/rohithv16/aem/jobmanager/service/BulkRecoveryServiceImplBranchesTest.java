@@ -16,8 +16,9 @@ import org.mockito.AdditionalAnswers;
 
 import java.lang.reflect.Field;
 import java.util.List;
-import java.util.Map;
 
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -37,6 +38,7 @@ import static org.mockito.Mockito.when;
  * started during an incident, which is exactly when a resolver or the audit store can be missing.
  */
 @ExtendWith(AemContextExtension.class)
+@SuppressWarnings({"java:S5778", "java:S2925"})
 class BulkRecoveryServiceImplBranchesTest {
 
     private static final long WAIT_MS = 10_000L;
@@ -141,7 +143,7 @@ class BulkRecoveryServiceImplBranchesTest {
 
     @Test
     void aFailingAuditStoreDoesNotFailTheBatch() {
-        doThrow(new IllegalStateException("audit down")).when(audit).record(any());
+        doThrow(new IllegalStateException("audit down")).when(audit).append(any());
 
         JobDtos.BulkStatus started = service.start(request("RETRY", List.of("job-1")), admin(), "alice");
         JobDtos.BulkStatus finished = await(started.id());
@@ -251,7 +253,7 @@ class BulkRecoveryServiceImplBranchesTest {
     }
 
     @Test
-    void anExecutorRejectionMarksTheNewRecordFailed() throws Exception {
+    void anExecutorRejectionMarksTheNewRecordFailed() {
         BulkRecoveryServiceImpl rejecting = new BulkRecoveryServiceImpl() {
             @Override
             void submit(Runnable task) {
@@ -270,7 +272,7 @@ class BulkRecoveryServiceImplBranchesTest {
             assertEquals(BulkRecoveryServiceImpl.FAILED, status.status());
             assertEquals(BulkRecoveryServiceImpl.FAILED, rejecting.status(status.id()).status());
             assertNotNull(rejecting.status(status.id()).finishedAt());
-            org.mockito.Mockito.verify(control, org.mockito.Mockito.never())
+            verify(control, never())
                     .execute(any(), any(), any());
         } finally {
             rejecting.deactivate();
@@ -290,7 +292,83 @@ class BulkRecoveryServiceImplBranchesTest {
 
         assertEquals(BulkRecoveryServiceImpl.CANCELLED, finished.status());
         assertTrue(finished.message().contains("writes were disabled"));
-        org.mockito.Mockito.verify(control, org.mockito.Mockito.never()).execute(any(), any(), any());
+        verify(control, never()).execute(any(), any(), any());
+    }
+
+    @Test
+    void cancellingAnAbandonedBatchIsRefused() {
+        String id = "1700000000010-aaaaaa";
+        context.create().resource(BulkRecoveryService.BASE_PATH + "/" + id, "status", "ABANDONED");
+
+        assertFalse(service.cancel(id));
+        assertEquals("ABANDONED", service.status(id).status());
+    }
+
+    @Test
+    void missingTimestampsAreReapedAsStale() {
+        String running = "1700000000011-bbbbbb";
+        String queued = "1700000000012-cccccc";
+        String terminal = "1700000000013-dddddd";
+        context.create().resource(BulkRecoveryService.BASE_PATH + "/" + running, "status", "RUNNING");
+        context.create().resource(BulkRecoveryService.BASE_PATH + "/" + queued, "status", "QUEUED");
+        context.create().resource(BulkRecoveryService.BASE_PATH + "/" + terminal, "status", "DONE");
+
+        int removed = service.purgeOlderThan(90L * 86_400_000L);
+
+        assertEquals(1, removed, "a terminal record with no timestamp is stale");
+        assertEquals("ABANDONED", service.status(running).status());
+        assertEquals("ABANDONED", service.status(queued).status());
+        assertNull(service.status(terminal));
+    }
+
+    @Test
+    void theActiveBatchCapRefusesANewBatchBeforeClaimingOne() {
+        for (int index = 0; index < BulkRecoveryServiceImpl.MAX_ACTIVE_BATCHES; index++) {
+            context.create().resource(BulkRecoveryService.BASE_PATH + "/active-" + index,
+                    "status", "RUNNING");
+        }
+
+        IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> service.start(request("RETRY", List.of("job-1")), admin(), "alice"));
+
+        assertEquals(BulkRecoveryServiceImpl.ACTIVE_LIMIT, refused.getMessage());
+        verify(control, never())
+                .execute(any(), any(), any());
+    }
+
+    @Test
+    void aQueuedTaskCannotResurrectABatchReapedAsAbandoned() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Runnable> queued =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        BulkRecoveryServiceImpl capturing = new BulkRecoveryServiceImpl() {
+            @Override
+            void submit(Runnable task) {
+                queued.set(task);
+            }
+        };
+        set(capturing, "settings", settings);
+        set(capturing, "resolverFactory", factory());
+        set(capturing, "control", control);
+        set(capturing, "audit", audit);
+        set(capturing, "elevation", elevation);
+        try {
+            JobDtos.BulkStatus started = capturing.start(
+                    request("RETRY", List.of("job-1")), admin(), "alice");
+            org.apache.sling.api.resource.Resource node = context.resourceResolver()
+                    .getResource(BulkRecoveryService.BASE_PATH + "/" + started.id());
+            org.apache.sling.api.resource.ModifiableValueMap values =
+                    node.adaptTo(org.apache.sling.api.resource.ModifiableValueMap.class);
+            values.put("status", BulkRecoveryServiceImpl.ABANDONED);
+            context.resourceResolver().commit();
+
+            queued.get().run();
+
+            assertEquals(BulkRecoveryServiceImpl.ABANDONED, capturing.status(started.id()).status());
+            verify(control, never())
+                    .execute(any(), any(), any());
+        } finally {
+            capturing.deactivate();
+        }
     }
 
     // --- harness ---------------------------------------------------------------------------------

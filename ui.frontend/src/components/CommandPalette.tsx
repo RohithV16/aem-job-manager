@@ -50,27 +50,32 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const searchSequence = useRef(0);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useInertBackground(open);
 
   // F3.6: a query is answered by the server against every scope, not just the rows on screen.
   // The debounce keeps a fast typist from issuing one request per keystroke, and aborting the
   // previous request means a slow answer can never overwrite a newer one.
   useEffect(() => {
-    if (!open) return;
+    // Advance the clock before every early return too: clearing the query or closing the palette
+    // must invalidate an answer that is already in flight.
+    searchSequence.current += 1;
+    const sequence = searchSequence.current;
+    if (!open) return undefined;
     const trimmed = query.trim();
     if (!onSearchJobs || trimmed.length < 2) {
       setRemoteJobs([]);
       setSearching(false);
       setSearchFailed(false);
-      return;
+      return undefined;
     }
     const controller = new AbortController();
-    const sequence = ++searchSequence.current;
     setSearching(true);
     const timer = window.setTimeout(() => {
       onSearchJobs(trimmed, controller.signal)
         .then((results) => {
-          if (sequence !== searchSequence.current) return;
+          if (sequence !== searchSequence.current || controller.signal.aborted) return;
           setRemoteJobs(results);
           setSearchFailed(false);
         })
@@ -80,7 +85,7 @@ export function CommandPalette({
           setSearchFailed(true);
         })
         .finally(() => {
-          if (sequence === searchSequence.current) setSearching(false);
+          if (sequence === searchSequence.current && !controller.signal.aborted) setSearching(false);
         });
     }, 200);
     return () => {
@@ -129,26 +134,36 @@ export function CommandPalette({
     setActive(0);
   }, [query]);
 
+  // Escape, ⌘K/Ctrl-K and Tab belong to the dialog, not only to the text field: a click on the
+  // footer or backdrop must not leave the modal without its keyboard exit.
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' || (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey))) {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key === 'Tab') {
+        // The palette is modal; Tab closes it rather than walking into the page behind it.
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [open]);
+
   const runEntry = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
-    onClose();
+    onCloseRef.current();
     // Run after the close so a command that moves focus (open a job, change tab) wins.
     window.requestAnimationFrame(() => entry.run());
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Escape' || (event.key === 'k' && (event.metaKey || event.ctrlKey))) {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
-    if (event.key === 'Tab') {
-      // The palette is modal; Tab closes it rather than walking into the page behind it.
-      event.preventDefault();
-      onClose();
-      return;
-    }
     if (event.key === 'Enter') {
       event.preventDefault();
       runEntry(ranked[active]?.entry);
@@ -170,10 +185,11 @@ export function CommandPalette({
     <div className="ajm-portal ajm-portal--bare">
     {/* A layer, not a button: wrapping the dialog in a button made the dialog and its combobox
         children of a "close" control (axe: nested-interactive). */}
-    <div className="ajm-palette-backdrop" role="presentation" onMouseDown={onClose}>
-      <div
-        className="ajm-palette"
+    <div className="ajm-palette-backdrop" onMouseDown={() => onCloseRef.current()}>
+      <dialog
+        open
         role="dialog"
+        className="ajm-palette"
         aria-modal="true"
         aria-label="Command palette"
         data-ajm-palette=""
@@ -219,16 +235,16 @@ export function CommandPalette({
               <span className="ajm-palette__group">{row.entry.group}</span>
             </li>
           ))}
-          {ranked.length === 0 ? (
-            <li className="ajm-palette__empty" role="presentation">
-              {searching
-                ? `Searching every job for “${query}”…`
-                : searchFailed
-                  ? `The search failed, and no loaded job matches “${query}”.`
-                  : `No command or job matches “${query}”.`}
-            </li>
-          ) : null}
         </ul>
+        {ranked.length === 0 ? (
+          <div className="ajm-palette__empty" role="status" aria-live="polite">
+            {searching
+              ? `Searching every job for “${query}”…`
+              : searchFailed
+                ? `The search failed, and no loaded job matches “${query}”.`
+                : `No command or job matches “${query}”.`}
+          </div>
+        ) : null}
 
         <p className="ajm-palette__footer">
           <span>↑↓ move</span>
@@ -238,7 +254,7 @@ export function CommandPalette({
             {searching ? 'searching…' : `${ranked.length} shown`}
           </span>
         </p>
-      </div>
+      </dialog>
     </div>
     </div>,
     host,

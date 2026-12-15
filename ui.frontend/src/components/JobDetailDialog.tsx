@@ -28,6 +28,10 @@ export function JobDetailDialog({
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
+  // The shell passes an inline arrow; keeping it in a ref lets the modal effect run once on mount,
+  // so a parent re-render cannot steal focus or overwrite the opener we must return to.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   // Mounted only while open, so it is always the modal in front.
   useInertBackground(true);
 
@@ -53,7 +57,7 @@ export function JobDetailDialog({
           return;
         }
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab' || !panel.current) return;
@@ -61,14 +65,22 @@ export function JobDetailDialog({
         panel.current.querySelectorAll<HTMLElement>(
           'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
         ),
-      ).filter((node) => node.offsetParent !== null || node === document.activeElement);
+      ).filter((node) => {
+        if (node.hidden || node.closest('[hidden]') !== null) return false;
+        const details = node.closest('details');
+        if (details && !details.open && node.closest('summary') === null) return false;
+        const style = window.getComputedStyle?.(node);
+        return !style || (style.display !== 'none' && style.visibility !== 'hidden');
+      });
       if (focusable.length === 0) return;
       const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      const last = focusable.at(-1);
+      const active = document.activeElement;
+      const outside = active === panel.current || !panel.current.contains(active);
+      if (event.shiftKey && (outside || active === first)) {
         event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+        last?.focus();
+      } else if (!event.shiftKey && (outside || active === last)) {
         event.preventDefault();
         first.focus();
       }
@@ -82,14 +94,14 @@ export function JobDetailDialog({
       // `preventScroll` keeps the list at the offset it was left at.
       target?.focus?.({ preventScroll: true });
     };
-  }, [onClose]);
+  }, []);
 
   return createPortal(
     <div
       className="ajm-dialog ajm-portal"
       role="presentation"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) onCloseRef.current();
       }}
     >
       <div
@@ -106,7 +118,7 @@ export function JobDetailDialog({
               <Maximize2 size={14} aria-hidden="true" /> Open full page
             </button>
           ) : null}
-          <button type="button" className="ajm-dialog__close" onClick={onClose} aria-label="Close">
+          <button type="button" className="ajm-dialog__close" onClick={() => onCloseRef.current()} aria-label="Close">
             <X size={16} aria-hidden="true" />
           </button>
         </div>

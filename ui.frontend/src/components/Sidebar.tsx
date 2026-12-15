@@ -30,7 +30,7 @@ export function Sidebar({
   onToggle,
   onTab,
   onSegment,
-}: {
+}: Readonly<{
   meta: Meta;
   tab: string;
   segment: Segment;
@@ -39,7 +39,7 @@ export function Sidebar({
   onToggle: () => void;
   onTab: (tab: string) => void;
   onSegment: (segment: Segment) => void;
-}) {
+}>) {
   const railRef = useRef<HTMLElement>(null);
 
   /**
@@ -66,9 +66,13 @@ export function Sidebar({
     ...(parked ? [{ id: 'parked' as Segment, label: 'Parked', icon: FileClock, count: counts.parked }] : []),
   ];
   const pages = [
-    ...(meta.capabilities.canViewAudit ? [{ id: 'audit', label: 'Audit', icon: ListChecks }] : []),
+    ...(meta.capabilities.role === 'admin' || meta.capabilities.canViewAudit
+      ? [{ id: 'audit', label: 'Audit', icon: ListChecks }]
+      : []),
     { id: 'about', label: 'About', icon: Info },
-    { id: 'admin', label: 'Admin', icon: ShieldCheck },
+    ...(meta.capabilities.role === 'admin' || meta.capabilities.canViewAudit
+      ? [{ id: 'admin', label: 'Admin', icon: ShieldCheck }]
+      : []),
   ];
 
   return (
@@ -114,7 +118,6 @@ export function Sidebar({
             >
               <item.icon size={15} aria-hidden="true" />
               <span className="ajm-rail__text">{item.label}</span>
-              {item.count > 0 ? <span className="ajm-rail__count">{item.count}</span> : null}
             </button>
           );
         })}

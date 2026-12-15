@@ -48,6 +48,7 @@ export function AuditView({
   const [actor, setActor] = useState('');
   const [limit, setLimit] = useState(500);
   const [confirmPurge, setConfirmPurge] = useState(false);
+  const [purgeError, setPurgeError] = useState<string | undefined>();
 
   const params = {
     from,
@@ -76,16 +77,31 @@ export function AuditView({
   }
 
   const runPurge = () => {
+    setPurgeError(undefined);
     // H7: no `days` is sent; the server applies `auditRetentionDays`, which is the number the
     // dialog states. The response's `olderThanDays` is what was actually used.
     purge.mutate(undefined, {
       onSuccess: (result) => {
+        setPurgeError(undefined);
         setConfirmPurge(false);
         notify('success', 'Audit retention applied',
           `${result.removedBuckets} day buckets older than ${result.olderThanDays} days removed.`);
       },
-      onError: (error: Error) => notify('error', 'Purge failed', error.message),
+      onError: (error: Error) => {
+        setPurgeError(error.message);
+        notify('error', 'Purge failed', error.message);
+      },
     });
+  };
+
+  const openPurge = () => {
+    setPurgeError(undefined);
+    setConfirmPurge(true);
+  };
+
+  const closePurge = () => {
+    setPurgeError(undefined);
+    setConfirmPurge(false);
   };
 
   return (
@@ -110,7 +126,7 @@ export function AuditView({
             <Download size={14} /> Export CSV
           </a>
           {canPurge ? (
-            <button type="button" className="ajm-button ajm-button--danger-ghost" onClick={() => setConfirmPurge(true)}>
+            <button type="button" className="ajm-button ajm-button--danger-ghost" onClick={openPurge}>
               <Trash2 size={14} /> Purge retention
             </button>
           ) : null}
@@ -199,7 +215,8 @@ export function AuditView({
           onReason={() => undefined}
           requireReason={false}
           busy={purge.isPending}
-          onCancel={() => setConfirmPurge(false)}
+          error={purgeError}
+          onCancel={closePurge}
           onConfirm={runPurge}
         />
       ) : null}

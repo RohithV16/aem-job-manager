@@ -7,13 +7,16 @@ import {
   densityStorageKey,
   gridFor,
   isRequiredColumn,
+  moveColumn,
   normaliseColumns,
   readColumns,
   readDensity,
+  reorderColumn,
   toggleColumn,
   writeColumns,
   writeDensity,
 } from '../lib/columns';
+import type { ColumnId } from '../lib/columns';
 
 describe('column definitions', () => {
   it('never lets a structural column be hidden', () => {
@@ -36,7 +39,7 @@ describe('column definitions', () => {
   });
 
   it('puts Created in the defaults, immediately after the job it belongs to (F6)', () => {
-    // The list is a time window sorted by `created`: age is a default column, not an offer.
+    // The list is a time window: age is a default column, not an offer.
     expect(DEFAULT_COLUMNS).toContain('created');
     expect(availableColumns(false)).toContain('created');
     expect(DEFAULT_COLUMNS.indexOf('created')).toBe(DEFAULT_COLUMNS.indexOf('job') + 1);
@@ -54,12 +57,21 @@ describe('column definitions', () => {
   it('keeps the select track wide enough to hit (F18)', () => {
     expect(gridFor(['select', 'job'])).toBe('40px minmax(200px, 1fr)');
   });
+
+  it('gives the three row actions room to breathe instead of a 52px track', () => {
+    expect(gridFor(['actions'])).toBe('104px');
+  });
 });
 
 describe('normalising a stored list', () => {
-  it('drops unknown ids, restores required columns and keeps canonical order', () => {
+  it('drops unknown ids, restores required columns and keeps the stored order', () => {
     expect(normaliseColumns(['vendor', 'nope', 'actions', 'job']))
-      .toEqual(['select', 'job', 'status', 'vendor', 'actions']);
+      .toEqual(['select', 'status', 'vendor', 'job', 'actions']);
+  });
+
+  it('round-trips a custom order instead of forcing canonical order', () => {
+    expect(normaliseColumns(['select', 'status', 'job', 'created', 'actions']))
+      .toEqual(['select', 'status', 'job', 'created', 'actions']);
   });
 
   it('filters columns this payload cannot fill', () => {
@@ -71,9 +83,9 @@ describe('normalising a stored list', () => {
   it('builds a grid with no gap for a hidden column', () => {
     const withVendor = gridFor(['select', 'job', 'status', 'vendor', 'actions']);
     const withoutVendor = gridFor(['select', 'job', 'status', 'actions']);
-    expect(withVendor).toBe('40px minmax(200px, 1fr) 116px 140px 52px');
-    expect(withoutVendor).toBe('40px minmax(200px, 1fr) 116px 52px');
-    expect(gridFor(['select', 'job', 'actions'])).toBe('40px minmax(200px, 1fr) 52px');
+    expect(withVendor).toBe('40px minmax(200px, 1fr) 116px 140px 104px');
+    expect(withoutVendor).toBe('40px minmax(200px, 1fr) 116px 104px');
+    expect(gridFor(['select', 'job', 'actions'])).toBe('40px minmax(200px, 1fr) 104px');
   });
 
   it('gives Created its own track in the default grid (F6)', () => {
@@ -82,11 +94,35 @@ describe('normalising a stored list', () => {
     expect(gridFor(DEFAULT_COLUMNS)).toContain('minmax(200px, 1fr) 120px 116px');
   });
 
-  it('toggling adds a column back in its canonical position', () => {
+  it('toggling adds a column at the end of the chosen order, before the pinned actions', () => {
     // Start from every offerable column (optional ones included), remove duration, add it back.
     const base = normaliseColumns(availableColumns(false));
     const withDuration = toggleColumn(base.filter((id) => id !== 'duration'), 'duration');
-    expect(withDuration).toEqual(ALL_COLUMN_IDS.filter((id) => id !== 'sling'));
+    expect(withDuration).toEqual([
+      ...ALL_COLUMN_IDS.filter((id) => id !== 'sling' && id !== 'duration' && id !== 'actions'),
+      'duration',
+      'actions',
+    ]);
+  });
+
+  it('moves a column one slot up or down and keeps the edge tracks fixed', () => {
+    const base: ColumnId[] = ['select', 'job', 'status', 'created', 'actions'];
+    expect(moveColumn(base, 'status', -1)).toEqual(['select', 'status', 'job', 'created', 'actions']);
+    expect(moveColumn(base, 'status', 1)).toEqual(['select', 'job', 'created', 'status', 'actions']);
+    expect(moveColumn(base, 'select', 1)).toEqual(base);
+    expect(moveColumn(base, 'actions', -1)).toEqual(base);
+    expect(moveColumn(base, 'vendor', 1)).toEqual(base);
+  });
+
+  it('reorders a column onto another column slot without moving the pinned edges', () => {
+    const base: ColumnId[] = ['select', 'job', 'status', 'topic', 'created', 'actions'];
+    expect(reorderColumn(base, 'status', 'created')).toEqual([
+      'select', 'job', 'topic', 'created', 'status', 'actions',
+    ]);
+    expect(reorderColumn(base, 'job', 'topic')).toEqual(['select', 'status', 'topic', 'job', 'created', 'actions']);
+    expect(reorderColumn(base, 'select', 'created')).toEqual(base);
+    expect(reorderColumn(base, 'job', 'actions')).toEqual(base);
+    expect(reorderColumn(base, 'job', 'job')).toEqual(base);
   });
 });
 

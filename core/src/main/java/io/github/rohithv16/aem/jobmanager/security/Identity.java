@@ -71,7 +71,9 @@ public final class Identity {
         String actor = sanitizeClaim(impersonatorClaim);
         // A claim that names the effective user is not impersonation; it is the same principal.
         boolean impersonating = actor != null && !actor.equalsIgnoreCase(effective);
-        String authenticated = email != null ? email : effective;
+        // When impersonating without an email claim, the credential belongs to the impersonator;
+        // recording the impersonated user as authenticatedAs would misattribute the request.
+        String authenticated = email != null ? email : (impersonating ? actor : effective);
         boolean bound = org != null || email != null;
         return new Identity(effective, authenticated, impersonating ? actor : null, org, email,
                 bound, impersonating);
@@ -295,12 +297,16 @@ public final class Identity {
         if (value == null) {
             return null;
         }
-        String cleaned = value.replaceAll("\\p{Cntrl}", "").trim();
+        // Strip every Unicode control/format character and line/paragraph separator: C1 controls,
+        // bidi overrides and zero-width joiners are format characters (Cf), not ASCII controls.
+        String cleaned = value.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "").strip();
         if (cleaned.isEmpty()) {
             return null;
         }
-        return cleaned.length() > MAX_CLAIM_LENGTH
-                ? cleaned.substring(0, MAX_CLAIM_LENGTH) : cleaned;
+        if (cleaned.codePointCount(0, cleaned.length()) > MAX_CLAIM_LENGTH) {
+            return cleaned.substring(0, cleaned.offsetByCodePoints(0, MAX_CLAIM_LENGTH));
+        }
+        return cleaned;
     }
 
     private static boolean blank(String value) {

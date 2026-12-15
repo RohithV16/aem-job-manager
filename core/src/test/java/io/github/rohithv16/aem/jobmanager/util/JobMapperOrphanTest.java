@@ -35,8 +35,8 @@ class JobMapperOrphanTest {
     }
 
     private static JobDtos.Job map(Job job, Set<String> activeInstances) {
-        return JobMapper.toDto(job, null, false, admin(), null, null, false, null,
-                JobMapper.Annotations.NONE, activeInstances);
+        return JobMapper.toDtoWithDetails(job, null, false, admin(), null,
+                new JobMapper.Details(null, false, null, JobMapper.Annotations.NONE, activeInstances));
     }
 
     @Test

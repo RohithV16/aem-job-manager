@@ -298,7 +298,7 @@ class ConsoleHealthServiceReportTest {
 
         ConsoleHealthService.Report report = service.report();
         assertEquals(0, report.unknown());
-        assertTrue(report.shield() != null);
+        assertNotNull(report.shield());
     }
 
     // --- fixtures -------------------------------------------------------------------------------

@@ -10,6 +10,7 @@ import org.apache.sling.hc.api.Result;
  * turns this CRITICAL, while a slow AEM queue does not - that belongs to
  * {@link PlatformHealthCheck}. {@code UNKNOWN} is reported as WARN, never OK.</p>
  */
+@SuppressWarnings("deprecation")
 public interface ConsoleHealthCheck extends HealthCheck {
 
     @Override

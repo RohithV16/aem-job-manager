@@ -10,6 +10,7 @@ import org.apache.sling.hc.api.Result;
  * <p>The result message names every broken thing in one line per row; the aggregate status is
  * CRITICAL when any check fails, WARN when only warnings remain, OK otherwise.</p>
  */
+@SuppressWarnings("deprecation")
 public interface ReadinessHealthCheck extends HealthCheck {
 
     /** Runs the readiness report and maps its rows onto one Sling {@link Result}. */

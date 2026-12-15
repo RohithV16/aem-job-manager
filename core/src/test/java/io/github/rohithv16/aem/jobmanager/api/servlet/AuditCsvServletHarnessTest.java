@@ -4,7 +4,6 @@ import io.github.rohithv16.aem.jobmanager.api.ServletHarness;
 import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
-import io.github.rohithv16.aem.jobmanager.security.Identity;
 
 import io.github.rohithv16.aem.jobmanager.audit.AuditQuery;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;

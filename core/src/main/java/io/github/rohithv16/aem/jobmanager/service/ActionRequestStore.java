@@ -59,8 +59,14 @@ public interface ActionRequestStore {
      */
     Set<String> applied(String requestId);
 
-    /** Records that one item of the batch finished, so a reclaim can skip it. */
-    void markApplied(String requestId, String jobId);
+    /**
+     * Records that one item of the batch finished, so a reclaim can skip it.
+     *
+     * @return true when the marker was persisted (or was already present); false when it could
+     *         not be recorded, in which case the caller must stop the batch rather than risk a
+     *         retry re-executing an item whose marker is missing
+     */
+    boolean markApplied(String requestId, String jobId);
 
     /**
      * Stores the applied result so a repeat request replays it.

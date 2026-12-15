@@ -37,7 +37,9 @@ describe('progress truthfulness (F4.5)', () => {
     // P2: the fill is always the whole track and the fraction lives in the transform, so the CSS
     // transition on `transform` has something to advance and no frame re-lays-out the row.
     expect(fill?.style.transform).toBe('scaleX(0.5)');
-    expect(fill?.style.width).toBe('100%');
+    // The full-width base lives in the stylesheet; the component only writes the dynamic transform.
+    expect(fill?.style.width).toBe('');
+    expect(fill).toHaveClass('ajm-progress__fill');
   });
 
   it('keeps a full-width fill for the indeterminate bar too', () => {

@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from 'react';
-import { ChevronDown, LogOut, Moon, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Sun, X } from 'lucide-react';
+import { ChevronDown, Moon, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Sun, X } from 'lucide-react';
 import type { Meta } from '../api/types';
 import { formatTime, relativeTime } from '../lib/format';
 import { readStoredView } from '../lib/route';
@@ -27,21 +27,39 @@ function Menu({ label, ariaLabel, icon, children, className }: {
   useMenuPlacement(ref);
   const name = ariaLabel ?? label;
   return (
-    <details className={`ajm-menu${className ? ` ${className}` : ''}`} ref={ref}>
-      <summary className="ajm-menu__summary" aria-label={name} title={name}>
+    <details
+      className={`ajm-menu${className ? ` ${className}` : ''}`}
+      ref={ref}
+      style={{ minWidth: 0, maxWidth: '100%' }}
+    >
+      <summary
+        className="ajm-menu__summary"
+        aria-label={name}
+        title={name}
+        style={{ minWidth: 0, maxWidth: className === 'ajm-account' ? 'min(240px, 40vw)' : '100%' }}
+      >
         {icon}
-        <span className="ajm-menu__text">{label}</span>
+        <span
+          className="ajm-menu__text"
+          style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+        >
+          {label}
+        </span>
         {/* Every disclosure in the console ends in this chevron, and it turns over when open. */}
         <ChevronDown size={14} className="ajm-chevron" aria-hidden="true" />
       </summary>
-      <div className="ajm-menu__body">{children}</div>
+      <div className="ajm-menu__body" style={{ minWidth: 0 }}>{children}</div>
     </details>
   );
 }
 
-/** AEM's logout endpoint, returning to the console page after the session is cleared. */
-export const SIGN_OUT_URL =
-  '/libs/granite/core/content/login.html?logout=true&resource=/apps/aem-job-manager/content/dashboard.html';
+/** Elevation is offered only to an administrator who actually has elevation access. */
+export function canOfferEnableWrites(meta: Meta): boolean {
+  return !meta.capabilities.writable
+    && meta.capabilities.role === 'admin'
+    && Boolean(meta.elevation?.allowElevation)
+    && !meta.impersonation?.impersonating;
+}
 
 /** The view filtering the list, as the chrome names it (F26). */
 export interface ActiveView {
@@ -160,7 +178,6 @@ export function Topbar({
   onEnableWrites,
   onDisableWrites,
   elevationBusy,
-  views,
   tab,
   activeView,
   onClearView,
@@ -177,8 +194,6 @@ export function Topbar({
   onEnableWrites: () => void;
   onDisableWrites: () => void;
   elevationBusy: boolean;
-  /** The saved/built-in views body; rendered in the Saved views menu on the jobs tab only. */
-  views?: ReactNode;
   /** The tab on screen. Falls back to the stored tab (`aem.jobmanager.tab`). */
   tab?: string;
   /**
@@ -195,11 +210,8 @@ export function Topbar({
   const remainingMinutes = expiresAt === null ? null : Math.max(0, Math.ceil((expiresAt - Date.now()) / 60_000));
   const initials = meta.user.id.slice(0, 2).toUpperCase();
   const impersonator = meta.impersonation?.impersonator ?? null;
-  const impersonating = Boolean(meta.impersonation?.impersonating ?? impersonator);
   const effectiveUser = meta.impersonation?.effectiveUser ?? meta.user.id;
-  const canEnableWrites = !meta.capabilities.writable
-    && meta.capabilities.role === 'admin'
-    && meta.elevation?.allowElevation;
+  const canEnableWrites = canOfferEnableWrites(meta);
   const currentTab = tabOnScreen(tab);
   const applied = activeView === undefined ? storedActiveView(meta.instanceId) : activeView;
 
@@ -229,7 +241,7 @@ export function Topbar({
       )}
 
       {impersonator ? (
-        <span className="ajm-banner ajm-banner--warning ajm-impersonation" role="status" data-impersonating="true">
+        <span className="ajm-banner ajm-banner--warning ajm-impersonation" role="status" aria-live="polite" data-impersonating="true">
           {impersonator} impersonating {effectiveUser}
         </span>
       ) : null}
@@ -241,12 +253,6 @@ export function Topbar({
       {/* A view filters the job list, so the chip is jobs-only: on Audit or About it would name a
           preset applied to a list that is not on screen. */}
       {currentTab === 'jobs' && applied ? <ViewChip view={applied} onClear={onClearView} /> : null}
-
-      {views ? (
-        <Menu label="Saved views">
-          {views}
-        </Menu>
-      ) : null}
 
       <Menu label="Preferences" icon={<SlidersHorizontal size={15} aria-hidden="true" />}>
         <div className="ajm-prefs">
@@ -313,25 +319,10 @@ export function Topbar({
         <Search size={16} />
       </button>
 
-      <Menu label={meta.user.id} ariaLabel={`Account menu for ${meta.user.id}`} icon={<span className="ajm-who__avatar" aria-hidden="true">{initials}</span>} className="ajm-account">
-        <div className="ajm-account__body">
-          <div className="ajm-who" title={meta.user.id}>
-            <span className="ajm-who__avatar" aria-hidden="true">{initials}</span>
-            <span className="ajm-who__name">{meta.user.id}</span>
-            <span className={`ajm-role ajm-role--${meta.capabilities.role}`}>{meta.capabilities.role}</span>
-          </div>
-          {impersonating || impersonator ? (
-            <p className="ajm-banner ajm-banner--warning" role="status" data-impersonator={impersonator ?? ''}>
-              {impersonator
-                ? `Effective user ${effectiveUser}; authenticated as ${meta.impersonation?.authenticatedAs ?? impersonator}.`
-                : 'This session is impersonated.'}
-            </p>
-          ) : null}
-          <a className="ajm-button ajm-button--ghost ajm-account__sign-out" href={SIGN_OUT_URL}>
-            <LogOut size={14} aria-hidden="true" /> Sign out
-          </a>
-        </div>
-      </Menu>
+      <span className="ajm-account ajm-account--static" title={meta.user.id} aria-label={`Signed in as ${meta.user.id}`}>
+        <span className="ajm-who__avatar" aria-hidden="true">{initials}</span>
+        <span className="ajm-account__name">{meta.user.id}</span>
+      </span>
     </header>
   );
 }

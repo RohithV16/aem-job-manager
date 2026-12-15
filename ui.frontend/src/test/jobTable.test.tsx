@@ -237,6 +237,31 @@ describe('the row’s own keys', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it('never lets nested row controls leak the row’s Enter/Space shortcuts', () => {
+    const onOpen = vi.fn();
+    const onSelect = vi.fn();
+    const { container } = renderTable({ onOpen, onSelect });
+    const openButton = container.querySelector<HTMLButtonElement>('[data-row-index="0"] [data-col="job"] button')!;
+    fireEvent.keyDown(openButton, { key: 'Enter' });
+    fireEvent.keyDown(openButton, { key: ' ' });
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('makes only the active row’s nested controls tabbable', () => {
+    const { container } = renderTable();
+    const controls = (index: number) =>
+      [...container.querySelectorAll<HTMLElement>(`[data-row-index="${index}"] button, [data-row-index="${index}"] input`)];
+    controls(0).forEach((control) => expect(control.tabIndex).toBe(0));
+    controls(1).forEach((control) => expect(control.tabIndex).toBe(-1));
+  });
+
+  it('is an interactive, multi-selectable grid', () => {
+    renderTable();
+    const grid = screen.getByRole('grid', { name: 'Jobs' });
+    expect(grid).toHaveAttribute('aria-multiselectable', 'true');
+  });
+
   it('opens a job on a plain click', () => {
     const onOpen = vi.fn();
     const { container } = renderTable({ onOpen });
@@ -307,38 +332,25 @@ describe('actions come from the server’s matrix', () => {
   });
 });
 
-describe('sorting', () => {
-  it('flips the aria-sort the sort header reports, and announces the sorted column', () => {
-    const { container, rerender } = renderTable({ sort: 'created', order: 'desc', onSort: () => undefined });
-    expect(container.querySelector('[role="columnheader"][aria-sort="descending"]')).not.toBeNull();
-
-    rerender(
-      <JobTable jobs={jobs} capabilities={capabilities} selected={new Set()} onSelect={() => undefined}
-        onToggleAll={() => undefined} onOpen={() => undefined} onAction={() => undefined}
-        available={jobs.length} sort="created" order="asc" onSort={() => undefined}
-        columns={DEFAULT_COLUMNS} density="comfortable" />,
-    );
-    expect(container.querySelector('[role="columnheader"][aria-sort="ascending"]')).not.toBeNull();
-    expect(container.querySelectorAll('[role="columnheader"][aria-sort="none"]').length).toBeGreaterThan(0);
-  });
-
-  it('asks for the column the operator clicked', () => {
-    const onSort = vi.fn();
-    renderTable({ sort: 'created', order: 'desc', onSort });
-    fireEvent.click(screen.getByRole('button', { name: 'Created' }));
-    expect(onSort).toHaveBeenCalledWith('created');
-  });
-
-  it('disables the sort buttons when the caller cannot sort', () => {
-    renderTable();
-    expect(screen.getByRole('button', { name: 'Created' })).toBeDisabled();
+describe('column headers', () => {
+  it('renders static headers in the supplied order with no sort controls', () => {
+    const columns: ColumnId[] = ['select', 'status', 'job', 'actions'];
+    const { container } = renderTable({ columns });
+    const headers = [...container.querySelectorAll('[role="columnheader"]')];
+    expect(headers.map((header) => header.getAttribute('data-col'))).toEqual(columns);
+    expect(container.querySelector('[aria-sort]')).toBeNull();
+    expect(container.querySelector('.ajm-table__sort')).toBeNull();
+    expect(container.querySelector('.lucide-arrow-up-down')).toBeNull();
+    expect(container.querySelector('.lucide-arrow-up')).toBeNull();
+    expect(container.querySelector('.lucide-arrow-down')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Created' })).toBeNull();
   });
 });
 
 describe('the narrow card layout', () => {
   it('keeps a two-line break between the card’s lines without adding a column', () => {
     const { container } = renderTable();
-    const table = screen.getByRole('table');
+    const table = screen.getByRole('grid');
     // The break is presentational: it is not a column and never announced.
     const breaks = container.querySelectorAll('[data-col="break"]');
     expect(breaks).toHaveLength(rows(container).length);
@@ -365,7 +377,7 @@ describe('the narrow card layout', () => {
   it('drops a hidden column from the column count and the indexes', () => {
     const columns = DEFAULT_COLUMNS.filter((id) => id !== 'queue');
     const { container } = renderTable({ columns });
-    const table = screen.getByRole('table');
+    const table = screen.getByRole('grid');
     expect(table).toHaveAttribute('aria-colcount', String(columns.length));
     // Every remaining column is numbered 1..n with no gap where the hidden one was.
     const indexes = [...container.querySelectorAll<HTMLElement>('[role="columnheader"]')]
@@ -377,7 +389,7 @@ describe('the narrow card layout', () => {
 describe('the list’s states', () => {
   it('declares only the header when there are no rows', () => {
     renderTable({ jobs: [], available: 0 });
-    expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '1');
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '1');
     expect(screen.queryAllByRole('row')).toHaveLength(1);
   });
 
@@ -518,8 +530,8 @@ describe('the cells a row may not have data for', () => {
     for (const missing of ['created', 'queue', 'retries', 'progress', 'sling', 'vendor', 'duration']) {
       expect(row.querySelector(`[data-col="${missing}"]`)).toBeNull();
     }
-    expect(row.querySelectorAll('[role="cell"][data-col]')).toHaveLength(4);
-    expect(screen.getByRole('table')).toHaveAttribute('aria-colcount', '4');
+    expect(row.querySelectorAll('[role="gridcell"][data-col]')).toHaveLength(4);
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '4');
   });
 
   it('ignores a focus request for a row that is not in the list', () => {
@@ -623,7 +635,7 @@ describe('the created column (F6)', () => {
       .filter((col) => col !== 'break');
     expect(cells).toEqual(DEFAULT_COLUMNS);
 
-    const template = screen.getByRole('table').style.getPropertyValue('--ajm-cols');
+    const template = screen.getByRole('grid').style.getPropertyValue('--ajm-cols');
     expect(template).toContain('minmax(200px, 1fr) 120px');
   });
 
@@ -635,7 +647,9 @@ describe('the created column (F6)', () => {
     expect(cell.textContent).toBe(relativeTime(created));
     expect(cell).toHaveAttribute('title', formatDate(created));
     expect(cell.getAttribute('aria-label')).toBe(`Created: ${relativeTime(created)}, ${formatDate(created)}`);
-    expect(cell.style.fontVariantNumeric).toBe('tabular-nums');
+    // Tabular figures live in the stylesheet (`.ajm-table__time`), not a static inline style.
+    expect(cell).toHaveClass('ajm-table__time');
+    expect(cell.style.fontVariantNumeric).toBe('');
   });
 });
 
@@ -650,7 +664,8 @@ describe('the duration column (F7)', () => {
     expect(cell).not.toHaveTextContent('828 s');
     expect(cell).toHaveAttribute('title', '828 s');
     expect(cell).toHaveAttribute('aria-label', 'Duration: 13m 48s');
-    expect(cell.style.fontVariantNumeric).toBe('tabular-nums');
+    expect(cell).toHaveClass('ajm-table__time');
+    expect(cell.style.fontVariantNumeric).toBe('');
   });
 
   it('handles every magnitude a job can report', () => {

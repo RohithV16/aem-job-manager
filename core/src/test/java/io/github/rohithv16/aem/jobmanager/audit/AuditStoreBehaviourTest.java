@@ -20,10 +20,10 @@ import java.lang.reflect.Field;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.mockito.Mockito.doReturn;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -83,22 +83,22 @@ class AuditStoreBehaviourTest {
 
     @Test
     void oneRecordIsOneNodeAndTheCommitIsTheWholeWrite() {
-        assertTrue(service.record(event("STOP")));
+        assertTrue(service.append(event("STOP")));
 
         Resource bucket = resolver.getResource(bucketPath(LocalDate.now()));
         assertNotNull(bucket, "the record lands in today's day bucket");
         assertEquals(1L, service.count(), "exactly one record node, no housekeeping node beside it");
-        Resource record = firstRecord(LocalDate.now());
-        assertNotNull(record);
-        assertEquals(3L, record.getValueMap().get("schemaVersion", 0L),
+        Resource stored = firstRecord(LocalDate.now());
+        assertNotNull(stored);
+        assertEquals(3L, stored.getValueMap().get("schemaVersion", 0L),
                 "the schema version marks rows written after the chain was removed");
-        assertEquals("STOP", record.getValueMap().get("action", String.class));
+        assertEquals("STOP", stored.getValueMap().get("action", String.class));
     }
 
     @Test
     void aSecondRecordAppendsBesideTheFirstAndTheCountMoves() {
-        service.record(event("STOP"));
-        service.record(event("RETRY"));
+        service.append(event("STOP"));
+        service.append(event("RETRY"));
 
         assertEquals(2L, service.count());
         assertEquals(2, service.query(AuditQuery.defaults()).total());
@@ -108,7 +108,7 @@ class AuditStoreBehaviourTest {
     void aFailedCommitRefusesTheActionAndDoesNotFanOutToTheSideSinks() throws Exception {
         doThrow(new PersistenceException("commit failed")).when(resolver).commit();
 
-        boolean written = service.record(event("PURGE"));
+        boolean written = service.append(event("PURGE"));
 
         assertFalse(written, "a failed durable commit must fail closed");
         verify(sinks, never()).deliver(any());
@@ -126,29 +126,29 @@ class AuditStoreBehaviourTest {
         }
         inject("resolverFactory", failing);
 
-        assertFalse(service.record(event("STOP")),
+        assertFalse(service.append(event("STOP")),
                 "no resolver means no audit row, so the action must not proceed");
         verify(metrics).increment(ConsoleMetrics.Named.AUDIT_WRITE_FAILED);
     }
 
     @Test
     void aNullEventIsNotAnAuditRecord() {
-        assertFalse(service.record(null));
+        assertFalse(service.append(null));
     }
 
     @Test
     void theEnvironmentIsStampedOnceAndNotOverwritten() {
-        service.record(event("STOP"));
+        service.append(event("STOP"));
 
-        Resource record = firstRecord(LocalDate.now());
-        assertNotNull(record);
-        String metadata = record.getValueMap().get("metadata", String.class);
+        Resource stored = firstRecord(LocalDate.now());
+        assertNotNull(stored);
+        String metadata = stored.getValueMap().get("metadata", String.class);
         assertTrue(metadata.contains("\"environment\":\"Production\""), metadata);
 
         // A producer that already stamped an environment keeps its own value.
         Map<String, String> stamped = new LinkedHashMap<>();
         stamped.put("environment", "explicit");
-        service.record(new AuditEvent("STOP", "admin", "admin", null, null, "OK", "done", null, null,
+        service.append(new AuditEvent("STOP", "admin", "admin", null, null, "OK", "done", null, null,
                 0, stamped, System.currentTimeMillis()));
 
         assertTrue(lastRecord().getValueMap().get("metadata", "").contains("\"environment\":\"explicit\""));
@@ -157,7 +157,7 @@ class AuditStoreBehaviourTest {
     @Test
     void theQueryFiltersTruncatesAndReportsTheTrueTotal() {
         for (int index = 0; index < 5; index++) {
-            service.record(event(index % 2 == 0 ? "STOP" : "RETRY"));
+            service.append(event(index % 2 == 0 ? "STOP" : "RETRY"));
         }
 
         JobDtos.AuditPage all = service.query(AuditQuery.defaults());
@@ -180,7 +180,7 @@ class AuditStoreBehaviourTest {
 
     @Test
     void housekeepingNodesAreNotAuditRows() {
-        service.record(event("STOP"));
+        service.append(event("STOP"));
         Resource bucket = resolver.getResource(bucketPath(LocalDate.now()));
         context.create().resource(bucket.getPath() + "/_deleted");
         context.create().resource(bucket.getPath() + "/sealed",
@@ -192,11 +192,11 @@ class AuditStoreBehaviourTest {
 
     @Test
     void lastActivityFindsTheMostRecentRowPerUserAcrossTheWindow() {
-        service.record(new AuditEvent("STOP", "alice", "admin", null, null, "OK", "one", null, null,
+        service.append(new AuditEvent("STOP", "alice", "admin", null, null, "OK", "one", null, null,
                 0, Map.of(), System.currentTimeMillis() - 5_000));
-        service.record(new AuditEvent("RETRY", "alice", "admin", null, null, "OK", "two", null, null,
+        service.append(new AuditEvent("RETRY", "alice", "admin", null, null, "OK", "two", null, null,
                 0, Map.of(), System.currentTimeMillis()));
-        service.record(new AuditEvent("STOP", "bob", "operator", null, null, "OK", "three", null, null,
+        service.append(new AuditEvent("STOP", "bob", "operator", null, null, "OK", "three", null, null,
                 0, Map.of(), System.currentTimeMillis()));
 
         Map<String, Long> activity = service.lastActivity(Set.of("alice", "bob", "nobody"), 7);
@@ -247,27 +247,27 @@ class AuditStoreBehaviourTest {
         when(sinks.jcrEnabled()).thenReturn(false);
         when(sinks.deliver(any())).thenReturn(true);
 
-        assertTrue(service.record(event("STOP")));
+        assertTrue(service.append(event("STOP")));
         assertEquals(0L, service.count(), "no jcr sink means no durable row");
 
         when(sinks.deliver(any())).thenReturn(false);
-        assertFalse(service.record(event("STOP")), "an unacknowledged sink fails closed");
+        assertFalse(service.append(event("STOP")), "an unacknowledged sink fails closed");
         verify(metrics).increment(ConsoleMetrics.Named.AUDIT_WRITE_FAILED);
     }
 
     @Test
     void aSuccessfulRecordIsFanOutToTheSideSinksAfterTheCommit() {
-        assertTrue(service.record(event("STOP")));
+        assertTrue(service.append(event("STOP")));
 
         verify(sinks).deliver(any());
         verify(metrics).increment(ConsoleMetrics.Named.AUDIT_WRITE_OK);
     }
 
     @Test
-    void recordsCarryNoChainProperties() throws Exception {
+    void recordsCarryNoChainProperties() {
         AuditEvent event = new AuditEvent("ACTION", "alice", "admin", "job-1", "com/acme/x",
                 "OK", "done", null, null, 0, Map.of(), System.currentTimeMillis());
-        assertTrue(service.record(event));
+        assertTrue(service.append(event));
 
         LocalDate day = Instant.ofEpochMilli(event.created()).atZone(AuditDates.zone()).toLocalDate();
         String path = AuditService.BASE_PATH + "/" + day.getYear()
@@ -276,8 +276,8 @@ class AuditStoreBehaviourTest {
         Resource bucket = resolver.getResource(path);
         assertNotNull(bucket, "the day bucket must exist");
         int rows = 0;
-        for (Resource record : bucket.getChildren()) {
-            ValueMap values = record.getValueMap();
+        for (Resource child : bucket.getChildren()) {
+            ValueMap values = child.getValueMap();
             assertFalse(values.containsKey("prevHash"), "no chain predecessor");
             assertFalse(values.containsKey("recordHash"), "no chain hash");
             assertFalse(values.containsKey("keyId"), "no chain key");
@@ -338,7 +338,7 @@ class AuditStoreBehaviourTest {
     private ResourceResolver serviceResolver() {
         ResourceResolver delegate = context.resourceResolver();
         ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(delegate));
-        org.mockito.Mockito.doReturn("service").when(wrapper).getUserID();
+        doReturn("service").when(wrapper).getUserID();
         org.mockito.Mockito.doNothing().when(wrapper).close();
         return wrapper;
     }

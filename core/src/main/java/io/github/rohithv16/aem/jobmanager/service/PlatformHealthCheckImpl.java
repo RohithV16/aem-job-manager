@@ -20,6 +20,7 @@ import java.util.List;
         "hc.tags=aem-job-manager-platform",
         "hc.mbean.name=AEM Job Manager Platform"
 })
+@SuppressWarnings("deprecation")
 public class PlatformHealthCheckImpl implements PlatformHealthCheck {
 
     @Reference

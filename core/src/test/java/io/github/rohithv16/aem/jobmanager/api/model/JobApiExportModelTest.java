@@ -2,7 +2,6 @@ package io.github.rohithv16.aem.jobmanager.api.model;
 
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
-import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 
 import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;

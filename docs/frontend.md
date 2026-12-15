@@ -18,7 +18,7 @@ IIFE bundle that ships inside an AEM clientlib.
 | `src/api/mock.ts` | Hand-written responses used when the URL has `?mock` | Development only: `?mock` is gated on `import.meta.env.DEV` and the module is tree-shaken from a production bundle |
 | `src/hooks.ts` | **All** query and mutation hooks, in one file (there is no `hooks/` directory) | Query keys, polling policies, poll timeouts/backoff and invalidation all live here |
 | `src/lib/*` | Pure logic, one concern per module: `route`, `urlState`, `views`, `motion`, `columns`, `bulk`, `elevation`, `format`, `cursor`, `selection`, `palette`, `actions`, `storage`, `announce`, `clipboard`, `keyboard`, `observability`, `rowmarks`, `topology`, `query`, `filters`, `useDismissDetails`, `useMenuPlacement`, `useInertBackground`, `statusStore` | Behaviour suites live under `src/test/` |
-| `src/components/*` | One component per file, `.ajm-` class names | `App.tsx` composes the shell: `Sidebar` (navigation and counts), `Topbar` (views, preferences, writes, account/sign-out), the page (`JobsPage`, `AuditView`, `AboutView`, `AdminView`); `JobsPage` mounts `JobDetailDialog` around `JobDetailPage` for the popup |
+| `src/components/*` | One component per file, `.ajm-` class names | `App.tsx` composes the shell: `Sidebar` (navigation and counts; Admin and Audit are admin-only), `Topbar` (preferences, writes, static signed-in identity chip — no saved views menu), the page (`JobsPage`, `AuditView`, `AboutView`, `AdminView`, which owns saved views under its admin-only settings); `JobsPage` mounts `JobDetailDialog` around `JobDetailPage` for the popup |
 | `src/styles.css` | The single stylesheet, tokens included | 5.0k lines |
 | `src/test/*` | Vitest suites, `setup.ts`, `fixtures.ts`, `apiClientMock.ts` | See [testing.md](./testing.md) |
 
@@ -35,7 +35,7 @@ window.location ──lib/route.ts──► RouteState {tab, filters, jobId, vie
 App.tsx ──useMeta/useHealth─────────────┤
     └──► JobsPage ──useJobs(filters)──► hooks.ts ──► api/client.ts ──► .model.json / POST servlets
                           └── JobsPage renders JobTable, FiltersBar, KpiStrip, JobDetailPage, JobDetailDialog, ConfirmDialog
-                              ViewBar is mounted by App.tsx inside Topbar's Saved views menu
+                              ViewBar is mounted by AdminView inside Admin's Saved views settings (admin-only)
 ```
 
 * **Route state** is parsed once by `useRoute()` (`lib/route.ts`) and passed down as props; components
@@ -206,7 +206,8 @@ Two namespaces, and which one you use depends on the lifetime of the value.
 | `aem.jobmanager.filters` | `{ v: 1, value: <Filters> }` | `lib/urlState.ts` via `lib/storage.ts` | `lib/urlState.ts` |
 | `aem.jobmanager.view` | `{ v: 1, value: "<view id>" }` | `lib/route.ts` via `lib/storage.ts` | `lib/route.ts` |
 | `aem.jobmanager.tab` | `{ v: 1, value: "jobs" \| "audit" \| "about" \| "admin" }` | `lib/urlState.ts` via `lib/storage.ts` | `lib/urlState.ts` |
-| `aem.jobmanager.theme` | plain `light` \| `dark` | `App.tsx` via `writeRaw` in `lib/storage.ts` | `App.tsx` via `readRaw` |
+| `aem.jobmanager.theme` | `{ v: 1, value: "light" \| "dark" }` — explicit operator override only | `lib/theme.ts` via `writeThemeOverride` | `lib/theme.ts` via `readThemeOverride` |
+| `spectrumTheme` | Spectrum's own JSON, e.g. `{"3782162603":"darkest"}` | AEM / Spectrum (read-only to the console) | `lib/theme.ts` via `isSpectrumDarkest` |
 | `aem.jobmanager.refresh` | plain integer seconds | `App.tsx` via `writeRaw` in `lib/storage.ts` | `App.tsx` via `readRaw` |
 | `ajm.<instanceId>.views` | JSON array of saved views | `lib/views.ts` | `lib/views.ts` |
 | `ajm.<instanceId>.columns` | JSON array of column ids | `lib/columns.ts` | `lib/columns.ts` |
@@ -218,19 +219,24 @@ Rules that follow from that table:
 * **The `{v, value}` envelope belongs to `lib/storage.ts`** (`readStored`/`writeStored`/`removeStored`,
   `STORAGE_VERSION = 1`). It covers the three console-wide structured preferences — filters, the
   last applied view and the tab. A value from a different version is ignored, not half-read.
-* **Theme and refresh are the bare-value exceptions**: `App.tsx` reads and writes them as plain
-  strings through the guarded `readRaw`/`writeRaw` helpers in `lib/storage.ts`, because they are
-  shell state with a single scalar value and an explicit whitelist — a missing/blank refresh value
-  defaults to `30`, `[0, 5, 10, 30, 60].includes(stored) ? stored : 30` — and `=== 'dark' ? 'dark' :
-  'light'` for the theme. There is no shape to version, but the access is still failure-tolerant.
+* **Theme follows Spectrum, unless the operator overrides it.** `lib/theme.ts` resolves the initial
+  theme: an explicit `aem.jobmanager.theme` override (`light` or `dark`, written only when the
+  operator uses the toggle) wins; otherwise a `spectrumTheme` value carrying `darkest` (or `dark`)
+  selects the dark theme, and anything else defaults to light. The OS appearance is still not
+  consulted. With no explicit override, the shell re-reads `spectrumTheme` on `storage`/`focus`.
+* **Refresh is a bare-value exception**: `App.tsx` reads and writes it as a plain number through the
+  guarded `readRaw`/`writeRaw` helpers in `lib/storage.ts`; a missing/blank refresh value defaults
+  to `30`, `[0, 5, 10, 30, 60].includes(stored) ? stored : 30`.
 * **Anything that can differ between two consoles on one origin is instance-scoped**, keyed
   `ajm.<instanceId>.…` and defaulting to `unknown` when meta has not loaded. Saved views, column
   layout, density and the announcer are in this family. Motion is not stored.
 * **Never throw.** Every accessor is wrapped in `try/catch` and falls back to a default: Safari private
   mode, a full disk and a hand-edited value all throw from `localStorage`, and none of them is a reason
   for the console to stop loading.
-* **No `storage` events.** A change in one tab does not re-filter another: an operator watching a live
-  queue should not have it move underneath them.
+* **No `storage` events for data preferences.** A change in one tab does not re-filter another: an
+  operator watching a live queue should not have it move underneath them. The only listener watches
+  `spectrumTheme` (and the theme override key) so an operator without an explicit override follows
+  an AEM shell theme change.
 
 A new preference: if it can differ per instance, add a `…StorageKey(instanceId)` helper next to its
 owner (the `ajm.` family); if it is console-wide and structured, add a key to `lib/storage.ts`. Do not
@@ -271,7 +277,11 @@ no utility framework.
   The motion budget (`lib/motion.ts`, enforced by `motion-budget.test.ts`) still caps every
   hand-written duration at 240 ms.
 * **The row is a CSS grid** whose template comes from `lib/columns.ts` (`gridFor(ids)`), so hiding a
-  column removes its track instead of leaving a gap.
+  column removes its track instead of leaving a gap. The operator can hide columns and move any
+  middle column up or down from the Columns & density panel, or drag a middle column header onto
+  another header; `select` stays leading, `actions` trailing, and the order persists per instance.
+  Table headers are static labels (no header sort controls); the Sort select in the filter bar
+  remains the way to change ordering.
 
 ### One selection, two surfaces
 
@@ -319,22 +329,20 @@ above can be seen or captured.
 
 Every dropdown trigger ends in the same glyph — lucide's `ChevronDown` at 14 px in `--ajm-muted` —
 and it flips while the panel it owns is open (`details[open] > summary .ajm-chevron`,
-`[aria-expanded='true'] .ajm-chevron`). That covers the topbar menus (`Saved views`, `Preferences`),
+`[aria-expanded='true'] .ajm-chevron`). That covers the topbar menu (`Preferences`),
 `Columns & density`, the job detail's `More actions`, the bulk-skip disclosure and the multi-select
-`Topics` trigger. Native `<select>`s cannot hold a pseudo-element, so they get `appearance: none` and
-the same glyph as a background layer, one data URI per theme (`#475467` light, `#a4b0c2` dark — a
-background image cannot inherit `currentColor`). The flip is motion, so the transition lives only
-under `prefers-reduced-motion: no-preference`; under reduced motion the glyph still changes
-direction, it just does not animate. `.ajm-field--button` is a flex row — a value that ellipsises on
-the left, the chevron at the field's trailing edge on the right, where a select keeps its arrow.
+`Topics` trigger, plus the three filter `<select>`s (Scope, Window, Sort), which now carry the same
+inline `ChevronDown` inside `.ajm-field__control--select`. Native `<select>`s cannot hold a
+pseudo-element, so they get `appearance: none` and the same glyph from the component.
 
 ### The rail is anchored, not re-centred
 
-`.ajm-rail` animates `flex-basis` 232 ↔ 56 px. What it must **not** do is move its rows: a collapsed
+`.ajm-rail` animates `flex-basis` 200 ↔ 56 px. What it must **not** do is move its rows: a collapsed
 state that re-centres each item (`justify-content: center` + a narrower width) yanks every row to the
-middle of the rail before the rail has moved, so the icons teleport ~175 px ahead of their container
+middle of the rail before the rail has moved, so the icons teleport ~144 px ahead of their container
 and the labels shear to an ellipsis. The item keeps its left inset in both states, the rail clips
-with `overflow-x: hidden`, and the label fades out at 90 ms while the rail is still ~117 px wide, so
+with `overflow: hidden` (its rows never scroll internally; the rail stays fixed while the content
+column scrolls), and the label fades out at 90 ms while the rail is still ~100 px wide, so
 the two motions read as one. The content column does re-flow when the rail hands it 176 px — that is
 the layout doing its job, not a second animation.
 

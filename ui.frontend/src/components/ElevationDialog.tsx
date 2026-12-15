@@ -91,10 +91,10 @@ export function ElevationDialog({
         return;
       }
       const first = nodes[0];
-      const last = nodes[nodes.length - 1];
+      const last = nodes.at(-1);
       if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
-        last.focus();
+        last?.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
         event.preventDefault();
         first.focus();
@@ -119,7 +119,10 @@ export function ElevationDialog({
   // zero options while the dialog silently sent the stale 30.
   const offered = [5, 15, 30, 60, 120].filter((value) => value <= maxMinutes);
   const windows = offered.length ? offered : [Math.max(5, maxMinutes)];
-  const selected = windows.includes(minutes) ? minutes : windows[windows.length - 1];
+  const selected = windows.includes(minutes) ? minutes : (windows.at(-1) ?? windows[0]);
+  const minimumReason = Math.max(1, minReasonLength);
+  const trimmedReason = reason.trim();
+  const reasonMissing = Math.max(0, minimumReason - trimmedReason.length);
 
   /**
    * Submits only when the optional ticket rule is satisfied. The server still has the last word —
@@ -131,7 +134,7 @@ export function ElevationDialog({
       return;
     }
     setTicketError(null);
-    onConfirm(selected, reason.trim(), ticket.trim());
+    onConfirm(selected ?? windows[0], reason.trim(), ticket.trim());
   };
 
   // Portalled like the other overlays: inside `.ajm-shell` under AEM's transformed layout panel a
@@ -169,9 +172,16 @@ export function ElevationDialog({
             id={`${fieldId}-reason`}
             value={reason}
             rows={2}
+            aria-describedby={`${fieldId}-reason-hint`}
+            aria-invalid={reasonMissing > 0 && reason.length > 0 ? true : undefined}
             onChange={(event) => setReason(event.target.value)}
             placeholder="Change window, incident id, why writes are needed"
           />
+          <p id={`${fieldId}-reason-hint`} className="ajm-muted">
+            {reasonMissing > 0
+              ? `Required — ${reasonMissing} more character${reasonMissing === 1 ? '' : 's'} (minimum ${minimumReason}).`
+              : `Minimum ${minimumReason} characters met.`}
+          </p>
           <label htmlFor={`${fieldId}-ticket`}>
             Ticket {ticketPattern ? '' : '(optional)'}
           </label>
@@ -180,7 +190,10 @@ export function ElevationDialog({
             value={ticket}
             aria-invalid={ticketError ? true : undefined}
             aria-describedby={ticketPattern ? `${fieldId}-ticket-hint` : undefined}
-            onChange={(event) => setTicket(event.target.value)}
+            onChange={(event) => {
+              setTicket(event.target.value);
+              if (ticketError) setTicketError(null);
+            }}
             placeholder={ticketPattern ? 'INC-1234' : 'CHG-1234'}
           />
           {ticketPattern ? (
@@ -210,7 +223,7 @@ export function ElevationDialog({
           <button
             type="button"
             className="ajm-button ajm-button--primary"
-            disabled={busy || reason.trim().length < Math.max(1, minReasonLength)}
+            disabled={busy || reasonMissing > 0}
             onClick={submit}
           >
             {busy ? 'Enabling…' : 'Enable writes'}

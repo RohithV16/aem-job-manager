@@ -25,11 +25,29 @@
                 <configuration>
                     <group>io.github.rohithv16</group>
                     <packageType>container</packageType>
+                    <excludes>
+                        <exclude>META-INF/vault/definition/.content.xml</exclude>
+                    </excludes>
+                    <repositoryStructurePackages>
+                        <repositoryStructurePackage>
+                            <groupId>io.github.rohithv16</groupId>
+                            <artifactId>aem-job-manager.ui.apps.structure</artifactId>
+                        </repositoryStructurePackage>
+                    </repositoryStructurePackages>
                     <properties>
                         <!-- Author-only: the operations console runs exclusively on Author. -->
                         <cloudManagerTarget>author</cloudManagerTarget>
                         <noIntermediateSaves>true</noIntermediateSaves>
                     </properties>
+                    <validatorsSettings>
+                        <jackrabbit-filter>
+                            <options>
+                                <!-- A container package has no jcr_root of its own: its filter
+                                     roots point at the embedded package targets. -->
+                                <severityForOrphanedFilterRules>INFO</severityForOrphanedFilterRules>
+                            </options>
+                        </jackrabbit-filter>
+                    </validatorsSettings>
                     <embeddeds>
                         <embedded>
                             <groupId>io.github.rohithv16</groupId>
@@ -79,6 +97,7 @@
                 <executions>
                     <execution>
                         <id>aem-analyser</id>
+                        <phase>verify</phase>
                         <goals>
                             <goal>project-analyse</goal>
                         </goals>
@@ -147,6 +166,12 @@
         <dependency>
             <groupId>io.github.rohithv16</groupId>
             <artifactId>aem-job-manager.ui.config</artifactId>
+            <version>${project.version}</version>
+            <type>zip</type>
+        </dependency>
+        <dependency>
+            <groupId>io.github.rohithv16</groupId>
+            <artifactId>aem-job-manager.ui.apps.structure</artifactId>
             <version>${project.version}</version>
             <type>zip</type>
         </dependency>

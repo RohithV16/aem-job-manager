@@ -21,12 +21,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.AdditionalAnswers;
 
 import java.lang.reflect.Field;
-import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -210,6 +207,75 @@ class BulkRecoveryServletAemContextTest {
         verify(bulk, never()).start(any(), any(), anyString());
     }
 
+    @Test
+    void aReadOnlyOperatorCannotStartABatch() throws Exception {
+        when(console.capabilities(any())).thenReturn(readOnlyOperator());
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "POST", Map.of(), body(3), Map.of("CSRF-Token", "token"));
+
+        assertEquals(403, response.getStatus());
+        assertEquals(io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy.READ_ONLY,
+                errorCode(response));
+        verify(console, never()).record(any());
+        verify(bulk, never()).start(any(), any(), anyString());
+    }
+
+    @Test
+    void anEmptyRequestIsValidatedBeforeAnyIntentAudit() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "POST", Map.of(),
+                "{\"action\":\"RETRY\",\"jobIds\":[],\"reason\":\"vendor recovered\"}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(400, response.getStatus());
+        assertEquals(BulkRecoveryService.IDS_REQUIRED, errorCode(response));
+        verify(console, never()).record(any());
+        verify(bulk, never()).start(any(), any(), anyString());
+    }
+
+    @Test
+    void anOversizedRequestIsValidatedBeforeAnyIntentAudit() throws Exception {
+        when(settings.bulkRecoveryMaxJobs()).thenReturn(2);
+        when(console.capabilities(any())).thenReturn(operator());
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "POST", Map.of(), body(3), Map.of("CSRF-Token", "token"));
+
+        assertEquals(400, response.getStatus());
+        assertEquals(BulkRecoveryService.TOO_LARGE, errorCode(response));
+        verify(console, never()).record(any());
+        verify(bulk, never()).start(any(), any(), anyString());
+    }
+
+    @Test
+    void aFailedStartIs503Not202() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
+        when(bulk.start(any(), any(), anyString())).thenReturn(
+                new JobDtos.BulkStatus("1765670400000-a1b2c3", "RETRY", "FAILED", 3, 0, 0, 0, 0,
+                        "admin", 1765670400000L, 1765670400001L, "The batch could not be scheduled."));
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "POST", Map.of(), body(3), Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        verify(bulk).start(any(), any(), anyString());
+    }
+
+    @Test
+    void aStoreUnavailableStartIs503() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
+        when(bulk.start(any(), any(), anyString()))
+                .thenThrow(new IllegalStateException(BulkRecoveryService.STORE_UNAVAILABLE));
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "POST", Map.of(), body(3), Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+    }
+
     // --- GET -------------------------------------------------------------------------------------
 
     @Test
@@ -223,6 +289,18 @@ class BulkRecoveryServletAemContextTest {
         Map<String, Object> payload = body(response);
         assertEquals("RUNNING", payload.get("status"));
         assertEquals(100, payload.get("processed"));
+    }
+
+    @Test
+    void aStatusReadOnAnUnavailableStoreIs503Not404() throws Exception {
+        when(bulk.status("1765670400000-a1b2c3"))
+                .thenThrow(new IllegalStateException(BulkRecoveryService.STORE_UNAVAILABLE));
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "GET",
+                Map.of("id", "1765670400000-a1b2c3"), null, null);
+
+        assertEquals(503, response.getStatus());
     }
 
     @Test
@@ -313,6 +391,20 @@ class BulkRecoveryServletAemContextTest {
                 errorCode(response));
         verify(bulk, never()).cancel(anyString());
         verify(console, never()).record(any());
+    }
+
+    @Test
+    void cancellingOnAnUnavailableStoreIs503Not404() throws Exception {
+        when(bulk.status("1765670400000-a1b2c3"))
+                .thenThrow(new IllegalStateException(BulkRecoveryService.STORE_UNAVAILABLE));
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "DELETE",
+                Map.of("id", "1765670400000-a1b2c3"), null,
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        verify(bulk, never()).cancel(anyString());
     }
 
     @Test

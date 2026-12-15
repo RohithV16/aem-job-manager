@@ -20,6 +20,7 @@ import java.util.List;
         "hc.tags=aem-job-manager-console",
         "hc.mbean.name=AEM Job Manager Console"
 })
+@SuppressWarnings("deprecation")
 public class ConsoleHealthCheckImpl implements ConsoleHealthCheck {
 
     @Reference
@@ -33,30 +34,35 @@ public class ConsoleHealthCheckImpl implements ConsoleHealthCheck {
             boolean critical = false;
             boolean warn = false;
             for (ConsoleHealthService.Row row : report.rows()) {
-                if (!"console".equals(row.scope())) {
-                    continue;
-                }
-                if ("FAIL".equals(row.status())) {
-                    critical = true;
-                }
-                if ("WARN".equals(row.status()) || "UNKNOWN".equals(row.status())) {
-                    warn = true;
-                }
-                if (!"PASS".equals(row.status())) {
-                    rows.add(row.status() + " " + row.label() + ": " + row.detail()
-                            + (row.fix() == null ? "" : " Fix: " + row.fix()));
+                if ("console".equals(row.scope())) {
+                    critical = critical || "FAIL".equals(row.status());
+                    warn = warn || "WARN".equals(row.status()) || "UNKNOWN".equals(row.status());
+                    if (!"PASS".equals(row.status())) {
+                        rows.add(rowLine(row));
+                    }
                 }
             }
             if (rows.isEmpty()) {
                 return new Result(Result.Status.OK, "All console checks passed.");
             }
-            Result.Status status = critical ? Result.Status.CRITICAL
-                    : warn ? Result.Status.WARN : Result.Status.OK;
+            Result.Status status;
+            if (critical) {
+                status = Result.Status.CRITICAL;
+            } else if (warn) {
+                status = Result.Status.WARN;
+            } else {
+                status = Result.Status.OK;
+            }
             return new Result(status, String.join(" | ", rows));
         } catch (RuntimeException exception) {
             // A health check that cannot answer is not healthy.
             return new Result(Result.Status.HEALTH_CHECK_ERROR,
                     "The console health check could not run: " + exception.getMessage());
         }
+    }
+
+    private static String rowLine(ConsoleHealthService.Row row) {
+        return row.status() + " " + row.label() + ": " + row.detail()
+                + (row.fix() == null ? "" : " Fix: " + row.fix());
     }
 }

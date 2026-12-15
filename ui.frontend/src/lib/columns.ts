@@ -22,15 +22,11 @@ export type ColumnId =
   | 'progress'
   | 'actions';
 
-export type SortKey = 'created' | 'topic' | 'state' | 'duration';
-
 export interface ColumnDef {
   id: ColumnId;
   label: string;
   /** A grid track: a fixed width, or `minmax(…, 1fr)` for the column that absorbs slack. */
   width: string;
-  /** The server sort key this column's header sorts by, when it sorts at all. */
-  sort?: SortKey;
   /** Structural columns are always visible. */
   required?: boolean;
   /** Only offered when the payload has something to say in it. */
@@ -47,21 +43,23 @@ export const COLUMNS: readonly ColumnDef[] = [
   // F18: 40 px, not 28: the select cell needs a hit area an operator can actually hit on a dense
   // row. The box inside stays 16 px; the track is what grew.
   { id: 'select', label: 'Select', width: '40px', required: true },
-  { id: 'job', label: 'Job', width: 'minmax(200px, 1fr)', sort: 'topic', required: true },
-  // F6: the list is a *time window*, sorted by `created`, so age is a default column and it sits
+  { id: 'job', label: 'Job', width: 'minmax(200px, 1fr)', required: true },
+  // F6: the list is a *time window* of recent jobs, so age is a default column and it sits
   // immediately after the job it belongs to. Hiding it stays allowed; a fresh browser gets it.
-  { id: 'created', label: 'Created', width: '120px', sort: 'created' },
-  { id: 'status', label: 'Status', width: '116px', sort: 'state', required: true },
+  { id: 'created', label: 'Created', width: '120px' },
+  { id: 'status', label: 'Status', width: '116px', required: true },
   { id: 'sling', label: 'Sling state', width: '104px', conditional: 'sling' },
   { id: 'topic', label: 'Topic', width: 'minmax(160px, 1fr)' },
   { id: 'vendor', label: 'Vendor', width: '140px', optional: true },
   { id: 'queue', label: 'Queue', width: '110px' },
-  { id: 'duration', label: 'Duration', width: '88px', sort: 'duration' },
+  { id: 'duration', label: 'Duration', width: '88px' },
   { id: 'retries', label: 'Retries', width: '84px', optional: true },
   // F8: a terminal row prints `failed at 1/4 · Replication` where it used to print a bar, so the
   // track has to hold a phrase rather than two digits and a percentage.
   { id: 'progress', label: 'Progress', width: '164px' },
-  { id: 'actions', label: 'Actions', width: '52px', required: true },
+  // Three 30 px icon buttons plus their 1 px gaps need 92 px; the old 52 px track clipped the
+  // third control into a horizontal scroll on every row. 104 px leaves the sticky cell breathing.
+  { id: 'actions', label: 'Actions', width: '104px', required: true },
 ];
 
 export const ALL_COLUMN_IDS: ColumnId[] = COLUMNS.map((column) => column.id);
@@ -84,16 +82,41 @@ export function availableColumns(hasSlingState: boolean): ColumnId[] {
 }
 
 /**
- * Keep only known, available columns, in canonical order, and add back every
- * structural one. A stored list that predates a column still renders correctly.
+ * Keep only known, available columns, in the operator's stored order, and add back every
+ * structural one. A stored list that predates a column still renders correctly: missing visible
+ * columns are inserted at their canonical position relative to the stored order.
  */
 export function normaliseColumns(ids: readonly string[], available: readonly ColumnId[] = ALL_COLUMN_IDS): ColumnId[] {
   const availableSet = new Set(available);
   const wanted = new Set(ids.filter((id): id is ColumnId => ALL_COLUMN_IDS.includes(id as ColumnId)));
-  return COLUMNS
-    .filter((column) => availableSet.has(column.id))
-    .filter((column) => column.required || wanted.has(column.id))
-    .map((column) => column.id);
+  const visible = new Set(
+    COLUMNS
+      .filter((column) => availableSet.has(column.id))
+      .filter((column) => column.required || wanted.has(column.id))
+      .map((column) => column.id),
+  );
+  const ordered: ColumnId[] = [];
+  for (const raw of ids) {
+    const id = raw as ColumnId;
+    if (visible.has(id) && !ordered.includes(id)) ordered.push(id);
+  }
+  for (const column of COLUMNS) {
+    if (!visible.has(column.id) || ordered.includes(column.id)) continue;
+    const canonicalIndex = ALL_COLUMN_IDS.indexOf(column.id);
+    const insertAt = ordered.findIndex((existing) => ALL_COLUMN_IDS.indexOf(existing) > canonicalIndex);
+    if (insertAt === -1) ordered.push(column.id);
+    else ordered.splice(insertAt, 0, column.id);
+  }
+  pinEdges(ordered);
+  return ordered;
+}
+
+/** The select-all track stays leading and the row actions stay trailing. */
+function pinEdges(ordered: ColumnId[]): void {
+  const select = ordered.indexOf('select');
+  if (select > 0) ordered.unshift(...ordered.splice(select, 1));
+  const actions = ordered.indexOf('actions');
+  if (actions !== -1 && actions !== ordered.length - 1) ordered.push(...ordered.splice(actions, 1));
 }
 
 export function toggleColumn(ids: readonly ColumnId[], id: ColumnId, available?: readonly ColumnId[]): ColumnId[] {
@@ -101,6 +124,43 @@ export function toggleColumn(ids: readonly ColumnId[], id: ColumnId, available?:
   if (isRequiredColumn(id)) return normaliseColumns(ids, availableIds);
   const next = ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id];
   return normaliseColumns(next, availableIds);
+}
+
+/** Move one visible column one slot up (-1) or down (+1) in the operator's order. */
+export function moveColumn(
+  ids: readonly ColumnId[],
+  id: ColumnId,
+  direction: -1 | 1,
+  available?: readonly ColumnId[],
+): ColumnId[] {
+  const current = normaliseColumns(ids, available);
+  if (id === 'select' || id === 'actions') return current;
+  const index = current.indexOf(id);
+  const target = index + direction;
+  if (index === -1 || target < 0 || target >= current.length) return current;
+  if (current[target] === 'select' || current[target] === 'actions') return current;
+  const next = [...current];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+/** Move one middle column to the slot occupied by another, keeping the pinned edges fixed. */
+export function reorderColumn(
+  ids: readonly ColumnId[],
+  from: ColumnId,
+  to: ColumnId,
+  available?: readonly ColumnId[],
+): ColumnId[] {
+  const current = normaliseColumns(ids, available);
+  if (from === to) return current;
+  if (from === 'select' || from === 'actions' || to === 'select' || to === 'actions') return current;
+  const fromIndex = current.indexOf(from);
+  const toIndex = current.indexOf(to);
+  if (fromIndex === -1 || toIndex === -1) return current;
+  const next = [...current];
+  next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, from);
+  return next;
 }
 
 /** The `grid-template-columns` value for the visible columns, in order. */

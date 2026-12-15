@@ -14,6 +14,8 @@ import java.util.Calendar;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -39,7 +41,7 @@ class QueueHealthServiceTest {
     private Statistics statistics;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() {
         jobManager = mock(JobManager.class);
         queue = mock(Queue.class);
         statistics = mock(Statistics.class);
@@ -175,12 +177,13 @@ class QueueHealthServiceTest {
     }
 
     @Test
-    void theStateMapIsCapped() throws Exception {
+    void theStateMapIsCapped() {
         List<Queue> many = new java.util.ArrayList<>();
         for (int i = 0; i < QueueHealthService.MAX_QUEUES + 10; i++) {
             Queue extra = mock(Queue.class);
             when(extra.getName()).thenReturn("q" + i);
-            when(extra.getStatistics()).thenReturn(mock(Statistics.class));
+            Statistics statsMock = mock(Statistics.class);
+        when(extra.getStatistics()).thenReturn(statsMock);
             when(extra.getConfiguration()).thenReturn(null);
             many.add(extra);
         }
@@ -204,7 +207,7 @@ class QueueHealthServiceTest {
         assertTrue(board.stale(), "no snapshot has been taken");
         assertEquals(-1L, board.ageMs());
         assertTrue(elapsedMs < 1_000L, "board() must not sample: " + elapsedMs + " ms");
-        org.mockito.Mockito.verify(jobManager, org.mockito.Mockito.never())
+        verify(jobManager, never())
                 .findJobs(any(), anyString(), anyLong(), any());
     }
 

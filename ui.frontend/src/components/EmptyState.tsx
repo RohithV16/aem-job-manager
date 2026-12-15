@@ -12,7 +12,7 @@ export function EmptyState({
   icon?: ReactNode;
 }) {
   return (
-    <div className="ajm-empty" role="status">
+    <div className="ajm-empty" role="status" aria-live="polite">
       {icon ? <div className="ajm-empty__icon">{icon}</div> : null}
       <h3>{title}</h3>
       {message ? <p>{message}</p> : null}

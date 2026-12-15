@@ -19,7 +19,7 @@ export function useMenuPlacement(ref: RefObject<HTMLDetailsElement | null>): voi
 
     const place = () => {
       if (!details.open) {
-        details.removeAttribute('data-placed');
+        delete details.dataset.placed;
         return;
       }
       const panel = details.querySelector<HTMLElement>('.ajm-menu__body');
@@ -35,7 +35,7 @@ export function useMenuPlacement(ref: RefObject<HTMLDetailsElement | null>): voi
 
       details.style.setProperty('--ajm-menu-left', `${Math.round(left)}px`);
       details.style.setProperty('--ajm-menu-top', `${Math.round(top)}px`);
-      details.setAttribute('data-placed', 'true');
+      details.dataset.placed = 'true';
     };
 
     details.addEventListener('toggle', place);

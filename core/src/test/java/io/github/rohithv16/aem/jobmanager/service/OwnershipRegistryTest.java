@@ -81,6 +81,50 @@ class OwnershipRegistryTest {
     }
 
     @Test
+    void specificityCountsLiteralCharactersAndRejectsNull() {
+        assertEquals(-1, OwnershipRegistry.specificity(null));
+        assertEquals(4, OwnershipRegistry.specificity("ab"));
+        assertEquals(5, OwnershipRegistry.specificity("ab*"));
+    }
+
+    @Test
+    void overlappingTreatsIdenticalAndOneSidedWildcardsAsOverlapsAndDistinctLiteralsAsDisjoint() {
+        assertTrue(OwnershipRegistry.overlapping("com/acme/*", "com/acme/*"));
+        assertFalse(OwnershipRegistry.overlapping("com/acme", "com/acme/x"));
+        assertTrue(OwnershipRegistry.overlapping("com/acme/*", "com/acme/payroll"));
+        assertTrue(OwnershipRegistry.overlapping("com/acme/payroll", "com/acme/*"));
+    }
+
+    @Test
+    void twoRulesOnTheSameSiteAreNeverAConflict() {
+        List<OwnershipRegistry.Rule> rules = List.of(
+                rule("finance", 0, "com/acme/*"),
+                new OwnershipRegistry.Rule("finance", "other", "", "", "", 0,
+                        List.of("com/acme/*")));
+        assertTrue(OwnershipRegistry.conflicts(rules).isEmpty());
+    }
+
+    @Test
+    void equalSpecificityRulesBreakTiesAlphabeticallyBySite() {
+        List<OwnershipRegistry.Rule> forward = List.of(
+                rule("alpha", 0, "com/acme/*"), rule("zeta", 0, "com/acme/*"));
+        List<OwnershipRegistry.Rule> reverse = List.of(
+                rule("zeta", 0, "com/acme/*"), rule("alpha", 0, "com/acme/*"));
+
+        assertEquals("alpha", OwnershipRegistry.resolve(forward, "com/acme/x").site());
+        assertEquals("alpha", OwnershipRegistry.resolve(reverse, "com/acme/x").site());
+    }
+
+    @Test
+    void aLessSpecificMatchingPatternDoesNotReplaceTheMoreSpecificOne() {
+        OwnershipRegistry.Rule rule = new OwnershipRegistry.Rule("finance", "owner", "", "", "", 0,
+                List.of("com/acme/*", "com/*"));
+
+        assertEquals("com/acme/*",
+                OwnershipRegistry.resolve(List.of(rule), "com/acme/x").matchedPattern());
+    }
+
+    @Test
     void platformOwnsUnownedOutOfTheBoxTopics() {
         OwnershipRegistry.Ownership platform = OwnershipRegistry.PLATFORM;
         assertEquals("platform", platform.site());
@@ -92,6 +136,6 @@ class OwnershipRegistryTest {
                 "an unowned application topic has no owner, which is not the same answer");
         OwnershipRegistry.Ownership owned = OwnershipRegistry.resolve(
                 List.of(rule("finance", 0, "com/acme/*")), "com/acme/x");
-        assertTrue(OwnershipRegistry.orPlatform(owned, true).site().equals("finance"));
+        assertEquals("finance", OwnershipRegistry.orPlatform(owned, true).site());
     }
 }

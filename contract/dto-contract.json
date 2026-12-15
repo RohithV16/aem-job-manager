@@ -221,6 +221,9 @@
         "records",
         "total",
         "truncated"
+      ],
+      "tsExtras": [
+        "generatedAt"
       ]
     },
     {

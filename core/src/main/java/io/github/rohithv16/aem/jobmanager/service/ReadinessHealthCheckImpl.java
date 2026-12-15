@@ -20,6 +20,7 @@ import java.util.List;
         "hc.tags=aem-job-manager",
         "hc.mbean.name=AEM Job Manager Readiness"
 })
+@SuppressWarnings("deprecation")
 public class ReadinessHealthCheckImpl implements ReadinessHealthCheck {
 
     @Reference

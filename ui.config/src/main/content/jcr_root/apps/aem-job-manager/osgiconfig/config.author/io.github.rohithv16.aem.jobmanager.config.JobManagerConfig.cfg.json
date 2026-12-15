@@ -1,16 +1,3 @@
 {
-  "topicPrefixes": [],
-  "topicMappings": [],
-  "viewerGroups": [],
-  "operatorGroups": [],
-  "adminGroups": [],
-  "readOnlyMode": true,
-  "blockWritesWhileImpersonating": true,
-  "allowOotbOperations": false,
-  "environmentId": "",
-  "environmentLabel": "",
-  "relayEnabled": true,
-  "relaySlackWebhookUrl": "",
-  "relayTeamsWebhookUrl": "",
-  "relayEmailRecipients": []
+  "blockWritesWhileImpersonating": true
 }
