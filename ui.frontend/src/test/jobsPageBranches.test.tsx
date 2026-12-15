@@ -139,7 +139,7 @@ interface HarnessProps {
   initialFilters?: Filters;
   initialJobId?: string | null;
   meta?: Meta;
-  shellMotion?: 'full' | 'subtle' | 'off';
+  shellMotion?: 'full' | 'off';
 }
 
 function Harness({
@@ -510,9 +510,13 @@ describe('a batch outcome the server describes result by result', () => {
     expect(notified).toContainEqual({
       tone: 'info', title: 'Submitting in batches', detail: '3 jobs in 2 requests of up to 2.',
     });
-    // Each request carries its own replay id so a retry replays only that batch.
-    expect(vi.mocked(postAction).mock.calls[0][4]).toEqual({ requestId: 'req-bulk:0' });
-    expect(vi.mocked(postAction).mock.calls[1][4]).toEqual({ requestId: 'req-bulk:1' });
+    // Each request carries its own valid UUID replay id so a retry replays only that batch.
+    const batchIds = vi.mocked(postAction).mock.calls.map((call) => call[4]?.requestId);
+    for (const id of batchIds) {
+      // The server's REQUEST_ID validator only accepts a real UUID.
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+    }
+    expect(new Set(batchIds).size).toBe(2);
     const outcome = notified.find((entry) => entry.title.includes('applied'));
     expect(outcome?.title).toContain('2 batches');
   });
@@ -572,6 +576,8 @@ describe('the confirm dialog’s copy for each action', () => {
     expect(within(dialog).getByText(/It is not queued until it fires/)).toBeInTheDocument();
 
     const at = within(dialog).getByLabelText(/Run at|when/i);
+    // The minimum is a local datetime-local value, not a UTC ISO slice.
+    expect(at).toHaveAttribute('min', expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/));
     const when = new Date(Date.now() + 3_600_000).toISOString().slice(0, 16);
     fireEvent.change(at, { target: { value: when } });
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'later tonight' } });
@@ -732,7 +738,7 @@ describe('lifecycle: first paint, polling and the return to the list', () => {
   it('returns focus to the row the job was opened from', async () => {
     const { container } = renderPage();
     await ready();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open details' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Open / })[0]);
 
     fireEvent.click(await screen.findByRole('button', { name: /Back to jobs/ }));
 

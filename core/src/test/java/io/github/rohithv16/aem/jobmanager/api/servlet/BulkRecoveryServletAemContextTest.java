@@ -116,6 +116,41 @@ class BulkRecoveryServletAemContextTest {
     }
 
     @Test
+    void aScheduleActionIs400BulkActionUnsupportedNot403() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "POST", Map.of(),
+                "{\"action\":\"SCHEDULE\",\"jobIds\":[\"job-1\"],\"reason\":\"later\"}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(400, response.getStatus(),
+                "SCHEDULE is a valid action but not a batchable one: 400, not a role refusal");
+        assertEquals(BulkRecoveryService.ACTION_UNSUPPORTED, errorCode(response));
+        verify(bulk, never()).start(any(), any(), anyString());
+    }
+
+    @Test
+    void bulkAuditMetadataUsesIdempotencyKeyNotTheServerRequestId() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "POST", Map.of(), body(2),
+                Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "corr-9"));
+
+        assertEquals(202, response.getStatus());
+        org.mockito.ArgumentCaptor<io.github.rohithv16.aem.jobmanager.audit.AuditEvent> events =
+                org.mockito.ArgumentCaptor.forClass(
+                        io.github.rohithv16.aem.jobmanager.audit.AuditEvent.class);
+        verify(console, org.mockito.Mockito.atLeastOnce()).record(events.capture());
+        io.github.rohithv16.aem.jobmanager.audit.AuditEvent started = events.getAllValues().stream()
+                .filter(event -> "OK".equals(event.outcome())).findFirst().orElseThrow();
+        assertEquals("recover-1", started.metadata().get("idempotencyKey"));
+        assertEquals("corr-9", started.metadata().get("requestId"),
+                "the client key must not clobber the server correlation id");
+    }
+
+    @Test
     void aViewerCannotStartABatch() throws Exception {
         when(console.capabilities(any())).thenReturn(viewer());
         BulkRecoveryServlet servlet = inject();
@@ -266,6 +301,21 @@ class BulkRecoveryServletAemContextTest {
     }
 
     @Test
+    void aCancelIsRefusedInReadOnlyModeBeforeAnythingIsRecordedOrCancelled() throws Exception {
+        when(console.capabilities(any())).thenReturn(readOnlyOperator());
+        BulkRecoveryServlet servlet = inject();
+
+        var response = invoke(servlet, "DELETE", Map.of("id", "1765670400000-a1b2c3"), null,
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(403, response.getStatus());
+        assertEquals(io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy.READ_ONLY,
+                errorCode(response));
+        verify(bulk, never()).cancel(anyString());
+        verify(console, never()).record(any());
+    }
+
+    @Test
     void cancellingAnUnknownBatchIsA404() throws Exception {
         BulkRecoveryServlet servlet = inject();
 
@@ -348,6 +398,11 @@ class BulkRecoveryServletAemContextTest {
     private static JobDtos.Capabilities operator() {
         return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
                 false, true);
+    }
+
+    private static JobDtos.Capabilities readOnlyOperator() {
+        return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+                true, false);
     }
 
     private static JobDtos.Capabilities viewer() {

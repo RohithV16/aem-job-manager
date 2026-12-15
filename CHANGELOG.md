@@ -2,6 +2,88 @@
 
 ## Unreleased
 
+### Changed — audit polish: phone placement, keyboard names, one layer each
+
+The console audit's remaining findings, closed together.
+
+- **Popovers stay on screen at phone widths.** Saved views rendered at `x = -103` on a 360 px
+  viewport, with "Save view" cut to a 5 px sliver. `useMenuPlacement` measures the trigger on open
+  and pins the panel inside the viewport; the rail becomes a drawer under 720 px instead of the
+  column that pushed the document 50 px sideways.
+- **Coarse pointers get 44 px targets** for icon buttons, dialog close, menu summaries and fields.
+- **A pressed count shows a check as well as its tint.** The tint alone was about 1.11:1 against the
+  unpressed surface, which is not a difference every eye can see (WCAG 1.4.1).
+- **The topics picker is a listbox again.** The search field and "All topics" are siblings of the
+  listbox, not children of it (axe `aria-required-children`); Escape returns focus to the trigger;
+  the search field has a name instead of relying on its placeholder.
+- **The command palette portals to `<body>`** inside the token-scoped wrapper, its backdrop is a
+  layer rather than a button wrapping the dialog (axe `nested-interactive`), its field shows a focus
+  ring, and closed it no longer maps and sorts every loaded job on each shell render.
+- **The dialog's job header is not a banner.** Embedded, it is a `div`; two `<header>` elements on
+  one page gave AT two indistinguishable banner landmarks. The detail tabs use a roving tabindex with
+  arrow/Home/End keys and only the selected tab claims `aria-controls`.
+- **Row controls say which job they act on** (`Stop Payments Import 1`, not `Stop job`), and the
+  select-all box reports its mixed state with `indeterminate`.
+- **The scroll handler does not read layout.** Two `getBoundingClientRect` calls per scroll event
+  became the IntersectionObserver's own answer; a resize re-measures once per frame. The liveness
+  line owns its 5 s tick instead of re-rendering the page.
+- **Early shells and the error boundary follow the saved theme**, so a dark-mode reload or a render
+  crash no longer flashes white.
+- **Dead stylesheet rules removed** (chart, triage, segments, issues, trends, footer, header, …):
+  `styles.css` is 5.0k lines and the shipped CSS 74 kB. The table's select-hit and progress-note
+  inline styles are gone; the stylesheet owns them.
+- **A row opens through a real button.** The job label in each row is now a button named for its
+  topic and short id; the row's own click and Enter stay as shortcuts.
+- **The shell is `inert` behind a modal.** `aria-modal` alone left the rail, topbar and table in the
+  accessibility tree; dialogs now take the shell out of it (reference-counted, so nested dialogs
+  restore it only when the last one closes). The elevation dialog portals to `<body>` like the other
+  overlays, so AEM's transformed layout panel can no longer contain it.
+- **Dark mode reaches the AEM header.** The chrome bridge covers `coral-shell-header`, and the header
+  text was measured at `rgb(200, 200, 200)` on the dark page background in a running SDK.
+- **No paint-bound animation on the poll path.** The row-change flash paints `background-color` on
+  the row instead of a `100vmax` inset shadow, and the indeterminate progress sweep slides one 24 px
+  tile with a transform instead of moving `background-position`.
+- **The refresh state left `App` state.** `statusStore` feeds the refresh button directly, so a poll
+  no longer re-renders the shell to change one icon's title. The secondary tables' column tracks
+  moved from inline JSX styles into `styles.css`.
+- **`docs/frontend.md`** records the px type ramp decision, the new `lib` modules and the portal
+  bridge; `e2e/visual.spec.ts` no longer masks two selectors that were removed with the previous UI
+  generation.
+
+### Fixed — Enable writes, saved views and bulk recovery never reached their servlet
+
+`ElevationServlet`, `ViewsServlet` and `BulkRecoveryServlet` declared their verbs as one
+comma-joined value (`"sling.servlet.methods=POST,DELETE"`). Sling reads that property as a
+`String[]` and never splits a value, so `POST,DELETE` is a verb literally named `POST,DELETE`: the
+servlets matched neither verb and the servlet was never registered for the resource type. A POST to
+`/api/elevation` fell through to Sling's default POST servlet, which answered `200 Content modified`
+and wrote a node under `/apps/…/api/elevation` — so an administrator pressing **Enable writes** got
+a success-shaped HTML page instead of a grant, and the console stayed read-only.
+
+- All three now declare one `sling.servlet.methods` entry per verb (as `QuarantineServlet` already did).
+- `ServletHarness.matches` no longer splits a single string on commas — it matches the way Sling
+  does, which is what would have caught this: with the old harness all 20 `ViewsServlet` tests pass
+  on a servlet the container never registers.
+- `ArchitectureRulesTest.servlet_methods_are_one_property_per_verb` fails the build on any
+  comma-joined methods value.
+- `docs/adding-an-api-endpoint.md` no longer claims both forms work.
+
+### Fixed — the collapsed rail crushed its own icons
+
+`.ajm-rail__item svg` had no `flex: none`, and the count pill beside it (`visibility: hidden`, so
+still laid out at ~34 px) plus the 9 px gap did not fit the 39 px row a collapsed rail leaves. The
+icons were squeezed to 0 px: the active item painted as an empty accent box and the rest as specks.
+The count is now `display: none` when collapsed, the icon column is `flex: none`, and the collapsed
+rows centre the icon by a 12 px inset (the label is still laid out while it fades, and its
+`flex: 1` would eat an `auto` margin). The header toggle centres the same way. Both insets ride the
+rail's 240 ms `flex-basis` glide. Rail buttons also carry `aria-label`: collapsed, the visible label
+is `display: none`, so the accessible name was hanging off `title`.
+
+### Fixed — Saved views carried two chevrons
+
+The topbar summary still rendered the old `.ajm-menu__chev` span (a 6 px CSS-drawn chevron) beside
+the lucide chevron every summary now has. The span and its rule are gone.
+
 ### Changed — one chevron for every dropdown
 
 The dropdown triggers disagreed with each other: the Topics picker had a 14 px chevron, the job

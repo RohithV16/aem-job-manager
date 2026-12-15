@@ -5,6 +5,7 @@ import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
+import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.SharedViewStore;
@@ -40,7 +41,9 @@ import java.util.Map;
  */
 @Component(service = Servlet.class, property = {
         "sling.servlet.resourceTypes=" + ApiResources.VIEWS,
-        "sling.servlet.methods=GET,POST,DELETE",
+        "sling.servlet.methods=GET",
+        "sling.servlet.methods=POST",
+        "sling.servlet.methods=DELETE",
         "sling.servlet.extensions=json",
         "sling.servlet.description=AEM Job Manager - team-wide saved views"
 })
@@ -82,6 +85,10 @@ public class ViewsServlet extends ApiServlet {
             context.requireWriteTier();
             RequestGuard.requirePost(request);
             requireOperator(capabilities);
+            if (!capabilities.writable()) {
+                throw new ApiException(403, JobActionPolicy.READ_ONLY,
+                        "The console is in read-only mode. Shared views cannot be changed.");
+            }
             Map<String, Object> payload = ApiSupport.readPayload(request);
             String id = string(payload.get("id"));
             String name = string(payload.get("name"));
@@ -144,6 +151,10 @@ public class ViewsServlet extends ApiServlet {
             // A body-less write has no JSON content type to check, so it uses the CSRF/origin guard.
             RequestGuard.requireWrite(request);
             requireOperator(capabilities);
+            if (!capabilities.writable()) {
+                throw new ApiException(403, JobActionPolicy.READ_ONLY,
+                        "The console is in read-only mode. Shared views cannot be changed.");
+            }
             String id = param(request, "id", null);
             if (id == null) {
                 throw new ApiException(400, "VIEW_ID_REQUIRED", "A view id is required.");

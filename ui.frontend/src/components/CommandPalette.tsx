@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useInertBackground } from '../lib/useInertBackground';
 import { Search } from 'lucide-react';
 import type { Job } from '../api/types';
 import {
@@ -49,6 +50,7 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const searchSequence = useRef(0);
+  useInertBackground(open);
 
   // F3.6: a query is answered by the server against every scope, not just the rows on screen.
   // The debounce keeps a fast typist from issuing one request per keystroke, and aborting the
@@ -88,6 +90,9 @@ export function CommandPalette({
   }, [open, query, onSearchJobs]);
 
   const mergedJobs = useMemo(() => {
+    // Closed, the palette costs its hooks and nothing else: this used to map every loaded job and
+    // sort the whole set on each shell render.
+    if (!open) return [];
     if (!query.trim()) return jobs;
     // The server answer wins; the loaded rows fill in anything it did not return (for example
     // an older instance where the query is ignored). Dedupe by id so a job appears once.
@@ -99,7 +104,7 @@ export function CommandPalette({
       merged.push(job);
     }
     return merged;
-  }, [jobs, query, remoteJobs]);
+  }, [jobs, open, query, remoteJobs]);
 
   const entries = useMemo(
     () => [...commands, ...jobEntries(mergedJobs, onOpenJob)],
@@ -157,17 +162,15 @@ export function CommandPalette({
   };
 
   if (!open) return null;
-  const host = document.querySelector('.ajm-shell');
-  if (!host) return null;
+  // Portalled to <body>, like the job dialog: AEM's layout panel carries a transform, which turns
+  // `position: fixed` into a box inside the panel, and the overlay has to clear the AEM header.
+  const host = document.body;
 
   return createPortal(
-    <button
-      type="button"
-      className="ajm-palette-backdrop"
-      aria-label="Close the command palette"
-      onMouseDown={onClose}
-      tabIndex={-1}
-    >
+    <div className="ajm-portal ajm-portal--bare">
+    {/* A layer, not a button: wrapping the dialog in a button made the dialog and its combobox
+        children of a "close" control (axe: nested-interactive). */}
+    <div className="ajm-palette-backdrop" role="presentation" onMouseDown={onClose}>
       <div
         className="ajm-palette"
         role="dialog"
@@ -177,6 +180,7 @@ export function CommandPalette({
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="ajm-palette__field">
+          <span className="ajm-sr-only">Search commands and jobs</span>
           <Search size={15} aria-hidden="true" />
           <input
             ref={inputRef}
@@ -235,7 +239,8 @@ export function CommandPalette({
           </span>
         </p>
       </div>
-    </button>,
+    </div>
+    </div>,
     host,
   );
 }

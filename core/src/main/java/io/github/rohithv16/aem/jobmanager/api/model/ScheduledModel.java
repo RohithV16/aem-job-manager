@@ -66,7 +66,7 @@ public class ScheduledModel {
             // requireView, not capabilities(): the IMS org binding lives in that helper, and a model
             // that reaches past it serves a denied caller. Same directive as the list exporter.
             JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
-            JobDtos.ScheduledPage page = scheduled.listPage();
+            JobDtos.ScheduledPage page = scheduled.listPage(capabilities.topicPrefixes());
             List<JobDtos.ScheduledJob> items = page.items();
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("items", items);

@@ -85,6 +85,31 @@ class AuditJobsAndSinkTest {
     }
 
     @Test
+    void retentionRecordsAPurgeAuditEvent() throws Exception {
+        AuditRetentionTask task = new AuditRetentionTask();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(audit.purge(90, "retention-task")).thenReturn(
+                new JobDtos.PurgeOutcome(2, 40L, 1));
+        inject(task, "auditService", audit);
+        inject(task, "settings", settings);
+
+        task.run();
+
+        org.mockito.ArgumentCaptor<AuditEvent> event =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(audit).record(event.capture());
+        assertEquals("PURGE", event.getValue().action());
+        assertEquals("retention-task", event.getValue().actor());
+        assertEquals("PARTIAL", event.getValue().outcome());
+        assertEquals("90", event.getValue().metadata().get("days"));
+        assertEquals("2", event.getValue().metadata().get("buckets"));
+        assertEquals("40", event.getValue().metadata().get("records"));
+        assertEquals("1", event.getValue().metadata().get("failed"));
+    }
+
+    @Test
     void aRetentionFailureIsLoggedNotThrown() throws Exception {
         AuditRetentionTask task = new AuditRetentionTask();
         AuditService audit = mock(AuditService.class);

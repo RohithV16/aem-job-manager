@@ -297,4 +297,25 @@ describe('the route keeps the address bar honest', () => {
     expect(window.location.search).not.toContain('job=');
     back.mockRestore();
   });
+
+  it('seeds state from the legacy-link migration instead of discarding its result', () => {
+    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html?state=FAILED&range=7d#/audit');
+
+    const { result } = renderHook(() => useRoute());
+
+    expect(result.current.route.tab).toBe('audit');
+    expect(result.current.route.filters.states).toEqual(['FAILED']);
+    expect(result.current.route.filters.range).toBe('7d');
+    expect(window.location.search).toBe('');
+    expect(window.location.hash).toBe('');
+  });
+
+  it('honours a hand-edited #/tab fragment and strips it', () => {
+    const { result } = renderHook(() => useRoute());
+    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html#/about');
+    act(() => { window.dispatchEvent(new HashChangeEvent('hashchange')); });
+
+    expect(result.current.route.tab).toBe('about');
+    expect(window.location.hash).toBe('');
+  });
 });

@@ -29,6 +29,16 @@ import java.util.Map;
  */
 public abstract class ApiServlet extends SlingAllMethodsServlet {
 
+    @Override
+    public void service(SlingHttpServletRequest request, SlingHttpServletResponse response)
+            throws ServletException, IOException {
+        // F6.2: the request filter establishes the correlation id for the whole console API tree;
+        // this begin stays as an idempotent fallback for direct dispatches (and tests) so every
+        // write audit row and the response header carry it even when a guard refuses the request.
+        RequestCorrelation.begin(request, response);
+        super.service(request, response);
+    }
+
     protected JobDtos.Capabilities requireView(SlingHttpServletRequest request, ConsoleContext context) {
         return ApiSupport.requireView(request, context);
     }

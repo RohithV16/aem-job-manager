@@ -36,7 +36,7 @@ All of it is OSGi configuration on the **AEM Job Manager** factory configuration
 | `relayEmailRecipients` | `[]` | **The default channel.** Any non-empty list enables email |
 | `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; empty disables Slack |
 | `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; empty disables Teams |
-| `relayConsoleUrl` | `""` | Absolute console URL used in the "Open:" line; derived from the request when empty |
+| `relayConsoleUrl` | `""` | Absolute console URL used in the "Open:" line; when blank the link is omitted from notifications and the readiness report shows a `WARN` |
 
 Email needs no webhook and no extra service: it goes through the platform's Day CQ Mail Service
 (`MessageGatewayService`), so the From address and SMTP connection are that service's configuration,

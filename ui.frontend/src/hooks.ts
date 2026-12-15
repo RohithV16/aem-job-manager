@@ -17,6 +17,7 @@ import {
   purgeAudit,
   redrive,
   resolveJobWindow,
+  REQUEST_TIMEOUT_MS,
   type AuditParams,
   type JobQueryParams,
 } from './api/client';
@@ -72,6 +73,21 @@ export function useDiagnostics(enabled: boolean) {
     enabled,
     staleTime: 10_000,
     retry: 0,
+  });
+}
+
+/** Bound one poll request so a fetch that never settles cannot hold the poll lock forever. */
+function withPollTimeout<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error('The poll timed out.'));
+    }, REQUEST_TIMEOUT_MS);
+  });
+  return Promise.race([task(controller.signal), timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
   });
 }
 
@@ -155,8 +171,11 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
   useEffect(() => {
     if (autoRefresh <= 0 || pages.length === 0) return undefined;
     const intervalMs = (busy > 0 ? Math.min(autoRefresh, 5) : autoRefresh) * 1000;
+    let failures = 0;
+    let nextAttempt = 0;
     const tick = async () => {
       if (document.hidden || pollRef.current) return;
+      if (Date.now() < nextAttempt) return;
       const old = queryClient.getQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey);
       if (!old?.pages.length) return;
       const pageParams = old.pageParams;
@@ -173,10 +192,12 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
       const request = refetchSelectedPages(
         pageParams,
         old.pages,
-        (cursor) => fetchJobs({ ...windowed, cursor }),
+        (cursor) => withPollTimeout((signal) => fetchJobs({ ...windowed, cursor }, signal)),
         indices,
       )
         .then((refreshed) => {
+          failures = 0;
+          nextAttempt = 0;
           let applied = false;
           queryClient.setQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey, (current) => {
             // A newer load (a page, a filter change) replaced the chain while this poll ran: its
@@ -187,7 +208,12 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
           });
           if (applied && refreshed.expired) setCursorReset({ from: 'poll', at: Date.now() });
         })
-        .catch(() => undefined)
+        .catch(() => {
+          // A failed poll backs off (3 s, 6 s, 12 s … up to a minute) instead of retrying on the
+          // next tick with the same broken connection.
+          failures += 1;
+          nextAttempt = Date.now() + Math.min(60_000, 3 * 2 ** (failures - 1));
+        })
         .finally(() => {
           pollRef.current = null;
         });

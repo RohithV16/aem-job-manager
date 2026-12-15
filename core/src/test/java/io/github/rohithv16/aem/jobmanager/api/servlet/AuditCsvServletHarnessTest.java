@@ -8,6 +8,7 @@ import io.github.rohithv16.aem.jobmanager.security.Identity;
 
 import io.github.rohithv16.aem.jobmanager.audit.AuditQuery;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
@@ -91,6 +92,22 @@ class AuditCsvServletHarnessTest {
 
         assertEquals("true", response.getHeader("X-Audit-Truncated"));
         assertEquals("12000", response.getHeader("X-Audit-Total-Records"));
+    }
+
+    @Test
+    void aStoreFailureAnswers503WithTheEnvelope() throws Exception {
+        when(audit.query(any(AuditQuery.class)))
+                .thenThrow(new AuditUnavailableException("store down"));
+        Resource resource = context.create().resource(
+                "/content/aem-job-manager/dashboard/jcr:content/api/audit-failed",
+                "sling:resourceType", ApiResources.AUDIT);
+
+        var response = ServletHarness.invoke(context, resource, "GET", "csv");
+
+        assertEquals(503, response.getStatus());
+        assertTrue(response.getOutputAsString().contains("AUDIT_UNAVAILABLE"),
+                response.getOutputAsString());
+        assertTrue(response.getHeader("Cache-Control").contains("no-store"));
     }
 
     @Test

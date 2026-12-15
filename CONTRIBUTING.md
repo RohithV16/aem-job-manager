@@ -2,9 +2,9 @@
 
 ## Before you start
 
-Read [docs/development.md](docs/development.md). It has the toolchain (JDK 25, Maven 3.9+), the
-offline build command, the local SDK setup, the deploy profiles and the frontend loop. This file
-only covers what a change has to satisfy before it can merge.
+Read [docs/development.md](docs/development.md). It has the toolchain (JDK 21; JDK 25 also accepted,
+Maven 3.9+), the offline build command, the local SDK setup, the deploy profiles and the frontend
+loop. This file only covers what a change has to satisfy before it can merge.
 
 ## The command that must pass
 
@@ -25,9 +25,10 @@ One thing it does not do: apply the Vitest coverage thresholds. The reactor runs
 cd ui.frontend && npm run typecheck && npm run test:coverage
 ```
 
-`.github/workflows/release.yml` runs exactly that pair. The pull-request workflow
-(`sonarcloud.yml`) runs `mvn verify` only, so a coverage regression can reach `main` if you skip this
-locally.
+`.github/workflows/release.yml` runs exactly that pair. The analysis workflow
+(`sonarcloud.yml`) runs on pull requests, pushes to `main` and manual dispatches; the pull-request
+run is the gate, while the `main` run keeps Sonar's default-branch status current. A coverage
+regression can still reach `main` if you skip this locally.
 
 `scripts/release-gate.sh --stage build` is the stricter Java gate: it fails on any analyser warning.
 `--stage verify` adds the frontend coverage run and the contract fixture check. Both are release
@@ -146,11 +147,13 @@ entries; fill it in rather than deleting the sections.
 - Dispatcher changes (`dispatcher/`) need an explicit note: they are deployed by their own pipeline
   step and are not in the `all` package.
 
-CI on a pull request: `.github/workflows/sonarcloud.yml` runs `mvn verify` with the Sonar analysis
-and uploads the `all` package as an artifact. It does not run Playwright, axe or the visual specs.
+CI on a pull request: `.github/workflows/sonarcloud.yml` runs on pull requests, pushes to `main` and
+manual dispatches, executes `mvn verify` with the Sonar analysis, and uploads the `all` package as an
+artifact. It does not run Playwright, axe or the visual specs.
 `.github/workflows/release.yml` is manual (`workflow_dispatch` with a `bump` input) and
-`.github/workflows/deploy-site.yml` publishes `site/` to Vercel on a push to `main`. Do not add a
-second full build to a push; the release pipeline gates every commit it pushes.
+`.github/workflows/deploy-site.yml` publishes `site/` to Vercel on a push to `main`. The `main`
+branch is analysed after a merge so the Sonar main-branch quality gate stays current; do not add a
+second plain full-build workflow.
 
 ## Do not
 

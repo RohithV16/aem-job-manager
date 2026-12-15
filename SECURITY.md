@@ -45,19 +45,26 @@ something is a vulnerability.
 - **Writes are off until you turn them on.** `readOnlyMode` defaults to `true` and every write path
   consults the effective write mode, not the role alone. The shipped state cannot stop, retry,
   remove or requeue anything.
-- **Five service users, split by capability.** `aem-job-manager-read` reads ownership, profiles and
-  the instance registry; `-write` reads and writes `requests`, `elevation`, `quarantine`, `metrics`
-  and `instances`; `-audit` is append-only on `/var/aem-job-manager/audit` and is denied
-  `jcr:removeNode` and `jcr:removeChildNodes`; `-retention` owns the deletion paths the nightly
-  retention task needs (expired buckets) and is not reachable from any
-  record-writing code path; `-service` is the legacy single user kept so an in-flight upgrade still
-  resolves. The write user can neither read nor write the audit tree, and the read user is denied
-  every write.
+- **Four service users, split by capability.** `aem-job-manager-read` reads ownership, profiles and
+  the instance registry; `aem-job-manager-write` reads and writes `requests`, `bulk`, `elevation`,
+  `quarantine`, `metrics`, `instances` and `/conf/aem-job-manager/views`; `aem-job-manager-audit` is
+  append-only on `/var/aem-job-manager/audit` and is denied `jcr:removeNode` and
+  `jcr:removeChildNodes`; `aem-job-manager-retention` owns the deletion paths the nightly retention
+  task needs (expired buckets) and is not reachable from any record-writing code path. There is no
+  legacy `-service` mapping: a blank or unknown subservice fails closed rather than falling back.
+  The write user can neither read nor write the audit tree, and the read user is denied every write.
+- **Impersonation is recorded, not hidden.** AEM's IMS handler may forward an impersonator claim
+  (`x-ims-impersonator`); every audit row then records `authenticatedAs`, `effectiveUser` and an
+  `actor` of `<impersonator> as <effectiveUser>`. `blockWritesWhileImpersonating` (OSGi; annotation
+  default `false`, but the shipped `config.author` configuration sets it to `true`) makes an
+  impersonated session read-only.
 - **Elevation is time-boxed and attributed.** An administrator can lift `readOnlyMode` with
-  `POST …/api/elevation` for a bounded window (minimum 5 minutes, clamped to
-  `min(240, maxElevationMinutes)`, default 120). The request requires a reason and an optional
-  ticket; grant, revoke and expiry are audited, and the grant id is copied into the audit metadata
-  of every write made while it is live. `allowElevation: false` makes read-only a hard lock.
+  `POST …/api/elevation` for a bounded window (minimum 5 minutes, hard maximum 240 minutes; the
+  build fixes the ceiling at 120 minutes — `maxElevationMinutes` is not an OSGi setting). The
+  request requires a reason and an optional ticket; grant, revoke and expiry are audited, and the
+  grant id is copied into the audit metadata of every write made while it is live. Early revoke
+  writes `revokedAt` (the audit row names the revoking user) and audits `ELEVATION` INTENT/OK.
+  `allowElevation: false` makes read-only a hard lock.
 - **Every write is guarded twice.** AEM's Granite CSRF filter is the enforcing control; each write
   endpoint additionally calls `RequestGuard`, which rejects a request without a `CSRF-Token` header,
   enforces same-origin, requires `application/json` on POST and caps the body at 16 KB. Roles are
@@ -76,28 +83,40 @@ something is a vulnerability.
 These are deployment responsibilities, not defects. The console cannot fix them from inside the
 bundle.
 
-**The dispatcher must deny the console subtree.** The console's API is ordinary
-`.model.json` under the console page, and the stock AEMaaCS filter set allows exactly that shape
+**The dispatcher must deny the console subtree.** The console is installed under
+`/apps/aem-job-manager/content/dashboard`, and its API is ordinary `.model.json` under that page;
+the stock AEMaaCS filter set allows exactly that shape
 (`/0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }`). A dispatcher
 that is not told otherwise will serve job data, topic names, KPI counters and the audit trail
 through the CDN. Copy `dispatcher/src/conf.dispatcher.d/filters/ajm_filters.any` into your dispatcher
-configuration and include it **before** `default_filters.any`; the fragment is not part of the AEM
-content package and the `dispatcher/` module is `packaging=pom`, so adding the module to your reactor
-protects nothing by itself. See `dispatcher/README.md`.
+configuration and include it **before** `default_filters.any`; the fragment denies
+`/apps/aem-job-manager/**`, the `/apps/**/jcr:content/api/**` JSON-export shape and the legacy
+`/content` paths. It is not part of the AEM content package and the `dispatcher/` module is
+`packaging=pom`, so adding the module to your reactor protects nothing by itself. See
+`dispatcher/README.md`.
 
 Verify anonymity from outside AEM — a CI job or a synthetic check curling the Dispatcher URL, not
-this bundle probing its own public URL. Expect a login redirect or a 401/403 for an unauthenticated
-request; a `2xx` means the API is being served anonymously. An Author JVM behind IMS, a VPN or
-egress rules cannot prove anything about the edge, which is why the console has no probe of its own.
+this bundle probing its own public URL:
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  "https://www.example.com/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json"
+```
+
+Expect a login redirect or a 401/403 for an unauthenticated request; a `2xx` means the API is being
+served anonymously. An Author JVM behind IMS, a VPN or egress rules cannot prove anything about the
+edge, which is why the console has no probe of its own.
 
 **IMS header trust is opt-in and off by default.** `allowedImsOrg` (with optional
 `allowedEmailDomains`) binds the console to an IMS organisation claim when set: a mismatched claim is
-`403 IMS_ORG_DENIED` and a missing claim is `403 IMS_CLAIM_MISSING` unless `allowImsBypass` is on.
-It is empty by default, which means the binding is **not enforced**. The claim is read from request
-headers (`x-ims-org`, `x-ims-email`, `x-ims-impersonator`); that is only sound when your edge strips
-client-supplied copies of those headers. A request that reaches AEM directly can set them. Leave the
-binding off where you cannot guarantee the edge behaviour, and do not treat it as authentication —
-AEM's own authentication is the control.
+`403 IMS_ORG_DENIED` and a missing claim is `403 IMS_CLAIM_MISSING`. `allowImsBypass` is a fixed
+`false` in this build (it is not an OSGi setting), so there is no bypass switch. `allowedImsOrg` is
+empty by default, which means the binding is **not enforced**. The claim is read from the fixed
+request headers (`x-ims-org`, `x-ims-email`, `x-ims-impersonator` — the header names are constants,
+not configuration); that is only sound when your edge strips client-supplied copies of those
+headers. A request that reaches AEM directly can set them. Leave the binding off where you cannot
+guarantee the edge behaviour, and do not treat it as authentication — AEM's own authentication is
+the control.
 
 **A viewer can read job payloads.** The detail view and exporters expose job properties to anyone
 with the viewer role. Do not put credentials or personal data in Sling job properties.

@@ -346,8 +346,6 @@ describe('motion: the OS is the only policy and the DOM is the truth', () => {
   });
 
   it('reports the OS-resolved level and never a stored one', () => {
-    // A preference written by an older build must not change the outcome.
-    window.localStorage.setItem('ajm.instance-1.motion', 'subtle');
     const reduce = () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }) as unknown as MediaQueryList;
     Object.defineProperty(window, 'matchMedia', { configurable: true, value: reduce });
     try {

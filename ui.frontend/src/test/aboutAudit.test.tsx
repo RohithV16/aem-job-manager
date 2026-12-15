@@ -399,6 +399,21 @@ describe('Audit: the trail itself', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('hides the purge control when the role or console cannot purge', async () => {
+    const { unmount } = renderAudit(meta({
+      capabilities: { ...capabilities, canPurgeAudit: false },
+    }));
+    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /Purge retention/ })).toBeNull();
+    unmount();
+
+    renderAudit(meta({
+      capabilities: { ...capabilities, writable: false, readOnlyMode: true },
+    }));
+    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /Purge retention/ })).toBeNull();
+  });
+
   it('reports a refused purge and keeps the dialog open', async () => {
     vi.mocked(purgeAudit).mockRejectedValue(new Error('Purge is disabled here.'));
     renderAudit();

@@ -28,6 +28,8 @@ import java.util.Map;
 public final class Identity {
 
     private static final Logger LOG = LoggerFactory.getLogger(Identity.class);
+    /** Claim headers are bounded before they are stored or stamped into an audit row. */
+    static final int MAX_CLAIM_LENGTH = 200;
     private static final Identity NONE = new Identity(null, null, null, null, null, false, false);
 
     private final String effectiveUser;
@@ -64,9 +66,9 @@ public final class Identity {
     public static Identity of(String effectiveUser, String orgClaim, String emailClaim,
                               String impersonatorClaim) {
         String effective = blank(effectiveUser) ? "unknown" : effectiveUser.trim();
-        String email = trimToNull(emailClaim);
-        String org = trimToNull(orgClaim);
-        String actor = trimToNull(impersonatorClaim);
+        String email = sanitizeClaim(emailClaim);
+        String org = sanitizeClaim(orgClaim);
+        String actor = sanitizeClaim(impersonatorClaim);
         // A claim that names the effective user is not impersonation; it is the same principal.
         boolean impersonating = actor != null && !actor.equalsIgnoreCase(effective);
         String authenticated = email != null ? email : effective;
@@ -232,7 +234,14 @@ public final class Identity {
                             + "environment.");
         }
         String email = identity.imsEmail();
-        if (email != null && !settings.allowedEmailDomains().isEmpty()) {
+        if (!settings.allowedEmailDomains().isEmpty()) {
+            if (email == null || email.isBlank()) {
+                // SEC: a configured domain allowlist is fail-closed; a missing email claim must
+                // not skip the check and admit every domain.
+                return Binding.deny("IMS_CLAIM_MISSING",
+                        "This console is bound to an IMS organisation with an email domain allowlist, "
+                                + "and the request carried no IMS email claim. Sign in through IMS.");
+            }
             String domain = domain(email);
             boolean allowed = domain != null && settings.allowedEmailDomains().stream()
                     .anyMatch(candidate -> candidate.equalsIgnoreCase(domain));
@@ -277,12 +286,21 @@ public final class Identity {
         }
     }
 
-    private static String trimToNull(String value) {
+    /**
+     * SEC-03: header values are attacker-influenced when the edge does not strip them. Control
+     * characters are removed (so a header cannot forge a newline in an audit row or log line) and
+     * the value is capped before it is stored or stamped.
+     */
+    static String sanitizeClaim(String value) {
         if (value == null) {
             return null;
         }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        String cleaned = value.replaceAll("\\p{Cntrl}", "").trim();
+        if (cleaned.isEmpty()) {
+            return null;
+        }
+        return cleaned.length() > MAX_CLAIM_LENGTH
+                ? cleaned.substring(0, MAX_CLAIM_LENGTH) : cleaned;
     }
 
     private static boolean blank(String value) {

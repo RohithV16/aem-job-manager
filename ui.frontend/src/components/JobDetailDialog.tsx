@@ -1,7 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useInertBackground } from '../lib/useInertBackground';
 import { Maximize2, X } from 'lucide-react';
-import { closeOpenDisclosure } from '../lib/keyboard';
+import { closeOpenDisclosure, dialogIsOpen } from '../lib/keyboard';
 
 /**
  * The job popup: the same detail component the route renders, over the list it was opened from.
@@ -27,6 +28,8 @@ export function JobDetailDialog({
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
+  // Mounted only while open, so it is always the modal in front.
+  useInertBackground(true);
 
   useEffect(() => {
     opener.current = document.activeElement;
@@ -41,9 +44,9 @@ export function JobDetailDialog({
       // The detail page's own handler runs first (child effects mount before the parent's) and
       // claims Escape when it closed a menu; do not close the popup on the same press.
       if (event.defaultPrevented) return;
-      // A confirm dialog opened from the popup owns the keyboard: it renders above this one and
-      // traps its own focus, so Escape must close it rather than the popup underneath.
-      if (document.querySelector('.ajm-modal[role="dialog"][aria-modal="true"]')) return;
+      // A confirm dialog or the command palette opened from the popup owns the keyboard: it
+      // renders above this one, so Escape must close it rather than the popup underneath.
+      if (dialogIsOpen(document, panel.current)) return;
       if (event.key === 'Escape') {
         if (closeOpenDisclosure(panel.current)) {
           event.stopPropagation();

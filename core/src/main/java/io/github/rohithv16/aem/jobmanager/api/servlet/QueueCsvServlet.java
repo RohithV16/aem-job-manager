@@ -5,7 +5,10 @@ import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
 import io.github.rohithv16.aem.jobmanager.api.support.Csv;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.service.QueueBoardScoping;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
+import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.osgi.service.component.annotations.Component;
@@ -42,13 +45,17 @@ public class QueueCsvServlet extends ApiServlet {
     @Reference
     private QueueHealthService queues;
 
+    @Reference
+    private TopicCatalog catalog;
+
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
             throws ServletException, IOException {
         try {
-            requireView(request, context);
+            JobDtos.Capabilities capabilities = requireView(request, context);
             noStore(response);
-            QueueHealthService.Board board = queues.board();
+            QueueHealthService.Board board = QueueBoardScoping.scope(queues.board(), capabilities,
+                    catalog);
             response.setStatus(200);
             response.setCharacterEncoding("UTF-8");
             response.setContentType("text/csv; charset=utf-8");

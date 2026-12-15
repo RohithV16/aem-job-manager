@@ -50,6 +50,23 @@ class AuditRequestTest {
     }
 
     @Test
+    void aTabOrCarriageReturnPrefixedCellIsNeutralisedLikeTheSharedCsvWriter() throws Exception {
+        SlingHttpServletResponse response = mock(SlingHttpServletResponse.class);
+        StringWriter body = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(body));
+        JobDtos.AuditRecord tab = new JobDtos.AuditRecord("r1", 1000L, "STOP", "admin", "admin",
+                "job-1", "com/acme/x", "OK", "\t=cmd", "127.0.0.1", "junit", 5L, Map.of());
+        JobDtos.AuditRecord cr = new JobDtos.AuditRecord("r2", 1001L, "STOP", "admin", "admin",
+                "job-2", "com/acme/x", "OK", "\r=1+1", "127.0.0.1", "junit", 5L, Map.of());
+
+        AuditRequest.writeCsv(response, new JobDtos.AuditPage(List.of(tab, cr), 2, false), "prod");
+
+        String csv = body.toString();
+        assertTrue(csv.contains("'\t=cmd"), csv);
+        assertTrue(csv.contains("\"'\r=1+1\""), csv);
+    }
+
+    @Test
     void theFileNameAndEachRowCarryTheStamp() throws Exception {
         SlingHttpServletResponse response = mock(SlingHttpServletResponse.class);
         StringWriter body = new StringWriter();

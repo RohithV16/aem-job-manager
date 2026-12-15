@@ -66,10 +66,14 @@ pipeline silently does nothing.
 
 ## Release
 
-`.github/workflows/release.yml` publishes the `all` package on a `v*.*.*` tag (or a manual dispatch
-naming a tag). It runs the full gate first, refuses to release when the tag and the POM version
-disagree or the version is a `SNAPSHOT`, verifies that all three deployables are **embedded** in the
-zip (not merely referenced), writes `SHA256SUMS`, and attaches both to the GitHub release.
+`.github/workflows/release.yml` is a **manual** `workflow_dispatch` with a `bump` input (`patch`,
+`minor`, `major`) relative to the last `v*` tag. It runs the full gate first, computes the next
+version, moves every POM with `mvn versions:set`, builds (staging on Maven Central when credentials
+exist), verifies that all three deployables are **embedded** in the `all` zip (not merely
+referenced), writes `SHA256SUMS`, commits and tags the release, attaches the `all` zip and
+`SHA256SUMS` to the GitHub Release, then commits the next `-SNAPSHOT` version to `main`. It refuses
+a tag that already exists; there is no separate tag/POM disagreement gate because the workflow
+derives the version itself from the last tag and the POM.
 
 `scripts/sonar.sh` re-publishes the static-analysis and coverage figures to a local SonarQube; it
 passes absolute report paths because Sonar resolves this repository as a multi-module project and

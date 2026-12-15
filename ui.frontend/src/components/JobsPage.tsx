@@ -22,7 +22,7 @@ import type {
   Topic,
 } from '../api/types';
 import { ACTION_LABEL, ACTION_VERB, capabilityAllows, reasonLabel } from '../lib/actions';
-import { bulkStatus, cancelBulk, newRequestId, startBulk } from '../api/client';
+import { batchRequestId, bulkStatus, cancelBulk, newRequestId, startBulk } from '../api/client';
 import { bulkPollIsTerminal, isTerminalBulk, mergeBulkStatus } from '../lib/bulk';
 import {
   EMPTY_SELECTION,
@@ -39,7 +39,7 @@ import {
 import type { Filters } from '../lib/urlState';
 import { toggleState } from '../lib/filters';
 import { jobQueryFor } from '../lib/query';
-import { formatDate, shortId, stateLabel } from '../lib/format';
+import { formatDate, localDateTimeInput, shortId, stateLabel } from '../lib/format';
 import { captureTableReturn, returnFocusTarget, type TableReturn } from '../lib/route';
 import {
   useCancelSchedule,
@@ -369,19 +369,8 @@ export function JobsPage({
     return () => window.clearTimeout(timer);
   }, [feed.isFetching, feed.isLoadingMore, settleKey]);
 
-  /**
-   * F21: "is this view live?" used to be answerable only from the refresh icon's `title` and a
-   * cadence buried in Preferences. The list header now says how old the rows are and how often they
-   * are re-read. The age has to keep moving when auto-refresh is off, or the line would keep saying
-   * "12s" for hours, so a slow tick re-renders it — it carries no value of its own.
-   */
-  const [, ageTick] = useReducer((value: number) => value + 1, 0);
-  useEffect(() => {
-    const timer = window.setInterval(ageTick, 5000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const liveness = livenessText(data?.generatedAt, autoRefresh);
-  const livenessStale = isPastSlo(data?.generatedAt, autoRefresh);
+  /* F21: the liveness line owns its own 5 s tick (see `<Liveness>`); the page does not re-render
+     for it. */
   /** F1: the heading is worded from the filters that produced the rows, not from a constant. */
   const headingCount = data ? countLabel(matching, filters.states) : 'Jobs';
   const headingScope = data ? headingClauses(filters, meta.topics).join(' · ') : '';
@@ -632,7 +621,7 @@ export function JobsPage({
 
   const settleBatch = useCallback((next: BulkStatus) => {
     if (!isTerminalBulk(next.status)) return;
-    notify(next.status === 'FAILED' ? 'error' : 'info',
+    notify(next.status === 'FAILED' || next.status === 'ABANDONED' ? 'error' : 'info',
       `Background recovery ${next.status.toLowerCase()}`,
       next.message ?? `${next.processed} of ${next.total} processed.`);
     invalidateAfterBatch();
@@ -835,11 +824,12 @@ export function JobsPage({
       const responses: ActionResponse[] = [];
       try {
         for (let index = 0; index < chunks.length; index += 1) {
-          // Each batch gets its own requestId suffix so a retry of one batch replays only that batch.
+          // Batch i gets its own UUID derived from the dialog's id: valid for the server's
+          // validator, and still the same id when the same batch is retried.
           const response = await action.mutateAsync({
             ...base,
             jobIds: chunks[index],
-            requestId: `${pending.requestId}:${index}`,
+            requestId: batchRequestId(pending.requestId, index),
           });
           responses.push(response);
         }
@@ -1010,7 +1000,7 @@ export function JobsPage({
         error={actionError}
         at={pending?.action === 'SCHEDULE' ? at : undefined}
         onAt={pending?.action === 'SCHEDULE' ? setAt : undefined}
-        minAt={new Date(Date.now() + 60_000).toISOString().slice(0, 16)}
+        minAt={localDateTimeInput(Date.now() + 60_000)}
         onCancel={() => { setPending(null); setPlan(null); }}
         onConfirm={runAction}
       />
@@ -1049,18 +1039,35 @@ export function JobsPage({
   return (
     <>
       <main className="ajm-main" id="ajm-main" tabIndex={-1}>
+        {/* The list's own heading is a count ("12 jobs · the last 24 hours"), which is not a page
+            title: without this the Jobs view had no h1 at all while every other view had one. */}
+        <h1 className="ajm-sr-only">Jobs</h1>
 
         {feed.error ? (
-          <div className="ajm-banner ajm-banner--error" role="alert">
-            <AlertTriangle size={16} />
-            <div>
-              <strong>The jobs query failed.</strong>
-              <span>{feed.error.message}</span>
+          (feed.error as { status?: number; code?: string }).status === 401
+            || (feed.error as { code?: string }).code === 'SESSION_EXPIRED' ? (
+            <div className="ajm-banner ajm-banner--error" role="alert" data-session-expired="">
+              <AlertTriangle size={16} />
+              <div>
+                <strong>Your session expired.</strong>
+                <span>Reload the page to sign in again. The open job stays in the address bar.</span>
+              </div>
+              <button type="button" className="ajm-button ajm-button--ghost" onClick={() => window.location.reload()}>
+                <RefreshCw size={14} /> Reload
+              </button>
             </div>
-            <button type="button" className="ajm-button ajm-button--ghost" onClick={() => feed.refetch()}>
-              <RefreshCw size={14} /> Retry
-            </button>
-          </div>
+          ) : (
+            <div className="ajm-banner ajm-banner--error" role="alert">
+              <AlertTriangle size={16} />
+              <div>
+                <strong>The jobs query failed.</strong>
+                <span>{feed.error.message}</span>
+              </div>
+              <button type="button" className="ajm-button ajm-button--ghost" onClick={() => feed.refetch()}>
+                <RefreshCw size={14} /> Retry
+              </button>
+            </div>
+          )
         ) : null}
 
         {data?.partial ? (
@@ -1324,15 +1331,7 @@ export function JobsPage({
                     </>
                   ) : null}
                 </h2>
-                {liveness ? (
-                  <span
-                    className={`ajm-liveness${livenessStale ? ' ajm-liveness--stale' : ''}`}
-                    data-liveness={livenessStale ? 'stale' : 'fresh'}
-                    title={data?.generatedAt ? `Fetched ${formatDate(data.generatedAt)}` : undefined}
-                  >
-                    {liveness}
-                  </span>
-                ) : null}
+                <Liveness generatedAt={data?.generatedAt} autoRefresh={autoRefresh} />
               </div>
               {/* F16: the column set and the density are the operator's, per instance. */}
               <div className="ajm-table-tools">
@@ -1505,15 +1504,15 @@ export function JobsPage({
                 <EmptyState title="Nothing scheduled" message="No Sling job is waiting for a future time on this instance." />
               )
             ) : (
-              <div className="ajm-table ajm-table--jobs" role="table" aria-label="Scheduled jobs">
-                <div className="ajm-table__header" role="row" style={{ gridTemplateColumns: 'minmax(220px, 1fr) 200px 120px 120px' }}>
+              <div className="ajm-table ajm-table--jobs ajm-table--scheduled" role="table" aria-label="Scheduled jobs">
+                <div className="ajm-table__header" role="row">
                   <div role="columnheader">Job</div>
                   <div role="columnheader">Next run</div>
                   <div role="columnheader">State</div>
                   <div role="columnheader" aria-label="Actions" />
                 </div>
                 {(scheduledQuery.data?.items ?? []).map((item) => (
-                  <div key={item.id} className="ajm-table__row ajm-table__row--static" role="row" style={{ gridTemplateColumns: 'minmax(220px, 1fr) 200px 120px 120px' }}>
+                  <div key={item.id} className="ajm-table__row ajm-table__row--static" role="row">
                     <div role="cell" className="ajm-table__topic">
                       <strong>{item.topicLabel}</strong>
                       <span className="ajm-mono" title={item.topic}>{item.topic}</span>
@@ -1562,15 +1561,15 @@ export function JobsPage({
             {!parkedQuery.isLoading && (parkedQuery.data?.records.length ?? 0) === 0 ? (
               <EmptyState title="Nothing parked" message="No failure has been captured in the retention window." />
             ) : (
-              <div className="ajm-table ajm-table--jobs" role="table" aria-label="Parked failures">
-                <div className="ajm-table__header" role="row" style={{ gridTemplateColumns: 'minmax(220px, 1fr) 180px 150px 120px' }}>
+              <div className="ajm-table ajm-table--jobs ajm-table--parked" role="table" aria-label="Parked failures">
+                <div className="ajm-table__header" role="row">
                   <div role="columnheader">Job</div>
                   <div role="columnheader">Captured</div>
                   <div role="columnheader">Result</div>
                   <div role="columnheader" aria-label="Actions" />
                 </div>
                 {(parkedQuery.data?.records ?? []).map((record) => (
-                  <div key={record.id} className="ajm-table__row ajm-table__row--static" role="row" style={{ gridTemplateColumns: 'minmax(220px, 1fr) 180px 150px 120px' }}>
+                  <div key={record.id} className="ajm-table__row ajm-table__row--static" role="row">
                     <div role="cell" className="ajm-table__topic">
                       <strong>{record.topicLabel || record.topic}</strong>
                       <span className="ajm-mono" title={record.id}>{shortId(record.jobId)} · {record.fingerprint}</span>
@@ -1641,6 +1640,7 @@ function bulkState(status: BulkStatus['status']): JobState {
     case 'DONE':
       return 'SUCCEEDED';
     case 'FAILED':
+    case 'ABANDONED':
       return 'FAILED';
     case 'CANCELLED':
       return 'STOPPED';
@@ -1877,5 +1877,33 @@ function EmptyList({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * "Updated 12s ago · every 30s", with its own clock.
+ *
+ * The age has to keep moving when auto-refresh is off, or the line would still say "12s" hours
+ * later. Ticking here rather than in `JobsPage` keeps that cost to this one text node instead of
+ * re-rendering the filters, the counts and the table every five seconds.
+ */
+function Liveness({ generatedAt, autoRefresh }: { generatedAt?: string; autoRefresh: number }) {
+  const [, tick] = useReducer((value: number) => value + 1, 0);
+  useEffect(() => {
+    const timer = window.setInterval(tick, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const text = livenessText(generatedAt, autoRefresh);
+  if (!text) return null;
+  const stale = isPastSlo(generatedAt, autoRefresh);
+  return (
+    <span
+      className={`ajm-liveness${stale ? ' ajm-liveness--stale' : ''}`}
+      data-liveness={stale ? 'stale' : 'fresh'}
+      title={generatedAt ? `Fetched ${formatDate(generatedAt)}` : undefined}
+    >
+      {text}
+    </span>
   );
 }

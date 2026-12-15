@@ -255,6 +255,37 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void aRedriveWhoseIntentCannotBeAuditedIsRefusedWith503() throws Exception {
+        auditAccepted = false;
+        QuarantineServlet servlet = inject(new QuarantineServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"id\":\"abcdef012345/instance_1\",\"reason\":\"fixed upstream\"}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+        verify(quarantine, never()).redrive(anyString(), any());
+    }
+
+    @Test
+    void aWriteRequestGetsACorrelationIdHeaderAndTheAuditRowCarriesIt() throws Exception {
+        QuarantineServlet servlet = inject(new QuarantineServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"id\":\"abcdef012345/instance_1\",\"reason\":\"fixed upstream\"}",
+                Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-123"));
+
+        assertEquals("trace-123", response.getHeader("X-AJM-Request-Id"));
+        org.mockito.ArgumentCaptor<io.github.rohithv16.aem.jobmanager.audit.AuditEvent> events =
+                org.mockito.ArgumentCaptor.forClass(
+                        io.github.rohithv16.aem.jobmanager.audit.AuditEvent.class);
+        verify(console, org.mockito.Mockito.atLeastOnce()).record(events.capture());
+        assertEquals("trace-123", events.getAllValues()
+                .get(events.getAllValues().size() - 1).metadata().get("requestId"));
+    }
+
+    @Test
     void aReadOnlyConsoleRefusesARedriveWithTheReadOnlyCode() throws Exception {
         when(console.capabilities(any())).thenReturn(readOnlyAdmin());
         QuarantineServlet servlet = inject(new QuarantineServlet());
@@ -366,6 +397,18 @@ class WriteServletsAemContextTest {
         assertEquals(403, response.getStatus());
     }
 
+    @Test
+    void aPurgeWithMalformedJsonIs400Not500() throws Exception {
+        AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json", "{\"days\":",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(400, response.getStatus());
+        assertEquals("BAD_REQUEST", errorCode(response));
+        verify(auditService, never()).purge(any(Integer.class).intValue(), any());
+    }
+
     // --- elevation -----------------------------------------------------------------------------
 
     @Test
@@ -436,6 +479,19 @@ class WriteServletsAemContextTest {
 
         assertEquals(503, response.getStatus());
         assertEquals("ELEVATION_UNAVAILABLE", errorCode(response));
+    }
+
+    @Test
+    void revocationIsRefusedWhenBreakGlassIsDisabled() throws Exception {
+        when(settings.allowElevation()).thenReturn(false);
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "DELETE", Map.of(), null, null,
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(403, response.getStatus());
+        assertEquals("ELEVATION_DISABLED", errorCode(response));
+        verify(elevation, never()).revoke(any());
     }
 
     @Test
@@ -511,6 +567,53 @@ class WriteServletsAemContextTest {
 
         assertEquals(400, response.getStatus());
         assertEquals("BAD_REQUEST", errorCode(response));
+    }
+
+    @Test
+    void listCsvRefusesANonIntegerLimitWith400() throws Exception {
+        ListCsvServlet servlet = inject(new ListCsvServlet());
+
+        var response = invoke(servlet, "GET", Map.of("limit", "not-a-number"), null, null, null);
+
+        assertEquals(400, response.getStatus());
+        assertEquals("BAD_REQUEST", errorCode(response));
+        verify(queryService, never()).list(any(), any(), eq(true));
+    }
+
+    @Test
+    void aScopedOperatorCannotCancelAnotherTopicsSchedule() throws Exception {
+        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities(
+                "operator", true, true, true, false, true, false, false, false, true,
+                List.of("com/payments/")));
+        ScheduledServlet servlet = inject(new ScheduledServlet());
+
+        var byTopic = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"topic\":\"com/acme/import\",\"reason\":\"stale\"}",
+                Map.of("CSRF-Token", "token"));
+        assertEquals(403, byTopic.getStatus());
+        assertEquals("TOPIC_NOT_PERMITTED", errorCode(byTopic));
+
+        var byId = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"id\":\"" + ScheduledJobs.id("com/acme/import", new java.util.Date(1000L))
+                        + "\",\"reason\":\"stale\"}",
+                Map.of("CSRF-Token", "token"));
+        assertEquals(403, byId.getStatus());
+        assertEquals("TOPIC_NOT_PERMITTED", errorCode(byId));
+        verify(scheduledJobs, never()).cancel(any(), any());
+    }
+
+    @Test
+    void aScheduleCancelWhoseIntentCannotBeAuditedIsRefusedWith503() throws Exception {
+        auditAccepted = false;
+        ScheduledServlet servlet = inject(new ScheduledServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"topic\":\"com/acme/import\",\"reason\":\"stale\"}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+        verify(scheduledJobs, never()).cancel(any(), any());
     }
 
     @Test

@@ -70,33 +70,145 @@ export interface AuditParams {
   limit?: number;
 }
 
-const root = document.getElementById('aem-job-manager-root');
-const pagePath = root?.dataset.pagePath ?? '';
-// Every endpoint lives under the page's api resource tree: reads are Sling Models exporters
-// (.model.json), writes are resource-type bound servlets. There is no /bin servlet path anymore.
-// Responses are never cached by the browser (every endpoint sends Cache-Control: no-store), so the
-// client does no conditional requests and keeps no response cache of its own.
-export const apiBase = pagePath
-  ? `${pagePath.split('/jcr:content')[0]}/jcr:content/api`
-  : '/apps/aem-job-manager/content/dashboard/jcr:content/api';
-export const exportBase = apiBase;
-const mockMode = new URLSearchParams(window.location.search).has('mock');
+const FALLBACK_API_BASE = '/apps/aem-job-manager/content/dashboard/jcr:content/api';
+
+/**
+ * The page path the server stamps on the root element. The clientlib is loaded from `<head>`,
+ * before the root div exists, so the module must not capture the value at import time: a lazy
+ * resolver reads it on the first request (or when a test creates the root after importing).
+ */
+function readApiBase(): string {
+  if (typeof document === 'undefined') return '';
+  const root = document.getElementById('aem-job-manager-root');
+  const stamped = (window as unknown as { __aemJobManagerPagePath?: string }).__aemJobManagerPagePath;
+  const pagePath = root?.dataset.pagePath ?? stamped ?? '';
+  if (!pagePath) return '';
+  // Every endpoint lives under the page's api resource tree: reads are Sling Models exporters
+  // (.model.json), writes are resource-type bound servlets. There is no /bin servlet path anymore.
+  return `${pagePath.split('/jcr:content')[0]}/jcr:content/api`;
+}
+
+let resolvedBase: string | null = readApiBase() || null;
+export let apiBase = resolvedBase ?? FALLBACK_API_BASE;
+export let exportBase = apiBase;
+
+function resolveApiBase(): string {
+  if (!resolvedBase) {
+    resolvedBase = readApiBase() || null;
+    if (resolvedBase) {
+      apiBase = resolvedBase;
+      exportBase = resolvedBase;
+    }
+  }
+  return resolvedBase ?? FALLBACK_API_BASE;
+}
+
+/** `?mock` is a development affordance. In a production bundle the branch disappears. */
+export function isMockMode(
+  search: string = typeof window === 'undefined' ? '' : window.location.search,
+  dev: boolean = import.meta.env.DEV,
+): boolean {
+  return dev && new URLSearchParams(search).has('mock');
+}
+
+const mockMode = import.meta.env.DEV && isMockMode(window.location.search, true);
+
+export const REQUEST_TIMEOUT_MS = 25_000;
+
+interface TimeoutContext {
+  signal: AbortSignal;
+  timedOut: Promise<never>;
+  cleanup: () => void;
+}
+
+/**
+ * Bound one request: abort it and reject after REQUEST_TIMEOUT_MS, keeping a caller's own
+ * AbortSignal working. The explicit race means a fetch that ignores the signal (a mock, a browser
+ * quirk) still cannot hold a poll lock forever.
+ */
+function timeoutContext(caller?: AbortSignal): TimeoutContext {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new ApiError(0, 'REQUEST_TIMEOUT', 'The request timed out.'));
+    }, REQUEST_TIMEOUT_MS);
+  });
+  if (caller) {
+    if (caller.aborted) {
+      controller.abort(caller.reason);
+    } else {
+      onAbort = () => controller.abort(caller.reason);
+      caller.addEventListener('abort', onAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    timedOut,
+    cleanup: () => {
+      if (timer !== undefined) clearTimeout(timer);
+      if (caller && onAbort) caller.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
+const sessionExpiredListeners = new Set<() => void>();
+
+/** Subscribe to "the AEM session expired" from any request path. Returns an unsubscribe function. */
+export function onSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+function sessionExpiredError(): ApiError {
+  const error = new ApiError(401, 'SESSION_EXPIRED',
+    'Your AEM session has expired. Reload the page and sign in again.');
+  sessionExpiredListeners.forEach((listener) => listener());
+  return error;
+}
 
 let csrf: { value: string; at: number } | null = null;
-
-export function isMockMode(): boolean {
-  return mockMode;
-}
 
 async function csrfToken(): Promise<string> {
   if (csrf && Date.now() - csrf.at < 10 * 60_000) {
     return csrf.value;
   }
-  const response = await fetch('/libs/granite/csrf/token.json', { credentials: 'same-origin' });
+  const timeout = timeoutContext();
+  let response: Response;
+  try {
+    response = await Promise.race([
+      fetch('/libs/granite/csrf/token.json', {
+        credentials: 'same-origin',
+        signal: timeout.signal,
+      }),
+      timeout.timedOut,
+    ]);
+  } finally {
+    timeout.cleanup();
+  }
+  const text = await response.text();
+  const type = response.headers.get('content-type') ?? '';
+  // The token endpoint can expire, redirect or answer with the HTML login page just like any other
+  // request: classify it the same way so the shell learns the session is gone instead of treating
+  // the failure as a missing CSRF token.
+  if (response.status === 401 || response.redirected || (response.ok && !type.includes('json'))) {
+    throw sessionExpiredError();
+  }
+  let payload: { token?: string } = {};
+  if (text) {
+    try {
+      payload = JSON.parse(text) as { token?: string };
+    } catch {
+      throw new ApiError(response.status, 'CSRF_UNAVAILABLE', 'Could not obtain a CSRF token.');
+    }
+  }
   if (!response.ok) {
     throw new ApiError(response.status, 'CSRF_UNAVAILABLE', 'Could not obtain a CSRF token.');
   }
-  const payload = (await response.json()) as { token?: string };
   if (!payload.token) {
     throw new ApiError(500, 'CSRF_UNAVAILABLE', 'AEM returned an empty CSRF token.');
   }
@@ -104,7 +216,7 @@ async function csrfToken(): Promise<string> {
   return payload.token;
 }
 
-async function request<T>(path: string, init: RequestInit = {}, retry = true, base = apiBase): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, retry = true, base = resolveApiBase()): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
@@ -114,21 +226,44 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true, ba
   if (method !== 'GET') {
     headers.set('CSRF-Token', await csrfToken());
   }
-  const response = await fetch(`${base}${path}`, {
-    credentials: 'same-origin',
-    ...init,
-    headers,
-  });
+  const timeout = timeoutContext(init.signal ?? undefined);
+  let response: Response;
+  try {
+    response = await Promise.race([
+      fetch(`${base}${path}`, {
+        credentials: 'same-origin',
+        ...init,
+        signal: timeout.signal,
+        headers,
+      }),
+      timeout.timedOut,
+    ]);
+  } finally {
+    timeout.cleanup();
+  }
   if (response.status === 403 && method !== 'GET' && retry) {
     csrf = null;
     return request<T>(path, init, false, base);
   }
   const text = await response.text();
+  const type = response.headers.get('content-type') ?? '';
+  // An expired AEM session is a 200 HTML login page, not a JSON error: the console used to accept it
+  // as an empty body and simply stop updating. One login URL is the only thing that means "sign in".
+  if (response.status === 401 || response.redirected || (response.ok && !type.includes('json'))) {
+    throw sessionExpiredError();
+  }
   let payload: unknown;
-  try {
-    payload = text ? JSON.parse(text) : undefined;
-  } catch {
-    payload = undefined;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      if (!response.ok) {
+        throw new ApiError(response.status, `HTTP_${response.status}`,
+          response.statusText || 'The request failed.');
+      }
+      throw new ApiError(response.status, 'MALFORMED_RESPONSE',
+        'The server answered with something that is not JSON.');
+    }
   }
   if (!response.ok) {
     const error = (payload as { error?: { code?: string; message?: string } } | undefined)?.error;
@@ -187,14 +322,14 @@ export async function fetchJobs(params: JobQueryParams, signal?: AbortSignal): P
     return (await import('./mock')).mockJobs(resolved);
   }
   const query = jobQueryString(resolved);
-  return request<ListResponse>(`/list.model.json${query ? `?${query}` : ''}`, { signal }, true, exportBase);
+  return request<ListResponse>(`/list.model.json${query ? `?${query}` : ''}`, { signal }, true, resolveApiBase());
 }
 
 export async function fetchJob(id: string, signal?: AbortSignal): Promise<Job> {
   if (mockMode) {
     return (await import('./mock')).mockDetail(id);
   }
-  return request<Job>(`/detail.model.json?id=${encodeURIComponent(id)}`, { signal }, true, exportBase);
+  return request<Job>(`/detail.model.json?id=${encodeURIComponent(id)}`, { signal }, true, resolveApiBase());
 }
 
 export async function fetchStats(params: Pick<JobQueryParams, 'scope' | 'topics' | 'vendor'>): Promise<Stats> {
@@ -228,7 +363,7 @@ export function auditCsvUrl(params: AuditParams): string {
       search.set(key, String(value));
     }
   });
-  return `${apiBase}/audit.csv?${search.toString()}`;
+  return `${resolveApiBase()}/audit.csv?${search.toString()}`;
 }
 
 /**
@@ -245,6 +380,29 @@ export function newRequestId(): string {
     const value = char === 'x' ? random : (random & 0x3) | 0x8;
     return value.toString(16);
   });
+}
+
+/**
+ * A valid UUID for one batch of a multi-batch action, derived from the dialog's own id.
+ *
+ * The server's REQUEST_ID validator only accepts a real UUID (`JobControlServiceImpl`), so the
+ * `base:index` shape was rejected outright. Deriving it deterministically keeps the property that
+ * mattered — retrying batch 2 replays batch 2, not batch 3 — without a second id to remember.
+ */
+export function batchRequestId(base: string, index: number): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (const char of `${base}#${index}`) {
+    a = Math.imul(a ^ char.charCodeAt(0), 0x01000193) >>> 0;
+    b = Math.imul(b ^ char.charCodeAt(0), 0x85ebca6b) >>> 0;
+  }
+  let hex = '';
+  for (let round = 0; round < 4; round += 1) {
+    a = Math.imul(a ^ (a >>> 15), 0x2545f491) >>> 0;
+    b = Math.imul(b ^ (b >>> 13), 0xc2b2ae35) >>> 0;
+    hex += a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+  }
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 export async function postAction(

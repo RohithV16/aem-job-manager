@@ -3,6 +3,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.util.CursorCodec;
 import io.github.rohithv16.aem.jobmanager.util.FailureFingerprint;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
@@ -145,6 +146,9 @@ public class JobQueryServiceImpl implements JobQueryService {
         if (catalog.isHidden(job.getTopic())) {
             throw ApiException.notFound("The job is not available in this console.");
         }
+        if (!visible(job.getTopic(), capabilities)) {
+            throw ApiException.notFound("The job is not available in this console.");
+        }
         JobDtos.QueueState queueState = queueState(job, new java.util.HashMap<>());
         return JobMapper.toDto(job, catalog, true, capabilities, settings, queueState,
                 queueState != null && queueState.suspended(), cloneOf(job), annotations(job),
@@ -165,8 +169,75 @@ public class JobQueryServiceImpl implements JobQueryService {
         // a read request should not create repository nodes, and sampling has to continue while
         // nobody is watching.
 
+        List<TopicStatistics> visibleStatistics = new ArrayList<>();
+        List<Map<String, Object>> topicsList = new ArrayList<>();
+        if (topicStatistics != null) {
+            for (TopicStatistics statistics : topicStatistics) {
+                if (statistics == null || statistics.getTopic() == null) {
+                    continue;
+                }
+                if (!inScope(statistics.getTopic(), normalizedScope, topics, vendor)
+                        || !visible(statistics.getTopic(), capabilities)) {
+                    continue;
+                }
+                visibleStatistics.add(statistics);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("topic", statistics.getTopic());
+                row.put("label", catalog.label(statistics.getTopic()));
+                row.put("vendorId", catalog.vendorId(statistics.getTopic()));
+                row.put("finished", statistics.getNumberOfFinishedJobs());
+                row.put("failed", statistics.getNumberOfFailedJobs());
+                row.put("cancelled", statistics.getNumberOfCancelledJobs());
+                row.put("processed", statistics.getNumberOfProcessedJobs());
+                row.put("averageWaitingTime", statistics.getAverageWaitingTime());
+                row.put("averageProcessingTime", statistics.getAverageProcessingTime());
+                row.put("lastActivated", statistics.getLastActivatedJobTime());
+                row.put("lastFinished", statistics.getLastFinishedJobTime());
+                topicsList.add(row);
+            }
+        }
         Map<String, Object> overallMap = new LinkedHashMap<>();
-        if (overall != null) {
+        if (capabilities != null && capabilities.topicPrefixes() != null) {
+            // A topic-scoped caller must not see instance-wide counters: the overall block is
+            // derived from exactly the topic rows that passed the visible/scope filters above.
+            // Sling only exposes active/queued/jobs/startTime instance-wide, so those counters are
+            // omitted rather than leaked.
+            long finished = 0L;
+            long failed = 0L;
+            long cancelled = 0L;
+            long processed = 0L;
+            long lastActivated = 0L;
+            long lastFinished = 0L;
+            long waitWeighted = 0L;
+            long processingWeighted = 0L;
+            long weight = 0L;
+            for (TopicStatistics statistics : visibleStatistics) {
+                finished += statistics.getNumberOfFinishedJobs();
+                failed += statistics.getNumberOfFailedJobs();
+                cancelled += statistics.getNumberOfCancelledJobs();
+                processed += statistics.getNumberOfProcessedJobs();
+                lastActivated = Math.max(lastActivated, statistics.getLastActivatedJobTime());
+                lastFinished = Math.max(lastFinished, statistics.getLastFinishedJobTime());
+                long itemWeight = Math.max(0L, statistics.getNumberOfProcessedJobs());
+                if (itemWeight > 0) {
+                    weight += itemWeight;
+                    waitWeighted += statistics.getAverageWaitingTime() * itemWeight;
+                    processingWeighted += statistics.getAverageProcessingTime() * itemWeight;
+                }
+            }
+            overallMap.put("scope", "filtered");
+            overallMap.put("note", "Topic-scoped numbers derived only from the topic statistics "
+                    + "this caller may see. Instance-wide active, queued, jobs and startTime "
+                    + "counters are not exposed to a topic-scoped viewer.");
+            overallMap.put("finished", finished);
+            overallMap.put("failed", failed);
+            overallMap.put("cancelled", cancelled);
+            overallMap.put("processed", processed);
+            overallMap.put("averageWaitingTime", weight == 0L ? 0L : waitWeighted / weight);
+            overallMap.put("averageProcessingTime", weight == 0L ? 0L : processingWeighted / weight);
+            overallMap.put("lastActivated", lastActivated);
+            overallMap.put("lastFinished", lastFinished);
+        } else if (overall != null) {
             // These are Sling's JobManager statistics for the whole instance: they cannot be filtered
             // by scope, topic or vendor. The per-topic rows below are scoped, so the two disagree on
             // purpose and the payload has to say which is which.
@@ -186,35 +257,15 @@ public class JobQueryServiceImpl implements JobQueryService {
             overallMap.put("lastActivated", overall.getLastActivatedJobTime());
             overallMap.put("lastFinished", overall.getLastFinishedJobTime());
         }
-        List<Map<String, Object>> topicsList = new ArrayList<>();
-        if (topicStatistics != null) {
-            for (TopicStatistics statistics : topicStatistics) {
-                if (statistics == null || statistics.getTopic() == null) {
-                    continue;
-                }
-                if (!inScope(statistics.getTopic(), normalizedScope, topics, vendor)) {
-                    continue;
-                }
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("topic", statistics.getTopic());
-                row.put("label", catalog.label(statistics.getTopic()));
-                row.put("vendorId", catalog.vendorId(statistics.getTopic()));
-                row.put("finished", statistics.getNumberOfFinishedJobs());
-                row.put("failed", statistics.getNumberOfFailedJobs());
-                row.put("cancelled", statistics.getNumberOfCancelledJobs());
-                row.put("processed", statistics.getNumberOfProcessedJobs());
-                row.put("averageWaitingTime", statistics.getAverageWaitingTime());
-                row.put("averageProcessingTime", statistics.getAverageProcessingTime());
-                row.put("lastActivated", statistics.getLastActivatedJobTime());
-                row.put("lastFinished", statistics.getLastFinishedJobTime());
-                topicsList.add(row);
-            }
-        }
         Map<String, Object> health = new LinkedHashMap<>();
         health.put("available", jobManager.getStatistics() != null);
         health.put("instanceId", instanceId);
         health.put("uptimeMs", ManagementFactory.getRuntimeMXBean().getUptime());
-        return new JobDtos.Stats(overallMap, topicsList, metrics.history(24), health, capabilities,
+        // Snapshot history carries instance-wide counters only; it cannot be narrowed to a topic
+        // scope, so a scoped caller gets no history rather than another team's metrics.
+        List<Map<String, Object>> history = capabilities != null
+                && capabilities.topicPrefixes() != null ? List.of() : metrics.history(24);
+        return new JobDtos.Stats(overallMap, topicsList, history, health, capabilities,
                 Instant.now().toString());
     }
 
@@ -294,7 +345,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         // truncation lines say nothing a single one does not.
         Set<String> warnings = new LinkedHashSet<>();
         List<String> scopes = scopes(scanAllTopics, scanTopics);
-        Scan scan = scan(query, scope, queryTypes(query), scopes, probe);
+        Scan scan = scan(query, scope, queryTypes(query), scopes, probe, capabilities);
         if (scan.attempts() > 0 && scan.successes() == 0) {
             throw ApiException.unavailable("Sling jobs are temporarily unavailable.");
         }
@@ -333,13 +384,14 @@ public class JobQueryServiceImpl implements JobQueryService {
         Map<String, Integer> countsByState =
                 query.states().isEmpty() && query.rawStates().isEmpty()
                         ? summary
-                        : facetCounts(query, scope, scanTopics, scanAllTopics, perQuery);
+                        : facetCounts(query, scope, scanTopics, scanAllTopics, perQuery,
+                                capabilities);
 
         if (query.grouping() && query.fingerprint() == null) {
             return groupedResponse(query, filtered, summary, countsByState,
-                    topicsToOffer(scope, query.topics(), query.vendor(), observed),
-                    topicGroups(observed), warnings, truncated, windowSize, capabilities,
-                    cursorExpired, failedQuery);
+                    topicsToOffer(scope, query.topics(), query.vendor(), observed, capabilities),
+                    topicGroups(observed, capabilities), warnings, truncated, windowSize,
+                    capabilities, cursor, cursorExpired, failedQuery);
         }
 
         List<Observed> sorted = sort(filtered, query);
@@ -365,15 +417,15 @@ public class JobQueryServiceImpl implements JobQueryService {
                 null, truncated, Instant.now().toString(), nextToken, cursorExpired,
                 windowSize);
 
-        Map<String, Map<String, String>> topicGroups = topicGroups(filtered);
+        Map<String, Map<String, String>> topicGroups = topicGroups(filtered, capabilities);
         return new JobDtos.ListResponse(
                 jobs,
                 new JobDtos.Summary(summary.get("total"), summary.get("active"), summary.get("queued"),
                         summary.get("succeeded"), summary.get("failed"), summary.get("stopped")),
                 topicGroups,
-                topicsToOffer(scope, query.topics(), query.vendor(), observed),
+                topicsToOffer(scope, query.topics(), query.vendor(), observed, capabilities),
                 vendors.list(),
-                topicStatistics(scope, query.topics(), query.vendor()),
+                topicStatistics(scope, query.topics(), query.vendor(), capabilities),
                 pagination,
                 // The response contract is a list; the scan dedupes, so it builds a set first.
                 new ArrayList<>(warnings),
@@ -401,7 +453,8 @@ public class JobQueryServiceImpl implements JobQueryService {
                                                  Map<String, Map<String, String>> topicGroups,
                                                  Set<String> warnings, boolean truncated, int windowSize,
                                                  JobDtos.Capabilities capabilities,
-                                                 boolean cursorExpired, boolean partial) {
+                                                 CursorCodec.Decoded cursor, boolean cursorExpired,
+                                                 boolean partial) {
         List<Observed> sorted = sort(filtered, query);
         Map<String, List<Observed>> groups = new LinkedHashMap<>();
         for (Observed item : sorted) {
@@ -436,9 +489,20 @@ public class JobQueryServiceImpl implements JobQueryService {
                 .thenComparing(JobDtos.Issue::lastSeen,
                         java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())));
         int available = issues.size();
-        int to = Math.min(query.limit(), available);
+        int from = 0;
+        if (cursor != null && !cursorExpired) {
+            // Grouped pages carry the offset consumed so far in the cursor key; a cursor from a
+            // different filter/sort is reported as expired and starts at the top.
+            try {
+                from = Math.max(0, Integer.parseInt(cursor.key() == null ? "0" : cursor.key()));
+            } catch (NumberFormatException exception) {
+                from = 0;
+            }
+        }
+        from = Math.min(from, available);
+        int to = Math.min(from + query.limit(), available);
         Set<String> active = activeInstances();
-        for (JobDtos.Issue issue : issues.subList(0, to)) {
+        for (JobDtos.Issue issue : issues.subList(from, to)) {
             for (Observed item : sorted) {
                 if (item.job.getId().equals(issue.sampleJobId())) {
                     samples.add(toDto(item.job, query, capabilities, queueCache, active));
@@ -459,7 +523,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                 topicGroups,
                 topicsToOffer,
                 vendors.list(),
-                topicStatistics(query.scope(), query.topics(), query.vendor()),
+                topicStatistics(query.scope(), query.topics(), query.vendor(), capabilities),
                 pagination,
                 new ArrayList<>(warnings),
                 partial,
@@ -549,7 +613,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                 List.of(),
                 summary,
                 Map.of(),
-                catalog.topics(),
+                visibleTopics(capabilities),
                 vendors.list(),
                 List.of(),
                 pagination,
@@ -578,7 +642,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                 List.of(),
                 JobDtos.Summary.empty(),
                 Map.of(),
-                catalog.topics(),
+                visibleTopics(capabilities),
                 vendors.list(),
                 List.of(),
                 pagination,
@@ -596,9 +660,13 @@ public class JobQueryServiceImpl implements JobQueryService {
         return jobManager.findJobs(type, topic, limit, (Map<String, Object>[]) null);
     }
 
-    private boolean accept(Job job, JobQuery query, String scope) {
+    private boolean accept(Job job, JobQuery query, String scope,
+                           JobDtos.Capabilities capabilities) {
         String topic = job.getTopic();
         if (topic == null || catalog.isHidden(topic)) {
+            return false;
+        }
+        if (!visible(topic, capabilities)) {
             return false;
         }
         if (!query.topics().isEmpty() && !query.topics().contains(topic)) {
@@ -674,11 +742,27 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
         String needle = search.toLowerCase(Locale.ROOT);
         StringBuilder text = new StringBuilder();
+        // SEC-13: search runs over the same redacted text the DTO returns. Matching the raw result
+        // message would let a caller confirm a secret by searching for its prefix.
         text.append(job.getId()).append(' ')
                 .append(job.getTopic()).append(' ')
                 .append(catalog.label(job.getTopic())).append(' ')
                 .append(job.getQueueName()).append(' ')
-                .append(job.getResultMessage());
+                .append(JobMapper.redactText(job.getResultMessage()));
+        Set<String> names = job.getPropertyNames();
+        if (names != null) {
+            Map<String, Object> properties = new LinkedHashMap<>();
+            for (String name : names) {
+                if (name != null) {
+                    Object value = job.getProperty(name);
+                    properties.put(name, value == null ? "" : JobMapper.format(value));
+                }
+            }
+            Map<String, Object> redacted = JobMapper.redactProperties(properties,
+                    settings.redactPropertyPatterns());
+            redacted.forEach((name, value) -> text.append(' ').append(name).append(' ')
+                    .append(JobMapper.redactText(String.valueOf(value))));
+        }
         return text.toString().toLowerCase(Locale.ROOT).contains(needle);
     }
 
@@ -695,12 +779,19 @@ public class JobQueryServiceImpl implements JobQueryService {
             if (compared != 0) {
                 return compared;
             }
-            int byId = String.valueOf(left.job.getId()).compareTo(String.valueOf(right.job.getId()));
-            return ascending ? -byId : byId;
+            int byId = compareIds(String.valueOf(left.job.getId()),
+                    String.valueOf(right.job.getId()), ascending);
+            return byId;
         };
         List<Observed> sorted = new ArrayList<>(jobs);
         sorted.sort(comparator);
         return sorted;
+    }
+
+    /** Tie-break id direction: ascending puts smaller ids first, descending puts larger ids first. */
+    static int compareIds(String leftId, String rightId, boolean ascending) {
+        int compared = String.valueOf(leftId).compareTo(String.valueOf(rightId));
+        return ascending ? compared : -compared;
     }
 
     /**
@@ -744,22 +835,22 @@ public class JobQueryServiceImpl implements JobQueryService {
         return Math.max(0, end.toEpochMilli() - start.toEpochMilli());
     }
 
-    /** Descending is the base order; nulls sort last in it, so ascending puts them first. */
+    /** Ascending is the base order; nulls sort first in it, so descending puts them last. */
     public static int compareKeys(String left, String right, String sort, boolean ascending) {
         int result;
         if (left == null && right == null) {
             result = 0;
         } else if (left == null) {
-            result = 1;
-        } else if (right == null) {
             result = -1;
+        } else if (right == null) {
+            result = 1;
         } else if ("duration".equals(sort) || "state".equals(sort)
                 || "created".equals(sort) || "started".equals(sort) || "finished".equals(sort)) {
             result = Long.compare(Long.parseLong(left), Long.parseLong(right));
         } else {
             result = left.compareTo(right);
         }
-        return ascending ? -result : result;
+        return ascending ? result : -result;
     }
 
     /**
@@ -784,8 +875,8 @@ public class JobQueryServiceImpl implements JobQueryService {
                 return index;
             }
             if (compared == 0) {
-                int byId = String.valueOf(item.job.getId()).compareTo(cursor.jobId());
-                if ((ascending && byId > 0) || (!ascending && byId < 0)) {
+                int byId = compareIds(String.valueOf(item.job.getId()), cursor.jobId(), ascending);
+                if (byId > 0) {
                     return index;
                 }
             }
@@ -803,12 +894,14 @@ public class JobQueryServiceImpl implements JobQueryService {
      * the observed extras in a stable order, so the dropdown does not reshuffle between polls.</p>
      */
     private List<JobDtos.Topic> topicsToOffer(String scope, Set<String> requestedTopics, String vendor,
-                                             List<Observed> observed) {
+                                             List<Observed> observed,
+                                             JobDtos.Capabilities capabilities) {
         Map<String, JobDtos.Topic> byTopic = new LinkedHashMap<>();
         // The configured catalogue is instance-wide; a scoped request is only offered what that
         // scope scans, or a vendor filter would list other vendors' topics it never returns.
         for (JobDtos.Topic topic : catalog.topics()) {
-            if (inScope(topic.topic(), scope, requestedTopics, vendor)) {
+            if (inScope(topic.topic(), scope, requestedTopics, vendor)
+                    && visible(topic.topic(), capabilities)) {
                 byTopic.put(topic.topic(), topic);
             }
         }
@@ -819,14 +912,15 @@ public class JobQueryServiceImpl implements JobQueryService {
         if (statistics != null) {
             for (TopicStatistics item : statistics) {
                 if (item != null && item.getTopic() != null
-                        && inScope(item.getTopic(), scope, requestedTopics, vendor)) {
+                        && inScope(item.getTopic(), scope, requestedTopics, vendor)
+                        && visible(item.getTopic(), capabilities)) {
                     extras.add(item.getTopic());
                 }
             }
         }
         for (Observed item : observed) {
             String topic = item.job.getTopic();
-            if (topic != null) {
+            if (topic != null && visible(topic, capabilities)) {
                 extras.add(topic);
             }
         }
@@ -837,13 +931,21 @@ public class JobQueryServiceImpl implements JobQueryService {
         return new ArrayList<>(byTopic.values());
     }
 
-    private Map<String, Map<String, String>> topicGroups(List<Observed> jobs) {
-        Map<String, String> custom = new TreeMap<>(catalog.customTopicMap());
+    private Map<String, Map<String, String>> topicGroups(List<Observed> jobs,
+                                                         JobDtos.Capabilities capabilities) {
+        // The configured catalogue is shared by every caller but the caller's prefix scope is not:
+        // only the topics this caller may see may be offered as filter groups.
+        Map<String, String> custom = new TreeMap<>();
+        catalog.customTopicMap().forEach((topic, label) -> {
+            if (visible(topic, capabilities)) {
+                custom.put(topic, label);
+            }
+        });
         Map<String, String> ootb = new TreeMap<>();
         Map<String, String> all = new TreeMap<>(custom);
         for (Observed item : jobs) {
             String topic = item.job.getTopic();
-            if (topic == null) {
+            if (topic == null || !visible(topic, capabilities)) {
                 continue;
             }
             String label = catalog.label(topic);
@@ -855,14 +957,28 @@ public class JobQueryServiceImpl implements JobQueryService {
         return Map.of("custom", custom, "ootb", ootb, "all_system", all);
     }
 
-    private List<Map<String, Object>> topicStatistics(String scope, Set<String> topics, String vendor) {
+    /** The configured topic catalogue narrowed to the topics this caller may see. */
+    private List<JobDtos.Topic> visibleTopics(JobDtos.Capabilities capabilities) {
+        List<JobDtos.Topic> visible = new ArrayList<>();
+        for (JobDtos.Topic topic : catalog.topics()) {
+            if (topic != null && visible(topic.topic(), capabilities)) {
+                visible.add(topic);
+            }
+        }
+        return visible;
+    }
+
+    private List<Map<String, Object>> topicStatistics(String scope, Set<String> topics, String vendor,
+                                                      JobDtos.Capabilities capabilities) {
         List<Map<String, Object>> rows = new ArrayList<>();
         Iterable<TopicStatistics> statistics = jobManager.getTopicStatistics();
         if (statistics == null) {
             return rows;
         }
         for (TopicStatistics item : statistics) {
-            if (item == null || item.getTopic() == null || !inScope(item.getTopic(), scope, topics, vendor)) {
+            if (item == null || item.getTopic() == null
+                    || !inScope(item.getTopic(), scope, topics, vendor)
+                    || !visible(item.getTopic(), capabilities)) {
                 continue;
             }
             Map<String, Object> row = new LinkedHashMap<>();
@@ -1004,7 +1120,7 @@ public class JobQueryServiceImpl implements JobQueryService {
      * @param limit the per-query row cap; reaching it means the window is truncated
      */
     private Scan scan(JobQuery query, String scope, List<JobManager.QueryType> types,
-                      List<String> scopes, int limit) {
+                      List<String> scopes, int limit, JobDtos.Capabilities capabilities) {
         Set<String> warnings = new LinkedHashSet<>();
         List<Observed> rows = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -1024,7 +1140,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                                     + (topic == null ? "all topics" : catalog.label(topic)) + " reached the "
                                     + (limit - 1) + " job limit; narrow the filters to see the rest.");
                         }
-                        collect(jobs, query, scope, seen, rows);
+                        collect(jobs, query, scope, seen, rows, capabilities);
                     }
                     successes++;
                 } catch (RuntimeException exception) {
@@ -1040,14 +1156,14 @@ public class JobQueryServiceImpl implements JobQueryService {
 
     /** Adds the rows from one query result that belong to this window, ignoring repeats. */
     private void collect(Collection<Job> jobs, JobQuery query, String scope, Set<String> seen,
-                         List<Observed> rows) {
+                         List<Observed> rows, JobDtos.Capabilities capabilities) {
         for (Job job : jobs) {
             if (job == null || job.getId() == null || !seen.add(job.getId())) {
                 continue;
             }
             String state = JobMapper.state(job);
             Instant created = job.getCreated() == null ? null : job.getCreated().toInstant();
-            if (accept(job, query, scope) && inTime(created, query)
+            if (accept(job, query, scope, capabilities) && inTime(created, query)
                     && matchesSearch(job, query.search())) {
                 rows.add(new Observed(job, state, created));
             }
@@ -1055,10 +1171,11 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     private Map<String, Integer> facetCounts(JobQuery query, String scope, List<String> scanTopics,
-                                             boolean scanAllTopics, int perQuery) {
+                                             boolean scanAllTopics, int perQuery,
+                                             JobDtos.Capabilities capabilities) {
         Scan scan = scan(query, scope,
                 List.of(JobManager.QueryType.ALL, JobManager.QueryType.HISTORY),
-                scopes(scanAllTopics, scanTopics), perQuery + 1);
+                scopes(scanAllTopics, scanTopics), perQuery + 1, capabilities);
         // A failed facet pass must not fail the list: the chips show what this pass counted, and
         // the rows are already authoritative.
         return summarize(scan.rows());
@@ -1076,6 +1193,11 @@ public class JobQueryServiceImpl implements JobQueryService {
         if (key != null) {
             summary.merge(key, 1, Integer::sum);
         }
+    }
+
+    private static boolean visible(String topic, JobDtos.Capabilities capabilities) {
+        return TopicPolicy.allows(capabilities == null ? List.of() : capabilities.topicPrefixes(),
+                topic);
     }
 
     private String instanceId() {

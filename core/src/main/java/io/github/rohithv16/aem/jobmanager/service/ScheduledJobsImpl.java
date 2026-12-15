@@ -2,6 +2,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import org.apache.sling.event.jobs.JobManager;
 import org.apache.sling.event.jobs.ScheduledJobInfo;
@@ -43,6 +44,11 @@ public class ScheduledJobsImpl implements ScheduledJobs {
 
     @Override
     public JobDtos.ScheduledPage listPage() {
+        return listPage(null);
+    }
+
+    @Override
+    public JobDtos.ScheduledPage listPage(List<String> topicPrefixes) {
         List<JobDtos.ScheduledJob> rows = new ArrayList<>();
         int filteredOut = 0;
         java.util.Collection<ScheduledJobInfo> scheduled;
@@ -67,6 +73,12 @@ public class ScheduledJobsImpl implements ScheduledJobs {
                 if (catalog != null && !catalog.isHidden(info.getJobTopic())) {
                     filteredOut++;
                 }
+                continue;
+            }
+            // Topic-scoped callers must not see schedules outside their configured prefixes. The
+            // out-of-scope row is simply omitted (not counted) so the page cannot be used to probe
+            // how many schedules other teams have.
+            if (!TopicPolicy.allows(topicPrefixes, info.getJobTopic())) {
                 continue;
             }
             Date next = info.getNextScheduledExecution();

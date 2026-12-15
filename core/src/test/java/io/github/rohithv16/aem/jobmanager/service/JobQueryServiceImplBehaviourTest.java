@@ -21,6 +21,7 @@ import java.util.TimeZone;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -525,8 +526,10 @@ class JobQueryServiceImplBehaviourTest {
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
         JobQuery firstPage = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "",
                 null, null, 2, null, "created", "desc", false);
+        // First page desc is job-4, job-3; the cursor names job-4 (the last returned when limit=1)
+        // or job-3 for limit=2. Use job-4 with limit=2 so the next page is job-3, job-2 and hasMore.
         String cursor = CursorCodec.encode(firstPage,
-                Long.toString(Instant.parse("2026-12-01T00:00:00Z").toEpochMilli()), "job-1");
+                Long.toString(Instant.parse("2026-12-04T00:00:00Z").toEpochMilli()), "job-4");
 
         JobDtos.ListResponse response = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 2,
@@ -534,8 +537,11 @@ class JobQueryServiceImplBehaviourTest {
 
         assertFalse(response.pagination().cursorExpired());
         assertEquals(2, response.pagination().returned());
-        assertFalse(response.jobs().stream().anyMatch(row -> "job-1".equals(row.id())),
+        assertFalse(response.jobs().stream().anyMatch(row -> "job-4".equals(row.id())),
                 "the cursor row itself is not repeated");
+        assertEquals(List.of("job-3", "job-2"),
+                response.jobs().stream().map(JobDtos.Job::id).toList(),
+                "descending order returns newest-first");
         assertTrue(response.pagination().hasMore());
         assertNotNull(response.pagination().nextCursorToken());
     }
@@ -576,9 +582,10 @@ class JobQueryServiceImplBehaviourTest {
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
                         null, "duration", "asc", false), admin());
 
-        assertEquals(List.of("job-a", "job-b"),
-                descending.jobs().stream().map(JobDtos.Job::id).toList());
         assertEquals(List.of("job-b", "job-a"),
+                descending.jobs().stream().map(JobDtos.Job::id).toList(),
+                "descending id tie-break puts the larger id first");
+        assertEquals(List.of("job-a", "job-b"),
                 ascending.jobs().stream().map(JobDtos.Job::id).toList(),
                 "the id tie-break must reverse with the direction, not stay put");
     }
@@ -699,6 +706,10 @@ class JobQueryServiceImplBehaviourTest {
                 false, true, prefixes);
     }
 
+    private static JobDtos.Capabilities scoped() {
+        return operator(List.of("com/payments/"));
+    }
+
     private static JobQuery query(String scope) {
         return new JobQuery(scope, Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
                 null, "created", "desc", false);
@@ -805,11 +816,11 @@ class JobQueryServiceImplBehaviourTest {
     void aCursorWhoseRowHasBeenDeletedSeeksToTheSamePositionInsteadOfTheTop() {
         List<Job> jobs = List.of(
                 job("job-1", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-01T00:00:00Z")),
-                job("job-2", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-02T00:00:00Z")),
                 job("job-3", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-03T00:00:00Z")));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
         JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null,
                 null, 5, null, "created", "desc", false);
+        // In descending order the 12-02 cursor sits between job-3 (newer) and job-1 (older).
         String deletedRowCursor = CursorCodec.encode(query,
                 Long.toString(Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()), "job-gone");
 
@@ -817,9 +828,31 @@ class JobQueryServiceImplBehaviourTest {
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 5,
                         deletedRowCursor, "created", "desc", false), admin());
 
-        assertFalse(response.jobs().stream().anyMatch(row -> "job-1".equals(row.id())),
+        assertFalse(response.jobs().stream().anyMatch(row -> "job-3".equals(row.id())),
                 "the page resumes after the last key that sorts before the deleted row");
-        assertEquals(2, response.jobs().size());
+        assertEquals(List.of("job-1"),
+                response.jobs().stream().map(JobDtos.Job::id).toList());
+    }
+
+    @Test
+    void theSeekTieBreakMatchesTheComparatorWhenTheCursorRowIsGone() {
+        // Two rows share the same created instant; the cursor row (between them by id) was deleted.
+        List<Job> jobs = List.of(
+                job("job-b", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-02T00:00:00Z")),
+                job("job-a", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-02T00:00:00Z")));
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
+        JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null,
+                null, 5, null, "created", "desc", false);
+        String cursor = CursorCodec.encode(query,
+                Long.toString(Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()), "job-b");
+
+        JobDtos.ListResponse response = service.list(
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 5,
+                        cursor, "created", "desc", false), admin());
+
+        assertEquals(List.of("job-a"),
+                response.jobs().stream().map(JobDtos.Job::id).toList(),
+                "desc tie-break puts job-b before job-a, so the page after job-b starts at job-a");
     }
 
     @Test
@@ -830,7 +863,8 @@ class JobQueryServiceImplBehaviourTest {
         JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null,
                 null, 5, null, "created", "desc", false);
         String lateCursor = CursorCodec.encode(query,
-                Long.toString(Instant.parse("2030-01-01T00:00:00Z").toEpochMilli()), "job-9");
+                // In descending order a key older than every row is past the end of the window.
+                Long.toString(Instant.parse("2020-01-01T00:00:00Z").toEpochMilli()), "job-9");
 
         JobDtos.ListResponse response = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 5,
@@ -894,7 +928,207 @@ class JobQueryServiceImplBehaviourTest {
                 "nulls sort last in the base (descending) order");
         assertEquals(-1, JobQueryServiceImpl.compareKeys("a", null, "topic", false));
         assertEquals(0, JobQueryServiceImpl.compareKeys(null, null, "topic", false));
-        assertTrue(JobQueryServiceImpl.compareKeys("a", "b", "topic", false) < 0,
-                "a text sort compares strings, not numbers");
+        assertTrue(JobQueryServiceImpl.compareKeys("a", "b", "topic", false) > 0,
+                "descending returns b before a");
+        assertTrue(JobQueryServiceImpl.compareKeys("a", "b", "topic", true) < 0,
+                "ascending returns a before b");
+        assertFalse(JobQueryServiceImpl.compareKeys("1", "2", "created", false) < 0,
+                "a numeric sort compares numbers, not strings: desc puts 2 first");
+    }
+
+    @Test
+    void aScopedViewerNeverSeesInstanceWideOverallStatistics() {
+        org.apache.sling.event.jobs.Statistics instance =
+                mock(org.apache.sling.event.jobs.Statistics.class);
+        when(instance.getNumberOfActiveJobs()).thenReturn(99L);
+        when(instance.getNumberOfQueuedJobs()).thenReturn(98L);
+        when(instance.getNumberOfJobs()).thenReturn(100L);
+        when(instance.getNumberOfFinishedJobs()).thenReturn(97L);
+        when(instance.getStartTime()).thenReturn(1L);
+        when(jobManager.getStatistics()).thenReturn(instance);
+        org.apache.sling.event.jobs.TopicStatistics payments = mock(
+                org.apache.sling.event.jobs.TopicStatistics.class);
+        when(payments.getTopic()).thenReturn("com/payments/import");
+        when(payments.getNumberOfFinishedJobs()).thenReturn(2L);
+        when(payments.getNumberOfFailedJobs()).thenReturn(0L);
+        when(payments.getNumberOfProcessedJobs()).thenReturn(2L);
+        when(payments.getAverageWaitingTime()).thenReturn(10L);
+        when(payments.getAverageProcessingTime()).thenReturn(20L);
+        org.apache.sling.event.jobs.TopicStatistics hr = mock(
+                org.apache.sling.event.jobs.TopicStatistics.class);
+        when(hr.getTopic()).thenReturn("com/hr/import");
+        when(hr.getNumberOfFinishedJobs()).thenReturn(50L);
+        when(hr.getNumberOfFailedJobs()).thenReturn(4L);
+        when(hr.getNumberOfProcessedJobs()).thenReturn(50L);
+        when(jobManager.getTopicStatistics()).thenReturn(List.of(payments, hr));
+        JobDtos.Capabilities scoped = new JobDtos.Capabilities("viewer", true, false, false,
+                false, false, false, false, false, false, List.of("com/payments/"));
+
+        JobDtos.Stats stats = service.statistics("all", Set.of(), null, scoped);
+
+        Map<String, Object> overall = stats.overall();
+        assertEquals("filtered", overall.get("scope"));
+        assertEquals(2L, overall.get("finished"), "only the visible topic row is counted");
+        assertEquals(0L, overall.get("failed"));
+        assertEquals(2L, overall.get("processed"));
+        assertEquals(10L, overall.get("averageWaitingTime"));
+        assertFalse(overall.containsKey("active"), "instance-wide active count is not exposed");
+        assertFalse(overall.containsKey("queued"));
+        assertFalse(overall.containsKey("jobs"));
+        assertFalse(overall.containsKey("startTime"));
+        assertTrue(String.valueOf(overall.get("note")).contains("scoped"), overall.toString());
+        assertEquals(1, stats.topics().size());
+        assertEquals("com/payments/import", stats.topics().get(0).get("topic"));
+    }
+
+    @Test
+    void aScopedViewerNeverSeesInstanceWideMetricsHistory() {
+        when(metrics.history(24)).thenReturn(List.of(Map.of("t", 1L, "active", 99L)));
+
+        JobDtos.Stats scopedStats = service.statistics("all", Set.of(), null, scoped());
+        assertTrue(scopedStats.history().isEmpty(),
+                "instance-wide snapshot history cannot be narrowed to the caller's topic scope");
+
+        JobDtos.Stats adminStats = service.statistics("all", Set.of(), null, admin());
+        assertEquals(1, adminStats.history().size(),
+                "an unrestricted caller keeps the unfiltered history");
+    }
+
+    @Test
+    void aScopedViewerIsNeverOfferedOutOfScopeTopicsInEmptyResponses() {
+        when(catalog.topics()).thenReturn(List.of(
+                new JobDtos.Topic("com/payments/import", "Payments", null),
+                new JobDtos.Topic("com/hr/import", "HR", null)));
+        when(catalog.resolveTopics(any(), any(), any())).thenReturn(List.of());
+        JobDtos.Capabilities scoped = scoped();
+
+        JobDtos.ListResponse custom = service.list(query("custom"), scoped);
+
+        assertEquals(List.of("com/payments/import"),
+                custom.topics().stream().map(JobDtos.Topic::topic).toList(),
+                "an empty custom response must not offer another team's topics");
+
+        JobDtos.ListResponse vendor = service.list(
+                new JobQuery("vendor", Set.of(), Set.of(), Set.of(), "acme", null, "", null, null,
+                        10, null, "created", "desc", false), scoped);
+
+        assertEquals(List.of("com/payments/import"),
+                vendor.topics().stream().map(JobDtos.Topic::topic).toList(),
+                "an empty vendor response must not offer another team's topics");
+    }
+
+    @Test
+    void aScopedViewerTopicGroupsOnlyListVisibleTopics() {
+        Map<String, String> customMap = new java.util.LinkedHashMap<>();
+        customMap.put("com/payments/import", "Payments");
+        customMap.put("com/hr/import", "HR");
+        when(catalog.customTopicMap()).thenReturn(customMap);
+        Job job = job("payments-1", "com/payments/import", Job.JobState.ERROR, null);
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(job));
+
+        JobDtos.ListResponse response = service.list(query("all"), scoped());
+
+        Map<String, String> custom = response.topicGroups().get("custom");
+        assertTrue(custom.containsKey("com/payments/import"));
+        assertFalse(custom.containsKey("com/hr/import"),
+                "the catalog's custom topics must be filtered by the caller's prefix scope");
+        assertFalse(response.topicGroups().get("all_system").containsKey("com/hr/import"));
+    }
+
+    @Test
+    void aScopedViewerNeverSeesAnotherTopicsJobsInListStatsOrDetail() {
+        Job payments = job("payments-1", "com/payments/import", Job.JobState.ERROR,
+                Instant.parse("2026-12-02T00:00:00Z"));
+        Job hr = job("hr-1", "com/hr/import", Job.JobState.ERROR,
+                Instant.parse("2026-12-01T00:00:00Z"));
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(payments, hr));
+        when(catalog.isCustom(anyString())).thenReturn(true);
+        org.apache.sling.event.jobs.TopicStatistics paymentsStats = mock(
+                org.apache.sling.event.jobs.TopicStatistics.class);
+        when(paymentsStats.getTopic()).thenReturn("com/payments/import");
+        org.apache.sling.event.jobs.TopicStatistics hrStats = mock(
+                org.apache.sling.event.jobs.TopicStatistics.class);
+        when(hrStats.getTopic()).thenReturn("com/hr/import");
+        when(jobManager.getTopicStatistics()).thenReturn(List.of(paymentsStats, hrStats));
+        JobDtos.Capabilities scoped = new JobDtos.Capabilities("viewer", true, false, false, false,
+                false, false, false, true, false, List.of("com/payments/"));
+
+        when(jobManager.getJobById("payments-1")).thenReturn(payments);
+        JobDtos.ListResponse response = service.list(query("all"), scoped);
+
+        assertEquals(List.of("payments-1"),
+                response.jobs().stream().map(JobDtos.Job::id).toList());
+        assertEquals(1, response.pagination().available(), "counts must not include other topics");
+        assertEquals(1, response.topicStatistics().size());
+        assertEquals("com/payments/import", response.topicStatistics().get(0).get("topic"));
+        assertTrue(response.topics().stream().allMatch(topic -> topic.topic().startsWith("com/payments/")));
+
+        JobDtos.Stats stats = service.statistics("all", Set.of(), null, scoped);
+        assertEquals(1, stats.topics().size());
+        assertEquals("com/payments/import", stats.topics().get(0).get("topic"));
+
+        assertEquals("payments-1", service.detail("payments-1", scoped).id(),
+                "a permitted topic is still readable");
+        when(jobManager.getJobById("hr-1")).thenReturn(hr);
+        assertEquals(404, assertThrows(ApiException.class,
+                () -> service.detail("hr-1", scoped)).status(),
+                "a scoped read must not open a job outside its prefixes");
+    }
+
+    @Test
+    void searchNeverMatchesASecretPrefixFromTheRawMessageOrProperty() {
+        Job job = job("job-1", TOPIC, Job.JobState.ERROR, null);
+        when(job.getResultMessage()).thenReturn("failed with password supersecret");
+        when(job.getPropertyNames()).thenReturn(Set.of("apiToken"));
+        when(job.getProperty("apiToken")).thenReturn("tok-abc-123");
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(job));
+
+        assertEquals(0, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null,
+                "supersecret", null, null, 10, null, "created", "desc", false), admin())
+                .jobs().size(), "the raw message secret must not be searchable");
+        assertEquals(0, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null,
+                "tok-abc-123", null, null, 10, null, "created", "desc", false), admin())
+                .jobs().size(), "a redacted property value must not be searchable");
+        assertEquals(1, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null,
+                "password", null, null, 10, null, "created", "desc", false), admin())
+                .jobs().size(), "the redacted placeholder/name remains searchable");
+    }
+
+    @Test
+    void groupedFingerprintPaginationAdvancesWithTheCursor() {
+        Job first = job("job-1", TOPIC, Job.JobState.ERROR, null);
+        Job second = job("job-2", TOPIC, Job.JobState.ERROR, null);
+        when(second.getResultMessage()).thenReturn("a second, different failure");
+        Job third = job("job-3", TOPIC, Job.JobState.ERROR, null);
+        when(third.getResultMessage()).thenReturn("a third, different failure");
+        when(jobManager.findJobs(any(), any(), anyLong(), any()))
+                .thenReturn(List.of(first, second, third));
+
+        JobQuery page1Query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "",
+                null, null, 1, null, "created", "desc", false, "fingerprint", null);
+        JobDtos.ListResponse page1 = service.list(page1Query, admin());
+        assertEquals(3, page1.issues().size());
+        assertNotNull(page1.pagination().nextCursorToken());
+
+        JobDtos.ListResponse page2 = service.list(
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 1,
+                        page1.pagination().nextCursorToken(), "created", "desc", false,
+                        "fingerprint", null), admin());
+
+        assertFalse(page2.pagination().cursorExpired());
+        assertEquals(1, page2.pagination().returned());
+        assertNotNull(page2.pagination().nextCursorToken());
+        String firstSample = page1.jobs().get(0).id();
+        String secondSample = page2.jobs().get(0).id();
+        assertNotEquals(firstSample, secondSample,
+                "the second page must show the next issue sample, not repeat the first");
+
+        JobDtos.ListResponse page3 = service.list(
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 1,
+                        page2.pagination().nextCursorToken(), "created", "desc", false,
+                        "fingerprint", null), admin());
+        assertFalse(page3.pagination().hasMore());
+        assertNull(page3.pagination().nextCursorToken());
+        assertNotEquals(secondSample, page3.jobs().get(0).id());
     }
 }

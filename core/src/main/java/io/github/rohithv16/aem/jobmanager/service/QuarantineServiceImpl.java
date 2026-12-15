@@ -305,6 +305,14 @@ public class QuarantineServiceImpl implements QuarantineService {
     @Override
     public JobDtos.RedriveResponse redrive(String id, String actor) {
         JobDtos.QuarantineRecord record = read(id);
+        if (record.propertiesOmitted()) {
+            // The stored snapshot is redacted (secrets replaced, primitives stringified). Redriving it
+            // would run the handler against different values than the original job, which is how a
+            // "retry" silently changes behaviour.
+            return new JobDtos.RedriveResponse(id, null, record.topic(), "REFUSED",
+                    "This record was stored with redacted or omitted properties, so it cannot be "
+                            + "redriven faithfully. Re-run the source pipeline instead.");
+        }
         Map<String, Object> properties = new LinkedHashMap<>();
         // The stored values are all strings; Sling accepts them as job properties unchanged.
         record.properties().forEach(properties::put);
@@ -669,8 +677,19 @@ public class QuarantineServiceImpl implements QuarantineService {
         }
         int slash = path.lastIndexOf('/');
         Resource parent = ensurePath(resolver, path.substring(0, slash));
-        return resolver.create(parent, path.substring(slash + 1),
-                Map.of(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED));
+        String name = path.substring(slash + 1);
+        try {
+            return resolver.create(parent, name,
+                    Map.of(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED));
+        } catch (org.apache.sling.api.resource.PersistenceException exception) {
+            // Another writer created the same day bucket between our read and create: use it
+            // instead of failing the capture/redaction.
+            Resource created = resolver.getResource(path);
+            if (created != null) {
+                return created;
+            }
+            throw exception;
+        }
     }
 
     private ResourceResolver serviceResolver() {

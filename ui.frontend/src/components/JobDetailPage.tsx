@@ -12,8 +12,10 @@ import {
 import { StatusPill } from './StatusPill';
 import { ProgressBar } from './ProgressBar';
 import { EmptyState } from './EmptyState';
-import { closeOpenDisclosure } from '../lib/keyboard';
+import { closeOpenDisclosure, dialogIsOpen } from '../lib/keyboard';
+import { copyText } from '../lib/clipboard';
 import { useDismissDetails } from '../lib/useDismissDetails';
+import { useMenuPlacement } from '../lib/useMenuPlacement';
 
 type Tab = 'phases' | 'logs' | 'properties';
 type Action = JobActionName;
@@ -79,6 +81,10 @@ function refusalClause(job: Job, reason?: ActionReason): string {
       return 'the queue is suspended';
     case 'UNKNOWN_STATE':
       return 'its state could not be read';
+    case 'NOT_FOUND':
+      return 'the job is no longer available';
+    case 'TOPIC_NOT_PERMITTED':
+      return 'this job is outside your topic scope';
     default:
       return 'this job does not offer it';
   }
@@ -149,11 +155,19 @@ export function JobDetailPage({
   const [tab, setTab] = useState<Tab>('phases');
   /** A `<main>` cannot nest inside the list's `<main>`; the popup gets a plain container. */
   const Wrapper = (embedded ? 'div' : 'main') as 'div';
+  /**
+   * The head is a `<header>` only on the full page. Embedded, the dialog sits inside the list page,
+   * which already has the topbar banner; a second `<header>` gave screen readers two indistinguishable
+   * banner landmarks (axe: landmark-no-duplicate-banner).
+   */
+  const Head = (embedded ? 'div' : 'header') as 'header';
   /** The list's title, captured on the way in and put back on the way out. */
   const previousTitle = useRef(document.title);
   /** The "More actions" menu: a click outside it dismisses it, like the topbar popovers. */
   const moreRef = useRef<HTMLDetailsElement>(null);
   useDismissDetails(moreRef);
+  // Inside the dialog the panel can still overhang a phone viewport; pin it like the topbar menus.
+  useMenuPlacement(moreRef);
 
   useEffect(() => () => {
     document.title = previousTitle.current;
@@ -172,9 +186,9 @@ export function JobDetailPage({
       // Capture, not bubble: the AEM shell binds a body-level keydown handler that stops the
       // event before it reaches `document`, so a bubble-bound listener never fired and Escape
       // did nothing on this page. Capture runs ahead of the shell, so anything already open has
-      // to be checked first: this console's confirm dialog, and the shell's own Coral dialog
-      // (mounted permanently — only `open` means it is showing).
-      if (document.querySelector('.ajm-modal[role="dialog"][aria-modal="true"], coral-dialog[open]')) return;
+      // to be checked first: a confirm dialog, the job popup, the command palette, or the shell's
+      // own Coral dialog (mounted permanently — only `open` means it is showing).
+      if (dialogIsOpen()) return;
       // A menu opened inside the detail is shallower than the detail itself: close it and keep the
       // page. Claim the key so the popup's own handler does not close on the same press.
       if (closeOpenDisclosure(document.querySelector('.ajm-jobdetail'))) {
@@ -222,12 +236,8 @@ export function JobDetailPage({
   const readOnlyOnly = refusals.length > 0 && refusals.every((item) => item.reason === 'READ_ONLY');
 
   const copy = async (value: string, what: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      onNotify('success', `${what} copied`);
-    } catch {
-      onNotify('error', `Could not copy ${what.toLowerCase()}`);
-    }
+    const ok = await copyText(value);
+    onNotify(ok ? 'success' : 'error', ok ? `${what} copied` : `Could not copy ${what.toLowerCase()}`);
   };
 
   const downloadLog = () => {
@@ -362,7 +372,7 @@ export function JobDetailPage({
         ) : null
       ) : (
         <>
-          <header className="ajm-jobdetail__head">
+          <Head className="ajm-jobdetail__head">
             <div className="ajm-jobdetail__eyebrow">
               <StatusPill state={job.state} />
               {job.slingState && job.slingState !== job.state ? (
@@ -427,7 +437,7 @@ export function JobDetailPage({
                 </button>
               </p>
             ) : null}
-          </header>
+          </Head>
 
           {!job.terminal && job.queueState
             && (job.queueState.suspended || job.queueState.noHandler || job.queueState.explanation) ? (
@@ -474,9 +484,26 @@ export function JobDetailPage({
                     role="tab"
                     id={`ajm-detail-tab-${key}`}
                     aria-selected={tab === key}
-                    aria-controls={`ajm-detail-panel-${key}`}
+                    // Only the selected panel is mounted, so only the selected tab may point at one.
+                    aria-controls={tab === key ? `ajm-detail-panel-${key}` : undefined}
+                    // Roving tabindex: one stop for the whole tablist, arrows move inside it.
+                    tabIndex={tab === key ? 0 : -1}
                     className={`ajm-tab${tab === key ? ' ajm-tab--active' : ''}`}
                     onClick={() => setTab(key)}
+                    onKeyDown={(event) => {
+                      const order: Tab[] = ['phases', 'logs', 'properties'];
+                      const index = order.indexOf(key);
+                      const target =
+                        event.key === 'ArrowRight' ? order[(index + 1) % order.length]
+                          : event.key === 'ArrowLeft' ? order[(index - 1 + order.length) % order.length]
+                            : event.key === 'Home' ? order[0]
+                              : event.key === 'End' ? order[order.length - 1]
+                                : null;
+                      if (!target) return;
+                      event.preventDefault();
+                      setTab(target);
+                      document.getElementById(`ajm-detail-tab-${target}`)?.focus();
+                    }}
                   >
                     {label} <span className="ajm-tab__count">{count}</span>
                   </button>

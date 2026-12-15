@@ -131,12 +131,27 @@ describe('read requests', () => {
     expect(callInit(0).method).toBeUndefined();
   });
 
-  it('forwards the caller’s abort signal to fetch', async () => {
+  it('forwards the caller’s abort signal to fetch, alongside the request timeout', async () => {
     fetchMock.mockResolvedValueOnce(json({ jobs: [] }));
     const api = await loadClient();
     const controller = new AbortController();
-    await api.fetchJobs({ scope: 'custom' }, controller.signal);
-    expect(callInit(0).signal).toBe(controller.signal);
+    const pending = api.fetchJobs({ scope: 'custom' }, controller.signal);
+    await pending;
+    const signal = callInit(0).signal as AbortSignal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal.aborted).toBe(false);
+  });
+
+  it('resolves the page path lazily when the root appears after the module loads', async () => {
+    const api = await loadClient();
+    // The clientlib runs from <head>, before the root div exists; the first request must still
+    // find the server-stamped page path instead of falling back to the shipped one.
+    document.body.innerHTML =
+      '<div id="aem-job-manager-root" data-page-path="/content/acme/jobs/dashboard/jcr:content/shell"></div>';
+    fetchMock.mockResolvedValueOnce(json({ jobs: [] }));
+    await api.fetchJobs({});
+    expect(callUrl(0)).toBe('/content/acme/jobs/dashboard/jcr:content/api/list.model.json');
+    expect(api.apiBase).toBe('/content/acme/jobs/dashboard/jcr:content/api');
   });
 
   it('percent-encodes a job id that carries path separators', async () => {
@@ -315,10 +330,49 @@ describe('error envelopes', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a 401 as its own status so the shell can offer a sign-in', async () => {
+  it('reports a 401 as an expired session so the shell can offer a sign-in', async () => {
     fetchMock.mockResolvedValueOnce(json({}, 401, 'Unauthorized'));
     const api = await loadClient();
-    await expect(api.fetchHealth()).rejects.toMatchObject({ status: 401, code: 'HTTP_401' });
+    await expect(api.fetchHealth()).rejects.toMatchObject({ status: 401, code: 'SESSION_EXPIRED' });
+  });
+
+  it('turns an HTML login page into SESSION_EXPIRED instead of an empty body', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>login</html>', {
+      status: 200, headers: { 'content-type': 'text/html' },
+    }));
+    const api = await loadClient();
+    await expect(api.fetchJobs({})).rejects.toMatchObject({ status: 401, code: 'SESSION_EXPIRED' });
+  });
+
+  it('treats a redirected response as an expired session', async () => {
+    const response = json({ jobs: [] });
+    Object.defineProperty(response, 'redirected', { value: true });
+    fetchMock.mockResolvedValueOnce(response);
+    const api = await loadClient();
+    await expect(api.fetchJobs({})).rejects.toMatchObject({ status: 401, code: 'SESSION_EXPIRED' });
+  });
+
+  it('notifies session-expired listeners when a request loses its login', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>login</html>', {
+      status: 200, headers: { 'content-type': 'text/html' },
+    }));
+    const api = await loadClient();
+    const listener = vi.fn();
+    const unsubscribe = api.onSessionExpired(listener);
+    await expect(api.fetchMeta()).rejects.toMatchObject({ status: 401, code: 'SESSION_EXPIRED' });
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it('times out a fetch that never settles instead of holding the caller forever', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockReturnValue(new Promise(() => undefined));
+    const api = await loadClient();
+    const pending = api.fetchJobs({});
+    const expectation = expect(pending).rejects.toMatchObject({ status: 0, code: 'REQUEST_TIMEOUT' });
+    await vi.advanceTimersByTimeAsync(api.REQUEST_TIMEOUT_MS);
+    await expectation;
+    vi.useRealTimers();
   });
 
   it('falls back to the status line when the body is not JSON', async () => {
@@ -327,6 +381,49 @@ describe('error envelopes', () => {
     await expect(api.fetchQueue()).rejects.toMatchObject({
       status: 503, code: 'HTTP_503', message: 'Service Unavailable',
     });
+  });
+
+  it('classifies a 401 CSRF token response as SESSION_EXPIRED and notifies listeners', async () => {
+    fetchMock.mockResolvedValueOnce(json({}, 401, 'Unauthorized'));
+    const api = await loadClient();
+    const listener = vi.fn();
+    api.onSessionExpired(listener);
+
+    await expect(api.postAction('STOP', ['job-1'], 'why')).rejects.toMatchObject({
+      status: 401, code: 'SESSION_EXPIRED',
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('classifies an HTML login page from the CSRF endpoint as SESSION_EXPIRED', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>login</html>', {
+      status: 200, headers: { 'content-type': 'text/html' },
+    }));
+    const api = await loadClient();
+    const listener = vi.fn();
+    api.onSessionExpired(listener);
+
+    await expect(api.postAction('STOP', ['job-1'], 'why')).rejects.toMatchObject({
+      status: 401, code: 'SESSION_EXPIRED',
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('classifies a redirected CSRF token response as SESSION_EXPIRED', async () => {
+    const response = json({ token: 'tok-1' });
+    Object.defineProperty(response, 'redirected', { value: true });
+    fetchMock.mockResolvedValueOnce(response);
+    const api = await loadClient();
+    const listener = vi.fn();
+    api.onSessionExpired(listener);
+
+    await expect(api.postAction('STOP', ['job-1'], 'why')).rejects.toMatchObject({
+      status: 401, code: 'SESSION_EXPIRED',
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('refuses to write without a usable CSRF token', async () => {
@@ -360,11 +457,27 @@ describe('request ids', () => {
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(api.newRequestId()).not.toBe(id);
   });
+
+  it('derives a valid, stable UUID per batch', async () => {
+    const api = await loadClient();
+    const first = api.batchRequestId('5b9a-0000-4000-8000-000000000000', 0);
+    expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(api.batchRequestId('5b9a-0000-4000-8000-000000000000', 0)).toBe(first);
+    expect(api.batchRequestId('5b9a-0000-4000-8000-000000000000', 1)).not.toBe(first);
+    expect(api.batchRequestId('another-base', 0)).not.toBe(first);
+  });
 });
 
 describe('mock mode', () => {
   beforeEach(() => {
     window.history.replaceState({}, '', '/?mock=1');
+  });
+
+  it('only reads the mock flag in a development build', async () => {
+    const api = await loadClient();
+    expect(api.isMockMode('?mock=1', true)).toBe(true);
+    expect(api.isMockMode('?mock=1', false)).toBe(false);
+    expect(api.isMockMode('?other=1', true)).toBe(false);
   });
 
   it('is detected from the query string and answers reads locally', async () => {

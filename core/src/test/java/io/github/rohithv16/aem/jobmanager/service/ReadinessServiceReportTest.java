@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -393,6 +394,42 @@ class ReadinessServiceReportTest {
         assertEquals("FAIL", audit.status());
         assertTrue(audit.detail().contains("No service resolver could be created"), audit.detail());
         assertEquals("FAIL", report.status());
+    }
+
+    // --- the ticket-pattern and relay-link readiness checks ------------------------------------
+
+    @Test
+    void anInvalidConfiguredTicketPatternIsAWarnThatNamesOnlyItsLength() {
+        when(settings.elevationTicketPatternRaw()).thenReturn("^(INC");
+        when(settings.elevationTicketPattern()).thenReturn(null);
+
+        ReadinessService.Check check = check(service.report(null), "ticketPattern");
+
+        assertEquals("WARN", check.status());
+        assertTrue(check.detail().contains("5 characters"), check.detail());
+        assertFalse(check.detail().contains("^(INC"), "the message must not echo the pattern itself");
+    }
+
+    @Test
+    void aValidOrAbsentTicketPatternIsPassOrSkip() {
+        when(settings.elevationTicketPatternRaw()).thenReturn("");
+        assertEquals("SKIP", check(service.report(null), "ticketPattern").status());
+
+        when(settings.elevationTicketPatternRaw()).thenReturn("^(INC|CHG)-[0-9]+$");
+        when(settings.elevationTicketPattern()).thenReturn(java.util.regex.Pattern.compile("^(INC|CHG)-[0-9]+$"));
+        assertEquals("PASS", check(service.report(null), "ticketPattern").status());
+    }
+
+    @Test
+    void relayEnabledWithoutAConsoleUrlIsAWarn() {
+        when(settings.relayEnabled()).thenReturn(true);
+        when(settings.relayConsoleUrl()).thenReturn("");
+        ReadinessService.Check check = check(service.report(null), "relayLinks");
+        assertEquals("WARN", check.status());
+        assertTrue(check.detail().contains("relayConsoleUrl"), check.detail());
+
+        when(settings.relayConsoleUrl()).thenReturn("https://console.example/");
+        assertEquals("PASS", check(service.report(null), "relayLinks").status());
     }
 
     private static ReadinessService.Check check(ReadinessService.Report report, String id) {

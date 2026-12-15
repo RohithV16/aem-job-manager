@@ -149,7 +149,7 @@ describe('remembered preferences', () => {
     const cadence = screen.getByRole('combobox', { name: 'Auto-refresh' }) as HTMLSelectElement;
     expect(cadence.value).toBe('5');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Light' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Theme: / }));
     expect(shell()).toHaveAttribute('data-theme', 'light');
     expect(window.localStorage.getItem('aem.jobmanager.theme')).toBe('light');
 
@@ -177,6 +177,36 @@ describe('remembered preferences', () => {
     } finally {
       delete (window as unknown as Record<string, unknown>).matchMedia;
     }
+  });
+
+  it('defaults auto-refresh to 30 s on a fresh browser and survives refused storage', async () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled');
+    });
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota exceeded');
+    });
+    try {
+      renderShell();
+      await jobsReady();
+      fireEvent.click(screen.getByText('Preferences'));
+      expect(screen.getByRole('combobox', { name: 'Auto-refresh' })).toHaveValue('30');
+    } finally {
+      getItem.mockRestore();
+      setItem.mockRestore();
+    }
+  });
+
+  it('returns to the sign-in screen when a later query loses its session', async () => {
+    renderShell();
+    await jobsReady();
+    vi.mocked(fetchJobs).mockRejectedValueOnce(new ApiError(401, 'SESSION_EXPIRED', 'Your AEM session has expired.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByRole('heading', { name: 'Sign in to AEM' })).toBeInTheDocument();
+    // The sign-in link keeps the open job in its resource parameter.
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href', expect.stringContaining(encodeURIComponent(window.location.pathname + window.location.search)),
+    );
   });
 
   it('names an environment, a run-mode pair and a publish tier on Admin', async () => {
@@ -424,6 +454,43 @@ describe('the topbar chrome (F20, F26)', () => {
     // Resolved against the built-in presets, so the chip has a name and not an id.
     expect(document.querySelector('.ajm-view-chip')).toHaveTextContent('View: Running now');
     expect(document.querySelector('.ajm-view-chip')).toHaveAttribute('data-active-view', 'running-now');
+  });
+
+  it('offers an account menu with the user id, role and a sign-out link', () => {
+    render(<Topbar {...chrome} />);
+    const summary = document.querySelector<HTMLElement>('.ajm-menu__summary[aria-label="Account menu for admin"]');
+    expect(summary).not.toBeNull();
+    const menu = summary!.closest('details') as HTMLDetailsElement;
+    fireEvent.click(summary!);
+    expect(menu.open).toBe(true);
+    const signOut = screen.getByRole('link', { name: /Sign out/ });
+    expect(signOut).toHaveAttribute('href',
+      '/libs/granite/core/content/login.html?logout=true&resource=/apps/aem-job-manager/content/dashboard.html');
+    expect(menu).toHaveTextContent('admin');
+    expect(menu).toHaveTextContent('admin');
+  });
+
+  it('names an impersonated session and degrades when the identity block is absent', () => {
+    const { unmount } = render(<Topbar {...chrome} />);
+    expect(document.querySelector('[data-impersonating]')).toBeNull();
+    unmount();
+
+    render(
+      <Topbar
+        {...chrome}
+        meta={meta({
+          impersonation: {
+            effectiveUser: 'content-author', authenticatedAs: 'alice@example.com',
+            impersonator: 'alice@example.com', impersonating: true,
+          },
+        })}
+      />,
+    );
+    const banner = document.querySelector('[data-impersonating="true"]');
+    expect(banner).toHaveTextContent(/content-author/);
+    // The actor notation is "<impersonator> as <effectiveUser>", not the other way round.
+    expect(banner).toHaveTextContent('alice@example.com impersonating content-author');
+    expect(banner).not.toHaveTextContent(/Impersonating content-author as/);
   });
 });
 

@@ -8,7 +8,7 @@ for deployment and runtime behaviour, [operations.md](operations.md).
 
 | Component | Version | Where it is pinned |
 | --- | --- | --- |
-| JDK (build) | 25 | `maven-enforcer-plugin`: `requireJavaVersion [25,)` |
+| JDK (build) | 21 (JDK 25 also accepted) | `maven-enforcer-plugin`: `requireJavaVersion [21,)` |
 | JDK (local AEM SDK runtime) | 21 | the SDK's own requirement, not the build's |
 | Maven | 3.9+ | `requireMavenVersion [3.9.0,)` |
 | AEM SDK (target instance) | 2026.10+ | not pinned by the build; see [operations.md](operations.md) |
@@ -71,7 +71,7 @@ version changes.
 
 | Module | Produces |
 | --- | --- |
-| `ui.frontend` | `npm ci`, `vite build`; output copied into `ui.apps`' clientlib |
+| `ui.frontend` | `npm ci`, `npm run build` (typecheck, Vite build, clientlib publish); output copied into `ui.apps`' clientlib |
 | `ui.apps.structure` | filter metadata used to validate the other packages |
 | `core` | `core/target/aem-job-manager.core-<version>.jar`, OSGi metadata written by bnd |
 | `ui.apps` | content package: page, components, clientlib, API resource nodes |
@@ -273,7 +273,8 @@ cd ui.frontend && npm run typecheck && npm run test:coverage
 ```
 
 Run both before opening a pull request. `.github/workflows/release.yml` does exactly this pair, and
-`.github/workflows/sonarcloud.yml` runs `mvn verify` plus the Sonar scan on every pull request.
+`.github/workflows/sonarcloud.yml` runs `mvn verify` plus the Sonar scan on pull requests, pushes to
+`main` and manual dispatches.
 
 ### Coverage ratchet
 
@@ -296,18 +297,21 @@ a regression fails the build at `package`, which is also the phase Cloud Manager
 ### The release gate script
 
 `scripts/release-gate.sh` bundles the same checks with the analyser treated as strict, and writes
-`target/release-gate/<stage>.log` plus `target/release-gate/status.json`.
+`target/release-gate/<stage>.log` plus `target/release-gate/status.json`. Single-stage runs append to
+`target/release-gate/stages.jsonl`; `--stage all` resets that file. `status.json` is written even
+when a stage fails.
 
 | Command | Actually runs |
 | --- | --- |
 | `scripts/release-gate.sh --stage build` | `mvn -o -B -ntp clean package`, then fails if the analyser section reports any warnings |
-| `scripts/release-gate.sh --stage verify` | `npm run typecheck && npm run test:coverage` in `ui.frontend`, `./ci/quarantine-list.sh`, and a check that `contract/dto-contract.json` exists |
-| `scripts/release-gate.sh --stage publish` | computes the SHA-256 manifest under `target/release-gate/publish/`; uploads only when `AJM_PUBLISH=1`, and refuses a `-SNAPSHOT` in that case |
+| `scripts/release-gate.sh --stage verify` | `npm run typecheck && npm run test:coverage` in `ui.frontend`, `./ci/quarantine-list.sh` (lists quarantined tests; exits 0), and a check that `contract/dto-contract.json` exists |
+| `scripts/release-gate.sh --stage publish` | computes the SHA-256 manifest under `target/release-gate/publish/`; when `AJM_PUBLISH=1` it refuses a `-SNAPSHOT` and runs `mvn -B -ntp -Prelease deploy` |
 | `scripts/release-gate.sh --stage all` | the three stages in order, stopping at the first failure |
+| `scripts/release-gate.sh` | `--stage` defaults to `all` |
 
 The script defaults `JAVA_HOME` to `/opt/homebrew/opt/openjdk@21` and prepends
-`/opt/homebrew/opt/node@24/bin` when it is present, so it works from a shell with neither set. The
-stage flag is required: `--stage build`, not `build`.
+`/opt/homebrew/opt/node@24/bin` when it is present, so it works from a shell with neither set. Use
+`--stage build` (not bare `build`); omitting `--stage` runs all three stages.
 
 `verify` is frontend-only plus the fixture check — it does not re-run the Java suite. Run
 `mvn clean verify` first, or use `--stage all`.
@@ -325,9 +329,9 @@ gives a 404, not a build failure.
    "jackson", extensions = "json")`), or a servlet bound with `sling.servlet.resourceTypes` for a
    write. `sling.servlet.paths` fails `ArchitectureRulesTest`.
 
-Five resource types (`list`, `detail`, `elevation`, `quarantine`, `scheduled`) also carry a hidden
-`cq:Component` node under `components/api/<name>`. It is not what answers the request — the exporter
-or servlet is — so treat it as optional metadata, not a wiring step.
+Seven resource types (`list`, `detail`, `elevation`, `quarantine`, `scheduled`, `views`, `bulk`)
+also carry a hidden `cq:Component` node under `components/api/<name>`. It is not what answers the
+request — the exporter or servlet is — so treat it as optional metadata, not a wiring step.
 
 If the response shape is new or changes, update `contract/dto-contract.json` and
 `ui.frontend/src/api/types.ts` in the same commit, then [api.md](api.md) and `CHANGELOG.md`. The full

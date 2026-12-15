@@ -20,7 +20,11 @@ export type ActionReason =
   /** F2.1: the job already succeeded and re-runs are not enabled. */
   | 'RERUN_NOT_ALLOWED'
   /** F2.2: the job's queue is suspended, so a clone would not run now. */
-  | 'QUEUE_SUSPENDED';
+  | 'QUEUE_SUSPENDED'
+  /** The job disappeared between the list load and the action. */
+  | 'NOT_FOUND'
+  /** The caller's topic scope does not include this job's topic. */
+  | 'TOPIC_NOT_PERMITTED';
 
 export interface Capabilities {
   role: Role;
@@ -233,6 +237,8 @@ export interface ScheduledResponse {
   /** Schedules on platform topics, withheld as outside this console's scope. */
   filteredOut?: number;
   scopedToConsole?: boolean;
+  /** The caller's capability matrix, so the view names the effective role and write mode. */
+  capabilities?: Capabilities;
 }
 
 export interface QuarantineRecord {
@@ -426,6 +432,16 @@ export interface Meta {
   /** F5.2/F5.3 — absent on an older server, so every read must be optional. */
   topology?: Topology;
   environment?: EnvironmentIdentity;
+  /** F7.5: who the request is authenticated as, and who it is effective as (absent on old servers). */
+  impersonation?: {
+    effectiveUser?: string | null;
+    authenticatedAs?: string | null;
+    impersonator?: string | null;
+    impersonating?: boolean;
+    imsBound?: boolean;
+    imsOrg?: string | null;
+    imsEmail?: string | null;
+  };
   /** F8.11: which outbound transports are on; URLs are never returned. */
   relay?: { enabled: boolean; slack: boolean; teams: boolean; email: boolean; emailDefault?: boolean };
 }
@@ -465,7 +481,7 @@ export interface ActionSummary {
 export interface BulkStatus {
   id: string;
   action: string;
-  status: 'QUEUED' | 'RUNNING' | 'DONE' | 'CANCELLED' | 'FAILED';
+  status: 'QUEUED' | 'RUNNING' | 'DONE' | 'CANCELLED' | 'FAILED' | 'ABANDONED';
   total: number;
   processed: number;
   applied: number;
@@ -505,12 +521,21 @@ export interface ActionPlan {
   blocked: number;
 }
 
+export interface HealthMonitor {
+  /** Which field monitors key on — `status` is the one the HTTP response advertises. */
+  key: string;
+  degradedValues: string[];
+  reason: string;
+}
+
 export interface Health {
   status: 'UP' | 'DEGRADED';
   version: string;
   instanceId: string;
   jobManagerAvailable: boolean;
   uptimeMs: number;
+  /** How to monitor this instance without parsing the console report. */
+  monitor?: HealthMonitor;
   /** F5.1/F5.2/F5.3: the doctor's rows, the instance kind and the environment stamp. */
   readiness?: ReadinessReport;
   topology?: Topology;
@@ -614,6 +639,8 @@ export interface Diagnostics {
   snapshot: { lastWrite?: number | null; ageSeconds?: number | null; metricsEnabled: boolean };
   audit: { path: string; probe: { status: string; residue: boolean | null; detail: string; sandboxed: boolean; method?: string } };
   sinks: Array<Record<string, unknown>>;
+  health?: Record<string, unknown>;
+  queue?: Record<string, unknown>;
   settings: Record<string, unknown>;
   settingsKeys: string[];
   redaction: { applied: boolean; rule: string };

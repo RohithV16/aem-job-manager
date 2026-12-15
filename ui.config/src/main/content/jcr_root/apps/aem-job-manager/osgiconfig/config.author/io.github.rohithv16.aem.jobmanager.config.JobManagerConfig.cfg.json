@@ -5,6 +5,7 @@
   "operatorGroups": [],
   "adminGroups": [],
   "readOnlyMode": true,
+  "blockWritesWhileImpersonating": true,
   "allowOotbOperations": false,
   "environmentId": "",
   "environmentLabel": "",

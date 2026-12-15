@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # F8.8: the three-stage release gate. Each stage is a separate command and a separate exit code;
 # `--stage all` stops at the first failure. Nothing here publishes anywhere by default: the publish
-# stage writes a signed manifest and stops unless AJM_PUBLISH=1 (a human/CI decision).
+# stage writes a signed manifest and stops unless AJM_PUBLISH=1 (a human/CI decision), in which case
+# it also runs `mvn -B -ntp -Prelease deploy` to upload the artifacts.
 #
+#   scripts/release-gate.sh                    # same as --stage all
 #   scripts/release-gate.sh --stage build     # compile + tests + coverage ratchet + analyser
 #   scripts/release-gate.sh --stage verify    # SPA typecheck, Vitest coverage, quarantine list, DTO contract
-#   scripts/release-gate.sh --stage publish   # tag/version check, SHA-256 manifest, optional install
+#   scripts/release-gate.sh --stage publish   # version check, SHA-256 manifest, optional deploy
 #   scripts/release-gate.sh --stage all
 #
 # Outputs land in target/release-gate/<stage>.log and target/release-gate/status.json.
+# Single-stage runs append to stages.jsonl; only --stage all resets it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,13 +27,41 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+case "$STAGE" in
+  build|verify|publish|all) ;;
+  *) echo "unknown stage '$STAGE' (build|verify|publish|all)" >&2; exit 2 ;;
+esac
 
 OUT="$ROOT/target/release-gate"
 mkdir -p "$OUT"
 STATUS="$OUT/status.json"
-: > "$OUT/stages.jsonl"
+if [ "$STAGE" = "all" ]; then
+  : > "$OUT/stages.jsonl"
+else
+  touch "$OUT/stages.jsonl"
+fi
 
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
+
+# Write status.json even when a stage fails (set -e would otherwise exit before the summary).
+write_status() {
+  local code=$?
+  trap - EXIT
+  python3 - "$OUT/stages.jsonl" "$STATUS" <<'PY' || true
+import json, sys
+rows = []
+try:
+    with open(sys.argv[1]) as handle:
+        rows = [json.loads(line) for line in handle if line.strip()]
+except OSError:
+    rows = []
+json.dump({"stages": rows, "ok": bool(rows) and all(r.get("status") == "PASS" for r in rows)},
+          open(sys.argv[2], "w"), indent=2)
+PY
+  log "status written to $STATUS"
+  exit "$code"
+}
+trap write_status EXIT
 
 run_stage() {
   local name="$1"; shift
@@ -48,7 +79,9 @@ run_stage() {
 
 stage_build() {
   # package (not verify) is what Cloud Manager runs; the JaCoCo ratchet is bound to package.
-  mvn -o -B -ntp clean package
+  # Explicit `|| return 1` because run_stage calls this function in an `if` condition, where bash
+  # disables `set -e` for the whole function body.
+  mvn -o -B -ntp clean package || return 1
   # The analyser is part of the `all` package build (project-analyse). Require zero warnings/errors
   # in its section: a warning is a release-gate failure even if Maven exits 0.
   if grep -E 'Finished analyzing.*[1-9][0-9]* warnings' "$OUT/build.log" >/dev/null 2>&1; then
@@ -58,15 +91,15 @@ stage_build() {
 }
 
 stage_verify() {
-  ( cd ui.frontend && npm run typecheck && npm run test:coverage )
-  ./ci/quarantine-list.sh
+  ( cd ui.frontend && npm run typecheck && npm run test:coverage ) || return 1
+  ./ci/quarantine-list.sh || return 1
   # The DTO contract test runs in the Maven test phase; re-assert the checked-in fixture is present.
-  test -f contract/dto-contract.json
+  test -f contract/dto-contract.json || return 1
 }
 
 stage_publish() {
   local version
-  version="$(mvn -o -B -ntp -q help:evaluate -Dexpression=project.version -DforceStdout)"
+  version="$(mvn -o -B -ntp -q help:evaluate -Dexpression=project.version -DforceStdout)" || return 1
   case "$version" in
     *-SNAPSHOT)
       if [ "${AJM_PUBLISH:-0}" = "1" ]; then
@@ -77,12 +110,12 @@ stage_publish() {
       ;;
   esac
   local gate_dir="$OUT/publish"
-  mkdir -p "$gate_dir"
+  mkdir -p "$gate_dir" || return 1
   local zip jar
-  zip="$(find all/target -maxdepth 1 -name 'aem-job-manager.all-*.zip' -print -quit)"
-  jar="$(find core/target -maxdepth 1 -name 'aem-job-manager.core-*.jar' -print -quit)"
-  ( cd "$ROOT" && shasum -a 256 "$zip" "$jar" > "$gate_dir/SHA256SUMS" )
-  cat > "$gate_dir/release-manifest.json" <<JSON
+  zip="$(find all/target -maxdepth 1 -name 'aem-job-manager.all-*.zip' -print -quit)" || return 1
+  jar="$(find core/target -maxdepth 1 -name 'aem-job-manager.core-*.jar' -print -quit)" || return 1
+  ( cd "$ROOT" && shasum -a 256 "$zip" "$jar" > "$gate_dir/SHA256SUMS" ) || return 1
+  cat > "$gate_dir/release-manifest.json" <<JSON || return 1
 {
   "version": "$version",
   "generatedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
@@ -94,9 +127,9 @@ stage_publish() {
 }
 JSON
   if [ "${AJM_PUBLISH:-0}" = "1" ]; then
-    # The actual upload is deliberately outside this script: Central needs the release profile and
-    # GPG, and AEM needs the package-manager URL. This is the one-line hook a CI job calls.
-    ( cd "$ROOT" && mvn -B -ntp -Prelease deploy )
+    # With AJM_PUBLISH=1 this stage performs the upload: `mvn -Prelease deploy` signs and stages on
+    # Maven Central (and publishes the reactor artifacts). Without it, only the manifest is written.
+    ( cd "$ROOT" && mvn -B -ntp -Prelease deploy ) || return 1
   fi
 }
 
@@ -109,12 +142,4 @@ case "$STAGE" in
     run_stage verify stage_verify
     run_stage publish stage_publish
     ;;
-  *) echo "unknown stage '$STAGE' (build|verify|publish|all)" >&2; exit 2 ;;
 esac
-
-python3 - "$OUT/stages.jsonl" "$STATUS" <<'PY'
-import json, sys
-rows = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
-json.dump({"stages": rows, "ok": all(r["status"] == "PASS" for r in rows)}, open(sys.argv[2], "w"), indent=2)
-PY
-log "status written to $STATUS"

@@ -16,6 +16,7 @@ import {
   postAction,
   purgeAudit,
   redrive,
+  REQUEST_TIMEOUT_MS,
 } from '../api/client';
 import {
   useAudit,
@@ -293,6 +294,30 @@ describe('useJobs — the page chain', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.error?.message).toBe('The jobs query failed.');
     expect(result.current.jobs).toEqual([]);
+  });
+
+  it('times out a wedged poll, releases the lock and backs off before retrying', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    jobsMock.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) return page({ ids: ['job-1'], token: undefined });
+      return new Promise<ListResponse>(() => undefined);
+    });
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 5), { wrapper });
+    await settle();
+    expect(result.current.loaded).toBe(1);
+    expect(jobsMock).toHaveBeenCalledTimes(1);
+
+    // First poll tick: the request never settles.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(jobsMock).toHaveBeenCalledTimes(2);
+
+    // The poll timeout releases the lock; the next tick is delayed by the backoff (3 s), then
+    // the following interval tick is allowed to ask again.
+    await act(async () => { await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(jobsMock.mock.calls.length).toBeGreaterThan(2);
   });
 });
 

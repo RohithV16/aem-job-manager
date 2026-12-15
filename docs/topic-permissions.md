@@ -37,8 +37,13 @@ Rules:
   the configuration restricts work rather than silently widening it.
 - **Administrators are unrestricted.** Removing history and purging audit are instance-wide powers
   already; pretending they are topic-scoped would be theatre.
-- **Viewers are unaffected.** Scope limits actions, not reads. A viewer still lists jobs across the
-  instance — the review's requirement was that Team A cannot *operate* on Team B's jobs.
+- **Reads are scoped too.** When at least one rule parses, the list, statistics, topic filter,
+  detail lookup, CSV/JSON exports and `explain`/`attestation` paths only return jobs whose topic
+  matches the caller's `topicPrefixes`. A user with only `viewerGroups` (no matching prefix group)
+  resolves to an empty prefix list and therefore sees no jobs — add them to the prefix group (or an
+  admin group) or leave `topicOperatorGroups` empty for global reads. Administrators remain
+  unrestricted. An existing deployment that used `topicOperatorGroups` only for write scoping will
+  start hiding out-of-scope rows from non-admin viewers after upgrade.
 
 ## Matching
 
@@ -71,6 +76,11 @@ That single placement is the whole design: `JobMapper` renders the buttons, `Job
 refuses the write, the console shows the reason, and the explainer derives the same verdict — because
 all four ask the same function.
 
+Reads use the same `TopicPolicy.allows(prefixes, topic)` predicate in `JobQueryServiceImpl` (list,
+statistics, detail, topic catalog, CSV export) and in the quarantine/scheduled write guards, so a
+scoped operator cannot redrive or cancel another team's job through a path that bypasses
+`JobActionPolicy`.
+
 `Capabilities.topicPrefixes` carries the answer to the client:
 
 | Value | Meaning |
@@ -82,18 +92,23 @@ all four ask the same function.
 ## The refusal
 
 ```json
-{ "jobId": "…", "outcome": "DENIED", "reason": "TOPIC_NOT_PERMITTED",
+{ "jobId": "…", "reason": "TOPIC_NOT_PERMITTED",
   "message": "Your team is not scoped to the topic of this job, so stop is not available." }
 ```
 
 Stable code, translated by the console, never inferred from the message text.
 
+On the write path, an out-of-scope job is reported as `NOT_FOUND` (with no `previousState`), exactly
+like a job that does not exist, so a scoped caller cannot use `POST …/api/action` as an existence or
+state oracle. `TOPIC_NOT_PERMITTED` stays the per-job affordability reason in `blockedReasons` and
+the plan/explainer derivation.
+
 ## Worked example
 
 `alice` is in `acme-sites-operators` only. On a Sites job (`com/acme/sites/publish`) she is an
 operator: stop, retry and requeue are offered. On an asset ingest (`com/acme/assets/ingest`) the same
-job renders with the actions disabled and `TOPIC_NOT_PERMITTED` in `blockedReasons`; a direct API call
-returns `403` with the same code. `admin` sees both as actionable.
+job is not listed for her, and a direct `POST …/api/action` by id reports `NOT_FOUND` rather than
+leaking its state. `admin` sees both as actionable.
 
 ## Interaction with other switches
 
@@ -111,6 +126,7 @@ returns `403` with the same code. `admin` sees both as actionable.
 | Every operator is denied after a config change | The rules parsed but none of the groups match — check spelling against `/home/groups` ids, not display names |
 | An operator still acts on another team's topic | They are in a group listed for that prefix, or they are an admin |
 | `topicPrefixes` is `null` for an operator | No rule parsed at all: check the pipe and the group list in the OSGi config |
+| A non-admin viewer sees no jobs | Scope rules are configured and the user matches no prefix group; add them to the relevant operator/prefix group or clear `topicOperatorGroups` for global reads |
 
 ## Testing it
 

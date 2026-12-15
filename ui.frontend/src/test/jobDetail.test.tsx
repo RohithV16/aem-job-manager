@@ -159,6 +159,22 @@ describe('the job header', () => {
     vi.unstubAllGlobals();
   });
 
+  it('uses the execCommand fallback when navigator.clipboard is undefined on plain HTTP', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+    const onNotify = vi.fn();
+    try {
+      renderDetail({ onNotify });
+      fireEvent.click(screen.getByTitle(/^Copy job id/));
+      await waitFor(() => expect(onNotify).toHaveBeenCalledWith('success', 'Job id copied'));
+      expect(execCommand).toHaveBeenCalledWith('copy');
+    } finally {
+      delete (document as unknown as Record<string, unknown>).execCommand;
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('explains why a queue is not processing, with its numbers', () => {
     renderDetail({
       job: job({
@@ -425,6 +441,33 @@ describe('leaving the page', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onBack).toHaveBeenCalledTimes(1);
     modal.remove();
+  });
+
+  it('leaves Escape alone when the command palette is open over the detail', () => {
+    const onBack = vi.fn();
+    renderDetail({ onBack });
+    const palette = document.createElement('div');
+    palette.setAttribute('role', 'dialog');
+    palette.setAttribute('aria-modal', 'true');
+    palette.setAttribute('data-ajm-palette', '');
+    document.body.appendChild(palette);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onBack).not.toHaveBeenCalled();
+    palette.remove();
+  });
+
+  it('leaves Escape alone when the job popup panel is open around the embedded page', () => {
+    const onBack = vi.fn();
+    const panel = document.createElement('div');
+    panel.className = 'ajm-dialog__panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    document.body.appendChild(panel);
+    renderDetail({ onBack, embedded: true });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onBack).not.toHaveBeenCalled();
+    panel.remove();
   });
 
   it('closes the open More menu on Escape instead of leaving the page', () => {

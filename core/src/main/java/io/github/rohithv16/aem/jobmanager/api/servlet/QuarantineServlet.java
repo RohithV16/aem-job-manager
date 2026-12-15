@@ -141,12 +141,17 @@ public class QuarantineServlet extends ApiServlet {
                 throw new ApiException(403, JobActionPolicy.OOTB_PROTECTED,
                         "Operations on out-of-the-box jobs are disabled.");
             }
+            ApiSupport.requireTopic(capabilities, record.topic());
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("reason", reason);
             metadata.put("topic", record.topic());
             metadata.put("rootJobId", record.jobId());
-            record(request, context, capabilities, "REDRIVE", record.jobId(), record.topic(),
-                    "INTENT", "Redrive accepted for execution.", started, metadata);
+            boolean intent = record(request, context, capabilities, "REDRIVE", record.jobId(),
+                    record.topic(), "INTENT", "Redrive accepted for execution.", started, metadata);
+            if (!intent) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so nothing was redriven.");
+            }
             JobDtos.RedriveResponse result = quarantine.redrive(id,
                     ApiSupport.userId(request));
             record(request, context, capabilities, "REDRIVE", record.jobId(), record.topic(),
@@ -160,7 +165,9 @@ public class QuarantineServlet extends ApiServlet {
                         result.outcome(), result.message())), ApiSupport.consoleUrl(request, context));
             }
             noStore(response);
-            writeJson(response, result.jobId() == null ? 500 : 200, result);
+            // The RedriveResponse outcome is the contract, including ERROR and REFUSED: a failed
+            // redrive is a normal 200 outcome the client reports, not a non-envelope 500.
+            writeJson(response, 200, result);
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {

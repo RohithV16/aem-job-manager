@@ -26,6 +26,15 @@ public interface ScheduledJobs {
     JobDtos.ScheduledPage listPage();
 
     /**
+     * The page narrowed to the schedules whose topic the caller may see. {@code topicPrefixes} is
+     * {@code null} for an unrestricted caller; the implementation applies
+     * {@link io.github.rohithv16.aem.jobmanager.security.TopicPolicy#allows(List, String)}.
+     */
+    default JobDtos.ScheduledPage listPage(List<String> topicPrefixes) {
+        return listPage();
+    }
+
+    /**
      * Cancels one schedule by id, or every schedule for a topic.
      *
      * @return the number of schedules cancelled

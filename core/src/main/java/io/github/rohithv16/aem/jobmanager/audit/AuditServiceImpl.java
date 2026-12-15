@@ -20,7 +20,6 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
@@ -128,7 +127,7 @@ public class AuditServiceImpl implements AuditService {
         }
         try {
             long created = event.created() > 0 ? event.created() : System.currentTimeMillis();
-            LocalDate day = Instant.ofEpochMilli(created).atZone(ZoneId.systemDefault()).toLocalDate();
+            LocalDate day = Instant.ofEpochMilli(created).atZone(AuditDates.zone()).toLocalDate();
             Resource bucket = ensurePath(resolver, dayPath(day));
             Map<String, String> metadata = event.metadata() == null ? Map.of() : event.metadata();
             String name = String.format("%013d-%s", created, UUID.randomUUID());
@@ -208,7 +207,11 @@ public class AuditServiceImpl implements AuditService {
         AuditQuery normalized = (query == null ? AuditQuery.defaults() : query).normalized();
         ResourceResolver resolver = auditResolver();
         if (resolver == null) {
-            return new JobDtos.AuditPage(List.of(), 0, false);
+            // SEC-10: an unavailable audit store is a 503, never an empty page that looks like
+            // "no events happened". The audit layer stays HTTP-neutral; the API layer maps this
+            // to the 503 AUDIT_UNAVAILABLE envelope.
+            throw new AuditUnavailableException(
+                    "The audit trail is unavailable, so the audit query could not be answered.");
         }
         try {
             List<JobDtos.AuditRecord> records = new ArrayList<>();
@@ -235,7 +238,8 @@ public class AuditServiceImpl implements AuditService {
             return new JobDtos.AuditPage(List.copyOf(records), total, total > records.size());
         } catch (Exception exception) {
             LOG.warn("Unable to read audit records", exception);
-            return new JobDtos.AuditPage(List.of(), 0, false);
+            throw new AuditUnavailableException(
+                    "The audit trail could not be read, so the audit query was refused.", exception);
         } finally {
             resolver.close();
         }
@@ -444,13 +448,13 @@ public class AuditServiceImpl implements AuditService {
     }
 
     private Resource ensurePath(ResourceResolver resolver, String path) throws Exception {
-        Resource existing = resolver.getResource(path);
-        if (existing != null) {
-            return existing;
+        Resource current = resolver.getResource(path);
+        if (current != null) {
+            return current;
         }
         java.util.Deque<String> missing = new java.util.ArrayDeque<>();
         String parentPath = path;
-        Resource current = null;
+        Resource parent = null;
         while (true) {
             int slash = parentPath.lastIndexOf('/');
             if (slash <= 0) {
@@ -458,16 +462,30 @@ public class AuditServiceImpl implements AuditService {
             }
             missing.addFirst(parentPath.substring(slash + 1));
             parentPath = parentPath.substring(0, slash);
-            current = resolver.getResource(parentPath);
-            if (current != null) {
+            parent = resolver.getResource(parentPath);
+            if (parent != null) {
                 break;
             }
         }
         for (String segment : missing) {
-            current = resolver.create(current, segment,
-                    Map.of(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED));
+            String segmentPath = parentPath + "/" + segment;
+            Resource child = resolver.getResource(segmentPath);
+            if (child == null) {
+                try {
+                    child = resolver.create(parent, segment,
+                            Map.of(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED));
+                } catch (org.apache.sling.api.resource.PersistenceException exception) {
+                    // Another writer created the same day bucket between our read and create.
+                    child = resolver.getResource(segmentPath);
+                    if (child == null) {
+                        throw exception;
+                    }
+                }
+            }
+            parent = child;
+            parentPath = segmentPath;
         }
-        return current;
+        return parent;
     }
 
     private void pruneIfEmpty(ResourceResolver resolver, Resource resource) throws Exception {

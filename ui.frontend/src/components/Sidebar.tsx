@@ -106,6 +106,9 @@ export function Sidebar({
               type="button"
               className={`ajm-rail__item${active ? ' is-active' : ''}`}
               aria-current={active ? 'page' : undefined}
+              // Named always, not only when collapsed: the label is `display: none` in the icon
+              // rail, so without this the button's name would hang off `title`.
+              aria-label={item.count > 0 ? `${item.label}, ${item.count} jobs` : item.label}
               title={collapsed ? item.label : undefined}
               onClick={() => onSegment(item.id)}
             >
@@ -127,6 +130,7 @@ export function Sidebar({
               type="button"
               className={`ajm-rail__item${active ? ' is-active' : ''}`}
               aria-current={active ? 'page' : undefined}
+              aria-label={item.label}
               title={collapsed ? item.label : undefined}
               onClick={() => onTab(item.id)}
             >

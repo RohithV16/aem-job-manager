@@ -6,6 +6,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
 import io.github.rohithv16.aem.jobmanager.api.support.AuditRequest;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
@@ -60,6 +61,9 @@ public class AuditCsvServlet extends ApiServlet {
                         "Exported audit CSV.", started,
                         Map.of("records", Integer.toString(page.records().size())));
             }
+        } catch (AuditUnavailableException exception) {
+            writeError(response, new ApiException(503, AuditUnavailableException.CODE,
+                    exception.getMessage()));
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {

@@ -8,6 +8,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
 import io.github.rohithv16.aem.jobmanager.api.support.AuditRequest;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
@@ -67,6 +68,8 @@ public class AuditModel {
             body.put("generatedAt", Instant.now().toString());
             response.setStatus(200);
             data = body;
+        } catch (AuditUnavailableException exception) {
+            fail(503, AuditUnavailableException.CODE, exception.getMessage());
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {

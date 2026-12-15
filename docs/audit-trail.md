@@ -64,6 +64,9 @@ SDK's egress rules made it the first thing to break.
 `AuditRetentionTask` runs nightly and calls `purge(auditRetentionDays, actor)`:
 
 - Deletes every day bucket older than the cutoff, oldest first.
+- Day buckets are **UTC** (`AuditDates.zone()`), independent of the pod's local timezone. Buckets
+  written under an older local-zone configuration remain readable by their existing paths; no
+  migration rewrites them.
 - Uses the **retention** subservice, because the audit writer cannot remove.
 - Returns `PurgeOutcome(buckets, records, failed)`; a bucket that could not be deleted is counted, not
   thrown, so one bad node does not stop the sweep.
@@ -97,9 +100,11 @@ this user last touch the console" without scanning the whole tree.
 
 ## Failure semantics
 
-`record()` returning `false` never fails the operation it describes. A write that happened but could
-not be audited is a real state, and the console reports it in the result (`auditRecorded: false`
-on the outcome) rather than pretending the write did not happen.
+Write-ahead `INTENT` rows are **fail-closed**: if the durable audit store cannot record the INTENT,
+the write is refused with `503 AUDIT_UNAVAILABLE` and nothing is mutated. Once the mutation has run,
+a failure to record the outcome row is logged and surfaced through health rather than pretending the
+write did not happen. Audit reads (`audit.model.json`, `audit.csv`) answer `503 AUDIT_UNAVAILABLE`
+when the store cannot be read, instead of returning an empty page that looks like "no records".
 
 ## Testing it
 

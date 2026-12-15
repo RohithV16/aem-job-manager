@@ -23,9 +23,9 @@ public final class AuditDates {
     private AuditDates() {
     }
 
-    /** The zone the day buckets are keyed by: the author instance's own. */
+    /** The zone the day buckets are keyed by: UTC, independent of the pod's local time zone. */
     public static ZoneId zone() {
-        return ZoneId.systemDefault();
+        return ZoneId.of("UTC");
     }
 
     /** Today in {@link #zone()}. */

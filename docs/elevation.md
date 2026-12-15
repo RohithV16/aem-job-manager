@@ -65,9 +65,10 @@ missed for two seconds in a way that matters.
 
 ## Bounds and the ticket pattern
 
-- `MIN_MINUTES = 5`, `MAX_MINUTES = 240`, and `maxElevationMinutes` in configuration is the ceiling —
-  a request above it is clamped, not rejected, so an operator asking for 90 minutes during a declared
-  incident still gets the configured maximum rather than an error.
+- `MIN_MINUTES = 5`, `MAX_MINUTES = 240`, and the build fixes the ceiling at 120 minutes
+  (`maxElevationMinutes` is a constant in `JobManagerSettings`, not an OSGi setting). A request
+  above the ceiling is clamped, not rejected, so an operator asking for 90 minutes during a declared
+  incident still gets the capped maximum rather than an error.
 - `elevationTicketPattern` (optional) is a regular expression the ticket must match, for example
   `^(INC|CHG)-[0-9]+$`. Empty means "not enforced". A non-matching ticket is
   `400 TICKET_INVALID` before anything is written. `/api/meta` reports the pattern as
@@ -89,8 +90,9 @@ missed for two seconds in a way that matters.
 `expireIfDue()` iterates the elevation folder, clears every record whose `expiresAt` has passed or
 which carries `revokedAt`, and returns the states it cleared so the scheduled task can audit each
 one. The task is scheduled `onSingleInstanceOnly`, so one pod performs the sweep and a lapse is
-audited once rather than once per pod. Revoking early writes `revokedAt` / `revokedBy`, clears the
-cache, and the next sweep removes the properties.
+audited once rather than once per pod. Revoking early writes only `revokedAt` (no `revokedBy`
+property — the revoking principal is named in the audit row), clears the cache, and the next sweep
+removes the properties.
 
 Both paths write an audit row: elevation is a write-mode change, and "who could write at 03:14" is
 exactly the question an audit trail has to answer.
@@ -99,10 +101,13 @@ exactly the question an audit trail has to answer.
 
 | Code | When |
 | --- | --- |
-| `ELEVATION` / `INTENT` | Before the grant is attempted, with the requested minutes and ticket in metadata |
-| `ELEVATION` / `OK` | After the record is written, naming the expiry |
-| `ELEVATION_REVOKE` | Early revoke |
+| `ELEVATION` / `INTENT` | Before a grant or an early revoke is attempted; a grant carries the requested minutes and ticket in metadata |
+| `ELEVATION` / `OK` | After the grant record is written (naming the expiry) or after an early revoke (naming the target user) |
 | `ELEVATION` / `EXPIRED` | The scheduled sweep cleared a lapsed record |
+
+There is no separate `ELEVATION_REVOKE` audit action: the revoke row is `ELEVATION` with outcome `OK`
+(and actor the caller). `ELEVATION_REVOKE` is only the notification-relay event name for the same
+operation.
 
 The grant id is stamped into the audit metadata of every write made while it was live, so a write
 can be attributed to the break-glass request that permitted it.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adoptStoredState, parseRoute, serializeRoute } from '../lib/route';
-import { coerceFilters, defaultFilters, readFilters, writeFilters, type Filters } from '../lib/urlState';
+import { coerceFilters, defaultFilters, readFilters, readTab, writeFilters, type Filters } from '../lib/urlState';
 import { FILTERS_KEY, STORAGE_VERSION, removeStored } from '../lib/storage';
 
 /**
@@ -56,14 +56,16 @@ describe('console state: the job id is the only query parameter', () => {
     expect(params.get('q')).toBe('x');
   });
 
-  it('strips the legacy filter and view parameters, keeping only the job id', () => {
+  it('migrates legacy filter parameters before stripping them, keeping only the job id', () => {
     window.history.replaceState(null, '',
       '/console?state=FAILED&range=7d&view=needs-triage&motion=off&job=job-9&mock=1');
 
     const route = adoptStoredState();
 
-    // Console state is not read from the URL any more: the stored/default filters are what load.
-    expect(route.filters).toEqual(defaultFilters);
+    // The old bookmark's filters are migrated once into console state, not discarded.
+    expect(route.filters.states).toEqual(['FAILED']);
+    expect(route.filters.range).toBe('7d');
+    expect(readFilters().states).toEqual(['FAILED']);
     expect(route.view).toBeNull();
     expect(route.jobId).toBe('job-9');
 
@@ -75,6 +77,16 @@ describe('console state: the job id is the only query parameter', () => {
     expect(params.get('motion')).toBeNull();
     expect(params.get('job')).toBe('job-9');
     expect(params.get('mock')).toBe('1');
+  });
+
+  it('migrates a legacy #/audit fragment into the stored tab', () => {
+    window.history.replaceState(null, '', '/console#/audit');
+
+    const route = adoptStoredState();
+
+    expect(route.tab).toBe('audit');
+    expect(readTab()).toBe('audit');
+    expect(window.location.hash).toBe('');
   });
 
   it('serialises only the job id', () => {

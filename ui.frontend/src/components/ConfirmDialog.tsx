@@ -3,6 +3,7 @@ import { AlertTriangle, Check, X } from 'lucide-react';
 import type { ActionPlan, ActionPlanItem, ActionReason, Job, JobActionName } from '../api/types';
 import { ACTION_VERB } from '../lib/actions';
 import { relativeTime, shortId, stateLabel } from '../lib/format';
+import { useInertBackground } from '../lib/useInertBackground';
 
 /** The plan lists at most this many blocked rows; the count above still tells the whole story. */
 const MAX_LISTED_BLOCKED = 6;
@@ -43,6 +44,10 @@ function skipClause(reason: ActionReason, action: string): string {
       return 'the queue is suspended';
     case 'UNKNOWN_STATE':
       return 'its state could not be read';
+    case 'NOT_FOUND':
+      return 'the job is no longer available';
+    case 'TOPIC_NOT_PERMITTED':
+      return 'this job is outside your topic scope';
     default:
       return 'the server refused it';
   }
@@ -217,6 +222,9 @@ export function ConfirmDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
+  useInertBackground(open);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   useEffect(() => {
     if (!open) return;
@@ -234,6 +242,9 @@ export function ConfirmDialog({
         // event from reaching other document-level handlers.
         event.preventDefault();
         event.stopPropagation();
+        // While the request is in flight the dialog cannot be dismissed: Escape must not hide a
+        // submit the server may already have accepted.
+        if (busyRef.current) return;
         onCancelRef.current();
         return;
       }
@@ -287,7 +298,13 @@ export function ConfirmDialog({
   const blocked = Boolean(busy) || reasonTooShort || needsAt;
 
   return (
-    <div className="ajm-modal-backdrop" role="presentation" onMouseDown={onCancel}>
+    <div
+      className="ajm-modal-backdrop"
+      role="presentation"
+      onMouseDown={() => {
+        if (!busy) onCancel();
+      }}
+    >
       <div
         ref={dialogRef}
         className="ajm-modal"

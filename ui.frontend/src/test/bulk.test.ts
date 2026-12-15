@@ -19,10 +19,11 @@ function batch(status: BulkStatus['status'], over: Partial<BulkStatus> = {}): Bu
 }
 
 describe('a batch’s terminal states', () => {
-  it('treats DONE, CANCELLED and FAILED as finished, and nothing else', () => {
+  it('treats DONE, CANCELLED, FAILED and ABANDONED as finished, and nothing else', () => {
     expect(isTerminalBulk('DONE')).toBe(true);
     expect(isTerminalBulk('CANCELLED')).toBe(true);
     expect(isTerminalBulk('FAILED')).toBe(true);
+    expect(isTerminalBulk('ABANDONED')).toBe(true);
     expect(isTerminalBulk('QUEUED')).toBe(false);
     expect(isTerminalBulk('RUNNING')).toBe(false);
   });

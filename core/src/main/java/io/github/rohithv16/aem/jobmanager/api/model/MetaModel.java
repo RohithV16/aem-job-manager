@@ -11,6 +11,7 @@ import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
+import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
@@ -97,7 +98,12 @@ public class MetaModel {
             body.put("csrfTokenUrl", "/libs/granite/csrf/token.json");
             body.put("user", Map.of("id", ApiSupport.userId(request), "role", capabilities.role()));
             body.put("capabilities", capabilities);
-            body.put("topics", catalog.topics());
+            // The configured catalogue is shared, but a topic-scoped caller must not be told about
+            // topics outside its prefix scope (the same predicate the list query applies).
+            body.put("topics", catalog.topics().stream()
+                    .filter(topic -> topic != null
+                            && TopicPolicy.allows(capabilities.topicPrefixes(), topic.topic()))
+                    .toList());
             body.put("vendors", vendors.list());
             body.put("defaults", Map.of("scope", settings.defaultScope(), "limit", defaultLimit));
             body.put("limits", Map.of("maxLimit", maxLimit,

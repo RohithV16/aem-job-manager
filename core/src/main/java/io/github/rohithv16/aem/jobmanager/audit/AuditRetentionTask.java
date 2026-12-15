@@ -35,13 +35,34 @@ public class AuditRetentionTask implements Runnable {
 
     @Override
     public void run() {
+        int days = settings.auditRetentionDays();
         try {
-            JobDtos.PurgeOutcome outcome = auditService.purge(settings.auditRetentionDays(),
-                    "retention-task");
+            JobDtos.PurgeOutcome outcome = auditService.purge(days, "retention-task");
             LOG.info("Audit retention complete: {} day bucket(s), {} record(s) removed; {} bucket(s) "
                             + "failed", outcome.buckets(), outcome.records(), outcome.failed());
+            recordPurge(outcome.failed() > 0 ? "PARTIAL" : "OK",
+                    "Audit retention purged " + outcome.buckets() + " bucket(s) / "
+                            + outcome.records() + " record(s) older than " + days + " day(s); "
+                            + outcome.failed() + " bucket(s) failed.",
+                    days, outcome.buckets(), outcome.records(), outcome.failed());
         } catch (RuntimeException exception) {
             LOG.warn("Audit retention failed", exception);
+            recordPurge("ERROR", "Audit retention failed: " + exception.getMessage(), days, 0, 0L, 0);
+        }
+    }
+
+    private void recordPurge(String outcome, String message, int days, int buckets, long records,
+                             int failed) {
+        try {
+            java.util.Map<String, String> metadata = new java.util.LinkedHashMap<>();
+            metadata.put("days", Integer.toString(days));
+            metadata.put("buckets", Integer.toString(buckets));
+            metadata.put("records", Long.toString(records));
+            metadata.put("failed", Integer.toString(failed));
+            auditService.record(new AuditEvent("PURGE", "retention-task", "system", null, null,
+                    outcome, message, null, null, 0L, metadata, System.currentTimeMillis()));
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to record the retention PURGE audit event", exception);
         }
     }
 }

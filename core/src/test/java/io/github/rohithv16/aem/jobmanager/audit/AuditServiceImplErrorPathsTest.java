@@ -24,8 +24,10 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -82,13 +84,39 @@ class AuditServiceImplErrorPathsTest {
                 .thenThrow(new IllegalStateException("no service user mapping"));
 
         assertFalse(service.record(event("STOP")), "no durable row means the write must be refused");
-        assertEquals(0, service.query(null).total());
+        AuditUnavailableException unavailable =
+                assertThrows(AuditUnavailableException.class, () -> service.query(null));
+        assertTrue(unavailable.getMessage().contains("unavailable"),
+                "an unavailable audit store is fail-closed: " + unavailable.getMessage());
+        assertEquals("AUDIT_UNAVAILABLE", AuditUnavailableException.CODE);
         assertEquals(0, service.count());
         assertTrue(service.lastActivity(Set.of("admin"), 7).isEmpty());
 
         JobDtos.PurgeOutcome purge = service.purge(30, "admin");
         assertEquals(0, purge.buckets());
         assertEquals(0, purge.failed());
+    }
+
+    @Test
+    void aConcurrentBucketCreationIsAdoptedInsteadOfFailingTheAuditWrite() throws Exception {
+        ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(realResolver));
+        org.mockito.Mockito.doNothing().when(wrapper).close();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Resource parent = invocation.getArgument(0);
+            String name = invocation.getArgument(1);
+            Map<String, Object> props = invocation.getArgument(2);
+            Resource created = realResolver.create(parent, name, props);
+            if (created != null && created.getPath().contains("/audit/") && !name.contains("-")) {
+                // Simulate another request winning the race after we read "missing" but before we
+                // committed: the node now exists and the create call reports a conflict.
+                throw new PersistenceException("node already exists");
+            }
+            return created;
+        }).when(wrapper).create(any(Resource.class), anyString(), any(Map.class));
+        when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
+
+        assertTrue(service.record(event("STOP")),
+                "losing a bucket-creation race must not refuse the audit write");
     }
 
     @Test
@@ -190,16 +218,17 @@ class AuditServiceImplErrorPathsTest {
     }
 
     @Test
-    void aQueryThatCannotReadTheStoreReturnsAnEmptyPage() throws Exception {
+    void aQueryThatCannotReadTheStoreFailsClosedWith503() throws Exception {
         ResourceResolver broken = mock(ResourceResolver.class);
         when(broken.getResource(org.mockito.ArgumentMatchers.anyString()))
                 .thenThrow(new IllegalStateException("repository down"));
         when(factory.getServiceResourceResolver(any())).thenReturn(broken);
 
-        JobDtos.AuditPage page = service.query(null);
+        AuditUnavailableException unavailable =
+                assertThrows(AuditUnavailableException.class, () -> service.query(null));
 
-        assertEquals(0, page.total());
-        assertTrue(page.records().isEmpty());
+        assertTrue(unavailable.getMessage().contains("could not be read"),
+                unavailable.getMessage());
         verify(broken).close();
     }
 

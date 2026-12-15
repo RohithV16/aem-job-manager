@@ -84,6 +84,33 @@ class IdentityTest {
     }
 
     @Test
+    void claimHeadersAreTruncatedAndControlCharactersStripped() {
+        String huge = "a".repeat(5_000);
+        Identity identity = Identity.of("alice", "ORG\r\n-1", "alice@adobe.com\nX-Injected: 1",
+                "support\r\n@adobe.com");
+        assertEquals("ORG-1", identity.imsOrg());
+        assertEquals("alice@adobe.comX-Injected: 1", identity.imsEmail());
+        assertEquals("support@adobe.com", identity.impersonator());
+        assertFalse(identity.metadata().values().stream().anyMatch(value -> value.indexOf('\r') >= 0
+                || value.indexOf('\n') >= 0), "no control character reaches metadata");
+
+        assertEquals(Identity.MAX_CLAIM_LENGTH, Identity.sanitizeClaim(huge).length());
+        assertEquals("a", Identity.sanitizeClaim(" \t a \n "));
+        assertNull(Identity.sanitizeClaim("\r\n\t"));
+    }
+
+    @Test
+    void aMissingEmailClaimIsDeniedWhenDomainsAreConfigured() {
+        JobManagerSettings settings = settings("ORG-1", Set.of("adobe.com"), false);
+
+        Identity.Binding binding = Identity.bind(
+                Identity.of("alice", "ORG-1", null, null), settings);
+
+        assertFalse(binding.allowed(), "a missing email claim must not skip the domain allowlist");
+        assertEquals("IMS_CLAIM_MISSING", binding.code());
+    }
+
+    @Test
     void theDevBypassAllowsAMissingClaimAndSaysSo() {
         JobManagerSettings settings = settings("ORG-1", Set.of(), true);
         Identity.Binding binding = Identity.bind(Identity.of("alice", null, null, null), settings);

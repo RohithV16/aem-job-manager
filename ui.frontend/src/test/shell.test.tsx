@@ -383,7 +383,8 @@ describe('the mounted console', () => {
     const before = shell().getAttribute('data-theme');
 
     fireEvent.click(screen.getByText('Preferences'));
-    fireEvent.click(screen.getByRole('button', { name: /Dark|Light/ }));
+    // The control names the setting it changes now, not just the value it will switch to.
+    fireEvent.click(screen.getByRole('button', { name: /^Theme: / }));
     expect(shell().getAttribute('data-theme')).not.toBe(before);
     expect(window.localStorage.getItem('aem.jobmanager.theme')).toBe(shell().getAttribute('data-theme'));
   });
@@ -461,7 +462,7 @@ describe('the address bar owns the view', () => {
     renderShell();
     // The skeleton shares the table role; the select-all box only exists once rows have landed.
     await screen.findByRole('checkbox', { name: 'Select all visible jobs' });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open details' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Open / })[0]);
 
     const dialog = await screen.findByRole('dialog', { name: 'Job detail' });
     // Portalled to the body: AEM's transformed Granite panel would otherwise clip the backdrop.

@@ -25,6 +25,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -123,6 +124,23 @@ class JobControlServiceImplErrorPathsTest {
 
         assertEquals("NOT_FOUND", outcome.outcome());
         assertTrue(outcome.message().contains("not available in this console"), outcome.message());
+        verify(jobManager, never()).retryJobById(anyString());
+    }
+
+    @Test
+    void anOutOfScopeJobIsReportedAsNotFoundWithNoPreviousState() {
+        Job job = job(JOB_ID, Job.JobState.ERROR);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(job);
+        JobDtos.Capabilities scoped = new JobDtos.Capabilities("operator", true, true, true, false,
+                true, false, false, false, true, List.of("com/payments/"));
+
+        JobDtos.ActionOutcome outcome = service.execute(
+                request("RETRY", List.of(JOB_ID)), scoped, context()).results().get(0);
+
+        assertEquals("NOT_FOUND", outcome.outcome());
+        assertEquals(JobActionPolicy.NOT_FOUND, outcome.reason());
+        assertNull(outcome.previousState(),
+                "an out-of-scope job must be indistinguishable from a missing one");
         verify(jobManager, never()).retryJobById(anyString());
     }
 

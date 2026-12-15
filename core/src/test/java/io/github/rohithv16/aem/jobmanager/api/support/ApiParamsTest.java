@@ -55,4 +55,25 @@ class ApiParamsTest {
 
         assertEquals(Set.of("GIVEN_UP"), ApiParams.rawStates(request));
     }
+
+    @Test
+    void allIsNotSilentlyDroppedAndIsRejectedAsAnUnknownState() {
+        SlingHttpServletRequest request = request("ALL");
+        assertEquals(Set.of("ALL"), ApiParams.values(request, "state"));
+        ApiException refused = org.junit.jupiter.api.Assertions.assertThrows(ApiException.class,
+                () -> ApiParams.requireKnownStates(request));
+        assertEquals(400, refused.status());
+        assertTrue(refused.getMessage().contains("ALL"), refused.getMessage());
+    }
+
+    @Test
+    void undocumentedAliasesAreRejectedToo() {
+        for (String alias : new String[] { "ERROR", "SUCCESS", "COMPLETED", "RUNNING" }) {
+            SlingHttpServletRequest request = request(alias);
+            ApiException refused = org.junit.jupiter.api.Assertions.assertThrows(ApiException.class,
+                    () -> ApiParams.requireKnownStates(request));
+            assertEquals(400, refused.status(), alias);
+        }
+        assertEquals(Set.of("ACTIVE"), ApiParams.states(request("ACTIVE")));
+    }
 }

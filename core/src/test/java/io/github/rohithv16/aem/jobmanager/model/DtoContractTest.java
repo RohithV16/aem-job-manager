@@ -67,6 +67,15 @@ class DtoContractTest {
     }
 
     @Test
+    void exporterComposedFieldsAreRecordedInTheContract() throws Exception {
+        JsonNode fixture = fixture();
+        assertTrue(tsExtras(fixture, "Health").contains("monitor"),
+                "HealthModel emits monitor; the contract/TS must record it");
+        assertTrue(tsExtras(fixture, "ScheduledPage").contains("capabilities"),
+                "ScheduledModel emits capabilities; the contract/TS must record it");
+    }
+
+    @Test
     void theFixtureNamesTheJavaSourceItDescribes() throws Exception {
         JsonNode fixture = fixture();
         assertEquals("core/src/main/java/io/github/rohithv16/aem/jobmanager/model/JobDtos.java",
@@ -83,6 +92,19 @@ class DtoContractTest {
         Class<?> type = Class.forName(JobDtos.class.getName() + "$" + simpleName);
         assertTrue(type.isRecord(), simpleName + " is not a record");
         return type;
+    }
+
+    private static Set<String> tsExtras(JsonNode fixture, String dto) {
+        for (JsonNode entry : fixture.get("dtos")) {
+            if (dto.equals(entry.get("dto").asText())) {
+                Set<String> values = new LinkedHashSet<>();
+                if (entry.has("tsExtras")) {
+                    entry.get("tsExtras").forEach(node -> values.add(node.asText()));
+                }
+                return values;
+            }
+        }
+        throw new AssertionError("No contract entry for " + dto);
     }
 
     private static List<String> textList(JsonNode array) {

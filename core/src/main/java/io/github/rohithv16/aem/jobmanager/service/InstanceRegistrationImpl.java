@@ -132,14 +132,19 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
     private void evictStale(ResourceResolver resolver, Resource root, String self)
             throws PersistenceException {
         long cutoff = System.currentTimeMillis() - STALE_AFTER_MS;
+        // Two phases: deleting inside a live getChildren() iterator can invalidate the iterator.
+        java.util.List<Resource> stale = new java.util.ArrayList<>();
         for (Resource child : root.getChildren()) {
             if (self.equals(child.getName())) {
                 continue;
             }
             Long lastSeen = child.getValueMap().get("lastSeen", Long.class);
             if (lastSeen != null && lastSeen < cutoff) {
-                resolver.delete(child);
+                stale.add(child);
             }
+        }
+        for (Resource child : stale) {
+            resolver.delete(child);
         }
     }
 

@@ -10,7 +10,7 @@ import type { BulkStatus } from '../api/types';
  */
 
 /** Finished batches: nothing more will be reported, and the table is out of date. */
-const TERMINAL: ReadonlySet<BulkStatus['status']> = new Set(['DONE', 'CANCELLED', 'FAILED']);
+const TERMINAL: ReadonlySet<BulkStatus['status']> = new Set(['DONE', 'CANCELLED', 'FAILED', 'ABANDONED']);
 
 export function isTerminalBulk(status: BulkStatus['status']): boolean {
   return TERMINAL.has(status);

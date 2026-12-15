@@ -99,7 +99,7 @@ public class ListCsvServlet extends ApiServlet {
         String vendor = ApiSupport.param(request, "vendor", null);
         String queue = ApiSupport.param(request, "queue", null);
         String search = ApiSupport.param(request, "q", "");
-        Integer requested = ApiSupport.optionalIntParam(request, "limit");
+        Integer requested = ApiParams.strictInt(request, "limit");
         // No clamp here: the ceiling is the service's decision, and it knows this is an export
         // (maxExportRows) rather than a page (maxLimit). Clamping to maxLimit in this servlet
         // silently turned every download into a single page.
