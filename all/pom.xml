@@ -156,12 +156,16 @@
             <artifactId>aem-job-manager.ui.apps</artifactId>
             <version>${project.version}</version>
             <type>zip</type>
+            <!-- Embedded in the package, not a Central coordinate: optional keeps a consumer's
+                 resolution of aem-job-manager.all from asking Central for ui.apps. -->
+            <optional>true</optional>
         </dependency>
         <dependency>
             <groupId>io.github.rohithv16</groupId>
             <artifactId>aem-job-manager.ui.config</artifactId>
             <version>${project.version}</version>
             <type>zip</type>
+            <optional>true</optional>
         </dependency>
     </dependencies>
 </project>

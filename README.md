@@ -10,7 +10,7 @@
 [![Code Smells](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=code_smells)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
 [![Lines of Code](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=ncloc)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
 
-[![Maven Central](https://img.shields.io/badge/maven%20central-not%20yet%20published-lightgrey)](#release-and-distribution)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.rohithv16/aem-job-manager.core)](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.core)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![AEM as a Cloud Service](https://img.shields.io/badge/AEM-as%20a%20Cloud%20Service-red)](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service)
 
@@ -92,8 +92,8 @@ tabular numbers, 13 px type, a full-width data table and a full-page job detail 
 
 ### Package Manager
 
-1. Build the package locally (`mvn clean install`) or, once the first release is published,
-   download `aem-job-manager.all-<version>.zip` from GitHub Releases.
+1. Build the package locally (`mvn clean install`) or download `aem-job-manager.all-<version>.zip`
+   from GitHub Releases.
 2. In AEM, open **Tools → Deployment → Packages** and upload/install the zip.
 3. Open **Tools → Jobs** (`/apps/aem-job-manager/content/dashboard.html`).
 
@@ -105,11 +105,13 @@ groups**: the role groups are yours, named in configuration (see *First-run setu
 The `all` module is the deployable artifact. It embeds the core bundle and the `ui.apps` and
 `ui.config` packages. Add it to a pipeline as the single content package, or unpack it into an
 existing `all` module with `content-package-maven-plugin` and the `aem-job-manager.all` dependency
-(type `zip`).
+(type `zip`); it is published as `io.github.rohithv16:aem-job-manager.all:<version>` on
+Maven Central. `ui.apps` and `ui.config` are embedded in that package, not separate Central
+coordinates.
 
 For a project that wants the Java API only, depend on
-`io.github.rohithv16:aem-job-manager.core:<version>`; it is an OSGi bundle with no compile-time
-dependencies on the frontend.
+`io.github.rohithv16:aem-job-manager.core:<version>` from Maven Central; it is an OSGi bundle with no
+compile-time dependencies on the frontend.
 
 ### First-run setup
 
@@ -297,13 +299,13 @@ the day-one setup and [docs/testing.md](docs/testing.md) for what each suite pro
 
 ## Release and distribution
 
-- **GitHub Releases** carry the `all` zip and its `SHA256SUMS` checksum. This is the supported way to
-  install the console into an AEM project or upload it manually.
-- **Maven Central** is the release target for the parent POM, the core bundle
-  (`io.github.rohithv16:aem-job-manager.core`) and the reactor's content packages — see
-  [docs/release.md](docs/release.md). It is not published yet: the coordinates and the publishing
-  workflow exist, the first upload happens with the 1.0.0 release. Until then, install the bundle
-  from a local build.
+- **GitHub Releases** carry the `all` zip, the core jar and a `SHA256SUMS` covering both. This is
+  the supported way to install the console into an AEM project or upload it manually.
+- **Maven Central** carries the consumable coordinates: the core bundle
+  (`io.github.rohithv16:aem-job-manager.core`), the `all` package
+  (`io.github.rohithv16:aem-job-manager.all`) and the parent POM both inherit from — see
+  [docs/release.md](docs/release.md). `ui.apps`, `ui.config` and `ui.frontend` are not published:
+  the first two ride inside the `all` zip and the last is build-time only.
 - **GitHub Packages** can host snapshots if a team wants a Maven-repository dependency before a
   Central release.
 

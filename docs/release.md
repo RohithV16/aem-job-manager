@@ -4,17 +4,18 @@
 
 | Artifact | Coordinates | Where |
 | --- | --- | --- |
-| Parent POM | `io.github.rohithv16:aem-job-manager` | Maven Central |
+| Parent POM | `io.github.rohithv16:aem-job-manager` | Maven Central (Maven needs it to read the child POMs) |
 | Core bundle | `io.github.rohithv16:aem-job-manager.core` | Maven Central; also attached to the GitHub Release |
-| All package | `io.github.rohithv16:aem-job-manager.all` (zip) | GitHub Releases (zip + core jar + `SHA256SUMS`); staged to Central when credentials exist |
-| UI apps | `io.github.rohithv16:aem-job-manager.ui.apps` (zip) | Maven Central reactor deploy when credentials exist; not a GitHub Release asset |
-| UI config | `io.github.rohithv16:aem-job-manager.ui.config` (zip) | Maven Central reactor deploy when credentials exist; not a GitHub Release asset |
+| All package | `io.github.rohithv16:aem-job-manager.all` (zip) | Maven Central; GitHub Releases (zip + core jar + `SHA256SUMS`) |
+| UI apps | `io.github.rohithv16:aem-job-manager.ui.apps` (zip) | embedded in the `all` package; not published |
+| UI config | `io.github.rohithv16:aem-job-manager.ui.config` (zip) | embedded in the `all` package; not published |
+| UI frontend | `io.github.rohithv16:aem-job-manager.ui.frontend` (pom) | build-time only; not published |
 
 The supported install artifact is the **`all` zip**, attached to the GitHub Release with
 `SHA256SUMS`. The **core jar** is attached beside it (the same jar the zip embeds) for teams
-that install bundles directly. Maven Central carries the Java bundle and the parent POM (and
-the content packages when the whole reactor is deployed) so other AEM projects can depend on
-them; the content packages are not separate GitHub Release assets.
+that install bundles directly. Maven Central carries the parent POM, the Java bundle and the `all`
+package so other AEM projects can depend on them; `ui.apps` and `ui.config` ride inside the `all`
+zip and are not separate coordinates, and `ui.frontend` exists only to build the client library.
 
 ## Versioning
 
@@ -211,17 +212,19 @@ module's own `release` profile attaches `-sources.jar` and `-javadoc.jar` (Centr
 artifact without them; `doclint` is off because a record component without `@param` is an error and
 the jar only has to exist).
 
-The workflow deploys the **whole reactor** so `aem-job-manager.all` stays resolvable as a Maven
-dependency:
+The workflow deploys the whole reactor so `aem-job-manager.all` can embed the other modules and
+stays resolvable as a Maven dependency:
 
 ```bash
 mvn -B -Prelease clean deploy
 ```
 
-That publishes the parent POM, the core bundle (with sources/javadoc) and the content-package zips.
-`mvn -B -Prelease -pl core -am clean deploy` is enough if only the core API is wanted — but then
-`aem-job-manager.all` is not resolvable as a Maven dependency and consumers must use the GitHub
-release zip.
+The Central plugin's `excludeArtifacts` cuts the deployment bundle to the consumable set: the parent
+POM, the core bundle (with sources/javadoc) and the `all` package zip. `ui.frontend`, `ui.apps` and
+`ui.config` stay in the build but never reach the Portal. `ui.apps` and `ui.config` are
+`<optional>` dependencies of `all`, so a consumer resolving `io.github.rohithv16:aem-job-manager.all`
+does not ask Central for coordinates that do not exist. The parent POM is not optional: the core and
+`all` POMs inherit from it, and Maven cannot read either from Central without it.
 
 The Central plugin is configured with `autoPublish=false`: the deployment is uploaded to the
 Central Portal and must be reviewed and published there. That extra click is intentional — it
@@ -238,9 +241,9 @@ release workflow:
 
 - attaches `aem-job-manager.all-<version>.zip`, `aem-job-manager.core-<version>.jar` and
   `SHA256SUMS` (covering both) to the GitHub Release;
-- when `MAVEN_CENTRAL_USERNAME` is configured, deploys the whole reactor under the `release`
-  profile, so the parent POM, the core bundle (with sources/javadoc) and the content-package zips
-  are staged on the Central Portal.
+- when `MAVEN_CENTRAL_USERNAME` is configured, stages the parent POM, the core bundle (with
+  sources/javadoc) and the `all` package on the Central Portal. The `ui.apps` and `ui.config`
+  packages are embedded in `all` and are not published on their own.
 
 If a team needs a content-package coordinate from another repository, deploy the `all` zip to an
 internal Nexus/Artifactory or GitHub Packages, with `<type>zip</type>` and

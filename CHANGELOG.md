@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed — release staging upload set and stale docs step
+
+A Maven Central release now stages only the coordinates consumers need: the parent POM, the core
+bundle (with sources/javadoc) and the `all` package zip. `ui.frontend`, `ui.apps` and `ui.config`
+are excluded from the Portal bundle (`ui.apps` and `ui.config` are `<optional>` dependencies of
+`all`, which embeds them in its zip). The stale "Point docs at the release tag" step — which
+failed because the docs no longer carry JitPack version snippets — is gone, and the README,
+`docs/release.md`, `docs/library-consumers.md` and `docs/modules.md` describe the published set.
+
 ### Added — beta prereleases from feature branches
 
 `.github/workflows/beta.yml` cuts a testable pre-release from any branch: full gate, plain

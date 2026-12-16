@@ -331,30 +331,6 @@ jobs:
           echo "Maven Central publish set includes core JAR: $JAR"
           echo "Maven Central publish set includes all package: $ZIP"
 
-      # Keep the JitPack snippets in the docs pointed at the release that just shipped, so the
-      # README always shows the latest release tag for the all package and core module.
-      - name: Point docs at the release tag
-        if: steps.release.outputs.mode == 'new'
-        env:
-          VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          set -euo pipefail
-          python3 - "$VERSION" <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-          tag = "v" + sys.argv[1].lstrip("v")
-          pattern = re.compile(
-              r"(<artifactId>aem-job-manager\.(?:all|core)</artifactId>\s*<version>)v[^<]+(</version>)"
-          )
-          for name in ("README.md", "docs/reference/library-consumers.md"):
-              path = Path(name)
-              text, count = pattern.subn(rf"\g<1>{tag}\g<2>", path.read_text())
-              if count == 0:
-                  raise SystemExit(f"no JitPack dependency version found in {name}")
-              path.write_text(text)
-          PY
-
       - name: Commit and tag the release
         if: steps.release.outputs.mode == 'new'
         env:
@@ -383,7 +359,7 @@ jobs:
           if [ "$CENTRAL_ENABLED" = "true" ]; then
             NOTES="${NOTES} Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` and \`io.github.rohithv16:aem-job-manager.all:${VERSION}\` (staged by this run; the Portal Publish click may still be pending)."
           fi
-          NOTES="${NOTES} See CHANGELOG.md for the per-feature record and docs/contributing/release.md for what is proven and what is not."
+          NOTES="${NOTES} See CHANGELOG.md for the per-feature record and docs/release.md for what is proven and what is not."
           NOTES_START=()
           if [ -n "$NOTES_START_TAG" ]; then
             NOTES_START=(--notes-start-tag "$NOTES_START_TAG")

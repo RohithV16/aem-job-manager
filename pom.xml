@@ -513,6 +513,18 @@
                             <publishingServerId>central</publishingServerId>
                             <autoPublish>false</autoPublish>
                             <waitUntil>uploaded</waitUntil>
+                            <!-- Central receives the two consumable coordinates plus the parent POM
+                                 they inherit from. ui.frontend is build-time only, and ui.apps /
+                                 ui.config ride inside the `all` package (they are optional
+                                 dependencies there so it resolves without them). The reactor still
+                                 builds and embeds all of them; only the deployment bundle is cut
+                                 down. The parent POM must stay: without it Maven cannot read the
+                                 core or all POMs from Central. -->
+                            <excludeArtifacts>
+                                <excludeArtifact>aem-job-manager.ui.frontend</excludeArtifact>
+                                <excludeArtifact>aem-job-manager.ui.apps</excludeArtifact>
+                                <excludeArtifact>aem-job-manager.ui.config</excludeArtifact>
+                            </excludeArtifacts>
                         </configuration>
                     </plugin>
                 </plugins>
