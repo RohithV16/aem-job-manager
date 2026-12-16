@@ -3,13 +3,12 @@
  *
  * The row is a CSS grid whose template is a custom property built from this
  * list, so hiding a column removes it from the grid instead of leaving a gap.
- * Select, Job and Actions are structural and cannot be hidden; everything else
+ * Job and Actions are structural and cannot be hidden; everything else
  * is the operator's choice, stored per instance. This list is also the render order: the row
  * mounts its cells straight from it, so the DOM order always matches the template (F6).
  */
 
 export type ColumnId =
-  | 'select'
   | 'status'
   | 'sling'
   | 'job'
@@ -40,9 +39,6 @@ export interface ColumnDef {
 }
 
 export const COLUMNS: readonly ColumnDef[] = [
-  // F18: 40 px, not 28: the select cell needs a hit area an operator can actually hit on a dense
-  // row. The box inside stays 16 px; the track is what grew.
-  { id: 'select', label: 'Select', width: '40px', required: true },
   { id: 'job', label: 'Job', width: 'minmax(200px, 1fr)', required: true },
   // F6: the list is a *time window* of recent jobs, so age is a default column and it sits
   // immediately after the job it belongs to. Hiding it stays allowed; a fresh browser gets it.
@@ -111,10 +107,8 @@ export function normaliseColumns(ids: readonly string[], available: readonly Col
   return ordered;
 }
 
-/** The select-all track stays leading and the row actions stay trailing. */
+/** The row actions stay trailing. */
 function pinEdges(ordered: ColumnId[]): void {
-  const select = ordered.indexOf('select');
-  if (select > 0) ordered.unshift(...ordered.splice(select, 1));
   const actions = ordered.indexOf('actions');
   if (actions !== -1 && actions !== ordered.length - 1) ordered.push(...ordered.splice(actions, 1));
 }
@@ -134,11 +128,11 @@ export function moveColumn(
   available?: readonly ColumnId[],
 ): ColumnId[] {
   const current = normaliseColumns(ids, available);
-  if (id === 'select' || id === 'actions') return current;
+  if (id === 'actions') return current;
   const index = current.indexOf(id);
   const target = index + direction;
   if (index === -1 || target < 0 || target >= current.length) return current;
-  if (current[target] === 'select' || current[target] === 'actions') return current;
+  if (current[target] === 'actions') return current;
   const next = [...current];
   [next[index], next[target]] = [next[target], next[index]];
   return next;
@@ -153,7 +147,7 @@ export function reorderColumn(
 ): ColumnId[] {
   const current = normaliseColumns(ids, available);
   if (from === to) return current;
-  if (from === 'select' || from === 'actions' || to === 'select' || to === 'actions') return current;
+  if (from === 'actions' || to === 'actions') return current;
   const fromIndex = current.indexOf(from);
   const toIndex = current.indexOf(to);
   if (fromIndex === -1 || toIndex === -1) return current;

@@ -47,7 +47,6 @@ the same object that makes the decision.
 | Audit retention | nightly task removes only buckets older than `auditRetentionDays`; a bucket Oak refuses to delete is reported in `failedBuckets`, not silently skipped |
 | Service users | 4 subservices, 13/13 permission probes (`read` denied audit, `audit` denied remove, `retention` allowed remove) |
 | Idempotency | identical `requestId` replays the stored response with one INTENT/OK pair; a store outage returns `503` and executes nothing |
-| Bulk stop | 25 ids in 0.56 s, one observation budget (was 500 ms per job) |
 | Pagination | `nextCursorToken` paging with `hasMore:true, truncated:false` reachable; `cursorExpired` resets to page 1 |
 | Command palette | a query returns a job outside the loaded page and outside the current scope; stale answers never replace a newer one |
 | Readiness | agent PASS/FAIL/SKIP per check; a deliberately broken group name reads as a FAIL row, not a 403 |

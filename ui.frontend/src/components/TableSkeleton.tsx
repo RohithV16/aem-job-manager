@@ -55,7 +55,7 @@ export function TableSkeleton({
             {columns.map((id) => (
               <div key={id} role="cell" data-col={id} className={id === 'job' ? 'ajm-table__topic' : undefined}>
                 <span
-                  className={`ajm-skeleton__bar${id === 'job' ? ' ajm-skeleton__bar--wide' : ''}${id === 'select' || id === 'actions' ? ' ajm-skeleton__bar--dot' : ''}`}
+                  className={`ajm-skeleton__bar${id === 'job' ? ' ajm-skeleton__bar--wide' : ''}${id === 'actions' ? ' ajm-skeleton__bar--dot' : ''}`}
                   aria-hidden="true"
                 />
                 {id === 'job' ? <span className="ajm-skeleton__bar ajm-skeleton__bar--short" aria-hidden="true" /> : null}

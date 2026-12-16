@@ -12,8 +12,8 @@ import { capabilities, job } from './fixtures';
 
 /**
  * The short-circuit paths `JobsPage` takes when the payload is unusual: a capped window, a refused
- * cursor, a batch response without summaries, a schedule that could not be cancelled, a selection
- * wider than the loaded window. Assertions are on what the operator sees.
+ * cursor, an action response without a summary, a schedule that could not be cancelled and the
+ * single-job action outcome. Assertions are on what the operator sees.
  */
 
 // One shared client mock (src/test/apiClientMock.ts); the factory is hoisted, so the
@@ -60,7 +60,7 @@ function meta(over: Partial<Meta> = {}): Meta {
     topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' }],
     vendors: [{ id: 'acme', name: 'Acme Payments', slaMinutes: 60, topicPatterns: ['com/acme/*'] }],
     defaults: { scope: 'custom', limit: 100 },
-    limits: { maxLimit: 500, maxBulkActions: 25, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
+    limits: { maxLimit: 500, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
     features: { quarantine: true },
     readOnlyMode: false,
     runModes: 'author',
@@ -69,8 +69,8 @@ function meta(over: Partial<Meta> = {}): Meta {
 }
 
 const plan = {
-  action: 'RETRY' as const, dryRun: true, allowed: 3, blocked: 0,
-  items: jobs.map((entry) => ({ jobId: entry.id, action: 'RETRY' as const, allowed: true, reason: 'OK' as const })),
+  action: 'RETRY' as const, dryRun: true, allowed: 1, blocked: 0,
+  items: [{ jobId: 'job-1', action: 'RETRY' as const, allowed: true, reason: 'OK' as const }],
 };
 
 const actionResponse: ActionResponse = {
@@ -195,12 +195,8 @@ function renderPage(props: HarnessProps = {}) {
 }
 
 const filters = () => JSON.parse(screen.getByTestId('filters').textContent ?? '{}') as Filters;
-const ready = () => screen.findByRole('checkbox', { name: 'Select all visible jobs' });
-const bulkBar = () => screen.getByRole('group', { name: 'Selection actions' });
+const ready = () => screen.findByRole('grid', { name: 'Jobs' });
 
-function selectAll() {
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-}
 
 function confirmWithReason(dialog: HTMLElement, label: string, reason = 'incident review') {
   fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: reason } });
@@ -450,96 +446,38 @@ describe('scheduled and parked tables with unusual rows', () => {
   });
 });
 
-describe('a batch outcome the server describes result by result', () => {
-  it('counts applied, skipped and refused rows without any summary, and keeps the record', async () => {
+describe('a single job outcome', () => {
+  it('reports the outcome, a replay and a missing audit row', async () => {
     jobsMock.mockResolvedValue(listResponse({ jobs: [job(1, { allowedActions: ['RETRY'] })] }));
     vi.mocked(postAction).mockResolvedValue({
       results: [
-        { jobId: 'job-1', action: 'RETRY', outcome: 'STOP_REQUESTED', message: 'Stopping.', verified: true, auditRecorded: true },
-        { jobId: 'job-2', action: 'RETRY', outcome: 'ERROR', reason: 'TERMINAL', message: 'Too late.', auditRecorded: false },
-        { jobId: 'job-3', action: 'RETRY', outcome: 'VANISHED', reason: 'OK', message: 'Gone.', auditRecorded: true },
+        { jobId: 'job-1', action: 'RETRY', outcome: 'VANISHED', reason: 'OK', message: 'Gone.', verified: false, auditRecorded: false },
       ],
-      success: true,
-      message: '3 jobs considered.',
+      success: false,
+      message: '1 job considered.',
       replayed: true,
     } as unknown as ActionResponse);
 
     renderPage();
     await ready();
-    selectAll();
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: /^Retry/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^Retry / })[0]);
     const dialog = await screen.findByRole('dialog');
     confirmWithReason(dialog, 'Retry');
 
-    const result = await screen.findByText('Retry finished');
-    const panel = result.closest('[data-action-result]') as HTMLElement;
-    expect(panel).toHaveTextContent('1 applied');
-    expect(panel).toHaveTextContent('1 skipped');
-    expect(panel).toHaveTextContent('1 refused');
-    expect(panel).toHaveTextContent('The job has to finish first');
-
-    // The toast names what was applied, what was skipped, and why the rest was refused.
-    const outcome = notified.find((entry) => entry.title.includes('applied'));
-    expect(outcome?.title).toContain('1 stop requested');
-    expect(outcome?.detail).toContain('job-2: TERMINAL: Too late.');
-    // A non-applied outcome with reason OK is explained by its outcome instead.
-    expect(outcome?.detail).toContain('job-3: VANISHED: Gone.');
+    await waitFor(() => expect(notified).toContainEqual({
+      tone: 'warning', title: '1 skipped', detail: 'job-1: VANISHED: Gone.',
+    }));
     expect(notified).toContainEqual({
       tone: 'info', title: 'Replayed',
       detail: 'This request was already applied; the stored result was returned and nothing ran again.',
     });
     expect(notified).toContainEqual({
       tone: 'warning', title: 'Audit incomplete',
-      detail: '1 action(s) were not recorded; check the audit service user mapping.',
+      detail: '1 action was not recorded; check the audit service user mapping.',
     });
-
-    fireEvent.click(within(panel).getByRole('button', { name: /Dismiss/ }));
-    expect(screen.queryByText('Retry finished')).toBeNull();
   });
 
-  it('splits a batch the server would cap and reports how many requests it took', async () => {
-    jobsMock.mockResolvedValue(listResponse({ jobs: [job(1), job(2), job(3)] }));
-    renderPage({ meta: meta({ limits: { ...meta().limits, maxBulkActions: 2 } }) });
-    await ready();
-    selectAll();
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: /^Retry/ }));
-
-    const dialog = await screen.findByRole('dialog');
-    confirmWithReason(dialog, 'Retry');
-
-    await waitFor(() => expect(postAction).toHaveBeenCalledTimes(2));
-    expect(notified).toContainEqual({
-      tone: 'info', title: 'Submitting in batches', detail: '3 jobs in 2 requests of up to 2.',
-    });
-    // Each request carries its own valid UUID replay id so a retry replays only that batch.
-    const batchIds = vi.mocked(postAction).mock.calls.map((call) => call[4]?.requestId);
-    for (const id of batchIds) {
-      // The server's REQUEST_ID validator only accepts a real UUID.
-      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
-    }
-    expect(new Set(batchIds).size).toBe(2);
-    const outcome = notified.find((entry) => entry.title.includes('applied'));
-    expect(outcome?.title).toContain('2 batches');
-  });
-
-  it('keeps the dialog open when a later batch fails', async () => {
-    jobsMock.mockResolvedValue(listResponse({ jobs: [job(1), job(2), job(3)] }));
-    vi.mocked(postAction)
-      .mockResolvedValueOnce(actionResponse)
-      .mockRejectedValueOnce(new Error('The second batch was refused.'));
-    renderPage({ meta: meta({ limits: { ...meta().limits, maxBulkActions: 2 } }) });
-    await ready();
-    selectAll();
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: /^Retry/ }));
-
-    const dialog = await screen.findByRole('dialog');
-    confirmWithReason(dialog, 'Retry');
-
-    expect(await within(await screen.findByRole('dialog')).findByText('The second batch was refused.'))
-      .toBeInTheDocument();
-  });
-
-  it('closes the open job when the batch removed it from the history', async () => {
+  it('closes the open job when the action removed it from the history', async () => {
     jobsMock.mockResolvedValue(listResponse({ jobs: [job(1)] }));
     renderPage({ initialJobId: 'job-1' });
 
@@ -587,60 +525,6 @@ describe('the confirm dialog’s copy for each action', () => {
     await waitFor(() => expect(postAction).toHaveBeenCalled());
     const sent = vi.mocked(postAction).mock.calls[0][3];
     expect(sent).toBe(new Date(when).toISOString());
-  });
-});
-
-describe('a selection wider than the loaded window', () => {
-  it('offers to select every matching row and counts the ones it has not loaded', async () => {
-    jobsMock.mockResolvedValue(listResponse({
-      pagination: {
-        returned: 3, available: 100, hasMore: false, cursorExpired: false, truncated: false,
-        generatedAt: '2026-12-11T09:00:00Z',
-      },
-    }));
-    renderPage();
-    await ready();
-    selectAll();
-
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Select all 100 matching' }));
-    expect(within(bulkBar()).getByText('3 selected')).toBeInTheDocument();
-    const summaryCell = bulkBar().querySelector('[data-selection-summary]') as HTMLElement;
-    // F10: the line carries only the fact no per-action count can — that 97 rows were never loaded.
-    expect(summaryCell.textContent).toContain('97 matching rows are not loaded yet');
-    expect(summaryCell.textContent).not.toContain('will be skipped');
-  });
-
-  it('hides an action the role may not take instead of disabling it', async () => {
-    jobsMock.mockResolvedValue(listResponse({ capabilities: { ...capabilities, canRequeue: false } }));
-    renderPage({ meta: meta({ capabilities: { ...capabilities, canRequeue: false } }) });
-    await ready();
-    selectAll();
-
-    expect(within(bulkBar()).queryByRole('button', { name: /^Requeue/ })).toBeNull();
-    expect(within(bulkBar()).getByRole('button', { name: /^Retry/ })).toBeInTheDocument();
-  });
-
-  it('explains every row a batch would skip, capped at eight named rows', async () => {
-    const mixed = [
-      ...Array.from({ length: 10 }, (_, index) => job(index + 1, { allowedActions: ['STOP'] })),
-      job(20, { allowedActions: ['RETRY'] }),
-      job(21, { allowedActions: ['RETRY'] }),
-    ];
-    jobsMock.mockResolvedValue(listResponse({ jobs: mixed, summary: { ...summary, total: 12 } }));
-    renderPage();
-    await ready();
-    selectAll();
-
-    const skipped = bulkBar().querySelector('[data-bulk-skipped="REQUEUE"]') as HTMLElement;
-    // F10: each action carries its own disclosure, so the count is always attached to its action.
-    expect(skipped).toHaveTextContent(/12 will be skipped for Requeue/);
-    expect(within(skipped).getByText('…and 4 more')).toBeInTheDocument();
-    expect(skipped.querySelectorAll('li')).toHaveLength(9);
-    // The bar no longer prints an unnamed "12 will be skipped" line beside the per-button counts.
-    const note = bulkBar().querySelector('[data-selection-summary]');
-    expect(note).toBeNull();
-    // The selection's live-region sentence says the same thing, once.
-    expect(bulkBar().querySelector('[data-selection-status]')).toHaveTextContent(/12 will be skipped/i);
   });
 });
 

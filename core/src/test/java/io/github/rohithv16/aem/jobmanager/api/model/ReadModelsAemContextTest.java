@@ -84,7 +84,6 @@ class ReadModelsAemContextTest {
         when(settings.defaultScope()).thenReturn("custom");
         when(settings.defaultLimit()).thenReturn(100);
         when(settings.maxLimit()).thenReturn(500);
-        when(settings.maxBulkActions()).thenReturn(25);
         when(settings.maxExportRows()).thenReturn(5000);
         when(settings.minReasonLength()).thenReturn(3);
         when(settings.auditRetentionDays()).thenReturn(90);

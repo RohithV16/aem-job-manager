@@ -74,7 +74,6 @@ class JobControlServiceImplBranchesTest {
         when(settings.allowRerun()).thenReturn(true);
         when(settings.requireReason()).thenReturn(false);
         when(settings.minReasonLength()).thenReturn(3);
-        when(settings.maxBulkActions()).thenReturn(5);
         when(settings.scheduleHorizonDays()).thenReturn(30);
 
         when(catalog.isHidden(any())).thenReturn(false);
@@ -104,43 +103,35 @@ class JobControlServiceImplBranchesTest {
                 () -> service.plan(null, admin())).code());
         assertEquals("BAD_REQUEST", assertThrows(ApiException.class,
                 () -> service.plan(request("EXPLODE", List.of(JOB_ID), null), admin())).code());
-        assertEquals("BAD_REQUEST", assertThrows(ApiException.class,
+        assertEquals("BULK_NOT_SUPPORTED", assertThrows(ApiException.class,
                 () -> service.plan(request("STOP", List.of(), null), admin())).code());
-        assertEquals("BAD_REQUEST", assertThrows(ApiException.class,
+        assertEquals("BULK_NOT_SUPPORTED", assertThrows(ApiException.class,
                 () -> service.plan(request("STOP", List.of(" ", "\t"), null), admin())).code(),
                 "blank ids are not ids");
     }
 
     @Test
-    void aPlanRefusesMoreIdsThanTheBulkCeiling() {
+    void aPlanRefusesMoreThanOneJobId() {
         ApiException failure = assertThrows(ApiException.class, () -> service.plan(
-                request("STOP", List.of("a", "b", "c", "d", "e", "f"), null), admin()));
+                request("STOP", List.of("a", "b"), null), admin()));
 
-        assertEquals("BAD_REQUEST", failure.code());
-        assertTrue(failure.getMessage().contains("at most 5"), failure.getMessage());
+        assertEquals("BULK_NOT_SUPPORTED", failure.code());
+        assertTrue(failure.getMessage().contains("One job per action request"), failure.getMessage());
     }
 
     @Test
-    void aPlanReportsAGoneOrHiddenJobPerItemWithoutWritingAnything() {
-        Job allowed = job(JOB_ID, Job.JobState.ERROR);
-        Job hidden = job("job-2", Job.JobState.ERROR);
-        when(jobManager.getJobById(JOB_ID)).thenReturn(allowed);
-        when(jobManager.getJobById("job-2")).thenReturn(hidden);
-        when(jobManager.getJobById("job-3")).thenReturn(null);
-        when(catalog.isHidden(TOPIC)).thenReturn(false);
-        when(catalog.isHidden("hidden/topic")).thenReturn(true);
-        when(hidden.getTopic()).thenReturn("hidden/topic");
+    void aPlanReportsAHiddenJobAsNotFoundWithoutWritingAnything() {
+        Job hidden = job(JOB_ID, Job.JobState.ERROR);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(hidden);
+        when(catalog.isHidden(TOPIC)).thenReturn(true);
 
         JobDtos.ActionPlan plan = service.plan(
-                request("RETRY", List.of(JOB_ID, "job-2", "job-3"), null), admin());
+                request("RETRY", List.of(JOB_ID), null), admin());
 
-        assertEquals(3, plan.items().size());
-        assertEquals(1, plan.allowed());
-        assertEquals(2, plan.blocked());
-        assertTrue(plan.items().stream().anyMatch(item -> "job-3".equals(item.jobId())
-                && JobActionPolicy.NOT_FOUND.equals(item.reason())));
-        assertTrue(plan.items().stream().anyMatch(item -> "job-2".equals(item.jobId())
-                && JobActionPolicy.NOT_FOUND.equals(item.reason())),
+        assertEquals(1, plan.items().size());
+        assertEquals(0, plan.allowed());
+        assertEquals(1, plan.blocked());
+        assertEquals(JobActionPolicy.NOT_FOUND, plan.items().get(0).reason(),
                 "a hidden topic is reported as not found, not as a policy denial");
         assertTrue(events.isEmpty(), "a plan writes no audit row");
     }
@@ -384,15 +375,13 @@ class JobControlServiceImplBranchesTest {
         store.markAppliedOk = false;
 
         ApiException failure = assertThrows(ApiException.class, () -> service.execute(
-                new JobDtos.ActionRequest("REMOVE", List.of(JOB_ID, "job-2"), "a reason", false,
+                new JobDtos.ActionRequest("REMOVE", List.of(JOB_ID), "a reason", false,
                         "6f1e0c64-2f3e-4c62-9d6a-8a1f0f0e1234", null),
                 admin(), context()));
 
         assertEquals("REQUEST_STORE_UNAVAILABLE", failure.code());
         assertTrue(store.markedIncomplete, "the claim is kept with its markers for a retry");
         verify(jobManager).removeJobById(JOB_ID);
-        verify(jobManager, never())
-                .removeJobById("job-2");
     }
 
     @Test
@@ -585,29 +574,18 @@ class JobControlServiceImplBranchesTest {
     }
 
     @Test
-    void aStopThatThrowsWhileBeingIssuedIsAnErrorForThatItemOnly() {
-        Set<String> stopped = new java.util.HashSet<>();
-        when(jobManager.getJobById(anyString())).thenAnswer(invocation -> {
-            String id = invocation.getArgument(0);
-            return job(id, stopped.contains(id) ? Job.JobState.STOPPED : Job.JobState.ACTIVE);
-        });
-        org.mockito.Mockito.doAnswer(invocation -> {
-            String id = invocation.getArgument(0);
-            if (JOB_ID.equals(id)) {
-                throw new IllegalStateException("stop failed");
-            }
-            stopped.add(id);
-            return null;
-        }).when(jobManager).stopJobById(anyString());
+    void aStopThatThrowsWhileBeingIssuedIsReportedAsAnError() {
+        Job active = job(JOB_ID, Job.JobState.ACTIVE);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(active);
+        org.mockito.Mockito.doThrow(new IllegalStateException("stop failed"))
+                .when(jobManager).stopJobById(JOB_ID);
 
         JobDtos.ActionResponse response = service.execute(
-                request("STOP", List.of(JOB_ID, "job-2"), "a reason"), admin(), context());
+                request("STOP", List.of(JOB_ID), "a reason"), admin(), context());
 
-        Map<String, String> outcomes = new java.util.LinkedHashMap<>();
-        response.results().forEach(result -> outcomes.put(result.jobId(), result.outcome()));
-        assertEquals("ERROR", outcomes.get(JOB_ID));
-        assertEquals("STOPPED", outcomes.get("job-2"));
-        assertEquals("1 of 2 jobs updated, 1 failed.", response.message());
+        assertEquals(1, response.results().size());
+        assertEquals("ERROR", response.results().get(0).outcome());
+        assertEquals("0 of 1 job updated, 1 failed.", response.message());
     }
 
     // --- fixtures -------------------------------------------------------------------------------

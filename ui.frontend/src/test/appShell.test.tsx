@@ -58,7 +58,7 @@ function meta(over: Partial<Meta> = {}): Meta {
     topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' }],
     vendors: [{ id: 'acme', name: 'Acme Payments', slaMinutes: 60, topicPatterns: ['com/acme/*'] }],
     defaults: { scope: 'custom', limit: 100 },
-    limits: { maxLimit: 500, maxBulkActions: 25, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
+    limits: { maxLimit: 500, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
     features: {},
     readOnlyMode: false,
     runModes: 'author,dev',
@@ -120,7 +120,7 @@ function renderShell() {
 }
 
 const shell = () => document.querySelector<HTMLElement>('.ajm-shell') as HTMLElement;
-const jobsReady = () => screen.findByRole('checkbox', { name: 'Select all visible jobs' });
+const jobsReady = () => screen.findByRole('grid', { name: 'Jobs' });
 
 function openAdmin() {
   const system = screen.getByRole('navigation', { name: 'System' });

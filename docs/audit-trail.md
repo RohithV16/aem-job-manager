@@ -14,7 +14,7 @@ when `auditReadOperations` is on. An `AuditEvent` carries:
 
 | Field | Notes |
 | --- | --- |
-| `action` | The core action: `STOP`, `RETRY`, `REQUEUE`, `REMOVE`, `SCHEDULE`, `ELEVATION`, `PURGE`, `BULK_START`, `RELAY`, `VIEW_SAVE`, `VIEW_DELETE` … |
+| `action` | The core action: `STOP`, `RETRY`, `REQUEUE`, `REMOVE`, `SCHEDULE`, `ELEVATION`, `PURGE`, `RELAY`, `VIEW_SAVE`, `VIEW_DELETE` … |
 | `actor`, `role` | From the request's own resolver, never from a header |
 | `jobId`, `topic` | Null for non-job actions |
 | `outcome`, `code`, `message` | `OK` / `DENIED` / `ERROR` plus the policy reason code |

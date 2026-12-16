@@ -124,28 +124,25 @@ public class JobControlServiceImpl implements JobControlService {
     @Override
     public JobDtos.ActionPlan plan(JobDtos.ActionRequest request, JobDtos.Capabilities capabilities) {
         JobActionPolicy.Action action = requireAction(request);
-        List<String> jobIds = normalizeIds(request.jobIds());
-        List<JobDtos.ActionPlanItem> items = new ArrayList<>();
-        for (String jobId : jobIds) {
-            Job job = jobManager.getJobById(jobId);
-            // A scoped caller must not be able to probe another team's job through the reason code
-            // or the state fields a plan reports: an out-of-scope job is indistinguishable from a
-            // missing one (NOT_FOUND with no state), exactly as the detail read does.
-            boolean outOfScope = capabilities != null
-                    && !TopicPolicy.allows(capabilities.topicPrefixes(), job == null ? null : job.getTopic());
-            if (job == null || catalog.isHidden(job.getTopic()) || outOfScope) {
-                items.add(new JobDtos.ActionPlanItem(jobId, action.name(), false,
-                        JobActionPolicy.NOT_FOUND, null, null));
-                continue;
-            }
+        String jobId = requireSingleJob(request);
+        Job job = jobManager.getJobById(jobId);
+        // A scoped caller must not be able to probe another team's job through the reason code
+        // or the state fields a plan reports: an out-of-scope job is indistinguishable from a
+        // missing one (NOT_FOUND with no state), exactly as the detail read does.
+        boolean outOfScope = capabilities != null
+                && !TopicPolicy.allows(capabilities.topicPrefixes(), job == null ? null : job.getTopic());
+        JobDtos.ActionPlanItem item;
+        if (job == null || catalog.isHidden(job.getTopic()) || outOfScope) {
+            item = new JobDtos.ActionPlanItem(jobId, action.name(), false,
+                    JobActionPolicy.NOT_FOUND, null, null);
+        } else {
             JobActionPolicy.Decision decision = JobActionPolicy.decide(action, job, capabilities,
                     catalog, settings, suspended(job));
-            items.add(new JobDtos.ActionPlanItem(jobId, action.name(), decision.allowed(),
-                    decision.reason(), JobMapper.state(job), JobMapper.rawState(job)));
+            item = new JobDtos.ActionPlanItem(jobId, action.name(), decision.allowed(),
+                    decision.reason(), JobMapper.state(job), JobMapper.rawState(job));
         }
-        int allowed = (int) items.stream().filter(JobDtos.ActionPlanItem::allowed).count();
-        return new JobDtos.ActionPlan(action.name(), true, List.copyOf(items), allowed,
-                items.size() - allowed);
+        int allowed = item.allowed() ? 1 : 0;
+        return new JobDtos.ActionPlan(action.name(), true, List.of(item), allowed, 1 - allowed);
     }
 
     // --- apply ----------------------------------------------------------------------------------
@@ -170,7 +167,7 @@ public class JobControlServiceImpl implements JobControlService {
                     context.userAgent(), 0, metadata, System.currentTimeMillis()));
             throw new ApiException(403, gate.reason(), JobActionPolicy.message(gate));
         }
-        List<String> jobIds = normalizeIds(request.jobIds());
+        List<String> jobIds = List.of(requireSingleJob(request));
         String reason = request.reason() == null ? "" : request.reason().trim();
         if (settings.requireReason() && reason.length() < settings.minReasonLength()) {
             throw ApiException.badRequest("A reason of at least " + settings.minReasonLength()
@@ -246,31 +243,24 @@ public class JobControlServiceImpl implements JobControlService {
 
     private JobDtos.ActionResponse apply(ApplySpec spec, JobDtos.Capabilities capabilities,
                                          AuditContext context) {
-        // STOP is a request, not a transition. Observing each stop as it is issued costs the
-        // servlet thread STOP_OBSERVE_MS per id - a 25-job bulk stop held the thread for 12.5 s.
-        // So the whole batch is issued first, then observed once, against one total budget.
+        // STOP is a request, not a transition: issue it, then observe the single job.
         if (spec.action() == JobActionPolicy.Action.STOP) {
             return summarize(stopBatch(spec.jobIds(), spec.reason(), capabilities, context,
                     spec.requestId(), spec.alreadyApplied()));
         }
-        List<JobDtos.ActionOutcome> results = new ArrayList<>(spec.jobIds().size());
-        for (String jobId : spec.jobIds()) {
-            if (spec.alreadyApplied().contains(jobId)) {
-                results.add(alreadyAppliedOutcome(spec.action(), jobId, spec.reason(), context));
-                continue;
-            }
-            results.add(executeOne(spec.action(), jobId, spec.reason(), capabilities, context,
-                    spec.scheduledAt()));
-            // The marker is written per item, as it finishes, so a reclaim after a dead pod skips
-            // exactly the items that were executed - not the whole batch.
-            if (spec.requestId() != null && APPLIED.contains(results.get(results.size() - 1).outcome())) {
-                recordAppliedOrFail(spec.requestId(), jobId);
-            }
+        String jobId = spec.jobIds().get(0);
+        if (spec.alreadyApplied().contains(jobId)) {
+            return summarize(List.of(alreadyAppliedOutcome(spec.action(), jobId, spec.reason(), context)));
         }
-        return summarize(results);
+        JobDtos.ActionOutcome outcome = executeOne(spec.action(), jobId, spec.reason(), capabilities,
+                context, spec.scheduledAt());
+        if (spec.requestId() != null && APPLIED.contains(outcome.outcome())) {
+            recordAppliedOrFail(spec.requestId(), jobId);
+        }
+        return summarize(List.of(outcome));
     }
 
-    /** The tally + message for a finished batch. */
+    /** The tally + message for a finished action. */
     private JobDtos.ActionResponse summarize(List<JobDtos.ActionOutcome> results) {
         int applied = 0;
         int skipped = 0;
@@ -943,24 +933,17 @@ public class JobControlServiceImpl implements JobControlService {
         }
     }
 
-    private List<String> normalizeIds(List<String> ids) {
-        if (ids == null || ids.isEmpty()) {
-            throw ApiException.badRequest("At least one job id is required.");
+    /**
+     * Every job mutation is single-job: the console offers bulk operations nowhere and the API
+     * refuses them, so an audit row can never stand for a batch of unrelated jobs.
+     */
+    private static String requireSingleJob(JobDtos.ActionRequest request) {
+        List<String> ids = request == null ? null : request.jobIds();
+        if (ids == null || ids.size() != 1 || ids.get(0) == null || ids.get(0).isBlank()) {
+            throw new ApiException(400, "BULK_NOT_SUPPORTED",
+                    "One job per action request; bulk actions are not supported.");
         }
-        Set<String> unique = new HashSet<>();
-        for (String id : ids) {
-            if (id != null && !id.isBlank()) {
-                unique.add(id.trim());
-            }
-        }
-        if (unique.isEmpty()) {
-            throw ApiException.badRequest("At least one job id is required.");
-        }
-        if (unique.size() > settings.maxBulkActions()) {
-            throw ApiException.badRequest("A single request may operate on at most "
-                    + settings.maxBulkActions() + " jobs.");
-        }
-        return new ArrayList<>(unique);
+        return ids.get(0).trim();
     }
 
     /**

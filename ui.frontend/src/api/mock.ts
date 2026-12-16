@@ -1,7 +1,6 @@
 import type {
   ActionReason,
   ActionResponse,
-  BulkStatus,
   AuditPage,
   AuditRecord,
   Diagnostics,
@@ -170,7 +169,7 @@ export async function mockMeta(): Promise<Meta> {
     vendors,
     defaults: { scope: 'custom', limit: 100 },
     limits: {
-      maxLimit: 500, maxBulkActions: 25, maxExportRows: 5000,
+      maxLimit: 500, maxExportRows: 5000,
       minReasonLength: 3, auditRetentionDays: 90,
     },
     features: { stop: true, retry: true, remove: true, requeue: true, audit: true, metrics: true },
@@ -431,7 +430,7 @@ export async function mockDiagnostics(): Promise<Diagnostics> {
     user: { id: 'admin', role: 'admin', derivation: ['the built-in admin user always resolves to the administrator role'] },
     serviceUser: { subservice: 'aem-job-manager-service', mappingPid: 'org.apache.sling.serviceusermapping.impl.ServiceUserMapperImpl.amended~aem-job-manager', resolved: true, resolvedUser: 'aem-job-manager-service' },
     csrf: { tokenUrl: '/libs/granite/csrf/token.json', enforcedBy: 'Sling POST servlet', probe: 'not exercised (GET must not consume a token)' },
-    jobManager: { available: true, bounds: { maxQueryLimit: 1000, maxLimit: 500, maxBulkActions: 25 } },
+    jobManager: { available: true, bounds: { maxQueryLimit: 1000, maxLimit: 500 } },
     topics: { catalogSize: 6, handlersKnown: true, hiddenTopics: 0 },
     snapshot: { lastWrite: Date.now() - 30_000, ageSeconds: 30, metricsEnabled: true },
     audit: { path: '/var/aem-job-manager/audit', probe: { status: 'PASS', residue: false, detail: 'Created, deleted and committed a probe node; no residue.', sandboxed: true } },
@@ -502,36 +501,4 @@ export async function mockDeleteSharedView(id: string): Promise<{ id: string; de
     sharedViews.splice(index, 1);
   }
   return { id, deleted: index >= 0 };
-}
-
-/** T10.6 mock: a batch that reports the same shape as the server's record. */
-export async function mockStartBulk(action: string, jobIds: string[]): Promise<BulkStatus> {
-  return {
-    id: `1765670400000-${Math.random().toString(16).slice(2, 8)}`,
-    action,
-    status: 'RUNNING',
-    total: jobIds.length,
-    processed: Math.min(25, jobIds.length),
-    applied: Math.min(25, jobIds.length),
-    skipped: 0,
-    failed: 0,
-    createdBy: 'admin',
-    createdAt: Date.now(),
-    finishedAt: null,
-    message: null,
-  };
-}
-
-export async function mockBulkStatus(id: string): Promise<BulkStatus> {
-  const total = 412;
-  const processed = Math.min(total, 150);
-  return {
-    id, action: 'RETRY', status: processed >= total ? 'DONE' : 'RUNNING', total, processed,
-    applied: processed, skipped: 0, failed: 0, createdBy: 'admin',
-    createdAt: Date.now() - 60_000, finishedAt: null, message: null,
-  };
-}
-
-export async function mockCancelBulk(id: string): Promise<{ changed: boolean; batch: BulkStatus }> {
-  return { changed: true, batch: { ...(await mockBulkStatus(id)), status: 'CANCELLED' } };
 }

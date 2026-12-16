@@ -104,7 +104,9 @@ describe('the job header', () => {
   it('names the job by its label, with the topic beneath it', () => {
     renderDetail();
     expect(screen.getByRole('heading', { level: 1, name: 'Payments Import' })).toBeInTheDocument();
-    expect(screen.getByText('com/acme/payments/import')).toBeInTheDocument();
+    const topic = screen.getByText('com/acme/payments/import');
+    expect(topic).toBeInTheDocument();
+    expect(topic).toHaveClass('ajm-jobdetail__topic');
     // The raw Sling state is shown only when it says something the bucket cannot.
     expect(screen.getByText('Sling · Error')).toBeInTheDocument();
     expect(screen.getByText('acme')).toBeInTheDocument();

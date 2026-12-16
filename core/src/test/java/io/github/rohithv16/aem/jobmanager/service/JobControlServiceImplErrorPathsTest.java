@@ -77,7 +77,6 @@ class JobControlServiceImplErrorPathsTest {
         when(settings.allowOotbOperations()).thenReturn(true);
         when(settings.requireReason()).thenReturn(false);
         when(settings.minReasonLength()).thenReturn(3);
-        when(settings.maxBulkActions()).thenReturn(5);
         when(settings.scheduleHorizonDays()).thenReturn(30);
         when(catalog.isHidden(any())).thenReturn(false);
         when(catalog.isCustom(anyString())).thenReturn(true);
@@ -289,12 +288,12 @@ class JobControlServiceImplErrorPathsTest {
         Thread.currentThread().interrupt();
         JobDtos.ActionResponse response;
         try {
-            response = service.execute(request("STOP", List.of(JOB_ID, "job-2")), admin(), context());
+            response = service.execute(request("STOP", List.of(JOB_ID)), admin(), context());
         } finally {
             Thread.interrupted();
         }
 
-        assertEquals(2, response.results().size());
+        assertEquals(1, response.results().size());
         assertTrue(response.results().stream().allMatch(JobDtos.ActionOutcome::pending));
         assertTrue(response.results().stream()
                 .allMatch(outcome -> "STOP_REQUESTED".equals(outcome.outcome())));

@@ -292,8 +292,6 @@ export function AdminView({ meta, savedViews }: { meta: Meta; savedViews?: Admin
         <dl className="ajm-admin__facts ajm-admin__facts--wide">
           <dt>Page size cap</dt>
           <dd>{limits.maxLimit} jobs</dd>
-          <dt>Bulk action cap</dt>
-          <dd>{limits.maxBulkActions} jobs per request</dd>
           <dt>Export cap</dt>
           <dd>{limits.maxExportRows} rows</dd>
           <dt>Reason</dt>

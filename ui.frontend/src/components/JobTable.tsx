@@ -128,9 +128,7 @@ interface Ghost {
  *   header row is hidden there, but the table role and a per-cell `aria-label` stay.
  * - Exactly one row element is in the tab order (roving tabindex); arrows/Home/End/PageUp/PageDown
  *   move both the active index and DOM focus, scrolling the virtualizer so the row is rendered
- *   first. The active row's checkbox shares that roving tabindex — one Tab reaches the control the
- *   operator can see, and from there Tab walks the row's own buttons and leaves — so the grid is
- *   never a per-row gauntlet (F18). Space on the focused row still selects; Enter still opens.
+ *   first. Enter opens the focused row; the row's own action buttons are reachable with Tab.
  * - Rows are measured from the DOM (`measureElement`), which is what makes density and the
  *   narrow card layout re-measure instead of overlapping.
  * - A row that appears animates in; a row that leaves fades as an absolutely positioned ghost
@@ -141,9 +139,6 @@ interface Ghost {
 export const JobTable = memo(function JobTable({
   jobs,
   capabilities,
-  selected,
-  onSelect,
-  onToggleAll,
   onOpen,
   onAction,
   available,
@@ -158,9 +153,6 @@ export const JobTable = memo(function JobTable({
 }: {
   jobs: Job[];
   capabilities: Capabilities;
-  selected: Set<string>;
-  onSelect: (id: string, checked: boolean) => void;
-  onToggleAll: (checked: boolean) => void;
   onOpen: (job: Job) => void;
   onAction: (job: Job, action: JobActionName) => void;
   /** The server's total for the current filters — what `aria-rowcount` reports. */
@@ -191,13 +183,6 @@ export const JobTable = memo(function JobTable({
     overscan: 12,
     getItemKey: (index) => jobs[index]?.id ?? index,
   });
-  const allSelected = jobs.length > 0 && jobs.every((job) => selected.has(job.id));
-  const someSelected = jobs.some((job) => selected.has(job.id));
-  /** The header box is a tri-state control: `checked` alone reports "nothing" for a partial pick. */
-  const selectAllRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected && !allSelected;
-  }, [someSelected, allSelected]);
   const grid = gridFor(columns);
   const active = jobs.length ? Math.min(activeRow, jobs.length - 1) : -1;
 
@@ -415,8 +400,8 @@ export const JobTable = memo(function JobTable({
   }, [activeRow, jobs.length]);
 
   const onRowKeyDown = (event: React.KeyboardEvent<HTMLDivElement>, index: number, job: Job) => {
-    // Nested controls own their keys: Space/Enter on the open button, action buttons, notes or
-    // checkbox must not be hijacked by the row shortcut.
+    // Nested controls own their keys: Enter/Space on the open button or action buttons must not be
+    // hijacked by the row shortcut.
     if (event.target !== event.currentTarget) return;
     if (isRowNavKey(event.key)) {
       const viewport = scrollRef.current?.clientHeight ?? 0;
@@ -429,11 +414,6 @@ export const JobTable = memo(function JobTable({
     if (event.key === 'Enter') {
       event.preventDefault();
       onOpen(job);
-      return;
-    }
-    if (event.key === ' ' || event.key === 'Spacebar') {
-      event.preventDefault();
-      onSelect(job.id, !selected.has(job.id));
     }
   };
 
@@ -443,7 +423,7 @@ export const JobTable = memo(function JobTable({
   const header = (id: ColumnId, index: number) => {
     const column = columnDef(id);
     if (!column) return null;
-    const reorderable = Boolean(onMoveColumn) && id !== 'select' && id !== 'actions';
+    const reorderable = Boolean(onMoveColumn) && id !== 'actions';
     return (
       <div
         key={id}
@@ -481,21 +461,7 @@ export const JobTable = memo(function JobTable({
           setDropColumn(null);
         }}
       >
-        {id === 'select' ? (
-          /* The header's select-all is the same control a row has, so it gets the same padded hit
-             area: the 16 px box alone was a 16 px target in a 40 px track. The header band is only
-             32 px tall, so the label fills the cell instead of reserving the row's 40 px. */
-          <label className="ajm-table__select-hit">
-            <input
-              ref={selectAllRef}
-              type="checkbox"
-              // The mixed state is the checkbox's own `indeterminate`, so the name stays constant.
-              aria-label="Select all visible jobs"
-              checked={allSelected}
-              onChange={(event) => onToggleAll(event.target.checked)}
-            />
-          </label>
-        ) : id === 'actions' ? (
+        {id === 'actions' ? (
           // A columnheader needs text a screen reader can read; aria-label alone leaves it empty
           // (axe: empty-table-header).
           <span className="ajm-sr-only">{column.label}</span>
@@ -519,29 +485,6 @@ export const JobTable = memo(function JobTable({
    * order still lands every cell in its own track instead of a neighbour's.
    */
   const cells: Record<ColumnId, CellFactory> = {
-    select: ({ job, rowIndex, index }) => (
-      <div
-        {...cellProps('select', index)}
-        className="ajm-table__select"
-        aria-label={`Select ${job.topicLabel} ${shortId(job.id)}`}
-        onClick={(event) => event.stopPropagation()}
-      >
-        {/* F18: the label is the hit area — 40 px square inside a 44–56 px row — while the box
-            itself stays 16 px. The box shares the row's roving tabindex, so one Tab from the
-            focused row reaches the control the operator can see. */}
-        {/* The padded hit area is `.ajm-table__select-hit` in the stylesheet; the inline copy that
-            used to sit here duplicated every declaration in it. */}
-        <label className="ajm-table__select-hit">
-          <input
-            type="checkbox"
-            aria-label={`Select ${job.topicLabel} ${shortId(job.id)}`}
-            checked={selected.has(job.id)}
-            tabIndex={rowIndex === active ? 0 : -1}
-            onChange={(event) => onSelect(job.id, event.target.checked)}
-          />
-        </label>
-      </div>
-    ),
     job: ({ job, rowIndex, index }) => (
       // The row is a grid row with a click handler, which gives assistive technology a row with no
       // action in it. The label is a real button now: "Open" with the job's name and id as its
@@ -742,7 +685,6 @@ export const JobTable = memo(function JobTable({
       className="ajm-table ajm-table--jobs"
       role="grid"
       aria-label="Jobs"
-      aria-multiselectable="true"
       aria-rowcount={rowCount}
       aria-colcount={columns.length}
       data-density={density}
@@ -777,13 +719,11 @@ export const JobTable = memo(function JobTable({
                 data-changed-state={changedState}
                 className={[
                   'ajm-table__row',
-                  selected.has(job.id) ? 'ajm-table__row--selected' : '',
                   entering.has(job.id) ? 'ajm-table__row--enter' : '',
                   changedState ? 'ajm-table__row--changed' : '',
                 ].filter(Boolean).join(' ')}
                 role="row"
                 aria-rowindex={rowIndex + 2}
-                aria-selected={selected.has(job.id)}
                 tabIndex={rowIndex === active ? 0 : -1}
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
                 onClick={() => onOpen(job)}

@@ -41,9 +41,6 @@ describe('job table semantics', () => {
       <JobTable
         jobs={jobs}
         capabilities={capabilities}
-        selected={new Set()}
-        onSelect={() => undefined}
-        onToggleAll={() => undefined}
         onOpen={() => undefined}
         onAction={() => undefined}
         available={42}
@@ -60,9 +57,6 @@ describe('job table semantics', () => {
       <JobTable
         jobs={jobs}
         capabilities={capabilities}
-        selected={new Set()}
-        onSelect={() => undefined}
-        onToggleAll={() => undefined}
         onOpen={() => undefined}
         onAction={() => undefined}
         available={42}
@@ -88,9 +82,6 @@ describe('job table semantics', () => {
       <JobTable
         jobs={jobs}
         capabilities={capabilities}
-        selected={new Set()}
-        onSelect={() => undefined}
-        onToggleAll={() => undefined}
         onOpen={() => undefined}
         onAction={() => undefined}
         available={1}
@@ -108,9 +99,6 @@ describe('job table semantics', () => {
       <JobTable
         jobs={jobs}
         capabilities={capabilities}
-        selected={new Set()}
-        onSelect={() => undefined}
-        onToggleAll={() => undefined}
         onOpen={() => undefined}
         onAction={() => undefined}
         columns={DEFAULT_COLUMNS}
@@ -135,9 +123,6 @@ describe('job table semantics', () => {
       <JobTable
         jobs={jobs}
         capabilities={capabilities}
-        selected={new Set()}
-        onSelect={() => undefined}
-        onToggleAll={() => undefined}
         onOpen={() => undefined}
         onAction={() => undefined}
         columns={DEFAULT_COLUMNS}

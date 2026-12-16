@@ -45,10 +45,10 @@ The table below summarises by phase and names the evidence for each area, becaus
 
 | Phase | What it adds | Verified by |
 | --- | --- | --- |
-| 1 — Correctness and safety floor | Real `slingState` beside the failure bucket; one `JobActionPolicy` for button, API and executor; stop outcomes observed, not assumed; state filters pushed to Sling query types; `dryRun` + `requestId`; break-glass elevation; traffic-independent metrics sampler; dispatcher deny fragment | Live AEM SDK smoke, core JUnit suite, servlet harness (CSRF, role, 207, replay) |
+| 1 — Correctness and safety floor | Real `slingState` beside the failure bucket; one `JobActionPolicy` for button, API and executor; stop outcomes observed, not assumed; state filters pushed to Sling query types; `dryRun` + `requestId`; break-glass elevation; traffic-independent metrics sampler; dispatcher deny fragment | Live AEM SDK smoke, core JUnit suite, servlet harness (CSRF, role, 202, replay) |
 | 2 — Triage at scale | Requeue lineage + duplicate guard; “why is this not running” (`queueState`); keyset cursor; failure clustering by fingerprint; quarantine + redrive; one-shot scheduled retries | Servlet/unit tests for cursor, clustering, quarantine caps and scheduling; live SDK capture |
 | 3 — UX, navigation, accessibility | Deep-linkable routes; sidebar views with live counts; saved views; page-by-page paging; table keyboard model; honest selection; job popup plus deep-linked detail page; command palette; live regions and focus repair | Frontend Vitest suite, browser keyboard walkthrough, axe/Playwright specs (outside `mvn verify`) |
-| 4 — Motion | Motion tokens and preference; changed-since-poll tint; progress interpolation; overlay enter/exit; bulk-bar reveal; non-hijacking log tail | 240 ms motion-budget test that fails on a hard-coded duration; `canAnimate()` false at subtle/off/reduced; visual specs outside the reactor |
+| 4 — Motion | Motion tokens and preference; changed-since-poll tint; progress interpolation; overlay enter/exit; non-hijacking log tail | 240 ms motion-budget test that fails on a hard-coded duration; `canAnimate()` false at subtle/off/reduced; visual specs outside the reactor |
 | 5 — Enterprise adoptability | Bring-your-own groups + readiness doctor; topology probe; environment identity; tier detection + capability descriptor; ownership registry | Unit tests for the descriptor, a forced-tier live check (`topologyOverride=publish`), live readiness rows |
 | 6 — Observability | Self-instrumentation; structured logs + correlation id; tagged health checks; queue board + wait SLO; diagnostics endpoint; audit sinks (JCR + NDJSON logger) | Endpoint tests, live mock Slack/Teams delivery, diagnostics probes, health status mapping |
 | 7 — Audit and access hardening | Four-way service-user split; append-only audit store with NDJSON forwarding; redaction; permission explainer + attestation; IMS org binding and impersonation rows | 13 `hasPermission` probes run as each user, retention tests, contract tests for the audit page |
@@ -193,9 +193,9 @@ history to open. A job detail is fetched from:
 ```
 
 The dashboard must be installed as `aem-job-manager.all` so the page has the `jcr:content/api`
-resources. There are 17 of them: `meta`, `health`, `stats`, `metrics`, `diagnostics`, `queue`,
+resources. There are 16 of them: `meta`, `health`, `stats`, `metrics`, `diagnostics`, `queue`,
 `list`, `detail`, `explain`, `audit`, `attestation`, `action`, `elevation`, `quarantine`,
-`scheduled`, `views`, `bulk` (listed with verbs in [docs/api.md](docs/api.md)). Reinstalling only the
+`scheduled`, `views` (listed with verbs in [docs/api.md](docs/api.md)). Reinstalling only the
 core bundle leaves the UI without those resources.
 
 ## Permissions
@@ -255,8 +255,7 @@ All endpoints are resources under `/apps/aem-job-manager/content/dashboard/jcr:c
 | GET / POST | `quarantine` | List/read the Parked store (administrator); redrive or redact |
 | GET / POST | `scheduled.model.json` / `scheduled` | List one-shot schedules; `POST` cancels one |
 | GET / POST / DELETE | `views.json` | Shared filter views: list (viewer), save (operator), remove (creator or admin) |
-| GET / POST / DELETE | `bulk` | Background recovery batch: status, start (`202`), cancel |
-| POST | `action` | Stop / retry / remove / requeue / schedule one or more jobs; accepts `dryRun` and `requestId` |
+| POST | `action` | Stop / retry / remove / requeue / schedule one job; accepts `dryRun` and `requestId` |
 | POST | `elevation` | Open a break-glass write window (administrators) |
 | DELETE | `elevation` | Close the write window early (administrators) |
 

@@ -1,7 +1,6 @@
 import type {
   ActionPlan,
   ActionResponse,
-  BulkStatus,
   Capabilities,
   AuditPage,
   Diagnostics,
@@ -398,29 +397,6 @@ export function newRequestId(): string {
   });
 }
 
-/**
- * A valid UUID for one batch of a multi-batch action, derived from the dialog's own id.
- *
- * The server's REQUEST_ID validator only accepts a real UUID (`JobControlServiceImpl`), so the
- * `base:index` shape was rejected outright. Deriving it deterministically keeps the property that
- * mattered — retrying batch 2 replays batch 2, not batch 3 — without a second id to remember.
- */
-export function batchRequestId(base: string, index: number): string {
-  let a = 0x811c9dc5;
-  let b = 0x01000193;
-  for (const char of `${base}#${index}`) {
-    a = Math.imul(a ^ char.charCodeAt(0), 0x01000193) >>> 0;
-    b = Math.imul(b ^ char.charCodeAt(0), 0x85ebca6b) >>> 0;
-  }
-  let hex = '';
-  for (let round = 0; round < 4; round += 1) {
-    a = Math.imul(a ^ (a >>> 15), 0x2545f491) >>> 0;
-    b = Math.imul(b ^ (b >>> 13), 0xc2b2ae35) >>> 0;
-    hex += a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
-  }
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
 export async function postAction(
   action: string,
   jobIds: string[],
@@ -438,7 +414,7 @@ export async function postAction(
   return request<ActionResponse>('/action', { method: 'POST', body: JSON.stringify(body) });
 }
 
-/** `dryRun: true`: what the batch would do, per item, with nothing written. */
+/** `dryRun: true`: what the single job action would do, with nothing written. */
 export async function planAction(
   action: string,
   jobIds: string[],
@@ -611,43 +587,6 @@ export async function fetchDiagnostics(): Promise<Diagnostics> {
     return (await import('./mock')).mockDiagnostics();
   }
   return request<Diagnostics>('/diagnostics.model.json');
-}
-
-/**
- * T10.6: start a background recovery batch.
- *
- * <p>The server answers `202` with the initial `QUEUED` status; the jobs run on its own thread, so
- * this call returns long before the work is done. Poll {@link bulkStatus} while the status is
- * `QUEUED` or `RUNNING`.</p>
- */
-export async function startBulk(
-  action: string,
-  jobIds: string[],
-  reason: string,
-  requestId?: string,
-): Promise<BulkStatus> {
-  if (mockMode) {
-    return (await import('./mock')).mockStartBulk(action, jobIds);
-  }
-  const body: Record<string, unknown> = { action, jobIds, reason };
-  if (requestId) body.requestId = requestId;
-  return request<BulkStatus>('/bulk', { method: 'POST', body: JSON.stringify(body) });
-}
-
-/** T10.6: one poll of a batch's progress. An unknown id is a 404 (the caller stops polling). */
-export async function bulkStatus(id: string): Promise<BulkStatus> {
-  if (mockMode) {
-    return (await import('./mock')).mockBulkStatus(id);
-  }
-  return request<BulkStatus>(`/bulk?id=${encodeURIComponent(id)}`);
-}
-
-/** T10.6: cooperative cancel — the chunk in flight finishes, the next one does not start. */
-export async function cancelBulk(id: string): Promise<{ changed: boolean; batch?: BulkStatus | null }> {
-  if (mockMode) {
-    return (await import('./mock')).mockCancelBulk(id);
-  }
-  return request(`/bulk?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export const JOB_STATES: JobState[] = ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'];

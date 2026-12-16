@@ -91,7 +91,7 @@ function meta(over: Partial<Meta> = {}): Meta {
     topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' }],
     vendors: [{ id: 'acme', name: 'Acme Payments', slaMinutes: 60, topicPatterns: ['com/acme/*'] }],
     defaults: { scope: 'custom', limit: 100 },
-    limits: { maxLimit: 500, maxBulkActions: 25, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
+    limits: { maxLimit: 500, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
     features: { quarantine: true },
     readOnlyMode: false,
     runModes: 'author,dev',
@@ -488,7 +488,7 @@ describe('the address bar owns the view', () => {
   it('opens the popup over the list and hands the same job to the full page', async () => {
     renderShell();
     // The skeleton shares the table role; the select-all box only exists once rows have landed.
-    await screen.findByRole('checkbox', { name: 'Select all visible jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
     fireEvent.click(screen.getAllByRole('button', { name: /^Open / })[0]);
 
     const dialog = await screen.findByRole('dialog', { name: 'Job detail' });

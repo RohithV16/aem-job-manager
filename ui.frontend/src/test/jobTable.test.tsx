@@ -8,8 +8,8 @@ import { formatDate, relativeTime } from '../lib/format';
 /**
  * The table's keyboard and ARIA contract.
  *
- * The rows are a roving-tabindex grid: exactly one row is in the tab order, the row itself owns
- * Enter (open) and Space (select), and the checkbox inside the row is not a second tab stop.
+ * The rows are a roving-tabindex grid: exactly one row is in the tab order and the row itself owns
+ * Enter (open); row actions are separate buttons inside the row.
  *
  * jsdom has no layout, so the file lends it one: a fixed 600 px viewport (what the virtualizer
  * measures to decide which rows exist) and the two observers the table consults. That is enough
@@ -128,9 +128,6 @@ function renderTable(over: Partial<Parameters<typeof JobTable>[0]> = {}) {
     <JobTable
       jobs={jobs}
       capabilities={capabilities}
-      selected={new Set()}
-      onSelect={() => undefined}
-      onToggleAll={() => undefined}
       onOpen={() => undefined}
       onAction={() => undefined}
       available={jobs.length}
@@ -145,19 +142,13 @@ const rows = (container: HTMLElement) =>
   [...container.querySelectorAll<HTMLElement>('[role="row"][data-row-index]')];
 
 describe('the roving tabindex', () => {
-  it('keeps exactly one row in the tab order, and one select box behind it', () => {
+  it('keeps exactly one row in the tab order', () => {
     const { container } = renderTable();
     const rendered = rows(container);
     expect(rendered.length).toBeGreaterThan(0);
     const tabbable = rendered.filter((row) => row.tabIndex === 0);
     expect(tabbable).toHaveLength(1);
     expect(tabbable[0]).toHaveAttribute('data-row-index', '0');
-    // F18: the visible select control is reachable — but only the active row's, so the table is
-    // one Tab away from leaving, not one stop per row.
-    rendered.forEach((row) => {
-      const expected = row.getAttribute('data-row-index') === '0' ? '0' : '-1';
-      expect(row.querySelector('input[type="checkbox"]')?.getAttribute('tabindex')).toBe(expected);
-    });
   });
 
   it('moves the one tab stop down and back with the arrow keys', async () => {
@@ -215,37 +206,12 @@ describe('the row’s own keys', () => {
     expect(onOpen).toHaveBeenCalledWith(jobs[1]);
   });
 
-  it('selects a job with Space, and deselects it again', () => {
-    const onSelect = vi.fn();
-    const { container } = renderTable({ onSelect });
-    fireEvent.keyDown(rows(container)[0], { key: ' ' });
-    expect(onSelect).toHaveBeenCalledWith('job-1', true);
-
-    onSelect.mockClear();
-    const { container: selectedContainer } = renderTable({ onSelect, selected: new Set(['job-1']) });
-    fireEvent.keyDown(rows(selectedContainer)[0], { key: ' ' });
-    expect(onSelect).toHaveBeenCalledWith('job-1', false);
-    expect(selectedContainer.querySelector('[data-row-index="0"]')).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('leaves Space to the checkbox when the checkbox itself has focus', () => {
-    const onSelect = vi.fn();
-    const { container } = renderTable({ onSelect });
-    const box = container.querySelector<HTMLInputElement>('[data-row-index="0"] input[type="checkbox"]')!;
-    fireEvent.keyDown(box, { key: ' ' });
-    // The row handler must not also toggle: that would undo the checkbox's own change.
-    expect(onSelect).not.toHaveBeenCalled();
-  });
-
-  it('never lets nested row controls leak the row’s Enter/Space shortcuts', () => {
+  it('never lets nested row controls leak the row’s Enter shortcut', () => {
     const onOpen = vi.fn();
-    const onSelect = vi.fn();
-    const { container } = renderTable({ onOpen, onSelect });
+    const { container } = renderTable({ onOpen });
     const openButton = container.querySelector<HTMLButtonElement>('[data-row-index="0"] [data-col="job"] button')!;
     fireEvent.keyDown(openButton, { key: 'Enter' });
-    fireEvent.keyDown(openButton, { key: ' ' });
     expect(onOpen).not.toHaveBeenCalled();
-    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it('makes only the active row’s nested controls tabbable', () => {
@@ -256,10 +222,10 @@ describe('the row’s own keys', () => {
     controls(1).forEach((control) => expect(control.tabIndex).toBe(-1));
   });
 
-  it('is an interactive, multi-selectable grid', () => {
+  it('is an interactive grid without bulk-selection semantics', () => {
     renderTable();
     const grid = screen.getByRole('grid', { name: 'Jobs' });
-    expect(grid).toHaveAttribute('aria-multiselectable', 'true');
+    expect(grid).not.toHaveAttribute('aria-multiselectable');
   });
 
   it('opens a job on a plain click', () => {
@@ -269,36 +235,18 @@ describe('the row’s own keys', () => {
     expect(onOpen).toHaveBeenCalledWith(jobs[2]);
   });
 
+  it('opens a job from its own open button', () => {
+    const onOpen = vi.fn();
+    renderTable({ onOpen });
+    fireEvent.click(screen.getAllByRole('button', { name: /^Open / })[0]);
+    expect(onOpen).toHaveBeenCalledWith(jobs[0]);
+  });
+
   it('does not open a job when the actions cell is clicked', () => {
     const onOpen = vi.fn();
     const { container } = renderTable({ onOpen });
     fireEvent.click(container.querySelector('[data-row-index="0"] [data-col="actions"]') as HTMLElement);
     expect(onOpen).not.toHaveBeenCalled();
-  });
-});
-
-describe('the row checkbox and the select-all box', () => {
-  it('reports the row selection through aria-selected and the checkbox', () => {
-    const { container } = renderTable({ selected: new Set(['job-2']) });
-    expect(container.querySelector('[data-row-index="1"]')).toHaveAttribute('aria-selected', 'true');
-    expect(container.querySelector<HTMLInputElement>('[data-row-index="1"] input')?.checked).toBe(true);
-    expect(container.querySelector('[data-row-index="0"]')).toHaveAttribute('aria-selected', 'false');
-  });
-
-  it('selects every visible job from the header box', () => {
-    const onToggleAll = vi.fn();
-    renderTable({ onToggleAll });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-    expect(onToggleAll).toHaveBeenCalledWith(true);
-  });
-
-  it('shows the select-all box as checked only when every row is selected', () => {
-    const { unmount } = renderTable({ selected: new Set(['job-1', 'job-2']) });
-    expect(screen.getByRole('checkbox', { name: 'Select all visible jobs' })).not.toBeChecked();
-    unmount();
-
-    renderTable({ selected: new Set(['job-1', 'job-2', 'job-3']) });
-    expect(screen.getByRole('checkbox', { name: 'Select all visible jobs' })).toBeChecked();
   });
 });
 
@@ -392,16 +340,15 @@ describe('column reordering by drag', () => {
     expect(onMoveColumn).not.toHaveBeenCalled();
   });
 
-  it('keeps structural columns out of the drag', () => {
+  it('keeps the actions column out of the drag', () => {
     const onMoveColumn = vi.fn();
     const { container } = renderTable({ onMoveColumn });
     const transfer = dataTransfer();
 
-    expect(header(container, 'select')).not.toHaveAttribute('draggable', 'true');
     expect(header(container, 'actions')).not.toHaveAttribute('draggable', 'true');
-    fireEvent.dragStart(header(container, 'select'), { dataTransfer: transfer });
+    fireEvent.dragStart(header(container, 'actions'), { dataTransfer: transfer });
     expect(transfer.setData).not.toHaveBeenCalled();
-    expect(header(container, 'select')).not.toHaveClass('is-dragging');
+    expect(header(container, 'actions')).not.toHaveClass('is-dragging');
   });
 
   it('renders no draggable headers when no move handler is supplied', () => {
@@ -413,7 +360,7 @@ describe('column reordering by drag', () => {
 
 describe('column headers', () => {
   it('renders static headers in the supplied order with no sort controls', () => {
-    const columns: ColumnId[] = ['select', 'status', 'job', 'actions'];
+    const columns: ColumnId[] = ['status', 'job', 'actions'];
     const { container } = renderTable({ columns });
     const headers = [...container.querySelectorAll('[role="columnheader"]')];
     expect(headers.map((header) => header.getAttribute('data-col'))).toEqual(columns);
@@ -603,14 +550,14 @@ describe('the cells a row may not have data for', () => {
   });
 
   it('renders only the columns the operator kept, numbering them without gaps', () => {
-    const columns = ['select', 'job', 'status', 'actions'] as const;
+    const columns = ['job', 'status', 'actions'] as const;
     const { container } = renderTable({ columns: [...columns] });
     const row = container.querySelector('[data-row-index="0"]') as HTMLElement;
     for (const missing of ['created', 'queue', 'retries', 'progress', 'sling', 'vendor', 'duration']) {
       expect(row.querySelector(`[data-col="${missing}"]`)).toBeNull();
     }
-    expect(row.querySelectorAll('[role="gridcell"][data-col]')).toHaveLength(4);
-    expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '4');
+    expect(row.querySelectorAll('[role="gridcell"][data-col]')).toHaveLength(3);
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '3');
   });
 
   it('ignores a focus request for a row that is not in the list', () => {
@@ -625,8 +572,7 @@ describe('the motion the table may not perform', () => {
     const first = [job(1), job(2)];
     const { container, rerender } = render(
       <div className="ajm-shell" data-motion="off">
-        <JobTable jobs={first} capabilities={capabilities} selected={new Set()} onSelect={() => undefined}
-          onToggleAll={() => undefined} onOpen={() => undefined} onAction={() => undefined}
+        <JobTable jobs={first} capabilities={capabilities} onOpen={() => undefined} onAction={() => undefined}
           available={2} columns={DEFAULT_COLUMNS} density="comfortable" />
       </div>,
     );
@@ -634,7 +580,6 @@ describe('the motion the table may not perform', () => {
     rerender(
       <div className="ajm-shell" data-motion="off">
         <JobTable jobs={[job(1, { state: 'SUCCEEDED' }), job(3)]} capabilities={capabilities}
-          selected={new Set()} onSelect={() => undefined} onToggleAll={() => undefined}
           onOpen={() => undefined} onAction={() => undefined} available={2}
           columns={DEFAULT_COLUMNS} density="comfortable" />
       </div>,
@@ -652,7 +597,6 @@ describe('the motion the table may not perform', () => {
     await act(async () => {
       rerender(
         <JobTable jobs={[job(1, { state: 'SUCCEEDED' }), job(3)]} capabilities={capabilities}
-          selected={new Set()} onSelect={() => undefined} onToggleAll={() => undefined}
           onOpen={() => undefined} onAction={() => undefined} available={2}
           columns={DEFAULT_COLUMNS} density="comfortable" />,
       );
@@ -706,7 +650,7 @@ describe('the created column (F6)', () => {
     const { container } = renderTable();
     const headers = [...container.querySelectorAll<HTMLElement>('[role="columnheader"][data-col]')]
       .map((header) => header.dataset.col);
-    expect(headers.slice(0, 3)).toEqual(['select', 'job', 'created']);
+    expect(headers.slice(0, 3)).toEqual(['job', 'created', 'status']);
 
     // The body follows the same list, so the DOM order and the grid template cannot drift apart.
     const cells = [...(container.querySelector('[data-row-index="0"]') as HTMLElement).children]
@@ -863,35 +807,41 @@ describe('the status notes a keyboard user can reach (F17)', () => {
   });
 });
 
-describe('the select control (F18)', () => {
-  it('is a padded label around the box, so a near miss still selects', () => {
-    const onSelect = vi.fn();
-    const onOpen = vi.fn();
-    const { container } = renderTable({ onSelect, onOpen });
-    const cell = container.querySelector('[data-row-index="0"] [data-col="select"]') as HTMLElement;
-    const hit = cell.querySelector('label') as HTMLElement;
-
-    expect(hit).not.toBeNull();
-    expect(hit.querySelector('input[type="checkbox"]')).not.toBeNull();
-    // The hit area, not the box, carries the size: min-height 40px and width 100% live on
-    // `.ajm-table__select-hit` in styles.css. The test used to read inline copies of the same two
-    // declarations, which is why the stylesheet's rule was dead weight.
-    expect(hit).toHaveClass('ajm-table__select-hit');
-
-    fireEvent.click(hit);
-    expect(onSelect).toHaveBeenCalledWith('job-1', true);
-    // Selecting is not opening: the cell stops the row's click.
-    expect(onOpen).not.toHaveBeenCalled();
+describe('topic visibility', () => {
+  it('renders the full topic path in the topic cell', () => {
+    const longTopic = 'com/rohithaem/demo/very-long-topic-segment/another';
+    const { container } = renderTable({ jobs: [job(1, { topic: longTopic })] });
+    const cell = container.querySelector('[data-row-index="0"] [data-col="topic"]') as HTMLElement;
+    const value = cell.querySelector('.ajm-mono') as HTMLElement;
+    expect(value).toHaveTextContent(longTopic);
+    expect(value).toHaveAttribute('title', longTopic);
+    expect(cell).toHaveAttribute('aria-label', `Topic: ${longTopic}`);
   });
 
-  it('still selects with Space on the row and opens with Enter', () => {
-    const onSelect = vi.fn();
-    const onOpen = vi.fn();
-    const { container } = renderTable({ onSelect, onOpen });
-    const row = rows(container)[0];
+  it('keeps a long topic label readable in the job cell', () => {
+    const longLabel = 'A very long topic label that must stay readable';
+    const { container } = renderTable({ jobs: [job(1, { topicLabel: longLabel })] });
+    const strong = container.querySelector('[data-row-index="0"] [data-col="job"] strong') as HTMLElement;
+    expect(strong).toHaveTextContent(longLabel);
+    expect(strong).toHaveAttribute('title', longLabel);
+  });
+});
 
+describe('no bulk selection controls', () => {
+  it('renders no select column, checkbox or multiselect grid semantics', () => {
+    const { container } = renderTable();
+    expect(container.querySelector('[data-col="select"]')).toBeNull();
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByRole('grid', { name: 'Jobs' })).not.toHaveAttribute('aria-multiselectable');
+  });
+
+  it('opens with Enter and ignores Space on the row', () => {
+    const onOpen = vi.fn();
+    const { container } = renderTable({ onOpen });
+    const row = rows(container)[0];
     fireEvent.keyDown(row, { key: ' ' });
-    expect(onSelect).toHaveBeenCalledWith('job-1', true);
+    expect(onOpen).not.toHaveBeenCalled();
     fireEvent.keyDown(row, { key: 'Enter' });
     expect(onOpen).toHaveBeenCalledWith(jobs[0]);
   });

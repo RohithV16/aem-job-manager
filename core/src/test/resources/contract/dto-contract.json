@@ -388,24 +388,6 @@
         "note",
         "capabilities"
       ]
-    },
-    {
-      "dto": "BulkStatus",
-      "ts": "BulkStatus",
-      "fields": [
-        "id",
-        "action",
-        "status",
-        "total",
-        "processed",
-        "applied",
-        "skipped",
-        "failed",
-        "createdBy",
-        "createdAt",
-        "finishedAt",
-        "message"
-      ]
     }
   ],
   "excluded": [
@@ -424,10 +406,6 @@
     {
       "dto": "Notice",
       "reason": "consumed inline as the ListResponse.notice shape in types.ts; a named interface would duplicate the record for one object"
-    },
-    {
-      "dto": "BulkRequest",
-      "reason": "Request body only: the SPA builds it inline in api/client.ts and never reads a response of this shape, so there is no interface to drift."
     }
   ]
 }

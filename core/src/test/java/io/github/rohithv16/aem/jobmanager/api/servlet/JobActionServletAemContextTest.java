@@ -84,40 +84,51 @@ class JobActionServletAemContextTest {
     @Test
     void aDryRunAnswersThePlanAndNeverExecutes() throws Exception {
         when(controlService.plan(any(), any())).thenReturn(new JobDtos.ActionPlan("STOP", true,
-                List.of(new JobDtos.ActionPlanItem("job-1", "STOP", true, "OK", "ACTIVE", "ACTIVE"),
-                        new JobDtos.ActionPlanItem("job-2", "STOP", false, "STATE_NOT_STOPPABLE",
-                                "QUEUED", "QUEUED")),
-                1, 1));
+                List.of(new JobDtos.ActionPlanItem("job-1", "STOP", true, "OK", "ACTIVE", "ACTIVE")),
+                1, 0));
 
         MockSlingHttpServletResponse response = invoke(
-                "{\"action\":\"STOP\",\"jobIds\":[\"job-1\",\"job-2\"],\"dryRun\":true}", true);
+                "{\"action\":\"STOP\",\"jobIds\":[\"job-1\"],\"dryRun\":true}", true);
 
         assertEquals(200, response.getStatus());
         Map<String, Object> body = body(response);
         assertEquals(Boolean.TRUE, body.get("dryRun"));
-        assertEquals(2, ((List<?>) body.get("items")).size());
+        assertEquals(1, ((List<?>) body.get("items")).size());
         assertEquals(1, body.get("allowed"));
-        assertEquals(1, body.get("blocked"));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> blockedItem = (Map<String, Object>) ((List<?>) body.get("items")).get(1);
-        assertEquals("STATE_NOT_STOPPABLE", blockedItem.get("reason"));
+        assertEquals(0, body.get("blocked"));
         verify(controlService, never()).execute(any(), any(), any());
         verify(relay, never()).afterAction(any(), any(), any(), any(), any(), any());
     }
 
     @Test
+    void multipleJobIdsAreRejectedWithBulkNotSupported() throws Exception {
+        MockSlingHttpServletResponse apply = invoke(
+                "{\"action\":\"STOP\",\"jobIds\":[\"job-1\",\"job-2\"],\"reason\":\"incident\"}", true);
+        assertEquals(400, apply.getStatus());
+        assertEquals("BULK_NOT_SUPPORTED", errorCode(apply));
+        assertTrue(message(apply).contains("One job per action request"), message(apply));
+
+        MockSlingHttpServletResponse plan = invoke(
+                "{\"action\":\"STOP\",\"jobIds\":[\"job-1\",\"job-2\"],\"dryRun\":true}", true);
+        assertEquals(400, plan.getStatus());
+        assertEquals("BULK_NOT_SUPPORTED", errorCode(plan));
+        verify(controlService, never()).plan(any(), any());
+        verify(controlService, never()).execute(any(), any(), any());
+    }
+
+    @Test
     void anAppliedBatchAnswers200WithATallyAndPostsOneRelayCard() throws Exception {
         when(controlService.execute(any(), any(), any())).thenReturn(response(false,
-                outcome("job-1", "STOPPED", false), outcome("job-2", "STOPPED", false)));
+                outcome("job-1", "STOPPED", false)));
 
         MockSlingHttpServletResponse response = invoke(actionBody("STOP"), true);
 
         assertEquals(200, response.getStatus());
         Map<String, Object> body = body(response);
-        assertEquals(2, ((List<?>) body.get("results")).size());
+        assertEquals(1, ((List<?>) body.get("results")).size());
         @SuppressWarnings("unchecked")
         Map<String, Object> summary = (Map<String, Object>) body.get("summary");
-        assertEquals(2, summary.get("applied"));
+        assertEquals(1, summary.get("applied"));
         assertEquals(Boolean.FALSE, body.get("replayed"));
         verify(relay).afterAction(eq("STOP"), eq("admin"), eq("admin"), any(),
                 any(JobDtos.ActionResponse.class), any());
@@ -134,24 +145,6 @@ class JobActionServletAemContextTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> result = (Map<String, Object>) ((List<?>) body(response).get("results")).get(0);
         assertEquals(Boolean.TRUE, result.get("pending"));
-    }
-
-    @Test
-    void aMixedBatchAnswers207WithPerItemResultsAndASummary() throws Exception {
-        when(controlService.execute(any(), any(), any())).thenReturn(response(false,
-                outcome("job-1", "STOPPED", false), outcome("job-2", "NOT_FOUND", false),
-                outcome("job-3", "ERROR", false)));
-
-        MockSlingHttpServletResponse response = invoke(actionBody("STOP"), true);
-
-        assertEquals(207, response.getStatus());
-        Map<String, Object> body = body(response);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> summary = (Map<String, Object>) body.get("summary");
-        assertEquals(1, summary.get("applied"));
-        assertEquals(1, summary.get("skipped"));
-        assertEquals(1, summary.get("failed"));
-        assertTrue(String.valueOf(body.get("message")).contains("1 of 3"), String.valueOf(body.get("message")));
     }
 
     @Test
@@ -234,26 +227,20 @@ class JobActionServletAemContextTest {
     // --- the status rule -----------------------------------------------------------------------
 
     @Test
-    void pendingWinsOverAMixedBatchAndAPlainBatchIs200() {
-        JobDtos.ActionResponse pendingAndMixed = response(false,
-                outcome("job-1", "STOPPED", false), outcome("job-2", "STOP_REQUESTED", true),
-                outcome("job-3", "NOT_FOUND", false));
-        assertEquals(202, JobActionServlet.status(pendingAndMixed),
-                "L4: a client keying on 202 must not miss the keep-polling signal");
-
-        assertEquals(207, JobActionServlet.status(response(false,
-                outcome("job-1", "STOPPED", false), outcome("job-2", "NOT_FOUND", false))));
+    void pendingAnswers202AndAPlainAnswerIs200() {
+        assertEquals(202, JobActionServlet.status(response(false,
+                outcome("job-1", "STOP_REQUESTED", true))),
+                "a client keying on 202 must not miss the keep-polling signal");
         assertEquals(200, JobActionServlet.status(response(false,
                 outcome("job-1", "STOPPED", false))));
     }
 
     @Test
-    void theStatusRuleFallsBackToSuccessAndSizeWhenNoSummaryIsCarried() {
+    void theStatusRuleFallsBackToSuccessWhenNoSummaryIsCarried() {
         assertEquals(200, JobActionServlet.status(new JobDtos.ActionResponse(null, true, "ok")));
         assertEquals(200, JobActionServlet.status(new JobDtos.ActionResponse(null, false, "no")));
         assertEquals(200, JobActionServlet.status(new JobDtos.ActionResponse(
-                List.of(outcome("job-1", "STOPPED", false), outcome("job-2", "STOPPED", false)),
-                true, "ok")));
+                List.of(outcome("job-1", "STOPPED", false)), true, "ok")));
     }
 
     // --- harness -------------------------------------------------------------------------------

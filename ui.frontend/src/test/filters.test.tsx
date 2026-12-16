@@ -258,9 +258,12 @@ describe('the topic picker', () => {
     expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(topics.length);
   });
 
-  it('shows the selection, then a count once more than one is chosen', () => {
+  it('shows the selection and full topic path, then a count once more than one is chosen', () => {
     render(<Harness initial={{ ...defaultFilters, topics: ['com/acme/payments/import'] }} />);
-    expect(screen.getByRole('button', { name: /Topics/ })).toHaveTextContent('Payments Import');
+    const trigger = screen.getByRole('button', { name: /Topics/ });
+    expect(trigger).toHaveTextContent('Payments Import');
+    expect(trigger).toHaveTextContent('com/acme/payments/import');
+    expect(trigger).toHaveAttribute('title', 'com/acme/payments/import');
 
     open();
     fireEvent.click(screen.getByRole('option', { name: /Catalog Sync/ }));
@@ -293,6 +296,14 @@ describe('the topic picker', () => {
     const empty = screen.getByText('No topics match.');
     expect(empty).toBeInTheDocument();
     expect(empty.closest('[role="listbox"]')).toBeNull();
+  });
+
+  it('moves from the search field to the last option with ArrowUp', () => {
+    render(<Harness />);
+    open();
+    const search = screen.getByPlaceholderText('Filter topics…');
+    fireEvent.keyDown(search, { key: 'ArrowUp' });
+    expect(within(screen.getByRole('listbox')).getAllByRole('option').at(-1)).toHaveFocus();
   });
 
   it('moves between options with Arrow keys, Home and End', () => {

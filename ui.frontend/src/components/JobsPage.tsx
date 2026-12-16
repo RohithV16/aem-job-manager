@@ -1,19 +1,14 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns3, FilterX, RefreshCw, X,
 } from 'lucide-react';
 import type {
   ActionPlan,
-  ActionReason,
-  ActionResponse,
-  BulkStatus,
   Capabilities,
   Job,
   JobActionName,
-  JobState,
   Meta,
   QuarantineRecord,
   ScheduledJob,
@@ -21,21 +16,7 @@ import type {
   Summary,
   Topic,
 } from '../api/types';
-import { ACTION_LABEL, ACTION_VERB, capabilityAllows, reasonLabel } from '../lib/actions';
-import { batchRequestId, bulkStatus, cancelBulk, newRequestId, startBulk } from '../api/client';
-import { bulkPollIsTerminal, isTerminalBulk, mergeBulkStatus } from '../lib/bulk';
-import {
-  EMPTY_SELECTION,
-  SUBMIT_CHUNK,
-  announceSelection,
-  chunkIds,
-  readiness,
-  summarizeSelection,
-  toggleId,
-  type ActionReadiness,
-  type SelectionState,
-  type SelectionSummary,
-} from '../lib/selection';
+import { newRequestId } from '../api/client';
 import type { Filters } from '../lib/urlState';
 import { toggleState } from '../lib/filters';
 import { jobQueryFor } from '../lib/query';
@@ -74,7 +55,6 @@ import { FiltersBar } from './Filters';
 import { JobTable } from './JobTable';
 import { JobDetailPage } from './JobDetailPage';
 import { JobDetailDialog } from './JobDetailDialog';
-import { ProgressBar } from './ProgressBar';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
 
@@ -83,35 +63,8 @@ type Segment = 'now' | 'scheduled' | 'parked';
 
 interface PendingAction {
   action: Action;
-  jobs: Job[];
+  job: Job;
   /** Minted once when the dialog opens; a retry with the same id replays, never re-executes. */
-  requestId: string;
-  /** Selected rows the policy matrix already excluded, so the dialog cannot claim to act on them. */
-  notSent: number;
-  /** The first reason those rows were excluded, for the post-submit summary. */
-  notSentReason?: ActionReason;
-}
-
-/** M1: what a submitted batch actually did, kept until the operator dismisses it. */
-interface ActionResult {
-  action: Action;
-  applied: number;
-  skipped: number;
-  refused: number;
-  reason?: ActionReason;
-}
-
-/**
- * T10.6: the background recovery the operator confirmed.
- *
- * Snapshotted when the dialog opens, not re-derived from the live list: a poll that lands while the
- * dialog is open must not change the count in the title or the ids that are submitted. The request
- * id is minted here for the same reason — a retry after a timeout has to replay *this* batch, and
- * minting a fresh key in the submit handler made it a second one.
- */
-interface BulkRequest {
-  action: Action;
-  ids: string[];
   requestId: string;
 }
 
@@ -120,12 +73,6 @@ const APPLIED_OUTCOMES = new Set([
   'STOPPED', 'STOP_REQUESTED', 'CANCELLED_OTHER', 'RETRIED', 'REMOVED', 'REQUEUED',
   'ALREADY_REQUEUED', 'SCHEDULED', 'ALREADY_APPLIED',
 ]);
-
-/** The four actions the selection bar offers, in the order it offers them. */
-const ACTIONS: Action[] = ['STOP', 'RETRY', 'REQUEUE', 'REMOVE'];
-
-/** How many skipped rows one disclosure names before it summarises the rest. */
-const SKIP_ROWS_SHOWN = 8;
 
 /**
  * P1: how long the re-settle fade lasts. One transition token — the same 160 ms `--ajm-t-base`
@@ -182,8 +129,6 @@ export function JobsPage({
   const [pendingRedrive, setPendingRedrive] = useState<QuarantineRecord | null>(null);
   /** M9: the reset that forced the banner, dismissed by its timestamp. */
   const [dismissedResetAt, setDismissedResetAt] = useState(0);
-  /** M1: the last batch's outcome, kept until dismissed — the selection bar is not the record. */
-  const [actionResult, setActionResult] = useState<ActionResult | null>(null);
   /** The pager: which loaded page is on screen. Previous re-uses a page already held. */
   const [pageIndex, setPageIndex] = useState(0);
   /**
@@ -234,8 +179,6 @@ export function JobsPage({
   const parkedQuery = useQuarantine(segment === 'parked' && meta.features?.quarantine === true);
   const cancelScheduleAction = useCancelSchedule();
   const redriveAction = useRedrive();
-  /** F3.5: mode + ids. Orphaned ids stay in `ids` so the bar can count them as skipped. */
-  const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [reason, setReason] = useState('');
   const [actionError, setActionError] = useState<string | undefined>();
@@ -245,28 +188,6 @@ export function JobsPage({
   const [plan, setPlan] = useState<ActionPlan | null>(null);
   /** Guards the dry-run answer: a slow plan from an earlier dialog must not land in a newer one. */
   const planSequence = useRef(0);
-  /** Chunks already applied in a multi-request action, preserved across a failed middle chunk. */
-  const chunkProgress = useRef<{ requestId: string; responses: ActionResponse[]; nextIndex: number } | null>(null);
-  /**
-   * T10.6: the background recovery this tab is watching. The server owns the batch; this holds the
-   * last status it reported plus the dialog state that starts one.
-   */
-  const [bulkBatch, setBulkBatch] = useState<BulkStatus | null>(null);
-  const [bulkRequest, setBulkRequest] = useState<BulkRequest | null>(null);
-  const [bulkReason, setBulkReason] = useState('');
-  const [bulkError, setBulkError] = useState<string | undefined>();
-  const [bulkBusy, setBulkBusy] = useState(false);
-  /**
-   * T10.6: the batch's local clock. It advances on every transition this tab makes (a new batch, a
-   * cancel), so a poll that was in flight at that moment can be recognised as older than the state
-   * it would overwrite. `bulkInFlight` keeps the 2 s interval from stacking requests when an answer
-   * is slower than the tick.
-   */
-  const bulkEpoch = useRef(0);
-  const bulkInFlight = useRef(false);
-  const bulkPollToken = useRef(0);
-  const bulkBatchId = useRef<string | null>(null);
-  const queryClient = useQueryClient();
   const detailQuery = useJob(jobId, autoRefresh);
   /** Where the list was when the open job was entered — consumed on return. */
   const returnRef = useRef<TableReturn | null>(null);
@@ -470,16 +391,10 @@ export function JobsPage({
   // the list (the hook does that) instead of leaving pages 1..n under a banner that says otherwise.
   const cursorReset = feed.cursorReset && feed.cursorReset.at > dismissedResetAt ? feed.cursorReset : null;
 
-  // A pristine URL keeps no selection: the console shows the instance's default window (the last
+  // A pristine URL keeps no filter: the console shows the instance's default window (the last
   // 24 hours, every state) and the operator narrows it. It deliberately does not apply a triage
   // preset on arrival — that pre-selected `state=FAILED&range=7d&view=needs-triage` in the address
   // bar and hid everything else before the operator had asked for anything.
-
-  // Changing the window, the scope or the states is a deliberate move — the old selection no
-  // longer describes what is on screen. A poll that merely drops a row does not clear it (F3.5).
-  useEffect(() => {
-    setSelection(EMPTY_SELECTION);
-  }, [filters]);
 
   // F3: the state filter has one home — the chip row in Filters. The strip is context, so this
   // page keeps no toggle of its own (it used to pass one to the KPI cells).
@@ -516,22 +431,21 @@ export function JobsPage({
 
   /**
    * F1.5: one requestId and one dry-run per dialog opening. The plan is what the server would
-   * actually do, so the dialog shows the blocked rows and their reasons instead of guessing.
+   * actually do, so the dialog shows the blocked row and its reason instead of guessing.
    */
   const preparePending = useCallback(
-    (next: Action, chosenJobs: Job[], notSent = 0, notSentReason?: ActionReason) => {
+    (next: Action, job: Job) => {
       const sequence = planSequence.current + 1;
       planSequence.current = sequence;
-      chunkProgress.current = null;
       setReason('');
       setActionError(undefined);
       setPlanError(undefined);
       setPlan(null);
       if (next === 'SCHEDULE') setAt('');
       const requestId = newRequestId();
-      setPending({ action: next, jobs: chosenJobs, requestId, notSent, notSentReason });
+      setPending({ action: next, job, requestId });
       planMutation.mutate(
-        { action: next, jobIds: chosenJobs.map((job) => job.id) },
+        { action: next, jobIds: [job.id] },
         {
           onSuccess: (result) => {
             if (planSequence.current !== sequence) return;
@@ -548,241 +462,17 @@ export function JobsPage({
   );
 
   const openAction = useCallback(
-    (job: Job, next: Action) => preparePending(next, [job]),
+    (job: Job, next: Action) => preparePending(next, job),
     [preparePending],
   );
 
-  // F3.5 — honest selection. The rows loaded so far are the only thing any request can carry; ids
-  // a poll removed stay in the selection and are counted as skipped instead of disappearing.
-  const loadedIds = useMemo(() => jobs.map((job) => job.id), [jobs]);
-  const selectedIds = selection.mode === 'allMatching' ? loadedIds : selection.ids;
-  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const selectedJobs = useMemo(
-    () => jobs.filter((job) => selectedSet.has(job.id)),
-    [jobs, selectedSet],
-  );
-  const orphanedIds = useMemo(
-    () => (selection.mode === 'explicit' ? selection.ids.filter((id) => !loadedIds.includes(id)) : []),
-    [loadedIds, selection],
-  );
-  const matchingTotal = feed.available;
-  const selectionSummary = summarizeSelection(selection, loadedIds, matchingTotal);
-  // Counts and the first blocking reason come from the server's per-job matrix, one call per
-  // action, so the bar and the button can never disagree.
-  const actionReadiness = useMemo(
-    () => Object.fromEntries(
-      ACTIONS.map((next) => [
-        next,
-        readiness(next, selectedJobs, orphanedIds, capabilities),
-      ]),
-    ) as Record<Action, ActionReadiness>,
-    [capabilities, orphanedIds, selectedJobs],
-  );
-
-  // The action whose skip list the bar explains: among the actions this session may use, the one
-  // with the most to skip — that is the line an operator actually needs to read.
-  const skipAction: Action | null =
-    ACTIONS
-      .filter((next) => capabilityAllows(next, capabilities))
-      .sort((a, b) => actionReadiness[b].skipped.length - actionReadiness[a].skipped.length)[0] ?? null;
-  const skipInfo = skipAction ? actionReadiness[skipAction] : undefined;
-
   /**
-   * F10: one disclosure per action that would skip rows, so the count is always attached to the
-   * action it describes. Only actions this session may take are listed: a disclosure for a button
-   * that is not on the bar explains nothing.
-   */
-  const skipLists = useMemo(
-    () => ACTIONS
-      .filter((next) => capabilityAllows(next, capabilities) && actionReadiness[next].skipped.length > 0)
-      .map((next) => ({ action: next, info: actionReadiness[next] })),
-    [actionReadiness, capabilities],
-  );
-
-  const toggleSelected = useCallback((id: string, checked: boolean) => {
-    setSelection((current) => {
-      // Toggling inside "all matching" turns into an explicit list at that moment: the operator is
-      // now carving out rows, and the bar must describe exactly those.
-      const base = current.mode === 'allMatching' ? loadedIds : current.ids;
-      return { mode: 'explicit', ids: toggleId(base, id, checked) };
-    });
-  }, [loadedIds]);
-
-  const selectAllVisible = useCallback((checked: boolean) => {
-    setSelection(checked ? { mode: 'explicit', ids: loadedIds } : EMPTY_SELECTION);
-  }, [loadedIds]);
-
-  const openBulk = useCallback((next: Action) => {
-    // Only the rows the endpoint would accept: the dialog must never claim to act on a job the
-    // policy matrix already blocked. M1: the count that stayed behind rides along, so the result
-    // summary can say "N skipped (ineligible)" instead of implying the whole selection ran.
-    const info = actionReadiness[next];
-    if (!info.eligible.length) return;
-    preparePending(next, info.eligible, info.skipped.length, info.firstReason);
-  }, [actionReadiness, preparePending]);
-
-  /**
-   * T10.6 — the background path.
-   *
-   * Above `maxBulkActions` the interactive dialog would send several requests from this tab and hold
-   * it for the duration. The server-side batch does the same work with the same per-job
-   * authorization, returns immediately, and is polled. Offered only when the selection is wider than
-   * one request and the caller may retry at all: a button behind a gate the endpoint refuses is the
-   * one thing this console does not ship.
-   */
-  const bulkLimit = Math.max(1, meta.limits.maxBulkActions || 25);
-  const recoverIds = actionReadiness.RETRY.eligible.map((job) => job.id);
-  const canRecoverInBackground = capabilities.canRetry && recoverIds.length > bulkLimit;
-  const bulkRunning = Boolean(
-    bulkBatch && (bulkBatch.status === 'QUEUED' || bulkBatch.status === 'RUNNING'),
-  );
-  const bulkId = bulkBatch?.id ?? null;
-  bulkBatchId.current = bulkId;
-
-  /**
-   * T10.6: a finished batch has changed the jobs it retried, so every view of them is stale — the
-   * table, the KPI strip's numbers and the audit trail. It used to only toast, leaving the operator
-   * to reload by hand to see the recovery they had just watched finish.
-   */
-  const invalidateAfterBatch = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ['jobs'] });
-    void queryClient.invalidateQueries({ queryKey: ['stats'] });
-    void queryClient.invalidateQueries({ queryKey: ['audit'] });
-  }, [queryClient]);
-
-  const settleBatch = useCallback((next: BulkStatus) => {
-    if (!isTerminalBulk(next.status)) return;
-    notify(next.status === 'FAILED' || next.status === 'ABANDONED' ? 'error' : 'info',
-      `Background recovery ${next.status.toLowerCase()}`,
-      next.message ?? `${next.processed} of ${next.total} processed.`);
-    invalidateAfterBatch();
-  }, [invalidateAfterBatch, notify]);
-
-  useEffect(() => {
-    if (!bulkId || !bulkRunning) return undefined;
-    let stopped = false;
-    const poll = () => {
-      // A slow answer must not be overtaken by the next tick: one request in flight at a time.
-      if (bulkInFlight.current) return;
-      bulkInFlight.current = true;
-      const token = bulkPollToken.current + 1;
-      bulkPollToken.current = token;
-      const epoch = bulkEpoch.current;
-      void bulkStatus(bulkId)
-        .then((next) => {
-          if (stopped || bulkPollToken.current !== token) return;
-          setBulkBatch((current) => mergeBulkStatus(current, next, epoch, bulkEpoch.current));
-          // An answer that predates a local transition is history: it may not announce an outcome.
-          if (bulkEpoch.current === epoch) settleBatch(next);
-        })
-        .catch((error: unknown) => {
-          if (stopped || bulkPollToken.current !== token) return;
-          // Only a batch the server no longer knows is over. A 5xx or a dropped connection happens
-          // while the server keeps working through the chunks, so the tab keeps asking; declaring
-          // it FAILED would stop the poll and tell the operator a running recovery had failed.
-          if (!bulkPollIsTerminal(error)) return;
-          if (bulkEpoch.current !== epoch) return;
-          setBulkBatch((current) => (current && current.id === bulkId
-            ? { ...current, status: 'FAILED', message: 'The batch is no longer readable.' }
-            : current));
-          notify('error', 'Background recovery failed', 'The batch is no longer readable.');
-          invalidateAfterBatch();
-        })
-        .finally(() => {
-          // A stale answer from an earlier batch/effect must not unlock a newer poll.
-          if (bulkPollToken.current === token) bulkInFlight.current = false;
-        });
-    };
-    // 2 s: the record is written once per chunk, so a faster poll would only re-read the same row.
-    const timer = window.setInterval(poll, 2000);
-    return () => {
-      stopped = true;
-      bulkPollToken.current += 1;
-      bulkInFlight.current = false;
-      window.clearInterval(timer);
-    };
-  }, [bulkId, bulkRunning, invalidateAfterBatch, notify, settleBatch]);
-
-  const openBulkRecovery = useCallback(() => {
-    const info = actionReadiness.RETRY;
-    if (!info.eligible.length) return;
-    setBulkReason('');
-    setBulkError(undefined);
-    // The snapshot the dialog speaks for: these ids, this count, this idempotency key — whatever a
-    // poll does to the list underneath it.
-    setBulkRequest({
-      action: 'RETRY',
-      ids: info.eligible.map((job) => job.id),
-      requestId: newRequestId(),
-    });
-  }, [actionReadiness]);
-
-  const submitBulk = () => {
-    if (!bulkRequest || bulkBusy) return;
-    setBulkBusy(true);
-    setBulkError(undefined);
-    void startBulk(bulkRequest.action, bulkRequest.ids, bulkReason, bulkRequest.requestId)
-      .then((status) => {
-        bulkEpoch.current += 1;
-        bulkBatchId.current = status.id;
-        setBulkBatch(status);
-        setBulkRequest(null);
-        setSelection(EMPTY_SELECTION);
-        if (isTerminalBulk(status.status)) {
-          // The batch finished before the response came back: settle it now, because the poll
-          // effect will never run for a terminal batch.
-          settleBatch(status);
-        } else {
-          notify('info', 'Recovery started',
-            `${status.total} jobs will be retried in the background, ${bulkLimit} at a time.`);
-        }
-      })
-      .catch((error: Error) => setBulkError(error.message))
-      .finally(() => setBulkBusy(false));
-  };
-
-  const cancelBatch = () => {
-    if (!bulkBatch) return;
-    const targetId = bulkBatch.id;
-    // The local clock moves now: a poll that is already in flight is older than this cancel and may
-    // not report the batch as RUNNING after it.
-    bulkEpoch.current += 1;
-    void cancelBulk(targetId)
-      .then((result) => {
-        // A cancel answer that arrives after a newer batch was started belongs to the old one.
-        if (bulkBatchId.current !== targetId) return;
-        const batch = result.batch ?? null;
-        if (batch) {
-          setBulkBatch((current) => {
-            if (!current || current.id !== targetId) return current;
-            // A terminal poll result already recorded is newer than a slow cancel answer.
-            if (isTerminalBulk(current.status) && current.status !== batch.status) return current;
-            return batch;
-          });
-          if (isTerminalBulk(batch.status)) invalidateAfterBatch();
-        }
-        notify(result.changed ? 'info' : 'warning',
-          result.changed ? 'Cancelling the recovery' : 'That batch had already finished',
-          result.changed
-            ? 'The chunk in flight finishes; the next one will not start.'
-            : 'Nothing was cancelled.');
-      })
-      .catch((error: Error) => notify('error', 'Cancel failed', error.message));
-  };
-
-  /**
-   * Submit the pending batch. Above `SUBMIT_CHUNK` ids the console sends several requests,
-   * sequentially, and aggregates the outcomes — the bar promised a count, so the toast has to
-   * report on exactly that many rows however many requests it took.
+   * Submit the single job action. One job id and one requestId minted when the dialog opened: a
+   * second click or a retry replays the stored result instead of running the action twice.
    */
   const runAction = () => {
     if (!pending) return;
     setActionError(undefined);
-    const jobIds = pending.jobs.map((job) => job.id);
-    // The server caps a batch at `maxBulkActions`; the console never sends more than that in one
-    // request, and never more than its own 100-id ceiling.
-    const chunkSize = Math.max(1, Math.min(SUBMIT_CHUNK, meta.limits.maxBulkActions || SUBMIT_CHUNK));
-    const chunks = chunkIds(jobIds, chunkSize);
     if (pending.action === 'SCHEDULE') {
       const minAt = localDateTimeInput(Date.now() + 60_000);
       if (!at || at < minAt) {
@@ -790,158 +480,56 @@ export function JobsPage({
         return;
       }
     }
-    const base = {
-      action: pending.action,
-      reason,
-      at: pending.action === 'SCHEDULE' ? new Date(at).toISOString() : undefined,
-    };
-
-    const tally = (responses: ActionResponse[]) => {
-      // M3/M4: categorise from the server's summaries, not from a hand-kept list of strings.
-      const applied = responses.reduce((total, response) =>
-        total + (response.summary?.applied
-          ?? response.results.filter((result) => APPLIED_OUTCOMES.has(result.outcome)).length), 0);
-      const skipped = responses.reduce((total, response) =>
-        total + (response.summary?.skipped
-          ?? response.results.filter((result) => !APPLIED_OUTCOMES.has(result.outcome)
-            && !['ERROR', 'NOT_REMOVED'].includes(result.outcome)).length), 0);
-      const failed = responses.reduce((total, response) =>
-        total + (response.summary?.failed
-          ?? response.results.filter((result) => ['ERROR', 'NOT_REMOVED'].includes(result.outcome)).length), 0);
-      const results = responses.flatMap((response) => response.results);
-      const stopRequested = results.filter((result) => result.outcome === 'STOP_REQUESTED').length;
-      // M1: rows the dialog already excluded are skipped too — they were part of the selection the
-      // operator made, and the toast must not report on a smaller batch than they asked for.
-      const ineligible = pending.notSent;
-      const totalSkipped = skipped + ineligible;
-      // A non-applied outcome can still carry `OK` (a job that vanished mid-batch). `OK` explains
-      // nothing in a "skipped" line, so it is not used as the summary's reason.
-      const firstRefused = results.find(
-        (result) => !APPLIED_OUTCOMES.has(result.outcome) && result.reason && result.reason !== 'OK',
-      )?.reason;
-      const blockedDetail = results
-        .filter((result) => !APPLIED_OUTCOMES.has(result.outcome))
-        .map((result) => {
-          const reason = result.reason && result.reason !== 'OK' ? result.reason : result.outcome;
-          return `${result.jobId}: ${reason}: ${result.message}`;
-        })
-        .join(' · ');
-      return { applied, totalSkipped, failed, results, stopRequested, firstRefused, blockedDetail };
-    };
-
-    const finish = (responses: ActionResponse[]) => {
-      const { applied, totalSkipped, failed, results, stopRequested, firstRefused, blockedDetail } = tally(responses);
-      const parts = [
-        `${applied} applied`,
-        stopRequested ? `${stopRequested} stop requested` : '',
-        totalSkipped ? `${totalSkipped} skipped` : '',
-        failed ? `${failed} refused` : '',
-      ].filter(Boolean);
-      if (chunks.length > 1) parts.push(`${chunks.length} batches`);
-      const tone = failed ? 'error' : totalSkipped ? 'warning' : 'success';
-      notify(tone, parts.join(' · '), blockedDetail || responses[0]?.message);
-      // M1: the outcome outlives the selection bar. Clearing a selection is not an acknowledgement
-      // of what was submitted, and the bar was the only place that said how many rows were skipped.
-      setActionResult({
+    const actionJobId = pending.job.id;
+    action.mutate(
+      {
         action: pending.action,
-        applied,
-        skipped: totalSkipped,
-        refused: failed,
-        reason: firstRefused ?? pending.notSentReason,
-      });
-      if (responses.every((response) => response.replayed)) {
-        notify('info', 'Replayed', 'This request was already applied; the stored result was returned and nothing ran again.');
-      }
-      const auditMissing = results.filter((result) => !result.auditRecorded).length;
-      if (auditMissing) {
-        notify('warning', 'Audit incomplete', `${auditMissing} action(s) were not recorded; check the audit service user mapping.`);
-      }
-      chunkProgress.current = null;
-      planSequence.current += 1;
-      setPending(null);
-      setPlan(null);
-      setPlanError(undefined);
-      setAt('');
-      setSelection(EMPTY_SELECTION);
-      if (pending.action === 'REMOVE' && jobId && jobIds.includes(jobId)) {
-        // The job no longer exists: drop it from the route so the URL and the
-        // screen agree, instead of leaving a dead `?job=` in the address bar.
-        onCloseJob();
-      }
-    };
-
-    /**
-     * A later chunk failed after earlier ones were applied. Keep the dialog open for the retry, but
-     * record and announce what already ran instead of discarding it with the error.
-     */
-    const reportPartial = (responses: ActionResponse[], error: string, failedIndex: number) => {
-      const { applied, totalSkipped, failed, stopRequested, firstRefused, blockedDetail } = tally(responses);
-      const parts = [
-        `${applied} applied`,
-        stopRequested ? `${stopRequested} stop requested` : '',
-        totalSkipped ? `${totalSkipped} skipped` : '',
-        failed ? `${failed} refused` : '',
-        `batch ${failedIndex + 1} of ${chunks.length} failed`,
-      ].filter(Boolean);
-      notify('error', `Partially applied: ${parts.join(' · ')}`, `${error}${blockedDetail ? ` · ${blockedDetail}` : ''}`);
-      setActionResult({
-        action: pending.action,
-        applied,
-        skipped: totalSkipped,
-        refused: failed,
-        reason: firstRefused ?? pending.notSentReason,
-      });
-      setActionError(error);
-    };
-
-    if (chunks.length <= 1) {
-      chunkProgress.current = null;
-      action.mutate(
-        {
-          ...base,
-          jobIds: chunks[0] ?? [],
-          // The id minted when the dialog opened: a second click or a retry replays the stored result.
-          requestId: pending.requestId,
+        jobIds: [actionJobId],
+        reason,
+        at: pending.action === 'SCHEDULE' ? new Date(at).toISOString() : undefined,
+        requestId: pending.requestId,
+      },
+      {
+        onSuccess: (response) => {
+          const result = response.results[0];
+          const outcome = result?.outcome ?? '';
+          const applied = APPLIED_OUTCOMES.has(outcome);
+          const refused = ['ERROR', 'NOT_REMOVED'].includes(outcome);
+          const skipped = !applied && !refused;
+          const stopRequested = outcome === 'STOP_REQUESTED';
+          const tone = refused ? 'error' : skipped ? 'warning' : 'success';
+          const parts = [
+            applied ? '1 applied' : '',
+            stopRequested ? '1 stop requested' : '',
+            skipped ? '1 skipped' : '',
+            refused ? '1 refused' : '',
+          ].filter(Boolean);
+          const blockedDetail = result && !applied
+            ? `${result.jobId}: ${result.reason && result.reason !== 'OK' ? result.reason : result.outcome}: ${result.message}`
+            : '';
+          notify(tone, parts.join(' · ') || response.message,
+            blockedDetail || result?.message || response.message);
+          if (response.replayed) {
+            notify('info', 'Replayed',
+              'This request was already applied; the stored result was returned and nothing ran again.');
+          }
+          if (result && !result.auditRecorded) {
+            notify('warning', 'Audit incomplete',
+              '1 action was not recorded; check the audit service user mapping.');
+          }
+          planSequence.current += 1;
+          setPending(null);
+          setPlan(null);
+          setPlanError(undefined);
+          setAt('');
+          if (pending.action === 'REMOVE' && jobId === actionJobId) {
+            // The job no longer exists: drop it from the route so the URL and the screen agree.
+            onCloseJob();
+          }
         },
-        {
-          onSuccess: (response) => finish([response]),
-          onError: (error: Error) => setActionError(error.message),
-        },
-      );
-      return;
-    }
-
-    const progress = chunkProgress.current && chunkProgress.current.requestId === pending.requestId
-      ? chunkProgress.current
-      : { requestId: pending.requestId, responses: [] as ActionResponse[], nextIndex: 0 };
-    chunkProgress.current = progress;
-    if (progress.responses.length === 0) {
-      notify('info', 'Submitting in batches', `${jobIds.length} jobs in ${chunks.length} requests of up to ${chunkSize}.`);
-    }
-    void (async () => {
-      try {
-        for (let index = progress.nextIndex; index < chunks.length; index += 1) {
-          // Batch i gets its own UUID derived from the dialog's id: valid for the server's
-          // validator, and still the same id when the same batch is retried.
-          // NOSONAR - chunks must run sequentially so the requestId and progress stay ordered.
-          const response = await action.mutateAsync({
-            ...base,
-            jobIds: chunks[index],
-            requestId: batchRequestId(pending.requestId, index),
-          });
-          progress.responses.push(response);
-          progress.nextIndex = index + 1;
-        }
-        finish(progress.responses);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'The batch failed.';
-        if (progress.responses.length > 0) {
-          reportPartial(progress.responses, message, progress.nextIndex);
-        } else {
-          setActionError(message);
-        }
-      }
-    })();
+        onError: (error: Error) => setActionError(error.message),
+      },
+    );
   };
 
   const refreshAll = () => {
@@ -974,9 +562,6 @@ export function JobsPage({
       refreshing: feed.isFetching,
     });
   }, [busy, data?.generatedAt, feed.isFetching, onStatus]);
-
-  // A poll that drops rows does not touch the selection: the ids stay, and anything whose row is
-  // gone is reported as skipped with its reason (F3.5).
 
   // Coming back from the detail — Back, or the console's own Back button — the route
   // no longer names a job. Put the list back where it was: same scroll offset, focus on
@@ -1073,26 +658,10 @@ export function JobsPage({
       />
 
       <ConfirmDialog
-        open={Boolean(bulkRequest)}
-        title={`Recover ${bulkRequest?.ids.length ?? 0} jobs in the background`}
-        description={`The batch runs on the server in chunks of ${bulkLimit} with a pause between them, and each job is re-authorized exactly as an interactive retry would be. This tab shows the progress until it finishes.`}
-        confirmLabel="Recover in background"
-        tone="primary"
-        reason={bulkReason}
-        onReason={setBulkReason}
-        requireReason={meta.features.requireReason !== false}
-        minReasonLength={meta.limits.minReasonLength}
-        busy={bulkBusy}
-        error={bulkError}
-        onCancel={() => setBulkRequest(null)}
-        onConfirm={submitBulk}
-      />
-
-      <ConfirmDialog
         open={Boolean(pending)}
-        title={pending ? `${labelFor(pending.action)} ${pending.jobs.length} job${pending.jobs.length === 1 ? '' : 's'}` : ''}
-        subject={pending && pending.jobs.length === 1 ? pending.jobs[0] : undefined}
-        description={pending ? descriptionFor(pending.action, pending.jobs) : ''}
+        title={pending ? `${labelFor(pending.action)} job` : ''}
+        subject={pending?.job}
+        description={pending ? descriptionFor(pending.action, pending.job) : ''}
         confirmLabel={pending ? labelFor(pending.action) : 'Confirm'}
         tone={pending?.action === 'STOP' || pending?.action === 'REMOVE' ? 'danger' : 'primary'}
         reason={reason}
@@ -1108,7 +677,6 @@ export function JobsPage({
         minAt={localDateTimeInput(Date.now() + 60_000)}
         onCancel={() => {
           planSequence.current += 1;
-          chunkProgress.current = null;
           setPending(null);
           setPlan(null);
           setPlanError(undefined);
@@ -1265,170 +833,6 @@ export function JobsPage({
               capabilities={capabilities}
             />
 
-            {/* F9: the bar's space exists whether or not a selection does, so selecting a row does
-                not insert ~67 px above the table and push the row just clicked down. */}
-            <div className="ajm-bulkbar-slot" data-active={selectionSummary.selected > 0 ? 'true' : 'false'}>
-              {selectionSummary.selected > 0 ? (
-                <div className="ajm-bulkbar" role="group" aria-label="Selection actions">
-                  <strong>{selectionSummary.selected} selected</strong>
-                  {/* F10: only the facts no per-action count carries. The skip count is stated once,
-                      by the disclosure of the action it belongs to. */}
-                  {selectionNote(selectionSummary) ? (
-                    <span className="ajm-bulkbar__summary" data-selection-summary="">
-                      {selectionNote(selectionSummary)}
-                    </span>
-                  ) : null}
-
-                  {selection.mode === 'explicit'
-                    && loadedIds.length > 0
-                    && selectionSummary.visible === loadedIds.length
-                    && matchingTotal > loadedIds.length ? (
-                    <button
-                      type="button"
-                      className="ajm-link"
-                      data-select-all-matching=""
-                      onClick={() => setSelection({ mode: 'allMatching', ids: [] })}
-                    >
-                      {/* M2: the number is the count this view actually matches. */}
-                      Select all {matchingTotal} matching
-                    </button>
-                  ) : null}
-
-                  {ACTIONS.map((next) => {
-                    // Second gate: the request-level capability. In read-only mode or for a
-                    // viewer the button is not rendered at all; a role that may act but has no
-                    // eligible row sees a disabled button with the count and the first reason.
-                    if (!capabilityAllows(next, capabilities)) return null;
-                    const info = actionReadiness[next];
-                    const total = selectedJobs.length + orphanedIds.length;
-                    const note = `${info.eligible.length} of ${total} selected can be ${ACTION_VERB[next]}`
-                      + (info.skipped.length ? ` · ${info.skipped.length} will be skipped` : '');
-                    return (
-                      <button
-                        key={next}
-                        type="button"
-                        className={next === 'REMOVE' ? 'ajm-button ajm-button--danger-ghost' : 'ajm-button ajm-button--ghost'}
-                        data-bulk-action={next}
-                        disabled={info.eligible.length === 0}
-                        title={note + (info.firstReason ? ` · ${reasonLabel(info.firstReason)}` : '')}
-                        onClick={() => openBulk(next)}
-                      >
-                        {ACTION_LABEL[next]}
-                        <span className="ajm-bulkbar__count">{info.eligible.length} of {total}</span>
-                      </button>
-                    );
-                  })}
-
-                  {canRecoverInBackground ? (
-                    <button
-                      type="button"
-                      className="ajm-button ajm-button--primary"
-                      data-bulk-background=""
-                      title={`Retry ${recoverIds.length} jobs on the server in chunks of ${bulkLimit}, with a pause between chunks`}
-                      onClick={openBulkRecovery}
-                    >
-                      Recover in background
-                    </button>
-                  ) : null}
-
-                  <button type="button" className="ajm-link" onClick={() => setSelection(EMPTY_SELECTION)}>
-                    <X size={13} /> Clear selection
-                  </button>
-
-                  {/* F10: one disclosure per action that would skip rows, named by that action and
-                      opened from the bar's own line — not one unnamed "N will be skipped" summary
-                      followed by a disclosure about a different action. Laid out on their own line so
-                      the bar stays one row tall however many actions have something to skip. */}
-                  {skipLists.length ? (
-                    <div
-                      className="ajm-bulkbar__skips"
-                      style={{ display: 'flex', flexWrap: 'wrap', gap: 6, flexBasis: '100%' }}
-                    >
-                      {skipLists.map((entry) => (
-                        <details key={entry.action} className="ajm-bulkbar__skip" data-bulk-skipped={entry.action}>
-                          <summary>
-                            {entry.info.skipped.length} will be skipped for {ACTION_LABEL[entry.action]}
-                            {entry.info.firstReason ? ` · ${reasonLabel(entry.info.firstReason)}` : ''}
-                            <ChevronDown size={14} className="ajm-chevron" aria-hidden="true" />
-                          </summary>
-                          <ul>
-                            {entry.info.skipped.slice(0, SKIP_ROWS_SHOWN).map((item) => (
-                              <li key={item.jobId}>
-                                <code>{shortId(item.jobId)}</code>
-                                {' — '}
-                                {item.visible ? reasonLabel(item.reason) : 'no longer visible in the loaded list'}
-                              </li>
-                            ))}
-                            {entry.info.skipped.length > SKIP_ROWS_SHOWN
-                              ? <li>…and {entry.info.skipped.length - SKIP_ROWS_SHOWN} more</li>
-                              : null}
-                          </ul>
-                        </details>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  {/* Announced once per change, politely: the bar itself is not a live region, so
-                      arrowing through rows cannot spam a screen reader with re-counts. */}
-                  <p className="ajm-sr-only" role="status" aria-live="polite" aria-atomic="true" data-selection-status="">
-                    {announceSelection(selectionSummary, skipAction ?? undefined, skipInfo)}
-                  </p>
-                </div>
-              ) : null}
-            </div>
-
-            {/* T10.6: the background batch. Its progress outlives the selection: the work is on the
-                server, and this strip is the only place in the tab that reports it. */}
-            {bulkBatch ? (
-              <div className="ajm-bulkbar ajm-bulkbar--progress" role="status" aria-live="polite" data-bulk-batch={bulkBatch.id}>
-                <strong>Recovery {bulkBatch.status.toLowerCase()}</strong>
-                <span className="ajm-bulkbar__summary" data-bulk-progress="">
-                  {[
-                    `${bulkBatch.processed} / ${bulkBatch.total} processed`,
-                    bulkBatch.failed ? `${bulkBatch.failed} refused` : '',
-                    bulkBatch.skipped ? `${bulkBatch.skipped} skipped` : '',
-                    bulkRunning ? 'polling every 2s' : bulkBatch.message ?? '',
-                  ].filter(Boolean).join(' · ')}
-                </span>
-                <ProgressBar
-                  step={bulkBatch.processed}
-                  steps={bulkBatch.total}
-                  state={bulkState(bulkBatch.status)}
-                  label="Background recovery progress"
-                />
-                {bulkRunning ? (
-                  <button type="button" className="ajm-button ajm-button--danger-ghost" data-bulk-cancel=""
-                    onClick={cancelBatch}>
-                    Cancel
-                  </button>
-                ) : (
-                  <button type="button" className="ajm-link" onClick={() => setBulkBatch(null)}>
-                    <X size={13} /> Dismiss
-                  </button>
-                )}
-              </div>
-            ) : null}
-
-            {/* M1: the outcome of the last batch, kept after the selection bar is gone. The bar
-                was the only place that said how many selected rows were ineligible; clearing it
-                silently turned "10 applied of 20 selected" into a claim that all 20 ran. */}
-            {actionResult ? (
-              <div className="ajm-bulkbar ajm-bulkbar--result" role="status" aria-live="polite" data-action-result={actionResult.action}>
-                <strong>{ACTION_LABEL[actionResult.action]} finished</strong>
-                <span className="ajm-bulkbar__summary" data-action-result-counts="">
-                  {[
-                    `${actionResult.applied} applied`,
-                    `${actionResult.skipped} skipped`,
-                    actionResult.refused ? `${actionResult.refused} refused` : '',
-                    actionResult.reason ? reasonLabel(actionResult.reason) : '',
-                  ].filter(Boolean).join(' · ')}
-                </span>
-                <button type="button" className="ajm-link" onClick={() => setActionResult(null)}>
-                  <X size={13} /> Dismiss
-                </button>
-              </div>
-            ) : null}
-
             {/* F1/F21: the heading is derived from the filters that produced the rows, and the list
                 says how old it is and how often it is re-read — in the same place when auto-refresh
                 is off. */}
@@ -1472,12 +876,12 @@ export function JobsPage({
                               />
                               {definition.label}
                             </label>
-                            {visible && id !== 'select' && id !== 'actions' ? (
+                            {visible && id !== 'actions' ? (
                               <span className="ajm-tablesettings__move">
                                 <button
                                   type="button"
                                   onClick={() => chooseMove(id, -1)}
-                                  disabled={position <= 1}
+                                  disabled={position <= 0}
                                   aria-label={`Move ${definition.label} up`}
                                   title={`Move ${definition.label} up`}
                                 >
@@ -1550,9 +954,6 @@ export function JobsPage({
                     <JobTable
                       jobs={pageJobs}
                       capabilities={capabilities}
-                      selected={selectedSet}
-                      onSelect={toggleSelected}
-                      onToggleAll={selectAllVisible}
                       onOpen={openJob}
                       onAction={openAction}
                       available={matching}
@@ -1770,21 +1171,6 @@ export function JobsPage({
   );
 }
 
-/** T10.6: a batch status as the progress bar's tone. Never a job state - it is the batch's. */
-function bulkState(status: BulkStatus['status']): JobState {
-  switch (status) {
-    case 'DONE':
-      return 'SUCCEEDED';
-    case 'FAILED':
-    case 'ABANDONED':
-      return 'FAILED';
-    case 'CANCELLED':
-      return 'STOPPED';
-    default:
-      return 'ACTIVE';
-  }
-}
-
 function labelFor(action: Action): string {
   switch (action) {
     case 'STOP':
@@ -1800,8 +1186,8 @@ function labelFor(action: Action): string {
   }
 }
 
-function descriptionFor(action: Action, jobs: Job[]): string {
-  const topic = jobs.length === 1 ? `“${jobs[0].topicLabel}”` : 'the selected jobs';
+function descriptionFor(action: Action, job: Job): string {
+  const topic = `“${job.topicLabel}”`;
   switch (action) {
     case 'STOP':
       return `Stop ${topic}? Active work may be interrupted. The action is recorded in the audit trail.`;
@@ -1928,21 +1314,6 @@ function isPastSlo(generatedAt: string | undefined, autoRefresh: number): boolea
 }
 
 /**
- * F10: the only selection facts a per-action count does not already carry — rows that are not
- * loaded, and rows that left the list. It never repeats "N will be skipped": that is the business
- * of the disclosure of the action it belongs to.
- */
-function selectionNote(summary: SelectionSummary): string {
-  if (summary.notLoaded > 0) {
-    return `${summary.notLoaded} matching rows are not loaded yet; only the ${summary.visible} loaded rows are sent.`;
-  }
-  if (summary.orphaned > 0) {
-    return `${summary.orphaned} selected row${summary.orphaned === 1 ? '' : 's'} left the list.`;
-  }
-  return '';
-}
-
-/**
  * F5: the empty list, inside the table slot and under the real column header.
  *
  * The guidance replaces the rows instead of painting below the whole workspace (where it landed at
@@ -1982,7 +1353,7 @@ function EmptyList({
           const label = columnDef(id)?.label ?? id;
           // A structural cell carries no data here (no rows to select, no actions to take), so its
           // header stays readable to a screen reader without printing a dead control.
-          const structural = id === 'select' || id === 'actions';
+          const structural = id === 'actions';
           return (
             <div key={id} role="columnheader" data-col={id}>
               {structural ? <span className="ajm-sr-only">{label}</span> : label}

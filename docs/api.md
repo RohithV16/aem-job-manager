@@ -50,11 +50,10 @@ request. A request-scoped filter only owns cross-cutting correlation/access logg
 | `…/api/queue.model.json` / `queue.csv` | exporter + CSV servlet |
 | `…/api/diagnostics.model.json` | exporter (`DiagnosticsModel`, administrator) |
 | `…/api/views.json` | resource-type servlet (`GET` / `POST` / `DELETE`) |
-| `…/api/bulk` | resource-type servlet (`GET` / `POST` / `DELETE`) |
 | `POST …/api/action` | servlet, `resourceTypes=…/api/action`, `methods=POST` |
 | `…/api/elevation` | resource-type servlet (`POST` / `DELETE`) |
 
-The page declares 17 child resources under `jcr:content/api` (including `views` and `bulk`).
+The page declares 16 child resources under `jcr:content/api` (including `views`).
 
 Every endpoint requires an authenticated AEM session. Most require at least the viewer role; the
 audit, attestation, diagnostics and quarantine-read surfaces require the administrator role
@@ -85,7 +84,7 @@ Returns everything the shell needs before its first query:
   "topics": [{ "topic": "com/mandg/import", "label": "Import", "vendorId": "oag" }],
   "vendors": [],
   "defaults": { "scope": "custom", "limit": 100 },
-  "limits": { "maxLimit": 500, "maxBulkActions": 25, "maxExportRows": 5000,
+  "limits": { "maxLimit": 500, "maxExportRows": 5000,
               "minReasonLength": 3, "auditRetentionDays": 90 },
   "features": { "stop": true, "retry": true, "remove": false, "audit": false, "metrics": true },
   "readOnlyMode": false,
@@ -369,7 +368,7 @@ console never has to guess and never offers a call the endpoint will refuse:
 - `allowedActions` — the actions the endpoint will accept **for this user, right now**. Render
   buttons from this array only.
 - `blockedReasons` — only the blocked actions, each with a stable reason code. It is the tooltip
-  copy and the bulk-toolbar explanation.
+  copy and the action tooltip explanation.
 
 `stoppable`, `retryable`, `removable` and `requeueable` are **derived from the same matrix**: they are
 `true` exactly when the corresponding action appears in `allowedActions`. They are kept for older
@@ -622,7 +621,8 @@ body under 16 KB.
 ```
 
 `action` is one of `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE`. `reason` is required when
-`requireReason=true` and must meet `minReasonLength`. `jobIds` is limited by `maxBulkActions`.
+`requireReason=true` and must meet `minReasonLength`. `jobIds` must contain exactly one job id;
+zero or more than one id, or a blank id, is refused with `400 BULK_NOT_SUPPORTED`.
 
 Response:
 
@@ -643,7 +643,7 @@ Response:
 }
 ```
 
-Outcomes are per job. A batch is `success: true` only when every result is in `STOPPED`,
+The response carries one result. It is `success: true` only when the result is in `STOPPED`,
 `STOP_REQUESTED`, `CANCELLED_OTHER`, `RETRIED`, `REMOVED`, `REQUEUED`, `SCHEDULED`,
 `ALREADY_REQUEUED` or `ALREADY_APPLIED`. `CANCELLED_OTHER` is a success: the job finished another
 way and is no longer running.
@@ -676,7 +676,7 @@ require the operator role, enforce the caller's `topicOperatorGroups` scope (`40
 TOPIC_NOT_PERMITTED` when the schedule's topic is outside it), and return `503 AUDIT_UNAVAILABLE`
 (without cancelling) when the write-ahead INTENT row cannot be recorded.
 
-### Dry run, idempotent submit and `207`
+### Dry run and idempotent submit
 
 Two optional fields turn the endpoint into a plan/apply pair:
 
@@ -703,18 +703,17 @@ executes nothing.
 
 | Situation | Answer |
 |---|---|
-| Same UUID, same action and job set, already applied | `200` with the stored result, `replayed: true` |
-| Same UUID, different action or job set | `409` `REQUEST_ID_REUSED` |
+| Same UUID, same action and job, already applied | `200` with the stored result, `replayed: true` |
+| Same UUID, different action or job | `409` `REQUEST_ID_REUSED` |
 | Same UUID, still being applied | `409` `REQUEST_IN_PROGRESS` |
 | Store not writable or unavailable | `503` `REQUEST_STORE_UNAVAILABLE` (nothing executed) |
-| The batch ran but the result could not be stored | `503` `REQUEST_STORE_UNAVAILABLE`; the claim is released, and a retry re-runs nothing — items already applied come back as `ALREADY_APPLIED` |
+| The action ran but the result could not be stored | `503` `REQUEST_STORE_UNAVAILABLE`; the claim is kept, and a retry re-runs nothing — the job already applied comes back as `ALREADY_APPLIED` |
 | `requestId` is not a UUID | `400` |
-| The pod died mid-batch | after 120 s the claim is reclaimable; the retry **skips** the ids already marked applied and reports them as `ALREADY_APPLIED` |
+| The pod died mid-request | after 120 s the claim is reclaimable; the retry **skips** the job already marked applied and reports it as `ALREADY_APPLIED` |
 
-A mixed batch answers **`207`** with `results[]` plus `summary {applied, skipped, failed}`; a batch
-where nothing was applied stays `200`. A **`202`** is returned whenever at least one item is only
-*pending* — a stop request that has not been observed to take effect yet — even in a batch that also
-skipped or failed items. Clients should keep polling on `202`.
+A stop that is still *pending* — not yet observed to take effect — answers **`202`** and the
+client should keep polling. Every other answer is `200`, with `results[]` and
+`summary {applied, skipped, failed}`.
 
 Stop outcomes are observations, not intentions:
 
@@ -839,23 +838,6 @@ the `json` extension (so the path carries `.json`; the bare resource path is not
 `filters` is the serialised filter object as a JSON string (max 4096 chars). Views live under
 `/conf/aem-job-manager/views/<id>`. See [shared-views.md](shared-views.md) for the store model,
 validation codes and failure modes.
-
-## `…/api/bulk` (Gap #6)
-
-Background recovery for selections above the interactive `maxBulkActions` (25) limit.
-
-| Method | Behaviour |
-| --- | --- |
-| `POST …/api/bulk` | Start a batch `{action,jobIds,reason,requestId}` — operator or administrator, requires the effective write mode; `202` with status; audited `BULK_START` |
-| `GET …/api/bulk?id=<id>` | Live batch status — any console role; missing id is `400 BULK_ID_REQUIRED`, unknown is `404` |
-| `DELETE …/api/bulk?id=<id>` | Cooperative cancel — creator or administrator **and** the effective write mode (`403 READ_ONLY` otherwise); audited `BULK_CANCEL` |
-
-Batchable actions are `STOP`, `RETRY`, `REQUEUE` and `REMOVE`; `SCHEDULE` is refused with
-`400 BULK_ACTION_UNSUPPORTED`. `status` is one of `QUEUED`, `RUNNING`, `DONE`, `CANCELLED`,
-`FAILED` or `ABANDONED` (a `QUEUED`/`RUNNING` record stale for more than two hours is marked
-`ABANDONED` by the hourly retention sweep and then becomes eligible for retention). Records live
-under `/var/aem-job-manager/bulk/<id>`. See [bulk-recovery.md](bulk-recovery.md) for chunking, caps,
-cancellation and retention.
 
 If the audit store cannot be read, `audit.model.json` and `audit.csv` answer
 `503 AUDIT_UNAVAILABLE` rather than an empty page.

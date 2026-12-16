@@ -231,7 +231,6 @@ export function AboutView({ meta }: { meta: Meta }) {
             <div><dt>Default scope</dt><dd>{meta.defaults.scope}</dd></div>
             <div><dt>Default page size</dt><dd>{meta.defaults.limit}</dd></div>
             <div><dt>Maximum page size</dt><dd>{meta.limits.maxLimit}</dd></div>
-            <div><dt>Maximum bulk action</dt><dd>{meta.limits.maxBulkActions}</dd></div>
             <div><dt>Maximum export</dt><dd>{meta.limits.maxExportRows}</dd></div>
             <div><dt>Instance modes</dt><dd className="ajm-mono">{meta.runModes || 'author'}</dd></div>
           </dl>

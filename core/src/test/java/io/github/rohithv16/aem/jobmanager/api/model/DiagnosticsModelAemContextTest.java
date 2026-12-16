@@ -93,7 +93,6 @@ class DiagnosticsModelAemContextTest {
         when(settings.maxQueryLimit()).thenReturn(1000);
         when(settings.maxLimit()).thenReturn(500);
         when(settings.defaultLimit()).thenReturn(100);
-        when(settings.maxBulkActions()).thenReturn(25);
         when(settings.maxExportRows()).thenReturn(5000);
         when(settings.scheduleHorizonDays()).thenReturn(30);
         when(settings.maxElevationMinutes()).thenReturn(120);
