@@ -126,6 +126,9 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      # One probe only: `/publisher/status` authenticates the token before it looks up the id, so a
+      # bad pair answers 401 and a valid pair 404 for this made-up id. `/publisher/upload` is not a
+      # credential probe — it requires a multipart bundle body and answers 500 to a body-less POST.
       - name: Validate Maven Central credentials
         if: env.CENTRAL_REQUESTED == 'true'
         env:
@@ -160,38 +163,6 @@ jobs:
               ;;
             *)
               echo "::error::Maven Central credential diagnostic returned unexpected HTTP $HTTP_CODE."
-              exit 1
-              ;;
-          esac
-
-          # The status endpoint can succeed while the upload endpoint rejects a plugin-generated
-          # request. Exercise the upload endpoint without a bundle body, so this remains a
-          # credential/authorization check and cannot create a Central deployment.
-          UPLOAD_HTTP_CODE="$(curl --silent --show-error \
-            --request POST \
-            --header "Authorization: Bearer ${AUTH}" \
-            --output /dev/null \
-            --write-out '%{http_code}' \
-            'https://central.sonatype.com/api/v1/publisher/upload')"
-
-          case "$UPLOAD_HTTP_CODE" in
-            401)
-              echo "::error::Maven Central rejected the repository token at the upload endpoint (401 Unauthorized)."
-              exit 1
-              ;;
-            403)
-              echo "::error::Maven Central denied upload authorization (403 Forbidden). Verify the account can publish under io.github.rohithv16."
-              exit 1
-              ;;
-            400|404|405|415|422)
-              echo "Maven Central upload endpoint accepted the credentials (HTTP $UPLOAD_HTTP_CODE; no bundle was sent)."
-              ;;
-            201|200)
-              echo "::error::Unexpected HTTP $UPLOAD_HTTP_CODE from the bundle-less upload diagnostic."
-              exit 1
-              ;;
-            *)
-              echo "::error::Maven Central upload diagnostic returned unexpected HTTP $UPLOAD_HTTP_CODE."
               exit 1
               ;;
           esac
@@ -266,7 +237,10 @@ jobs:
           java-version: '25'
           cache: maven
           # Written into ~/.m2/settings.xml for the `central` server the publishing plugin reads.
-          # An unset pair still creates the entry, which is why the deploy itself is gated below.
+          # setup-java writes `${env.MAVEN_CENTRAL_USERNAME}`/`${env.MAVEN_CENTRAL_PASSWORD}`
+          # placeholders, not the secret values, and Maven resolves them from the environment of
+          # the Maven process itself — so the same two variables must also be passed to
+          # `Build (and stage on Maven Central)` below.
           server-id: central
           server-username: MAVEN_CENTRAL_USERNAME
           server-password: MAVEN_CENTRAL_PASSWORD
@@ -298,9 +272,14 @@ jobs:
       # when Central was requested and the credentials exist; a plain `package` otherwise. The
       # tests ran in the gate, so they are skipped here — this build exists to produce the
       # publishable set.
+      # setup-java's settings.xml refers to the Central credentials through `${env.*}`; without
+      # them in this step's environment Maven leaves the placeholder literal and the Central
+      # Portal answers 401 on upload.
       - name: Build (and stage on Maven Central)
         env:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
         run: |
           set -euo pipefail
           if [ "$CENTRAL_ENABLED" = "true" ]; then
