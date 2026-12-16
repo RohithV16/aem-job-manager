@@ -28,8 +28,12 @@ on:
 permissions:
   contents: read
 
+# One group for the whole workflow, not per branch: beta numbers are allocated from the
+# shared tag set, so two branches targeting the same base must not allocate concurrently
+# (they would read the same count and compute the same version). Serializing whole runs
+# is simpler and safe; beta dispatches are rare and manual.
 concurrency:
-  group: beta-${{ github.ref_name }}
+  group: beta
   cancel-in-progress: false
 
 jobs:
@@ -171,6 +175,13 @@ jobs:
           VERSION: ${{ steps.beta.outputs.version }}
         run: |
           set -euo pipefail
+          # Re-check against the freshly fetched tags: allocation is serialized by the
+          # workflow concurrency group, but never push a tag that appeared meanwhile.
+          git fetch --tags origin
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::Tag v$VERSION already exists (allocated by a concurrent beta run). Nothing was published; re-dispatch to cut the next beta."
+            exit 1
+          fi
           git config user.name  'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git tag -a "v${VERSION}" -m "AEM Job Manager v${VERSION} (beta, from ${GITHUB_REF_NAME} @ ${GITHUB_SHA})"

@@ -110,7 +110,7 @@ describe('console state: the job id is the only query parameter', () => {
       filters: filtersWith({ states: ['FAILED'], topics: ['com/acme/a'], range: '1h' }),
     });
 
-    expect(search).toBe('?job=2026%2F12%2F13%2Fabc');
+    expect(search).toBe('?job=2026/12/13/abc');
     const params = new URLSearchParams(search);
     expect(params.has('view')).toBe(false);
     expect(params.getAll('state')).toEqual([]);

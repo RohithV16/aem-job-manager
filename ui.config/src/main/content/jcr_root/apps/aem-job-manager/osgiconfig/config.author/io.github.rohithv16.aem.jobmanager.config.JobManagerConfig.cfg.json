@@ -1,3 +1,6 @@
 {
-  "blockWritesWhileImpersonating": true
+  "blockWritesWhileImpersonating": true,
+  "topicPrefixes": [
+    "com/rohithaem/"
+  ]
 }

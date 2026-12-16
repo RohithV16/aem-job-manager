@@ -71,7 +71,8 @@ export function normalizeTab(value: string | null | undefined): Tab {
 /**
  * A job id arrives from a link, so it is untrusted: trim it, reject control
  * characters and anything absurdly long. There is no whitelist of characters —
- * Sling ids can carry `/` and `:` — the URL layer percent-encodes whatever is left.
+ * Sling ids can carry `/` and `:` — the URL layer encodes query delimiters and
+ * leaves the slashes readable.
  */
 export function normalizeJobId(value: string | null | undefined): string | null {
   if (typeof value !== 'string') return null;
@@ -175,16 +176,16 @@ export function readStoredView(): string | null {
 }
 
 /**
- * Percent-encode a job id for the address bar, so it stays one opaque parameter value.
+ * Encode a job id for the address bar, so it stays one parameter value while remaining readable.
  *
  * `encodeURIComponent` rather than `URLSearchParams`, because `URLSearchParams` writes the form
  * encoding: a space becomes `+`, and `+` is also a legal character in an id — the two are then
  * indistinguishable once anything (an email client, a chat app, a ticket) treats `+` literally.
- * Slashes (`2026/12/13/13-01-34_153`) have to become `%2F` either way: a raw one would end the
- * value for every consumer that splits the query string itself.
+ * Slashes (`2026/12/13/13-01-34_153`) stay raw: Sling job ids are date paths, and `%2F` in the
+ * address bar is unreadable. Query delimiters (`+`, `&`, `=`, `#`, spaces) remain encoded.
  */
 export function encodeJobId(id: string): string {
-  return encodeURIComponent(id);
+  return encodeURIComponent(id).replace(/%2F/g, '/');
 }
 
 /**

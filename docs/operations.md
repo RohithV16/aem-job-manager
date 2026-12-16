@@ -331,8 +331,11 @@ schedule` means the bundle is up but nothing samples — the charts freeze at th
 `RequestCorrelationFilter` (`api.support`) is a Sling `REQUEST` filter ranked above the API
 endpoints. For requests under the console API tree it calls `RequestCorrelation.begin(request,
 response)` before dispatch and `RequestCorrelation.complete(...)` in `finally`, producing one JSON
-line per request on the `io.github.rohithv16.aem.jobmanager.access` logger (`msg=api.request`, with
-`requestId`, `actor`, `operation`, `outcome`, `status`, `durationMs`, `tier`, `instanceId`, `path`).
+line per request on the `io.github.rohithv16.aem.jobmanager.access` logger at **DEBUG** level
+(`msg=api.request`, with `requestId`, `actor`, `operation`, `outcome`, `status`, `durationMs`,
+`tier`, `instanceId`, `path`). At the default INFO level the per-request line stays silent; raise
+`io.github.rohithv16.aem.jobmanager.access` to DEBUG in the Sling Log Support console or a
+LogManager config when an access trail is needed.
 The response carries `X-AJM-Request-Id`, the id is present in the request MDC for the duration of
 the dispatch (and cleared in `finally`), and every audit row stamps it as `metadata.requestId` —
 action rows (`STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE`), `FORBIDDEN` refusals and the SIEM
@@ -601,7 +604,7 @@ The author SDK writes to `crx-quickstart/logs/error.log`. The package logs under
 | Logger | What it tells you |
 | --- | --- |
 | `io.github.rohithv16.aem.jobmanager.api` | Servlet errors, request failures |
-| `io.github.rohithv16.aem.jobmanager.access` | Reserved for the per-request line; nothing writes to it in 1.0 (see §Observability) |
+| `io.github.rohithv16.aem.jobmanager.access` | The per-request JSON access line, logged at DEBUG (see §Observability) |
 | `io.github.rohithv16.aem.jobmanager.audit.sink` | One NDJSON audit record per line when the `logger` sink is enabled |
 | `...service.JobQueryServiceImpl` | JobManager query failures |
 | `...service.JobControlServiceImpl` | Stop/retry/remove/requeue failures |

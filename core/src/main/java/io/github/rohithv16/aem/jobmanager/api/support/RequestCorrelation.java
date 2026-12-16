@@ -22,9 +22,9 @@ import java.util.regex.Pattern;
  * path, a node name or a query - so a hostile value cannot escape into the repository.</p>
  *
  * <p>The same value is put in the servlet-response header (so the SPA can quote it in a bug
- * report), in the SLF4J MDC for the duration of the request, in the one JSON log line emitted at
- * the end, and in the audit record's metadata (so the detail view can show it next to the audit
- * row).</p>
+ * report), in the SLF4J MDC for the duration of the request, in the one JSON access-log line
+ * emitted at DEBUG at the end, and in the audit record's metadata (so the detail view can show it
+ * next to the audit row).</p>
  */
 public final class RequestCorrelation {
 
@@ -131,9 +131,12 @@ public final class RequestCorrelation {
             MDC.put(MDC_DURATION, Long.toString(duration));
             MDC.put(MDC_TIER, tier == null ? UNKNOWN : tier);
             MDC.put(MDC_INSTANCE, instanceId == null ? UNKNOWN : instanceId);
-            String line = line(new Access(id, actor, operation, outcome, status, duration, tier,
-                    instanceId, path(request)));
-            accessLogger().info(line);
+            // DEBUG keeps routine polling out of the default INFO log. The line is built only
+            // when the logger is enabled for it.
+            if (LOG.isDebugEnabled()) {
+                LOG.debug(line(new Access(id, actor, operation, outcome, status, duration, tier,
+                        instanceId, path(request))));
+            }
         } catch (RuntimeException exception) {
             // Logging must never fail a request. This is the only place that could throw.
             LOG.debug("Unable to write the access log line", exception);
@@ -214,10 +217,6 @@ public final class RequestCorrelation {
         return operation(path(request));
     }
 
-    private static Logger accessLogger() {
-        return LOG;
-    }
-
     /**
      * One access-log line, as a value. Nine positional strings on a call site invite the actor and
      * the tier to be swapped without a compile error; a record cannot be read in the wrong order.
@@ -230,7 +229,7 @@ public final class RequestCorrelation {
         StringBuilder json = new StringBuilder(320);
         json.append('{');
         field(json, "ts", Instant.now().toString(), true);
-        field(json, "level", "INFO", false);
+        field(json, "level", "DEBUG", false);
         field(json, "logger", "io.github.rohithv16.aem.jobmanager.access", false);
         field(json, "msg", "api.request", false);
         field(json, "requestId", access.requestId(), false);
