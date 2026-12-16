@@ -121,6 +121,12 @@ gh run watch "$(gh run list --workflow=beta.yml --limit 1 --json databaseId -q '
 | `GPG_PRIVATE_KEY` | armoured private key that signs every artifact and POM |
 | `GPG_PASSPHRASE` | passphrase for that key (`MAVEN_GPG_PASSPHRASE` for the plugin) |
 
+`actions/setup-java` does not copy the secret values into `~/.m2/settings.xml`: it writes
+`${env.MAVEN_CENTRAL_USERNAME}` and `${env.MAVEN_CENTRAL_PASSWORD}`, which Maven resolves from the
+environment of the Maven process itself. Both variables are therefore passed to the
+`Build (and stage on Maven Central)` step as well as to `Set up JDK 25`; missing them there makes
+the publishing plugin send the literal placeholder and Central rejects the upload with `401`.
+
 ### Local analysis
 
 `scripts/sonar-local.sh` does the whole local loop in one command: it starts the SonarQube
