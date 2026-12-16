@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed — Maven now enforces the frontend coverage ratchet
+
+`ui.frontend/pom.xml` bound plain `npm run test` to the `test` phase, so the Vitest thresholds
+only ever bit in the release gate — PRs, the SonarQube workflow and local `mvn verify` all
+stayed green while coverage drifted (the gap behind run 49577784645). The `npm-test` execution
+now runs `npm run test:coverage`, so every Maven build fails below the floors in
+`vitest.config.ts`, and the lcov it writes is the report Sonar consumes. `docs/testing.md`
+updated (including the stale threshold snapshot).
+
 ### Fixed — the release gate's frontend coverage ratchet
 
 Release run 49577784645 failed at the frontend gate: all 761 tests passed, but coverage had

@@ -11,8 +11,12 @@ whole reactor.
 | Playwright | `ui.frontend/e2e` | `npm run e2e` | A real AEM instance: axe, console behaviour, visual baselines |
 
 The Maven build already runs both unit layers: `ui.frontend/pom.xml` binds `npm ci`, `npm run build`,
-`npm run typecheck` and `npm run test` to `generate-resources`/`test`, so `mvn clean install` fails on
-a red frontend test. Playwright is deliberately **not** in the Maven build (it needs a running SDK).
+`npm run typecheck` and `npm run test:coverage` to `generate-resources`/`test`, so `mvn clean install`
+fails on a red frontend test **or** a coverage drop below the `vitest.config.ts` floors. (Plain
+`npm test` ran here until 2026-12-16; the thresholds only bite under `--coverage`, so drift was
+invisible to PRs, SonarQube CI and local builds and surfaced only at the release gate — run
+49577784645. The lcov this writes is also the report Sonar consumes.) Playwright is deliberately
+**not** in the Maven build (it needs a running SDK).
 
 ## What exists, verified
 
@@ -246,12 +250,14 @@ not in the gate's `includes`. It is bound to `package`, not `verify`, because Cl
 `src/test/**`, `*.test.*`, `src/main.tsx` and `src/api/mock.ts`:
 
 ```ts
-thresholds: { lines: 98, branches: 92, functions: 96, statements: 97 }
+thresholds: { lines: 98, branches: 90, functions: 96, statements: 96 }
 ```
 
-Measured by `npm run test:coverage` on this tree: statements 97.19 %, branches 92.89 %, functions
-97.14 %, lines 98.17 % — all above the floor, and the branches figure is the tight one (opt for the
-false arm of a guard and the `catch` of a `try` before hunting for an uncovered line).
+Measured by `npm run test:coverage` on this tree (2026-12-15, after PR #40): statements 96.21 %,
+branches 90.44 %, functions 96.94 %, lines 98.01 % — all above the floor, and the branches figure
+is the tight one (opt for the false arm of a guard and the `catch` of a `try` before hunting for
+an uncovered line). The floors are the measured values rounded down; see
+`coverage-baseline.properties` for the ratchet rule and history.
 
 ### Why `lcov` must stay in the reporter list
 
