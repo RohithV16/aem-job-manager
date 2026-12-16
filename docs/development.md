@@ -72,11 +72,9 @@ version changes.
 | Module | Produces |
 | --- | --- |
 | `ui.frontend` | `npm ci`, `npm run build` (typecheck, Vite build, clientlib publish); output copied into `ui.apps`' clientlib |
-| `ui.apps.structure` | filter metadata used to validate the other packages |
 | `core` | `core/target/aem-job-manager.core-<version>.jar`, OSGi metadata written by bnd |
 | `ui.apps` | content package: page, components, clientlib, API resource nodes |
 | `ui.config` | content package: OSGi configs, repoinit, service-user mapping |
-| `dispatcher` | dispatcher configuration (not packaged, deployed by its own pipeline step) |
 | `all` | `all/target/aem-job-manager.all-<version>.zip` — the installable artifact |
 
 Module responsibilities and what is deliberately outside the package are in

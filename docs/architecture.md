@@ -56,9 +56,10 @@ generator holds the labels, so a behaviour change is an edit in one place plus a
 | `ui.frontend` | React 19 + Vite + TypeScript source, Vitest tests, client-library publisher |
 | `ui.apps` | Granite page, dashboard component, client library, Tools menu entry |
 | `ui.config` | OSGi config (console + vendor), service-user mapping, repoinit |
-| `dispatcher` | The `ajm_filters.any` deny fragment for the customer dispatcher; not packaged into `all` |
-| `ui.apps.structure` | Empty package that defines the repository filter structure |
-| `all` | Deployable package that embeds the bundle and the content packages (not `dispatcher`) |
+| `all` | Deployable package that embeds the bundle and the content packages |
+
+The `ajm_filters.any` deny fragment for the customer dispatcher lives in `docs/dispatcher/`;
+it is documentation to copy, not a module, and is not packaged into `all`.
 
 ## Package layout
 

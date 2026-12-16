@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Changed — repository slimmed to the deployable modules
+
+Modelled on aem-groovy-console and accesscontroltool, the tree now holds only what builds
+the product: `core`, `ui.apps`, `ui.config`, `ui.frontend`, `all`, plus `docs/` and
+`scripts/`.
+
+- **Deleted:** the marketing site code and its Vercel workflow (`site/assets/` — icon and
+  dashboard screenshots — stays as canonical brand material), the load-test harness, the
+  `dispatcher` Maven module (its filter fragment moves to `docs/dispatcher/`), the
+  `ui.apps.structure` package (filter roots inlined per package; platform ancestor roots
+  declared as `validRoots` in the parent POM), archetype/IDE leftovers, agent plan
+  snapshots, and the append-only `docs/plans/` + `docs/reviews/` history (git retains it).
+- **Merged:** `contract/dto-contract.json` → `core/src/test/resources/contract/` (Java test
+  loads it from the classpath); `ci/quarantine-list.sh` → `scripts/`.
+- **Release:** the GitHub Release now attaches the core jar beside the all zip
+  (`SHA256SUMS` covers both), matching Maven Central.
+
 ### Changed — Maven now enforces the frontend coverage ratchet
 
 `ui.frontend/pom.xml` bound plain `npm run test` to the `test` phase, so the Vitest thresholds
