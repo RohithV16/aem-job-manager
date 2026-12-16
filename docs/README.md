@@ -37,8 +37,6 @@ overview; everything here goes one level deeper.
   exists, and how to add a pattern.
 - [notifications.md](./notifications.md) — the one outbound pipeline: OSGi Slack/Teams URLs, email as
   the default channel, caps, queue behaviour and the refusal codes.
-- [bulk-recovery.md](./bulk-recovery.md) — chunked background recovery: endpoint, progress record,
-  cancellation and pod-recycle behaviour.
 - [shared-views.md](./shared-views.md) — filters in the URL, team views under `/conf`, and the RBAC on
   saving one.
 - [orphan-detection.md](./orphan-detection.md) — the instance heartbeat, the `ORPHAN` flag and its
@@ -57,7 +55,7 @@ overview; everything here goes one level deeper.
 ## API and consumers
 
 - [api.md](./api.md) — what each endpoint accepts and returns: parameters, status codes, error
-  codes, paging cursors, `207` bulk semantics and the `allowedActions` contract.
+  codes, paging cursors, single-job request semantics and the `allowedActions` contract.
 - [library-consumers.md](./library-consumers.md) — how another bundle depends on
   `io.github.rohithv16:aem-job-manager.core` and uses the exported `api` package instead of copying
   a format or a DTO.

@@ -9,12 +9,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Hourly purge of the console's own bookkeeping trees.
+ * Hourly purge of the console's own bookkeeping tree.
  *
- * <p>{@code ActionRequestStoreImpl} writes one node per {@code POST …/api/action} and
- * {@code BulkRecoveryServiceImpl} one per recovery batch; nothing read them after their windows, so
- * in a long-lived instance the trees only ever grew. The stores are the only places that know their
- * path and shape, so the sweep delegates to them rather than walking JCR here.</p>
+ * <p>{@code ActionRequestStoreImpl} writes one node per {@code POST …/api/action}; nothing read them
+ * after their windows, so in a long-lived instance the tree only ever grew. The store is the only
+ * place that knows its path and shape, so the sweep delegates to it rather than walking JCR here.</p>
  *
  * <p>Registered through the Sling Scheduler whiteboard with {@code runOn=SINGLE}, so one instance in
  * the cluster performs it. Scheduled at :15 past the hour, after the metrics sampler, so the two
@@ -26,7 +25,7 @@ import org.slf4j.LoggerFactory;
         // is silently never scheduled.
         "scheduler.concurrent:Boolean=false",
         "scheduler.runOn=SINGLE",
-        "scheduler.description=AEM Job Manager idempotency and batch record retention"
+        "scheduler.description=AEM Job Manager idempotency record retention"
 })
 public class RequestRetentionTask implements Runnable {
 
@@ -34,9 +33,6 @@ public class RequestRetentionTask implements Runnable {
 
     @Reference
     private ActionRequestStore store;
-
-    @Reference
-    private BulkRecoveryService bulk;
 
     @Reference
     private JobManagerSettings settings;
@@ -65,7 +61,7 @@ public class RequestRetentionTask implements Runnable {
             intent = audit != null && audit.append(new AuditEvent("RETENTION", "retention-task",
                     "system", null, null, "INTENT",
                     "Retention requested for idempotency records older than " + requestHours
-                            + " hour(s) and batch records older than " + auditDays + " day(s).",
+                            + " hour(s).",
                     null, null, 0L, metadata, System.currentTimeMillis()));
         } catch (RuntimeException exception) {
             LOG.warn("Retention intent audit failed", exception);
@@ -84,18 +80,6 @@ public class RequestRetentionTask implements Runnable {
             }
         } catch (RuntimeException exception) {
             LOG.warn("Idempotency retention failed", exception);
-        }
-        try {
-            // Batch progress is operational history, so it follows the audit window rather than the
-            // (much shorter) idempotency one.
-            long maxAgeMillis = auditDays * 86_400_000L;
-            int removed = bulk.purgeOlderThan(maxAgeMillis);
-            if (removed > 0) {
-                LOG.info("Batch retention removed {} record(s) older than {} day(s)",
-                        removed, auditDays);
-            }
-        } catch (RuntimeException exception) {
-            LOG.warn("Batch retention failed", exception);
         }
     }
 }

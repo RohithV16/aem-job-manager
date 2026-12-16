@@ -76,11 +76,6 @@ public class JobManagerSettings {
     private volatile String quarantinePath = "";
     private volatile String idempotencyPath = "";
     private volatile boolean allowOotbOperations;
-    private volatile int maxBulkActions = 25;
-    // T10.1: the background batch bound and its inter-chunk pause. Clamped at activation so a
-    // mistyped configuration cannot ask for a 10-million-job batch or a negative pause.
-    private volatile int bulkRecoveryMaxJobs = 2000;
-    private volatile int bulkRecoveryPauseMs = 250;
     private volatile boolean requireReason = true;
     private volatile int minReasonLength = 3;
     private volatile int auditRetentionDays = 90;
@@ -159,8 +154,6 @@ public class JobManagerSettings {
         quarantineRetentionDays = Math.max(1, config.quarantineRetentionDays());
         quarantinePath = trim(config.quarantinePath());
         idempotencyPath = trim(config.idempotencyPath());
-        bulkRecoveryMaxJobs = Math.clamp(config.bulkRecoveryMaxJobs(), 1, 10_000);
-        bulkRecoveryPauseMs = Math.clamp(config.bulkRecoveryPauseMs(), 0, 5_000);
         allowOotbOperations = config.allowOotbOperations();
         auditRetentionDays = Math.max(MIN_AUDIT_RETENTION_DAYS, config.auditRetentionDays());
         auditReadOperations = config.auditReadOperations();
@@ -371,11 +364,6 @@ public class JobManagerSettings {
     public String quarantinePath() { return quarantinePath; }
     public String idempotencyPath() { return idempotencyPath; }
     public boolean allowOotbOperations() { return allowOotbOperations; }
-    public int maxBulkActions() { return maxBulkActions; }
-    /** T10.1: the largest batch {@code POST /api/bulk} may start (clamped 1..10000). */
-    public int bulkRecoveryMaxJobs() { return bulkRecoveryMaxJobs; }
-    /** T10.1: the pause between chunks in milliseconds (clamped 0..5000). */
-    public int bulkRecoveryPauseMs() { return bulkRecoveryPauseMs; }
     public boolean requireReason() { return requireReason; }
     public int minReasonLength() { return minReasonLength; }
     public int auditRetentionDays() { return auditRetentionDays; }

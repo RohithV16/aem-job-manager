@@ -15,7 +15,7 @@ function meta(overrides: Partial<Meta> = {}): Meta {
       canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: true, writable: false,
     },
     topics: [], vendors: [], defaults: { scope: 'custom', limit: 100 },
-    limits: { maxLimit: 500, maxBulkActions: 25, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
+    limits: { maxLimit: 500, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
     features: {}, readOnlyMode: true, runModes: 'author',
     ...overrides,
   };

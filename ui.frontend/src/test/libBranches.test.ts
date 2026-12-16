@@ -15,13 +15,6 @@ import {
   stateRank,
 } from '../lib/format';
 import {
-  announceSelection,
-  actionMessage,
-  chunkIds,
-  readiness,
-  summarizeSelection,
-} from '../lib/selection';
-import {
   parseSavedViews,
   readSavedViews,
   saveView,
@@ -143,29 +136,6 @@ describe('format: values a payload may be missing', () => {
     expect(bucketNow(undefined, 30_000, 60_000)).toBe(60_000);
     expect(bucketNow('2026-12-11T09:00:05Z', 30_000)).toBe(Date.parse('2026-12-11T09:00:00Z'));
     expect(bucketNow('not-a-date', 1_000, 5_000)).toBe(5_000);
-  });
-});
-
-describe('selection: the paths an empty or blocked selection takes', () => {
-  it('treats a non-positive chunk size as one batch', () => {
-    expect(chunkIds(['a', 'b'], 0)).toEqual([['a', 'b']]);
-    expect(chunkIds([], 0)).toEqual([]);
-  });
-
-  it('reports an action with nothing to skip and names the first reason', () => {
-    const ready = readiness('REMOVE', [job()], [], capabilities);
-    expect(actionMessage(ready)).toBe('1 can be acted on');
-
-    const blocked = readiness('REMOVE', [], ['gone'], capabilities);
-    expect(actionMessage(blocked)).toContain('no longer visible');
-  });
-
-  it('counts orphaned ids in the live-region sentence without naming an action', () => {
-    const summary = summarizeSelection({ mode: 'explicit', ids: ['a', 'gone'] }, ['a'], 2);
-    expect(announceSelection(summary)).toContain('no longer visible');
-    expect(announceSelection(summary, 'REMOVE', readiness('REMOVE', [job()], ['gone'], capabilities)))
-      .toContain('1 actionable');
-    expect(summarizeSelection({ mode: 'explicit', ids: ['a'] }, ['a'], 1).selected).toBe(1);
   });
 });
 
@@ -603,7 +573,7 @@ describe('cursor, triage, columns, url and query edges', () => {
 
 
   it('restores a required column and reads a density that was never stored', () => {
-    expect(toggleColumn(['select', 'job', 'actions'], 'select')).toContain('select');
+    expect(toggleColumn(['status', 'job', 'actions'], 'job')).toContain('job');
     expect(readDensity('never-written')).toBe('comfortable');
   });
 

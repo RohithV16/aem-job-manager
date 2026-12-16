@@ -333,6 +333,8 @@ function TopicPicker({
   const toggle = (topic: string) => {
     onChange(selected.includes(topic) ? selected.filter((value) => value !== topic) : [...selected, topic]);
   };
+  const selectedTopic = selected.length === 1 ? topics.find((topic) => topic.topic === selected[0]) : undefined;
+  const selectedLabel = selected.length === 1 ? (selectedTopic?.label ?? selected[0]) : null;
 
   return (
     <div className="ajm-topic-picker ajm-field ajm-field--inline" ref={root}>
@@ -347,10 +349,18 @@ function TopicPicker({
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-labelledby="ajm-topics-label ajm-topics-value"
+        title={selected.length === 1 ? selected[0] : undefined}
         onClick={() => setOpen((value) => !value)}
       >
         <span className="ajm-field__value" id="ajm-topics-value">
-          {selected.length === 0 ? 'All topics' : selected.length === 1 ? topics.find((topic) => topic.topic === selected[0])?.label ?? selected[0] : `${selected.length} selected`}
+          {selected.length === 0 ? 'All topics' : selected.length === 1 ? (
+            <>
+              <span className="ajm-topic-picker__label">{selectedLabel}</span>
+              {selectedLabel !== selected[0] ? (
+                <span className="ajm-topic-picker__path ajm-mono">{selected[0]}</span>
+              ) : null}
+            </>
+          ) : `${selected.length} selected`}
         </span>
         <ChevronDown size={14} className="ajm-chevron" aria-hidden />
       </button>

@@ -148,7 +148,7 @@ com/other-vendor|other-operators
 The refusal is the same decision the console renders: `blockedReasons.TOPIC_NOT_PERMITTED` on the
 job. On `POST /api/action` an out-of-scope job is reported as `NOT_FOUND` with no state, identical to
 a missing job, so the write endpoint is not an existence oracle. Because the check lives in the one
-authorization path, a bulk request (or any other caller) cannot route around it.
+authorization path, any action request cannot route around it.
 
 ## Redacting sensitive job properties (Phase 9, Gap #5)
 
@@ -339,7 +339,7 @@ LogManager config when an access trail is needed.
 The response carries `X-AJM-Request-Id`, the id is present in the request MDC for the duration of
 the dispatch (and cleared in `finally`), and every audit row stamps it as `metadata.requestId` —
 action rows (`STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE`), `FORBIDDEN` refusals and the SIEM
-logger line. When the client sends `metadata.idempotencyKey` (bulk/action idempotency), it is
+logger line. When the client sends `metadata.idempotencyKey` (action idempotency), it is
 recorded alongside under that key.
 
 Client-supplied ids are accepted only as `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`; an unsafe value is
@@ -705,7 +705,7 @@ group name is whatever your deployment configured.
 
 The query and action bounds are fixed defaults in `JobManagerSettings` in this build, not OSGi
 settings: `defaultLimit=100`, `maxLimit=500`, `maxQueryLimit=1000`, `queryCacheSeconds=3`,
-`maxBulkActions=25`, `maxExportRows=5000`. Changing them requires a code change; check heap and
+`maxExportRows=5000`. Changing them requires a code change; check heap and
 response time first.
 
 ## Freeze procedure

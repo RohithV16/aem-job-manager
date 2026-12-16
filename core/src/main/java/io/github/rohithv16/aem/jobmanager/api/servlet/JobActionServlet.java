@@ -27,14 +27,13 @@ import java.io.IOException;
  * {"action":"STOP","jobIds":["..."],"reason":"...","dryRun":true,"requestId":"<uuid>"}
  * </pre>
  *
- * <p>Three shapes are possible, all with the same body parser:</p>
+ * <p>Every request carries exactly one job id; zero or multiple ids are refused with
+ * {@code 400 BULK_NOT_SUPPORTED}. Two shapes are possible, both with the same body parser:</p>
  * <ul>
- *   <li>{@code dryRun:true} → {@code 200} with an {@link JobDtos.ActionPlan}: per-item
+ *   <li>{@code dryRun:true} → {@code 200} with an {@link JobDtos.ActionPlan}: the item's
  *       {@code allowed}/{@code reason}, nothing written.</li>
- *   <li>an apply where every item was applied → {@code 200}, or {@code 202} when at least one stop
- *       is still {@code STOP_REQUESTED} (accepted but not yet observed).</li>
- *   <li>a mixed batch → {@code 207 Multi-Status} with per-item results and a
- *       {@code summary {applied, skipped, failed}}.</li>
+ *   <li>an apply → {@code 200}, or {@code 202} when a stop is still {@code STOP_REQUESTED}
+ *       (accepted but not yet observed).</li>
  * </ul>
  *
  * <p>A repeat POST with the same {@code requestId} returns the stored result with
@@ -81,6 +80,12 @@ public class JobActionServlet extends ApiServlet {
             if (actionRequest == null) {
                 throw ApiException.badRequest("The action payload is required.");
             }
+            if (actionRequest.jobIds() == null || actionRequest.jobIds().size() != 1
+                    || actionRequest.jobIds().get(0) == null
+                    || actionRequest.jobIds().get(0).isBlank()) {
+                throw new ApiException(400, "BULK_NOT_SUPPORTED",
+                        "One job per action request; bulk actions are not supported.");
+            }
             noStore(response);
             // F7.5: the request's identity, including both principals when impersonating.
             io.github.rohithv16.aem.jobmanager.security.Identity identity =
@@ -114,26 +119,13 @@ public class JobActionServlet extends ApiServlet {
     }
 
     /**
-     * 202 when anything is only <em>requested</em> (the client must keep polling), 207 when the batch
-     * is mixed, 200 otherwise (including a batch where nothing could be applied: the per-item
-     * reasons and {@code success:false} are the answer, and the old clients read them).
-     *
-     * <p>L4: the plan asks for 202 "when any item is only requested", so pending wins over 207. A
-     * mixed batch whose only non-applied items are {@code STOP_REQUESTED} used to answer 207 and a
-     * client keying on 202 for "keep polling" missed the signal.</p>
+     * 202 when the single stop is only <em>requested</em> (the client must keep polling), 200
+     * otherwise — including when nothing could be applied: the per-item reason and
+     * {@code success:false} are the answer.
      */
     static int status(JobDtos.ActionResponse response) {
-        int size = response.results() == null ? 0 : response.results().size();
-        int applied = response.summary() == null ? (response.success() ? size : 0)
-                : response.summary().applied();
         boolean pending = response.results() != null
                 && response.results().stream().anyMatch(JobDtos.ActionOutcome::pending);
-        if (applied > 0 && pending) {
-            return 202;
-        }
-        if (applied > 0 && applied < size) {
-            return 207;
-        }
-        return 200;
+        return pending ? 202 : 200;
     }
 }

@@ -112,7 +112,6 @@ public class MetaModel {
             body.put("vendors", vendors.list());
             body.put("defaults", Map.of("scope", settings.defaultScope(), "limit", defaultLimit));
             body.put("limits", Map.of("maxLimit", maxLimit,
-                    "maxBulkActions", settings.maxBulkActions(),
                     "maxExportRows", settings.maxExportRows(),
                     // The two numbers the dialogs used to hardcode (M9, H7). One rule, one source.
                     "minReasonLength", settings.minReasonLength(),

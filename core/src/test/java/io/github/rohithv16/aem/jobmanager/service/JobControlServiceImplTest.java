@@ -31,7 +31,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * C1 (a retry must never execute the batch twice) and H4 (a bulk stop must observe the batch once).
+ * C1 (a retry must never execute an action twice) and single-job stop observation.
  *
  * <p>These use an in-memory request store and a fake job manager, so they assert the contract the
  * review asked for rather than a JCR implementation detail.</p>
@@ -62,7 +62,6 @@ class JobControlServiceImplTest {
         when(settings.allowOotbOperations()).thenReturn(true);
         when(settings.requireReason()).thenReturn(false);
         when(settings.minReasonLength()).thenReturn(3);
-        when(settings.maxBulkActions()).thenReturn(100);
 
         TopicCatalog catalog = mock(TopicCatalog.class);
         when(catalog.isHidden(anyString())).thenReturn(false);
@@ -138,51 +137,20 @@ class JobControlServiceImplTest {
     }
 
     @Test
-    void aStaleClaimSkipsTheItemsAnEarlierAttemptAlreadyApplied() {
+    void aStaleClaimSkipsAJobAnEarlierAttemptAlreadyApplied() {
         store.claimGranted = true;
-        store.applied = new LinkedHashSet<>(List.of("job-a", "job-b"));
+        store.applied = new LinkedHashSet<>(List.of("job-1"));
         store.completeResult = true;
 
         JobDtos.ActionResponse response = service.execute(
-                request(List.of("job-a", "job-b", "job-c"), "8f14e45f-ea2f-4c1b-9c1a-2b3c4d5e6f71"),
+                request(List.of("job-1"), "8f14e45f-ea2f-4c1b-9c1a-2b3c4d5e6f71"),
                 admin(), context());
 
-        assertEquals(3, response.results().size());
-        // normalizeIds de-duplicates through a HashSet, so the batch order is not the input order.
-        Map<String, String> outcomes = new LinkedHashMap<>();
-        response.results().forEach(result -> outcomes.put(result.jobId(), result.outcome()));
-        assertEquals("ALREADY_APPLIED", outcomes.get("job-a"));
-        assertEquals("ALREADY_APPLIED", outcomes.get("job-b"));
-        assertEquals("STOPPED", outcomes.get("job-c"));
-        verify(jobManager, never()).stopJobById("job-a");
-        verify(jobManager, never()).stopJobById("job-b");
-        verify(jobManager).stopJobById("job-c");
-        verify(jobManager, never()).getJobById("job-a");
+        assertEquals(1, response.results().size());
+        assertEquals("ALREADY_APPLIED", response.results().get(0).outcome());
+        verify(jobManager, never()).stopJobById("job-1");
+        verify(jobManager, never()).getJobById("job-1");
         assertTrue(response.success(), "a replayed item is a success for the retry, not a failure");
-    }
-
-    @Test
-    void aTwentyFiveJobStopUsesOneObservationBudgetNotOnePerJob() {
-        List<String> ids = new ArrayList<>();
-        for (int index = 0; index < 25; index++) {
-            ids.add("job-" + index);
-        }
-        store.claimGranted = true;
-        store.completeResult = true;
-        // The fake consumer never acknowledges: every outcome must come from the single budget.
-        stopTakesEffect = false;
-
-        long started = System.nanoTime();
-        JobDtos.ActionResponse response = service.execute(
-                request(ids, "8f14e45f-ea2f-4c1b-9c1a-2b3c4d5e6f72"), admin(), context());
-        long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
-
-        assertEquals(25, response.results().size());
-        ids.forEach(id -> verify(jobManager).stopJobById(id));
-        // One 500 ms budget for the batch, not 25 x 500 ms = 12.5 s. Generous headroom for CI.
-        assertTrue(elapsedMs < 2_000L, "bulk stop took " + elapsedMs + " ms; the budget is per batch");
-        assertTrue(response.results().stream().allMatch(JobDtos.ActionOutcome::pending),
-                "every job is still active, so every outcome is STOP_REQUESTED");
     }
 
     // --- fixtures -------------------------------------------------------------------------------

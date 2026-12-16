@@ -10,7 +10,7 @@ import { defaultFilters, type Filters } from '../lib/urlState';
 import { capabilities } from './fixtures';
 
 /**
- * `JobsPage` on its own: selection, the confirm dialog and its dry-run plan, the segments, the
+ * `JobsPage` on its own: single-job actions, the confirm dialog and its dry-run plan, the segments, the
  * load-more footer, and the persisted preferences. The API module is mocked at its boundary, so
  * the hooks and the query cache are the real ones.
  */
@@ -83,7 +83,7 @@ function meta(over: Partial<Meta> = {}): Meta {
     topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' }],
     vendors: [{ id: 'acme', name: 'Acme Payments', slaMinutes: 60, topicPatterns: ['com/acme/*'] }],
     defaults: { scope: 'custom', limit: 100 },
-    limits: { maxLimit: 500, maxBulkActions: 25, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
+    limits: { maxLimit: 500, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
     features: { quarantine: true },
     readOnlyMode: false,
     runModes: 'author',
@@ -92,11 +92,8 @@ function meta(over: Partial<Meta> = {}): Meta {
 }
 
 const plan: ActionPlan = {
-  action: 'RETRY', dryRun: true, allowed: 1, blocked: 1,
-  items: [
-    { jobId: 'job-1', action: 'RETRY', allowed: true, reason: 'OK' },
-    { jobId: 'job-9', action: 'RETRY', allowed: false, reason: 'TERMINAL' },
-  ],
+  action: 'RETRY', dryRun: true, allowed: 1, blocked: 0,
+  items: [{ jobId: 'job-1', action: 'RETRY', allowed: true, reason: 'OK' }],
 };
 
 const actionResponse: ActionResponse = {
@@ -211,12 +208,10 @@ function renderPage(props: HarnessProps = {}) {
 
 const filters = () => JSON.parse(screen.getByTestId('filters').textContent ?? '{}') as Filters;
 
-/** The list has arrived: the skeleton has the same table role, so the select-all box is the signal. */
-const ready = () => screen.findByRole('checkbox', { name: 'Select all visible jobs' });
-/** The selection bar. Its buttons share their labels with the rows' own action buttons. */
-const bulkBar = () => screen.getByRole('group', { name: 'Selection actions' });
+/** The list has arrived once the loaded grid (not the skeleton table) is in the DOM. */
+const ready = () => screen.findByRole('grid', { name: 'Jobs' });
 
-describe('selecting rows', () => {
+describe('the KPI strip and its filters', () => {
   it('keeps the other state counts when one chip is selected', async () => {
     // Reported bug: selecting Failed reset Succeeded/Queued to 0 in the KPI strip, because the strip
     // was fed the filtered summary. The chips are facets — each must keep saying what selecting it
@@ -254,73 +249,23 @@ describe('selecting rows', () => {
     // The status filter itself is still reachable: it lives in the filter bar's chips.
     expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
   });
-
-  it('shows the bulk bar only once something is selected', async () => {
-    renderPage();
-    await ready();
-    expect(screen.queryByRole('group', { name: 'Selection actions' })).toBeNull();
-
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-    const bar = bulkBar();
-    expect(within(bar).getByText('3 selected')).toBeInTheDocument();
-    // Every action the role may take is offered with its eligible count.
-    expect(within(bar).getByRole('button', { name: /^Retry/ })).toHaveTextContent('3 of 3');
-    expect(within(bar).getByRole('button', { name: /^Remove/ })).toBeInTheDocument();
-  });
-
-  it('clears the selection from the bar and from the select-all box', async () => {
-    renderPage();
-    await ready();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-    expect(screen.getByRole('group', { name: 'Selection actions' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Clear selection/ }));
-    expect(screen.queryByRole('group', { name: 'Selection actions' })).toBeNull();
-    expect(screen.getByRole('checkbox', { name: 'Select all visible jobs' })).not.toBeChecked();
-  });
-
-  it('selects a single row from its own checkbox', async () => {
-    renderPage();
-    await ready();
-    const boxes = screen.getAllByRole('checkbox', { name: /^Select Payments Import/ });
-    fireEvent.click(boxes[0]);
-    expect(within(screen.getByRole('group', { name: 'Selection actions' })).getByText('1 selected')).toBeInTheDocument();
-  });
-
-  it('disables an action whose every selected row is ineligible', async () => {
-    // An ACTIVE job cannot be requeued or removed by this matrix.
-    jobsMock.mockResolvedValue(listResponse({
-      jobs: [job(1, { state: 'ACTIVE', terminal: false, allowedActions: ['STOP'], blockedReasons: { REMOVE: 'TERMINAL' } })],
-    }));
-    renderPage();
-    await ready();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-
-    const remove = within(bulkBar()).getByRole('button', { name: /^Remove/ });
-    expect(remove).toBeDisabled();
-    expect(remove).toHaveAttribute('title', expect.stringContaining('will be skipped'));
-  });
 });
 
 describe('the confirm dialog', () => {
   it('shows the server’s dry-run plan before anything is written', async () => {
     renderPage();
     await ready();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^Retry / })[0]);
 
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: /^Retry/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'Retry 3 jobs' });
-    // The plan is what the endpoint answered, including the row it would refuse.
+    const dialog = await screen.findByRole('dialog', { name: /^Retry “Payments Import 1” ·/ });
     await waitFor(() => expect(within(dialog).getByText(/1 job will be retried/)).toBeInTheDocument());
-    expect(within(dialog).getByText(/1 will be skipped/)).toBeInTheDocument();
-    expect(planAction).toHaveBeenCalledWith('RETRY', ['job-1', 'job-2', 'job-3'], undefined);
+    expect(planAction).toHaveBeenCalledWith('RETRY', ['job-1'], undefined);
   });
 
   it('will not submit without a reason of the server’s minimum length', async () => {
     renderPage();
     await ready();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: /^Retry/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^Retry / })[0]);
 
     const dialog = await screen.findByRole('dialog');
     const submit = within(dialog).getByRole('button', { name: 'Retry' });
@@ -330,31 +275,26 @@ describe('the confirm dialog', () => {
     expect(submit).toBeEnabled();
   });
 
-  it('submits the batch with the reason and the request id minted for the dialog', async () => {
+  it('submits one job with the reason and the request id minted for the dialog', async () => {
     renderPage();
     await ready();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: /^Retry/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^Retry / })[0]);
 
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'vendor incident' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }));
 
     await waitFor(() => expect(postAction).toHaveBeenCalledWith(
-      'RETRY', ['job-1', 'job-2', 'job-3'], 'vendor incident', undefined, { requestId: 'req-bulk' },
+      'RETRY', ['job-1'], 'vendor incident', undefined, { requestId: 'req-bulk' },
     ));
-    // The outcome outlives the dialog and the selection (M1).
-    const result = await screen.findByText('Retry finished');
-    expect(result.closest('[data-action-result]')).toHaveTextContent('1 applied');
-    expect(screen.queryByRole('group', { name: 'Selection actions' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('keeps the dialog open and reports a refused batch', async () => {
+  it('keeps the dialog open and reports a refused action', async () => {
     vi.mocked(postAction).mockRejectedValue(new Error('The queue is suspended.'));
     renderPage();
     await ready();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: /^Retry/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^Retry / })[0]);
 
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'vendor incident' } });
@@ -364,21 +304,10 @@ describe('the confirm dialog', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
-  it('opens from a row’s own action button, for that job only', async () => {
-    renderPage();
-    await ready();
-    fireEvent.click(screen.getAllByRole('button', { name: /^Retry / })[0]);
-
-    const dialog = await screen.findByRole('dialog', { name: /^Retry “Payments Import 1” ·/ });
-    expect(within(dialog).getByText(/Queue “Payments Import 1” for another attempt/)).toBeInTheDocument();
-    await waitFor(() => expect(planAction).toHaveBeenCalledWith('RETRY', ['job-1'], undefined));
-  });
-
   it('closes without submitting when the dialog is cancelled', async () => {
     renderPage();
     await ready();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: /^Remove/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^Retry / })[0]);
 
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -562,7 +491,7 @@ describe('the columns and density controls', () => {
   it('will not let a structural column be hidden', async () => {
     renderPage();
     await ready();
-    for (const label of ['Select', 'Status', 'Job', 'Actions']) {
+    for (const label of ['Status', 'Job', 'Actions']) {
       expect(screen.getByRole('checkbox', { name: label })).toBeDisabled();
     }
   });
@@ -596,54 +525,23 @@ describe('the columns and density controls', () => {
     const headerCols = () => [...screen.getByRole('grid', { name: 'Jobs' })
       .querySelectorAll('.ajm-table__header [role="columnheader"]')]
       .map((header) => header.getAttribute('data-col'));
-    expect(headerCols().slice(0, 4)).toEqual(['select', 'job', 'created', 'status']);
+    expect(headerCols().slice(0, 4)).toEqual(['job', 'created', 'status', 'topic']);
 
     fireEvent.click(screen.getByRole('button', { name: 'Move Status up' }));
-    await waitFor(() => expect(headerCols().slice(0, 4)).toEqual(['select', 'job', 'status', 'created']));
+    await waitFor(() => expect(headerCols().slice(0, 4)).toEqual(['job', 'status', 'created', 'topic']));
     const stored = JSON.parse(window.localStorage.getItem('ajm.instance-1.columns') ?? '[]') as string[];
     expect(stored.indexOf('status')).toBeLessThan(stored.indexOf('created'));
   });
 });
 
-describe('the selection bar', () => {
-  it('reserves its own row, so selecting a row cannot push the table down', async () => {
-    // F9: the bar used to be inserted between the filters and the table, moving the table — and the
-    // row just clicked — by ~77 px.
+describe('no bulk selection controls', () => {
+  it('renders no select column, checkbox or bulk bar', async () => {
     const { container } = renderPage();
     await ready();
-    const slot = container.querySelector('.ajm-bulkbar-slot') as HTMLElement;
-    expect(slot).toHaveAttribute('data-active', 'false');
-
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-    expect(slot).toHaveAttribute('data-active', 'true');
-    expect(slot.contains(bulkBar())).toBe(true);
-  });
-
-  it('states each skip count once, on the disclosure of the action it belongs to', async () => {
-    // F10: "3 selected · 3 will be skipped" above a disclosure about Retry said the same thing twice,
-    // and only one of them named the action.
-    jobsMock.mockResolvedValue(listResponse({
-      jobs: [
-        job(1),
-        job(2, { state: 'ACTIVE', terminal: false, allowedActions: ['STOP'], blockedReasons: {} }),
-      ],
-    }));
-    renderPage();
-    await ready();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-
-    const bar = bulkBar();
-    // Nothing to say beyond the per-button counts: no unnamed summary line.
-    expect(bar.querySelector('[data-selection-summary]')).toBeNull();
-    // One disclosure per action that would skip a row, each naming that action.
-    const labels: Record<string, string> = { STOP: 'Stop', RETRY: 'Retry', REQUEUE: 'Requeue', REMOVE: 'Remove' };
-    const disclosures = [...bar.querySelectorAll('[data-bulk-skipped]')];
-    expect(disclosures.map((node) => node.getAttribute('data-bulk-skipped')))
-      .toEqual(['STOP', 'RETRY', 'REQUEUE', 'REMOVE']);
-    disclosures.forEach((node) => {
-      const action = node.getAttribute('data-bulk-skipped') ?? '';
-      expect(node.textContent).toContain(`1 will be skipped for ${labels[action]}`);
-    });
+    expect(screen.queryByRole('checkbox', { name: /^Select/ })).toBeNull();
+    expect(container.querySelector('[data-col="select"]')).toBeNull();
+    expect(container.querySelector('.ajm-bulkbar-slot')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Selection actions' })).toBeNull();
   });
 });
 
@@ -768,9 +666,9 @@ describe('the list’s motion hooks', () => {
     await ready();
     const slot = slotOf(container);
 
-    // A selection is a render storm — and none of it may fade the rows the operator is reading.
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible jobs' }));
-    expect(await screen.findByRole('group', { name: 'Selection actions' })).toBeInTheDocument();
+    // Opening the action dialog is a render that is not a query change: the rows stay put.
+    fireEvent.click(screen.getAllByRole('button', { name: /^Retry / })[0]);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
 
     expect(slot).toHaveAttribute('data-settle', 'false');
   });

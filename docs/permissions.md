@@ -138,9 +138,9 @@ publish) that creates:
 - four service users: `aem-job-manager-read`, `-write`, `-audit` and `-retention`, under
   `/home/users/system/aem-job-manager/<name>`
 - the stores under `/var/aem-job-manager`: `/audit`, `/metrics`, `/requests`, `/elevation`,
-  `/bulk`, `/quarantine`, `/instances`, plus the shared-view store `/conf/aem-job-manager/views`.
+  `/quarantine`, `/instances`, plus the shared-view store `/conf/aem-job-manager/views`.
   `/quarantine` holds the captured failure evidence; `/requests` holds only the action idempotency
-  records; `/bulk` holds background recovery batch records; `/conf/aem-job-manager/views` holds
+  records; `/conf/aem-job-manager/views` holds
   team-wide saved views
 - the ownership root `/conf/aem-job-manager/ownership`
 - `deny jcr:read` for `everyone` on `/apps/aem-job-manager`, then `allow jcr:read` for `everyone`
@@ -193,8 +193,8 @@ path, and the shipped repoinit gives each the minimum paths it needs:
 
 | Subservice | Used by | Can | Cannot |
 | --- | --- | --- | --- |
-| `aem-job-manager-read` | ownership and deployment profiles; readiness; the instance view | read `/conf/aem-job-manager`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances` | read the audit, requests, bulk, elevation or metrics trees; write anything |
-| `aem-job-manager-write` | quarantine, request store, bulk recovery, elevation record, metrics, instance registration, shared views | read/write `requests`, `bulk`, `elevation`, `quarantine`, `metrics`, `instances` and `/conf/aem-job-manager/views` (`jcr:write` + `jcr:nodeTypeManagement`, which Oak needs to create a node under a `sling:Folder`) | read or write the audit tree |
+| `aem-job-manager-read` | ownership and deployment profiles; readiness; the instance view | read `/conf/aem-job-manager`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances` | read the audit, requests, elevation or metrics trees; write anything |
+| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration, shared views | read/write `requests`, `elevation`, `quarantine`, `metrics`, `instances` and `/conf/aem-job-manager/views` (`jcr:write` + `jcr:nodeTypeManagement`, which Oak needs to create a node under a `sling:Folder`) | read or write the audit tree |
 | `aem-job-manager-audit` | appending an audit record | read, add child, node-type management and modify-properties on `/var/aem-job-manager/audit` | delete a node anywhere in the audit tree (`jcr:removeNode`/`jcr:removeChildNodes` denied), and reach any other path |
 | `aem-job-manager-retention` | the nightly retention task and the manual purge | `jcr:write` on the audit tree | append an audit record on the normal path (it is not used by `AuditServiceImpl.record`) |
 

@@ -81,7 +81,7 @@
   /* The row height the density control writes; the virtualizer measures the result. */
   --ajm-row-h: 3.5rem;
 
-  /* A surface that floats over the page (the selection bar): the console's one elevation above
+  /* A surface that floats over the page (an overlay): the console's one elevation above
      `--ajm-shadow`, which is a hairline. */
   --ajm-shadow-raised: 0 8px 28px rgb(16 24 40 / 18%);
 
@@ -124,8 +124,8 @@
   line-height: 1.45;
   font-feature-settings: "tnum" 1, "cv05" 1;
   -webkit-font-smoothing: antialiased;
-  /* The rail's own width, so a viewport-fixed overlay can still line up with the content column
-     (the selection bar). `:has()` reads the rail's state; a shell without a rail owns the page. */
+  /* The rail's own width, so a viewport-fixed overlay can still line up with the content column.
+     `:has()` reads the rail's state; a shell without a rail owns the page. */
   --ajm-rail-w: 200px;
 }
 
@@ -442,7 +442,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
      selects beside it. */
   display: flex;
   flex-direction: row;
-  align-items: center;
+  align-items: flex-start;
   gap: 7px;
   min-width: 180px;
   max-width: 280px;
@@ -484,10 +484,28 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-field__value {
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
   font-size: var(--ajm-fs-sm);
+  line-height: 1.3;
+}
+
+.ajm-topic-picker .ajm-field__value {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ajm-topic-picker__label {
+  font-weight: 550;
+}
+
+.ajm-topic-picker__path {
+  color: var(--ajm-faint);
+  font-size: var(--ajm-fs-2xs);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .ajm-field input,
@@ -836,15 +854,18 @@ html:has(.ajm-shell--dark) .ajm-portal {
   font-weight: 550;
 }
 
+.ajm-popover__option > span:last-child {
+  flex: 1;
+  min-width: 0;
+}
+
 .ajm-popover__option small {
   display: block;
   color: var(--ajm-faint);
   font-family: var(--ajm-mono);
   font-size: var(--ajm-fs-2xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 240px;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .ajm-checkbox {
@@ -1274,10 +1295,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
   background: var(--ajm-surface-2);
 }
 
-.ajm-table__row--selected {
-  background: var(--ajm-accent-soft);
-}
-
 /* F4.4: the one-shot tint is coloured by the state the row just moved into. */
 .ajm-table__row { --ajm-changed-tint: var(--ajm-accent); }
 .ajm-table__row[data-changed-state="FAILED"] { --ajm-changed-tint: var(--ajm-danger); }
@@ -1373,47 +1390,21 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-table__topic strong {
   font-weight: 550;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .ajm-table__topic span {
   color: var(--ajm-faint);
   font-size: var(--ajm-fs-2xs);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .ajm-table__actions {
   display: flex;
   justify-content: flex-end;
   gap: 1px;
-}
-
-/* F18: the checkbox's hit area. The track is 40 px (see `lib/columns.ts`); inside it the label —
-   not the 16 px box — is what the pointer hits, in a row that is 44–56 px tall. The geometry also
-   lives inline on the label in JobTable today; the rule below is the same geometry in one place, so
-   removing that `style` object (JobTable.tsx:493-500) changes nothing. */
-.ajm-table__select {
-  display: flex;
-  align-items: stretch;
-  min-width: 0;
-}
-
-.ajm-table__select-hit {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 40px;
-  margin: 0;
-  cursor: pointer;
-}
-
-/* The header band is 32 px tall, so the select-all's padded hit area fills the cell (40 × 31)
-   rather than reserving the row's 40 px, which would overhang the sticky header. */
-.ajm-table__header .ajm-table__select-hit {
-  min-height: 24px;
-  height: 100%;
 }
 
 /* F6/F7: ages and durations are figures, not prose: tabular, and quieter than the topic they
@@ -1439,12 +1430,17 @@ html:has(.ajm-shell--dark) .ajm-portal {
    is longer than the track. Rows are measured by the virtualizer, so a wrapped row grows. */
 .ajm-table__row > [data-col="topic"] {
   min-width: 0;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
   white-space: normal;
 }
 
 .ajm-table__row > [data-col="topic"] > .ajm-mono {
   display: block;
+  overflow: visible;
   overflow-wrap: anywhere;
+  text-overflow: clip;
   white-space: normal;
 }
 
@@ -1668,87 +1664,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
   font-weight: 600;
 }
 
-/* Bulk bar ---------------------------------------------------------------- */
-
-.ajm-bulkbar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 9px;
-  border: 1px solid color-mix(in srgb, var(--ajm-accent) 30%, var(--ajm-border));
-  border-radius: 6px;
-  background: var(--ajm-accent-soft);
-  font-size: var(--ajm-fs-xs);
-  flex-wrap: wrap;
-}
-
-.ajm-bulkbar strong {
-  color: var(--ajm-accent);
-}
-
-/* M1: the last batch's outcome outlives the selection bar. Neutral, so it does not read as
-   another call to action. */
-.ajm-bulkbar--result {
-  border-color: var(--ajm-border);
-  background: var(--ajm-surface-2, var(--ajm-surface));
-}
-
-.ajm-bulkbar--result strong {
-  color: var(--ajm-text);
-}
-
-/* Bulk action buttons sit on the tinted selection bar, where a transparent "ghost" button read as
-   plain text — an enabled Stop looked disabled and only hover hinted it was clickable. Give enabled
-   actions a real control surface, disabled ones no affordance, and REMOVE its danger tone only
-   while it can actually run. */
-.ajm-bulkbar [data-bulk-action] {
-  background: var(--ajm-surface);
-  border-color: var(--ajm-border);
-  color: var(--ajm-text);
-}
-
-.ajm-bulkbar [data-bulk-action]:hover:not(:disabled) {
-  background: var(--ajm-surface-3);
-  border-color: var(--ajm-border-strong);
-  color: var(--ajm-text);
-}
-
-.ajm-bulkbar [data-bulk-action="REMOVE"]:not(:disabled) {
-  background: color-mix(in srgb, var(--ajm-danger) 8%, var(--ajm-surface));
-  border-color: color-mix(in srgb, var(--ajm-danger) 40%, var(--ajm-border));
-  color: var(--ajm-danger);
-}
-
-.ajm-bulkbar [data-bulk-action="REMOVE"]:hover:not(:disabled) {
-  background: var(--ajm-danger-soft);
-  border-color: color-mix(in srgb, var(--ajm-danger) 55%, var(--ajm-border));
-}
-
-.ajm-bulkbar [data-bulk-action]:disabled {
-  background: transparent;
-  border-color: transparent;
-  color: var(--ajm-muted);
-}
-
-.ajm-bulkbar [data-bulk-action]:disabled .ajm-bulkbar__count {
-  background: color-mix(in srgb, var(--ajm-muted) 14%, transparent);
-  color: var(--ajm-muted);
-}
-
-/* The eligibility count inside a bulk button: "Stop 3 of 5". */
-.ajm-bulkbar__count {
-  margin-left: 6px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ajm-accent) 14%, transparent);
-  font-size: var(--ajm-fs-2xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.ajm-bulkbar__count:empty {
-  display: none;
-}
-
 /* Job log and properties -------------------------------------------------- */
 
 .ajm-logbox {
@@ -1854,6 +1769,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-modal__body h2 {
   font-size: var(--ajm-fs-md);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .ajm-modal__body p {
@@ -2324,6 +2240,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   font-size: var(--ajm-fs-xl);
   letter-spacing: -0.01em;
   line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .ajm-jobdetail__topic {
@@ -2331,6 +2248,8 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: var(--ajm-muted);
   font-size: var(--ajm-fs-xs);
   overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
 }
 
 .ajm-jobdetail__id {
@@ -2821,8 +2740,8 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 /* One entrance for everything that appears *in place*: the distance is a token that the rule owning
-   the element sets (`--ajm-lift`), so the family well travels 2 px, a chip 4 px and the floating
-   selection bar 8 px — each explained by where it sits. Opacity + translate only: no `height`, so
+   the element sets (`--ajm-lift`), so the family well travels 2 px and a chip 4 px — each explained
+   by where it sits. Opacity + translate only: no `height`, so
    nothing below the element is pushed while it arrives. */
 @keyframes ajm-lift-in {
   from { opacity: 0; transform: translateY(var(--ajm-lift, var(--ajm-d-1))); }
@@ -2996,15 +2915,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
     animation: ajm-lift-in var(--ajm-t-slow) var(--ajm-ease);
   }
 
-  /* The selection bar is a fixed overlay (see `.ajm-bulkbar-slot`): it rises 8 px into place. It
-     has no exit — clearing the selection unmounts it, and inventing a fade for an element React has
-     already removed would mean keeping dead state alive; the disappearance *is* the acknowledgement.
-   */
-  .ajm-bulkbar-slot[data-active='true'] > .ajm-bulkbar {
-    --ajm-lift: calc(var(--ajm-d-2) + var(--ajm-d-1));
-    animation: ajm-lift-in var(--ajm-t-base) var(--ajm-ease-out);
-  }
-
   /* The applied view's name, mounted when a view is applied: 4 px and a fade, so the chip reads as
      arriving next to the list it describes instead of blinking into a reserved slot. */
   .ajm-view-chip {
@@ -3079,7 +2989,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   margin: 8px 0;
 }
 
-/* Same box as the table's row checkboxes: one checkbox size in the console. */
+/* One checkbox size in the console. */
 .ajm-toggle input[type="checkbox"] {
   width: 16px;
   height: 16px;
@@ -3415,92 +3325,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-table--jobs:focus-visible {
   outline: 2px solid var(--ajm-accent);
   outline-offset: 2px;
-}
-
-/* Honest selection (F3.5) -------------------------------------------------- */
-
-/* F9: the bar is an overlay, not a row in the flow.
-   It used to be inserted above the table, which pushed the table — and the row that had just been
-   clicked — 67 px down under the cursor, so the second click landed somewhere else. Reserving the
-   space in the flow fixed the jump but left a 68 px empty band between the filters and the list
-   heading that read as a layout bug. The slot therefore keeps no height at all, and the bar floats
-   at the bottom of the viewport while a selection exists: nothing moves, at any width, and the empty
-   band is gone. */
-.ajm-bulkbar-slot {
-  position: relative;
-  display: block;
-  height: 0;
-}
-
-.ajm-bulkbar-slot[data-active="true"] > .ajm-bulkbar {
-  position: fixed;
-  /* The content column, not the viewport: `left` clears the rail, and `margin: auto` centres the
-     bar in what is left. A viewport-centred bar sat over the rail's edge at 1440. */
-  left: calc(var(--ajm-rail-w, 0px) + 16px);
-  right: 16px;
-  bottom: 16px;
-  z-index: 25;
-  max-width: 900px;
-  margin: 0 auto;
-  /* A phone-width bar can wrap to 140 px; past half the viewport it scrolls instead of covering the
-     page it floats over. */
-  max-height: calc(50vh - 32px);
-  overflow-y: auto;
-  box-shadow: var(--ajm-shadow-raised);
-}
-
-.ajm-bulkbar__summary {
-  color: var(--ajm-muted);
-  font-size: var(--ajm-fs-xs);
-}
-
-/* F10: one disclosure per action that would skip rows, on the bar's own second line. It wraps
-   rather than scrolling sideways: the bar floats (see `.ajm-bulkbar-slot` above), so a second line
-   grows the bar upward and never moves a row. */
-.ajm-bulkbar__skips {
-  display: flex;
-  flex: 1 1 100%;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.ajm-bulkbar__skip {
-  color: var(--ajm-muted);
-  font-size: var(--ajm-fs-xs);
-}
-
-.ajm-bulkbar__skip > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-  color: var(--ajm-warning);
-  list-style: none;
-}
-
-.ajm-bulkbar__skip > summary::-webkit-details-marker {
-  display: none;
-}
-
-.ajm-bulkbar__skip > summary::marker {
-  content: "";
-}
-
-.ajm-bulkbar__skip > summary:focus-visible {
-  outline: 2px solid var(--ajm-accent);
-  outline-offset: 2px;
-  border-radius: 3px;
-}
-
-.ajm-bulkbar__skip ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
-  display: grid;
-  gap: 2px;
-}
-
-.ajm-bulkbar__skip code {
-  color: var(--ajm-text);
 }
 
 .ajm-palette-backdrop {
@@ -3901,7 +3725,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   outline-offset: 1px;
 }
 
-/* One checkbox size in the console (see the table's own rows). */
+/* One checkbox size in the console. */
 .ajm-tablesettings__option input {
   width: 16px;
   height: 16px;
@@ -3910,7 +3734,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 /* Below ~900 px the row becomes a two-line card.
-   Line 1: topic + job id (with the checkbox and the row actions).
+   Line 1: topic + job id (with the row actions).
    Line 2: state, queue, updated, retries (and progress, when it is shown).
    The column header row is hidden, but `role="table"`/`role="row"`/`role="cell"` and a
    per-cell `aria-label` remain, so a screen reader still hears "Status: FAILED".
@@ -3945,22 +3769,19 @@ html:has(.ajm-shell--dark) .ajm-portal {
     height: 0;
   }
 
-  .ajm-table__row [data-col="select"] { order: 0; flex: 0 0 40px; align-self: start; }
   .ajm-table__row [data-col="job"] {
     order: 1;
     flex: 1 1 60%;
     min-width: 0;
-    /* Line 1 is topic *and* id, side by side: two stacked lines would make the
-       "two-line card" three lines. The id truncates before the topic does. */
+    /* Line 1 is topic *and* id, side by side; both wrap rather than truncate. */
     flex-direction: row;
     align-items: baseline;
     gap: 8px;
   }
 
   .ajm-table__row [data-col="job"] span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
   .ajm-table__row [data-col="actions"] { order: 2; flex: 0 0 auto; margin-left: auto; }
   .ajm-table__row [data-col="status"] { order: 4; flex: 0 0 auto; }
@@ -4006,11 +3827,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
   .ajm-table__row {
     border-bottom: 1px solid CanvasText;
-  }
-
-  .ajm-table__row--selected {
-    outline: 2px solid Highlight;
-    outline-offset: -2px;
   }
 
   .ajm-pill,

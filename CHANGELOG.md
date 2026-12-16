@@ -29,10 +29,11 @@ the product: `core`, `ui.apps`, `ui.config`, `ui.frontend`, `all`, plus `docs/` 
 - **Release:** the GitHub Release now attaches the core jar beside the all zip
   (`SHA256SUMS` covers both), matching Maven Central.
 
-### Fixed — console feedback pass: topics, job links, bulk actions and stop observation
+### Fixed — console feedback pass: topics, job links and stop observation
 
-- **The Topic column wraps the full raw path** instead of ellipsising it, so long topics such as
-  `com/rohithaem/demo/hang` stay readable in every track width; the virtualizer remeasures the row.
+- **Topic names wrap instead of truncating** across the table (labels and raw paths), job detail,
+  confirmation dialog, scheduled/parked rows and the filter topic picker (which now shows both the
+  topic label and full raw path). Card mode and compact density wrap the same way.
 - **`?job=` links keep slashes readable** (`?job=2026/12/15/…`, not `%2F`) while query delimiters
   (`+`, `&`, `=`, `#`, spaces) and the API request URLs remain percent-encoded. Old `%2F` links are
   normalised on load.
@@ -44,13 +45,21 @@ the product: `core`, `ui.apps`, `ui.config`, `ui.frontend`, `all`, plus `docs/` 
   observation window and reports `STOPPED` (or the terminal state) once the job reappears.
 - **The row Stop quick action uses an `OctagonX` icon** instead of the square icon that looked
   like a second selection checkbox.
-- **Bulk action buttons show clear enabled/disabled/hover states** on the selection bar: enabled
-  actions have a visible surface and border, disabled actions are muted with no border, and REMOVE
-  keeps its danger tone only while it can run.
 - **`ui.config` defines `topicPrefixes`** so the custom application-job scope ships with the
   configuration package instead of only existing in a local OSGi config.
 - **Docs updated** (`docs/api.md`, `docs/operations.md`, `docs/shared-views.md`) and tests added for
   the access-log level, transient stop miss, readable job URLs and the new UI states.
+
+### Removed — bulk job operations; actions are single-job only
+
+- Removed the Jobs table's selection column, checkboxes, select-all, selection bar, skip
+  disclosures and background bulk-recovery UI/helpers. Single-job row quick actions (Stop, Retry,
+  Open details) and no row checkboxes remain.
+- **`POST /api/action` accepts exactly one job id**; zero, blank or multiple ids are refused with
+  `400 BULK_NOT_SUPPORTED`. The `/api/bulk` servlet and service, bulk DTOs, bulk config/meta
+  settings, content/component nodes and `/var/aem-job-manager/bulk` repoinit path/ACLs are removed.
+- Single-job actions keep the dry-run plan, required reason, confirmation, `requestId` replay and
+  audit trail.
 
 ### Changed — Maven now enforces the frontend coverage ratchet
 

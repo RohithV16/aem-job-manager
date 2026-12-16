@@ -17,14 +17,14 @@ IIFE bundle that ships inside an AEM clientlib.
 | `src/api/types.ts` | The TypeScript mirror of `JobDtos` — interfaces consumed by the contract fixture | Renames here fail `src/test/dtoContract.test.ts` |
 | `src/api/mock.ts` | Hand-written responses used when the URL has `?mock` | Development only: `?mock` is gated on `import.meta.env.DEV` and the module is tree-shaken from a production bundle |
 | `src/hooks.ts` | **All** query and mutation hooks, in one file (there is no `hooks/` directory) | Query keys, polling policies, poll timeouts/backoff and invalidation all live here |
-| `src/lib/*` | Pure logic, one concern per module: `route`, `urlState`, `views`, `motion`, `columns`, `bulk`, `elevation`, `format`, `cursor`, `selection`, `palette`, `actions`, `storage`, `announce`, `clipboard`, `keyboard`, `observability`, `rowmarks`, `topology`, `query`, `filters`, `useDismissDetails`, `useMenuPlacement`, `useInertBackground`, `statusStore` | Behaviour suites live under `src/test/` |
+| `src/lib/*` | Pure logic, one concern per module: `route`, `urlState`, `views`, `motion`, `columns`, `elevation`, `format`, `cursor`, `palette`, `actions`, `storage`, `announce`, `clipboard`, `keyboard`, `observability`, `rowmarks`, `topology`, `query`, `filters`, `useDismissDetails`, `useMenuPlacement`, `useInertBackground`, `statusStore` | Behaviour suites live under `src/test/` |
 | `src/components/*` | One component per file, `.ajm-` class names | `App.tsx` composes the shell: `Sidebar` (navigation and counts; Admin and Audit are admin-only), `Topbar` (preferences, writes, static signed-in identity chip — no saved views menu), the page (`JobsPage`, `AuditView`, `AboutView`, `AdminView`, which owns saved views under its admin-only settings); `JobsPage` mounts `JobDetailDialog` around `JobDetailPage` for the popup |
 | `src/styles.css` | The single stylesheet, tokens included | 5.0k lines |
 | `src/test/*` | Vitest suites, `setup.ts`, `fixtures.ts`, `apiClientMock.ts` | See [testing.md](./testing.md) |
 
 `src/lib` is where logic goes, `src/components` is where it is rendered. A piece of behaviour that a
 test should be able to call without React belongs in `lib/`: this is why `columns.ts` owns the grid
-template, `bulk.ts` owns batch-status merging and `query.ts` owns the single `Filters` →
+template and `query.ts` owns the single `Filters` →
 `JobQueryParams` mapping.
 
 ## Data flow
@@ -330,8 +330,7 @@ above can be seen or captured.
 Every dropdown trigger ends in the same glyph — lucide's `ChevronDown` at 14 px in `--ajm-muted` —
 and it flips while the panel it owns is open (`details[open] > summary .ajm-chevron`,
 `[aria-expanded='true'] .ajm-chevron`). That covers the topbar menu (`Preferences`),
-`Columns & density`, the job detail's `More actions`, the bulk-skip disclosure and the multi-select
-`Topics` trigger, plus the three filter `<select>`s (Scope, Window, Sort), which now carry the same
+`Columns & density`, the job detail's `More actions` and the `Topics` trigger, plus the three filter `<select>`s (Scope, Window, Sort), which now carry the same
 inline `ChevronDown` inside `.ajm-field__control--select`. Native `<select>`s cannot hold a
 pseudo-element, so they get `appearance: none` and the same glyph from the component.
 

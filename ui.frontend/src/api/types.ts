@@ -419,7 +419,6 @@ export interface Meta {
   defaults: { scope: string; limit: number };
   limits: {
     maxLimit: number;
-    maxBulkActions: number;
     maxExportRows: number;
     /** The server's reason rule, so the dialog does not hardcode 3 (M9). */
     minReasonLength: number;
@@ -474,33 +473,11 @@ export interface ActionOutcome {
   pending?: boolean;
 }
 
-/** Per-batch tally; `applied + skipped + failed === results.length`. */
+/** Per-request tally; with one job per request this is always one applied, skipped or failed. */
 export interface ActionSummary {
   applied: number;
   skipped: number;
   failed: number;
-}
-
-/**
- * T10.2: a background recovery batch (`POST /api/bulk`).
- *
- * `processed` counts the jobs the chunks have reported on; `applied + skipped + failed` partition
- * it. A batch abandoned by a pod recycle stays `RUNNING` with its last honest counts — nothing
- * resumes it, so start a new batch for the remainder.
- */
-export interface BulkStatus {
-  id: string;
-  action: string;
-  status: 'QUEUED' | 'RUNNING' | 'DONE' | 'CANCELLED' | 'FAILED' | 'ABANDONED';
-  total: number;
-  processed: number;
-  applied: number;
-  skipped: number;
-  failed: number;
-  createdBy: string;
-  createdAt: number;
-  finishedAt?: number | null;
-  message?: string | null;
 }
 
 export interface ActionResponse {

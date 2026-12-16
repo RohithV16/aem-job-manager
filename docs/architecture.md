@@ -16,7 +16,6 @@ Browser
                     ├── JobActionPolicy  ──► one verdict for button, API and executor
                     ├── JobQueryService  ──► Sling JobManager.findJobs
                     ├── JobControlService ──► JobManager.stop/retry/remove + addJob
-                    ├── BulkRecoveryService ──► chunked background recovery
                     ├── ActionRequestStore ──► /var/aem-job-manager/requests
                     ├── SharedViewStore  ──► /conf/aem-job-manager/views
                     ├── QuarantineService ──► /var/aem-job-manager/quarantine
@@ -39,7 +38,6 @@ Browser
 | [03-authorization.drawio](diagrams/03-authorization.drawio) | the single write-authorization decision and every deny code |
 | [04-elevation.drawio](diagrams/04-elevation.drawio) | the per-user break-glass grant lifecycle |
 | [05-audit-retention.drawio](diagrams/05-audit-retention.drawio) | append, forward to a SIEM, retention purge |
-| [06-bulk-recovery.drawio](diagrams/06-bulk-recovery.drawio) | a chunked recovery batch, its re-authorization and cancel |
 
 ![Runtime architecture](diagrams/01-architecture.png)
 
@@ -127,7 +125,6 @@ All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound
 | `action` | POST | resource-type servlet |
 | `elevation` | POST / DELETE | resource-type servlet (per-user grant / revoke) |
 | `views` | GET / POST / DELETE | resource-type servlet (shared saved views; `.json` extension) |
-| `bulk` | GET / POST / DELETE | resource-type servlet (background recovery: start / status / cancel) |
 
 Every endpoint is implemented. The earlier "Phase 2 in progress" note is obsolete: `quarantine`
 (F2.5) and `scheduled` (F2.6) are part of the shipped surface and covered by the servlet harness and
@@ -153,8 +150,8 @@ unit tests.
    it claims `requestId` in `ActionRequestStore`, writes an `INTENT` audit record, performs the Sling
    operation, re-reads the job for stop outcomes, writes the `OK`/`FORBIDDEN` record and completes
    the request store with the serialised response.
-7. A mixed batch answers `207`; a batch that was applied but still has a pending stop answers `202`;
-   a replayed `requestId` returns the stored response with `replayed: true`.
+7. A stop that is still pending answers `202`; a replayed `requestId` returns the stored response with
+   `replayed: true`.
 8. Every response is `Cache-Control: no-store`, so the browser never caches job data. Identical
    list queries are memoised inside the bundle for `queryCacheSeconds`.
 
@@ -180,8 +177,8 @@ Reads and actions run on the caller's resource resolver. The service side is spl
 
 | Subservice | Used by | Cannot |
 | --- | --- | --- |
-| `aem-job-manager-read` | ownership, deployment profile, readiness, instances | read the audit, requests, elevation, metrics or bulk trees; write anything |
-| `aem-job-manager-write` | quarantine, request store, elevation record, views, bulk progress, metrics, instance registration | read or write the audit tree |
+| `aem-job-manager-read` | ownership, deployment profile, readiness, instances | read the audit, requests, elevation or metrics trees; write anything |
+| `aem-job-manager-write` | quarantine, request store, elevation record, views, metrics, instance registration | read or write the audit tree |
 | `aem-job-manager-audit` | appending an audit record | delete a node anywhere in the audit tree |
 | `aem-job-manager-retention` | nightly retention purge | append a record on the normal path |
 

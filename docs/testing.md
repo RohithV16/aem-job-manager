@@ -307,7 +307,7 @@ vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClient
 import — it has to `await import(...)` the shared module itself. That is the whole reason for the
 async form; writing `vi.mock('../api/client', () => apiClientMock())` fails with an uninitialised
 binding. The options exist because three suites need a different `apiBase`, two need a fixed
-`auditCsvUrl`, and the bulk-action suites pin `newRequestId`.
+`auditCsvUrl`, and the page/action suites pin `newRequestId`.
 
 Mock at the client boundary, never at the hook boundary: `hooks.test.tsx` and the page suites keep the
 real TanStack Query cache, so what the test proves is the query behaviour (polling, invalidation,

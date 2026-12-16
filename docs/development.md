@@ -327,7 +327,7 @@ gives a 404, not a build failure.
    "jackson", extensions = "json")`), or a servlet bound with `sling.servlet.resourceTypes` for a
    write. `sling.servlet.paths` fails `ArchitectureRulesTest`.
 
-Seven resource types (`list`, `detail`, `elevation`, `quarantine`, `scheduled`, `views`, `bulk`)
+Six resource types (`list`, `detail`, `elevation`, `quarantine`, `scheduled`, `views`)
 also carry a hidden `cq:Component` node under `components/api/<name>`. It is not what answers the
 request — the exporter or servlet is — so treat it as optional metadata, not a wiring step.
 

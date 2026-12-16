@@ -76,9 +76,6 @@ class JobManagerSettingsTest {
         assertEquals(24, settings.requestRetentionHours());
         assertEquals("/var/aem-job-manager/quarantine", settings.quarantinePath());
         assertEquals("/var/aem-job-manager/requests", settings.idempotencyPath());
-        assertEquals(25, settings.maxBulkActions());
-        assertEquals(2000, settings.bulkRecoveryMaxJobs());
-        assertEquals(250, settings.bulkRecoveryPauseMs());
         assertEquals(3, settings.minReasonLength());
         assertFalse(settings.auditReadOperations());
         assertTrue(settings.auditExports());

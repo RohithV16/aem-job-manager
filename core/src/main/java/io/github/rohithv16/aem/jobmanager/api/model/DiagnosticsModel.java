@@ -288,7 +288,6 @@ public class DiagnosticsModel {
         bounds.put("maxQueryLimit", settings.maxQueryLimit());
         bounds.put("maxLimit", settings.maxLimit());
         bounds.put("defaultLimit", settings.defaultLimit());
-        bounds.put("maxBulkActions", settings.maxBulkActions());
         bounds.put("maxExportRows", settings.maxExportRows());
         bounds.put("scheduleHorizonDays", settings.scheduleHorizonDays());
         bounds.put("maxElevationMinutes", settings.maxElevationMinutes());

@@ -556,7 +556,7 @@ describe('the rolling job window', () => {
   });
 });
 
-describe('shared views and background bulk recovery', () => {
+describe('shared views', () => {
   function stubWrite(write: (url: string, init: RequestInit) => Response, token = 'tok-1') {
     fetchMock.mockImplementation(async (input: string, init: RequestInit) => {
       if (String(input) === CSRF_URL) return json({ token });
@@ -586,33 +586,6 @@ describe('shared views and background bulk recovery', () => {
     expect(callUrl(2)).toBe(`${api.apiBase}/views.json?id=v%201`);
     expect(callInit(2).method).toBe('DELETE');
   });
-
-  it('starts, polls and cancels a background bulk batch', async () => {
-    stubWrite(() => json({ id: 'batch-1', status: 'QUEUED' }));
-    const api = await loadClient();
-
-    await api.startBulk('RETRY', ['job-1', 'job-2'], 'vendor incident', 'req-1');
-    expect(callUrl(1)).toBe(`${api.apiBase}/bulk`);
-    expect(callInit(1).method).toBe('POST');
-    expect(bodyOf(1)).toEqual({
-      action: 'RETRY', jobIds: ['job-1', 'job-2'], reason: 'vendor incident', requestId: 'req-1',
-    });
-
-    fetchMock.mockResolvedValueOnce(json({ id: 'batch-1', status: 'RUNNING' }));
-    await api.bulkStatus('batch 1');
-    expect(callUrl(2)).toBe(`${api.apiBase}/bulk?id=batch%201`);
-
-    await api.cancelBulk('batch-1');
-    expect(callUrl(3)).toBe(`${api.apiBase}/bulk?id=batch-1`);
-    expect(callInit(3).method).toBe('DELETE');
-  });
-
-  it('omits the request id when the caller has none to replay', async () => {
-    stubWrite(() => json({ id: 'batch-2', status: 'QUEUED' }));
-    const api = await loadClient();
-    await api.startBulk('STOP', ['job-1'], 'why');
-    expect(bodyOf(1)).toEqual({ action: 'STOP', jobIds: ['job-1'], reason: 'why' });
-  });
 });
 
 describe('request ids', () => {
@@ -633,14 +606,6 @@ describe('request ids', () => {
     expect(api.newRequestId()).not.toBe(id);
   });
 
-  it('derives a valid, stable UUID per batch', async () => {
-    const api = await loadClient();
-    const first = api.batchRequestId('5b9a-0000-4000-8000-000000000000', 0);
-    expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(api.batchRequestId('5b9a-0000-4000-8000-000000000000', 0)).toBe(first);
-    expect(api.batchRequestId('5b9a-0000-4000-8000-000000000000', 1)).not.toBe(first);
-    expect(api.batchRequestId('another-base', 0)).not.toBe(first);
-  });
 });
 
 describe('mock mode', () => {
@@ -694,7 +659,7 @@ describe('mock mode', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('answers shared views and bulk recovery locally', async () => {
+  it('answers shared views locally', async () => {
     const api = await loadClient();
 
     const views = await api.listSharedViews();
@@ -704,12 +669,6 @@ describe('mock mode', () => {
     expect((await api.listSharedViews()).some((view) => view.id === 'mock-view')).toBe(true);
     expect((await api.deleteSharedView('mock-view')).deleted).toBe(true);
     expect((await api.deleteSharedView('mock-view')).deleted).toBe(false);
-
-    const started = await api.startBulk('RETRY', ['job-1', 'job-2'], 'why');
-    expect(started.status).toBe('RUNNING');
-    expect(started.total).toBe(2);
-    expect((await api.bulkStatus(started.id)).id).toBe(started.id);
-    expect((await api.cancelBulk(started.id)).batch?.status).toBe('CANCELLED');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
