@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added — beta prereleases from feature branches
+
+`.github/workflows/beta.yml` cuts a testable pre-release from any branch: full gate, plain
+package build, GitHub prerelease with the all zip + core jar + `SHA256SUMS`, tagged
+`v<next>-beta.<n>` at the branch HEAD. No commit is pushed to the branch, and `main`, stable
+tags and Maven Central are never touched — so a feature can be proven installable before it
+merges. `scripts/next-version.py` gains the `beta` subcommand (unit-tested), and `release.yml`
+now discovers the highest *stable* tag explicitly so beta tags can never move stable
+versioning. See `docs/release.md`.
+
 ### Changed — repository slimmed to the deployable modules
 
 Modelled on aem-groovy-console and accesscontroltool, the tree now holds only what builds
