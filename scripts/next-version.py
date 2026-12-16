@@ -10,6 +10,9 @@ the number that was actually released.
     release  1.0.0 1.0.1-SNAPSHOT  minor  ->  1.1.0
     release  1.4.2 1.4.3-SNAPSHOT  major  ->  2.0.0
     snapshot 1.1.0                        ->  1.1.1-SNAPSHOT
+    beta     1.0.0 minor 0              ->  1.1.0-beta.1
+    beta     1.0.0 minor 1              ->  1.1.0-beta.2
+    beta     ""    minor 0              ->  0.1.0-beta.1  (no stable tag yet: base 0.0.0)
 
 Printing only, no file writes: the workflow applies the result with
 ``mvn versions:set`` so every module and the parent reference move together.
@@ -45,6 +48,18 @@ def _parts(version: str) -> list[int]:
     return nums[:3]
 
 
+def _bumped(last_tag: str, bump: str) -> str:
+    """Move a released version by ``bump``; the caller handles the no-tag case."""
+    if bump not in BUMPS:
+        _die(f"unknown bump type: {bump} (expected one of {', '.join(BUMPS)})")
+    major, minor, patch = _parts(last_tag)
+    if bump == "major":
+        return f"{major + 1}.0.0"
+    if bump == "minor":
+        return f"{major}.{minor + 1}.0"
+    return f"{major}.{minor}.{patch + 1}"
+
+
 def release_version(last_tag: str, pom_version: str, bump: str) -> str:
     """The version this dispatch publishes.
 
@@ -61,12 +76,24 @@ def release_version(last_tag: str, pom_version: str, bump: str) -> str:
     if not tag:
         return pom_version.strip().removesuffix("-SNAPSHOT")
 
-    major, minor, patch = _parts(tag)
-    if bump == "major":
-        return f"{major + 1}.0.0"
-    if bump == "minor":
-        return f"{major}.{minor + 1}.0"
-    return f"{major}.{minor}.{patch + 1}"
+    return _bumped(tag, bump)
+
+
+def beta_version(last_stable_tag: str, bump: str, existing_count: int) -> str:
+    """The pre-release version for a feature-branch beta dispatch.
+
+    The base is the next stable version the bump would produce (from 0.0.0 when no
+    stable tag exists yet), suffixed with ``-beta.<n>`` where ``n`` counts the betas
+    already cut for that base. Beta versions never feed stable versioning: callers
+    must derive ``last_stable_tag`` excluding ``*-beta.*`` tags.
+    """
+    if bump not in BUMPS:
+        _die(f"unknown bump type: {bump} (expected one of {', '.join(BUMPS)})")
+    if existing_count < 0:
+        _die(f"beta count cannot be negative: {existing_count}")
+    tag = last_stable_tag.strip()
+    base = _bumped(tag, bump) if tag else _bumped("0.0.0", bump)
+    return f"{base}-beta.{existing_count + 1}"
 
 
 def next_snapshot(released: str) -> str:
@@ -78,6 +105,13 @@ def next_snapshot(released: str) -> str:
 def main(argv: list[str]) -> int:
     if len(argv) == 5 and argv[1] == "release":
         print(release_version(argv[2], argv[3], argv[4].strip().lower()))
+        return 0
+    if len(argv) == 5 and argv[1] == "beta":
+        try:
+            count = int(argv[4])
+        except ValueError:
+            _die(f"beta count is not an integer: {argv[4]!r}")
+        print(beta_version(argv[2], argv[3].strip().lower(), count))
         return 0
     if len(argv) == 3 and argv[1] == "snapshot":
         print(next_snapshot(argv[2]))
