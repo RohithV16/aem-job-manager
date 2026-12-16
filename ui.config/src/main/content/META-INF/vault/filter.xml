@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <workspaceFilter version="1.0">
+    <!-- No parent root: the all container's install roots provide /apps/aem-job-manager,
+         and declaring it here overlaps them when the assembled zip is validated. -->
     <filter root="/apps/aem-job-manager/osgiconfig"/>
 </workspaceFilter>

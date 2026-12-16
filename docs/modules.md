@@ -3,14 +3,13 @@
 What the reactor builds, what the installable package carries, and what is deliberately outside it.
 Read this before changing a module's packaging or adding a job to CI.
 
-## The six modules
+## The five modules
 
 | Module | Packaging | Role | Inside the `all` package? |
 | --- | --- | --- | --- |
 | `core` | OSGi bundle (jar) | services, models, servlets, audit | **yes** — `<app>/install/aem-job-manager.core-<v>.jar` |
 | `ui.apps` | content package (zip) | components, clientlib, dashboard page, API resource nodes | **yes** — embedded as a nested package |
 | `ui.config` | content package (zip) | OSGi configs, repoinit, service-user mapping | **yes** — embedded as a nested package |
-| `ui.apps.structure` | content package (zip) | repository structure / filter rules used to *validate* the above | **no** |
 | `ui.frontend` | pom | React build; output is copied into `ui.apps`' clientlib | **no** |
 | `all` | content package (zip) | the installable artifact | — |
 
@@ -23,20 +22,19 @@ jcr_root/apps/aem-job-manager-packages/application/install/aem-job-manager.ui.co
 META-INF/vault/filter.xml
 ```
 
-## The two modules that are not part of a deployment
+## The one module that is not part of a deployment
 
 **`ui.frontend` is build-time only.** It is a `pom` module that runs the Vite build; its output is
 written into `ui.apps/src/.../clientlibs` and travels inside `ui.apps`. Nothing from `ui.frontend`
 is installed.
 
-**`ui.apps.structure` is a validation input.** It is declared as `repositoryStructurePackage` so the
-FileVault plugin can check that the filter rules of `ui.apps` and `ui.config` do not collide with
-the platform or with each other (`NON_EXTENSIBLE`). It is not embedded, and installing it would add
-only filter metadata.
+So a deployment is: **one package (`all`) carrying one bundle and two content packages.** The
+frontend module is a build step; removing it from the build breaks the clientlib even though it
+is never deployed itself.
 
-So a deployment is: **one package (`all`) carrying one bundle and two content packages.** The other
-two modules are build steps, and removing either from the build breaks something even though
-neither is deployed.
+Filter roots are declared per package (each `filter.xml` inlines the immediate parents it
+installs into); the platform-provided ancestor roots are declared once as `validRoots` in the
+parent POM's FileVault validator settings. There is no repository-structure package.
 
 One directory sits beside the modules and is also not part of a deployment:
 

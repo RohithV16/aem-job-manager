@@ -28,12 +28,6 @@
                     <excludes>
                         <exclude>META-INF/vault/definition/.content.xml</exclude>
                     </excludes>
-                    <repositoryStructurePackages>
-                        <repositoryStructurePackage>
-                            <groupId>io.github.rohithv16</groupId>
-                            <artifactId>aem-job-manager.ui.apps.structure</artifactId>
-                        </repositoryStructurePackage>
-                    </repositoryStructurePackages>
                     <properties>
                         <!-- Author-only: the operations console runs exclusively on Author. -->
                         <cloudManagerTarget>author</cloudManagerTarget>
@@ -166,12 +160,6 @@
         <dependency>
             <groupId>io.github.rohithv16</groupId>
             <artifactId>aem-job-manager.ui.config</artifactId>
-            <version>${project.version}</version>
-            <type>zip</type>
-        </dependency>
-        <dependency>
-            <groupId>io.github.rohithv16</groupId>
-            <artifactId>aem-job-manager.ui.apps.structure</artifactId>
             <version>${project.version}</version>
             <type>zip</type>
         </dependency>

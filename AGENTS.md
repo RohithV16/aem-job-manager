@@ -12,7 +12,6 @@ The Java version used in Cloud Manager pipelines is defined in the `.cloudmanage
 
 - `core`: OSGi bundle. Contains the Java code for backend services, models, and business logic. Uses OSGi for dependency injection, Sling models for exposing content to Sling scripts and JUnit for unit testing.
 - `ui.apps`: FileVault content package. Contains the application code, including components, templates, client libraries, and content structure. Uses HTL as the scripting engine.
-- `ui.apps.structure`: FileVault content package. Empty module that defines the structure of the repository content.
 - `ui.config`: FileVault content package. Contains OSGi configurations for the application.
 - `all`: FileVault content package. Includes all other FileVault packages for easy deployment.
 

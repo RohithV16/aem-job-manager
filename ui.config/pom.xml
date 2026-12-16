@@ -51,12 +51,6 @@
                     </properties>
                     <packageType>container</packageType>
                     <showImportPackageReport>false</showImportPackageReport>
-                    <repositoryStructurePackages>
-                        <repositoryStructurePackage>
-                            <groupId>io.github.rohithv16</groupId>
-                            <artifactId>aem-job-manager.ui.apps.structure</artifactId>
-                        </repositoryStructurePackage>
-                    </repositoryStructurePackages>
                 </configuration>
             </plugin>
             <plugin>
@@ -66,12 +60,4 @@
         </plugins>
     </build>
 
-    <dependencies>
-        <dependency>
-            <groupId>io.github.rohithv16</groupId>
-            <artifactId>aem-job-manager.ui.apps.structure</artifactId>
-            <version>${project.version}</version>
-            <type>zip</type>
-        </dependency>
-    </dependencies>
 </project>

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <workspaceFilter version="1.0">
+    <!-- No parent root here: as a container, this package's roots are the embedded
+         packages' install targets. Declaring /apps/aem-job-manager would overlap the
+         embedded ui.apps/ui.config roots when the assembled zip is validated. -->
     <filter root="/apps/aem-job-manager/install" mode="merge"/>
     <filter root="/apps/aem-job-manager-packages" mode="merge"/>
 </workspaceFilter>
