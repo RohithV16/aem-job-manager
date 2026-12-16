@@ -489,7 +489,9 @@ public class JobControlServiceImpl implements JobControlService {
             }
         }
         for (PendingStop item : pending) {
-            results.set(item.index(), stopRequested(item, reason, context));
+            results.set(item.index(), item.missing()
+                    ? stopVanished(item, reason, context)
+                    : stopRequested(item, reason, context));
         }
         recordStopMarkers(requestId, results);
     }
@@ -509,9 +511,12 @@ public class JobControlServiceImpl implements JobControlService {
                              AuditContext context) {
         Job after = jobManager.getJobById(item.job().getId());
         if (after == null) {
-            results.set(item.index(), stopVanished(item, reason, context));
-            return true;
+            // A queued stop can move the job from the queue to history between two reads; a single
+            // null is not proof of disappearance. Keep polling until the window closes.
+            item.missing(true);
+            return false;
         }
+        item.missing(false);
         item.lastSeen(JobMapper.rawState(after));
         if (after.getJobState() == Job.JobState.STOPPED) {
             results.set(item.index(), stopStopped(item, reason, context));
@@ -581,6 +586,7 @@ public class JobControlServiceImpl implements JobControlService {
         private final Job job;
         private final long started;
         private String lastSeen;
+        private boolean missing;
 
         private PendingStop(int index, Job job, long started) {
             this.index = index;
@@ -609,6 +615,14 @@ public class JobControlServiceImpl implements JobControlService {
             if (value != null) {
                 this.lastSeen = value;
             }
+        }
+
+        boolean missing() {
+            return missing;
+        }
+
+        void missing(boolean value) {
+            this.missing = value;
         }
     }
 

@@ -1423,23 +1423,29 @@ html:has(.ajm-shell--dark) .ajm-portal {
   font-variant-numeric: tabular-nums;
 }
 
-/* A topic and a queue are single unbreakable tokens (`com/example/payments/import`). Without a
-   clip they paint past their own track and over the column beside them — a 195 px token in a
-   188 px track already reached into the queue's gutter. Each one ellipsises inside its track
-   instead; the full value stays in the cell's `title`. */
-.ajm-table__row > [data-col="queue"],
-.ajm-table__row > [data-col="topic"] {
+/* A queue is a single unbreakable token (`com/example/payments/import`). Without a clip it
+   paints past its own track and over the column beside it — a 195 px token in a 188 px track
+   already reached into the next gutter — so it ellipsises inside its track; the full value stays
+   in the cell's `title`. */
+.ajm-table__row > [data-col="queue"] {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ajm-table__sling > .ajm-mono {
+/* The topic path is a single unbreakable token too, but the operator has to be able to read it
+   in full: it wraps inside its track instead of ellipsising, breaking anywhere when a segment
+   is longer than the track. Rows are measured by the virtualizer, so a wrapped row grows. */
+.ajm-table__row > [data-col="topic"] {
+  min-width: 0;
+  white-space: normal;
+}
+
+.ajm-table__row > [data-col="topic"] > .ajm-mono {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* F17: the orphan marker and the suspended / no-consumer chips are focusable, so each one needs a
@@ -1689,6 +1695,44 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-bulkbar--result strong {
   color: var(--ajm-text);
+}
+
+/* Bulk action buttons sit on the tinted selection bar, where a transparent "ghost" button read as
+   plain text — an enabled Stop looked disabled and only hover hinted it was clickable. Give enabled
+   actions a real control surface, disabled ones no affordance, and REMOVE its danger tone only
+   while it can actually run. */
+.ajm-bulkbar [data-bulk-action] {
+  background: var(--ajm-surface);
+  border-color: var(--ajm-border);
+  color: var(--ajm-text);
+}
+
+.ajm-bulkbar [data-bulk-action]:hover:not(:disabled) {
+  background: var(--ajm-surface-3);
+  border-color: var(--ajm-border-strong);
+  color: var(--ajm-text);
+}
+
+.ajm-bulkbar [data-bulk-action="REMOVE"]:not(:disabled) {
+  background: color-mix(in srgb, var(--ajm-danger) 8%, var(--ajm-surface));
+  border-color: color-mix(in srgb, var(--ajm-danger) 40%, var(--ajm-border));
+  color: var(--ajm-danger);
+}
+
+.ajm-bulkbar [data-bulk-action="REMOVE"]:hover:not(:disabled) {
+  background: var(--ajm-danger-soft);
+  border-color: color-mix(in srgb, var(--ajm-danger) 55%, var(--ajm-border));
+}
+
+.ajm-bulkbar [data-bulk-action]:disabled {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ajm-muted);
+}
+
+.ajm-bulkbar [data-bulk-action]:disabled .ajm-bulkbar__count {
+  background: color-mix(in srgb, var(--ajm-muted) 14%, transparent);
+  color: var(--ajm-muted);
 }
 
 /* The eligibility count inside a bulk button: "Stop 3 of 5". */

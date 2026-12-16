@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowRight, RotateCcw, Square } from 'lucide-react';
+import { ArrowRight, OctagonX, RotateCcw } from 'lucide-react';
 import type { Capabilities, Job, JobActionName } from '../api/types';
 import { formatDate, jobDuration, relativeTime, shortId } from '../lib/format';
 import { canAct } from '../lib/actions';
@@ -635,7 +635,7 @@ export const JobTable = memo(function JobTable({
       </div>
     ),
     topic: ({ job, index }) => (
-      <div {...cellProps('topic', index)} className="ajm-table__sling" aria-label={`Topic: ${job.topic}`}>
+      <div {...cellProps('topic', index)} aria-label={`Topic: ${job.topic}`}>
         <span className="ajm-mono" title={job.topic}>{job.topic}</span>
       </div>
     ),
@@ -716,7 +716,7 @@ export const JobTable = memo(function JobTable({
           {/* Rendered from the server's matrix: a row never offers a call the endpoint refuses. */}
           {canAct(job, 'STOP', capabilities) ? (
             <button type="button" className="ajm-icon-button" tabIndex={actionTabIndex} data-action="STOP" title="Stop job" aria-label={`Stop ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onAction(job, 'STOP')}>
-              <Square size={14} />
+              <OctagonX size={14} aria-hidden="true" />
             </button>
           ) : null}
           {canAct(job, 'RETRY', capabilities) ? (
