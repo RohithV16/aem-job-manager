@@ -86,5 +86,6 @@ A private repository does not prevent publishing. Central needs:
 4. Credentials in CI as secrets — never in the POM.
 
 The installable artifact here is the `all` zip, which belongs on GitHub Releases beside the source
-tag; the `core` jar is the piece worth publishing to Central for other AEM projects to compile
-against. Both can be produced by the same release run.
+tag and on Maven Central; the `core` jar is published to Central too so other AEM projects can
+compile against it. Both are produced by the same release run; the `ui.apps` and `ui.config` zips
+are embedded in `all` and are not published on their own.

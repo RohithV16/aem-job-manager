@@ -80,7 +80,7 @@ cannot compile against them, and you should not need to: reach behaviour through
 <dependency>
   <groupId>io.github.rohithv16</groupId>
   <artifactId>aem-job-manager.core</artifactId>
-  <version>1.0.0</version>
+  <version>1.0.2</version>   <!-- or the latest released 1.0.x -->
   <scope>provided</scope>
 </dependency>
 ```
@@ -113,26 +113,19 @@ import-compatible and a 2.0 is not. If you override the policy, keep that range 
 
 ## Is it on Maven Central?
 
-Not yet. Verified on 2026-12-13:
+Releases publish three coordinates to Maven Central: the core bundle
+(`io.github.rohithv16:aem-job-manager.core`), the `all` package
+(`io.github.rohithv16:aem-job-manager.all`) and the parent POM
+(`io.github.rohithv16:aem-job-manager`) both inherit from — see [release.md](./release.md).
+`ui.apps`, `ui.config` and `ui.frontend` are not separate Central coordinates: the first two are
+embedded in the `all` package and the last is build-time only.
 
-```
-$ curl -sI -o /dev/null -w '%{http_code}\n' \
-    https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager.core/maven-metadata.xml
-404
-$ curl -sI -o /dev/null -w '%{http_code}\n' \
-    https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager/
-404
-```
-
-The group directory `https://repo1.maven.org/maven2/io/github/rohithv16/` answers 200 and currently
-contains only the `aem-analyser-*` artifacts. Neither `aem-job-manager.core` nor the parent POM
-`aem-job-manager` is published, so a `<dependency>` on `1.0.x` resolves nowhere yet. [release.md](./release.md)
-is the procedure that changes that; until it has run, use one of the two paths below.
+If the release you need is not listed on Central yet, use Path B below.
 
 ### Path A — when a release exists
 
 ```xml
-<version>1.0.0</version>   <!-- or the released 1.0.x; the parent POM resolves with it -->
+<version>1.0.2</version>   <!-- or the latest released 1.0.x; the parent POM resolves with it -->
 ```
 
 Add the group to `~/.m2/settings.xml` only if Central is not your default repository (it is, so
@@ -254,7 +247,7 @@ resolve-time error, not a `null` service at runtime.
 | Runtime | AEM as a Cloud Service, SDK `2026.3.25194.20260330T181734Z-260300` | Author tier; the console is an author-side tool |
 | Java | Build toolchain 25, bytecode 21 | `maven-enforcer-plugin` requires JDK ≥ 25 and Maven ≥ 3.9.0; `maven.compiler.release` is 21, which is what Cloud Manager produces |
 | OSGi | R7 bundle (`Bundle-ManifestVersion: 2`) | Installed by the `all` package, not by Maven |
-| Maven Central | **not published** (404, verified 2026-12-13) | Use the local-install path until [release.md](./release.md) has been run |
+| Maven Central | `1.0.x` released | `core`, `all` and the parent POM; see [release.md](./release.md) |
 | AEM 6.5 / AMS | not a target | The add-on targets AEMaaCS; only the phase-log class has an explicit 6.5 story (the `JobExecutionContext.log` gap) |
 
 ## Rules for a consumer
