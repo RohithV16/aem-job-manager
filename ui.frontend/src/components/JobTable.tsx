@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowRight, OctagonX, RotateCcw } from 'lucide-react';
 import type { Capabilities, Job, JobActionName } from '../api/types';
-import { formatDate, jobDuration, relativeTime, shortId } from '../lib/format';
+import { formatDate, jobDuration, relativeTime, shortId, stateLabel } from '../lib/format';
 import { canAct } from '../lib/actions';
 import { isRowNavKey, nextRowIndex, rowsPerPage } from '../lib/keyboard';
 import { canAnimate, STATE_PULSE_MS } from '../lib/motion';
@@ -494,15 +494,16 @@ export const JobTable = memo(function JobTable({
           type="button"
           className="ajm-table__open"
           tabIndex={rowIndex === active ? 0 : -1}
-          /* Two inline spans concatenate without a space in the accessible name; say it here. */
-          aria-label={`${job.topicLabel}, ${shortId(job.id)}`}
+          /* The name follows the printed order (label, then short id) so voice control can say
+             what it sees; the comma-free form is what the two spans read as. */
+          aria-label={`${job.topicLabel} ${shortId(job.id)}`}
           title={`${job.topicLabel} ${job.id}`}
           onClick={(event) => {
             event.stopPropagation();
             onOpen(job);
           }}
         >
-          <strong title={job.topicLabel}>{job.topicLabel}</strong>
+          <strong title={job.topicLabel}>{job.topicLabel}</strong>{' '}
           <span className="ajm-mono" title={job.id}>{shortId(job.id)}</span>
         </button>
       </div>
@@ -523,8 +524,16 @@ export const JobTable = memo(function JobTable({
       const notes = statusExplanations(job);
       const noteId = notes.length ? `ajm-status-notes-${job.id}` : undefined;
       const noteTabIndex = rowIndex === active ? 0 : -1;
+      // The label carries the annotation words printed beside the pill, so the visible text
+      // stays part of the name (voice control says what it sees).
+      const annotations = [
+        job.orphaned ? stateLabel('ORPHAN') : null,
+        job.queueState?.suspended ? 'queued · suspended' : null,
+        job.queueState?.noHandler ? 'no consumer' : null,
+      ].filter(Boolean).join(' ');
+      const statusLabel = `Status: ${stateLabel(job.state)}${annotations ? ` ${annotations}` : ''}`;
       return (
-        <div {...cellProps('status', index)} aria-label={`Status: ${job.state}`}>
+        <div {...cellProps('status', index)} aria-label={statusLabel}>
           <StatusPill state={job.state} />
           {job.orphaned ? (
             // T8.4 + F17: focusable, and described by a real sentence rather than by a `title`.
@@ -616,7 +625,7 @@ export const JobTable = memo(function JobTable({
       <div
         {...cellProps('retries', index)}
         className="ajm-mono"
-        aria-label={`Retries: ${job.retryCount} of ${job.numberOfRetries}`}
+        aria-label={`Retries: ${job.retryCount}/${job.numberOfRetries}`}
       >
         {job.retryCount > 0 ? `${job.retryCount}/${job.numberOfRetries}` : <span className="ajm-muted">{DASH}</span>}
       </div>

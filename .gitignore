@@ -115,6 +115,10 @@ ui.frontend/.vite/
 ui.frontend/playwright-report/
 ui.frontend/test-results/
 ui.frontend/blob-report/
+# Same artefacts if Playwright is ever invoked from the repo root instead of ui.frontend/
+playwright-report/
+test-results/
+blob-report/
 
 # SonarQube scanner caches
 .scannerwork/

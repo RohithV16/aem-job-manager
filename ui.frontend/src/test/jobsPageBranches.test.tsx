@@ -540,7 +540,7 @@ describe('views, triage and the KPI strip wiring', () => {
 
     // A cell is the second surface of the status filter: it toggles the same `filters.states` the
     // chip row writes, so its `aria-pressed` is the selection rather than a private copy.
-    const cell = () => screen.getByRole('button', { name: 'Failed: 1 in this window' });
+    const cell = () => screen.getByRole('button', { name: '1 Failed in this window' });
     expect(cell()).toHaveAttribute('aria-pressed', 'false');
 
     fireEvent.click(cell());

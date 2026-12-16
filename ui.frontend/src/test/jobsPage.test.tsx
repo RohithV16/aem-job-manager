@@ -717,7 +717,7 @@ describe('filtering from the count strip', () => {
     await ready();
 
     const strip = screen.getByRole('region', { name: 'Job summary' });
-    const cell = within(strip).getByRole('button', { name: 'Failed: 1 in this window' });
+    const cell = within(strip).getByRole('button', { name: '1 Failed in this window' });
     expect(cell).toHaveAttribute('aria-pressed', 'false');
 
     fireEvent.click(cell);
@@ -725,12 +725,12 @@ describe('filtering from the count strip', () => {
     // a saved view and a reload all see it.
     expect(filters().states).toEqual(['FAILED']);
     expect(screen.getByRole('button', { name: 'Failed' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(strip).getByRole('button', { name: 'Failed: 1 in this window' })).toHaveAttribute(
+    expect(within(strip).getByRole('button', { name: '1 Failed in this window' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Failed: 1 in this window' }));
+    fireEvent.click(screen.getByRole('button', { name: '1 Failed in this window' }));
     expect(filters().states).toEqual([]);
   });
 
@@ -743,8 +743,8 @@ describe('filtering from the count strip', () => {
     renderPage();
     await ready();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Queued: 3 in this window' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Failed: 1 in this window' }));
+    fireEvent.click(screen.getByRole('button', { name: '3 Queued in this window' }));
+    fireEvent.click(screen.getByRole('button', { name: '1 Failed in this window' }));
     expect(filters().states).toEqual(['QUEUED', 'FAILED']);
   });
 });

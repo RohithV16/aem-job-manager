@@ -111,14 +111,15 @@ export function KpiStrip({
             key={facet.state}
             type="button"
             className={`ajm-kpi ajm-kpi--${facet.state.toLowerCase()}`}
-            // The accessible name states the fact; `aria-pressed` says whether it is selected.
-            aria-label={`${label}: ${value} in this window`}
+            // The accessible name states the fact in the order it is printed (value, then label),
+            // so voice control can say what it sees; `aria-pressed` says whether it is selected.
+            aria-label={`${value} ${label} in this window`}
             aria-pressed={pressed}
             title={`${label}: ${value} in this window`}
             onClick={() => onToggleState(facet.state)}
             data-changed={changed.has(facet.state) ? 'true' : undefined}
           >
-            <span className="ajm-kpi__value">{value}</span>
+            <span className="ajm-kpi__value">{value}</span>{' '}
             <span className="ajm-kpi__label">
               <span className={`ajm-dot ajm-dot--${facet.state.toLowerCase()}`} aria-hidden="true" />
               {label}
