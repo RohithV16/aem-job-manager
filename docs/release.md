@@ -208,9 +208,6 @@ Three workflows, with one full build per analysis run:
 - **`.github/workflows/release.yml`** — the release. One manual dispatch with a `bump` input and
   the `github_release` / `maven_central` target checkboxes gates, versions, publishes the selected
   channels and moves `main` on; a release never depends on a green PR run.
-- **`.github/workflows/deploy-site.yml`** — the static product site in `site/`, deployed to Vercel
-  on a push to `main` that touches `site/`. It needs `VERCEL_TOKEN`; without it the job skips with a
-  notice instead of failing every push.
 
 There is deliberately no separate plain `mvn clean verify` workflow: it re-ran the same reactor a
 second time per commit and analysed nothing. A runner starts from a fresh checkout, so the Sonar

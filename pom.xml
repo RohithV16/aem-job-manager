@@ -43,7 +43,6 @@
         <module>core</module>
         <module>ui.apps</module>
         <module>ui.config</module>
-        <module>dispatcher</module>
         <module>all</module>
     </modules>
 
