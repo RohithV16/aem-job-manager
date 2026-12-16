@@ -32,7 +32,7 @@ on:
           - minor
           - major
       github_release:
-        description: Publish the GitHub Release (all zip + SHA256SUMS)
+        description: Publish the GitHub Release (all zip + core jar + SHA256SUMS)
         required: true
         type: boolean
         default: false
@@ -226,7 +226,13 @@ jobs:
               || { echo "::error::Not embedded in the all package: $embedded"; exit 1; }
           done
           printf '%s\n' "--- contents ---"; sed -n '1,20p' /tmp/all-list.txt
-          ( cd all/target && sha256sum "aem-job-manager.all-${VERSION}.zip" > SHA256SUMS && cat SHA256SUMS )
+          # The core jar ships as a GitHub Release asset next to the all zip (and on Central
+          # via the reactor deploy). Copy the exact jar the zip embeds; sources/javadoc jars
+          # from the release profile are not attached.
+          JAR="core/target/aem-job-manager.core-${VERSION}.jar"
+          test -f "$JAR" || { echo "::error::No core jar at $JAR"; exit 1; }
+          cp "$JAR" "all/target/aem-job-manager.core-${VERSION}.jar"
+          ( cd all/target && sha256sum "aem-job-manager.all-${VERSION}.zip" "aem-job-manager.core-${VERSION}.jar" > SHA256SUMS && cat SHA256SUMS )
 
       - name: Commit and tag the release
         env:
@@ -250,13 +256,14 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          NOTES="Installable package: **aem-job-manager.all-${VERSION}.zip**. Verify with \`shasum -a 256 -c SHA256SUMS\` before installing."
+          NOTES="Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\` before installing."
           if [ "$CENTRAL_ENABLED" = "true" ]; then
             NOTES="${NOTES} Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` (staged by this run; the Portal Publish click may still be pending)."
           fi
           NOTES="${NOTES} See CHANGELOG.md for the per-feature record and docs/release-readiness.md for what is proven and what is not."
           gh release create "v${VERSION}" \
             "all/target/aem-job-manager.all-${VERSION}.zip" \
+            "all/target/aem-job-manager.core-${VERSION}.jar" \
             "all/target/SHA256SUMS" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \

@@ -92,9 +92,9 @@ stage_build() {
 
 stage_verify() {
   ( cd ui.frontend && npm run typecheck && npm run test:coverage ) || return 1
-  ./ci/quarantine-list.sh || return 1
+  ./scripts/quarantine-list.sh || return 1
   # The DTO contract test runs in the Maven test phase; re-assert the checked-in fixture is present.
-  test -f contract/dto-contract.json || return 1
+  test -f core/src/test/resources/contract/dto-contract.json || return 1
 }
 
 stage_publish() {

@@ -5,9 +5,11 @@ The console is an **author-tier operations tool**. The package installs it under
 (`…/jcr:content/api/*.model.json`) and its writes are resource-type servlets on the same tree. None
 of that belongs on a CDN.
 
-This module ships one dispatcher filter fragment that denies the installed console subtree (and the
-legacy `/content` paths), so an enterprise that installs the console cannot accidentally publish
-its job data, topic names, KPI counters or audit trail.
+This folder ships one dispatcher filter fragment (`ajm_filters.any`, beside this README) that
+denies the installed console subtree (and the legacy `/content` paths), so an enterprise that
+installs the console cannot accidentally publish its job data, topic names, KPI counters or
+audit trail. It is documentation for the customer's own dispatcher configuration, not a Maven
+module and not part of the `all` package.
 
 ## Why it is needed
 
@@ -24,7 +26,7 @@ own ACLs do not help there, because the request never reaches the publish instan
 
 ## How to install it
 
-1. Copy `src/conf.dispatcher.d/filters/ajm_filters.any` into your dispatcher configuration.
+1. Copy `ajm_filters.any` (beside this README) into your dispatcher configuration.
 2. Include it **first** in `filters.any`, before `./default_filters.any`:
 
 ```apache
@@ -67,4 +69,4 @@ unreachable URL is not the same as protected.
   users from a shared cache; it is not a substitute for the deny rules, because a cache-less
   dispatcher would still forward the request.
 - The fragment is not part of the AEM content package. It is deployed by the customer's Cloud
-  Manager pipeline, which is the only supported path for `dispatcher/` on AEMaaCS.
+  Manager pipeline, which is the only supported path for dispatcher configuration on AEMaaCS.

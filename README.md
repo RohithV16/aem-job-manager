@@ -1,5 +1,3 @@
-![AEM Job Manager: see every Sling job, know why it is stuck, and act on it.](docs/website-assets/brand/banner@2x.png)
-
 # AEM Job Manager
 
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
@@ -40,9 +38,8 @@ AEM Job Manager answers those with a dense, keyboard-friendly console and a serv
 ## Features
 
 **All planned features are implemented except the three the owner removed before release:**
-federation (F8.10), the extension SPI (F8.9) and tenant profiles (F5.5). The plan files in
-[docs/plans/](docs/plans/) are the ordered record; `CHANGELOG.md` carries the per-feature detail and
-the removal rationale.
+federation (F8.10), the extension SPI (F8.9) and tenant profiles (F5.5). `CHANGELOG.md` carries
+the per-feature detail and the removal rationale.
 The table below summarises by phase and names the evidence for each area, because "built" and
 "proven" are different claims.
 
@@ -55,7 +52,7 @@ The table below summarises by phase and names the evidence for each area, becaus
 | 5 — Enterprise adoptability | Bring-your-own groups + readiness doctor; topology probe; environment identity; tier detection + capability descriptor; ownership registry | Unit tests for the descriptor, a forced-tier live check (`topologyOverride=publish`), live readiness rows |
 | 6 — Observability | Self-instrumentation; structured logs + correlation id; tagged health checks; queue board + wait SLO; diagnostics endpoint; audit sinks (JCR + NDJSON logger) | Endpoint tests, live mock Slack/Teams delivery, diagnostics probes, health status mapping |
 | 7 — Audit and access hardening | Four-way service-user split; append-only audit store with NDJSON forwarding; redaction; permission explainer + attestation; IMS org binding and impersonation rows | 13 `hasPermission` probes run as each user, retention tests, contract tests for the audit page |
-| 8 — Quality gates and notifications | Coverage ratchet; servlet harness + ArchUnit; DTO↔TS contract; Playwright E2E; axe + visual regression; load/soak profile; determinism and flake quarantine; three-stage release gate + rollback drill; outbound Slack/Teams/email notifications after every write | CI gates, recorded rollback drill `20261211T121426Z-6354`, contract test, notification unit tests |
+| 8 — Quality gates and notifications | Coverage ratchet; servlet harness + ArchUnit; DTO↔TS contract; Playwright E2E; axe + visual regression; determinism and flake quarantine; three-stage release gate + rollback drill; outbound Slack/Teams/email notifications after every write | CI gates, recorded rollback drill `20261211T121426Z-6354`, contract test, notification unit tests |
 
 ### What the build does not claim
 
@@ -173,11 +170,11 @@ The console's API is ordinary `.model.json` under the page, and the stock AEMaaC
 that shape (`/0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }`). A
 dispatcher that is not told otherwise will serve job data through the CDN.
 
-The `dispatcher/` module ships `src/conf.dispatcher.d/filters/ajm_filters.any`. It is **not part of
+The filter fragment lives in [docs/dispatcher/](docs/dispatcher/). It is **not part of
 the `all` content package** and cannot be installed from Package Manager: dispatcher configuration
 is pipeline code on AEMaaCS. Copy the fragment into the dispatcher configuration and `$include` it
 **before** `default_filters.any` and `filters.any`, because rules are evaluated in order and the
-first match wins. See [dispatcher/README.md](dispatcher/README.md) for the exact order and the
+first match wins. See [docs/dispatcher/README.md](docs/dispatcher/README.md) for the exact order and the
 verification command.
 
 ### If the table is empty
@@ -352,8 +349,6 @@ Start with the [documentation index](docs/README.md), then:
 - [Vendor mapping](docs/vendor.md)
 - [Release and Maven Central](docs/release.md), [release readiness](docs/release-readiness.md)
 - [CHANGELOG](CHANGELOG.md) — per-feature detail behind each release
-
-`docs/plans/` and `docs/reviews/` are append-only history, not current documentation.
 
 ## License
 

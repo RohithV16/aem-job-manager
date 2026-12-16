@@ -5,8 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -20,11 +19,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * F8.3: the DTO ↔ TypeScript contract.
  *
- * <p>{@code contract/dto-contract.json} is the one checked-in fixture both sides read. This test
- * reflects the Java records and fails when a component is added, removed or renamed without the
- * fixture changing - so a field rename breaks the Java build <em>before</em> the SPA build. The
- * Vitest side ({@code ui.frontend/src/test/dtoContract.test.ts}) parses {@code types.ts} against
- * the same fixture, so a rename on the TypeScript side fails too.</p>
+ * <p>{@code contract/dto-contract.json} (on this module's test classpath) is the one checked-in
+ * fixture both sides read. This test reflects the Java records and fails when a component is
+ * added, removed or renamed without the fixture changing - so a field rename breaks the Java
+ * build <em>before</em> the SPA build. The Vitest side
+ * ({@code ui.frontend/src/test/dtoContract.test.ts}) parses {@code types.ts} against the same
+ * fixture, so a rename on the TypeScript side fails too.</p>
  *
  * <p>Every public record in {@link JobDtos} must be mapped or explicitly excluded with a reason.
  * Silent coverage holes are therefore impossible: adding a record fails this test until it is
@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class DtoContractTest {
 
-    private static final Path FIXTURE = Path.of("..", "contract", "dto-contract.json");
+    private static final String FIXTURE_RESOURCE = "/contract/dto-contract.json";
 
     @Test
     void everyDtoFieldExistsInTheCheckedInContract() throws Exception {
@@ -44,7 +44,7 @@ class DtoContractTest {
                     .map(component -> component.getName())
                     .toList();
             List<String> expected = textList(entry.get("fields"));
-            assertEquals(expected, actual, "DTO " + dto + " changed but contract/dto-contract.json "
+            assertEquals(expected, actual, "DTO " + dto + " changed but dto-contract.json "
                     + "did not; rename it in both or update the fixture deliberately");
         }
     }
@@ -62,7 +62,7 @@ class DtoContractTest {
             }
             assertTrue(classified.contains(nested.getSimpleName()),
                     nested.getSimpleName() + " is a public DTO record but is neither mapped nor "
-                            + "excluded in contract/dto-contract.json");
+                            + "excluded in dto-contract.json");
         }
     }
 
@@ -84,8 +84,10 @@ class DtoContractTest {
     }
 
     private static JsonNode fixture() throws IOException {
-        assertTrue(Files.exists(FIXTURE), "missing " + FIXTURE.toAbsolutePath());
-        return new ObjectMapper().readTree(Files.readString(FIXTURE));
+        try (InputStream in = DtoContractTest.class.getResourceAsStream(FIXTURE_RESOURCE)) {
+            assertNotNull(in, "missing test resource " + FIXTURE_RESOURCE);
+            return new ObjectMapper().readTree(in);
+        }
     }
 
     private static Class<?> recordClass(String simpleName) throws ClassNotFoundException {

@@ -756,10 +756,10 @@ allows exactly that shape:
 ```
 
 A dispatcher that is not told otherwise will therefore serve job data through the CDN. The
-`dispatcher/` module **ships a fragment to copy** — it is `packaging=pom` and is not built into the
-deployment artifact, so adding the module to your reactor protects nothing by itself. Copy
+fragment to copy lives in `docs/dispatcher/` — it is documentation, not a Maven module and not
+built into the deployment artifact, so nothing in this reactor protects anything by itself. Copy
 `ajm_filters.any` into your dispatcher configuration and include it **before** `default_filters.any`;
-see `dispatcher/README.md` for the exact include order and why ordering is the whole point.
+see `docs/dispatcher/README.md` for the exact include order and why ordering is the whole point.
 
 Every API response also sets `Cache-Control: no-store, private` and
 `X-Content-Type-Options: nosniff`. Headers protect users from a shared cache; they are not a

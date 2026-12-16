@@ -39,11 +39,9 @@
 
     <modules>
         <module>ui.frontend</module>
-        <module>ui.apps.structure</module>
         <module>core</module>
         <module>ui.apps</module>
         <module>ui.config</module>
-        <module>dispatcher</module>
         <module>all</module>
     </modules>
 
@@ -227,9 +225,14 @@
                         <validatorsSettings>
                             <jackrabbit-filter>
                                 <options>
-                                    <!-- Structure and container packages define filter roots for
-                                         other packages and contain no jcr_root of their own. -->
+                                    <!-- Container packages define filter roots for embedded
+                                         packages and contain no jcr_root of their own. -->
                                     <severityForOrphanedFilterRules>INFO</severityForOrphanedFilterRules>
+                                    <!-- Ancestor roots the platform already provides. Each package
+                                         inlines its immediate parents in its own filter.xml; these
+                                         valid roots cover the rest of the chain (formerly declared
+                                         by the ui.apps.structure package). -->
+                                    <validRoots>/apps,/apps/aem-job-manager,/apps/cq,/apps/cq/core,/apps/cq/core/content,/apps/cq/core/content/nav,/apps/cq/core/content/nav/tools,/apps/settings</validRoots>
                                 </options>
                             </jackrabbit-filter>
                             <jackrabbit-packagetype>

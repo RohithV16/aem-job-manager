@@ -62,7 +62,7 @@ the frontend half is steps 3–4 here.
    than re-deriving rules: `lib/actions.ts` renders `allowedActions` and `blockedReasons` and never
    recomputes them, because a second copy of the policy is how the console used to show a button the
    endpoint would refuse.
-5. **`contract/dto-contract.json`** — if the field is on a DTO, the fixture entry changes too, or
+5. **`core/src/test/resources/contract/dto-contract.json`** — if the field is on a DTO, the fixture entry changes too, or
    `dtoContract.test.ts` fails.
 
 `?mock` mode exists for frontend work without an instance: `api/mock.ts` returns shaped responses for

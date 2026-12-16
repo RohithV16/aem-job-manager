@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <workspaceFilter version="1.0">
+    <!-- Parent root formerly declared by the ui.apps.structure package, inlined so this
+         package declares the full path it installs into. The /apps/aem-job-manager parent
+         is deliberately not repeated: the all container's install roots provide it, and
+         declaring it here overlaps them when the assembled zip is validated. -->
+    <filter root="/apps/cq/core/content/nav/tools/general" mode="merge"/>
     <filter root="/apps/aem-job-manager/clientlibs"/>
     <filter root="/apps/aem-job-manager/components"/>
     <filter root="/apps/aem-job-manager/content"/>

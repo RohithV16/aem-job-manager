@@ -10,11 +10,18 @@ The Java version used in Cloud Manager pipelines is defined in the `.cloudmanage
 
 ## Modules
 
-- `core`: OSGi bundle. Contains the Java code for backend services, models, and business logic. Uses OSGi for dependency injection, Sling models for exposing content to Sling scripts and JUnit for unit testing.
-- `ui.apps`: FileVault content package. Contains the application code, including components, templates, client libraries, and content structure. Uses HTL as the scripting engine.
-- `ui.apps.structure`: FileVault content package. Empty module that defines the structure of the repository content.
+Five Maven modules; the tree otherwise holds only `docs/` and `scripts/` beside them.
+
+- `core`: OSGi bundle. Contains the Java code for backend services, models, and business logic. Uses OSGi for dependency injection, Sling models for exposing content to Sling scripts and JUnit for unit testing. The DTO contract fixture lives in `core/src/test/resources/contract/dto-contract.json` (loaded as a classpath resource by `DtoContractTest`, read by path from the Vitest mirror).
+- `ui.frontend`: React + Vite + TypeScript source (`packaging=pom`, build-time only). `npm run build` writes the generated clientlib JS/CSS into `ui.apps`; Maven runs typecheck and `test:coverage` (the coverage ratchet) in the `test` phase. Never deployed itself.
+- `ui.apps`: FileVault content package. Contains the application code, including components, templates, client libraries, and content structure. Uses HTL as the scripting engine. Declares its own filter roots in `filter.xml`.
 - `ui.config`: FileVault content package. Contains OSGi configurations for the application.
-- `all`: FileVault content package. Includes all other FileVault packages for easy deployment.
+- `all`: FileVault content package. The installable artifact: embeds the `core` jar plus the `ui.apps` and `ui.config` packages. There is no repository-structure package — platform ancestor filter roots are declared once as `validRoots` in the parent POM's FileVault validator settings.
+
+Beside the modules:
+
+- `docs/`: living documentation (`modules.md` is the module map). The dispatcher deny fragment customers copy into their own configuration lives in `docs/dispatcher/` — it is not a Maven module and not part of `all`. `site/assets/` holds the canonical brand icon and dashboard screenshots.
+- `scripts/`: `release-gate.sh` (three-stage gate), `next-version.py` (release versioning), `quarantine-list.sh`, `sonar.sh` / `sonar-local.sh`, `rollback-drill.sh`.
 
 ## Build
 
@@ -24,6 +31,8 @@ The project uses Maven as the build tool. The following commands are commonly us
 - build and deploy to local AEM SDK: `mvn clean install -PautoInstallSinglePackage`
 - build and deploy a single FileVault content package: `mvn clean install -pl <module> -PautoInstallPackage`
 - build and deploy a single OSGi bundle: `mvn clean install -pl <module> -PautoInstallBundle`
+
+Releases are manual (`workflow_dispatch` on `.github/workflows/release.yml`) with `github_release` / `maven_central` target checkboxes (both unchecked by default; at least one required). The GitHub Release carries the `all` zip **and** the core jar with `SHA256SUMS` covering both; Maven Central receives the reactor deploy. See `docs/release.md`.
 
 ## Important resources
 

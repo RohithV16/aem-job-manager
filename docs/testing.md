@@ -358,7 +358,7 @@ One checked-in fixture is read by both sides, so a field rename fails the Java b
 build and cannot be half-applied.
 
 ```
-contract/dto-contract.json
+core/src/test/resources/contract/dto-contract.json
    ├── core/src/test/java/.../model/DtoContractTest.java        (reflects JobDtos records)
    └── ui.frontend/src/test/dtoContract.test.ts                  (parses types.ts with the TS compiler)
 ```
@@ -405,7 +405,7 @@ Shape of the fixture (real entries):
    `npx vitest run src/test/dtoContract.test.ts`.
 
 Order of failure is the point: skip step 1 and the TypeScript test fails; skip step 2 and the Java test
-fails first (`DTO Topic changed but contract/dto-contract.json did not`); skip step 3 and
+fails first (`DTO Topic changed but core/src/test/resources/contract/dto-contract.json did not`); skip step 3 and
 `dtoContract.test.ts` fails with the two field lists diffed. A brand-new record additionally needs to
 be classified in `dtos` or `excluded` before either build goes green.
 

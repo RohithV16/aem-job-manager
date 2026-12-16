@@ -12,6 +12,23 @@ merges. `scripts/next-version.py` gains the `beta` subcommand (unit-tested), and
 now discovers the highest *stable* tag explicitly so beta tags can never move stable
 versioning. See `docs/release.md`.
 
+### Changed — repository slimmed to the deployable modules
+
+Modelled on aem-groovy-console and accesscontroltool, the tree now holds only what builds
+the product: `core`, `ui.apps`, `ui.config`, `ui.frontend`, `all`, plus `docs/` and
+`scripts/`.
+
+- **Deleted:** the marketing site code and its Vercel workflow (`site/assets/` — icon and
+  dashboard screenshots — stays as canonical brand material), the load-test harness, the
+  `dispatcher` Maven module (its filter fragment moves to `docs/dispatcher/`), the
+  `ui.apps.structure` package (filter roots inlined per package; platform ancestor roots
+  declared as `validRoots` in the parent POM), archetype/IDE leftovers, agent plan
+  snapshots, and the append-only `docs/plans/` + `docs/reviews/` history (git retains it).
+- **Merged:** `contract/dto-contract.json` → `core/src/test/resources/contract/` (Java test
+  loads it from the classpath); `ci/quarantine-list.sh` → `scripts/`.
+- **Release:** the GitHub Release now attaches the core jar beside the all zip
+  (`SHA256SUMS` covers both), matching Maven Central.
+
 ### Fixed — console feedback pass: topics, job links, bulk actions and stop observation
 
 - **The Topic column wraps the full raw path** instead of ellipsising it, so long topics such as

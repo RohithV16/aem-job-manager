@@ -5,15 +5,16 @@
 | Artifact | Coordinates | Where |
 | --- | --- | --- |
 | Parent POM | `io.github.rohithv16:aem-job-manager` | Maven Central |
-| Core bundle | `io.github.rohithv16:aem-job-manager.core` | Maven Central |
-| All package | `io.github.rohithv16:aem-job-manager.all` (zip) | GitHub Releases (zip + `SHA256SUMS`); staged to Central when credentials exist |
+| Core bundle | `io.github.rohithv16:aem-job-manager.core` | Maven Central; also attached to the GitHub Release |
+| All package | `io.github.rohithv16:aem-job-manager.all` (zip) | GitHub Releases (zip + core jar + `SHA256SUMS`); staged to Central when credentials exist |
 | UI apps | `io.github.rohithv16:aem-job-manager.ui.apps` (zip) | Maven Central reactor deploy when credentials exist; not a GitHub Release asset |
 | UI config | `io.github.rohithv16:aem-job-manager.ui.config` (zip) | Maven Central reactor deploy when credentials exist; not a GitHub Release asset |
 
 The supported install artifact is the **`all` zip**, attached to the GitHub Release with
-`SHA256SUMS`. Maven Central is used for the Java bundle and the parent POM (and the content packages
-when the whole reactor is deployed) so other AEM projects can depend on them; the release workflow
-does **not** attach the core jar or the content packages to the GitHub Release.
+`SHA256SUMS`. The **core jar** is attached beside it (the same jar the zip embeds) for teams
+that install bundles directly. Maven Central carries the Java bundle and the parent POM (and
+the content packages when the whole reactor is deployed) so other AEM projects can depend on
+them; the content packages are not separate GitHub Release assets.
 
 ## Versioning
 
@@ -57,11 +58,12 @@ What the run does, in order (and why in that order):
    `mvn -DskipTests clean package`. Selecting Maven Central without credentials warns and stages
    nothing. The tests already ran in the gate; this build only has to produce the publishable set.
 5. **Inspect** — the `all` zip must contain the install containers, the vault filter, and the three
-   deployables *embedded* (not merely referenced); `SHA256SUMS` is written over it.
+   deployables *embedded* (not merely referenced); the core jar is copied beside it and
+   `SHA256SUMS` is written over both.
 6. **Commit and tag** — `release: vX.Y.Z` + annotated tag, pushed to `main` (every run, whichever
    channels were selected).
-7. **GitHub Release** — only when `github_release` was selected: the zip and `SHA256SUMS` attached
-   (`--verify-tag`, `--generate-notes`).
+7. **GitHub Release** — only when `github_release` was selected: the all zip, the core jar and
+   `SHA256SUMS` attached (`--verify-tag`, `--generate-notes`).
 8. **Next snapshot** — `chore: begin X.Y.Z+1-SNAPSHOT` pushed to `main`.
 
 A failure in steps 1–5 leaves `main`, the tags and GitHub untouched. A failed Central upload is
@@ -140,7 +142,8 @@ mvn -B -Prelease -DskipTests clean deploy     # signs and stages on Central
 git add -A && git commit -m "release: v1.0.1"
 git tag -a v1.0.1 -m "AEM Job Manager v1.0.1"
 git push origin main v1.0.1
-gh release create v1.0.1 all/target/aem-job-manager.all-1.0.1.zip all/target/SHA256SUMS \
+gh release create v1.0.1 all/target/aem-job-manager.all-1.0.1.zip \
+  all/target/aem-job-manager.core-1.0.1.jar all/target/SHA256SUMS \
   --verify-tag --title "AEM Job Manager v1.0.1" --generate-notes
 mvn -B versions:set -DnewVersion=1.0.2-SNAPSHOT -DgenerateBackupPoms=false
 git commit -am "chore: begin 1.0.2-SNAPSHOT" && git push
@@ -212,7 +215,8 @@ Maven uses (`which gpg`, `gpg --version`).
 Maven Central is a Java library repository; AEM content packages are not the primary artifact. The
 release workflow:
 
-- attaches only `aem-job-manager.all-<version>.zip` and `SHA256SUMS` to the GitHub Release;
+- attaches `aem-job-manager.all-<version>.zip`, `aem-job-manager.core-<version>.jar` and
+  `SHA256SUMS` (covering both) to the GitHub Release;
 - when `MAVEN_CENTRAL_USERNAME` is configured, deploys the whole reactor under the `release`
   profile, so the parent POM, the core bundle (with sources/javadoc) and the content-package zips
   are staged on the Central Portal.
@@ -235,9 +239,6 @@ Three workflows, with one full build per analysis run (plus the manual beta work
 - **`.github/workflows/release.yml`** — the release. One manual dispatch with a `bump` input and
   the `github_release` / `maven_central` target checkboxes gates, versions, publishes the selected
   channels and moves `main` on; a release never depends on a green PR run.
-- **`.github/workflows/deploy-site.yml`** — the static product site in `site/`, deployed to Vercel
-  on a push to `main` that touches `site/`. It needs `VERCEL_TOKEN`; without it the job skips with a
-  notice instead of failing every push.
 - **`.github/workflows/beta.yml`** — the pre-release. One manual dispatch from any branch with a
   `bump` input gates and publishes a GitHub prerelease (`v<next>-beta.<n>`, all zip + core jar +
   checksums) without touching `main`, stable tags or Central. See *Beta releases* above.

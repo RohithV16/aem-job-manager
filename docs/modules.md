@@ -3,16 +3,14 @@
 What the reactor builds, what the installable package carries, and what is deliberately outside it.
 Read this before changing a module's packaging or adding a job to CI.
 
-## The seven modules
+## The five modules
 
 | Module | Packaging | Role | Inside the `all` package? |
 | --- | --- | --- | --- |
 | `core` | OSGi bundle (jar) | services, models, servlets, audit | **yes** — `<app>/install/aem-job-manager.core-<v>.jar` |
 | `ui.apps` | content package (zip) | components, clientlib, dashboard page, API resource nodes | **yes** — embedded as a nested package |
 | `ui.config` | content package (zip) | OSGi configs, repoinit, service-user mapping | **yes** — embedded as a nested package |
-| `ui.apps.structure` | content package (zip) | repository structure / filter rules used to *validate* the above | **no** |
 | `ui.frontend` | pom | React build; output is copied into `ui.apps`' clientlib | **no** |
-| `dispatcher` | pom | dispatcher configuration, deployed by Cloud Manager | **no** |
 | `all` | content package (zip) | the installable artifact | — |
 
 Verified from the built package:
@@ -24,45 +22,36 @@ jcr_root/apps/aem-job-manager-packages/application/install/aem-job-manager.ui.co
 META-INF/vault/filter.xml
 ```
 
-## The three modules that are not part of a deployment
-
-**`dispatcher` is a separate deployment, not part of this package.** Cloud Manager reads the
-dispatcher configuration from its own artifact; nothing under `dispatcher/` can be installed by
-uploading the `all` zip. A change there goes live only through the pipeline's dispatcher step.
+## The one module that is not part of a deployment
 
 **`ui.frontend` is build-time only.** It is a `pom` module that runs the Vite build; its output is
 written into `ui.apps/src/.../clientlibs` and travels inside `ui.apps`. Nothing from `ui.frontend`
 is installed.
 
-**`ui.apps.structure` is a validation input.** It is declared as `repositoryStructurePackage` so the
-FileVault plugin can check that the filter rules of `ui.apps` and `ui.config` do not collide with
-the platform or with each other (`NON_EXTENSIBLE`). It is not embedded, and installing it would add
-only filter metadata.
+So a deployment is: **one package (`all`) carrying one bundle and two content packages.** The
+frontend module is a build step; removing it from the build breaks the clientlib even though it
+is never deployed itself.
 
-So a deployment is: **one package (`all`) carrying one bundle and two content packages.** The other
-three modules are build steps, and removing any of them from the build breaks something even though
-none of them is deployed.
+Filter roots are declared per package (each `filter.xml` inlines the immediate parents it
+installs into); the platform-provided ancestor roots are declared once as `validRoots` in the
+parent POM's FileVault validator settings. There is no repository-structure package.
 
-Two directories sit beside the modules and are also not part of a deployment:
+One directory sits beside the modules and is also not part of a deployment:
 
 | Directory | What it is |
 | --- | --- |
-| `load/` | The load-test harness and its own README; run it against a throwaway instance |
 | `ci/` | Helper scripts for CI (for example `quarantine-list.sh`); nothing here is packaged |
+
+The dispatcher filter fragment is **not** a module: it lives in `docs/dispatcher/` for customers
+to copy into their own dispatcher configuration (see that folder's README). Dispatcher
+configuration is pipeline code on AEMaaCS and is never installed by uploading the `all` zip.
 
 ## Building only what the package needs
 
 ```bash
-# everything except the dispatcher configuration (the package, plus its build prerequisites)
-mvn -B -ntp clean verify -pl '!dispatcher'
-
 # the package and its dependencies only, skipping the rest of the reactor
 mvn -B -ntp clean package -pl all -am
 ```
-
-`-pl '!dispatcher'` is safe for a package build and is what a package-only CI job should use; the
-dispatcher still needs its own pipeline step, because a dispatcher change that never reaches the
-pipeline silently does nothing.
 
 ## Release
 
@@ -79,20 +68,11 @@ derives the version itself from the last tag and the POM.
 passes absolute report paths because Sonar resolves this repository as a multi-module project and
 silently drops relative coverage paths.
 
-## The website
+## Brand assets
 
-`site/` is the product page: static HTML, CSS and two PNGs, no build step and no external requests.
-It is deployed to Vercel by `.github/workflows/deploy-site.yml` on any change under `site/`. The
-served URL is the Vercel project's domain (it is not recorded in this repository); the page itself
-links to `../docs/*`, which only resolves when the docs are served from the same root, so those
-links are intentionally kept in-page — the docs ship with the repository.
-
-GitHub Pages is not used: it does not serve **private** repositories on the Free plan. The Pages
-deployment would succeed, the artifact would be correct, and the URL would still 404 — a plan limit,
-not a pipeline bug. Vercel's free tier serves the same directory from a private repository.
-
-Deployment needs three repository secrets: `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
-Until they exist the workflow skips with a notice rather than failing every push.
+`site/assets/` holds the product icon and dashboard screenshots. The marketing page that
+consumed them was removed in the repository-slimming pass; the assets stay as the canonical
+brand material for the dashboard and any future site.
 
 ## Publishing to Maven Central
 

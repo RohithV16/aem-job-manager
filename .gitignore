@@ -103,10 +103,6 @@ coverage/
 reports/
 
 # Others
-dispatcher/src/conf.d/variables/default.vars
-
-# Local M&G reference checkout; never publish or commit
-reference/
 .DS_Store
 
 ### AEM Job Manager — project additions ###
@@ -163,3 +159,6 @@ ui.apps/src/main/content/jcr_root/apps/aem-job-manager/clientlibs/jobmanager-das
 ui.apps/src/main/content/jcr_root/apps/aem-job-manager/clientlibs/jobmanager-dashboard/js.txt
 ui.apps/src/main/content/jcr_root/apps/aem-job-manager/clientlibs/jobmanager-dashboard/css.txt
 /.dev
+
+# Python bytecode from scripts/test_next_version.py
+__pycache__/

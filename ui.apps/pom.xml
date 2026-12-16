@@ -56,12 +56,6 @@
                     <group>io.github.rohithv16</group>
                     <name>aem-job-manager.ui.apps</name>
                     <packageType>application</packageType>
-                    <repositoryStructurePackages>
-                        <repositoryStructurePackage>
-                            <groupId>io.github.rohithv16</groupId>
-                            <artifactId>aem-job-manager.ui.apps.structure</artifactId>
-                        </repositoryStructurePackage>
-                    </repositoryStructurePackages>
                     <dependencies>
                     </dependencies>
                 </configuration>
@@ -123,13 +117,6 @@
         </dependency>
 
 
-
-        <dependency>
-            <groupId>io.github.rohithv16</groupId>
-            <artifactId>aem-job-manager.ui.apps.structure</artifactId>
-            <version>${project.version}</version>
-            <type>zip</type>
-        </dependency>
 
         <dependency>
             <groupId>com.adobe.aem</groupId>
