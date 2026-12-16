@@ -244,7 +244,7 @@ one automatic rerun, and list what is in it:
 
 ```bash
 mvn -o -B -ntp -pl core test -Pquarantine
-./ci/quarantine-list.sh
+./scripts/quarantine-list.sh
 ```
 
 A quarantined test carries an owner and an expiry in the javadoc above the tag; it rejoins the
@@ -304,7 +304,7 @@ when a stage fails.
 | Command | Actually runs |
 | --- | --- |
 | `scripts/release-gate.sh --stage build` | `mvn -o -B -ntp clean package`, then fails if the analyser section reports any warnings |
-| `scripts/release-gate.sh --stage verify` | `npm run typecheck && npm run test:coverage` in `ui.frontend`, `./ci/quarantine-list.sh` (lists quarantined tests; exits 0), and a check that `contract/dto-contract.json` exists |
+| `scripts/release-gate.sh --stage verify` | `npm run typecheck && npm run test:coverage` in `ui.frontend`, `./scripts/quarantine-list.sh` (lists quarantined tests; exits 0), and a check that `core/src/test/resources/contract/dto-contract.json` exists |
 | `scripts/release-gate.sh --stage publish` | computes the SHA-256 manifest under `target/release-gate/publish/`; when `AJM_PUBLISH=1` it refuses a `-SNAPSHOT` and runs `mvn -B -ntp -Prelease deploy` |
 | `scripts/release-gate.sh --stage all` | the three stages in order, stopping at the first failure |
 | `scripts/release-gate.sh` | `--stage` defaults to `all` |
@@ -333,7 +333,7 @@ Seven resource types (`list`, `detail`, `elevation`, `quarantine`, `scheduled`, 
 also carry a hidden `cq:Component` node under `components/api/<name>`. It is not what answers the
 request — the exporter or servlet is — so treat it as optional metadata, not a wiring step.
 
-If the response shape is new or changes, update `contract/dto-contract.json` and
+If the response shape is new or changes, update `core/src/test/resources/contract/dto-contract.json` and
 `ui.frontend/src/api/types.ts` in the same commit, then [api.md](api.md) and `CHANGELOG.md`. The full
 recipe — role check, `RequestGuard`, CSRF, audit record, tests — is
 [adding-an-api-endpoint.md](adding-an-api-endpoint.md).

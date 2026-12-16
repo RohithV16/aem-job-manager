@@ -15,7 +15,7 @@ could not be exercised in this environment.
 | Frontend tests | **427** across 35 files, `tsc --noEmit` clean (`vitest run --coverage`) |
 | Coverage | Java **90.1%** lines (8,194/9,095); frontend **90.2%** lines / 88.1% statements / 80.5% branches. The enforced JaCoCo floors are in `core/pom.xml` (not in `coverage-baseline.properties`, which is the written record); vitest thresholds are in `vitest.config.ts`. |
 | Architecture | `ArchitectureRulesTest` 4/4 in **0.2 s** — source scans: no `sling.servlet.paths`, servlets declare resource types, resolver access confined, layer-dependency allowlist |
-| Contract | `DtoContractTest` + `dtoContract.test.ts` agree on every field pair in `contract/dto-contract.json` (the test asserts per-DTO equality, so the file is the count) |
+| Contract | `DtoContractTest` + `dtoContract.test.ts` agree on every field pair in `core/src/test/resources/contract/dto-contract.json` (the test asserts per-DTO equality, so the file is the count) |
 | Working tree | **Uncommitted, by design.** Nothing was committed at any point in this work. |
 
 ## Review trail

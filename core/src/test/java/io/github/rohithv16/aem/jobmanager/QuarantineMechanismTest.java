@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Owner: build maintainers. Expiry: 10 days from the tag date. Promotion rule: a quarantined
  * test that stays green under {@code mvn -Pquarantine test} for 10 consecutive days loses the tag.
  * The default PR run excludes this group; {@code -Pquarantine} runs only it with one rerun.
- * {@code ci/quarantine-list.sh} prints the current list for the build summary.</p>
+ * {@code scripts/quarantine-list.sh} prints the current list for the build summary.</p>
  */
 @Tag("quarantine")
 class QuarantineMechanismTest {

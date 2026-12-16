@@ -4,10 +4,10 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 /**
- * F8.3: the TypeScript half of the DTO contract. `contract/dto-contract.json` is checked in and
- * read by both this test and the Java `DtoContractTest`. A field renamed in `types.ts` but not in
- * the fixture (or vice versa) fails here; a field renamed in the Java record fails the Java test
- * first, before the SPA build.
+ * F8.3: the TypeScript half of the DTO contract. `core/src/test/resources/contract/dto-contract.json`
+ * is checked in and read by both this test and the Java `DtoContractTest`. A field renamed in
+ * `types.ts` but not in the fixture (or vice versa) fails here; a field renamed in the Java
+ * record fails the Java test first, before the SPA build.
  */
 interface DtoEntry {
   dto: string;
@@ -26,7 +26,7 @@ interface Contract {
 
 const root = resolve(process.cwd(), '..');
 const contract = JSON.parse(
-  readFileSync(resolve(root, 'contract/dto-contract.json'), 'utf8'),
+  readFileSync(resolve(root, 'core/src/test/resources/contract/dto-contract.json'), 'utf8'),
 ) as Contract;
 
 function interfaceFields(source: string, name: string): string[] {

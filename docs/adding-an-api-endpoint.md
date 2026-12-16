@@ -381,7 +381,7 @@ public final class JobDtos {
 
 1. `core/src/main/java/io/github/rohithv16/aem/jobmanager/model/JobDtos.java` — the record.
 2. `ui.frontend/src/api/types.ts` — the matching `export interface` with the same field names.
-3. `contract/dto-contract.json` — an entry in `dtos` (`{"dto": "RedriveResponse", "ts":
+3. `core/src/test/resources/contract/dto-contract.json` — an entry in `dtos` (`{"dto": "RedriveResponse", "ts":
    "RedriveResponse", "fields": [...]}`) with the field list **in declaration order**, or an entry
    in `excluded` with a `reason`.
 
@@ -389,7 +389,7 @@ Skipping 3 fails both sides:
 
 - `core/src/test/java/io/github/rohithv16/aem/jobmanager/model/DtoContractTest.java` reflects the
   record and compares `getRecordComponents()` to the fixture (`"DTO … changed but
-  contract/dto-contract.json did not"`), and separately fails any public record that is neither
+  core/src/test/resources/contract/dto-contract.json did not"`), and separately fails any public record that is neither
   mapped nor excluded.
 - `ui.frontend/src/test/dtoContract.test.ts` parses `types.ts` with the TypeScript compiler and
   compares interface members to the same fixture. It runs in the Maven build via `npm run test`.
