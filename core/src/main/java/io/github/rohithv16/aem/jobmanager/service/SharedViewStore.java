@@ -9,7 +9,7 @@ import java.util.List;
  * "commerce failures, last 6 hours" view it relies on. They are instance content now: a viewer reads
  * them, an operator writes their own, an administrator may remove anyone's. The record is a slugged
  * JCR node with the filter state as a JSON string, so a shared view is exactly the search string the
- * address bar would carry (see {@code docs/shared-views.md}).</p>
+ * address bar would carry (see {@code docs/architecture/frontend.md#shared-views-and-job-links}).</p>
  */
 public interface SharedViewStore {
 

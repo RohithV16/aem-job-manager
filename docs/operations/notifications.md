@@ -3,15 +3,31 @@
 **What this answers**: which outbound transports the console has, where their configuration lives,
 what is sent, what happens when a transport fails, and why there is exactly one pipeline.
 
-![Notification pipeline](diagrams/02-notifications.png)
+![Notification pipeline](../diagrams/02-notifications.png)
 
-*Editable source: [diagrams/02-notifications.drawio](diagrams/02-notifications.drawio) — the PNG and SVG beside it are exports of that file.*
+*Editable source: [diagrams/02-notifications.drawio](../diagrams/02-notifications.drawio) — the PNG and SVG beside it are exports of that file.*
 
 ## One pipeline
 
 `ChatOpsRelay` (`core/…/relay/ChatOpsRelayImpl.java`) is the only outbound path. After a write has
 been applied **and audited**, the writing thread builds a redacted summary, offers it to a bounded
 queue, and returns. A single daemon thread delivers it.
+
+```mermaid
+flowchart LR
+    Write["Applied + audited write"] --> Build["Build redacted summary<br/>(request thread)"]
+    Build --> Cap{"Within rolling cap?<br/>relayMaxPerInterval 30 / hour"}
+    Cap -- no --> CapRefused["CAP_REACHED (audited)"]
+    Cap -- yes --> Queue["Bounded queue<br/>relayQueueSize 100"]
+    Queue -- full --> QueueDrop["QUEUE_FULL (audited)"]
+    Queue --> Worker["Single daemon thread"]
+    Worker --> Slack["Slack webhook"]
+    Worker --> Teams["Teams Workflows webhook"]
+    Worker --> Email["Email via Day CQ Mail Service<br/>(default channel)"]
+    Slack --> Outcome["RELAY_SENT / RELAY_FAILED<br/>per transport, audited"]
+    Teams --> Outcome
+    Email --> Outcome
+```
 
 Three properties follow from that shape, and each is load-bearing:
 
@@ -133,7 +149,7 @@ non-HTTPS URL reports `false` rather than "configured but broken".
 | `AJM_RELAY_SLACK_WEBHOOK` / `AJM_RELAY_TEAMS_WEBHOOK` env indirection | Invisible in the OSGi console, and untestable from the config UI. The URLs are configuration, so they live in configuration |
 
 SIEM forwarding is `LoggerAuditSink` (NDJSON) plus the platform's log forwarder. See
-[audit-trail.md](audit-trail.md).
+[audit-trail.md](../security/audit-trail.md).
 
 ## Failure modes worth knowing
 

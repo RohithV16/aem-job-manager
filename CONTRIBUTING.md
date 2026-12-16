@@ -2,7 +2,7 @@
 
 ## Before you start
 
-Read [docs/development.md](docs/development.md). It has the toolchain (JDK 21; JDK 25 also accepted,
+Read [docs/getting-started/development.md](./docs/getting-started/development.md). It has the toolchain (JDK 21; JDK 25 also accepted,
 Maven 3.9+), the offline build command, the local SDK setup, the deploy profiles and the frontend
 loop. This file only covers what a change has to satisfy before it can merge.
 
@@ -16,19 +16,18 @@ That is the gate. It compiles at the enforcer's JDK level, runs the full Java su
 Mocks, Mockito), enforces the JaCoCo floors in `core/pom.xml` at `package`, runs
 `ArchitectureRulesTest` and `DtoContractTest`, validates the FileVault packages and HTL (warnings are
 errors), runs the `aemanalyser` `project-analyse` goal, and builds and tests the frontend
-(`npm ci`, `npm run build`, `npm run typecheck`, `npm test`).
-
-One thing it does not do: apply the Vitest coverage thresholds. The reactor runs `npm test`, which is
-`vitest run` without coverage. The floors in `vitest.config.ts` only bite when you run:
+(`npm ci --ignore-scripts`, `npm run build`, `npm run typecheck`, `npm run test:coverage`, and
+`npm audit --audit-level=high` at `verify`). The Vitest coverage thresholds are enforced by that
+`test:coverage` run; you can run the same frontend gate directly with:
 
 ```bash
 cd ui.frontend && npm run typecheck && npm run test:coverage
 ```
 
-`.github/workflows/release.yml` runs exactly that pair. The analysis workflow
-(`sonarcloud.yml`) runs on pull requests, pushes to `main` and manual dispatches; the pull-request
-run is the gate, while the `main` run keeps Sonar's default-branch status current. A coverage
-regression can still reach `main` if you skip this locally.
+`.github/workflows/sonarcloud.yml` runs on pull requests, pushes to `main` and manual dispatches:
+the pull-request run is the gate, while the `main` run keeps Sonar's default-branch status current.
+`.github/workflows/e2e-mock.yml` runs the hermetic Playwright mock suite (`@visual` excluded) on the
+same triggers; the live axe and visual specs still need a local SDK.
 
 `scripts/release-gate.sh --stage build` is the stricter Java gate: it fails on any analyser warning.
 `--stage verify` adds the frontend coverage run and the contract fixture check. Both are release
@@ -43,7 +42,7 @@ measurement they came from — editing it changes no gate.
 | --- | --- | --- |
 | `core` `service` + `util`, instruction | 0.95 | `core/pom.xml` |
 | `core` `service` + `util`, branch | 0.84 | `core/pom.xml` |
-| `ui.frontend/src`, lines / branches / functions / statements | 98 / 92 / 96 / 97 | `vitest.config.ts` |
+| `ui.frontend/src`, lines / branches / functions / statements | 98 / 90 / 96 / 96 | `vitest.config.ts` |
 
 - A new branch needs a test that takes it, or the branch floor drops.
 - Do not lower a floor to get a change in. Do not add an exclusion to dodge a floor; the Java
@@ -55,7 +54,7 @@ measurement they came from — editing it changes no gate.
 
 ## The DTO contract loop
 
-`contract/dto-contract.json` is checked in and read by both sides: `DtoContractTest` reflects the
+`core/src/test/resources/contract/dto-contract.json` is checked in and read by both sides: `DtoContractTest` reflects the
 Java records in `JobDtos`, and `ui.frontend/src/test/dtoContract.test.ts` parses `types.ts`. A rename
 on one side fails the build; that is the point.
 
@@ -63,12 +62,12 @@ When you change a response shape:
 
 1. Change the Java record.
 2. Change `ui.frontend/src/api/types.ts` to match.
-3. Update `contract/dto-contract.json` — add, rename or remove the field, in the same commit.
+3. Update `core/src/test/resources/contract/dto-contract.json` — add, rename or remove the field, in the same commit.
 4. Add a new record to the fixture's `dtos` list, or to `excluded` with a reason.
    `DtoContractTest` fails on any public record in `JobDtos` that is neither.
 5. Run both halves: `mvn -o -B -ntp -pl core test -Dtest=DtoContractTest` and
    `cd ui.frontend && npx vitest run src/test/dtoContract.test.ts`.
-6. Update [docs/api.md](docs/api.md) for anything a caller can see.
+6. Update [docs/reference/api.md](./docs/reference/api.md) for anything a caller can see.
 
 Do not regenerate the fixture from the code without reading the diff — the fixture is the
 independent copy; regenerating it from the thing it checks turns the test into a tautology.
@@ -144,16 +143,17 @@ entries; fill it in rather than deleting the sections.
 - Say what you did not verify. "Not run against a live SDK" is useful; silence is not.
 - UI changes need a screenshot of the affected state, including the empty, error and narrow-width
   states you touched.
-- Dispatcher changes (`dispatcher/`) need an explicit note: they are deployed by their own pipeline
-  step and are not in the `all` package.
+- Dispatcher fragment changes (`docs/dispatcher/`) need an explicit note: customers copy that
+  fragment into their own dispatcher configuration; it is not in the `all` package.
 
 CI on a pull request: `.github/workflows/sonarcloud.yml` runs on pull requests, pushes to `main` and
 manual dispatches, executes `mvn verify` with the Sonar analysis, and uploads the `all` package as an
-artifact. It does not run Playwright, axe or the visual specs.
-`.github/workflows/release.yml` is manual (`workflow_dispatch` with a `bump` input) and
-`.github/workflows/deploy-site.yml` publishes `site/` to Vercel on a push to `main`. The `main`
-branch is analysed after a merge so the Sonar main-branch quality gate stays current; do not add a
-second plain full-build workflow.
+artifact. `.github/workflows/e2e-mock.yml` runs the hermetic Playwright mock suite (`@visual`
+excluded); the live Playwright, axe and visual specs still run locally against a real SDK.
+`.github/workflows/release.yml` is manual (`workflow_dispatch` with `bump` and the
+`github_release` / `maven_central` target checkboxes); `.github/workflows/beta.yml` cuts branch
+prereleases. The `main` branch is analysed after a merge so the Sonar main-branch quality gate stays
+current; do not add a second plain full-build workflow.
 
 ## Do not
 

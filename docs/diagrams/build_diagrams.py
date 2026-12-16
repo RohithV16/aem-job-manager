@@ -444,73 +444,13 @@ def audit():
     g.write(os.path.join(OUT, "05-audit-retention.drawio"), "audit-retention", width, y + 114)
 
 
-# ---------------------------------------------------------------------------------------------
-# 06 — throttled bulk recovery
-# ---------------------------------------------------------------------------------------------
-def bulk():
-    g = Graph()
-    width = 1180
-    header(g, "Bulk recovery — chunked, re-authorized, cancellable",
-           "BulkRecoveryService. Chunks of maxBulkActions (25), pause 250 ms, cap "
-           "bulkRecoveryMaxJobs (2000).", width)
-
-    x, w = 330, 470
-    rail_x, rail_w = 880, 270
-    y = 100
-    ids = []
-
-    def step(label, style, h):
-        nonlocal y
-        cid = g.v(label, x, y, w, h, style)
-        ids.append(cid)
-        y += h + 22
-        return cid
-
-    post = step("POST /api/bulk\naction · jobIds · reason · requestId", INGRESS, 54)
-    guard = step("Operator role · write tier · ids ≤ bulkRecoveryMaxJobs", DECISION, 80)
-    claim = step("Write the progress record\n/var/aem-job-manager/bulk/[id] — QUEUED", STORE, 60)
-    run = step("Single-thread runner takes the next chunk\n(25 ids, maxBulkActions)", SERVICE, 58)
-    authz = step("JobControlService.execute\nJobActionPolicy re-checks every id —\n"
-                 "a batch cannot exceed the caller's own scope", SERVICE, 72)
-    accumulate = step("Accumulate applied / skipped / failed\nabandoned ids are never retried twice",
-                      BOX, 58)
-    cancel = step("Cancelled?", DECISION, 80)
-    more = step("Jobs left?", DECISION, 76)
-    done = step("DONE — finishedAt, counts, audit BULK_DONE", OK, 54)
-    cancelled = step("CANCELLED — the running chunk finished, no new chunk started", FAIL, 56)
-
-    g.e(post, guard)
-    g.e(guard, claim, "yes")
-    g.e(claim, run)
-    g.e(run, authz)
-    g.e(authz, accumulate)
-    g.e(accumulate, cancel)
-    g.e(cancel, more, "no")
-    g.e(cancel, cancelled, "yes", EDGE_BAD, exit_at=(1.0, 0.5))
-    g.e(more, run, "yes — next chunk", EDGE, exit_at=(0.0, 0.5), entry_at=(0.0, 0.5),
-        points=[(260, y - 120), (260, 470)])
-    g.e(more, done, "no")
-
-    too_big = g.rail(guard, "400 BULK_TOO_LARGE", width=250, height=48, offset=-30)
-    viewer = g.rail(guard, "403 — operator role required", width=250, height=48, offset=30)
-    g.e(guard, too_big, "no", EDGE_BAD, exit_at=(1.0, 0.5))
-    g.e(guard, viewer, "no", EDGE_BAD, exit_at=(1.0, 0.5))
-
-    g.v("GET /api/bulk?id= reads the progress record (the console polls it); DELETE cancels. A pod "
-        "recycle leaves a RUNNING record — this phase deliberately does not resume it.",
-        24, y, 820, 44, NOTE)
-    legend(g, y + 52, "Amber: guard/loop   Green: completed   Red: refused or cancelled")
-    g.write(os.path.join(OUT, "06-bulk-recovery.drawio"), "bulk-recovery", width, y + 92)
-
-
 def main():
     architecture()
     notifications()
     authorization()
     elevation()
     audit()
-    bulk()
-    print("wrote 6 diagram sources to", OUT)
+    print("wrote 5 diagram sources to", OUT)
 
 
 if __name__ == "__main__":

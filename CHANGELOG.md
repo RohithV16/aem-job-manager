@@ -2,14 +2,31 @@
 
 ## Unreleased
 
-### Fixed — release staging upload set and stale docs step
+### Changed — documentation consolidated; JitPack consumption documented
+
+The scattered `docs/` pages are now one tree with an index: `getting-started/`, `architecture/`,
+`security/`, `operations/`, `reference/` and `contributing/`. Overlapping pages were merged into the
+document that owns the concern (permissions and elevation into `docs/security/access-control.md`,
+property redaction into `docs/security/audit-trail.md`, console state and shared views into
+`docs/architecture/frontend.md`, orphan and vendor material into `docs/operations/operations.md`,
+service and endpoint recipes into `docs/contributing/extending.md`, release readiness into
+`docs/contributing/release.md`). Inline Mermaid figures replace the bulk-recovery diagram, the
+relative links are checked, and code comments, tests and scripts that pointed at the old paths are
+updated with them.
+
+The README and `docs/reference/library-consumers.md` now document consuming the latest GitHub
+Release **`all`** package through JitPack
+(`com.github.RohithV16.aem-job-manager:aem-job-manager.all`, `<type>zip</type>`). `jitpack.yml`
+pins OpenJDK 21 and Maven 3.9.7, and `release.yml` keeps the JitPack version snippets pointed at the
+tag that just shipped.
+
+### Fixed — release staging upload set
 
 A Maven Central release now stages only the coordinates consumers need: the parent POM, the core
 bundle (with sources/javadoc) and the `all` package zip. `ui.frontend`, `ui.apps` and `ui.config`
 are excluded from the Portal bundle (`ui.apps` and `ui.config` are `<optional>` dependencies of
-`all`, which embeds them in its zip). The stale "Point docs at the release tag" step — which
-failed because the docs no longer carry JitPack version snippets — is gone, and the README,
-`docs/release.md`, `docs/library-consumers.md` and `docs/modules.md` describe the published set.
+`all`, which embeds them in its zip). The README, `docs/contributing/release.md`,
+`docs/reference/library-consumers.md` and `docs/architecture/modules.md` describe the published set.
 
 ### Added — beta prereleases from feature branches
 
@@ -19,7 +36,7 @@ package build, GitHub prerelease with the all zip + core jar + `SHA256SUMS`, tag
 tags and Maven Central are never touched — so a feature can be proven installable before it
 merges. `scripts/next-version.py` gains the `beta` subcommand (unit-tested), and `release.yml`
 now discovers the highest *stable* tag explicitly so beta tags can never move stable
-versioning. See `docs/release.md`.
+versioning. See `docs/contributing/release.md`.
 
 ### Changed — release notes are pinned to the previous stable tag
 
@@ -27,7 +44,7 @@ Stable and beta GitHub Releases now pass `--notes-start-tag` explicitly instead 
 infer the previous tag. A stable release's generated "What's Changed" always diffs from the last
 **stable** tag, so a `-beta.N` tag cut from a feature branch can never shift or truncate the stable
 range. Beta prerelease notes diff from the previous beta for the same base (or the last stable tag
-for `beta.1`). `docs/release.md` records the convention; `CHANGELOG.md` keeps only `Unreleased` and
+for `beta.1`). `docs/contributing/release.md` records the convention; `CHANGELOG.md` keeps only `Unreleased` and
 stable version headings, never beta headings.
 
 ### Fixed — README banner and brand marks restored
@@ -73,7 +90,7 @@ the product: `core`, `ui.apps`, `ui.config`, `ui.frontend`, `all`, plus `docs/` 
   like a second selection checkbox.
 - **`ui.config` defines `topicPrefixes`** so the custom application-job scope ships with the
   configuration package instead of only existing in a local OSGi config.
-- **Docs updated** (`docs/api.md`, `docs/operations.md`, `docs/shared-views.md`) and tests added for
+- **Docs updated** (`docs/reference/api.md`, `docs/operations/operations.md`, `docs/architecture/frontend.md`) and tests added for
   the access-log level, transient stop miss, readable job URLs and the new UI states.
 
 ### Removed — bulk job operations; actions are single-job only
@@ -93,7 +110,7 @@ the product: `core`, `ui.apps`, `ui.config`, `ui.frontend`, `all`, plus `docs/` 
 only ever bit in the release gate — PRs, the SonarQube workflow and local `mvn verify` all
 stayed green while coverage drifted (the gap behind run 49577784645). The `npm-test` execution
 now runs `npm run test:coverage`, so every Maven build fails below the floors in
-`vitest.config.ts`, and the lcov it writes is the report Sonar consumes. `docs/testing.md`
+`vitest.config.ts`, and the lcov it writes is the report Sonar consumes. `docs/contributing/testing.md`
 updated (including the stale threshold snapshot).
 
 ### Fixed — the release gate's frontend coverage ratchet
@@ -118,7 +135,7 @@ matching tests. The Maven gate and Publish were skipped, so nothing shipped.
 `release.yml` gains two dispatch checkboxes, `github_release` and `maven_central`, both
 unchecked by default. A dispatch must select at least one (the run fails fast, before the gate,
 otherwise); the version commit and tag land on `main` either way. Selecting Maven Central
-without credentials warns and stages nothing, as before. `docs/release.md` updated.
+without credentials warns and stages nothing, as before. `docs/contributing/release.md` updated.
 
 ### Changed — audit polish: phone placement, keyboard names, one layer each
 
@@ -572,7 +589,7 @@ First enterprise release of AEM Job Manager.
   then removed from the address bar — so existing bookmarks keep working and the new contract holds
   from the second render on.
 - The first visit stays pristine (no state chips pre-selected); persistence only changes a returning
-  visit. Documented in [docs/console-state.md](docs/console-state.md).
+  visit. Documented in [docs/architecture/frontend.md](docs/architecture/frontend.md#console-state).
 
 ### Fixed — scope, elevation and the queue banner
 
@@ -602,7 +619,7 @@ First enterprise release of AEM Job Manager.
 - Parsing is stricter where it was wrong: `Phase 1234567890: …` no longer parses as phase 123456789,
   and `Phase 0` is not a phase (a card numbered 0 sorts before every real stage). En/em dashes are
   accepted as separators. Newlines are folded onto one line when writing.
-- Documented in [docs/phase-log-format.md](docs/phase-log-format.md): the grammar, accepted and
+- Documented in [docs/architecture/phase-log-format.md](docs/architecture/phase-log-format.md): the grammar, accepted and
   ignored examples, status derivation, the two card sources (log lines vs synthesised `Step N of M`),
   the `JobExecutionContext.log` API-generation split and the reflective fallback, and how to verify
   with `includeDetails=true`.

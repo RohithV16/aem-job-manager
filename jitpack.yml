@@ -1,0 +1,5 @@
+jdk:
+  - openjdk21
+install:
+  - mvn -B -ntp org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.7
+  - ./mvnw -B -ntp -pl all -am install -DskipTests

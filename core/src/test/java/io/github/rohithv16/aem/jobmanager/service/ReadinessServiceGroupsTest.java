@@ -31,7 +31,7 @@ class ReadinessServiceGroupsTest {
         String fix = ReadinessServiceImpl.missingGroupsFix();
         assertTrue(fix.contains("viewerGroups/operatorGroups/adminGroups"), fix);
         assertTrue(fix.contains("creates no principals"), fix);
-        assertTrue(fix.contains("docs/permissions.md"), fix);
+        assertTrue(fix.contains("docs/security/access-control.md"), fix);
         // The old text told the operator the package's repoinit created the groups. It does not.
         assertFalse(fix.contains("repoinit creates"), fix);
         assertFalse(fix.contains("aem-job-manager-admins"), fix);

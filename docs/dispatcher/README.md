@@ -19,8 +19,7 @@ The stock AEMaaCS filter set allows exactly the shape this API uses:
 /0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }
 ```
 
-With that rule in place — and it is in `dispatcher/src/conf.dispatcher.d/filters/filters.any` of a
-default AEMaaCS project — an unauthenticated `GET /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json`
+With that rule in place — and it is in `filters.any` of a default AEMaaCS dispatcher configuration — an unauthenticated `GET /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json`
 (and the equivalent `/content/...` mount) can be answered by the dispatcher cache. The application's
 own ACLs do not help there, because the request never reaches the publish instance.
 

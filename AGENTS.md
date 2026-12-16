@@ -20,7 +20,7 @@ Five Maven modules; the tree otherwise holds only `docs/` and `scripts/` beside 
 
 Beside the modules:
 
-- `docs/`: living documentation (`modules.md` is the module map). The dispatcher deny fragment customers copy into their own configuration lives in `docs/dispatcher/` — it is not a Maven module and not part of `all`. `site/assets/` holds the canonical brand icon and dashboard screenshots.
+- `docs/`: living documentation (`docs/README.md` is the index; `docs/architecture/modules.md` is the module map). The dispatcher deny fragment customers copy into their own configuration lives in `docs/dispatcher/` — it is not a Maven module and not part of `all`. `docs/website-assets/` holds the canonical brand icon and dashboard screenshots.
 - `scripts/`: `release-gate.sh` (three-stage gate), `next-version.py` (release versioning), `quarantine-list.sh`, `sonar.sh` / `sonar-local.sh`, `rollback-drill.sh`.
 
 ## Build
@@ -32,7 +32,7 @@ The project uses Maven as the build tool. The following commands are commonly us
 - build and deploy a single FileVault content package: `mvn clean install -pl <module> -PautoInstallPackage`
 - build and deploy a single OSGi bundle: `mvn clean install -pl <module> -PautoInstallBundle`
 
-Releases are manual (`workflow_dispatch` on `.github/workflows/release.yml`) with `github_release` / `maven_central` target checkboxes (both unchecked by default; at least one required). The GitHub Release carries the `all` zip **and** the core jar with `SHA256SUMS` covering both; Maven Central receives the reactor deploy. See `docs/release.md`.
+Releases are manual (`workflow_dispatch` on `.github/workflows/release.yml`) with `github_release` / `maven_central` target checkboxes (both unchecked by default; at least one required). The GitHub Release carries the `all` zip **and** the core jar with `SHA256SUMS` covering both; Maven Central stages the parent POM, the core bundle and the `all` package (`ui.apps` and `ui.config` are embedded in `all`, `ui.frontend` is build-time only). See `docs/contributing/release.md`.
 
 ## Important resources
 

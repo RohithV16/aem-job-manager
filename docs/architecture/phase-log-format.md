@@ -173,5 +173,5 @@ curl -u admin:admin \
 
 ## Related
 
-- [API reference](api.md) — the endpoint that returns `phases[]` and `progressLog[]`
-- [Architecture](architecture.md) — the bundle's exported packages
+- [API reference](../reference/api.md) — the endpoint that returns `phases[]` and `progressLog[]`
+- [Architecture](./architecture.md) — the bundle's exported packages

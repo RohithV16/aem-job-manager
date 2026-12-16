@@ -5,31 +5,30 @@ whole reactor.
 
 | Layer | Lives in | Runs with | Proves |
 | --- | --- | --- | --- |
-| Plain JUnit 5 | `core/src/test/java` (76 classes) | `mvn -o -B -ntp -pl core test` | Pure logic: parsing, mapping, policy decisions, cursors, formatting |
-| JUnit + wcm.io AEM Mocks | `core/src/test/java` (17 classes) | same | Sling Models exporters and servlets resolve by **resource type**, and the response envelope/status is what the browser keys on |
-| Vitest + Testing Library | `ui.frontend/src/test` (44 test files) | `npm test` | Component rendering, hooks, and every `src/lib/*` module |
-| Playwright | `ui.frontend/e2e` | `npm run e2e` | A real AEM instance: axe, console behaviour, visual baselines |
+| Plain JUnit 5 | `core/src/test/java` (80 classes) | `mvn -o -B -ntp -pl core test` | Pure logic: parsing, mapping, policy decisions, cursors, formatting |
+| JUnit + wcm.io AEM Mocks | `core/src/test/java` (15 classes) | same | Sling Models exporters and servlets resolve by **resource type**, and the response envelope/status is what the browser keys on |
+| Vitest + Testing Library | `ui.frontend/src/test` (46 test files) | `npm test` | Component rendering, hooks, and every `src/lib/*` module |
+| Playwright `mock` (hermetic) | `ui.frontend/e2e/mock` | `npm run e2e:mock` (CI) | Console flows against `src/api/mock.ts` through Vite with `?mock=1` |
+| Playwright `normal`/`visual`/`api`/`webkit` (live) | `ui.frontend/e2e` | `npm run e2e` (local SDK only) | Console flows, axe scans, request specs, WebKit, committed screenshot baselines against a real AEM instance |
 
-The Maven build already runs both unit layers: `ui.frontend/pom.xml` binds `npm ci`, `npm run build`,
-`npm run typecheck` and `npm run test:coverage` to `generate-resources`/`test`, so `mvn clean install`
-fails on a red frontend test **or** a coverage drop below the `vitest.config.ts` floors. (Plain
-`npm test` ran here until 2026-12-16; the thresholds only bite under `--coverage`, so drift was
-invisible to PRs, SonarQube CI and local builds and surfaced only at the release gate — run
-49577784645. The lcov this writes is also the report Sonar consumes.) Playwright is deliberately
-**not** in the Maven build (it needs a running SDK).
+The Maven build already runs both unit layers: `ui.frontend/pom.xml` binds `npm ci --ignore-scripts`,
+`npm run build`, `npm run typecheck` and `npm run test:coverage` across `generate-resources`/`test`,
+and `npm audit --audit-level=high` at `verify`, so `mvn clean install` fails on a red frontend test
+or a coverage regression. The live Playwright projects are deliberately **not** in the Maven build
+(they need a running SDK); the hermetic `mock` project runs in CI, not in the reactor.
 
 ## What exists, verified
 
 ```
-core/src/test/java   94 .java files = 93 test classes + 1 helper (api/ServletHarness.java)
-                     1135 @Test annotations, 1134 executed by the default profile
+core/src/test/java   96 .java files = 95 test classes + 1 helper (api/ServletHarness.java)
+                     1209 @Test annotations, 1208 executed by the default profile
                      run `mvn -o -B -ntp -pl core test` for the current pass/fail summary
-ui.frontend/src/test 47 files = 44 *.test.ts(x) + setup.ts + fixtures.ts + apiClientMock.ts
+ui.frontend/src/test 49 files = 46 *.test.ts(x) + setup.ts + fixtures.ts + apiClientMock.ts
                      run `npm test` for the current test count and result
 ```
 
-The 1135-vs-1134 difference is the quarantine group: `QuarantineMechanismTest` is tagged and excluded
-by default (see [Quarantine](#quarantine)). Recompute the counts from the tree rather than trusting
+The 1209-vs-1208 difference is the quarantine group: `QuarantineMechanismTest` is tagged and
+excluded by default (see [Quarantine](#quarantine)). Recompute the counts from the tree rather than trusting
 this snapshot after adding tests:
 
 ```bash
@@ -220,11 +219,11 @@ an expiry in the javadoc above the class — `QuarantineMechanismTest` is the re
 
 ```bash
 mvn -o -B -ntp -pl core test -Pquarantine   # runs only the quarantined group, rerunFailingTestsCount=1
-bash ci/quarantine-list.sh                  # prints the current list; exit code stays 0 (listing is not a gate)
+bash scripts/quarantine-list.sh             # prints the current list; exit code stays 0 (listing is not a gate)
 ```
 
 Verified today: `-Pquarantine` runs exactly one test (`QuarantineMechanismTest`), and
-`ci/quarantine-list.sh` reports `Total: 1`. Promotion rule: green under `-Pquarantine` for 10
+`scripts/quarantine-list.sh` reports `Total: 1`. Promotion rule: green under `-Pquarantine` for 10
 consecutive days, then drop the tag.
 
 ## Coverage
@@ -253,11 +252,9 @@ not in the gate's `includes`. It is bound to `package`, not `verify`, because Cl
 thresholds: { lines: 98, branches: 90, functions: 96, statements: 96 }
 ```
 
-Measured by `npm run test:coverage` on this tree (2026-12-15, after PR #40): statements 96.21 %,
-branches 90.44 %, functions 96.94 %, lines 98.01 % — all above the floor, and the branches figure
-is the tight one (opt for the false arm of a guard and the `catch` of a `try` before hunting for
-an uncovered line). The floors are the measured values rounded down; see
-`coverage-baseline.properties` for the ratchet rule and history.
+Recorded in the config comment (measured 2026-12-15): lines 98.01 %, branches 90.44 %, functions
+96.94 %, statements 96.21 % — all above the floor, and the branches figure is the tight one (opt for
+the false arm of a guard and the `catch` of a `try` before hunting for an uncovered line).
 
 ### Why `lcov` must stay in the reporter list
 
@@ -307,7 +304,7 @@ vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClient
 import — it has to `await import(...)` the shared module itself. That is the whole reason for the
 async form; writing `vi.mock('../api/client', () => apiClientMock())` fails with an uninitialised
 binding. The options exist because three suites need a different `apiBase`, two need a fixed
-`auditCsvUrl`, and the page/action suites pin `newRequestId`.
+`auditCsvUrl`, and the bulk-action suites pin `newRequestId`.
 
 Mock at the client boundary, never at the hook boundary: `hooks.test.tsx` and the page suites keep the
 real TanStack Query cache, so what the test proves is the query behaviour (polling, invalidation,
@@ -326,7 +323,7 @@ from console state. Component suites (`jobsPage.test.tsx`, `jobDetail.test.tsx`,
 one component with the props `App` would pass.
 
 `src/lib/*` modules are tested directly, one co-located `*.test.ts` per module
-(`route.test.ts`, `views.test.ts`, `triage.test.ts`, `columns.test.ts`, ...). `query.ts` and
+(`route.test.ts`, `views.test.ts`, `columns.test.ts`, `actions.test.ts`, ...). `query.ts` and
 `storage.ts` have no file of their own; they are exercised through `consoleState.test.ts`,
 `urlState.test.ts` and `views.test.ts`.
 
@@ -339,18 +336,61 @@ npm run test:ui          # vitest watch
 npm run typecheck        # tsc --noEmit --pretty false
 ```
 
-### Playwright (needs a real instance)
+### Playwright
+
+Five projects in `playwright.config.ts`; each runs only what its environment can answer:
+
+| Project | Test match | Needs | Command |
+| --- | --- | --- | --- |
+| `mock` | `e2e/mock/*.spec.ts` (console, axe, visual) | Vite dev server; `?mock=1` serves `src/api/mock.ts` — **no AEM** | `npm run e2e:mock` (runs in CI) |
+| `normal` | `console`, `axe` | a real instance with the `all` package | `npm run e2e` |
+| `api` | `api.spec.ts` | the real instance's HTTP API (no browser) | `npm run e2e` |
+| `visual` | `visual.spec.ts` | the real instance + committed baselines | `npm run e2e` |
+| `webkit` | same as `normal`, `Desktop Safari` | WebKit browser installed | `npm run e2e` |
 
 ```bash
-AJM_E2E_BASE_URL=http://localhost:4502 npm run e2e
-npm run e2e:update    # only when intentionally rewriting visual baselines
+npm run e2e                                                   # everything: mock + normal + api + visual + webkit
+npm run e2e:mock                                              # hermetic subset only; what CI runs
+npm run e2e:update                                            # rewrite visual baselines (review the PNGs)
+npm run e2e:report                                            # open the last HTML report
+
+# One project / tag at a time, via Playwright's own flags:
+npx playwright test --project=normal                          # or api / visual / webkit / mock
+npx playwright test --grep @smoke                             # or @a11y / @visual
+npx playwright test --project=visual --repeat-each=3          # flake check
 ```
 
-`playwright.config.ts` reads `AJM_E2E_BASE_URL`, `AJM_E2E_USER`, `AJM_E2E_PASS` (default `admin`),
-authenticates with basic auth because AEM answers an unauthenticated HTML request with a login page
-rather than a 401, and compares screenshots with `maxDiffPixelRatio: 0.01`. Specs:
-`console.spec.ts`, `axe.spec.ts`, `visual.spec.ts`. The instance must have the `all` package
-installed.
+The `mock` project is hermetic: Playwright starts Vite (`npm run dev -- --port 5173 --strictPort`,
+`reuseExistingServer: true`) — but only for runs that include the project (`AJM_E2E_MOCK=1`, set by
+`e2e`/`e2e:mock`, or `--project=mock` / `--project mock` / a positional `e2e/mock/...` path on
+the command line); live runs never boot Vite. The mock project runs fully parallel (no shared
+server state); the live projects keep `workers: 1`. The dev
+server is load-bearing, not a convenience: `?mock=1` requires `import.meta.env.DEV`, so a production
+preview would disable the mock branch. CI runs it in `.github/workflows/e2e-mock.yml` (every PR and
+push to `main`), after installing Chromium with `npx playwright install --with-deps chromium`. The
+mock project carries its own axe and visual specs (`e2e/mock/axe.spec.ts`, `e2e/mock/visual.spec.ts`)
+on the deterministic fixtures, so accessibility and layout regressions gate without an instance; the
+mock visual baselines are named `*-mock.png` and platform-suffixed like the live ones. The workflow
+excludes `@visual` until the `-mock-linux` baselines are generated on ubuntu and committed.
+
+The live projects read `AJM_E2E_BASE_URL`, `AJM_E2E_USER`, `AJM_E2E_PASS` (default `admin`),
+authenticate with basic auth because AEM answers an unauthenticated HTML request with a login page
+rather than a 401 (token/IMS environments can replace the header via `AJM_E2E_AUTH_HEADER`), and
+need the `all` package installed. They **fail fast instead of skipping**:
+`requireLiveInstance` and `requireJob` in `e2e/support.ts` throw a message (no instance, no jobs)
+rather than reporting a green test that ran nothing. Visual snapshots compare with
+`maxDiffPixelRatio: 0.002` and `threshold: 0.2`, freeze animations/caret, and are OS- and
+project-suffixed (`<name>-visual-darwin.png` / `-linux.png`) — never copy a PNG across platforms,
+regenerate it there with `npm run e2e:update`.
+
+### Clientlib freshness
+
+The generated clientlib (`js/`, `css/`, `js.txt`, `css.txt` under
+`ui.apps/.../clientlibs/jobmanager-dashboard`) is gitignored and rebuilt on every Maven build:
+`ui.frontend` runs `npm run build`, which writes the bundle through
+`ui.frontend/scripts/publish-clientlib.mjs` before `ui.apps` is packaged. Only the hand-written
+`.content.xml` is tracked, so there is no committed copy that can go stale; a local `npm run build`
+produces the same files.
 
 ## The DTO contract loop
 
@@ -405,7 +445,7 @@ Shape of the fixture (real entries):
    `npx vitest run src/test/dtoContract.test.ts`.
 
 Order of failure is the point: skip step 1 and the TypeScript test fails; skip step 2 and the Java test
-fails first (`DTO Topic changed but core/src/test/resources/contract/dto-contract.json did not`); skip step 3 and
+fails first (the Java message names `dto-contract.json` and the DTO); skip step 3 and
 `dtoContract.test.ts` fails with the two field lists diffed. A brand-new record additionally needs to
 be classified in `dtos` or `excluded` before either build goes green.
 

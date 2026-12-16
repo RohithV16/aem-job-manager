@@ -5,7 +5,7 @@
 #   scripts/rollback-drill.sh
 #
 # A drill record is written to docs/release-drills/<run-id>.md and the run id is printed. Append the
-# id to docs/release.md (the runbook requires a recorded drill per quarter).
+# id to docs/contributing/release.md (the runbook requires a recorded drill per quarter).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

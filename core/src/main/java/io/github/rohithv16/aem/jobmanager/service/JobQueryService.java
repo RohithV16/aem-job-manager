@@ -14,7 +14,7 @@ public interface JobQueryService {
      *
      * <p>{@code maxLimit} is the page ceiling: it exists so one screen-sized answer cannot grow with
      * the instance. An export is not a page - {@code maxExportRows} is its documented bound
-     * ({@code docs/api.md}, {@code GET …/api/list.csv}) - so the ceiling has to be chosen by the
+     * ({@code docs/reference/api.md}, {@code GET …/api/list.csv}) - so the ceiling has to be chosen by the
      * service, which owns the clamp, from the caller's intent. A servlet that clamps to
      * {@code maxLimit} itself makes {@code maxExportRows} unreachable and the export silently
      * shrinks to one page.</p>
