@@ -68,6 +68,33 @@ A failure in steps 1–5 leaves `main`, the tags and GitHub untouched. A failed 
 recoverable: `autoPublish` is `false`, so nothing is public until someone presses Publish in the
 Portal.
 
+### Beta releases: test a feature branch before it merges
+
+`.github/workflows/beta.yml` cuts a **pre-release** from any branch — the way to prove a feature
+actually installs and works before merging to `main`. It never touches `main`, the stable tags,
+or Maven Central.
+
+```bash
+gh workflow run beta.yml --ref feat/my-feature -f bump=minor
+gh run watch "$(gh run list --workflow=beta.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+```
+
+- **Version** — `<next>-beta.<n>` from the last *stable* tag (`scripts/next-version.py beta`):
+  with `v1.0.0` released, `bump=minor` cuts `v1.1.0-beta.1`; re-dispatching cuts `beta.2`, and
+  so on. Beta tags never feed stable versioning — `release.yml` discovers the highest stable
+  tag explicitly, ignoring `*-beta.*`.
+- **Gate** — the same full gate as a stable release (frontend coverage + `mvn clean verify`),
+  run on the dispatched branch.
+- **Publish** — a plain `package` build (no signing, no Central), verified to embed all three
+  deployables, then a GitHub **prerelease** carrying the all zip, the core jar and
+  `SHA256SUMS`. Install it on a throwaway instance to test the branch.
+- **Tagging** — the annotated tag points at the branch HEAD and **no commit is pushed to the
+  branch**: the POM version bump happens only in the runner, so the artifacts carry the beta
+  version while a checkout of the tag still shows `-SNAPSHOT` POMs. The branch is left exactly
+  as it was, ready to re-dispatch or merge.
+- The workflow file must exist on the dispatched branch (GitHub only offers branches containing
+  it), so dispatch betas from branches cut after `beta.yml` landed on `main`.
+
 ### Required repository secrets
 
 | Secret | Used for |
@@ -196,7 +223,7 @@ internal Nexus/Artifactory or GitHub Packages, with `<type>zip</type>` and
 
 ## GitHub Actions
 
-Three workflows, with one full build per analysis run:
+Three workflows, with one full build per analysis run (plus the manual beta workflow):
 
 - **`.github/workflows/sonarcloud.yml`** — the gate. Job *Build and analyze* runs
   `mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar`, so the full reactor
@@ -211,6 +238,9 @@ Three workflows, with one full build per analysis run:
 - **`.github/workflows/deploy-site.yml`** — the static product site in `site/`, deployed to Vercel
   on a push to `main` that touches `site/`. It needs `VERCEL_TOKEN`; without it the job skips with a
   notice instead of failing every push.
+- **`.github/workflows/beta.yml`** — the pre-release. One manual dispatch from any branch with a
+  `bump` input gates and publishes a GitHub prerelease (`v<next>-beta.<n>`, all zip + core jar +
+  checksums) without touching `main`, stable tags or Central. See *Beta releases* above.
 
 There is deliberately no separate plain `mvn clean verify` workflow: it re-ran the same reactor a
 second time per commit and analysed nothing. A runner starts from a fresh checkout, so the Sonar
