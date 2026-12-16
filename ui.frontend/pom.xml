@@ -80,8 +80,13 @@
                         <goals>
                             <goal>npm</goal>
                         </goals>
+                        <!-- Coverage, not plain `run test`: the Vitest thresholds in vitest.config.ts
+                             are the frontend ratchet, and they only bite with coverage enabled.
+                             Running plain tests here let coverage drift below the floors
+                             unnoticed until the release gate failed run 49577784645. The lcov
+                             report this writes is also what Sonar consumes. -->
                         <configuration>
-                            <arguments>run test</arguments>
+                            <arguments>run test:coverage</arguments>
                         </configuration>
                     </execution>
                 </executions>
