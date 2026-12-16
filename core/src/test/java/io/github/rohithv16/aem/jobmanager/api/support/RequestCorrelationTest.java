@@ -111,6 +111,7 @@ class RequestCorrelationTest {
         assertTrue(line.startsWith("{") && line.endsWith("}"));
         @SuppressWarnings("unchecked")
         Map<String, Object> parsed = Json.MAPPER.readValue(line, Map.class);
+        assertEquals("DEBUG", parsed.get("level"));
         assertEquals("id-1", parsed.get("requestId"));
         assertEquals("admin", parsed.get("actor"));
         assertEquals("meta", parsed.get("operation"));

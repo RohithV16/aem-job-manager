@@ -545,6 +545,19 @@ class JobControlServiceImplBranchesTest {
     }
 
     @Test
+    void aTransientMissWhileTheJobMovesToHistoryStillReportsStopped() {
+        Job active = job(JOB_ID, Job.JobState.ACTIVE);
+        Job stopped = job(JOB_ID, Job.JobState.STOPPED);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(active, (Job) null, stopped);
+
+        JobDtos.ActionOutcome outcome = service.execute(
+                request("STOP", List.of(JOB_ID), "a reason"), admin(), context()).results().get(0);
+
+        assertEquals("STOPPED", outcome.outcome());
+        assertTrue(outcome.verified());
+    }
+
+    @Test
     void aStopThatTheJobFinishedAnotherWayIsCancelledOtherAndNamesTheState() {
         Job active = job(JOB_ID, Job.JobState.ACTIVE);
         Job finished = job(JOB_ID, Job.JobState.SUCCEEDED);

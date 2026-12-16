@@ -12,6 +12,29 @@ merges. `scripts/next-version.py` gains the `beta` subcommand (unit-tested), and
 now discovers the highest *stable* tag explicitly so beta tags can never move stable
 versioning. See `docs/release.md`.
 
+### Fixed — console feedback pass: topics, job links, bulk actions and stop observation
+
+- **The Topic column wraps the full raw path** instead of ellipsising it, so long topics such as
+  `com/rohithaem/demo/hang` stay readable in every track width; the virtualizer remeasures the row.
+- **`?job=` links keep slashes readable** (`?job=2026/12/15/…`, not `%2F`) while query delimiters
+  (`+`, `&`, `=`, `#`, spaces) and the API request URLs remain percent-encoded. Old `%2F` links are
+  normalised on load.
+- **Per-request JSON access-log lines are logged at DEBUG** and are built only when DEBUG is
+  enabled, so routine API polling no longer floods INFO logs; every other INFO line in `core`
+  remains a startup/scheduled summary.
+- **A queued stop no longer reports `VANISHED` on a transient miss.** `stopJobById` can move a
+  queued job from the queue to history between two reads; the stop path keeps polling the 500 ms
+  observation window and reports `STOPPED` (or the terminal state) once the job reappears.
+- **The row Stop quick action uses an `OctagonX` icon** instead of the square icon that looked
+  like a second selection checkbox.
+- **Bulk action buttons show clear enabled/disabled/hover states** on the selection bar: enabled
+  actions have a visible surface and border, disabled actions are muted with no border, and REMOVE
+  keeps its danger tone only while it can run.
+- **`ui.config` defines `topicPrefixes`** so the custom application-job scope ships with the
+  configuration package instead of only existing in a local OSGi config.
+- **Docs updated** (`docs/api.md`, `docs/operations.md`, `docs/shared-views.md`) and tests added for
+  the access-log level, transient stop miss, readable job URLs and the new UI states.
+
 ### Changed — Maven now enforces the frontend coverage ratchet
 
 `ui.frontend/pom.xml` bound plain `npm run test` to the `test` phase, so the Vitest thresholds

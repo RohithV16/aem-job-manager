@@ -964,8 +964,8 @@ path): it calls `RequestCorrelation.begin(request, response)` before dispatch an
 `RequestCorrelation.complete(...)` in `finally`, so every servlet and Sling Model exporter response —
 including `400`/`401`/`403`/`500` — carries the id in `X-AJM-Request-Id`. The id is also written to
 the request MDC (`ajmRequestId`, `ajmOperation`, with actor/outcome/duration/tier/instance stamped at
-completion), to audit metadata, and to one JSON access-log line (`msg=api.request`) on
-`io.github.rohithv16.aem.jobmanager.access` with `requestId`, `actor`, `operation`, `outcome`,
+completion), to audit metadata, and to one JSON access-log line (`msg=api.request`, logged at
+DEBUG) on `io.github.rohithv16.aem.jobmanager.access` with `requestId`, `actor`, `operation`, `outcome`,
 `status`, `durationMs`, `tier`, `instanceId` and `path`. The filter clears the MDC in `finally` and
 feeds `ConsoleMetrics.api(...)`. `ApiServlet.service` and `ApiSupport.requireView` keep idempotent
 `begin` calls as fallbacks for direct (non-filter) dispatches, so no request gets a second header or

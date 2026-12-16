@@ -200,12 +200,13 @@ describe('route contract', () => {
 
 /**
  * A real Sling job id is a date path — `2026/12/13/13-01-34_153` — so it has to cross the address
- * bar as one opaque value: percent-encoded when written, decoded exactly once when read. Anything
- * else and a reload or a pasted link lands on a different id, or on no job at all.
+ * bar as one readable parameter value: slashes stay raw, query delimiters stay percent-encoded and
+ * the id is decoded exactly once when read. Anything else and a reload or a pasted link lands on a
+ * different id, or on no job at all.
  */
 describe('the open job in the address bar', () => {
   const SLASH_ID = '2026/12/13/13-01-34_153';
-  const ENCODED = '?job=2026%2F12%2F13%2F13-01-34_153';
+  const READABLE = '?job=2026/12/13/13-01-34_153';
 
   const base = (patch: Partial<RouteState> = {}): RouteState => ({
     ...defaultRoute,
@@ -218,11 +219,11 @@ describe('the open job in the address bar', () => {
     window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html');
   });
 
-  it('percent-encodes a job id that carries slashes', () => {
-    expect(encodeJobId(SLASH_ID)).toBe('2026%2F12%2F13%2F13-01-34_153');
-    // Written by hand, not by `URLSearchParams`: a raw slash would end the value for every
-    // consumer that splits the query string itself, and `?job=2026/12/13/…` is not a link.
-    expect(serializeRoute(base({ jobId: SLASH_ID }))).toBe(ENCODED);
+  it('keeps a slash id readable while encoding query delimiters', () => {
+    expect(encodeJobId(SLASH_ID)).toBe('2026/12/13/13-01-34_153');
+    expect(serializeRoute(base({ jobId: SLASH_ID }))).toBe(READABLE);
+    // Delimiters and spaces would end or split the query value, so they stay encoded.
+    expect(encodeJobId('job id/with slash&x=1#frag+tail')).toBe('job%20id/with%20slash%26x%3D1%23frag%2Btail');
   });
 
   it('round-trips a slash id through the address bar', () => {
@@ -249,30 +250,38 @@ describe('the open job in the address bar', () => {
     expect(parseRoute('?job=import+job_1').jobId).toBe(spaced);
   });
 
-  it('writes the encoded id with the router and resolves it again after a reload', () => {
+  it('writes the readable id with the router and resolves it again after a reload', () => {
     const { result, unmount } = renderHook(() => useRoute());
     act(() => result.current.openJob(SLASH_ID));
 
-    expect(window.location.search).toBe(ENCODED);
+    expect(window.location.search).toBe(READABLE);
     expect(result.current.route.jobId).toBe(SLASH_ID);
     unmount();
 
     // The reload: a fresh controller reading the address bar that was just written.
     const reloaded = renderHook(() => useRoute());
     expect(reloaded.result.current.route.jobId).toBe(SLASH_ID);
-    expect(window.location.search).toBe(ENCODED);
+    expect(window.location.search).toBe(READABLE);
   });
 
-  it('rewrites a link that spelled the id raw, so the address bar holds one form', () => {
-    window.history.replaceState(null, '', `/content/aem-job-manager/dashboard.html?job=${SLASH_ID}`);
+  it('rewrites a percent-encoded link to the readable slashes', () => {
+    window.history.replaceState(null, '', `/content/aem-job-manager/dashboard.html?job=${encodeURIComponent(SLASH_ID)}`);
 
     const { result } = renderHook(() => useRoute());
 
-    // The job resolves either way; the point is that the address bar is rewritten to the form that
-    // survives a copy, so the next reload asks for the same thing this load did.
+    // Both forms resolve; the address bar is normalised to the readable form a reload keeps.
     expect(result.current.route.jobId).toBe(SLASH_ID);
-    expect(window.location.search).toBe(ENCODED);
+    expect(window.location.search).toBe(READABLE);
     expect(parseRoute(window.location.search).jobId).toBe(SLASH_ID);
+  });
+
+  it('leaves a readable slash link untouched', () => {
+    window.history.replaceState(null, '', `/content/aem-job-manager/dashboard.html${READABLE}`);
+
+    const { result } = renderHook(() => useRoute());
+
+    expect(result.current.route.jobId).toBe(SLASH_ID);
+    expect(window.location.search).toBe(READABLE);
   });
 });
 
