@@ -103,10 +103,6 @@ coverage/
 reports/
 
 # Others
-dispatcher/src/conf.d/variables/default.vars
-
-# Local M&G reference checkout; never publish or commit
-reference/
 .DS_Store
 
 ### AEM Job Manager — project additions ###
