@@ -10,7 +10,9 @@ name: beta
 # a feature branch would conflict on merge.
 #
 # The stable pipeline (release.yml) never reads beta tags: its tag discovery excludes
-# *-beta.* so a beta can never move the next stable version.
+# *-beta.* so a beta can never move the next stable version, and its release notes pin
+# --notes-start-tag to the previous stable tag so a beta tag cannot shift the stable range
+# either.
 
 on:
   workflow_dispatch:
@@ -114,6 +116,15 @@ jobs:
           fi
           echo "last stable: ${LAST_STABLE:-<none>} · bump: $BUMP · existing betas for $BASE: $COUNT → v$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # Beta notes diff from the previous beta of this base, or from the last stable tag for
+          # beta.1, so the range never depends on whichever tag happens to be newest.
+          NOTES_START=""
+          if [ "$COUNT" -gt 0 ]; then
+            NOTES_START="v${BASE}-beta.${COUNT}"
+          elif [ -n "$LAST_STABLE" ]; then
+            NOTES_START="v${LAST_STABLE}"
+          fi
+          echo "notes_start_tag=$NOTES_START" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -191,11 +202,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.beta.outputs.version }}
+          NOTES_START_TAG: ${{ steps.beta.outputs.notes_start_tag }}
         run: |
           set -euo pipefail
           NOTES="**Pre-release — for testing on a throwaway instance only. Do not install on production.**"
           NOTES="${NOTES} Built from branch \`${GITHUB_REF_NAME}\` at \`${GITHUB_SHA}\`; the tag marks that source commit (its POMs still say -SNAPSHOT — the artifacts carry v${VERSION})."
           NOTES="${NOTES} Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\` before installing."
+          NOTES_START=()
+          if [ -n "$NOTES_START_TAG" ]; then
+            NOTES_START=(--notes-start-tag "$NOTES_START_TAG")
+          fi
           gh release create "v${VERSION}" \
             "all/target/aem-job-manager.all-${VERSION}.zip" \
             "all/target/aem-job-manager.core-${VERSION}.jar" \
@@ -205,4 +221,5 @@ jobs:
             --prerelease \
             --title "AEM Job Manager v${VERSION} (beta)" \
             --generate-notes \
+            "${NOTES_START[@]}" \
             --notes "$NOTES"

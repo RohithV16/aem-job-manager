@@ -143,6 +143,13 @@ jobs:
           fi
           echo "last tag: ${LAST_TAG:-<none>} · pom: $POM · bump: $BUMP → v$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # Stable notes diff from the previous *stable* tag; a beta tag must never become the
+          # starting point for the stable release's "What's Changed".
+          NOTES_START=""
+          if [ -n "$LAST_TAG" ]; then
+            NOTES_START="v$LAST_TAG"
+          fi
+          echo "notes_start_tag=$NOTES_START" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -254,6 +261,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.release.outputs.version }}
+          NOTES_START_TAG: ${{ steps.release.outputs.notes_start_tag }}
         run: |
           set -euo pipefail
           NOTES="Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\` before installing."
@@ -261,6 +269,10 @@ jobs:
             NOTES="${NOTES} Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` (staged by this run; the Portal Publish click may still be pending)."
           fi
           NOTES="${NOTES} See CHANGELOG.md for the per-feature record and docs/release-readiness.md for what is proven and what is not."
+          NOTES_START=()
+          if [ -n "$NOTES_START_TAG" ]; then
+            NOTES_START=(--notes-start-tag "$NOTES_START_TAG")
+          fi
           gh release create "v${VERSION}" \
             "all/target/aem-job-manager.all-${VERSION}.zip" \
             "all/target/aem-job-manager.core-${VERSION}.jar" \
@@ -269,6 +281,7 @@ jobs:
             --verify-tag \
             --title "AEM Job Manager v${VERSION}" \
             --generate-notes \
+            "${NOTES_START[@]}" \
             --notes "$NOTES"
 
       - name: Begin the next development version

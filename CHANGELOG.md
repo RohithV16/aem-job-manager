@@ -12,6 +12,15 @@ merges. `scripts/next-version.py` gains the `beta` subcommand (unit-tested), and
 now discovers the highest *stable* tag explicitly so beta tags can never move stable
 versioning. See `docs/release.md`.
 
+### Changed — release notes are pinned to the previous stable tag
+
+Stable and beta GitHub Releases now pass `--notes-start-tag` explicitly instead of letting GitHub
+infer the previous tag. A stable release's generated "What's Changed" always diffs from the last
+**stable** tag, so a `-beta.N` tag cut from a feature branch can never shift or truncate the stable
+range. Beta prerelease notes diff from the previous beta for the same base (or the last stable tag
+for `beta.1`). `docs/release.md` records the convention; `CHANGELOG.md` keeps only `Unreleased` and
+stable version headings, never beta headings.
+
 ### Changed — repository slimmed to the deployable modules
 
 Modelled on aem-groovy-console and accesscontroltool, the tree now holds only what builds
