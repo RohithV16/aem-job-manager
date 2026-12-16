@@ -10,9 +10,6 @@ name: release
 # calculation and Central versions are immutable, so a Maven-only run without a tag would
 # make the next release recompute the same version and collide.
 #
-# `release_tag` can rebuild an existing stable tag and stage its core JAR plus `all` package on
-# Maven Central. Leave it empty to calculate a new release from `bump`.
-#
 # `bump` is relative to the last `v*` tag, not to the POM: `main` carries a `-SNAPSHOT` development
 # number that is never published by itself, so "patch" after v1.0.0 always means 1.0.1. The first
 # release has no tag to move and ships the POM's own base version (1.0.0).
@@ -34,15 +31,6 @@ on:
           - patch
           - minor
           - major
-      release_tag:
-        description: Existing stable tag to rebuild and stage
-        required: false
-        type: choice
-        default: none
-        options:
-          - none
-          - v1.0.1
-          - v1.0.0
       github_release:
         description: Publish the GitHub Release (all zip + core jar + SHA256SUMS)
         required: true
@@ -78,7 +66,7 @@ jobs:
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release_tag != 'none' && inputs.release_tag || 'main' }}
+          ref: main
           fetch-depth: 0
 
       - name: Set up JDK 25
@@ -120,53 +108,61 @@ jobs:
       # unparseable. Resolved once here instead: Central is staged only when the operator asked
       # for it (`maven_central`) AND the token exists. Asked-for-but-unconfigured degrades to a
       # plain package build with a warning, rather than failing at the upload.
-      CENTRAL_ENABLED: ${{ inputs.maven_central && secrets.MAVEN_CENTRAL_USERNAME != '' }}
+      CENTRAL_ENABLED: ${{ inputs.maven_central && secrets.MAVEN_CENTRAL_USERNAME != '' && secrets.MAVEN_CENTRAL_PASSWORD != '' }}
       CENTRAL_REQUESTED: ${{ inputs.maven_central }}
     steps:
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release_tag != 'none' && inputs.release_tag || 'main' }}
+          ref: main
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate Maven Central credentials
+        if: env.CENTRAL_REQUESTED == 'true'
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MAVEN_CENTRAL_USERNAME" ] || [ -z "$MAVEN_CENTRAL_PASSWORD" ]; then
+            echo "::error::Both MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD are required."
+            exit 1
+          fi
+
+          AUTH="$(printf '%s:%s' "$MAVEN_CENTRAL_USERNAME" "$MAVEN_CENTRAL_PASSWORD" | base64 | tr -d '\n')"
+          HTTP_CODE="$(curl --silent --show-error \
+            --request POST \
+            --header "Authorization: Bearer ${AUTH}" \
+            --output /dev/null \
+            --write-out '%{http_code}' \
+            'https://central.sonatype.com/api/v1/publisher/status?id=00000000-0000-0000-0000-000000000000')"
+          unset AUTH
+
+          case "$HTTP_CODE" in
+            401)
+              echo "::error::Maven Central rejected the repository token pair (401 Unauthorized). Generate a new pair together and replace both MAVEN_CENTRAL_* secrets."
+              exit 1
+              ;;
+            403)
+              echo "::error::Maven Central rejected the token with 403 Forbidden. Verify the account can publish under io.github.rohithv16."
+              exit 1
+              ;;
+            200|400|404)
+              echo "Maven Central credentials accepted (HTTP $HTTP_CODE on the credential diagnostic request)."
+              ;;
+            *)
+              echo "::error::Maven Central credential diagnostic returned unexpected HTTP $HTTP_CODE."
+              exit 1
+              ;;
+          esac
 
       - name: Identify the release
         id: release
         env:
           BUMP: ${{ inputs.bump }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [ "$RELEASE_TAG" = "none" ]; then
-            RELEASE_TAG=""
-          fi
-          if [ -n "$RELEASE_TAG" ]; then
-            case "$RELEASE_TAG" in
-              v[0-9]*.[0-9]*.[0-9]*) ;;
-              *) echo "::error::release_tag must be a stable tag such as v1.0.1"; exit 1 ;;
-            esac
-            if ! git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null; then
-              echo "::error::Tag $RELEASE_TAG does not exist"; exit 1
-            fi
-            case "$RELEASE_TAG" in *-*) echo "::error::Beta and snapshot tags are not supported"; exit 1 ;; esac
-
-            VERSION="${RELEASE_TAG#v}"
-            LAST_TAG=""
-            for tag in $(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname); do
-              case "$tag" in
-                *-beta.*|*-SNAPSHOT) continue ;;
-                "$RELEASE_TAG") break ;;
-                *) LAST_TAG="${tag#v}"; ;;
-              esac
-            done
-
-            echo "existing release tag: $RELEASE_TAG → v$VERSION"
-            echo "mode=existing" >> "$GITHUB_OUTPUT"
-            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-            echo "notes_start_tag=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           # Last *stable* tag only: beta tags (vX.Y.Z-beta.N from beta.yml) must never
           # feed stable versioning. Highest stable tag by version order; identical
           # result to `git describe --match 'v*'` while no beta tags exist.
@@ -185,7 +181,6 @@ jobs:
             exit 1
           fi
           echo "last tag: ${LAST_TAG:-<none>} · pom: $POM · bump: $BUMP → v$VERSION"
-          echo "mode=new" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           # Stable notes diff from the previous *stable* tag; a beta tag must never become the
           # starting point for the stable release's "What's Changed".
@@ -218,7 +213,6 @@ jobs:
           cache-dependency-path: ui.frontend/package-lock.json
 
       - name: Move the POMs to the release version
-        if: steps.release.outputs.mode == 'new'
         run: mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.2:set -DnewVersion=${{ steps.release.outputs.version }} -DgenerateBackupPoms=false
 
       - name: Import the signing key
@@ -285,13 +279,10 @@ jobs:
           test -f "$JAR" || { echo "::error::No core jar at $JAR"; exit 1; }
           cp "$JAR" "all/target/aem-job-manager.core-${VERSION}.jar"
           ( cd all/target && sha256sum "aem-job-manager.all-${VERSION}.zip" "aem-job-manager.core-${VERSION}.jar" > SHA256SUMS && cat SHA256SUMS )
-          echo "Maven Central publish set includes core JAR: $JAR"
-          echo "Maven Central publish set includes all package: $ZIP"
 
       # Keep the JitPack snippets in the docs pointed at the release that just shipped, so the
       # README always shows the latest release tag for the all package and core module.
       - name: Point docs at the release tag
-        if: steps.release.outputs.mode == 'new'
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
@@ -313,7 +304,6 @@ jobs:
           PY
 
       - name: Commit and tag the release
-        if: steps.release.outputs.mode == 'new'
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
@@ -329,7 +319,7 @@ jobs:
           git push origin "v${VERSION}"
 
       - name: Publish the GitHub release
-        if: ${{ inputs.github_release && steps.release.outputs.mode == 'new' }}
+        if: ${{ inputs.github_release }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.release.outputs.version }}
@@ -338,7 +328,7 @@ jobs:
           set -euo pipefail
           NOTES="Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\` before installing."
           if [ "$CENTRAL_ENABLED" = "true" ]; then
-            NOTES="${NOTES} Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` and \`io.github.rohithv16:aem-job-manager.all:${VERSION}\` (staged by this run; the Portal Publish click may still be pending)."
+            NOTES="${NOTES} Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` (staged by this run; the Portal Publish click may still be pending)."
           fi
           NOTES="${NOTES} See CHANGELOG.md for the per-feature record and docs/contributing/release.md for what is proven and what is not."
           NOTES_START=()
@@ -357,7 +347,6 @@ jobs:
             --notes "$NOTES"
 
       - name: Begin the next development version
-        if: steps.release.outputs.mode == 'new'
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
