@@ -145,7 +145,6 @@ jobs:
             --output /dev/null \
             --write-out '%{http_code}' \
             'https://central.sonatype.com/api/v1/publisher/status?id=00000000-0000-0000-0000-000000000000')"
-          unset AUTH
 
           case "$HTTP_CODE" in
             401)
@@ -164,6 +163,39 @@ jobs:
               exit 1
               ;;
           esac
+
+          # The status endpoint can succeed while the upload endpoint rejects a plugin-generated
+          # request. Exercise the upload endpoint without a bundle body, so this remains a
+          # credential/authorization check and cannot create a Central deployment.
+          UPLOAD_HTTP_CODE="$(curl --silent --show-error \
+            --request POST \
+            --header "Authorization: Bearer ${AUTH}" \
+            --output /dev/null \
+            --write-out '%{http_code}' \
+            'https://central.sonatype.com/api/v1/publisher/upload')"
+
+          case "$UPLOAD_HTTP_CODE" in
+            401)
+              echo "::error::Maven Central rejected the repository token at the upload endpoint (401 Unauthorized)."
+              exit 1
+              ;;
+            403)
+              echo "::error::Maven Central denied upload authorization (403 Forbidden). Verify the account can publish under io.github.rohithv16."
+              exit 1
+              ;;
+            400|404|405|415|422)
+              echo "Maven Central upload endpoint accepted the credentials (HTTP $UPLOAD_HTTP_CODE; no bundle was sent)."
+              ;;
+            201|200)
+              echo "::error::Unexpected HTTP $UPLOAD_HTTP_CODE from the bundle-less upload diagnostic."
+              exit 1
+              ;;
+            *)
+              echo "::error::Maven Central upload diagnostic returned unexpected HTTP $UPLOAD_HTTP_CODE."
+              exit 1
+              ;;
+          esac
+          unset AUTH
 
       - name: Identify the release
         id: release
