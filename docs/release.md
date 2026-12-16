@@ -28,6 +28,17 @@ them; the content packages are not separate GitHub Release assets.
 
 Do not deploy a `-SNAPSHOT` to Maven Central. Staging repositories reject it.
 
+## Release notes
+
+- Stable GitHub Release notes are generated with `--notes-start-tag` pinned to the previous
+  **stable** tag; a `-beta.N` tag from a feature branch never becomes the starting point for the
+  stable "What's Changed", so cutting a beta cannot disturb the stable notes.
+- Beta prerelease notes use the same explicit start: the previous beta for the same base, or the
+  last stable tag for `beta.1`.
+- `CHANGELOG.md` remains the stable record: entries accumulate under `## Unreleased` with no
+  `X.Y.Z-beta.N` headings. A beta branch's entry reaches `main` only when the branch merges, and
+  ships in the next stable version section.
+
 ## Releasing: one dispatch, chosen channels
 
 Releases are **manual only** — no push and no tag starts one. The dispatch takes two checkboxes,
@@ -63,7 +74,8 @@ What the run does, in order (and why in that order):
 6. **Commit and tag** — `release: vX.Y.Z` + annotated tag, pushed to `main` (every run, whichever
    channels were selected).
 7. **GitHub Release** — only when `github_release` was selected: the all zip, the core jar and
-   `SHA256SUMS` attached (`--verify-tag`, `--generate-notes`).
+   `SHA256SUMS` attached (`--verify-tag`, `--generate-notes`). The generated notes are pinned with
+   `--notes-start-tag` to the previous **stable** tag, so beta tags never shift the range.
 8. **Next snapshot** — `chore: begin X.Y.Z+1-SNAPSHOT` pushed to `main`.
 
 A failure in steps 1–5 leaves `main`, the tags and GitHub untouched. A failed Central upload is
@@ -90,6 +102,9 @@ gh run watch "$(gh run list --workflow=beta.yml --limit 1 --json databaseId -q '
 - **Publish** — a plain `package` build (no signing, no Central), verified to embed all three
   deployables, then a GitHub **prerelease** carrying the all zip, the core jar and
   `SHA256SUMS`. Install it on a throwaway instance to test the branch.
+- **Release notes** — supported by explicit `--notes-start-tag`: `beta.1` diffs from the last
+  stable tag, later betas from the previous beta of the same base. Prerelease notes are disposable
+  and never enter `CHANGELOG.md`; the stable release's notes diff from the previous stable tag.
 - **Tagging** — the annotated tag points at the branch HEAD and **no commit is pushed to the
   branch**: the POM version bump happens only in the runner, so the artifacts carry the beta
   version while a checkout of the tag still shows `-SNAPSHOT` POMs. The branch is left exactly

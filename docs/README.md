@@ -1,4 +1,4 @@
-# Documentation
+# ![AEM Job Manager mark](./website-assets/brand/icon.svg) Documentation
 
 One index for the docs in this repository. Each entry says what question the document answers, so
 you can pick the right one before opening it. The README at the repository root is the product
@@ -104,4 +104,7 @@ GitHub render and in any static export.
 
 - [roadmap-ideas.md](./roadmap-ideas.md) — the idea catalogue: nothing in it is implemented, and it
   is not a commitment.
+- [website-assets/brand/README.md](./website-assets/brand/README.md) — the brand pack: mark, AEM
+  component icon, banner and the `icons.html` comparison page; dashboard screenshots live in
+  [website-assets/](./website-assets/).
 - [`docs/release-drills/`](./release-drills/) — dated release drill transcripts.
