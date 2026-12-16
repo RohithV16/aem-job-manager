@@ -1,5 +1,3 @@
-![AEM Job Manager: see every Sling job, know why it is stuck, and act on it.](docs/website-assets/brand/banner@2x.png)
-
 # AEM Job Manager
 
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
@@ -40,9 +38,8 @@ AEM Job Manager answers those with a dense, keyboard-friendly console and a serv
 ## Features
 
 **All planned features are implemented except the three the owner removed before release:**
-federation (F8.10), the extension SPI (F8.9) and tenant profiles (F5.5). The plan files in
-[docs/plans/](docs/plans/) are the ordered record; `CHANGELOG.md` carries the per-feature detail and
-the removal rationale.
+federation (F8.10), the extension SPI (F8.9) and tenant profiles (F5.5). `CHANGELOG.md` carries
+the per-feature detail and the removal rationale.
 The table below summarises by phase and names the evidence for each area, because "built" and
 "proven" are different claims.
 
@@ -352,8 +349,6 @@ Start with the [documentation index](docs/README.md), then:
 - [Vendor mapping](docs/vendor.md)
 - [Release and Maven Central](docs/release.md), [release readiness](docs/release-readiness.md)
 - [CHANGELOG](CHANGELOG.md) — per-feature detail behind each release
-
-`docs/plans/` and `docs/reviews/` are append-only history, not current documentation.
 
 ## License
 

@@ -10,7 +10,7 @@ could not be exercised in this environment.
 
 | | |
 | --- | --- |
-| Features | **54 of 57** across 8 phases — federation (F8.10), the extension SPI (F8.9) and tenant profiles (F5.5) were removed before release (`docs/plans/`) |
+| Features | **54 of 57** across 8 phases — federation (F8.10), the extension SPI (F8.9) and tenant profiles (F5.5) were removed before release |
 | Core tests | **876**, 0 failures, 0 errors (`mvn -o -B -ntp -pl core clean verify`) |
 | Frontend tests | **427** across 35 files, `tsc --noEmit` clean (`vitest run --coverage`) |
 | Coverage | Java **90.1%** lines (8,194/9,095); frontend **90.2%** lines / 88.1% statements / 80.5% branches. The enforced JaCoCo floors are in `core/pom.xml` (not in `coverage-baseline.properties`, which is the written record); vitest thresholds are in `vitest.config.ts`. |
@@ -20,17 +20,18 @@ could not be exercised in this environment.
 
 ## Review trail
 
-Six review documents, each written by a fresh adversarial reviewer against finished code, and each
-Critical/High either fixed and re-verified or explicitly accepted:
+Six adversarial reviews were run against finished code during development, each Critical/High
+either fixed and re-verified or explicitly accepted (the review documents themselves were removed
+from this tree in the repository-slimming pass; git history retains them):
 
-| File | Severity mix | Outcome |
+| Review | Severity mix | Outcome |
 | --- | --- | --- |
-| `docs/reviews/code-review.md` | 1C · 7H · 10M · 11L | All C/H/M fixed; `docs/reviews/fix-verification.md` re-checked 26/28 |
-| `docs/reviews/fix-verification.md` | 26 VERIFIED · 2 PARTIAL | Both PARTIALs fixed by the orchestrator (C1 marker retention, M1 truncation) |
-| `docs/reviews/phase-3-review.md` | 1C · 3H · 10M · 8L | All fixed; the Critical (`canRedrive`) moved to the server payload |
-| `docs/reviews/phase-5-review.md` | 2C · 4H · 7M · 5L | All fixed; the cross-caller topology cache was the worst finding of the project |
-| `docs/reviews/phase-6-review.md` | 4H · 7M · 9L | All fixed; `docs/reviews/phase-6-fix-verification.md` 20/20 VERIFIED |
-| `docs/reviews/phase-6-fix-verification.md` | 20 VERIFIED | Three out-of-scope defects fed into Phase 8 |
+| Code review | 1C · 7H · 10M · 11L | All C/H/M fixed; re-checked 26/28 |
+| Fix verification | 26 VERIFIED · 2 PARTIAL | Both PARTIALs fixed by the orchestrator (C1 marker retention, M1 truncation) |
+| Phase 3 review | 1C · 3H · 10M · 8L | All fixed; the Critical (`canRedrive`) moved to the server payload |
+| Phase 5 review | 2C · 4H · 7M · 5L | All fixed; the cross-caller topology cache was the worst finding of the project |
+| Phase 6 review | 4H · 7M · 9L | All fixed; fix verification 20/20 VERIFIED |
+| Phase 6 fix verification | 20 VERIFIED | Three out-of-scope defects fed into Phase 8 |
 
 The recurring defect class was **a control claiming a capability the server would refuse**. It
 appeared five times (Redrive, `/meta.features`, topology links, `installPermitted` in a shared cache,
