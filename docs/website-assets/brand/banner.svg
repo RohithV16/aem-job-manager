@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="AEM Job Manager">
+  <title>AEM Job Manager — see every Sling job, know why it is stuck, and act on it</title>
+  <defs>
+    <clipPath id="ajm10-panel">
+      <rect x="744" y="200" width="464" height="280" rx="6"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1280" height="640" fill="#ffffff"/>
+
+  <!-- console header strip -->
+  <rect width="1280" height="56" fill="#f7f8fa"/>
+  <text x="72" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13" fill="#475467" data-m="crumb">Tools<tspan fill="#667085"> &gt; </tspan>Operations<tspan fill="#667085"> &gt; </tspan><tspan fill="#101828" font-weight="500">Jobs</tspan></text>
+  <rect y="56" width="1280" height="1" fill="#e4e7ec"/>
+
+  <g transform="translate(0 8)">
+  <!-- mark -->
+  <g transform="translate(72 200) scale(2.4)">
+    <rect width="40" height="40" rx="9" fill="#101828"/>
+    <rect x="6" y="8" width="18" height="4" rx="1.2" fill="#ffffff"/>
+    <rect x="6" y="18" width="18" height="4" rx="1.2" fill="#84adff"/>
+    <rect x="6" y="28" width="18" height="4" rx="1.2" fill="#ffffff"/>
+    <path d="M28.00 14.33 A1.2 1.2 0 0 1 28.39 14.16 L33.99 19.26 A1.2 1.2 0 0 1 33.99 20.74 L28.39 25.84 A1.2 1.2 0 0 1 28.00 25.67 L28.00 14.33 Z" fill="#ffffff"/>
+  </g>
+
+  <text x="196" y="266" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="50" font-weight="600" letter-spacing="-0.9" fill="#101828" data-m="word">AEM Job Manager</text>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="24" fill="#475467">
+    <text x="72" y="368" data-m="line1">See every Sling job, know why it is stuck,</text>
+    <text x="72" y="400" data-m="line2">and act on it.</text>
+  </g>
+
+  <rect x="72" y="448" width="196" height="32" rx="4" fill="#ffffff" stroke="#e4e7ec"/>
+  <text x="86" y="468" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" letter-spacing="0.4" fill="#475467" data-m="chip">SLING &#183; OSGi &#183; AEMaaCS</text>
+
+  <!-- state panel: real Sling state beside the normalised bucket -->
+  <rect x="744" y="200" width="464" height="280" rx="6" fill="#ffffff" stroke="#e4e7ec"/>
+  <g clip-path="url(#ajm10-panel)">
+    <rect x="744" y="200" width="464" height="40" fill="#f7f8fa"/>
+  </g>
+  <rect x="744" y="240" width="464" height="1" fill="#e4e7ec"/>
+  <rect x="744" y="300" width="464" height="1" fill="#eceff3"/>
+  <rect x="744" y="360" width="464" height="1" fill="#eceff3"/>
+  <rect x="744" y="420" width="464" height="1" fill="#eceff3"/>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" letter-spacing="0.9" fill="#667085">
+    <text x="768" y="224" data-m="h1">SLING STATE</text>
+    <text x="960" y="224" data-m="h2">NORMALISED BUCKET</text>
+  </g>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" letter-spacing="0.3">
+    <text x="768" y="275" fill="#175cd3" data-m="s1">ACTIVE</text>
+    <text x="768" y="335" fill="#b42318" data-m="s2">ERROR</text>
+    <text x="768" y="395" fill="#b54708" data-m="s3">GIVEN_UP</text>
+    <text x="768" y="455" fill="#475467" data-m="s4">DROPPED</text>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13.5" fill="#475467">
+    <text x="960" y="275" data-m="b1">in progress</text>
+    <text x="960" y="335" data-m="b2">execution failed</text>
+    <text x="960" y="395" data-m="b3">retries exhausted</text>
+    <text x="960" y="455" data-m="b4">no consumer</text>
+  </g>
+  </g>
+</svg>
