@@ -21,6 +21,14 @@ range. Beta prerelease notes diff from the previous beta for the same base (or t
 for `beta.1`). `docs/release.md` records the convention; `CHANGELOG.md` keeps only `Unreleased` and
 stable version headings, never beta headings.
 
+### Fixed — README banner and brand marks restored
+
+The README banner (`docs/website-assets/brand/banner@2x.png`) was dropped in the
+repository-slimming pass when `docs/website-assets` was removed and was not restored with the brand
+files. It is back above the title, the brand mark (`icon.svg`) now sits beside the README and docs
+index titles as `docs/website-assets/brand/README.md` describes, and the docs index links to the
+brand pack again.
+
 ### Changed — repository slimmed to the deployable modules
 
 Modelled on aem-groovy-console and accesscontroltool, the tree now holds only what builds
