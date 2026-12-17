@@ -1,8 +1,12 @@
-<!-- One concern per pull request. Fill every section; delete a section only when it truly does not apply. -->
+<!--
+One concern per pull request. Title: type(scope): imperative summary
+(e.g. `fix(release): ...`, `feat(ci): ...`). Delete a section only when it truly
+does not apply.
+-->
 
-## What changed
+## Summary
 
-<!-- The change, in the terms a reviewer needs: which module, which endpoint, which component. -->
+<!-- What a reviewer sees in the diff (module / endpoint / component / workflow), 1-2 sentences. -->
 
 ## Why
 
@@ -11,18 +15,18 @@
 ## Scope
 
 - [ ] `core` (bundle, API)
-- [ ] `ui.frontend` (React, rebuilt clientlib)
-- [ ] `ui.apps` (page, components, content nodes)
+- [ ] `ui.frontend` (React; clientlib rebuilt by Maven — never commit generated JS/CSS)
+- [ ] `ui.apps` (page, components, filter.xml)
 - [ ] `ui.config` (OSGi config, repoinit, service users)
-- [ ] `dispatcher` (**not** in the `all` package — needs its own pipeline step)
-- [ ] `all` / build files / CI / scripts
+- [ ] `dispatcher` (**not** in `all` — own pipeline step)
+- [ ] `all` / build / CI / scripts / workflows
 
 ## Gate output
 
-Paste the real tail, not a claim.
+Paste the real tail, not a claim. Smallest command covering the change; escalate when needed.
 
 ```
-$ mvn -o -B -ntp clean verify
+$ mvn -B -ntp clean verify
 ...
 [INFO] BUILD SUCCESS
 
@@ -30,31 +34,22 @@ $ cd ui.frontend && npm run typecheck && npm run test:coverage
 ...
 ```
 
-## Docs
+<!-- Workflow/script-only changes: paste equivalent evidence (YAML parse, unit tests,
+     version simulation, or a run link) instead. -->
 
-- [ ] `CHANGELOG.md` — entry added under `1.0.0 — unreleased`
-- [ ] `docs/` updated (which file):
-- [ ] Not needed, because:
+## Tests, contract and coverage
 
-## Contract and coverage
+- [ ] New/changed behavior covered by tests (name files):
+- [ ] No response shape changed — or DTO changed in `JobDtos.java` + `contract/dto-contract.json`
+      + `ui.frontend/src/api/types.ts` together, both contract tests pass
+- [ ] Coverage floors unchanged — or recalibrated to measured values with
+      `coverage-baseline.properties` updated:
 
-- [ ] No response shape changed
-- [ ] `contract/dto-contract.json`, `JobDtos` and `ui.frontend/src/api/types.ts` changed together
-- [ ] Coverage floors in `core/pom.xml` / `vitest.config.ts` unchanged
-- [ ] New branches are covered by tests
+## Docs and verification
 
-## UI
-
-- [ ] Not a UI change
-- [ ] Screenshots attached: default, empty, error and narrow width as touched
-- [ ] Keyboard path exercised (the table has its own model)
-- [ ] `npm run e2e` run against a live instance (not required, say if you skipped it)
-
-## Dispatcher impact
-
-- [ ] None — nothing under `dispatcher/` changed
-- [ ] Changed: describe the filter/rule and how it was verified, since the `all` package does not
-      carry it
+- [ ] `CHANGELOG.md` entry under `Unreleased`; `docs/` / `AGENTS.md` updated if affected
+- [ ] UI change: screenshots (default/empty/error/narrow), keyboard path, e2e or SDK install noted
+- [ ] Dispatcher changed: filter/rule and verification described (`all` does not carry it)
 
 ## Not verified
 
