@@ -34,7 +34,7 @@ the advisory credit the reporter unless they ask otherwise.
 
 ## The security model
 
-`docs/permissions.md` is the reference; this is the summary you need before deciding whether
+`docs/security/access-control.md` is the reference; this is the summary you need before deciding whether
 something is a vulnerability.
 
 - **Roles come from your groups, never from the package.** Three configuration arrays decide who can
@@ -88,12 +88,12 @@ bundle.
 the stock AEMaaCS filter set allows exactly that shape
 (`/0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }`). A dispatcher
 that is not told otherwise will serve job data, topic names, KPI counters and the audit trail
-through the CDN. Copy `dispatcher/src/conf.dispatcher.d/filters/ajm_filters.any` into your dispatcher
+through the CDN. Copy `docs/dispatcher/ajm_filters.any` into your dispatcher
 configuration and include it **before** `default_filters.any`; the fragment denies
 `/apps/aem-job-manager/**`, the `/apps/**/jcr:content/api/**` JSON-export shape and the legacy
-`/content` paths. It is not part of the AEM content package and the `dispatcher/` module is
-`packaging=pom`, so adding the module to your reactor protects nothing by itself. See
-`dispatcher/README.md`.
+`/content` paths. It is not part of the AEM content package and is not a Maven module: customers
+copy the fragment into their own dispatcher configuration. See
+[docs/dispatcher/README.md](docs/dispatcher/README.md).
 
 Verify anonymity from outside AEM — a CI job or a synthetic check curling the Dispatcher URL, not
 this bundle probing its own public URL:
@@ -144,5 +144,5 @@ with the viewer role. Do not put credentials or personal data in Sling job prope
 - Header spoofing when `allowedImsOrg` is empty (the binding is off) or when you run AEM without an
   edge that strips the headers.
 - Anything requiring write access to the JCR repository: a principal who can write
-  `/var/aem-job-manager/audit` directly can forge the chain, and `docs/permissions.md` says so.
+  `/var/aem-job-manager/audit` directly can forge the chain, and `docs/security/access-control.md` says so.
 - Findings from a scanner that has no AEM session and no console role.

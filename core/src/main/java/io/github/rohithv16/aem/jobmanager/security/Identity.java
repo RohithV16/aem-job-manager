@@ -21,7 +21,7 @@ import java.util.Map;
  * container as request headers; the shipped contract is {@code x-ims-org}, {@code x-ims-email} and
  * {@code x-ims-impersonator}, and all three names are configurable. The system trusts them only
  * because the edge is expected to strip client-supplied copies before the request reaches AEM —
- * that trust boundary is documented in {@code docs/permissions.md}. When no claim is present the
+ * that trust boundary is documented in {@code docs/security/access-control.md}. When no claim is present the
  * console degrades to the pre-F7.5 behaviour: the resolver user is both identities, {@code imsBound}
  * is false, and nothing is enforced.</p>
  */

@@ -679,7 +679,7 @@ class JobQueryServiceImplBehaviourTest {
     // --- the export ceiling ----------------------------------------------------------------------
 
     /**
-     * {@code GET …/api/list.csv} is documented as "capped by maxExportRows" ({@code docs/api.md})
+     * {@code GET …/api/list.csv} is documented as "capped by maxExportRows" ({@code docs/reference/api.md})
      * and the configuration describes {@code maxExportRows} as the "upper bound for CSV/JSON
      * exports". {@code maxLimit} is a *page* ceiling. Before this test the servlet clamped its own
      * request to {@code maxLimit} and the service clamped again, so with the shipped

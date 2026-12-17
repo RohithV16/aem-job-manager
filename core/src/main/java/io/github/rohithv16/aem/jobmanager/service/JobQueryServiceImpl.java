@@ -1126,7 +1126,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         String scope = normalizeScope(requested, vendor);
         // Two different bounds, one clamp. A page is bounded by maxLimit so a screen-sized answer
         // cannot grow with the instance; an export is bounded by maxExportRows, which is what
-        // docs/api.md promises for list.csv and what the configuration describes. Clamping both to
+        // docs/reference/api.md promises for list.csv and what the configuration describes. Clamping both to
         // maxLimit made maxExportRows unreachable and every CSV download one page long.
         int ceiling = export ? settings.maxExportRows() : settings.maxLimit();
         int limit = Math.clamp(input.limit(), 1, Math.max(1, ceiling));

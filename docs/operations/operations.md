@@ -110,7 +110,7 @@ The add-on creates **no groups**. Permissions come only from `viewerGroups`, `op
 (the shipped state) only the AEM `admin` user can read console data, everyone else gets a `403`
 naming the three keys, and the readiness doctor FAILs with the same three keys — that is the
 product, not a defect. Point `viewerGroups` at a group you already manage to open it up. See
-`docs/permissions.md` for the model and why the shell is readable by `everyone` while the data is
+`docs/security/access-control.md` for the model and why the shell is readable by `everyone` while the data is
 not. No publish configuration ships: a publish instance is detected at runtime and creates no
 groups either.
 
@@ -118,69 +118,17 @@ groups either.
 broken thing and its fix. The same rows are the `AEM Job Manager readiness` Sling health check, so
 the platform health console and a monitoring probe see them too.
 
-## Topic scope (Phase 7, Gap #3)
+## Topic scope
 
-`operatorGroups` is global: an operator can act on every job the console lists. On an instance shared
-by several teams that is too broad — Team A can stop Team B's jobs. `topicOperatorGroups` narrows the
-*operators* by topic prefix, one entry per prefix:
+Topic-scoped operator permissions (`topicOperatorGroups`, `topicPrefixes`, the
+`TOPIC_NOT_PERMITTED` refusal, and the read-side scoping that comes with it) are documented in
+[access-control.md — Topic-scoped permissions](../security/access-control.md#topic-scoped-permissions).
 
-```text
-com/acme|acme-operators,acme-support
-com/other-vendor|other-operators
-```
+## Property redaction
 
-- The left of the `|` is a **Sling topic prefix**; the right is a comma-separated list of group ids.
-  Prefix matching is on the topic and respects the separator: `com/acme` covers `com/acme` and
-  `com/acme/import`, and never `com/acmex/import`. A prefix ending in `/` is the same rule as one
-  without.
-- When at least one entry is configured, an operator may only act on topics that match one of their
-  entries. An operator in none of the listed groups is scoped to **nothing** — every write is
-  refused with `TOPIC_NOT_PERMITTED`. That is deliberate: an unmapped operator must not fall back to
-  the global permission.
-- `adminGroups` members are unrestricted. Read access is not narrowed: topic scope limits *actions*,
-  not visibility, so an operator still sees every job and the refusal is per action.
-- No entries (the shipped default) keeps the previous global behaviour. The scope is carried in
-  `meta.model.json` as `capabilities.topicPrefixes`: `null` means unrestricted, and an empty array
-  means "scoped to nothing".
-- The entry format is strict on purpose. A line without `|`, without a prefix or without a group is
-  ignored rather than guessed at, so a typo cannot widen the scope.
-
-The refusal is the same decision the console renders: `blockedReasons.TOPIC_NOT_PERMITTED` on the
-job. On `POST /api/action` an out-of-scope job is reported as `NOT_FOUND` with no state, identical to
-a missing job, so the write endpoint is not an existence oracle. Because the check lives in the one
-authorization path, any action request cannot route around it.
-
-## Redacting sensitive job properties (Phase 9, Gap #5)
-
-Sling job properties regularly carry tokens, customer data or whole payloads. The console replaces the
-**values** of property names that match `redactPropertyPatterns` with `[REDACTED]` and keeps the
-**names**, so support can see which keys a job carried without seeing what they held.
-
-```json
-{ "redactPropertyPatterns": ["*token*", "*secret*", "*password*", "*passwd*", "*auth*token*",
-  "*authorization*", "*credential*", "*apikey*", "*api_key*", "*private*", "*customer*"] }
-```
-
-- Patterns are case-insensitive globs; `*` is the only wildcard and every other character is matched
-  literally, so a pattern such as `customer+id` matches that exact name instead of acting as a regex.
-  The whole name must match the pattern, so `*token*` matches anything containing "token" (including
-  `tokenCountHint`), `apiToken` matches that exact name only, and `*api*` is broader than either.
-- The listed defaults ship in the component and are replaced — not extended — when the key is set.
-  The built-in credential rule (password/secret/token/key/authorization/cookie/session/DSN and
-  similar) applies **on top of** the list, so an empty list does not start printing tokens.
-- The list is where the console writes. Redaction happens in the mapper, before the DTO exists, so
-  the job popup, `detail.model.json`, the CSV export and the quarantine (Parked) snapshot all show
-  `[REDACTED]`. There is no per-endpoint switch to forget.
-- The default uses `*auth*token*` and `*authorization*` rather than `*auth*`: a bare `*auth*` also
-  matched ordinary attribution names such as `author` and `authorEmail`. Authorization values remain
-  covered by the built-in rule, so narrowing the glob does not unmask a credential.
-- Restart-free: change the configuration in `/system/console/configMgr`; the next request uses it.
-- A quarantine **redrive** re-creates a job from the stored properties, so a redacted value is sent as
-  the literal `[REDACTED]`. Redaction is a display guarantee, not a reversible mask: a job whose
-  required credential was redacted cannot be redriven faithfully, and that is the intended trade-off.
-- Redaction does not reach a repository backup, a TarMK segment still holding the old value, or a
-  quarantine record captured before the pattern was configured. The quarantine `redact` endpoint is
-  what removes stored evidence.
+`redactPropertyPatterns` and the built-in credential floor that masks job property values before
+the DTO exists are documented in
+[audit-trail.md — Property redaction](../security/audit-trail.md#property-redaction).
 
 ## Environment identity (F5.3)
 
@@ -354,7 +302,7 @@ grep '\"requestId\":\"<id>\"' crx-quickstart/logs/error.log
 The same filter feeds `ConsoleMetrics.api(...)`, so
 `aem_jobmanager_api_calls_total{operation,outcome,tier}` and
 `aem_jobmanager_api_duration_seconds_*` are populated (see
-[docs/api.md](api.md#get-apimetricsmodelson-and-apimetricspron-f61)).
+[api.md](../reference/api.md#get-apimetricsmodeljson-and-apimetricsprom-f61)).
 
 ### Metric store and the Prometheus endpoint
 
@@ -510,92 +458,10 @@ A request id that is reused for a different action or job set is refused with
 store cannot be written, the action is refused with `503 REQUEST_STORE_UNAVAILABLE` and nothing runs
 — an unguarded batch is worse than a refused one.
 
-### Break-glass elevation is per user
+## Outbound notifications
 
-`readOnlyMode` is the ceiling, and the elevation endpoint lifts it for one person, not for the
-instance. `POST …/api/elevation` writes a record under `/var/aem-job-manager/elevation/<hash of the
-user id>`; `/meta` and every capability matrix then answer for the caller's own record, so a
-colleague's live grant leaves everyone else in read-only mode. `DELETE …/api/elevation` ends your
-window; an administrator may end another user's with `DELETE …/api/elevation?user=<id>`.
-
-Two settings shape the grant:
-
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `allowElevation` | `true` | `false` makes the endpoint answer `403 ELEVATION_DISABLED` and read-only a hard lock |
-| `elevationTicketPattern` | empty | Optional regex the ticket must match (`^(INC|CHG)-[0-9]+$`). Empty is no check; a non-matching ticket is `400 TICKET_INVALID`; an expression that does not compile is logged and disables the check |
-
-A record whose stored `userId` does not match the id being asked about is treated as no grant, and an
-unreadable store is never a grant either: the failure direction is closed.
-
-## Outbound notifications (F8.11)
-
-There is **one** outbound pipeline — `ChatOpsRelay`. It is **on by default**, and **email is the
-default channel**; Slack and Teams are opt-in by filling in their webhook URL. Every successful
-write — an action batch, a schedule cancel, a redrive, an elevation grant or revocation, an audit
-purge — posts one redacted summary to each configured transport:
-
-| Transport | Configuration | What is sent |
-| --- | --- | --- |
-| Email (**default**) | `relayEmailRecipients` lists addresses | a plain-text summary through the Day CQ Mail Service |
-| Slack | `relaySlackWebhookUrl` holds the incoming-webhook URL | `{"text": "..."}` |
-| Microsoft Teams | `relayTeamsWebhookUrl` holds a **Workflows** (Power Automate) URL | the Workflows message envelope with one adaptive card |
-
-```json
-"relayEnabled": true,
-"relaySlackWebhookUrl": "",
-"relayTeamsWebhookUrl": "",
-"relayEmailRecipients": ["jobs-oncall@example.com"],
-"relayConsoleUrl": "",
-"relayTimeoutMs": 3000,
-"relayMaxPerInterval": 30,
-"relayIntervalSeconds": 3600,
-"relayQueueSize": 100
-```
-
-Note: **Email is the default channel; set recipients to enable it.** Slack/Teams are opt-in.
-Webhook URLs belong in the OSGi config, preferably as `$[secret:NAME]` so the value comes from the
-Cloud secret and never appears in the config package.
-
-- **Slack.** Create an incoming webhook in the target channel and put its URL in
-  `relaySlackWebhookUrl`. The URL is a credential: the token is in the path. It is never returned by
-  the API — `relay.status()` reports presence only. Empty (or a value that still starts with `$[`,
-  meaning the placeholder was not substituted) leaves the transport off.
-- **Teams.** Office 365 connectors are retired. In the channel choose **Workflows → Post card in a
-  chat or channel**, copy the workflow's incoming-webhook URL into `relayTeamsWebhookUrl`, and use
-  that. The card is plain text: Workflows does not render interactive buttons reliably, so the
-  console link is a line of text, not a button.
-- **Email.** Configure the **Day CQ Mail Service** (`com.day.cq.mailer.DefaultMailService`) with
-  the SMTP host, port, credentials and From address. This bundle never sets the sender and never
-  connects to SMTP itself. On AEM as a Cloud Service, SMTP egress needs Advanced Networking with
-  port forwarding for 465/587 through the customer proxy. `relayEmailRecipients` only names
-  recipients; an empty list disables the email transport.
-- **Link.** `relayConsoleUrl` sets the absolute console URL used in every summary. A blank value
-  omits the "Open:" link from notifications (the link is no longer derived from the request's Host
-  header, which is client-controlled) and the readiness report shows a `WARN` until it is set.
-- **HTTPS only.** A webhook URL is used only when it is `https`. `http` is accepted only for
-  `127.0.0.1`/`localhost` (tests). Anything else is logged once and the transport stays off.
-
-Delivery mechanics:
-
-- The write thread only builds the redacted payload and offers it to a bounded queue
-  (`relayQueueSize`). One daemon thread performs the HTTP/SMTP calls. A slow or dead endpoint can
-  never delay or fail a write: the INTENT/outcome audit rows and the HTTP answer are already
-  written.
-- `relayMaxPerInterval` is a hard cap per `relayIntervalSeconds` across all transports. An
-  over-cap summary is not queued and is audited as `RELAY_CAP_REACHED`. A full queue drops the
-  summary and audits `RELAY_QUEUE_FULL`; neither case changes the write's result.
-- Every string is redacted with the same `JobMapper.redactText` the job detail uses. Webhook URLs
-  must be HTTPS; plain HTTP is accepted only for `127.0.0.1`/`localhost` so the unit tests can use
-  a local server. A non-HTTPS URL disables that transport with a warning.
-- There is no inbound endpoint, no command parser and no chat identity mapping. A link in a
-  message opens the console and is an ordinary authenticated session.
-- `meta.relay` reports `enabled`, `slack`, `teams` and `email` (configuration presence only).
-  Counters and the last error are in the relay's own status map, not exposed as a URL.
-
-Operator-visible evidence is the audit trail: `action=RELAY` with outcomes `RELAY_SENT`,
-`RELAY_FAILED`, `RELAY_CAP_REACHED`, `RELAY_QUEUE_FULL` and `RELAY_NOT_CONFIGURED`, and
-`metadata.transport` set to `slack`, `teams`, `email` or `all`.
+The one outbound pipeline (`ChatOpsRelay`), its Slack/Teams/email transports, caps and audit
+outcomes are documented in [notifications.md](./notifications.md).
 
 ## Logs
 
@@ -779,3 +645,166 @@ curl -s -o /dev/null -w '%{http_code}\n' \
   https://www.example.com/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json
 # 200 = exposed; 302/401/403 = protected
 ```
+
+
+---
+
+## Orphaned jobs
+
+**What this answers**: why a job can show `ACTIVE` on an instance that no longer exists, what the
+console does about it, and why the flag is an observation rather than an action.
+
+### The AEMaaCS reality
+
+Author pods recycle on deployment and scale in and out. A Sling job that was executing on a pod when
+it went away stays `ACTIVE` in the job manager until the topology notices, the job is reassigned, or
+the retry policy gives up. For that window the console shows work "in progress" that will never
+finish on that instance — the classic mid-deployment confusion.
+
+Nothing in the console can fix that: reassignment is the platform's job. What the console *can* do is
+say which instance the job belongs to and whether that instance is still reporting.
+
+### The data
+
+`Job` exposes two instance facts (`org.apache.sling.event.jobs.Job`):
+
+| Accessor | Meaning |
+| --- | --- |
+| `getCreatedInstance()` | The pod that created the job |
+| `getTargetInstance()` | The pod the job is pinned to, when it has one; `null` otherwise |
+
+The console already maintains a heartbeat: `InstanceRegistrationImpl` upserts
+`/var/aem-job-manager/instances/<slingId>` with `version`, `tier` and `lastSeen` every 15 minutes.
+`ReadinessService.activeInstances(withinMillis)` reads those children and returns the ids whose
+`lastSeen` is inside the window. The list and detail paths read it once per response — never once per
+row — and a read that fails is passed down as `null`, not as an empty set.
+
+### The flag
+
+Each job row carries three instance fields. `createdInstance` and `targetInstance` already existed
+(F2.2); this change adds `orphaned` and the read that makes it meaningful:
+
+| Field | Meaning |
+| --- | --- |
+| `createdInstance` | The creating `slingId` |
+| `targetInstance` | The pinned `slingId`, or `null` |
+| `orphaned` | `true` when the job is **non-terminal** and its executing instance is not in the active set |
+
+The executing instance is `targetInstance` when the job is pinned. An **unpinned** job is not judged:
+the only other fact `Job` carries is `createdInstance`, and that is the pod that *enqueued* it — which
+may have scaled down while another pod is running the job perfectly well. Judging the creator produced
+false positives, so an unpinned job is never flagged.
+
+### Why `null` means "unknown, never flag"
+
+`activeInstances` is `null` when the registry cannot be read (fresh install, missing path, resolver
+failure). In that state `orphaned` is `false` for every job. The alternative — treating "no known
+instances" as "every instance is dead" — would paint the whole table red on a bad read, which is
+exactly the kind of lying dashboard this console avoids.
+
+### Limits
+
+- The registry only knows instances **running this bundle**. A job created by another product on the
+  same instance has a `slingId` that never registered, so it can look orphaned. The pill's tooltip
+  says "not in the instance registry", not "instance is dead".
+- A 15-minute heartbeat means a pod that died 3 minutes ago is still "active". The window is 30
+  minutes in the check, so the flag appears after two missed beats.
+- This is a read-side observation. There is no automatic requeue, no automatic stop, and no change to
+  the job. Acting on an orphaned job is an ordinary operator decision with the ordinary policy gates.
+
+### In the console
+
+`JobTable` renders an `ORPHAN` pill for `orphaned: true`; the tooltip names the instance id.
+`JobDetailPage` shows both ids next to the state, so "which pod is this on" is answerable without
+reading the topology.
+
+### Failure modes
+
+| Symptom | Cause |
+| --- | --- |
+| Everything is flagged | The instance registry was deleted; the heartbeat repopulates within 15 minutes per instance, and the flag clears on the next read |
+| Nothing is ever flagged | `activeInstances` is null (the registry is unreadable), or the jobs are all terminal |
+| A job stopped by a deployment is not flagged | It was reassigned before the read; the flag is a snapshot, not history |
+
+### Testing it
+
+`JobMapperOrphanTest` pins the three cases: an active job whose instance is unknown is orphaned, a
+terminal job is never orphaned, and a null topology snapshot flags nothing.
+
+
+---
+
+## Vendor mapping
+
+### What a vendor is
+
+A deployment fronts **one** vendor: the external system whose work runs through Sling jobs on this
+AEM instance. The vendor is part of the main
+`io.github.rohithv16.aem.jobmanager.config.JobManagerConfig` configuration (PID
+`io.github.rohithv16.aem.jobmanager.config.JobManagerConfig`), not a factory configuration, and it
+only answers three questions:
+
+- which Sling job topics belong to this vendor
+- who owns the integration
+- what end-to-end SLA applies
+
+There is no vendor console tab, no `/vendors` endpoint and no gateway probing. The mapping feeds the
+job list and detail views directly: `topicLabel`, `vendorId`, the vendor column, a vendor chip on the
+detail header and the `vendor:<id>` scope in the Jobs filter. `vendorSlaMinutes` is published in
+`/meta` for other tools, but this build does not render it as a row warning. With `vendorEnabled`
+off (the shipped default) every topic is treated as vendor-less and the scope chip does not appear.
+
+### Configure the vendor
+
+1. Open **Tools → Operations → Web Console → OSGi → Configuration**.
+2. Open **AEM Job Manager** (single configuration, not a factory).
+3. Set **Vendor enabled**, **Vendor id** (for example `oag`) and **Vendor name**.
+4. Set **Vendor topic patterns**, business owner, support contact and SLA minutes.
+5. Save. `VendorRegistry` rebuilds its definition on the next request — no restart.
+
+The same values live in `ui.config/.../JobManagerConfig.cfg.json`, so the mapping is versioned with
+the repository and survives a Cloud Manager config pipeline.
+
+### Configuration fields
+
+| Field | Meaning |
+| --- | --- |
+| `vendorEnabled` | Attribute topics to the vendor at all |
+| `vendorId` | Stable lowercase id used in the `vendor:<id>` scope, `topicMappings` and audit records |
+| `vendorName` | Display name, defaults to the formatted id |
+| `vendorTopicPatterns` | Exact topics or prefixes ending in `*` (`com/mandg/oag/*`) |
+| `vendorOwner` | Business or engineering owner |
+| `vendorContact` | Support contact |
+| `vendorSlaMinutes` | Expected end-to-end runtime, published in `/meta`; `0` disables it. Not rendered as a row warning in this build |
+
+### Topic matching
+
+Patterns are matched against the full Sling topic:
+
+- `com/mandg/oag/import` matches the exact topic.
+- `com/mandg/oag/*` matches every topic under that prefix.
+- `com/mandg/*` is broad; prefer the narrowest pattern that covers the integration.
+
+Topics that match no pattern fall back to a formatted label and no vendor. Per-topic overrides are
+still available through `topicMappings` (`topic|Label|vendorId`); the mapping wins over the pattern.
+
+### Where it shows up
+
+| Surface | Effect |
+| --- | --- |
+| Job table | Vendor column: `vendorId`, or `Internal` when the topic maps to no vendor |
+| Job detail | Vendor chip on the job detail header |
+| Jobs filter | `vendor:<id>` scope chip listing only this vendor's topics |
+| `/meta` and list exporter | `vendors` array with one entry (id, name, owner, contact, SLA, patterns) |
+
+### Not included
+
+Gateway health checks, credential environment variables and per-vendor enable/disable were removed
+with the vendor tab. A deployment that needs to know whether an outbound gateway is reachable should
+monitor it outside this console.
+
+### Security checklist
+
+- [ ] `vendorTopicPatterns` do not overlap unrelated platform topics.
+- [ ] `vendorOwner` and `vendorContact` name a real team, not an individual's mailbox.
+- [ ] The vendor mapping is changed through a config pipeline, not by hand on production.

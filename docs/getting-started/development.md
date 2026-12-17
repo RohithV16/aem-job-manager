@@ -1,8 +1,8 @@
 # Development
 
 How to build this project, run a local instance, exercise the frontend on its own, and satisfy the
-gates a pull request has to pass. For what the system does, read [architecture.md](architecture.md);
-for deployment and runtime behaviour, [operations.md](operations.md).
+gates a pull request has to pass. For what the system does, read [architecture.md](../architecture/architecture.md);
+for deployment and runtime behaviour, [operations.md](../operations/operations.md).
 
 ## Toolchain
 
@@ -11,7 +11,7 @@ for deployment and runtime behaviour, [operations.md](operations.md).
 | JDK (build) | 21 (JDK 25 also accepted) | `maven-enforcer-plugin`: `requireJavaVersion [21,)` |
 | JDK (local AEM SDK runtime) | 21 | the SDK's own requirement, not the build's |
 | Maven | 3.9+ | `requireMavenVersion [3.9.0,)` |
-| AEM SDK (target instance) | 2026.10+ | not pinned by the build; see [operations.md](operations.md) |
+| AEM SDK (target instance) | 2026.10+ | not pinned by the build; see [operations.md](../operations/operations.md) |
 | AEM SDK API (compile) | `2026.3.25194.20260330T181734Z-260300` | `aem.sdk.api` in the root `pom.xml` |
 | Node | 22.23.3 | `node.version` in the root `pom.xml` |
 | npm | 10.9.0 | `npm.version` in the root `pom.xml` |
@@ -71,14 +71,18 @@ version changes.
 
 | Module | Produces |
 | --- | --- |
-| `ui.frontend` | `npm ci`, `npm run build` (typecheck, Vite build, clientlib publish); output copied into `ui.apps`' clientlib |
+| `ui.frontend` | `npm ci --ignore-scripts`, `npm run build` (typecheck, Vite build, clientlib publish); output copied into `ui.apps`' clientlib |
 | `core` | `core/target/aem-job-manager.core-<version>.jar`, OSGi metadata written by bnd |
 | `ui.apps` | content package: page, components, clientlib, API resource nodes |
 | `ui.config` | content package: OSGi configs, repoinit, service-user mapping |
 | `all` | `all/target/aem-job-manager.all-<version>.zip` — the installable artifact |
 
+The dispatcher filter fragment is documentation in `docs/dispatcher/`, not a Maven module and not
+part of `all`; it is copied into the customer's own dispatcher pipeline (see
+[modules.md](../architecture/modules.md)).
+
 Module responsibilities and what is deliberately outside the package are in
-[modules.md](modules.md).
+[modules.md](../architecture/modules.md).
 
 ## Local instance
 
@@ -164,10 +168,10 @@ Expected: `health.model.json` reports `status: UP` (`DEGRADED` carries HTTP 200 
 the failing check), `meta.model.json` returns the caller's role and capability set, and the page
 answers `200`. A `401` from either endpoint means you sent no credentials; a `403` means the user is
 in none of `viewerGroups` / `operatorGroups` / `adminGroups` — see
-[permissions.md](permissions.md).
+[access-control.md](../security/access-control.md).
 
-Endpoint-level checks with real payloads are in [api.md](api.md); the readiness rows, metrics and
-log lines are in [operations.md](operations.md).
+Endpoint-level checks with real payloads are in [api.md](../reference/api.md); the readiness rows, metrics and
+log lines are in [operations.md](../operations/operations.md).
 
 ## Frontend loop
 
@@ -195,7 +199,9 @@ npm test
 | `npm run test:ui` | Vitest watch mode |
 | `npm run build` | `tsc --noEmit && vite build && node scripts/publish-clientlib.mjs` |
 | `npm run preview` | serve the built `dist/` |
-| `npm run e2e` | Playwright against a real instance (see below) |
+| `npm run e2e:mock` | Playwright hermetic console tests against Vite + `?mock=1` — no AEM (see below) |
+| `npm run e2e` | All Playwright projects: hermetic mock plus live normal/api/visual/webkit |
+| `npm run e2e:update` | Rewrite visual baselines (`--project=mock --project=visual --update-snapshots`) |
 
 `npm run dev` proxies `/apps/aem-job-manager/content/dashboard` and `/libs/granite/csrf` to
 `http://localhost:4502`, so a running SDK is the default target. Add `?mock` to the URL to serve the
@@ -213,15 +219,27 @@ Mock mode is a query parameter, not an environment variable (`client.ts` tests
 directory is checked in — a frontend change that is not followed by a build reaches the package as
 stale JavaScript.
 
-Playwright specs (`ui.frontend/e2e`: console, axe, visual) need a real instance with the `all`
-package installed:
+Playwright projects split by what they need (full table in [testing.md](../contributing/testing.md)):
 
 ```bash
-AJM_E2E_BASE_URL=http://localhost:4502 npm run e2e
+npm run e2e:mock                                   # hermetic: Vite + ?mock=1, no AEM — what CI runs
+AJM_E2E_BASE_URL=http://localhost:4502 npm run e2e # all projects (includes live normal/api/visual/webkit)
+npx playwright test --project=normal               # live console + axe only
+npx playwright test --project=visual               # live visual snapshots only
+npx playwright test --project=api                  # live API request specs only
+npx playwright test --project=webkit               # normal specs on WebKit
+npm run e2e:update                                 # rewrite visual baselines (review the PNGs)
 ```
 
-They are outside `mvn verify` and outside CI; a green reactor does not prove the deployed UI
-rendered.
+`npm run e2e:mock` starts the Vite dev server (`--port 5173 --strictPort`) itself and needs no
+instance. The live projects need the `all` package installed and **throw instead of skipping** when
+the instance is unreachable or has no jobs (`requireLiveInstance` / `requireJob` in `e2e/support.ts`).
+They remain outside `mvn verify`; a green reactor does not prove the deployed UI rendered.
+`.github/workflows/e2e-mock.yml` runs `npm run e2e:mock -- --grep-invert @visual` on every pull
+request and push to `main` (the `@visual` specs run locally until the linux mock baselines are
+committed). The generated clientlib under `ui.apps` is gitignored: `npm run build` writes it from
+`ui.frontend/src`, and the Maven build runs that before packaging, so there is no committed bundle
+to keep in sync.
 
 ## Tests
 
@@ -232,7 +250,8 @@ rendered.
 | DTO ↔ TypeScript contract (Java half) | `DtoContractTest` | `mvn verify` |
 | DTO ↔ TypeScript contract (TS half) | `ui.frontend/src/test/dtoContract.test.ts` | `npm test` |
 | Vitest component and unit tests | `ui.frontend/src/**/*.test.ts(x)` | `mvn verify` and `npm test` |
-| Playwright, axe, visual | `ui.frontend/e2e` | outside both |
+| Playwright `mock` (`npm run e2e:mock`) | `ui.frontend/e2e/mock` | CI (no AEM); outside the reactor |
+| Playwright live `normal`/`visual`/`api`/`webkit` (`npm run e2e`) | `ui.frontend/e2e` | outside both, local SDK only |
 
 Surefire pins every test JVM to UTC, `en_US` and UTF-8, and `DeterminismTest` fails if that contract
 is removed. A date assertion must not depend on the workstation's timezone.
@@ -260,19 +279,14 @@ It covers: compilation at the enforcer's JDK level, the Java test suite, the JaC
 `core/pom.xml`, `ArchitectureRulesTest` (no `sling.servlet.paths`, every servlet resource-type
 bound, repository access confined to the service tier, no new layer dependency), `DtoContractTest`,
 FileVault package validation, HTL validation with warnings as errors, the `aemanalyser`
-`project-analyse` run in `all`, and the frontend's `npm ci` / `npm run build` / `npm run typecheck` /
-`npm test`.
+`project-analyse` run in `all`, and the frontend's `npm ci --ignore-scripts` / `npm run build` /
+`npm run typecheck` / `npm run test:coverage` (enforcing the Vitest thresholds) plus
+`npm audit --audit-level=high` at `verify`.
 
-What it does not cover: the SPA coverage thresholds. The reactor runs `npm run test`, not
-`npm run test:coverage`, so the Vitest floors only fail when you run:
-
-```bash
-cd ui.frontend && npm run typecheck && npm run test:coverage
-```
-
-Run both before opening a pull request. `.github/workflows/release.yml` does exactly this pair, and
+`.github/workflows/release.yml` runs the same frontend gate pair and `mvn clean verify`;
 `.github/workflows/sonarcloud.yml` runs `mvn verify` plus the Sonar scan on pull requests, pushes to
-`main` and manual dispatches.
+`main` and manual dispatches. `.github/workflows/e2e-mock.yml` runs the hermetic Playwright suite
+separately.
 
 ### Coverage ratchet
 
@@ -284,9 +298,9 @@ they came from; editing it changes nothing.
 | `core` `service` + `util`, at `package` | instruction | 0.95 | `core/pom.xml` |
 | `core` `service` + `util`, at `package` | branch | 0.84 | `core/pom.xml` |
 | `ui.frontend/src`, excluding tests, `mock.ts`, `main.tsx` | lines | 98 | `vitest.config.ts` |
-| same | branches | 92 | `vitest.config.ts` |
+| same | branches | 90 | `vitest.config.ts` |
 | same | functions | 96 | `vitest.config.ts` |
-| same | statements | 97 | `vitest.config.ts` |
+| same | statements | 96 | `vitest.config.ts` |
 
 DTOs, models, config, audit and the API layer are outside the Java ratchet on purpose: shape code is
 not behaviour. A floor moves up after a release that exceeds it, never down to accommodate a change;
@@ -316,38 +330,29 @@ The script defaults `JAVA_HOME` to `/opt/homebrew/opt/openjdk@21` and prepends
 
 ## Adding an endpoint
 
-The API is a resource tree with no path-bound servlets, so a new endpoint is three edits. Missing one
-gives a 404, not a build failure.
+The API is a resource tree with no path-bound servlets: a new endpoint needs a resource node under
+`<api>` in `ui.apps/src/main/content/jcr_root/apps/aem-job-manager/content/dashboard/.content.xml`,
+a constant in `api/ApiResources.java`, and either a Sling Models exporter (read) or a
+resource-type servlet (write). Six resource types (`list`, `detail`, `elevation`, `quarantine`,
+`scheduled`, `views`) also carry an optional `cq:Component` node under `components/api/`.
 
-1. **Resource node** — add a child under `<api>` in
-   `ui.apps/src/main/content/jcr_root/apps/aem-job-manager/content/dashboard/.content.xml` with
-   `sling:resourceType="aem-job-manager/components/api/<name>"`. Without it the path does not exist.
-2. **Resource type constant** — `api/ApiResources.java`, one constant.
-3. **Answer** — a Sling Models exporter for a read (`@Model(resourceType = …)`, `@Exporter(name =
-   "jackson", extensions = "json")`), or a servlet bound with `sling.servlet.resourceTypes` for a
-   write. `sling.servlet.paths` fails `ArchitectureRulesTest`.
-
-Six resource types (`list`, `detail`, `elevation`, `quarantine`, `scheduled`, `views`)
-also carry a hidden `cq:Component` node under `components/api/<name>`. It is not what answers the
-request — the exporter or servlet is — so treat it as optional metadata, not a wiring step.
-
-If the response shape is new or changes, update `core/src/test/resources/contract/dto-contract.json` and
-`ui.frontend/src/api/types.ts` in the same commit, then [api.md](api.md) and `CHANGELOG.md`. The full
-recipe — role check, `RequestGuard`, CSRF, audit record, tests — is
-[adding-an-api-endpoint.md](adding-an-api-endpoint.md).
+If the response shape changes, update
+`core/src/test/resources/contract/dto-contract.json`, `ui.frontend/src/api/types.ts`,
+[api.md](../reference/api.md) and `CHANGELOG.md` in the same commit. The full recipe — role check,
+`RequestGuard`, CSRF, audit record, tests — is in [extending.md](../contributing/extending.md).
 
 ## Where to look
 
 | Question | Document |
 | --- | --- |
-| What talks to what, and in which package | [architecture.md](architecture.md) |
-| What each module carries, what is not deployed | [modules.md](modules.md) |
-| Endpoint parameters and payloads | [api.md](api.md) |
-| The checklist for a new endpoint | [adding-an-api-endpoint.md](adding-an-api-endpoint.md) |
-| Logs, metrics, health, readiness, freeze | [operations.md](operations.md) |
-| Roles, groups, elevation | [permissions.md](permissions.md) |
-| Vendor mapping | [vendor.md](vendor.md) |
-| Console URL and storage state | [console-state.md](console-state.md) |
-| Phase log grammar | [phase-log-format.md](phase-log-format.md) |
-| Release, CI, Maven Central, rollback | [release.md](release.md) |
-| What is proven and what is not | [release-readiness.md](release-readiness.md) |
+| What talks to what, and in which package | [architecture.md](../architecture/architecture.md) |
+| What each module carries, what is not deployed | [modules.md](../architecture/modules.md) |
+| Endpoint parameters and payloads | [api.md](../reference/api.md) |
+| The checklist for a new endpoint or service | [extending.md](../contributing/extending.md) |
+| Logs, metrics, health, readiness, freeze | [operations.md](../operations/operations.md) |
+| Roles, groups, elevation, topic scope | [access-control.md](../security/access-control.md) |
+| Vendor mapping | [operations.md — Vendor mapping](../operations/operations.md#vendor-mapping) |
+| Console URL and storage state | [frontend.md — Console state](../architecture/frontend.md#console-state) |
+| Phase log grammar | [phase-log-format.md](../architecture/phase-log-format.md) |
+| Release, CI, Maven Central, rollback | [release.md](../contributing/release.md) |
+| What is proven and what is not | [release.md — Release readiness](../contributing/release.md#release-readiness) |

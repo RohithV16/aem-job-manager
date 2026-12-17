@@ -24,7 +24,7 @@ Where the code lives — grouped by class type, so an endpoint is always the sam
 
 The `api` package plus `model`, `audit`, `config`, `security` and `service` are what the bundle
 exports (`core/pom.xml`); `api` is the only package documented as supported API for other bundles —
-see [docs/library-consumers.md](library-consumers.md).
+see [library-consumers.md](./library-consumers.md).
 
 Routing has no `/bin` servlet and no filter-based dispatch: the verb split is expressed in each
 endpoint's own resource-type registration, and the endpoint's servlet or exporter answers the
@@ -139,7 +139,7 @@ token. `enabled` is the master switch; a transport is only used when it is also 
 configured. Notifications are on by default and **email is the default channel**; Slack and Teams
 are opt-in by setting their URL in OSGi. Delivery is asynchronous and one-way: the response to a
 write never waits for it, and no inbound chat endpoint exists. See
-[operations.md](operations.md#outbound-notifications-f811).
+[notifications.md](../operations/notifications.md).
 
 `Cache-Control: no-store, private`.
 
@@ -185,7 +185,7 @@ exposed as the `AEM Job Manager readiness` Sling health check.
 `edge` is **not reported**. Anonymous reachability is verified from outside AEM — a CI job or a
 synthetic check curls the Dispatcher URL without a session — because an Author JVM behind IMS, a VPN
 or egress rules cannot prove anything about the edge. The About panel explains the check; see
-[operations.md](operations.md#anonymous-reachability-checked-from-outside).
+[operations.md](../operations/operations.md#anonymous-reachability-checked-from-outside).
 
 ## `GET …/api/list.model.json`
 
@@ -198,7 +198,7 @@ CSV/JSON exports, `meta.model.json` topic list and the scheduled list only inclu
 match the caller's `Capabilities.topicPrefixes` (administrators are unrestricted; a scoped caller
 sees an empty scope as an empty result, never as "everything"). Out-of-scope detail and plan/explain
 lookups answer `404 NOT_FOUND` with null state, and out-of-scope schedules are omitted without a
-count in a filtered-out field. See [topic-permissions.md](topic-permissions.md).
+count in a filtered-out field. See [access-control.md — Topic-scoped permissions](../security/access-control.md#topic-scoped-permissions).
 
 | Parameter | Meaning |
 | --- | --- |
@@ -461,14 +461,14 @@ buttons exist. A missing or hidden job returns `404` JSON. Opening a detail reco
 audit event when `auditReadOperations` is enabled (off by default).
 
 The line format those phase markers use, and how a job writes one, is documented in
-[phase-log-format.md](phase-log-format.md).
+[phase-log-format.md](../architecture/phase-log-format.md).
 
 The list CSV (`list.csv`) carries no job properties, so redaction does not change it.
 
 A detail's `properties` map is redacted at the mapper: a property whose name matches
 `redactPropertyPatterns` (or the built-in credential rule) keeps its name and its value is the
 literal `[REDACTED]`. Because the CSV, the JSON and the console all read the same DTO, no export
-path can return the value. See `docs/operations.md` for the patterns.
+path can return the value. See [operations.md](../operations/operations.md) for the patterns.
 
 ## `GET …/api/stats.model.json`
 
@@ -836,7 +836,7 @@ the `json` extension (so the path carries `.json`; the bare resource path is not
 | `DELETE …/api/views.json?id=<id>` | Remove — the creator or an administrator; audited `VIEW_DELETE` |
 
 `filters` is the serialised filter object as a JSON string (max 4096 chars). Views live under
-`/conf/aem-job-manager/views/<id>`. See [shared-views.md](shared-views.md) for the store model,
+`/conf/aem-job-manager/views/<id>`. See [frontend.md — Shared views and job links](../architecture/frontend.md#shared-views-and-job-links) for the store model,
 validation codes and failure modes.
 
 If the audit store cannot be read, `audit.model.json` and `audit.csv` answer
@@ -851,7 +851,7 @@ sampler/snapshot freshness gauges — each incremented by the component that doe
 `aem_jobmanager_api_calls_total{operation,outcome,tier}` and the
 `aem_jobmanager_api_duration_seconds_*` summary are populated for requests under the console API
 tree (counted in the filter's `finally`, including error responses). The label allowlists and
-cardinality limits are in place; see `docs/operations.md` §Observability.
+cardinality limits are in place; see [operations.md](../operations/operations.md#observability-f6).
 
 - `metrics.model.json` — JSON, viewer role. `series[]` carries one row per non-zero
   `(operation, outcome, tier)` cell plus the fixed counters, with `calls`, `totalMs` and `maxMs`.

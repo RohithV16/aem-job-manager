@@ -20,7 +20,7 @@ Export-Package: io.github.rohithv16.aem.jobmanager.api,
 ```
 
 Verified against the built manifest (`core/target/classes/META-INF/MANIFEST.MF`), all six at
-`version="1.0.0"` in the current `1.0.0-SNAPSHOT` build, with `uses:` constraints on `model` and
+`version="1.0.0"` in the current `1.0.3-SNAPSHOT` build, with `uses:` constraints on `model` and
 `org.osgi.framework` where applicable.
 
 | Package | Classes | What it holds |
@@ -42,7 +42,7 @@ class in it a supported dependency of yours. Be honest with yourself about the d
 * `io.github.rohithv16.aem.jobmanager.api.PhaseLog` — `line(int, String)`, `parse(String)`,
   `isPhaseLine(String)`, and the `PhaseLog.Parsed` record. The format, the accepted separators, the
   card-status derivation and the consumer caveats (the `JobExecutionContext.log` API generation
-  difference) are documented in [phase-log-format.md](./phase-log-format.md) — read that, not this
+  difference) are documented in [phase-log-format.md](../architecture/phase-log-format.md) — read that, not this
   table.
 * `io.github.rohithv16.aem.jobmanager.api.ApiResources` — `META`, `STATS`, `AUDIT`, `HEALTH`,
   `ACTION`, `ELEVATION`, `QUARANTINE`, `SCHEDULED`, `METRICS`, `QUEUE`, `DIAGNOSTICS`,
@@ -76,14 +76,49 @@ cannot compile against them, and you should not need to: reach behaviour through
 
 ## Depending on it
 
+The supported release is consumed from Maven Central. To compile another OSGi bundle against the
+exported API, add the core module to your `pom.xml` with `provided` scope:
+
 ```xml
 <dependency>
   <groupId>io.github.rohithv16</groupId>
   <artifactId>aem-job-manager.core</artifactId>
-  <version>1.0.2</version>   <!-- or the latest released 1.0.x -->
+  <version>1.0.2</version>
   <scope>provided</scope>
 </dependency>
 ```
+
+The parent POM (`io.github.rohithv16:aem-job-manager`) resolves transitively, and no extra
+`<repositories>` entry is required because Maven Central is the default. The installable `all`
+package is the package dependency (see the root README).
+
+### JitPack option from a GitHub Release tag
+
+Release tags that include `jitpack.yml` can also be resolved through
+[JitPack](https://jitpack.io/#RohithV16/aem-job-manager). Add the repository and use a tag that
+contains the file:
+
+```xml
+<repositories>
+  <repository>
+    <id>jitpack.io</id>
+    <url>https://jitpack.io</url>
+  </repository>
+</repositories>
+
+<dependency>
+  <groupId>com.github.RohithV16.aem-job-manager</groupId>
+  <artifactId>aem-job-manager.core</artifactId>
+  <version>vX.Y.Z</version>
+  <scope>provided</scope>
+</dependency>
+```
+
+`jitpack.yml` pins OpenJDK 21 and Maven 3.9.7 and runs
+`./mvnw -pl all -am install -DskipTests`, publishing the `all` package and its core module. The
+existing `v1.0.1` and `v1.0.2` tags predate it, so JitPack builds fail for those tags — the first
+JitPack release will be the next tag cut after the file landed. `release.yml` rewrites the snippet
+to the tag that just shipped.
 
 `provided` is not a style choice. The bundle is installed into AEM by the add-on package; if you
 `compile`-scope it, your bundle embeds or re-exports a second copy of the same packages and the
@@ -113,25 +148,30 @@ import-compatible and a 2.0 is not. If you override the policy, keep that range 
 
 ## Is it on Maven Central?
 
-Releases publish three coordinates to Maven Central: the core bundle
-(`io.github.rohithv16:aem-job-manager.core`), the `all` package
+Yes — `1.0.2` is published (verified 2026-12-17). Releases publish three coordinates to Maven
+Central: the core bundle (`io.github.rohithv16:aem-job-manager.core`), the `all` package
 (`io.github.rohithv16:aem-job-manager.all`) and the parent POM
-(`io.github.rohithv16:aem-job-manager`) both inherit from — see [release.md](./release.md).
-`ui.apps`, `ui.config` and `ui.frontend` are not separate Central coordinates: the first two are
-embedded in the `all` package and the last is build-time only.
+(`io.github.rohithv16:aem-job-manager`) both inherit from — see
+[release.md](../contributing/release.md). `ui.apps`, `ui.config` and `ui.frontend` are not separate
+Central coordinates: the first two are embedded in the `all` package and the last is build-time
+only.
 
-If the release you need is not listed on Central yet, use Path B below.
-
-### Path A — when a release exists
-
-```xml
-<version>1.0.2</version>   <!-- or the latest released 1.0.x; the parent POM resolves with it -->
+```
+$ curl -sI -o /dev/null -w '%{http_code}\n' \
+    https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager.core/maven-metadata.xml
+200
+$ curl -sI -o /dev/null -w '%{http_code}\n' \
+    https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager.all/maven-metadata.xml
+200
+$ curl -sI -o /dev/null -w '%{http_code}\n' \
+    https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager/maven-metadata.xml
+200
 ```
 
-Add the group to `~/.m2/settings.xml` only if Central is not your default repository (it is, so
-normally nothing to do), and let Maven resolve both the parent and the artifact.
+The parent POM resolves with either dependency; no repository entry is needed beyond Central itself.
+For a local checkout or a release not yet published, install into your local repository:
 
-### Path B — install into the local repository (works today)
+### Local install from a checkout
 
 From a checkout of this repository:
 
@@ -144,10 +184,10 @@ mvn -o -B -ntp -pl core install -DskipTests
 Verified: the second command prints
 
 ```
-Installing .../aem-job-manager.core-1.0.0-SNAPSHOT.pom
-Installing .../aem-job-manager.core-1.0.0-SNAPSHOT.jar
-Installing .../aem-job-manager.core-1.0.0-SNAPSHOT-sources.jar
-Installing .../aem-job-manager.core-1.0.0-SNAPSHOT-javadoc.jar
+Installing .../aem-job-manager.core-1.0.3-SNAPSHOT.pom
+Installing .../aem-job-manager.core-1.0.3-SNAPSHOT.jar
+Installing .../aem-job-manager.core-1.0.3-SNAPSHOT-sources.jar
+Installing .../aem-job-manager.core-1.0.3-SNAPSHOT-javadoc.jar
 BUILD SUCCESS
 ```
 
@@ -158,16 +198,16 @@ To install a jar you already have instead of building:
 
 ```bash
 mvn -o install:install-file \
-  -Dfile=aem-job-manager.core-1.0.0.jar \
+  -Dfile=aem-job-manager.core-1.0.2.jar \
   -DgroupId=io.github.rohithv16 -DartifactId=aem-job-manager.core \
-  -Dversion=1.0.0 -Dpackaging=jar -DgeneratePom=true
+  -Dversion=1.0.2 -Dpackaging=jar -DgeneratePom=true
 ```
 
 `-DgeneratePom=true` writes a minimal POM beside the jar; without it the artifact installs but a
 `<dependency>` on it has no metadata. Verified: the command installs both files and reports
 `BUILD SUCCESS`.
 
-Then depend on `1.0.0-SNAPSHOT` (or the version you installed) with `provided` scope as above. Local
+Then depend on `1.0.3-SNAPSHOT` (or the version you installed) with `provided` scope as above. Local
 installs are per-machine: a teammate and CI need the same command until the release lands.
 
 ## Worked example: write a phase line and parse one back
@@ -210,7 +250,7 @@ Facts that code depends on, all from `PhaseLog`'s own javadoc and verified in `P
   (modulo the newline folding), which is what makes a log and its cards comparable when debugging.
 
 `JobExecutionContext.log(String, Object...)` is present in Sling Event 4.x and absent from the AEM 6.5
-uber-jar. If your bundle must compile against both, reach it reflectively — [phase-log-format.md](./phase-log-format.md)
+uber-jar. If your bundle must compile against both, reach it reflectively — [phase-log-format.md](../architecture/phase-log-format.md)
 has the bridge and the two supported options.
 
 ## OSGi facts, straight from the POM
@@ -247,7 +287,7 @@ resolve-time error, not a `null` service at runtime.
 | Runtime | AEM as a Cloud Service, SDK `2026.3.25194.20260330T181734Z-260300` | Author tier; the console is an author-side tool |
 | Java | Build toolchain 25, bytecode 21 | `maven-enforcer-plugin` requires JDK ≥ 25 and Maven ≥ 3.9.0; `maven.compiler.release` is 21, which is what Cloud Manager produces |
 | OSGi | R7 bundle (`Bundle-ManifestVersion: 2`) | Installed by the `all` package, not by Maven |
-| Maven Central | `1.0.x` released | `core`, `all` and the parent POM; see [release.md](./release.md) |
+| Maven Central | `1.0.x` published (`1.0.2` current) | `core`, `all` and the parent POM; see [release.md](../contributing/release.md) |
 | AEM 6.5 / AMS | not a target | The add-on targets AEMaaCS; only the phase-log class has an explicit 6.5 story (the `JobExecutionContext.log` gap) |
 
 ## Rules for a consumer

@@ -6,7 +6,7 @@ stacks the console already ships, so it renders identically in a browser and in 
 
 | File | What it is | Where it is used |
 |---|---|---|
-| `icon.svg` | The mark, `viewBox="0 0 40 40"`, glyph inside 4–36, a #101828 tile with #84adff on the active queue row | `site/index.html` favicon (`site/assets/icon.svg` is a copy), `ui.frontend/src/assets/icon.svg` (a copy bundled into the console clientlib: rail avatar, loading tile, tab favicon), README and docs; scales from 16 px to any size |
+| `icon.svg` | The mark, `viewBox="0 0 40 40"`, glyph inside 4–36, a #101828 tile with #84adff on the active queue row | `ui.frontend/src/assets/icon.svg` (a copy bundled into the console clientlib: rail avatar, loading tile, tab favicon), README and docs; scales from 16 px to any size |
 | `cq-icon.svg` | The AEM **component icon**: `viewBox="0 0 20 20"`, full-canvas `#707070` plate, pictogram only (no text), glyph inside 2–18 | `ui.apps/.../components/dashboard/cq:icon.svg` — rendered by the component browser and the policy dialogs at 20 px |
 | `banner.svg` | `viewBox="0 0 1280 640"`: breadcrumb strip, mark, wordmark, one-liner, mono chip, and a state→bucket legend | Source for the PNGs; scales losslessly |
 | `banner.png` / `banner@2x.png` | 1280×640 and 2560×1280 rasters of `banner.svg` | `banner@2x.png` sits at the top of the README (GitHub social preview also reads it) |
@@ -51,16 +51,14 @@ directory under `ajm-brand/candidates/`, one folder per direction, each with `ic
 ```bash
 C=<candidate dir>
 cp "$C/icon.svg"      docs/website-assets/brand/icon.svg
-cp "$C/icon.svg"      site/assets/icon.svg
 cp "$C/cq-icon.svg"   docs/website-assets/brand/cq-icon.svg
 cp "$C/cq-icon.svg"   "ui.apps/src/main/content/jcr_root/apps/aem-job-manager/components/dashboard/cq:icon.svg"
 cp "$C/banner.svg"    docs/website-assets/brand/banner.svg
 # then re-render banner.png and banner@2x.png at 1280×640 (1×) and 2560×1280 (2×)
 ```
 
-The site masthead inlines the same glyph as an 18 px SVG painting `currentColor`, so it inverts with
-the theme without a second asset; that is the one place a direction swap also needs a hand edit
-(`site/index.html`, two `.brand__mark` spans).
+The console favicon is replaced at runtime by `main.tsx` from the bundled `icon.svg` asset, as
+described in the table above; no other consumer in the repository inlines the glyph.
 
 ## Constraints this pack obeys
 

@@ -231,7 +231,7 @@ public class ReadinessServiceImpl implements ReadinessService {
     public static String missingGroupsFix() {
         return "Create the named group(s), or set viewerGroups/operatorGroups/adminGroups to groups "
                 + "that already exist. The add-on creates no principals, so the names must match "
-                + "groups your organization manages (see docs/permissions.md).";
+                + "groups your organization manages (see docs/security/access-control.md).";
     }
 
     private Check serviceUser(ResourceResolver service) {

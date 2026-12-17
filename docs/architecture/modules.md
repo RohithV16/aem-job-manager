@@ -5,6 +5,15 @@ Read this before changing a module's packaging or adding a job to CI.
 
 ## The five modules
 
+```mermaid
+flowchart LR
+    FE["ui.frontend<br/>React + Vite build"] -->|"publishes clientlib into"| UA["ui.apps<br/>content package"]
+    CORE["core<br/>OSGi bundle"] --> ALL["all<br/>installable content package"]
+    UA --> ALL
+    UC["ui.config<br/>OSGi configs + repoinit"] --> ALL
+    DOCS["docs/dispatcher/<br/>fragment customers copy"] -.->|"included by"| CD["Customer dispatcher<br/>(pipeline code, not packaged)"]
+```
+
 | Module | Packaging | Role | Inside the `all` package? |
 | --- | --- | --- | --- |
 | `core` | OSGi bundle (jar) | services, models, servlets, audit | **yes** — `<app>/install/aem-job-manager.core-<v>.jar` |
@@ -36,11 +45,12 @@ Filter roots are declared per package (each `filter.xml` inlines the immediate p
 installs into); the platform-provided ancestor roots are declared once as `validRoots` in the
 parent POM's FileVault validator settings. There is no repository-structure package.
 
-One directory sits beside the modules and is also not part of a deployment:
+Two directories sit beside the modules and are also not part of a deployment:
 
 | Directory | What it is |
 | --- | --- |
-| `ci/` | Helper scripts for CI (for example `quarantine-list.sh`); nothing here is packaged |
+| `docs/` | Living documentation, diagrams, brand assets and the dispatcher fragment; nothing here is packaged |
+| `scripts/` | Release/CI helpers (`release-gate.sh`, `next-version.py`, `quarantine-list.sh`, `rollback-drill.sh`, `sonar.sh`); nothing here is packaged |
 
 The dispatcher filter fragment is **not** a module: it lives in `docs/dispatcher/` for customers
 to copy into their own dispatcher configuration (see that folder's README). Dispatcher
@@ -56,13 +66,15 @@ mvn -B -ntp clean package -pl all -am
 ## Release
 
 `.github/workflows/release.yml` is a **manual** `workflow_dispatch` with a `bump` input (`patch`,
-`minor`, `major`) relative to the last `v*` tag. It runs the full gate first, computes the next
-version, moves every POM with `mvn versions:set`, builds (staging on Maven Central when credentials
-exist), verifies that all three deployables are **embedded** in the `all` zip (not merely
-referenced), writes `SHA256SUMS`, commits and tags the release, attaches the `all` zip and
-`SHA256SUMS` to the GitHub Release, then commits the next `-SNAPSHOT` version to `main`. It refuses
-a tag that already exists; there is no separate tag/POM disagreement gate because the workflow
-derives the version itself from the last tag and the POM.
+`minor`, `major`) relative to the last stable `v*` tag and two publish targets, `github_release` and
+`maven_central` (at least one required). It runs the frontend and Maven gates first, computes the
+next version, moves every POM with `mvn versions:set`, builds (staging on Maven Central when
+`maven_central` is selected and credentials exist), verifies that all three deployables are
+**embedded** in the `all` zip (not merely referenced), writes `SHA256SUMS` over the `all` zip and
+the core jar, commits and tags the release, attaches the `all` zip, core jar and `SHA256SUMS` to the
+GitHub Release when `github_release` is selected, then commits the next `-SNAPSHOT` version to
+`main`. A separate `.github/workflows/beta.yml` cuts branch prereleases (`vX.Y.Z-beta.N`) without
+touching `main` or Maven Central. See [release.md](../contributing/release.md).
 
 `scripts/sonar.sh` re-publishes the static-analysis and coverage figures to a local SonarQube; it
 passes absolute report paths because Sonar resolves this repository as a multi-module project and
@@ -70,9 +82,10 @@ silently drops relative coverage paths.
 
 ## Brand assets
 
-`site/assets/` holds the product icon and dashboard screenshots. The marketing page that
-consumed them was removed in the repository-slimming pass; the assets stay as the canonical
-brand material for the dashboard and any future site.
+`docs/website-assets/` holds the canonical product icon, banner and dashboard screenshots
+(`docs/website-assets/brand/README.md` documents the pack). The marketing page that once consumed
+them was removed in the repository-slimming pass; the assets stay as the canonical brand material
+for the dashboard and any future site.
 
 ## Publishing to Maven Central
 
@@ -86,6 +99,10 @@ A private repository does not prevent publishing. Central needs:
 4. Credentials in CI as secrets — never in the POM.
 
 The installable artifact here is the `all` zip, which belongs on GitHub Releases beside the source
-tag and on Maven Central; the `core` jar is published to Central too so other AEM projects can
-compile against it. Both are produced by the same release run; the `ui.apps` and `ui.config` zips
-are embedded in `all` and are not published on their own.
+tag and is published to Maven Central as `io.github.rohithv16:aem-job-manager.all`; the `core` jar
+is published alongside it so other AEM projects can compile against the API, with the parent POM
+both inherit from. `ui.apps` and `ui.config` are embedded in `all` and are not published on their
+own; `ui.frontend` is build-time only. All of them are produced by the same release run.
+`1.0.2` is the current Central release (verified 2026-12-17). GitHub Release tags are also buildable
+through JitPack from the first tag that includes `jitpack.yml` — the next release onward; `v1.0.1`
+and `v1.0.2` predate it.

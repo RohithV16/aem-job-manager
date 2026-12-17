@@ -131,7 +131,7 @@ class ReadinessServiceReportTest {
         assertEquals("FAIL", groups.status());
         assertTrue(groups.detail().contains("'ghosts'"), groups.detail());
         assertTrue(groups.detail().contains("'operators'"), groups.detail());
-        assertTrue(groups.fix().contains("docs/permissions.md"), groups.fix());
+        assertTrue(groups.fix().contains("docs/security/access-control.md"), groups.fix());
     }
 
     @Test

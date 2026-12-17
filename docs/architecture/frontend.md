@@ -2,8 +2,7 @@
 
 The React console: how it is organised, where data comes from, where state lives, and where a new
 field, hook, view or tab belongs. One sentence to hold onto: **the address bar names one job,
-`localStorage` holds how you are looking at the queue** (the full split is in
-[console-state.md](./console-state.md)).
+`localStorage` holds how you are looking at the queue** (the full split is in [Console state](#console-state)).
 
 React 19 + TypeScript, TanStack Query for all server state, TanStack Virtual for the job table, no
 router library (routing is `lib/route.ts` over `history`), no CSS framework. The build is a single
@@ -20,7 +19,7 @@ IIFE bundle that ships inside an AEM clientlib.
 | `src/lib/*` | Pure logic, one concern per module: `route`, `urlState`, `views`, `motion`, `columns`, `elevation`, `format`, `cursor`, `palette`, `actions`, `storage`, `announce`, `clipboard`, `keyboard`, `observability`, `rowmarks`, `topology`, `query`, `filters`, `useDismissDetails`, `useMenuPlacement`, `useInertBackground`, `statusStore` | Behaviour suites live under `src/test/` |
 | `src/components/*` | One component per file, `.ajm-` class names | `App.tsx` composes the shell: `Sidebar` (navigation and counts; Admin and Audit are admin-only), `Topbar` (preferences, writes, static signed-in identity chip — no saved views menu), the page (`JobsPage`, `AuditView`, `AboutView`, `AdminView`, which owns saved views under its admin-only settings); `JobsPage` mounts `JobDetailDialog` around `JobDetailPage` for the popup |
 | `src/styles.css` | The single stylesheet, tokens included | 5.0k lines |
-| `src/test/*` | Vitest suites, `setup.ts`, `fixtures.ts`, `apiClientMock.ts` | See [testing.md](./testing.md) |
+| `src/test/*` | Vitest suites, `setup.ts`, `fixtures.ts`, `apiClientMock.ts` | See [testing.md](../contributing/testing.md) |
 
 `src/lib` is where logic goes, `src/components` is where it is rendered. A piece of behaviour that a
 test should be able to call without React belongs in `lib/`: this is why `columns.ts` owns the grid
@@ -29,13 +28,17 @@ template and `query.ts` owns the single `Filters` →
 
 ## Data flow
 
-```
-window.location ──lib/route.ts──► RouteState {tab, filters, jobId, view}
-                                        │
-App.tsx ──useMeta/useHealth─────────────┤
-    └──► JobsPage ──useJobs(filters)──► hooks.ts ──► api/client.ts ──► .model.json / POST servlets
-                          └── JobsPage renders JobTable, FiltersBar, KpiStrip, JobDetailPage, JobDetailDialog, ConfirmDialog
-                              ViewBar is mounted by AdminView inside Admin's Saved views settings (admin-only)
+```mermaid
+flowchart LR
+    URL["window.location"] --> Route["lib/route.ts<br/>RouteState {tab, filters, jobId, view}"]
+    Route --> App["App.tsx"]
+    App --> Meta["useMeta / useHealth"]
+    App --> Jobs["JobsPage"]
+    Jobs --> Hooks["useJobs(filters)<br/>hooks.ts (TanStack Query)"]
+    Hooks --> Client["api/client.ts"]
+    Client --> API[".model.json reads<br/>POST / DELETE servlets"]
+    Jobs --> Views["JobTable · FiltersBar · KpiStrip<br/>JobDetailPage / JobDetailDialog · ConfirmDialog"]
+    App -.->|"AdminView (admin-only)"| ViewBar["ViewBar → saved views"]
 ```
 
 * **Route state** is parsed once by `useRoute()` (`lib/route.ts`) and passed down as props; components
@@ -48,7 +51,7 @@ App.tsx ──useMeta/useHealth─────────────┤
 
 ## Adding an API field
 
-Five files, in this order. The Java side is in [testing.md](./testing.md#worked-example-add-a-field-to-topic);
+Five files, in this order. The Java side is in [testing.md](../contributing/testing.md#worked-example-add-a-field-to-topic);
 the frontend half is steps 3–4 here.
 
 1. **`src/api/types.ts`** — add the field to the interface, optional (`field?: T`) unless the server
@@ -454,9 +457,10 @@ Because `allowProxy` is true, AEM serves the assets through `/etc.clientlibs/aem
 clientlibs/jobmanager-dashboard/…`, while the console page itself lives under
 `/apps/aem-job-manager/content/dashboard`.
 
-In the Maven build, `ui.frontend/pom.xml` runs `npm ci` and `npm run build` at `generate-resources`
-and `npm run typecheck` plus `npm run test` at `test`, so `mvn clean install` regenerates the clientlib
-and fails on a red test. A frontend change therefore never needs a separate deploy step: build the
+In the Maven build, `ui.frontend/pom.xml` runs `npm ci --ignore-scripts` and `npm run build` at
+`generate-resources`, `npm run typecheck` plus `npm run test:coverage` at `test`, and
+`npm audit --audit-level=high` at `verify`, so `mvn clean install` regenerates the clientlib and
+fails on a red test or a coverage regression. A frontend change therefore never needs a separate deploy step: build the
 `all` package.
 
 ## Before you open the PR
@@ -468,5 +472,258 @@ npm run test:coverage    # must clear the thresholds in vitest.config.ts
 ```
 
 The contract fixture check is part of `npm test` (`src/test/dtoContract.test.ts`), and the Java half runs
-in `mvn -o -B -ntp -pl core test`. [testing.md](./testing.md) explains which layer should carry a new
+in `mvn -o -B -ntp -pl core test`. [testing.md](../contributing/testing.md) explains which layer should carry a new
 behaviour.
+
+
+---
+
+## Console state
+
+Where the console keeps what the operator has set, what the URL says, and what is left in
+`localStorage`.
+
+### The contract
+
+| In the URL | In `localStorage` |
+| --- | --- |
+| `job=<job id>` — the open job, and **the only thing in the URL** | the filter state (`aem.jobmanager.filters`) — the filters are console state, never a link |
+| `mock` — a development-only flag (`import.meta.env.DEV`; compiled out of production) | the tab last open (`aem.jobmanager.tab`), the last applied view id (`aem.jobmanager.view`) |
+| — | the personal view list (`ajm.<instanceId>.views`), theme, refresh cadence, columns, density, announcer |
+
+The rule the console follows: **a URL is a link to one job; everything else belongs to the console.**
+An operator hands a colleague one job — `?job=<encoded id>` — and nothing else travels. Filters are
+deliberately *not* in the address bar: an operator's filter choices are their own working state, they
+change constantly while triaging, and encoding them in the URL means every screen an operator shares
+silently re-filters the recipient. Shared triage screens are a *view* (a named, stored preset — see
+[Shared views and job links](#shared-views-and-job-links)), not a URL full of parameters.
+
+Motion is neither: it is not stored and not in the URL. The console follows the operating system's
+`prefers-reduced-motion` query (`lib/motion.ts`), so there is no Motion control in the preferences
+popover and no `?motion=` to adopt. A link that still carries one is ignored and the parameter is
+dropped on the next route write.
+
+#### The filter dimensions
+
+`scope`, `topics`, `states`, `rawStates`, `vendor`, `q`, `range`, `from`, `to`, `site`, `owner`,
+`slaOnly`, `group`, `sort`, `order`, `pageSize`, `triage` — the whole `Filters` object. It is stored
+as one object through `writeStored`/`readStored` and validated on read by
+`coerceFilters`/`parseFilters` in `lib/urlState.ts`, so a corrupt or foreign value falls back per
+field instead of throwing. `filtersToQuery`/`filtersFromQuery` are used where a canonical query
+string is needed — canonicalising view filters and route equality (`sameFilters` in `lib/route.ts`) —
+not as the storage format. Neither encoding ever reaches the address bar.
+
+### Storage keys
+
+The key/encoding/writer table lives under [Storage rules](#storage-rules). Two points belong to the
+state contract: the envelope `{ v, value }` covers filters, the tab, the last view and the theme
+override (a value from another schema version is ignored rather than half-read), and team-wide views
+are **not** in `localStorage` — they live under `/conf/aem-job-manager/views` (see
+[Shared views and job links](#shared-views-and-job-links)).
+
+### Behaviour
+
+- **First visit is pristine.** No stored filters → `defaultFilters`: no state chips selected,
+  `range=24h`, `sort=state asc`, and an empty query string. The console never pre-selects a preset
+  before the operator asks for one.
+- **A returning visit lands where it left off.** The stored filters are what loads, whether the URL
+  is bare or names a job.
+- **The URL is never console state.** `serializeRoute` writes `job` and nothing else; a `scope`,
+  `state`, `q`, `view`, `motion` parameter or a `#/audit` fragment in an incoming link is legacy, is
+  stripped from the address bar once, and the values that still have a home are migrated first
+  (`adoptStoredState`): legacy filter parameters are written into `aem.jobmanager.filters`, and a
+  legacy `#/audit` fragment is migrated into `aem.jobmanager.tab`, so an old bookmark keeps its
+  filters and still opens the trail. `view` and `motion` are dropped; a hand-edited `#/tab` after load
+  is also honoured through `hashchange`.
+- **Only opening a job touches the URL.** Filters, the tab and the view update state and storage only;
+  opening a job pushes a history entry so Back returns to the list, and closing one replaces it. Back
+  never steps through filter keystrokes or tabs, because they were never entries.
+- **A history step keeps the console state.** `popstate` re-reads the place (tab, job id) and leaves
+  the filters exactly as they are on screen — reading them from the URL or from storage there would
+  undo a filter the operator changed after that entry was written.
+- **Corrupt or foreign values fall back per field.** `states: "FAILED"` (a string instead of a list)
+  becomes `[]`; `range: "nonsense"` becomes the default; a valid `q` in the same object is kept. This
+  is one validator — `parseFilters` — round-tripping the stored object through the same parameter bag
+  the URL used.
+- **Storage that refuses to work is not an error.** Private mode, a full disk and a disabled store all
+  make `localStorage` throw; every read returns `null`, every write is swallowed, and the console runs
+  from its defaults (plus whatever job the URL names). Every module that owns a key follows that rule —
+  `lib/storage.ts` for the shared `aem.jobmanager.*` keys (including `App.tsx`'s theme and refresh
+  cadence via `readRaw`/`writeRaw`), `lib/views.ts`, `lib/columns.ts` and `lib/announce.ts` for theirs.
+- **Each tab has its own copy.** A change in one tab does not re-filter another; `storage` events are
+  deliberately not followed, because an operator watching a live queue should not have it move
+  underneath them.
+
+### Editing a stored value by hand
+
+The values are readable JSON, so a broken state can be inspected instead of guessed at:
+
+```js
+JSON.parse(localStorage.getItem('aem.jobmanager.filters'))
+```
+
+To reset everything the console remembers:
+
+```js
+Object.keys(localStorage)
+  .filter((key) => key.startsWith('aem.jobmanager.') || key.startsWith('ajm.'))
+  .forEach((key) => localStorage.removeItem(key));
+```
+
+### Where this lives in the code
+
+| Concern | File |
+| --- | --- |
+| Safe, versioned storage | `ui.frontend/src/lib/storage.ts` |
+| Filters ⇄ the stored/saved encoding | `ui.frontend/src/lib/urlState.ts` |
+| Route (tab, filters, job, view) and the history writes | `ui.frontend/src/lib/route.ts` |
+| Motion level (OS-driven, not stored) | `ui.frontend/src/lib/motion.ts` |
+| Contract tests | `ui.frontend/src/test/consoleState.test.ts`, `route.test.ts` |
+
+`writeFilters()` persists the filters; `serializeRoute` writes only the job id. `route.ts` calls both on
+every commit, so what is on screen, what is stored and what the address bar says cannot diverge — and
+the address bar can never carry a filter, because nothing writes one.
+
+### Compatibility note
+
+Personal views (`ajm.<instanceId>.views`) still store filters as a serialised object, which is why
+`filtersToQuery`/`filtersFromQuery` remain. That is an internal encoding, not the URL contract — a view
+saved before this change still loads, because the encoding it uses is unchanged.
+
+
+---
+
+## Shared views and job links
+
+**What this answers**: how a team saves a triage view that another engineer can use, where those views
+live, what a link carries, and what happens when the server is unavailable.
+
+### The incident this fixes
+
+An L2 engineer staring at "commerce jobs, last 6 hours, failed" during an outage needs the L1 engineer
+on the other side of the call to see the same rows. Two things make that work, and neither of them is a
+URL full of filter parameters:
+
+1. **The screen is a view.** `POST /api/views.json` saves it under `/conf/aem-job-manager/views`, and
+   every operator on the instance sees it in the view bar and the command palette — one click, the same
+   filters, on any browser.
+2. **The URL carries one thing: the job id.** `?job=<id>` is how one job is handed over. Anything an
+   operator types into a filter box is their own working state and stays out of the address bar
+   ([Console state](#console-state)), so a shared screen means the same rows for everybody, and a shared link
+   means exactly one job.
+
+### The link contract
+
+| Parameter | Meaning |
+| --- | --- |
+| `job` | The open job (percent-encoded with `encodeURIComponent`, so `+` inside an id survives; `/` stays readable because Sling job ids are date paths) — the only thing a link carries |
+
+That is the whole contract. `serializeRoute` writes `job` and nothing else, and rewrites only the
+parameters the console owns, so `?mock=1` and other debugging parameters survive a job open. Applying a
+view writes the filters to storage; it writes nothing to the URL. A legacy link that carries `scope`,
+`state`, `q`, `view` or `motion` is migrated once on load (`adoptStoredState`): legacy filter
+parameters are parsed and written into `aem.jobmanager.filters`, and a legacy `#/tab` fragment into
+`aem.jobmanager.tab`; the parameters are then stripped so old bookmarks converge on the one contract.
+`view` and `motion` are dropped.
+
+### Views: three kinds
+
+| Kind | Stored | Who sees it | Editable |
+| --- | --- | --- | --- |
+| Built-in (`needs-triage`, `running-now`, `todays-failures`) | Code (`ui.frontend/src/lib/views.ts`) | Everyone | No |
+| Shared | `/conf/aem-job-manager/views/<id>` | Everyone on the instance | Operator+ (own), admin (any) |
+| Personal | `localStorage` under `ajm.<instanceId>.views` | That browser | The operator (delete; **Save view** now writes a shared view) |
+
+The bar says which is which ("shared" / "this browser"), because "where did my view go" is a
+different question on another machine. A personal view whose name is taken by a shared one is not
+shown twice: the shared record is the one the team sees.
+
+The ViewBar is mounted only inside Admin settings (`AdminView`), which is visible to administrators;
+the topbar no longer carries a Saved views menu, and non-admin roles neither see the control nor
+query the views endpoint.
+
+Built-in presets keep the list's current **scope and topics** when applied: an operator looking at one
+vendor who clicks "Needs triage" means that vendor. Saved views restore every dimension they were
+saved with.
+
+### The shared store
+
+```
+/conf/aem-job-manager/views/<id>
+    name      Commerce failures
+    filters   {"scope":…,"states":["FAILED"],…}   (JSON string, max 4096 chars)
+    createdBy alice
+    savedAt   1765670400000
+```
+
+- `id` is a slug of the name (`^[a-z0-9][a-z0-9-]{0,31}$`), unique against built-ins and existing
+  views; name collisions get a numeric suffix so two buttons never read the same.
+- Names are capped at 40 characters, ids at 32.
+- Written by the **write** service user (`aem-job-manager-write`), which the repoinit grants
+  `jcr:read,jcr:write,jcr:nodeTypeManagement` on that path — nothing else under `/conf` is writable.
+- Read by any authenticated viewer: the read service user already has `jcr:read` on
+  `/conf/aem-job-manager`.
+
+#### Endpoint
+
+Everything lives on the `ApiResources.VIEWS` resource type (`aem-job-manager/components/api/views`),
+registered with `sling.servlet.extensions=json` — so the client calls `…/api/views.json`. There is no
+`sling.servlet.paths` binding anywhere in the bundle.
+
+| Method | Behaviour |
+| --- | --- |
+| `GET …/api/views.json` | `{"views":[…]}` — any role ≥ viewer |
+| `POST …/api/views.json` with `{id,name,filters}` | Upsert; requires the **operator role** (not an action flag — `canStop` is false whenever `allowStop` is off, and saving a view has nothing to do with stopping jobs) **and the effective write mode** (`readOnlyMode` off or a live per-user elevation; otherwise `403 READ_ONLY`); `400 VIEW_TOO_LARGE` above 4096 chars; audited `VIEW_SAVE` |
+| `DELETE …/api/views.json?id=<id>` | The creator (or an admin), requires the effective write mode (`403 READ_ONLY` otherwise); audited `VIEW_DELETE` |
+
+The servlet is registered with `sling.servlet.extensions=json`, so the path carries a `.json` suffix —
+unlike the other write endpoints, which answer the bare resource path. The client uses the suffix
+consistently (`api/client.ts`), and a 404 on the bare path is expected, not a deployment fault.
+
+`filters` is the serialised filter object as a string, so the server never has to know what a filter
+is and the console parses one format. An id that is not link-safe is refused with
+`400 VIEW_ID_INVALID`, a blank or over-long name with `400 VIEW_NAME_INVALID`, and a store that cannot
+be written with `503 VIEW_STORE_UNAVAILABLE` — the operator is told, and nothing is claimed to have
+been saved.
+
+A viewer may therefore *use* a shared view but not create one — the same line the console draws for
+every other write. Replacing a view another operator created is an administrator action: the store
+keeps the original `createdBy` on an update, so a view is never handed over.
+
+### Degradation
+
+If the views endpoint fails, the console keeps the personal list and shows a toast; it does not block
+the jobs list and it does not silently pretend the shared views are empty. A shared view saved while
+the endpoint is down is not queued for later — the operator is told it failed.
+
+### Migration
+
+The address-bar-filters release wrote filters (and `?view=`) into the URL. On load after this change,
+`adoptStoredState` migrates them: legacy filter parameters are parsed and written into
+`aem.jobmanager.filters` via `writeFilters`, and a legacy `#/tab` fragment is written into
+`aem.jobmanager.tab` via `writeTab`. The parameters and fragment are then stripped from the address
+bar, so an old bookmark opens with the filters and tab it named (plus the job it named). `view` and
+`motion` have no stored home and are dropped; stored filters and saved views were always the durable
+copy.
+
+### Failure modes
+
+| Symptom | Cause |
+| --- | --- |
+| A pasted link shows different rows | The recipient has a different `topicPrefixes` scope or role — filters are shared, permissions are not |
+| Shared view missing for a colleague | They are looking at a different instance; `/conf/aem-job-manager/views` is per instance |
+| `403` saving a view | The caller is a viewer, or replacing another operator's view by id |
+| `400 VIEW_TOO_LARGE` | The serialised filter object exceeded 4096 characters — usually an enormous `q` |
+| `503 VIEW_STORE_UNAVAILABLE` | The write service user cannot reach `/conf/aem-job-manager/views` (repoinit or the service mapping) |
+| A toast saying shared views are unavailable | The `views.json` request failed; the bar falls back to this browser's list and the jobs table is unaffected |
+
+### Testing it
+
+- `ui.frontend/src/test/route.test.ts` — filters round-trip through the URL, a link beats stored
+  filters, and a bare URL still uses them.
+- `ui.frontend/src/test/views.test.ts` — slugging, name collision, sanitising an old saved view.
+- `ui.frontend/src/test/viewBar.test.tsx` — the three kinds render in one bar, the shared payload is
+  parsed, a personal duplicate is not shown twice, and a refused save keeps the form open.
+- `SharedViewStoreImplTest` — create/list/reject a bad id, the size cap, ownership on update.
+- `ViewsServletAemContextTest` — viewer `403` on save, operator `200`, cross-user delete `403`,
+  admin delete `200`, plus the audit rows and the 503 path.

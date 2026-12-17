@@ -55,7 +55,7 @@
              bytecode for environments that have opted into the Java 25 runtime; remember that
              building with JDK 25 in Cloud Manager also opts the target environment into that
              runtime, so `.cloudmanager/java-version` stays at 21 until the migration is wanted.
-             See docs/operations.md. -->
+             See docs/operations/operations.md. -->
         <maven.compiler.release>21</maven.compiler.release>
         <maven.compiler.parameters>true</maven.compiler.parameters>
 
