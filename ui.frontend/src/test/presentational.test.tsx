@@ -105,11 +105,11 @@ describe('KpiStrip', () => {
     // Five cells, five toggles: the chip row writes the same selection, so the count is a control
     // that cannot disagree with its chip.
     expect(within(region).getAllByRole('button')).toHaveLength(5);
-    expect(within(region).getByRole('button', { name: 'Failed: 2 in this window' })).toHaveAttribute(
+    expect(within(region).getByRole('button', { name: '2 Failed in this window' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
-    expect(within(region).getByRole('button', { name: 'Succeeded: 5 in this window' })).toHaveAttribute(
+    expect(within(region).getByRole('button', { name: '5 Succeeded in this window' })).toHaveAttribute(
       'aria-pressed',
       'false',
     );
@@ -119,8 +119,8 @@ describe('KpiStrip', () => {
     const onToggleState = vi.fn();
     render(<KpiStrip summary={summary} selected={['QUEUED']} onToggleState={onToggleState} />);
     // The cell knows nothing about selection state; it asks for a toggle and the page decides.
-    fireEvent.click(screen.getByRole('button', { name: 'Succeeded: 5 in this window' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Queued: 1 in this window' }));
+    fireEvent.click(screen.getByRole('button', { name: '5 Succeeded in this window' }));
+    fireEvent.click(screen.getByRole('button', { name: '1 Queued in this window' }));
     expect(onToggleState.mock.calls).toEqual([['SUCCEEDED'], ['QUEUED']]);
   });
 
@@ -144,7 +144,7 @@ describe('KpiStrip', () => {
 
       const marked = [...container.querySelectorAll('[data-changed="true"]')];
       expect(marked).toHaveLength(1);
-      expect(marked[0]).toHaveAccessibleName('Failed: 3 in this window');
+      expect(marked[0]).toHaveAccessibleName('3 Failed in this window');
     });
 
     it('marks nothing when the numbers are the same, even though the object is new', () => {
@@ -193,7 +193,7 @@ describe('KpiStrip', () => {
       rerender(strip({ ...summary, active: 9, queued: 5 }));
       // The marker belongs to the poll, not to the cell: this poll moved Queued, and only Queued.
       expect([...container.querySelectorAll('[data-changed="true"]')].map((cell) => cell.getAttribute('aria-label')))
-        .toEqual(['Queued: 5 in this window']);
+        .toEqual(['5 Queued in this window']);
 
       act(() => { vi.advanceTimersByTime(MOTION_MS.flash); });
       expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
