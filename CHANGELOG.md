@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fixed — responsive tablet and desktop layouts
+
+The jobs table now fits a 1280 laptop without horizontal scrolling by compressing its fixed tracks
+to content minima, and reflows into measured cards below 1020 px of table width. The virtualizer
+re-measures mounted rows after density, column, or container changes, fixing the card-row overlap
+where rows kept the 56 px estimate. The audit trail reflows into record cards at tablet width and
+a two-column stack on phones, Scheduled/Parked tables compress for portrait tablets and stack on
+phones, and About stacks below 820 px. The README banner now uses the dashboard screenshot
+(`docs/website-assets/brand/JOB-Manager-DashBoard.png`) and the Maven Central badge links to the
+installable `all` artifact.
+
 ### Changed — documentation is configuration-first; JitPack removed
 
 The documentation tree was consolidated and rewritten around first-run setup and configuration:
