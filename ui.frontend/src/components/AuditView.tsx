@@ -225,19 +225,32 @@ export function AuditView({
 }
 
 function AuditRow({ record }: { record: AuditRecord }) {
+  const created = formatDate(record.created);
+  const duration = formatDuration(record.durationMs);
+  const requestId = record.metadata?.requestId;
   return (
     <div className="ajm-table__row ajm-table__row--static" role="row">
-      <div role="cell">{formatDate(record.created)}</div>
-      <div role="cell"><span className={`ajm-action ajm-action--${record.action.toLowerCase()}`}>{record.action}</span></div>
-      <div role="cell">{record.actor}</div>
-      <div role="cell" className="ajm-mono" title={record.jobId}>{record.jobId ?? '—'}</div>
-      <div role="cell"><span className={`ajm-outcome ajm-outcome--${record.outcome.toLowerCase()}`}>{record.outcome}</span></div>
-      <div role="cell" title={record.message}>{record.message ?? '—'}</div>
-      <div role="cell" className="ajm-mono">{formatDuration(record.durationMs)}</div>
+      <div role="cell" data-col="time" aria-label={`Audit time: ${created}`}>{created}</div>
+      <div role="cell" data-col="action" aria-label={`Audit action: ${record.action}`}>
+        <span className={`ajm-action ajm-action--${record.action.toLowerCase()}`}>{record.action}</span>
+      </div>
+      <div role="cell" data-col="actor" aria-label={`Audit actor: ${record.actor}`}>{record.actor}</div>
+      <div role="cell" data-col="job" className="ajm-mono" aria-label={`Audit job: ${record.jobId ?? 'not recorded'}`} title={record.jobId}>
+        {record.jobId ?? '—'}
+      </div>
+      <div role="cell" data-col="outcome" aria-label={`Audit outcome: ${record.outcome}`}>
+        <span className={`ajm-outcome ajm-outcome--${record.outcome.toLowerCase()}`}>{record.outcome}</span>
+      </div>
+      <div role="cell" data-col="message" aria-label={`Audit message: ${record.message ?? 'none'}`} title={record.message}>
+        {record.message ?? '—'}
+      </div>
+      <div role="cell" data-col="duration" className="ajm-mono" aria-label={`Audit duration: ${duration}`}>{duration}</div>
       {/* F6.2: the same id as the access log line, so a screenshot and a log grep agree. */}
-      <div role="cell" className="ajm-mono" data-request-id={record.metadata?.requestId ?? undefined}
-        title={record.metadata?.requestId ?? 'No correlation id on this record'}>
-        {record.metadata?.requestId ?? '—'}
+      <div role="cell" data-col="request" className="ajm-mono"
+        aria-label={`Audit request id: ${requestId ?? 'not recorded'}`}
+        data-request-id={requestId ?? undefined}
+        title={requestId ?? 'No correlation id on this record'}>
+        {requestId ?? '—'}
       </div>
     </div>
   );

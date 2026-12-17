@@ -24,7 +24,15 @@ export type ColumnId =
 export interface ColumnDef {
   id: ColumnId;
   label: string;
-  /** A grid track: a fixed width, or `minmax(…, 1fr)` for the column that absorbs slack. */
+  /**
+   * A grid track: a fixed width, or `minmax(…, 1fr)` for a column that absorbs slack.
+   *
+   * The fixed columns carry a `minmax(min, nominal)` pair rather than one pixel figure. At a
+   * desktop width the grid gives them the nominal track; on a 1280 laptop, where the eight
+   * default columns would otherwise overflow the table box, they compress toward the measured minimum
+   * that still holds their content (a `Status` pill, `failed at 1/4 · Replication`, three 30 px
+   * action buttons). The card layout takes over below that, in `styles.css`.
+   */
   width: string;
   /** Structural columns are always visible. */
   required?: boolean;
@@ -42,20 +50,22 @@ export const COLUMNS: readonly ColumnDef[] = [
   { id: 'job', label: 'Job', width: 'minmax(200px, 1fr)', required: true },
   // F6: the list is a *time window* of recent jobs, so age is a default column and it sits
   // immediately after the job it belongs to. Hiding it stays allowed; a fresh browser gets it.
-  { id: 'created', label: 'Created', width: '120px' },
-  { id: 'status', label: 'Status', width: '116px', required: true },
+  { id: 'created', label: 'Created', width: 'minmax(96px, 120px)' },
+  { id: 'status', label: 'Status', width: 'minmax(100px, 116px)', required: true },
   { id: 'sling', label: 'Sling state', width: '104px', conditional: 'sling' },
-  { id: 'topic', label: 'Topic', width: 'minmax(160px, 1fr)' },
+  { id: 'topic', label: 'Topic', width: 'minmax(120px, 1fr)' },
   { id: 'vendor', label: 'Vendor', width: '140px', optional: true },
-  { id: 'queue', label: 'Queue', width: '110px' },
-  { id: 'duration', label: 'Duration', width: '88px' },
+  { id: 'queue', label: 'Queue', width: 'minmax(78px, 110px)' },
+  { id: 'duration', label: 'Duration', width: 'minmax(72px, 88px)' },
   { id: 'retries', label: 'Retries', width: '84px', optional: true },
   // F8: a terminal row prints `failed at 1/4 · Replication` where it used to print a bar, so the
-  // track has to hold a phrase rather than two digits and a percentage.
-  { id: 'progress', label: 'Progress', width: '164px' },
+  // track has to hold a phrase rather than two digits and a percentage. The phrase measures 140 px;
+  // 148 px keeps it whole when the grid compresses.
+  { id: 'progress', label: 'Progress', width: 'minmax(148px, 164px)' },
   // Three 30 px icon buttons plus their 1 px gaps need 92 px; the old 52 px track clipped the
-  // third control into a horizontal scroll on every row. 104 px leaves the sticky cell breathing.
-  { id: 'actions', label: 'Actions', width: '104px', required: true },
+  // third control into a horizontal scroll on every row. 96 px is the compressed minimum; the
+  // nominal 104 px leaves the sticky cell breathing on a wide desktop.
+  { id: 'actions', label: 'Actions', width: 'minmax(96px, 104px)', required: true },
 ];
 
 export const ALL_COLUMN_IDS: ColumnId[] = COLUMNS.map((column) => column.id);

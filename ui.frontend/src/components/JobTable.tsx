@@ -123,9 +123,10 @@ interface Ghost {
  * The job table (F3.3, F3.4, F3.5, F3.8, F4.3, F4.4).
  *
  * - The grid template is a CSS custom property built from the visible columns, so a hidden
- *   column leaves no gap. A container query collapses the row to a two-line card below 900 px:
- *   topic + job id on the first line, state/queue/updated/retries on the second. The column
- *   header row is hidden there, but the table role and a per-cell `aria-label` stay.
+ *   column leaves no gap. A container query collapses the row to a card below 1020 px: the job
+ *   and its actions on the first line, the topic path on the second, and state/queue/updated/
+ *   retries/progress on the last. The column header row is hidden there, but the grid role and
+ *   a per-cell `aria-label` stay.
  * - Exactly one row element is in the tab order (roving tabindex); arrows/Home/End/PageUp/PageDown
  *   move both the active index and DOM focus, scrolling the virtualizer so the row is rendered
  *   first. Enter opens the focused row; the row's own action buttons are reachable with Tab.
@@ -254,23 +255,47 @@ export const JobTable = memo(function JobTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobs]);
 
-  // Density and column changes alter the real row height: re-measure rather than trust the estimate.
-  useEffect(() => {
+  /**
+   * Reset the virtualizer's cached heights and immediately re-read the rows already on screen.
+   *
+   * `measure()` empties the item-size cache and re-seeds the list from `estimateSize` (56 px) —
+   * it does not itself re-measure anything. The per-row `ResizeObserver` only fires when a box
+   * *changes*, so rows that were already measured never report again and keep the estimate. In
+   * the card layout a row is 68–104 px tall, so they overlap the rows below. Re-reading the
+   * mounted rows in the same turn restores every real height before paint.
+   */
+  const remeasure = useCallback(() => {
     virtualizer.measure();
-  }, [columns, density, virtualizer]);
+    const rows = scrollRef.current?.querySelectorAll<HTMLElement>('.ajm-table__row');
+    rows?.forEach((row) => virtualizer.measureElement(row));
+  }, [virtualizer]);
+
+  // Density and column changes alter the real row height: re-measure rather than trust the
+  // estimate. The mounting render's refs already measured every row, so skip that first pass.
+  const layoutKey = useRef<string | null>(null);
+  useEffect(() => {
+    const next = `${columns.join(',')}|${density}`;
+    if (layoutKey.current === null) {
+      layoutKey.current = next;
+      return;
+    }
+    if (layoutKey.current === next) return;
+    layoutKey.current = next;
+    remeasure();
+  }, [columns, density, remeasure]);
 
   // A container resize (window, sidebar, zoom) changes the row height under the card layout.
   useEffect(() => {
     const element = scrollRef.current;
     if (!element || typeof ResizeObserver === 'undefined') return undefined;
     // One measure per frame, not one per observation: the rail's width transition fires the
-    // observer on every frame, and each `measure()` re-reads the whole list.
+    // observer on every frame, and each remeasure re-reads the whole list.
     let frame = 0;
     const observer = new ResizeObserver(() => {
       if (frame) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
-        virtualizer.measure();
+        remeasure();
       });
     });
     observer.observe(element);
@@ -278,7 +303,7 @@ export const JobTable = memo(function JobTable({
       if (frame) window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [virtualizer]);
+  }, [remeasure]);
 
   /**
    * H1 — the sentinel.
@@ -691,7 +716,7 @@ export const JobTable = memo(function JobTable({
   return (
     <div
       id="ajm-jobs-table"
-      className="ajm-table ajm-table--jobs"
+      className="ajm-table ajm-table--jobs ajm-table--reflow"
       role="grid"
       aria-label="Jobs"
       aria-rowcount={rowCount}

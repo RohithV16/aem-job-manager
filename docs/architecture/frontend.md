@@ -157,6 +157,24 @@ unless `summary.total` changed (the window changed, so the whole strip stays qui
 never marks; the tint survives reduced motion as a flat colour. The mock computes `stateCounts` the
 same way the server does.
 
+**Responsive layout:** the console targets desktop (≥ 1280) and tablets (768–1199) first; the
+phone breakpoint at 720 px keeps the same layouts in a narrower column.
+
+- **Jobs table:** each fixed track in `lib/columns.ts` is a `minmax(min, nominal)` pair, so a 1280
+  laptop compresses the eight default columns to their content minima (1004 px total) without
+  horizontal scrolling or clipping Progress under Actions. Below 1020 px of table the row becomes
+  a measured flex card (`@container (max-width: 1020px)`): job title/id + actions, then the topic
+  path, then state/queue/age/retries/progress; secondary columns are hidden and cell `aria-label`s
+  keep the grid semantics. The virtualizer re-reads mounted rows after `measure()` on density,
+  column, or container changes — calling `measure()` alone reset rows to the 56 px estimate and
+  made card rows overlap.
+- **Secondary tables:** below 1020 px the audit trail hides its header and lays each record out as
+  a three-line grid (time/action/outcome/duration, actor/job/request, message); at 620 px it stacks
+  into two columns. Scheduled and parked compress their four tracks for portrait tablets and become
+  cards at 620 px.
+- **Other surfaces:** About stacks at 820 px, the rail auto-collapses at 900 px, and the job dialog
+  is sized to the viewport.
+
 **Overlay layers:** the console sits under `coral-shell-header` (`z-index: 10010`). Four tokens
 carry the floating stack; nothing writes a literal floating `z-index`:
 

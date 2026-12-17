@@ -54,7 +54,9 @@ describe('column definitions', () => {
   });
 
   it('gives the three row actions room to breathe instead of a 52px track', () => {
-    expect(gridFor(['actions'])).toBe('104px');
+    // Nominal 104 px on a wide desktop, compressible to the 96 px needed by three icon buttons
+    // at 1280 so the Actions cell is never clipped behind the grid edge.
+    expect(gridFor(['actions'])).toBe('minmax(96px, 104px)');
   });
 });
 
@@ -78,15 +80,18 @@ describe('normalising a stored list', () => {
   it('builds a grid with no gap for a hidden column', () => {
     const withVendor = gridFor(['job', 'status', 'vendor', 'actions']);
     const withoutVendor = gridFor(['job', 'status', 'actions']);
-    expect(withVendor).toBe('minmax(200px, 1fr) 116px 140px 104px');
-    expect(withoutVendor).toBe('minmax(200px, 1fr) 116px 104px');
-    expect(gridFor(['job', 'actions'])).toBe('minmax(200px, 1fr) 104px');
+    expect(withVendor).toBe('minmax(200px, 1fr) minmax(100px, 116px) 140px minmax(96px, 104px)');
+    expect(withoutVendor).toBe('minmax(200px, 1fr) minmax(100px, 116px) minmax(96px, 104px)');
+    expect(gridFor(['job', 'actions'])).toBe('minmax(200px, 1fr) minmax(96px, 104px)');
   });
 
   it('gives Created its own track in the default grid (F6)', () => {
-    // The template puts the 120 px Created track immediately after the job track.
-    expect(gridFor(['job', 'created'])).toBe('minmax(200px, 1fr) 120px');
-    expect(gridFor(DEFAULT_COLUMNS)).toContain('minmax(200px, 1fr) 120px 116px');
+    // The template puts the Created track immediately after the job track; it is nominal 120 px
+    // and compresses to 96 px at 1280.
+    expect(gridFor(['job', 'created'])).toBe('minmax(200px, 1fr) minmax(96px, 120px)');
+    expect(gridFor(DEFAULT_COLUMNS)).toContain(
+      'minmax(200px, 1fr) minmax(96px, 120px) minmax(100px, 116px)',
+    );
   });
 
   it('toggling adds a column at the end of the chosen order, before the pinned actions', () => {

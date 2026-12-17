@@ -2179,12 +2179,16 @@ html:has(.ajm-shell--dark) .ajm-portal {
   /* The counts' 720 layout is declared at the end of this file, after the 1100 layout it
      overrides. */
 
-  .ajm-about-grid {
-    grid-template-columns: 1fr;
-  }
-
   .ajm-table__scroll {
     height: 54vh;
+  }
+}
+
+/* Two About panels sit at ~330 px each on a portrait tablet, which turns every paragraph into a
+   ribbon. Stack them before the phone breakpoint; the rail is already collapsed by then. */
+@media (max-width: 820px) {
+  .ajm-about-grid {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -3733,28 +3737,37 @@ html:has(.ajm-shell--dark) .ajm-portal {
   accent-color: var(--ajm-accent);
 }
 
-/* Below ~900 px the row becomes a two-line card.
-   Line 1: topic + job id (with the row actions).
-   Line 2: state, queue, updated, retries (and progress, when it is shown).
-   The column header row is hidden, but `role="table"`/`role="row"`/`role="cell"` and a
+/* Below 1020 px of table the row becomes a wrapping card instead of a squeezed grid. The
+   breakpoint is the point where the default eight-column grid (min-content 1004 px, see
+   `lib/columns.ts`) stops fitting the table box: at 1280 the columns compress to their minima and
+   still fit, below that they would overflow, so the data reflows instead.
+   Line 1: job title + short id, with the row actions pinned right.
+   Line 2: the topic path, full width (breakable, never truncated).
+   Line 3: state, queue, age, retries and progress.
+   The column header row is hidden, but `role="grid"`/`role="row"`/`role="gridcell"` and a
    per-cell `aria-label` remain, so a screen reader still hears "Status: FAILED".
    Flex-wrap plus a zero-height break is used instead of a named grid area: a hidden
-   column then leaves no hole, which a fixed `grid-template-areas` cannot promise. */
+   column then leaves no hole, which a fixed `grid-template-areas` cannot promise.
+   Every row is measured by the virtualizer (`measureElement`), so a card that wraps taller
+   pushes the next row down instead of overlapping it.
+   Scoped to `.ajm-table--reflow` (the virtualized jobs table and its shape-matched skeleton):
+   the scheduled and parked tables share `ajm-table--jobs` for its grid plumbing, not its card
+   reflow. */
 .ajm-table__row [data-col="break"] {
   display: none;
 }
 
-@container (max-width: 900px) {
-  .ajm-table__header {
+@container (max-width: 1020px) {
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__header {
     display: none;
   }
 
-  .ajm-table--jobs .ajm-table__row {
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 2px 8px;
-    padding: var(--ajm-d-2) 10px;
+    gap: 4px 10px;
+    padding: 8px 12px;
     min-height: calc(var(--ajm-row-h) + 0.75rem);
     /* The card wraps instead of scrolling, so the grid's min-content width (which is what makes
        the wide table scroll) is exactly the wrong floor here: it held the row 229 px wide in a
@@ -3762,49 +3775,103 @@ html:has(.ajm-shell--dark) .ajm-portal {
     min-width: 0;
   }
 
-  .ajm-table__row [data-col="break"] {
+  /* Every cell enters the card flow after the known ones, so an unknown future column stacks
+     under the meta line instead of jumping ahead of the job title (default `order: 0`). */
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row > [role="gridcell"],
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row > [role="cell"] {
+    order: 10;
+  }
+
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="break"] {
     display: block;
     order: 3;
     flex: 0 0 100%;
     height: 0;
   }
 
-  .ajm-table__row [data-col="job"] {
+  /* Line 1: the job title sits above its short id (`ajm-table__open` is a column flex). */
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="job"] {
     order: 1;
-    flex: 1 1 60%;
+    flex: 1 1 auto;
     min-width: 0;
-    /* Line 1 is topic *and* id, side by side; both wrap rather than truncate. */
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
   }
 
-  .ajm-table__row [data-col="job"] span {
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="job"] .ajm-table__open {
+    max-width: 100%;
+  }
+
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="job"] span {
     overflow-wrap: anywhere;
     white-space: normal;
   }
-  .ajm-table__row [data-col="actions"] { order: 2; flex: 0 0 auto; margin-left: auto; }
-  .ajm-table__row [data-col="status"] { order: 4; flex: 0 0 auto; }
-  .ajm-table__row [data-col="queue"] { order: 5; flex: 0 0 auto; }
-  .ajm-table__row [data-col="created"] { order: 6; flex: 0 0 auto; }
-  .ajm-table__row [data-col="retries"] { order: 7; flex: 0 0 auto; }
-  .ajm-table__row [data-col="progress"] { order: 8; flex: 1 1 90px; min-width: 72px; }
+
+  /* Higher specificity than the pinned-column rule at desktop: the card has no horizontal
+     scroller, so the sticky offset and its leading hairline have nothing to hold onto. */
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="actions"] {
+    order: 2;
+    flex: 0 0 auto;
+    margin-left: auto;
+    position: static;
+    box-shadow: none;
+  }
+
+  /* Line 2: the topic path takes its own full-width line. Its base rule wraps instead of
+     ellipsising, so a long path stays readable on a tablet. */
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="topic"] {
+    order: 4;
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+
+  /* Line 3: the metadata row. */
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="status"] {
+    order: 5;
+    flex: 0 0 auto;
+  }
+
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="queue"] {
+    order: 6;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 42%;
+  }
+
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="created"] { order: 7; flex: 0 0 auto; }
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="retries"] { order: 8; flex: 0 0 auto; }
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="progress"] {
+    order: 9;
+    flex: 1 1 110px;
+    min-width: 110px;
+    max-width: 240px;
+    margin-left: auto;
+  }
 
   /* Secondary columns do not fit a card; the detail view still shows every field. */
-  .ajm-table__row [data-col="vendor"],
-  .ajm-table__row [data-col="sling"],
-  .ajm-table__row [data-col="duration"] {
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="vendor"],
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="sling"],
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="duration"] {
     display: none;
   }
 
-  .ajm-table__row [data-col="created"],
-  .ajm-table__row [data-col="queue"],
-  .ajm-table__row [data-col="retries"] {
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="created"],
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="queue"],
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="retries"] {
     color: var(--ajm-faint);
     font-size: var(--ajm-fs-xs);
   }
 
-  .ajm-table__scroll {
+  .ajm-table--jobs.ajm-table--reflow[data-density="compact"] .ajm-table__row {
+    gap: 2px 8px;
+    padding: 6px 10px;
+  }
+
+  /* The first-load placeholder follows the same card shape as the rows it replaces. */
+  .ajm-table--jobs.ajm-table--reflow.ajm-table--skeleton .ajm-table__row--skeleton {
+    height: auto;
+    min-height: calc(var(--ajm-row-h) + 0.75rem);
+  }
+
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__scroll {
     height: 54vh;
   }
 }
@@ -5136,15 +5203,128 @@ html:has(.ajm-shell--dark) .ajm-portal select {
 
 .ajm-table--scheduled .ajm-table__header,
 .ajm-table--scheduled .ajm-table__row {
-  grid-template-columns: minmax(220px, 1fr) 200px 120px 120px;
+  /* The flexible origins let the four tracks compress inside a portrait-tablet table box (682 px)
+     instead of clipping the actions cell. Phones switch to a card at 620 px below. */
+  grid-template-columns: minmax(180px, 1fr) minmax(140px, 200px) minmax(110px, 140px) minmax(88px, 120px);
 }
 
 .ajm-table--parked .ajm-table__header,
 .ajm-table--parked .ajm-table__row {
-  grid-template-columns: minmax(220px, 1fr) 180px 150px 120px;
+  grid-template-columns: minmax(180px, 1fr) minmax(120px, 180px) minmax(130px, 1fr) minmax(88px, 120px);
 }
 
 .ajm-table--audit .ajm-table__header,
 .ajm-table--audit .ajm-table__row {
   grid-template-columns: 170px 140px 120px minmax(0, 1fr) 130px minmax(0, 1fr) 80px 150px;
+}
+
+.ajm-table--audit {
+  container-type: inline-size;
+}
+
+/* The audit table has eight columns (min-content 884 px) and the scheduled/parked grids four.
+   On tablet the jobs table has already become cards; the audit trail reflows too, so the Request
+   column and the action pills are not clipped behind a header that cannot scroll with the rows.
+   Line 1: time, action, outcome, duration.
+   Line 2: actor, job id, request id.
+   Line 3: message. */
+@container (max-width: 1020px) {
+  .ajm-table--audit .ajm-table__header {
+    display: none;
+  }
+
+  .ajm-table--audit .ajm-table__row {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, auto) minmax(0, 1fr) auto;
+    grid-template-areas:
+      "time action outcome duration"
+      "actor job request request"
+      "message message message message";
+    align-items: center;
+    gap: 4px 10px;
+    padding: 10px 12px;
+    min-width: 0;
+  }
+
+  .ajm-table--audit .ajm-table__row > [role="cell"] {
+    min-width: 0;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .ajm-table--audit .ajm-table__row > [data-col="time"] { grid-area: time; }
+  .ajm-table--audit .ajm-table__row > [data-col="action"] { grid-area: action; }
+  .ajm-table--audit .ajm-table__row > [data-col="outcome"] { grid-area: outcome; }
+  .ajm-table--audit .ajm-table__row > [data-col="duration"] { grid-area: duration; justify-self: end; }
+  .ajm-table--audit .ajm-table__row > [data-col="actor"] { grid-area: actor; }
+  .ajm-table--audit .ajm-table__row > [data-col="job"] { grid-area: job; }
+  .ajm-table--audit .ajm-table__row > [data-col="request"] { grid-area: request; }
+  .ajm-table--audit .ajm-table__row > [data-col="message"] {
+    grid-area: message;
+    color: var(--ajm-muted);
+  }
+}
+
+@container (max-width: 620px) {
+  /* At phone width the three-line audit grid runs out of room for its third track: the job id in
+     column 2 plus the timestamp in column 1 consume the row and the outcome column collapses to
+     0 px. Stack the fields into two columns with action/outcome paired. */
+  .ajm-table--audit .ajm-table__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "time duration"
+      "action outcome"
+      "actor job"
+      "request request"
+      "message message";
+  }
+
+  .ajm-table--scheduled .ajm-table__header,
+  .ajm-table--parked .ajm-table__header {
+    display: none;
+  }
+
+  .ajm-table--scheduled .ajm-table__row,
+  .ajm-table--parked .ajm-table__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 8px 12px;
+    min-width: 0;
+  }
+
+  .ajm-table--scheduled .ajm-table__row > [role="cell"],
+  .ajm-table--parked .ajm-table__row > [role="cell"] {
+    min-width: 0;
+  }
+
+  .ajm-table--scheduled .ajm-table__row > [role="cell"]:nth-child(1),
+  .ajm-table--parked .ajm-table__row > [role="cell"]:nth-child(1) {
+    order: 1;
+    flex: 1 1 auto;
+  }
+
+  .ajm-table--scheduled .ajm-table__row > [role="cell"]:nth-child(4),
+  .ajm-table--parked .ajm-table__row > [role="cell"]:nth-child(4) {
+    order: 2;
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+
+  .ajm-table--scheduled .ajm-table__row > [role="cell"]:nth-child(2),
+  .ajm-table--parked .ajm-table__row > [role="cell"]:nth-child(2) {
+    order: 3;
+    flex: 0 0 auto;
+    color: var(--ajm-faint);
+    font-size: var(--ajm-fs-xs);
+  }
+
+  .ajm-table--scheduled .ajm-table__row > [role="cell"]:nth-child(3),
+  .ajm-table--parked .ajm-table__row > [role="cell"]:nth-child(3) {
+    order: 4;
+    flex: 1 1 140px;
+  }
 }
