@@ -185,7 +185,7 @@ exposed as the `AEM Job Manager readiness` Sling health check.
 `edge` is **not reported**. Anonymous reachability is verified from outside AEM — a CI job or a
 synthetic check curls the Dispatcher URL without a session — because an Author JVM behind IMS, a VPN
 or egress rules cannot prove anything about the edge. The About panel explains the check; see
-[operations.md](../operations/operations.md#anonymous-reachability-checked-from-outside).
+[operations.md](../operations/operations.md#edge-protection).
 
 ## `GET …/api/list.model.json`
 
@@ -851,7 +851,7 @@ sampler/snapshot freshness gauges — each incremented by the component that doe
 `aem_jobmanager_api_calls_total{operation,outcome,tier}` and the
 `aem_jobmanager_api_duration_seconds_*` summary are populated for requests under the console API
 tree (counted in the filter's `finally`, including error responses). The label allowlists and
-cardinality limits are in place; see [operations.md](../operations/operations.md#observability-f6).
+cardinality limits are in place; see [operations.md](../operations/operations.md#observability).
 
 - `metrics.model.json` — JSON, viewer role. `series[]` carries one row per non-zero
   `(operation, outcome, tier)` cell plus the fixed counters, with `calls`, `totalMs` and `maxMs`.

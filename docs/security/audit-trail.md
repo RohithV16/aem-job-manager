@@ -1,11 +1,12 @@
 # Audit trail
 
-**What this answers**: what the console records, where it lives, how it reaches a SIEM, what the
-nightly retention job deletes, and what was deliberately removed.
+What the console records, where it lives, how it reaches a SIEM, what the nightly retention job
+deletes, and how job properties are redacted.
 
 ![Audit trail and retention](../diagrams/05-audit-retention.png)
 
-*Editable source: [diagrams/05-audit-retention.drawio](../diagrams/05-audit-retention.drawio) — the PNG and SVG beside it are exports of that file.*
+*Editable source: [diagrams/05-audit-retention.drawio](../diagrams/05-audit-retention.drawio) — the
+PNG and SVG beside it are exports of that file.*
 
 ```mermaid
 flowchart LR
@@ -60,17 +61,14 @@ Append-only, one child node per record:
 
 `LoggerAuditSink` writes one NDJSON line per record on its own logger. The platform's log forwarder
 is what ships those lines to Splunk, Datadog, Sentinel or CloudWatch — this bundle makes no outbound
-call for auditing.
-
-Enable it by adding `logger` to `auditSinks` (default `["jcr"]`):
+call for auditing. Enable it by adding `logger` to `auditSinks` (default `["jcr"]`):
 
 ```json
 "auditSinks": ["jcr", "logger"]
 ```
 
-This is the enterprise path, and it is why the signed webhook sink was removed: a second async HTTP
-pipeline with its own secret, retries and queue duplicated what the log pipeline already does, and the
-SDK's egress rules made it the first thing to break.
+This is the enterprise path: a second async HTTP pipeline with its own secret, retries and queue
+would duplicate what the log pipeline already does.
 
 ## Retention
 
@@ -91,16 +89,11 @@ the CSV export is the way to take a copy before a purge.
 
 ## What was removed, and why
 
-| Removed | Why it did not earn its keep |
-| --- | --- |
-| `AuditChain` — `prevHash`/`recordHash` per row, `_chain` head, conflict retries | JCR is not a WORM store. Anyone with CRX/DE or admin access can rewrite the tree, so an in-repo hash chain cannot prove tamper-evidence to an auditor. It did add a cluster-conflict write path that could refuse a legitimate write |
-| Day-bucket **seals** (`HMAC` over count and head) | Same reason: a seal computed and stored by the same system it is meant to protect |
-| `AuditVerifyServlet` and `GET /api/auditverify` | Verified a property nobody could rely on |
-| **Legal holds** (`LegalHoldService`, `/api/hold`) | Retention is a window, not a litigation hold. A hold that lives in the same repository as the data it protects is a promise the platform cannot keep; litigation holds belong to the records-management system |
-| **Purge receipts** (`/var/aem-job-manager/receipts`) | Receipts of a purge, stored in the store being purged, with no external witness |
-
-Consequence to state plainly: **the console no longer claims tamper-evidence.** It claims
-append-only-by-ACL plus an external log stream — which is what an auditor can actually check.
+The old in-repo hash chain (`AuditChain`), day-bucket HMAC seals, `AuditVerifyServlet`, legal holds
+and purge receipts were removed for one reason: JCR is not WORM and a promise stored in the same
+repository as the data it protects proves nothing to an auditor. Consequence to state plainly:
+**the console does not claim tamper-evidence.** It claims append-only-by-ACL plus an external log
+stream — which is what an auditor can actually check.
 
 ## Querying
 
@@ -119,20 +112,7 @@ a failure to record the outcome row is logged and surfaced through health rather
 write did not happen. Audit reads (`audit.model.json`, `audit.csv`) answer `503 AUDIT_UNAVAILABLE`
 when the store cannot be read, instead of returning an empty page that looks like "no records".
 
-## Testing it
-
-`AuditStoreBehaviourTest` covers append, query, range and purge; `AuditQueryTest` the query filters;
-`AuditServiceImplErrorPathsTest` the failure paths (missing resolver, unreadable bucket). The regression
-test added with this change asserts a fresh record carries **no** chain properties, so a future change
-cannot quietly reintroduce them.
-
-
----
-
 ## Property redaction
-
-**What this answers**: what stops a customer's API token appearing in the job detail view or in a
-CSV export, which names are covered by default, and where to add your own.
 
 Sling job properties regularly carry tokens, customer data or whole payloads. The console replaces
 the **values** of property names that match a sensitive-name rule with `[REDACTED]` and keeps the
@@ -154,21 +134,17 @@ connectionstring, passphrase/passcode, `*pass`, `*_key`/`-key`/`key_*`, camel-ca
 
 ### Configuration
 
-```json
-"redactPropertyPatterns": [
-  "*token*", "*secret*", "*password*", "*passwd*", "*auth*token*",
-  "*authorization*", "*credential*", "*apikey*", "*api_key*", "*private*"
-]
-```
+The default list is `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]`
+(`JobManagerConfig.redactPropertyPatterns`); see
+[configuration.md](../getting-started/configuration.md#audit-retention-and-credential-handling).
 
 - **Case-insensitive glob**, matched against the property **name**.
 - `*` is the only wildcard. Every other character is matched literally (`Pattern.quote` per
   segment), so a pattern such as `customer+id` matches that exact name instead of acting as a regex.
 - Matching is on the whole name: `*token*` matches `apiToken`, `token` and `my_token_value`.
-- The list above is the component default (`JobManagerConfig.redactPropertyPatterns`); setting the
-  key **replaces** it rather than extending it. The built-in floor still applies.
-- `*auth*token*` deliberately replaces an earlier `*auth*`: that one redacted `author` and
-  `authorEmail`, hiding ordinary attribution.
+- Setting the key **replaces** the default list rather than extending it; the built-in floor still
+  applies. `*auth*token*` deliberately replaces an earlier `*auth*`, which redacted `author` and
+  `authorEmail`.
 
 ### What happens to a match
 
@@ -178,9 +154,8 @@ The key survives; the value does not:
 { "apiToken": "[REDACTED]", "topic": "com/acme/x", "attempt": 2 }
 ```
 
-Keeping the key is intentional. An operator debugging a failed job needs to know that a token was
-present — "the job carried no credentials" and "the job carried a credential we will not show you"
-are different diagnoses.
+Keeping the key is intentional: "the job carried no credentials" and "the job carried a credential
+we will not show you" are different diagnoses.
 
 ### Where it is applied
 
@@ -207,28 +182,11 @@ scrubs `key=value` fragments and `Bearer <token>` pairs in place.
 - **Audit metadata** — the audit trail is deliberately not name-redacted: it contains action facts,
   and a redacted audit row would defeat its purpose. Do not put payloads in audit metadata.
 
-### Adding a pattern
-
-1. Add the glob to `redactPropertyPatterns` in the OSGi config.
-2. Save; the mapper reads the parsed pattern list from `JobManagerSettings` on the next activation.
-3. Open a job that carries the property. If the value still renders, check the **name** — top-level
-   redaction matches names, not values. Use `*` on both sides when unsure.
-
 ### Limits worth stating
 
-- A property named `data` or `payload` is not matched by default. If your application puts secrets in
-  a generic container, add `*payload*` or `*data*` — but understand that a generic name also hides
-  legitimate debug content.
-- Configured globs are not applied to nested map keys; only the built-in floor reaches them.
-- A quarantine **redrive** re-creates a job from the stored properties, so a redacted value is sent
-  as the literal `[REDACTED]`. Redaction is a display guarantee, not a reversible mask.
-- This is display/export hygiene, not an access control. Anyone with the content package and CRX/DE
-  access can still read the job's properties. The control that matters there is who may open the
-  console at all.
-
-### Testing it
-
-`JobMapperRedactionTest` asserts that a `*token*` property is `[REDACTED]` while `topic` survives,
-and that a custom pattern (`*payload*`) is honoured. The test builds the DTO through the same
-`JobMapper.toDto(...)` call the API uses, so it fails if a future change reorders redaction after the
-DTO.
+- `data` or `payload` is not matched by default; add `*payload*`/`*data*` if your application hides
+  secrets there, accepting that a generic name also hides debug content.
+- Configured globs do not reach nested map keys; only the built-in floor does.
+- A quarantine **redrive** sends a redacted value as the literal `[REDACTED]` — redaction is a
+  display guarantee, not a reversible mask.
+- This is display/export hygiene, not access control: CRX/DE can still read the job's properties.

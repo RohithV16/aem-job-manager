@@ -13,8 +13,8 @@ security issue.
 | anything older | no |
 
 Only `1.0.x` is supported. Fixes are released as a patch on the latest minor (`1.0.x`); earlier
-lines are not maintained. The current version is declared in `pom.xml` (`1.0.0-SNAPSHOT` while
-`1.0.0` is unreleased) and `CHANGELOG.md` records what each patch changed.
+lines are not maintained. `CHANGELOG.md` records what each release changed, and
+[release.md](docs/contributing/release.md) explains how releases are cut.
 
 ## Reporting a vulnerability
 
@@ -45,26 +45,27 @@ something is a vulnerability.
 - **Writes are off until you turn them on.** `readOnlyMode` defaults to `true` and every write path
   consults the effective write mode, not the role alone. The shipped state cannot stop, retry,
   remove or requeue anything.
-- **Four service users, split by capability.** `aem-job-manager-read` reads ownership, profiles and
-  the instance registry; `aem-job-manager-write` reads and writes `requests`, `bulk`, `elevation`,
-  `quarantine`, `metrics`, `instances` and `/conf/aem-job-manager/views`; `aem-job-manager-audit` is
-  append-only on `/var/aem-job-manager/audit` and is denied `jcr:removeNode` and
-  `jcr:removeChildNodes`; `aem-job-manager-retention` owns the deletion paths the nightly retention
-  task needs (expired buckets) and is not reachable from any record-writing code path. There is no
-  legacy `-service` mapping: a blank or unknown subservice fails closed rather than falling back.
-  The write user can neither read nor write the audit tree, and the read user is denied every write.
+- **Four service users, split by capability.** `aem-job-manager-read` reads ownership, profiles,
+  readiness and the instance registry (and group membership for role resolution); `aem-job-manager-write`
+  reads and writes `requests`, `elevation`, `quarantine`, `metrics`, `instances` and
+  `/conf/aem-job-manager/views`; `aem-job-manager-audit` is append-only on
+  `/var/aem-job-manager/audit` and is denied `jcr:removeNode` and `jcr:removeChildNodes`;
+  `aem-job-manager-retention` owns the deletion paths the nightly retention task needs (expired
+  buckets) and is not reachable from any record-writing code path. There is no legacy `-service`
+  mapping: a blank or unknown subservice fails closed rather than falling back. The write user can
+  neither read nor write the audit tree, and the read user is denied every write.
 - **Impersonation is recorded, not hidden.** AEM's IMS handler may forward an impersonator claim
   (`x-ims-impersonator`); every audit row then records `authenticatedAs`, `effectiveUser` and an
   `actor` of `<impersonator> as <effectiveUser>`. `blockWritesWhileImpersonating` (OSGi; annotation
   default `false`, but the shipped `config.author` configuration sets it to `true`) makes an
   impersonated session read-only.
 - **Elevation is time-boxed and attributed.** An administrator can lift `readOnlyMode` with
-  `POST …/api/elevation` for a bounded window (minimum 5 minutes, hard maximum 240 minutes; the
-  build fixes the ceiling at 120 minutes — `maxElevationMinutes` is not an OSGi setting). The
-  request requires a reason and an optional ticket; grant, revoke and expiry are audited, and the
-  grant id is copied into the audit metadata of every write made while it is live. Early revoke
-  writes `revokedAt` (the audit row names the revoking user) and audits `ELEVATION` INTENT/OK.
-  `allowElevation: false` makes read-only a hard lock.
+  `POST …/api/elevation` for a bounded window (minimum 5 minutes, ceiling fixed at 120 minutes in
+  this build — `maxElevationMinutes` is not an OSGi setting). The request requires a reason and an
+  optional ticket; grant, revoke and expiry are audited, and the grant id is copied into the audit
+  metadata of every write made while it is live. Early revoke writes `revokedAt` (the audit row
+  names the revoking user) and audits `ELEVATION` INTENT/OK. `allowElevation: false` makes read-only
+  a hard lock.
 - **Every write is guarded twice.** AEM's Granite CSRF filter is the enforcing control; each write
   endpoint additionally calls `RequestGuard`, which rejects a request without a `CSRF-Token` header,
   enforces same-origin, requires `application/json` on POST and caps the body at 16 KB. Roles are
@@ -88,24 +89,18 @@ bundle.
 the stock AEMaaCS filter set allows exactly that shape
 (`/0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }`). A dispatcher
 that is not told otherwise will serve job data, topic names, KPI counters and the audit trail
-through the CDN. Copy `docs/dispatcher/ajm_filters.any` into your dispatcher
-configuration and include it **before** `default_filters.any`; the fragment denies
-`/apps/aem-job-manager/**`, the `/apps/**/jcr:content/api/**` JSON-export shape and the legacy
-`/content` paths. It is not part of the AEM content package and is not a Maven module: customers
-copy the fragment into their own dispatcher configuration. See
-[docs/dispatcher/README.md](docs/dispatcher/README.md).
+through the CDN. Copy `docs/dispatcher/ajm_filters.any` into your dispatcher configuration and
+include it **before** `default_filters.any`; the fragment denies `/apps/aem-job-manager/**`, the
+`/apps/**/jcr:content/api/**` JSON-export shape and the legacy `/content` paths. It is not part of
+the AEM content package and is not a Maven module: customers copy the fragment into their own
+dispatcher configuration. See [docs/dispatcher/README.md](docs/dispatcher/README.md).
 
-Verify anonymity from outside AEM — a CI job or a synthetic check curling the Dispatcher URL, not
-this bundle probing its own public URL:
-
-```bash
-curl -sS -o /dev/null -w '%{http_code}\n' \
-  "https://www.example.com/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json"
-```
-
-Expect a login redirect or a 401/403 for an unauthenticated request; a `2xx` means the API is being
-served anonymously. An Author JVM behind IMS, a VPN or egress rules cannot prove anything about the
-edge, which is why the console has no probe of its own.
+Verify anonymity from outside AEM — a CI job or a synthetic check against the Dispatcher URL, not
+this bundle probing its own public URL. Request
+`/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json` unauthenticated and expect
+a login redirect or a `401`/`403`; a `2xx` means the API is being served anonymously. An Author JVM
+behind IMS, a VPN or egress rules cannot prove anything about the edge, which is why the console has
+no probe of its own.
 
 **IMS header trust is opt-in and off by default.** `allowedImsOrg` (with optional
 `allowedEmailDomains`) binds the console to an IMS organisation claim when set: a mismatched claim is
@@ -119,7 +114,8 @@ guarantee the edge behaviour, and do not treat it as authentication — AEM's ow
 the control.
 
 **A viewer can read job payloads.** The detail view and exporters expose job properties to anyone
-with the viewer role. Do not put credentials or personal data in Sling job properties.
+with the viewer role. Do not put credentials or personal data in Sling job properties, or extend
+`redactPropertyPatterns` for properties that legitimately carry sensitive values.
 
 ## What is in scope
 
@@ -127,10 +123,10 @@ with the viewer role. Do not put credentials or personal data in Sling job prope
   executes while `readOnlyMode` is on and no elevation is live.
 - CSRF or cross-site write, mass assignment of a job property, or a request-body limit that can be
   exceeded.
-- Storage escape: a service user reaching a tree its ACEs deny (audit, receipts, holds from the write
-  or read user), or a caller reaching `/var/aem-job-manager` directly.
-- Audit integrity: a way to delete or modify an audit record through a console endpoint, forge a
-  chain entry, or purge inside the `auditRetentionDays` floor.
+- Storage escape: a service user reaching a tree its ACEs deny, or a caller reaching
+  `/var/aem-job-manager` directly.
+- Audit integrity: a way to delete or modify an audit record through a console endpoint, or purge
+  inside the `auditRetentionDays` floor.
 - Disclosure through an export (CSV, JSON, audit CSV), including spreadsheet-formula injection that
   survives the export neutralisation.
 - Elevation abuse: a non-administrator granting, extending or reviving an expired window.
@@ -144,5 +140,5 @@ with the viewer role. Do not put credentials or personal data in Sling job prope
 - Header spoofing when `allowedImsOrg` is empty (the binding is off) or when you run AEM without an
   edge that strips the headers.
 - Anything requiring write access to the JCR repository: a principal who can write
-  `/var/aem-job-manager/audit` directly can forge the chain, and `docs/security/access-control.md` says so.
+  `/var/aem-job-manager/audit` directly can edit an audit row, and `docs/security/access-control.md` says so.
 - Findings from a scanner that has no AEM session and no console role.

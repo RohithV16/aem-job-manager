@@ -2,25 +2,19 @@
 
 ## Unreleased
 
-### Changed — documentation consolidated; JitPack consumption documented
+### Changed — documentation is configuration-first; JitPack removed
 
-The scattered `docs/` pages are now one tree with an index: `getting-started/`, `architecture/`,
-`security/`, `operations/`, `reference/` and `contributing/`. Overlapping pages were merged into the
-document that owns the concern (permissions and elevation into `docs/security/access-control.md`,
-property redaction into `docs/security/audit-trail.md`, console state and shared views into
-`docs/architecture/frontend.md`, orphan and vendor material into `docs/operations/operations.md`,
-service and endpoint recipes into `docs/contributing/extending.md`, release readiness into
-`docs/contributing/release.md`). Inline Mermaid figures replace the bulk-recovery diagram, the
-relative links are checked, and code comments, tests and scripts that pointed at the old paths are
-updated with them.
-
-The README and `docs/reference/library-consumers.md` now document consuming the **`all`** package
-from Maven Central (`io.github.rohithv16:aem-job-manager.all`, `<type>zip</type>`) and, from the
-first tag that includes `jitpack.yml`, through JitPack
-(`com.github.RohithV16.aem-job-manager:aem-job-manager.all`, `<type>zip</type>`). `jitpack.yml`
-pins OpenJDK 21 and Maven 3.9.7, and `release.yml` keeps both Maven Central and JitPack version
-snippets pointed at the release that just shipped. Existing tags `v1.0.1` and `v1.0.2` predate
-`jitpack.yml`, so JitPack builds start with the next release.
+The documentation tree was consolidated and rewritten around first-run setup and configuration:
+[`docs/getting-started/configuration.md`](docs/getting-started/configuration.md) now documents every
+OSGi key with its shipped default and when to change it, [`install.md`](docs/getting-started/install.md)
+is a short install/first-run checklist linking to it, and the README leads with install and
+configure. JitPack support was removed (`jitpack.yml` deleted, the release workflow now only rewrites
+the Maven Central snippets), and the docs no longer describe building or deploying this repository —
+Maven Central and GitHub Releases are the only documented consumption paths, and the build/deploy
+instructions in contributor, operations and onboarding docs were removed or reduced to what the
+gates prove. Shipped-configuration mismatches were corrected (the shipped `config.author` sets
+`topicPrefixes` and `blockWritesWhileImpersonating: true`; the vendor fields and `managedGroups` are
+not OSGi keys in this build).
 
 ### Fixed — release staging upload set
 

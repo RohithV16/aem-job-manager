@@ -2,41 +2,36 @@
 
 ## Before you start
 
-Read [docs/getting-started/development.md](./docs/getting-started/development.md). It has the toolchain (JDK 21; JDK 25 also accepted,
-Maven 3.9+), the offline build command, the local SDK setup, the deploy profiles and the frontend
-loop. This file only covers what a change has to satisfy before it can merge.
+Read [docs/getting-started/development.md](./docs/getting-started/development.md) for the toolchain,
+module layout and what each CI gate covers, and
+[docs/getting-started/configuration.md](./docs/getting-started/configuration.md) if your change touches
+an OSGi key. This file covers what a change has to satisfy before it can merge.
 
-## The command that must pass
+## What must pass
 
-```bash
-mvn -o -B -ntp clean verify
-```
+CI (`.github/workflows/sonarcloud.yml`) runs the Maven `verify` lifecycle with Sonar analysis on pull
+requests and pushes to `main`, and uploads the installable `all` package as an artifact. That gate
+covers:
 
-That is the gate. It compiles at the enforcer's JDK level, runs the full Java suite (JUnit 5, AEM
-Mocks, Mockito), enforces the JaCoCo floors in `core/pom.xml` at `package`, runs
-`ArchitectureRulesTest` and `DtoContractTest`, validates the FileVault packages and HTL (warnings are
-errors), runs the `aemanalyser` `project-analyse` goal, and builds and tests the frontend
-(`npm ci --ignore-scripts`, `npm run build`, `npm run typecheck`, `npm run test:coverage`, and
-`npm audit --audit-level=high` at `verify`). The Vitest coverage thresholds are enforced by that
-`test:coverage` run; you can run the same frontend gate directly with:
+- compilation at the enforcer's JDK level (Java 21; `.cloudmanager/java-version` pins the pipeline JDK);
+- the full Java suite (JUnit 5, AEM Mocks, Mockito);
+- the JaCoCo floors in `core/pom.xml` at `package`;
+- `ArchitectureRulesTest` and `DtoContractTest`;
+- FileVault package and HTL validation (warnings are errors);
+- the `aemanalyser` `project-analyse` goal;
+- frontend dependency audit, build, typecheck, Vitest coverage thresholds and the DTO contract test.
 
-```bash
-cd ui.frontend && npm run typecheck && npm run test:coverage
-```
-
-`.github/workflows/sonarcloud.yml` runs on pull requests, pushes to `main` and manual dispatches:
-the pull-request run is the gate, while the `main` run keeps Sonar's default-branch status current.
-`.github/workflows/e2e-mock.yml` runs the hermetic Playwright mock suite (`@visual` excluded) on the
-same triggers; the live axe and visual specs still need a local SDK.
-
-`scripts/release-gate.sh --stage build` is the stricter Java gate: it fails on any analyser warning.
-`--stage verify` adds the frontend coverage run and the contract fixture check. Both are release
-tools, not a development loop.
+`.github/workflows/e2e-mock.yml` runs the hermetic Playwright mock suite (`@visual` excluded) on every
+pull request and push to `main`; the live axe and visual specs still need a local AEM SDK.
+`scripts/release-gate.sh` is the stricter release script: `--stage build` fails on any analyser
+warning, `--stage verify` adds the frontend coverage and fixture checks, and `--stage publish`
+prepares checksums (uploading only when `AJM_PUBLISH=1`). It is a release tool, not a development
+loop.
 
 ## Coverage rules
 
-Floors are hardcoded in the build files. `coverage-baseline.properties` is the record of the
-measurement they came from — editing it changes no gate.
+Floors are hardcoded in the build files. `coverage-baseline.properties` records the measurement they
+came from — editing it changes no gate.
 
 | Scope | Floor | File |
 | --- | --- | --- |
@@ -54,19 +49,20 @@ measurement they came from — editing it changes no gate.
 
 ## The DTO contract loop
 
-`core/src/test/resources/contract/dto-contract.json` is checked in and read by both sides: `DtoContractTest` reflects the
-Java records in `JobDtos`, and `ui.frontend/src/test/dtoContract.test.ts` parses `types.ts`. A rename
-on one side fails the build; that is the point.
+`core/src/test/resources/contract/dto-contract.json` is checked in and read by both sides:
+`DtoContractTest` reflects the Java records in `JobDtos`, and
+`ui.frontend/src/test/dtoContract.test.ts` parses `types.ts`. A rename on one side fails the build;
+that is the point.
 
 When you change a response shape:
 
 1. Change the Java record.
 2. Change `ui.frontend/src/api/types.ts` to match.
-3. Update `core/src/test/resources/contract/dto-contract.json` — add, rename or remove the field, in the same commit.
-4. Add a new record to the fixture's `dtos` list, or to `excluded` with a reason.
-   `DtoContractTest` fails on any public record in `JobDtos` that is neither.
-5. Run both halves: `mvn -o -B -ntp -pl core test -Dtest=DtoContractTest` and
-   `cd ui.frontend && npx vitest run src/test/dtoContract.test.ts`.
+3. Update `core/src/test/resources/contract/dto-contract.json` — add, rename or remove the field, in
+   the same commit.
+4. Add a new record to the fixture's `dtos` list, or to `excluded` with a reason. `DtoContractTest`
+   fails on any public record in `JobDtos` that is neither.
+5. Let CI run both halves — the Java contract test and the Vitest suite.
 6. Update [docs/reference/api.md](./docs/reference/api.md) for anything a caller can see.
 
 Do not regenerate the fixture from the code without reading the diff — the fixture is the
@@ -85,23 +81,23 @@ independent copy; regenerating it from the thing it checks turns the test into a
   the default suite excludes the group and the release gate lists it.
 - Frontend: Vitest + Testing Library, `src/**/*.test.ts(x)`. A component change needs a test at the
   level the user operates it, not a snapshot of internals.
-- The Playwright suite (`ui.frontend/e2e`) needs a running instance and is not in CI. If your change
-  affects layout, keyboard behaviour or accessibility, run it and say so in the pull request.
+- The Playwright suite (`ui.frontend/e2e`) needs a running instance and is not in the main reactor. If
+  your change affects layout, keyboard behaviour or accessibility, exercise it against a local SDK
+  and say so in the pull request.
 
 ## Documentation and the changelog
 
 Both are part of the change, not a follow-up.
 
 - **`CHANGELOG.md`** — required for any behaviour change, fix, new endpoint, configuration key or
-  compatibility break. Add the entry under the current `## 1.0.0 — unreleased` heading, in the
-  section that matches the kind of change, in the voice the file already uses: what changed, why,
-  and what was wrong before. A release heading is not created by hand; the release workflow owns
-  versioning.
-- **`docs/`** — an endpoint change updates `api.md`; a role or permission change updates
-  `permissions.md`; a log line, metric or health check updates `operations.md`; a package or module
-  boundary change updates `modules.md`; a build, toolchain or local-setup change updates
-  `development.md`. Architecture changes also update `architecture.md` and, when the shape moves,
-  `diagrams/architecture.drawio`.
+  compatibility break. Add the entry under `## Unreleased`, in the section that matches the kind of
+  change, in the voice the file already uses: what changed, why, and what was wrong before. A
+  release heading is not created by hand; the release workflow owns versioning.
+- **`docs/`** — an endpoint change updates `api.md`; a role, group or permission change updates
+  `docs/security/access-control.md`; a configuration key or default updates
+  `docs/getting-started/configuration.md`; a log line, metric or health check updates `operations.md`;
+  a package or module boundary change updates `modules.md`; architecture changes also update
+  `architecture.md` and, when the shape moves, `docs/diagrams/architecture.drawio`.
 - Comments in the code explain why, not what. The existing code carries the reason a decision was
   made and the failure it prevents; match that.
 
@@ -138,8 +134,8 @@ Open against `main`. The template asks for what changed, why, the gate output an
 entries; fill it in rather than deleting the sections.
 
 - One concern per pull request. A refactor that also fixes a bug goes in as two, in that order.
-- Paste the real tail of `mvn -o -B -ntp clean verify` and of the frontend coverage run. A claim that
-  the gate passed, without the output, is not evidence.
+- Link or paste the CI result for the head commit. A claim that the gate passed, without evidence, is
+  not evidence.
 - Say what you did not verify. "Not run against a live SDK" is useful; silence is not.
 - UI changes need a screenshot of the affected state, including the empty, error and narrow-width
   states you touched.
@@ -147,18 +143,18 @@ entries; fill it in rather than deleting the sections.
   fragment into their own dispatcher configuration; it is not in the `all` package.
 
 CI on a pull request: `.github/workflows/sonarcloud.yml` runs on pull requests, pushes to `main` and
-manual dispatches, executes `mvn verify` with the Sonar analysis, and uploads the `all` package as an
-artifact. `.github/workflows/e2e-mock.yml` runs the hermetic Playwright mock suite (`@visual`
-excluded); the live Playwright, axe and visual specs still run locally against a real SDK.
-`.github/workflows/release.yml` is manual (`workflow_dispatch` with `bump` and the
-`github_release` / `maven_central` target checkboxes); `.github/workflows/beta.yml` cuts branch
-prereleases. The `main` branch is analysed after a merge so the Sonar main-branch quality gate stays
-current; do not add a second plain full-build workflow.
+manual dispatches, executes the Maven `verify` lifecycle with the Sonar analysis, and uploads the
+`all` package as an artifact. `.github/workflows/e2e-mock.yml` runs the hermetic Playwright mock
+suite (`@visual` excluded); the live Playwright, axe and visual specs still need a real SDK.
+`.github/workflows/release.yml` is manual (`workflow_dispatch` with `bump` and the `github_release` /
+`maven_central` target checkboxes); `.github/workflows/beta.yml` cuts branch prereleases. The `main`
+branch is analysed after a merge so the Sonar main-branch quality gate stays current; do not add a
+second plain full-build workflow.
 
 ## Do not
 
 - **Publish a `-SNAPSHOT`.** Releases go through the manual `release` workflow, which sets the
-  version, tags it and stages the artifacts. `scripts/release-gate.sh --stage publish` refuses a
+  version, tags it and stages the artifacts. The publish stage of `scripts/release-gate.sh` refuses a
   snapshot when `AJM_PUBLISH=1`.
 - **Commit a secret.** No tokens, passwords, keystores or `.env` files; `.gitignore` already covers
   the usual shapes. Local AEM credentials are `admin:admin` and belong nowhere else. The Sonar token
@@ -169,8 +165,8 @@ current; do not add a second plain full-build workflow.
   analyser warning that the release gate treats as fatal.
 - **Weaken a gate to land a change** — no lowered coverage floor, no skipped test, no
   `-DskipTests` in a workflow, no `@Tag("quarantine")` without an owner and a date.
-- **Touch a generated or vendored file by hand.** `ui.apps/.../clientlibs/jobmanager-dashboard/js/app.js`
-  and `css/app.css` come from `npm run build`; `ui.frontend/node/` and `node_modules/` are outputs.
-  Edit the TypeScript and rebuild.
+- **Touch a generated or vendored file by hand.** The clientlib under
+  `ui.apps/.../clientlibs/jobmanager-dashboard/` (`js/app.js`, `css/app.css`) is produced by the
+  frontend build; `ui.frontend/node/` and `node_modules/` are outputs. Edit the TypeScript and rebuild.
 - **Add `sling.servlet.paths`.** `ArchitectureRulesTest` fails the build, because path-bound
   servlets cannot be permission-checked per resource the way the API tree can.
