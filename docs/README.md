@@ -77,8 +77,8 @@ flowchart TD
 - [api.md](./reference/api.md) — what each endpoint accepts and returns: parameters, status codes,
   error codes, paging cursors, single-job request semantics and the `allowedActions` contract.
 - [library-consumers.md](./reference/library-consumers.md) — how another bundle depends on
-  `io.github.rohithv16:aem-job-manager.core` and uses the exported `api` package instead of copying
-  a format or a DTO.
+  `io.github.rohithv16:aem-job-manager.core` from Maven Central (or JitPack) and uses the exported
+  `api` package instead of copying a format or a DTO.
 
 ## contributing/
 

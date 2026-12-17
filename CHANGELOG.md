@@ -14,19 +14,22 @@ service and endpoint recipes into `docs/contributing/extending.md`, release read
 relative links are checked, and code comments, tests and scripts that pointed at the old paths are
 updated with them.
 
-The README and `docs/reference/library-consumers.md` now document consuming the latest GitHub
-Release **`all`** package through JitPack
+The README and `docs/reference/library-consumers.md` now document consuming the **`all`** package
+from Maven Central (`io.github.rohithv16:aem-job-manager.all`, `<type>zip</type>`) and, from the
+first tag that includes `jitpack.yml`, through JitPack
 (`com.github.RohithV16.aem-job-manager:aem-job-manager.all`, `<type>zip</type>`). `jitpack.yml`
-pins OpenJDK 21 and Maven 3.9.7, and `release.yml` keeps the JitPack version snippets pointed at the
-tag that just shipped.
+pins OpenJDK 21 and Maven 3.9.7, and `release.yml` keeps both Maven Central and JitPack version
+snippets pointed at the release that just shipped. Existing tags `v1.0.1` and `v1.0.2` predate
+`jitpack.yml`, so JitPack builds start with the next release.
 
 ### Fixed — release staging upload set
 
 A Maven Central release now stages only the coordinates consumers need: the parent POM, the core
 bundle (with sources/javadoc) and the `all` package zip. `ui.frontend`, `ui.apps` and `ui.config`
 are excluded from the Portal bundle (`ui.apps` and `ui.config` are `<optional>` dependencies of
-`all`, which embeds them in its zip). The README, `docs/contributing/release.md`,
-`docs/reference/library-consumers.md` and `docs/architecture/modules.md` describe the published set.
+`all`, which embeds them in its zip). Maven Central `1.0.2` is published from that set. The README,
+`docs/contributing/release.md`, `docs/reference/library-consumers.md` and
+`docs/architecture/modules.md` describe the published set and status.
 
 ### Added — beta prereleases from feature branches
 

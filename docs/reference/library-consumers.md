@@ -76,9 +76,27 @@ cannot compile against them, and you should not need to: reach behaviour through
 
 ## Depending on it
 
-GitHub Release tags are published through [JitPack](https://jitpack.io/#RohithV16/aem-job-manager).
-The installable `all` package is the package dependency (see the root README); to compile another
-OSGi bundle against the exported API, add the repository and the core module to your `pom.xml`:
+The supported release is consumed from Maven Central. To compile another OSGi bundle against the
+exported API, add the core module to your `pom.xml` with `provided` scope:
+
+```xml
+<dependency>
+  <groupId>io.github.rohithv16</groupId>
+  <artifactId>aem-job-manager.core</artifactId>
+  <version>1.0.2</version>
+  <scope>provided</scope>
+</dependency>
+```
+
+The parent POM (`io.github.rohithv16:aem-job-manager`) resolves transitively, and no extra
+`<repositories>` entry is required because Maven Central is the default. The installable `all`
+package is the package dependency (see the root README).
+
+### JitPack option from a GitHub Release tag
+
+Release tags that include `jitpack.yml` can also be resolved through
+[JitPack](https://jitpack.io/#RohithV16/aem-job-manager). Add the repository and use a tag that
+contains the file:
 
 ```xml
 <repositories>
@@ -91,15 +109,16 @@ OSGi bundle against the exported API, add the repository and the core module to 
 <dependency>
   <groupId>com.github.RohithV16.aem-job-manager</groupId>
   <artifactId>aem-job-manager.core</artifactId>
-  <version>v1.0.2</version>
+  <version>vX.Y.Z</version>
   <scope>provided</scope>
 </dependency>
 ```
 
-Always use the latest GitHub Release tag in place of `v1.0.2`. JitPack builds the requested release
-on first use; the repository's `jitpack.yml` pins OpenJDK 21 and Maven 3.9.7 and runs
-`./mvnw -pl all -am install -DskipTests` for tags that include it, publishing the `all` package and
-its core module.
+`jitpack.yml` pins OpenJDK 21 and Maven 3.9.7 and runs
+`./mvnw -pl all -am install -DskipTests`, publishing the `all` package and its core module. The
+existing `v1.0.1` and `v1.0.2` tags predate it, so JitPack builds fail for those tags — the first
+JitPack release will be the next tag cut after the file landed. `release.yml` rewrites the snippet
+to the tag that just shipped.
 
 `provided` is not a style choice. The bundle is installed into AEM by the add-on package; if you
 `compile`-scope it, your bundle embeds or re-exports a second copy of the same packages and the
@@ -129,36 +148,30 @@ import-compatible and a 2.0 is not. If you override the policy, keep that range 
 
 ## Is it on Maven Central?
 
-Not yet. Verified on 2026-12-16:
+Yes — `1.0.2` is published (verified 2026-12-17). Releases publish three coordinates to Maven
+Central: the core bundle (`io.github.rohithv16:aem-job-manager.core`), the `all` package
+(`io.github.rohithv16:aem-job-manager.all`) and the parent POM
+(`io.github.rohithv16:aem-job-manager`) both inherit from — see
+[release.md](../contributing/release.md). `ui.apps`, `ui.config` and `ui.frontend` are not separate
+Central coordinates: the first two are embedded in the `all` package and the last is build-time
+only.
 
 ```
 $ curl -sI -o /dev/null -w '%{http_code}\n' \
     https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager.core/maven-metadata.xml
-404
+200
 $ curl -sI -o /dev/null -w '%{http_code}\n' \
     https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager.all/maven-metadata.xml
-404
+200
 $ curl -sI -o /dev/null -w '%{http_code}\n' \
-    https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager/
-404
+    https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager/maven-metadata.xml
+200
 ```
 
-The group directory `https://repo1.maven.org/maven2/io/github/rohithv16/` answers 200 and currently
-contains only the `aem-analyser-*` artifacts. When the release procedure has run, Central will carry
-three coordinates: the core bundle (`io.github.rohithv16:aem-job-manager.core`), the `all` package
-(`io.github.rohithv16:aem-job-manager.all`) and the parent POM (`io.github.rohithv16:aem-job-manager`)
-both inherit from. `ui.apps`, `ui.config` and `ui.frontend` are not separate Central coordinates:
-the first two are embedded in the `all` package and the last is build-time only.
-[release.md](../contributing/release.md) is the procedure that changes that. Until it has run, a
-Central `<dependency>` on `1.0.x` resolves nowhere yet; use JitPack or install into the local
-repository:
+The parent POM resolves with either dependency; no repository entry is needed beyond Central itself.
+For a local checkout or a release not yet published, install into your local repository:
 
-### Path A — JitPack from a GitHub Release tag
-
-Use the repository and coordinates shown under [Depending on it](#depending-on-it). The first
-request for a tag triggers a JitPack build of the `all` package, core module and parent POM.
-
-### Path B — install into the local repository
+### Local install from a checkout
 
 From a checkout of this repository:
 
@@ -274,7 +287,7 @@ resolve-time error, not a `null` service at runtime.
 | Runtime | AEM as a Cloud Service, SDK `2026.3.25194.20260330T181734Z-260300` | Author tier; the console is an author-side tool |
 | Java | Build toolchain 25, bytecode 21 | `maven-enforcer-plugin` requires JDK ≥ 25 and Maven ≥ 3.9.0; `maven.compiler.release` is 21, which is what Cloud Manager produces |
 | OSGi | R7 bundle (`Bundle-ManifestVersion: 2`) | Installed by the `all` package, not by Maven |
-| Maven Central | **not published** (404, verified 2026-12-16) | Use JitPack or the local-install path until [release.md](../contributing/release.md) has been run; Central will carry `core`, `all` and the parent POM |
+| Maven Central | `1.0.x` published (`1.0.2` current) | `core`, `all` and the parent POM; see [release.md](../contributing/release.md) |
 | AEM 6.5 / AMS | not a target | The add-on targets AEMaaCS; only the phase-log class has an explicit 6.5 story (the `JobExecutionContext.log` gap) |
 
 ## Rules for a consumer

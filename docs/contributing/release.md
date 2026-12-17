@@ -12,11 +12,12 @@
 | UI frontend | `io.github.rohithv16:aem-job-manager.ui.frontend` (pom) | build-time only; not published |
 
 The supported install artifact is the **`all` zip**, attached to the GitHub Release with the core
-jar and a single `SHA256SUMS` covering both. Maven Central is the target for the parent POM, the
-core bundle and the `all` package so other AEM projects can depend on them; `ui.apps` and
-`ui.config` ride inside the `all` zip and are not separate coordinates, and `ui.frontend` exists only
-to build the client library. Central is not live yet: the metadata endpoints answer 404 as of
-2026-12-16. The procedure below stages the consumable set for review.
+jar and a single `SHA256SUMS` covering both. Maven Central carries the parent POM, the core bundle
+and the `all` package (`1.0.2` is published, verified 2026-12-17); `ui.apps` and `ui.config` ride
+inside the `all` zip and are not separate coordinates, and `ui.frontend` exists only to build the
+client library. GitHub Release tags are also buildable through JitPack from the first tag that
+includes `jitpack.yml` (the next release onward; `v1.0.1` and `v1.0.2` predate it). The procedure
+below stages the consumable set for review.
 
 ## Versioning
 
@@ -30,6 +31,17 @@ to build the client library. Central is not live yet: the metadata endpoints ans
 
 Do not deploy a `-SNAPSHOT` to Maven Central. Staging repositories reject it.
 
+## Release notes
+
+- Stable GitHub Release notes are generated with `--notes-start-tag` pinned to the previous
+  **stable** tag; a `-beta.N` tag from a feature branch never becomes the starting point for the
+  stable "What's Changed", so cutting a beta cannot disturb the stable notes.
+- Beta prerelease notes use the same explicit start: the previous beta for the same base, or the
+  last stable tag for `beta.1`.
+- `CHANGELOG.md` remains the stable record: entries accumulate under `## Unreleased` with no
+  `X.Y.Z-beta.N` headings. A beta branch's entry reaches `main` only when the branch merges, and
+  ships in the next stable version section.
+
 ## Releasing: one dispatch, selected channels
 
 Releases are **manual only** — no push and no tag starts one. `release.yml` is `workflow_dispatch`
@@ -42,6 +54,8 @@ before building). The version commit and tag are pushed to `main` either way.
 gh workflow run release.yml -f bump=patch -f github_release=true -f maven_central=true
 # GitHub Release only
 gh workflow run release.yml -f bump=patch -f github_release=true
+# Maven Central only (still commits and tags vX.Y.Z)
+gh workflow run release.yml -f bump=patch -f maven_central=true
 gh run watch "$(gh run list --workflow=release.yml --limit 1 --json databaseId -q '.[0].databaseId')"
 ```
 
@@ -62,8 +76,10 @@ What the run does, in order (and why in that order):
    and the three deployables *embedded* (not merely referenced); the core jar is copied to
    `all/target/aem-job-manager.core-<version>.jar` and `SHA256SUMS` is written over both the zip
    and the jar.
-7. **Point docs at the release tag** — rewrites the JitPack `<version>` snippets in `README.md` and
-   `docs/reference/library-consumers.md` to `vX.Y.Z`, so the docs always name the latest release.
+7. **Point docs at the release tag** — rewrites the Maven Central `<version>` snippets (`X.Y.Z`) and
+   JitPack `<version>` snippets (`vX.Y.Z`) in `README.md` and `docs/reference/library-consumers.md`
+   to the release version, so the docs always name the latest release. Both snippet kinds must be
+   present or the step fails before committing.
 8. **Commit and tag** — `release: vX.Y.Z` + annotated tag, pushed to `main` and the tag pushed.
 9. **GitHub Release** — only when `github_release` is selected: the `all` zip, the core jar and
    `SHA256SUMS` are attached (`--verify-tag`, `--generate-notes`).
@@ -120,7 +136,7 @@ If the workflow cannot run, the same steps by hand:
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21
 mvn -B versions:set -DnewVersion=1.0.1 -DgenerateBackupPoms=false
-# bump the JitPack <version> tags in README.md and docs/reference/library-consumers.md to v1.0.1
+# bump the Maven Central (1.0.1) and JitPack (v1.0.1) snippet versions in README.md and docs/reference/library-consumers.md
 mvn -B clean verify
 mvn -B -Prelease -DskipTests clean deploy     # signs and stages on Central
 git add -A && git commit -m "release: v1.0.1"
@@ -199,6 +215,10 @@ does not ask Central for coordinates that do not exist. The parent POM is not op
 The Central plugin is configured with `autoPublish=false`: the deployment is uploaded to the
 Central Portal and must be reviewed and published there. That extra click is intentional — it
 prevents an accidental release after a CI run.
+
+Release tags are also buildable through JitPack from the first tag that includes `jitpack.yml`
+(the next release onward; `v1.0.1` and `v1.0.2` predate it). `jitpack.yml` pins OpenJDK 21 and
+Maven 3.9.7 and runs `./mvnw -pl all -am install -DskipTests`.
 
 If the build fails with `401`, check the `central` server credentials. If it fails with
 `Invalid signature`, check that the public key was published and that `gpg` is the same binary

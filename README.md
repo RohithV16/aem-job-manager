@@ -10,7 +10,7 @@
 [![Code Smells](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=code_smells)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
 [![Lines of Code](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=ncloc)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
 
-[![Maven Central](https://img.shields.io/badge/maven%20central-not%20yet%20published-lightgrey)](#release-and-distribution)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.rohithv16/aem-job-manager.core)](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.core)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![AEM as a Cloud Service](https://img.shields.io/badge/AEM-as%20a%20Cloud%20Service-red)](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service)
 
@@ -48,9 +48,26 @@ Step-by-step instructions, including the dispatcher fragment, are in
 
 ## Add it as a Maven dependency
 
-The installable **`all`** package (core bundle, UI apps and author configuration) is published from
-GitHub Releases through [JitPack](https://jitpack.io/#RohithV16/aem-job-manager). Add the JitPack
-repository to your `pom.xml`:
+Maven Central carries the installable **`all`** package (core bundle, UI apps and author
+configuration). Depend on it with `<type>zip</type>`:
+
+```xml
+<dependency>
+  <groupId>io.github.rohithv16</groupId>
+  <artifactId>aem-job-manager.all</artifactId>
+  <version>1.0.2</version>
+  <type>zip</type>
+</dependency>
+```
+
+The parent POM resolves transitively, and `ui.apps` and `ui.config` are embedded inside the zip.
+If you are compiling another OSGi bundle against the exported API instead, depend on the `core`
+module as described in [library consumers](docs/reference/library-consumers.md).
+
+### JitPack from a GitHub Release tag
+
+Release tags that include `jitpack.yml` can also be resolved through
+[JitPack](https://jitpack.io/#RohithV16/aem-job-manager). Add its repository to your `pom.xml`:
 
 ```xml
 <repositories>
@@ -61,23 +78,21 @@ repository to your `pom.xml`:
 </repositories>
 ```
 
-Then depend on the `all` package, always using the latest
-[GitHub Release](https://github.com/RohithV16/aem-job-manager/releases/latest) tag:
+Then depend on the `all` package with a tag that contains `jitpack.yml` (JitPack builds it on first
+request):
 
 ```xml
 <dependency>
   <groupId>com.github.RohithV16.aem-job-manager</groupId>
   <artifactId>aem-job-manager.all</artifactId>
-  <version>v1.0.2</version>
+  <version>vX.Y.Z</version>
   <type>zip</type>
 </dependency>
 ```
 
-`<type>zip</type>` matches the AEM content-package artifact; replace `v1.0.2` with the latest
-release tag. JitPack builds that tag on first request. If you are compiling another OSGi bundle
-against the exported API instead, depend on the `core` module as described in
-[library consumers](docs/reference/library-consumers.md). Maven Central is not published yet —
-the metadata endpoints answer 404 as of 2026-12-16 — so JitPack is the way to depend on a release.
+`jitpack.yml` pins OpenJDK 21 and Maven 3.9.7. The existing `v1.0.1` and `v1.0.2` tags predate it, so
+JitPack builds fail for those tags — use the Maven Central artifacts above for `1.0.2`; the next
+release tag includes the file. `release.yml` updates the version snippet on every new release.
 
 ## Documentation
 
@@ -106,11 +121,12 @@ contract, the frontend typecheck, `test:coverage` and the build, then produces
 
 ## Release and distribution
 
-GitHub Releases carry the `all` zip, the core jar and a `SHA256SUMS` covering both. Maven Central is
-the target for the parent POM, the core bundle and the `all` package; `ui.apps` and `ui.config` ride
-inside the `all` zip and `ui.frontend` is build-time only, so they are not separate Central
-coordinates. Central is not published yet (metadata 404 as of 2026-12-16). Publishing requires the
-`release` profile, a GPG key and the `central` server in `~/.m2/settings.xml`. See
+GitHub Releases carry the `all` zip, the core jar and a `SHA256SUMS` covering both. Maven Central
+carries the parent POM, the core bundle and the `all` package (`1.0.2` is published); `ui.apps` and
+`ui.config` ride inside the `all` zip and `ui.frontend` is build-time only, so they are not separate
+Central coordinates. Release tags are also buildable through JitPack from the first tag that
+includes `jitpack.yml` — the next release onward; `v1.0.1` and `v1.0.2` predate it. Publishing
+requires the `release` profile, a GPG key and the `central` server in `~/.m2/settings.xml`. See
 [release](docs/contributing/release.md).
 
 ## License

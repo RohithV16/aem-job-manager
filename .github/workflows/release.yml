@@ -331,8 +331,9 @@ jobs:
           echo "Maven Central publish set includes core JAR: $JAR"
           echo "Maven Central publish set includes all package: $ZIP"
 
-      # Keep the JitPack snippets in the docs pointed at the release that just shipped, so the
-      # README always shows the latest release tag for the all package and core module.
+      # Keep the Maven Central and JitPack dependency snippets in the docs pointed at the release
+      # that just shipped, so the README always shows the latest version for the all package and
+      # core module.
       - name: Point docs at the release tag
         if: steps.release.outputs.mode == 'new'
         env:
@@ -343,15 +344,24 @@ jobs:
           import re
           import sys
           from pathlib import Path
-          tag = "v" + sys.argv[1].lstrip("v")
-          pattern = re.compile(
+          version = sys.argv[1].lstrip("v")
+          tag = "v" + version
+          central = re.compile(
+              r"(<groupId>io\.github\.rohithv16</groupId>\s*<artifactId>aem-job-manager\.(?:all|core)</artifactId>\s*<version>)[^<]+(</version>)"
+          )
+          jitpack = re.compile(
               r"(<artifactId>aem-job-manager\.(?:all|core)</artifactId>\s*<version>)v[^<]+(</version>)"
           )
           for name in ("README.md", "docs/reference/library-consumers.md"):
               path = Path(name)
-              text, count = pattern.subn(rf"\g<1>{tag}\g<2>", path.read_text())
-              if count == 0:
-                  raise SystemExit(f"no JitPack dependency version found in {name}")
+              text = path.read_text()
+              text, central_count = central.subn(rf"\g<1>{version}\g<2>", text)
+              text, jitpack_count = jitpack.subn(rf"\g<1>{tag}\g<2>", text)
+              if central_count == 0 or jitpack_count == 0:
+                  raise SystemExit(
+                      f"missing dependency snippet in {name} "
+                      f"(central={central_count}, jitpack={jitpack_count})"
+                  )
               path.write_text(text)
           PY
 

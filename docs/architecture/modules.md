@@ -99,8 +99,10 @@ A private repository does not prevent publishing. Central needs:
 4. Credentials in CI as secrets — never in the POM.
 
 The installable artifact here is the `all` zip, which belongs on GitHub Releases beside the source
-tag and is staged to Maven Central as `io.github.rohithv16:aem-job-manager.all`; the `core` jar is
-staged alongside it so other AEM projects can compile against the API. `ui.apps` and `ui.config`
-are embedded in `all` and are not published on their own; `ui.frontend` is build-time only. All of
-them are produced by the same release run. Central is not live yet: its metadata endpoints answer
-404 as of 2026-12-16.
+tag and is published to Maven Central as `io.github.rohithv16:aem-job-manager.all`; the `core` jar
+is published alongside it so other AEM projects can compile against the API, with the parent POM
+both inherit from. `ui.apps` and `ui.config` are embedded in `all` and are not published on their
+own; `ui.frontend` is build-time only. All of them are produced by the same release run.
+`1.0.2` is the current Central release (verified 2026-12-17). GitHub Release tags are also buildable
+through JitPack from the first tag that includes `jitpack.yml` — the next release onward; `v1.0.1`
+and `v1.0.2` predate it.
