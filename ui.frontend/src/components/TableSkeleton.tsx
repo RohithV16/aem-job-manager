@@ -25,7 +25,7 @@ export function TableSkeleton({
   const rowHeight = rowHeightVar(density);
   return (
     <div
-      className="ajm-table ajm-table--jobs ajm-table--skeleton"
+      className="ajm-table ajm-table--jobs ajm-table--reflow ajm-table--skeleton"
       role="table"
       aria-label="Jobs"
       aria-busy="true"
@@ -61,7 +61,7 @@ export function TableSkeleton({
                 {id === 'job' ? <span className="ajm-skeleton__bar ajm-skeleton__bar--short" aria-hidden="true" /> : null}
               </div>
             ))}
-            {/* Same two-line card shape as the live row under ~900 px. */}
+            {/* Same card shape as the live row below 1020 px. */}
             <div role="presentation" data-col="break" aria-hidden="true" />
           </div>
         ))}

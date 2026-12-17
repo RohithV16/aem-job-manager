@@ -659,7 +659,7 @@ describe('the created column (F6)', () => {
     expect(cells).toEqual(DEFAULT_COLUMNS);
 
     const template = screen.getByRole('grid').style.getPropertyValue('--ajm-cols');
-    expect(template).toContain('minmax(200px, 1fr) 120px');
+    expect(template).toContain('minmax(200px, 1fr) minmax(96px, 120px)');
   });
 
   it('prints the age, keeps the instant in the title, and uses tabular figures', () => {
