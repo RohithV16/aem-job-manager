@@ -1,11 +1,12 @@
 # Notifications
 
-**What this answers**: which outbound transports the console has, where their configuration lives,
-what is sent, what happens when a transport fails, and why there is exactly one pipeline.
+Which outbound transports the console has, where their configuration lives, what is sent, what
+happens when a transport fails, and why there is exactly one pipeline.
 
 ![Notification pipeline](../diagrams/02-notifications.png)
 
-*Editable source: [diagrams/02-notifications.drawio](../diagrams/02-notifications.drawio) — the PNG and SVG beside it are exports of that file.*
+*Editable source: [diagrams/02-notifications.drawio](../diagrams/02-notifications.drawio) — the PNG
+and SVG beside it are exports of that file.*
 
 ## One pipeline
 
@@ -43,8 +44,10 @@ session.
 
 ## Transports and configuration
 
-All of it is OSGi configuration on the **AEM Job Manager** factory configuration (author tier only —
-`ui.config/.../osgiconfig/config.author/…JobManagerConfig.cfg.json`):
+All of it is OSGi configuration on the single **AEM Job Manager** configuration PID
+(`io.github.rohithv16.aem.jobmanager.config.JobManagerConfig`, author tier only:
+`ui.config/.../osgiconfig/config.author/…JobManagerConfig.cfg.json`). The full key reference is
+[configuration.md](../getting-started/configuration.md#outbound-notifications).
 
 | Property | Default | Meaning |
 | --- | --- | --- |
@@ -141,16 +144,6 @@ non-HTTPS URL reports `false` rather than "configured but broken".
 - An empty recipient list is not an error: it just means email is off, and `NOT_CONFIGURED` names all
   three transports when nothing at all is set.
 
-## What was removed, and why
-
-| Removed | Reason |
-| --- | --- |
-| `WebhookAuditSink` + `AJM_WEBHOOK_SECRET` | A second async HTTP pipeline with its own HMAC signing, retries and queue. Enterprises alert from their SIEM/APM, which already receives the log stream — one generic webhook was not worth the surface |
-| `AJM_RELAY_SLACK_WEBHOOK` / `AJM_RELAY_TEAMS_WEBHOOK` env indirection | Invisible in the OSGi console, and untestable from the config UI. The URLs are configuration, so they live in configuration |
-
-SIEM forwarding is `LoggerAuditSink` (NDJSON) plus the platform's log forwarder. See
-[audit-trail.md](../security/audit-trail.md).
-
 ## Failure modes worth knowing
 
 | Symptom | Cause | Where to look |
@@ -160,9 +153,5 @@ SIEM forwarding is `LoggerAuditSink` (NDJSON) plus the platform's log forwarder.
 | Notifications stop after ~30 writes in an hour | `CAP_REACHED` — the rolling cap | `remaining` in the status row; counts reset as the window slides |
 | Nothing at all, `enabled: false` | `relayEnabled` was turned off | OSGi config |
 
-## Testing it
-
-`ChatOpsRelayImplTest` and `ChatOpsRelayImplBranchesTest` cover: disabled, not configured, cap
-reached, queue full, per-transport success and failure, HTTPS validation, and the "no URL echoed in
-status" rule. The tests drive the transports directly — a relay that never ran `@Activate` delivers
-without a queue, which is what makes the cap and validation testable without a thread pool.
+SIEM forwarding is `LoggerAuditSink` (NDJSON) plus the platform's log forwarder. See
+[audit-trail.md](../security/audit-trail.md).

@@ -1,41 +1,29 @@
 # Testing
 
-Which test layer proves what, how each harness is wired, and how to run one test instead of the
-whole reactor.
+Which test layer proves what, how each harness is wired, and which gate runs it. CI
+(`.github/workflows/sonarcloud.yml` and `e2e-mock.yml`) is the only documented path; the same layers
+run inside the Maven and frontend builds locally.
 
-| Layer | Lives in | Runs with | Proves |
-| --- | --- | --- | --- |
-| Plain JUnit 5 | `core/src/test/java` (80 classes) | `mvn -o -B -ntp -pl core test` | Pure logic: parsing, mapping, policy decisions, cursors, formatting |
-| JUnit + wcm.io AEM Mocks | `core/src/test/java` (15 classes) | same | Sling Models exporters and servlets resolve by **resource type**, and the response envelope/status is what the browser keys on |
-| Vitest + Testing Library | `ui.frontend/src/test` (46 test files) | `npm test` | Component rendering, hooks, and every `src/lib/*` module |
-| Playwright `mock` (hermetic) | `ui.frontend/e2e/mock` | `npm run e2e:mock` (CI) | Console flows against `src/api/mock.ts` through Vite with `?mock=1` |
-| Playwright `normal`/`visual`/`api`/`webkit` (live) | `ui.frontend/e2e` | `npm run e2e` (local SDK only) | Console flows, axe scans, request specs, WebKit, committed screenshot baselines against a real AEM instance |
+| Layer | Lives in | Proves |
+| --- | --- | --- |
+| Plain JUnit 5 | `core/src/test/java` (80 classes) | Pure logic: parsing, mapping, policy decisions, cursors, formatting |
+| JUnit + wcm.io AEM Mocks | `core/src/test/java` (15 classes) | Sling Models exporters and servlets resolve by **resource type**, and the response envelope/status is what the browser keys on |
+| Vitest + Testing Library | `ui.frontend/src/test` (46 test files) | Component rendering, hooks, and every `src/lib/*` module |
+| Playwright `mock` (hermetic) | `ui.frontend/e2e/mock` | Console flows, axe and visual specs against `src/api/mock.ts` through Vite with `?mock=1` — runs in CI |
+| Playwright `normal`/`visual`/`api`/`webkit` (live) | `ui.frontend/e2e` | Console flows, axe scans, request specs, WebKit, committed screenshot baselines against a real AEM instance (local SDK) |
 
-The Maven build already runs both unit layers: `ui.frontend/pom.xml` binds `npm ci --ignore-scripts`,
-`npm run build`, `npm run typecheck` and `npm run test:coverage` across `generate-resources`/`test`,
-and `npm audit --audit-level=high` at `verify`, so `mvn clean install` fails on a red frontend test
-or a coverage regression. The live Playwright projects are deliberately **not** in the Maven build
-(they need a running SDK); the hermetic `mock` project runs in CI, not in the reactor.
+The Maven build already runs both unit layers: `ui.frontend/pom.xml` binds the dependency install,
+frontend build, typecheck and coverage across `generate-resources`/`test`, and the high-severity
+dependency audit at `verify`, so the build fails on a red frontend test or a coverage regression. The
+live Playwright projects are deliberately **not** in the Maven build (they need a running SDK); the
+hermetic `mock` project runs in CI, not in the reactor.
 
-## What exists, verified
+## What exists
 
-```
-core/src/test/java   96 .java files = 95 test classes + 1 helper (api/ServletHarness.java)
-                     1209 @Test annotations, 1208 executed by the default profile
-                     run `mvn -o -B -ntp -pl core test` for the current pass/fail summary
-ui.frontend/src/test 49 files = 46 *.test.ts(x) + setup.ts + fixtures.ts + apiClientMock.ts
-                     run `npm test` for the current test count and result
-```
-
-The 1209-vs-1208 difference is the quarantine group: `QuarantineMechanismTest` is tagged and
-excluded by default (see [Quarantine](#quarantine)). Recompute the counts from the tree rather than trusting
-this snapshot after adding tests:
-
-```bash
-find core/src/test/java -name '*.java' | wc -l
-grep -rE '^[[:space:]]*@Test([[:space:]]|$|\()' core/src/test/java | wc -l
-find ui.frontend/src/test -name '*.test.ts*' | wc -l
-```
+`core/src/test/java` holds 95 test classes plus the `api/ServletHarness.java` helper;
+`ui.frontend/src/test` holds 46 `*.test.ts(x)` files plus `setup.ts`, `fixtures.ts` and
+`apiClientMock.ts`. `QuarantineMechanismTest` is tagged and excluded by default (see
+[Quarantine](#quarantine)). Treat counts as a snapshot, not assertions.
 
 ## The Java suite
 
@@ -46,9 +34,8 @@ find ui.frontend/src/test -name '*.test.ts*' | wc -l
   needs a `ResourceResolver`. The mock gives you a real resource tree, a bundle context and a
   response object without an instance.
 * **Plain JUnit** for anything that takes arguments and returns a value: `PhaseLog.parse`,
-  `JobMapper`, `CursorCodec`, `JobActionPolicy`, `views.ts`-style clients. No container, no mocks,
-  milliseconds per test. Most of the suite is this (`JobMapperPhasesTest`, `QueueHealthServiceTest`,
-  `JobQueryScopeTest`, `AuditQueryTest`, ...).
+  `JobMapper`, `CursorCodec`, `JobActionPolicy`, pure client helpers. No container, no mocks,
+  milliseconds per test.
 
 A class named `*AemContextTest` is always the first style — `ReadModelsAemContextTest`,
 `WriteServletsAemContextTest`, `JobActionServletAemContextTest`, `QuarantineServletAemContextTest`,
@@ -58,51 +45,21 @@ which harness a failure came from.
 ### A model (exporter) test
 
 Read endpoints are Sling Models exporters whose whole body runs in `@PostConstruct`, so the test
-drives the model through a request; the getters only replay the map `initialize()` built.
+drives the model through a request; the getters only replay the map `initialize()` built. The shape
+is: register the services the model injects, register the models under test with
+`context.addModelsForClasses(...)`, create a resource carrying the `sling:resourceType` constant,
+adapt the request, and assert status plus the envelope fields.
 
-```java
-@ExtendWith(AemContextExtension.class)
-class ReadModelsAemContextTest {
+Three mechanics are worth copying:
 
-    private final AemContext context = new AemContext();
-
-    @BeforeEach
-    void setUp() {
-        // 1. services the model injects, registered as OSGi services
-        context.registerService(JobManagerSettings.class, settings);
-        context.registerService(QueueHealthService.class, queues);
-        // 2. the models under test, so adaptTo() can find them by resource type
-        context.addModelsForClasses(QueueModel.class, MetricsModel.class, StatsModel.class,
-                ScheduledModel.class, AuditModel.class, HealthModel.class, MetaModel.class);
-    }
-
-    @Test
-    void theQueueModelReportsTheSnapshotAgeAndNeverAPassForAnEmptyQueue() {
-        when(queues.board()).thenReturn(board("NO_DATA", false));
-        MockSlingHttpServletRequest request = request(ApiResources.QUEUE, Map.of());
-
-        QueueModel model = request.adaptTo(QueueModel.class);
-
-        assertEquals(200, context.response().getStatus());
-        assertEquals("NO_DATA", model.getData().get("sloState"));
-    }
-}
-```
-
-Three mechanics from that class are worth copying:
-
-* **The resource type is the entry point.**
-  `context.create().resource(path, "sling:resourceType", ApiResources.QUEUE)`. A model that is not
-  registered for that type returns `null` from `adaptTo` — that is the assertion that proves the
-  wiring, and it is the reason `assertNotNull(model, "the model must be registered for its resource
-  type")` appears in the suite.
+* **The resource type is the entry point.** A model not registered for that type returns `null` from
+  `adaptTo` — that is the assertion that proves the wiring, and why
+  `assertNotNull(model, "the model must be registered for its resource type")` appears in the suite.
 * **The request carries an authenticated user.** AemContext's own request has none, so the helper
   wraps the mock resolver with `AdditionalAnswers.delegatesTo(delegate)` and stubs only
-  `getUserID()` — the API deliberately refuses an anonymous caller, and the rest of the resolver
-  must stay real.
-* **Replacing a service another test registered needs a ranking.** `context.registerService(type,
-  service, Map.of("service.ranking", 1000))` — registering a second instance without it leaves the
-  original winning.
+  `getUserID()`; the rest of the resolver stays real.
+* **Replacing a service another test registered needs a high `service.ranking`**, or the original
+  keeps winning.
 
 Cover the exported envelope, not the getters: status code, the section names of the JSON body, and
 the one value that would be wrong if the model mis-derived it. `ReadModelsAemContextTest` asserts
@@ -115,60 +72,17 @@ harness `core/src/test/java/io/github/rohithv16/aem/jobmanager/api/ServletHarnes
 servlet the way Sling wires it — from the OSGi registry, by `sling.servlet.resourceTypes`, filtered on
 `sling.servlet.methods` and `sling.servlet.extensions`.
 
-```java
-public static Servlet resolve(AemContext context, Resource resource, String method, String extension)
-public static MockSlingHttpServletResponse invoke(AemContext context, Resource resource,
-                                                  String method, String extension)
-```
-
 * `resolve` returns `null` when nothing matches and throws `IllegalStateException` when more than one
-  servlet claims the same type+method+extension (an ambiguous registration is a real defect, not a
-  test failure to work around).
-* `resolve` applies Sling's rule that a servlet declaring no `sling.servlet.extensions` is bound to
-  *every* extension.
-* `invoke` resolves, sets `context.currentResource(...)`, sets the path extension, stubs only
+  servlet claims the same type+method+extension; it also applies Sling's rule that a servlet
+  declaring no `sling.servlet.extensions` is bound to *every* extension.
+* `invoke` resolves, sets `context.currentResource(...)` and the path extension, stubs only
   `getUserID()` = `"admin"` and `getResource()`/`getRequestPathInfo()`/`getMethod()`, then calls
-  `servlet.service(request, response)` and returns the mock response.
+  `servlet.service(request, response)`.
 
-```java
-@ExtendWith(AemContextExtension.class)
-class QueueCsvServletHarnessTest {
-
-    private final AemContext context = new AemContext();
-
-    @BeforeEach
-    void setUp() {
-        context.registerService(QueueHealthService.class, queues);
-        // registers the servlet as an OSGi service with its @Component properties
-        // (sling.servlet.resourceTypes/methods/extensions) and injects its @Reference fields
-        context.registerInjectActivateService(new QueueCsvServlet());
-    }
-
-    @Test
-    void theCsvServletResolvesByResourceTypeAndWritesTheGoldenBody() throws Exception {
-        Resource resource = context.create().resource(
-                "/content/aem-job-manager/dashboard/jcr:content/api/queue",
-                "sling:resourceType", ApiResources.QUEUE);
-
-        var response = ServletHarness.invoke(context, resource, "GET", "csv");
-
-        assertEquals(200, response.getStatus());
-        assertEquals(golden("golden/queue.csv"), response.getOutputAsString());
-    }
-
-    @Test
-    void aDifferentResourceTypeDoesNotResolveTheServlets() {
-        Resource wrongType = context.create().resource("/content/elsewhere",
-                "sling:resourceType", "aem-job-manager/components/api/meta");
-        assertNull(ServletHarness.resolve(context, wrongType, "GET", "csv"));
-    }
-}
-```
-
-Goldens live in `core/src/test/resources/golden/` (`queue.csv`, `queue-error-403.json`) and are
-compared with `JSONAssert ... JSONCompareMode.NON_EXTENSIBLE`, so an added field in the error envelope
-is a deliberate contract change rather than a silent one. The same pattern is used by
-`AuditCsvServletHarnessTest`.
+Register the servlet as an OSGi service with its `@Component` properties and inject its `@Reference`
+fields (`context.registerInjectActivateService`). Goldens live in `core/src/test/resources/golden/`
+(`queue.csv`, `queue-error-403.json`) and are compared with `JSONAssert ... JSONCompareMode.NON_EXTENSIBLE`,
+so an added field in the error envelope is a deliberate contract change rather than a silent one.
 
 A servlet registered under a `sling.servlet.paths` value, or under the wrong resource type, simply
 does not resolve here. `ArchitectureRulesTest` forbids both at the source level, so the harness and
@@ -178,52 +92,25 @@ the architecture test cover the two halves of the same rule.
 
 | Class | What it locks down |
 | --- | --- |
-| `ArchitectureRulesTest` | Reads sources, not class files (the ArchUnit importer was removed: minutes vs milliseconds). Four rules: no `sling.servlet.paths` / `@SlingServletPaths`; every concrete servlet declares `sling.servlet.resourceTypes`; `model`/`config`/`util` never touch a `ResourceResolver`; no new edge between the frozen layers (`api`, `audit`, `config`, `security`, `service`, `util`) beyond `ALLOWED_LAYER_DEPENDENCIES`, and a stale allowlist entry fails too |
+| `ArchitectureRulesTest` | Reads sources, not class files. Four rules: no `sling.servlet.paths` / `@SlingServletPaths`; every concrete servlet declares `sling.servlet.resourceTypes`; `model`/`config`/`util` never touch a `ResourceResolver`; no new edge between the frozen layers (`api`, `audit`, `config`, `security`, `service`, `util`) beyond `ALLOWED_LAYER_DEPENDENCIES`, and a stale allowlist entry fails too |
 | `DeterminismTest` | The test JVM is UTC and `Locale.US`, so a date assertion cannot pass on one workstation and fail on another |
 | `DtoContractTest` | The Java side of the DTO contract (below) |
 | `QuarantineMechanismTest` | The quarantine mechanism itself, and the template for tagging a flaky test |
 
-Surefire enforces the determinism contract from the root `pom.xml`: `argLine` carries
-`-Duser.language=en -Duser.country=US -Duser.timezone=UTC -Dfile.encoding=UTF-8`,
-`<excludedGroups>quarantine</excludedGroups>`, and `core/src/test/resources/junit-platform.properties`
-sets `junit.jupiter.execution.parallel.enabled = false` plus a 60 s timeout per test and per testable
-method. Do not add a test that depends on execution order.
-
-## Running the Java suite
-
-```bash
-# whole core module (offline, the normal loop)
-mvn -o -B -ntp -pl core test
-
-# one class
-mvn -o -B -ntp -pl core test -Dtest=ReadModelsAemContextTest
-
-# one method
-mvn -o -B -ntp -pl core test -Dtest=QueueCsvServletHarnessTest#theCsvServletResolvesByResourceTypeAndWritesTheGoldenBody
-
-# one package
-mvn -o -B -ntp -pl core test -Dtest='io.github.rohithv16.aem.jobmanager.audit.*Test'
-
-# the coverage gate (bound to package, which is what Cloud Manager runs)
-mvn -o -B -ntp -pl core package
-```
+Surefire enforces the determinism contract from the root `pom.xml`: the test JVM carries
+`-Duser.language=en -Duser.country=US -Duser.timezone=UTC -Dfile.encoding=UTF-8`, excludes the
+`quarantine` group, and `core/src/test/resources/junit-platform.properties` disables parallel
+execution and sets a 60 s timeout per test and per testable method. Do not add a test that depends on
+execution order.
 
 The Maven enforcer requires Maven ≥ 3.9.0 and Java ≥ 21 (`requireJavaVersion [21,)`), and the
-bytecode target is 21 (`maven.compiler.release`). Set `JAVA_HOME` to a JDK 21 or newer before
-blaming the build.
+bytecode target is 21 (`maven.compiler.release`).
 
 ### Quarantine
 
 A flaky test is tagged `@Tag("quarantine")` and excluded from the PR run. The tag carries an owner and
-an expiry in the javadoc above the class — `QuarantineMechanismTest` is the reference shape.
-
-```bash
-mvn -o -B -ntp -pl core test -Pquarantine   # runs only the quarantined group, rerunFailingTestsCount=1
-bash scripts/quarantine-list.sh             # prints the current list; exit code stays 0 (listing is not a gate)
-```
-
-Verified today: `-Pquarantine` runs exactly one test (`QuarantineMechanismTest`), and
-`scripts/quarantine-list.sh` reports `Total: 1`. Promotion rule: green under `-Pquarantine` for 10
+an expiry in the javadoc above the class — `QuarantineMechanismTest` is the reference shape. The
+release gate lists the quarantined group. Promotion rule: green in the quarantine run for 10
 consecutive days, then drop the tag.
 
 ## Coverage
@@ -234,14 +121,13 @@ Two ratchets, both measured values rounded down, both failing on regression rath
 
 `core/pom.xml`, execution `coverage-ratchet`, scoped to `service/**` and `util/**` only:
 
-| Counter | Floor | Measured now |
-| --- | --- | --- |
-| `INSTRUCTION` | `0.95` | 96.67 % (19 232 / 19 895) |
-| `BRANCH` | `0.84` | 85.61 % (2 231 / 2 606) |
+| Counter | Floor |
+| --- | --- |
+| `INSTRUCTION` | `0.95` |
+| `BRANCH` | `0.84` |
 
-The whole-bundle instruction ratio is 94.46 % — lower because the exporters, servlets and models are
-not in the gate's `includes`. It is bound to `package`, not `verify`, because Cloud Manager runs
-`package`. `mvn -o -B -ntp -pl core package` prints `All coverage checks have been met.`
+The whole-bundle instruction ratio is lower because the exporters, servlets and models are not in the
+gate's `includes`. It is bound to `package`, not `verify`, because Cloud Manager runs `package`.
 
 ### Frontend — Vitest thresholds
 
@@ -252,145 +138,80 @@ not in the gate's `includes`. It is bound to `package`, not `verify`, because Cl
 thresholds: { lines: 98, branches: 90, functions: 96, statements: 96 }
 ```
 
-Recorded in the config comment (measured 2026-12-15): lines 98.01 %, branches 90.44 %, functions
-96.94 %, statements 96.21 % — all above the floor, and the branches figure is the tight one (opt for
-the false arm of a guard and the `catch` of a `try` before hunting for an uncovered line).
+The branches figure is the tight one: opt for the false arm of a guard and the `catch` of a `try`
+before hunting for an uncovered line.
 
 ### Why `lcov` must stay in the reporter list
 
-`vitest.config.ts` emits `['text', 'json-summary', 'html', 'lcov']` and the comment says why: `lcov`
-is what the Sonar scripts feed to the server. `scripts/sonar.sh` refuses to run without
-`ui.frontend/coverage/lcov.info` (and `core/target/site/jacoco/jacoco.xml`), and passes both as
-absolute paths because Sonar treats this repository as multi-module and would otherwise resolve them
-relative to each module. Removing `lcov` from the reporter list breaks the local scan before it
-starts.
+`vitest.config.ts` emits `['text', 'json-summary', 'html', 'lcov']`. `lcov` is what the Sonar scripts
+feed to the server; `scripts/sonar.sh` refuses to run without `ui.frontend/coverage/lcov.info` (and
+`core/target/site/jacoco/jacoco.xml`), and passes both as absolute paths because Sonar treats this
+repository as multi-module and would otherwise resolve them relative to each module.
 
 ## The frontend suite
 
-`ui.frontend/src/test/setup.ts` is one line: `import '@testing-library/jest-dom/vitest';`
-(`setupFiles` in `vitest.config.ts`). `globals: true` is on, but test files still import
-`describe/it/expect/vi` from `vitest` — keep doing that.
+`ui.frontend/src/test/setup.ts` is one line: `import '@testing-library/jest-dom/vitest';`.
+`globals: true` is on, but test files still import `describe/it/expect/vi` from `vitest` — keep doing
+that.
 
-### Shared fixtures
+### Shared fixtures and the client mock
 
-`src/test/fixtures.ts` exports exactly two things, both used across suites:
+`src/test/fixtures.ts` exports `capabilities` and `job(index, over)`. `job(index, over)` returns a
+terminal failure with the actions an operator can take on it (`allowedActions: ['RETRY', 'REQUEUE',
+'REMOVE']`) and merges `over` last, so a suite states only the fields its case is about. The file
+exists because four suites used to carry four copies of `capabilities` and two carried `job()`.
 
-```ts
-export const capabilities = { role: 'admin' as const, canView: true, /* ... */ writable: true };
-export function job(index: number, over: Partial<Job> = {}): Job
-```
-
-`job(index, over)` returns a terminal failure with the actions an operator can take on it
-(`allowedActions: ['RETRY', 'REQUEUE', 'REMOVE']`) and merges `over` last, so a suite states only the
-fields its case is about. The file exists because four suites used to carry four copies of
-`capabilities` and two carried `job()` — a new required field on `Job` then had to be added in four
-places.
-
-### The shared client mock, and why the factory is async
-
-```ts
-// src/test/apiClientMock.ts
-export function apiClientMock(options: ApiClientMockOptions = {}) { /* 24 keys, all vi.fn() */ }
-```
-
-```ts
-// in every suite that renders a component
-vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock());
-// with overrides:
-vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/api' }));
-```
-
-`vi.mock` factories are **hoisted above the imports**, so the factory cannot close over a normal
-import — it has to `await import(...)` the shared module itself. That is the whole reason for the
-async form; writing `vi.mock('../api/client', () => apiClientMock())` fails with an uninitialised
-binding. The options exist because three suites need a different `apiBase`, two need a fixed
-`auditCsvUrl`, and the bulk-action suites pin `newRequestId`.
-
-Mock at the client boundary, never at the hook boundary: `hooks.test.tsx` and the page suites keep the
-real TanStack Query cache, so what the test proves is the query behaviour (polling, invalidation,
-cursor reset) and not a stub of it.
+`src/test/apiClientMock.ts` exports `apiClientMock(options)` with every client function stubbed by
+`vi.fn()`. `vi.mock` factories are **hoisted above the imports**, so the factory has to
+`await import(...)` the shared module itself; writing the factory synchronously fails with an
+uninitialised binding. Mock at the client boundary, never at the hook boundary: `hooks.test.tsx` and
+the page suites keep the real TanStack Query cache, so what the test proves is the query behaviour
+(polling, invalidation, cursor reset) and not a stub of it.
 
 ### Rendering pattern
 
-```tsx
-const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
-```
+Create a `QueryClient` with `defaultOptions.queries.retry = false`, wrap the UI in
+`QueryClientProvider`, and render. `shell.test.tsx` mounts `App` whole (Header → JobsPage → table →
+detail → audit → about) and is the only test that proves the parts compose: one URL selects the tab
+and the job, and the filters arrive from console state. Component suites (`jobsPage.test.tsx`,
+`jobDetail.test.tsx`, `filters.test.tsx`, ...) mount one component with the props `App` would pass.
 
-`shell.test.tsx` mounts `App` whole (Header → JobsPage → table → detail → audit → about) and is the
-only test that proves the parts compose: one URL selects the tab and the job, and the filters arrive
-from console state. Component suites (`jobsPage.test.tsx`, `jobDetail.test.tsx`, `filters.test.tsx`, ...) mount
-one component with the props `App` would pass.
-
-`src/lib/*` modules are tested directly, one co-located `*.test.ts` per module
-(`route.test.ts`, `views.test.ts`, `columns.test.ts`, `actions.test.ts`, ...). `query.ts` and
-`storage.ts` have no file of their own; they are exercised through `consoleState.test.ts`,
-`urlState.test.ts` and `views.test.ts`.
-
-### Commands
-
-```bash
-npm test                 # vitest run
-npm run test:coverage    # vitest run --coverage, enforces the four thresholds
-npm run test:ui          # vitest watch
-npm run typecheck        # tsc --noEmit --pretty false
-```
+`src/lib/*` modules are tested directly, one co-located `*.test.ts` per module (`route.test.ts`,
+`views.test.ts`, `columns.test.ts`, `actions.test.ts`, ...). `query.ts` and `storage.ts` are
+exercised through `consoleState.test.ts`, `urlState.test.ts` and `views.test.ts`.
 
 ### Playwright
 
 Five projects in `playwright.config.ts`; each runs only what its environment can answer:
 
-| Project | Test match | Needs | Command |
-| --- | --- | --- | --- |
-| `mock` | `e2e/mock/*.spec.ts` (console, axe, visual) | Vite dev server; `?mock=1` serves `src/api/mock.ts` — **no AEM** | `npm run e2e:mock` (runs in CI) |
-| `normal` | `console`, `axe` | a real instance with the `all` package | `npm run e2e` |
-| `api` | `api.spec.ts` | the real instance's HTTP API (no browser) | `npm run e2e` |
-| `visual` | `visual.spec.ts` | the real instance + committed baselines | `npm run e2e` |
-| `webkit` | same as `normal`, `Desktop Safari` | WebKit browser installed | `npm run e2e` |
+| Project | Test match | Needs |
+| --- | --- | --- |
+| `mock` | `e2e/mock/*.spec.ts` (console, axe, visual) | Vite dev server; `?mock=1` serves `src/api/mock.ts` — **no AEM**; runs in CI |
+| `normal` | `console`, `axe` | a real instance with the `all` package |
+| `api` | `api.spec.ts` | the real instance's HTTP API (no browser) |
+| `visual` | `visual.spec.ts` | the real instance + committed baselines |
+| `webkit` | same as `normal`, `Desktop Safari` | WebKit browser installed |
 
-```bash
-npm run e2e                                                   # everything: mock + normal + api + visual + webkit
-npm run e2e:mock                                              # hermetic subset only; what CI runs
-npm run e2e:update                                            # rewrite visual baselines (review the PNGs)
-npm run e2e:report                                            # open the last HTML report
-
-# One project / tag at a time, via Playwright's own flags:
-npx playwright test --project=normal                          # or api / visual / webkit / mock
-npx playwright test --grep @smoke                             # or @a11y / @visual
-npx playwright test --project=visual --repeat-each=3          # flake check
-```
-
-The `mock` project is hermetic: Playwright starts Vite (`npm run dev -- --port 5173 --strictPort`,
-`reuseExistingServer: true`) — but only for runs that include the project (`AJM_E2E_MOCK=1`, set by
-`e2e`/`e2e:mock`, or `--project=mock` / `--project mock` / a positional `e2e/mock/...` path on
-the command line); live runs never boot Vite. The mock project runs fully parallel (no shared
-server state); the live projects keep `workers: 1`. The dev
-server is load-bearing, not a convenience: `?mock=1` requires `import.meta.env.DEV`, so a production
-preview would disable the mock branch. CI runs it in `.github/workflows/e2e-mock.yml` (every PR and
-push to `main`), after installing Chromium with `npx playwright install --with-deps chromium`. The
-mock project carries its own axe and visual specs (`e2e/mock/axe.spec.ts`, `e2e/mock/visual.spec.ts`)
-on the deterministic fixtures, so accessibility and layout regressions gate without an instance; the
-mock visual baselines are named `*-mock.png` and platform-suffixed like the live ones. The workflow
-excludes `@visual` until the `-mock-linux` baselines are generated on ubuntu and committed.
+The `mock` project is hermetic: Playwright starts Vite with `?mock=1` (which requires
+`import.meta.env.DEV`, so a production preview disables it), runs fully parallel, and never boots
+Vite for the live projects. CI runs it in `.github/workflows/e2e-mock.yml` on every pull request and
+push to `main`; it carries its own axe and visual specs on deterministic fixtures, excluding
+`@visual` until the `-mock-linux` baselines are committed.
 
 The live projects read `AJM_E2E_BASE_URL`, `AJM_E2E_USER`, `AJM_E2E_PASS` (default `admin`),
-authenticate with basic auth because AEM answers an unauthenticated HTML request with a login page
-rather than a 401 (token/IMS environments can replace the header via `AJM_E2E_AUTH_HEADER`), and
-need the `all` package installed. They **fail fast instead of skipping**:
-`requireLiveInstance` and `requireJob` in `e2e/support.ts` throw a message (no instance, no jobs)
-rather than reporting a green test that ran nothing. Visual snapshots compare with
-`maxDiffPixelRatio: 0.002` and `threshold: 0.2`, freeze animations/caret, and are OS- and
-project-suffixed (`<name>-visual-darwin.png` / `-linux.png`) — never copy a PNG across platforms,
-regenerate it there with `npm run e2e:update`.
+authenticate with basic auth (or `AJM_E2E_AUTH_HEADER` for token/IMS environments), and need the
+`all` package installed. They **fail fast instead of skipping**: `requireLiveInstance` and
+`requireJob` in `e2e/support.ts` throw rather than report a green test that ran nothing. Visual
+snapshots use `maxDiffPixelRatio: 0.002` and `threshold: 0.2`, freeze animations/caret, and are
+OS-suffixed (`-visual-darwin.png` / `-linux.png`) — regenerate on each platform.
 
 ### Clientlib freshness
 
 The generated clientlib (`js/`, `css/`, `js.txt`, `css.txt` under
 `ui.apps/.../clientlibs/jobmanager-dashboard`) is gitignored and rebuilt on every Maven build:
-`ui.frontend` runs `npm run build`, which writes the bundle through
+`ui.frontend` runs the frontend build, which writes the bundle through
 `ui.frontend/scripts/publish-clientlib.mjs` before `ui.apps` is packaged. Only the hand-written
-`.content.xml` is tracked, so there is no committed copy that can go stale; a local `npm run build`
-produces the same files.
+`.content.xml` is tracked, so there is no committed copy that can go stale.
 
 ## The DTO contract loop
 
@@ -403,7 +224,7 @@ core/src/test/resources/contract/dto-contract.json
    └── ui.frontend/src/test/dtoContract.test.ts                  (parses types.ts with the TS compiler)
 ```
 
-Shape of the fixture (real entries):
+Shape of the fixture:
 
 ```json
 {
@@ -433,19 +254,17 @@ Shape of the fixture (real entries):
 
 ### Worked example: add a field to `Topic`
 
-1. **Java record** — `JobDtos.java`:
-   `public record Topic(String topic, String label, String vendorId, String description) { }`
-2. **Fixture** — the `Topic` entry's `fields` becomes
-   `["topic", "label", "vendorId", "description"]`, appended in the same position as the record
+1. **Java record** — `JobDtos.java`: add the component to `public record Topic(...)`.
+2. **Fixture** — the `Topic` entry's `fields` gains the name in the same position as the record
    component.
-3. **TypeScript** — the `Topic` interface in `src/api/types.ts` gets `description?: string;`.
+3. **TypeScript** — the `Topic` interface in `src/api/types.ts` gets the field (`description?: string;`
+   if optional).
 4. **Producers** — whatever builds the DTO (`JobMapper`, a model, the servlet) now has to supply the
    value; the compiler points at every call site.
-5. **Tests** — `mvn -o -B -ntp -pl core test -Dtest=DtoContractTest` and
-   `npx vitest run src/test/dtoContract.test.ts`.
+5. **Contract tests** — `DtoContractTest` and `dtoContract.test.ts` both run in CI.
 
-Order of failure is the point: skip step 1 and the TypeScript test fails; skip step 2 and the Java test
-fails first (the Java message names `dto-contract.json` and the DTO); skip step 3 and
+Order of failure is the point: skip step 1 and the TypeScript test fails; skip step 2 and the Java
+test fails first (the Java message names `dto-contract.json` and the DTO); skip step 3 and
 `dtoContract.test.ts` fails with the two field lists diffed. A brand-new record additionally needs to
 be classified in `dtos` or `excluded` before either build goes green.
 

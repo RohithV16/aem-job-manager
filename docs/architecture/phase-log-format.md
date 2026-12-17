@@ -44,7 +44,7 @@ Phase <number><separator><text>
 | `<text>` | Everything after the separator, trimmed. May be empty |
 
 The number is the card's identity. Two lines with the same number are **one** card and the later line
-wins — so writing the same stage twice shows its latest state, not two cards.
+wins — writing the same stage twice shows its latest state, not two cards.
 
 ### Accepted
 
@@ -104,7 +104,7 @@ The class ships in the bundle's exported `api` package, so it is an ordinary com
 <dependency>
   <groupId>io.github.rohithv16</groupId>
   <artifactId>aem-job-manager.core</artifactId>
-  <version>1.0.10</version>
+  <version>1.0.2</version>
   <scope>provided</scope>
 </dependency>
 ```
@@ -121,7 +121,7 @@ directly. Two ways out:
 
 1. Compile against the Sling Event API (`org.apache.sling:org.apache.sling.event`, `provided`) so the
    method is visible, or
-2. Reach it reflectively, as the demo bundle does:
+2. Reach it reflectively:
 
 ```java
 private static final Method LOG = findLog();   // JobExecutionContext.class.getMethod("log", String.class, Object[].class)
@@ -142,10 +142,7 @@ Whichever route, keep the fallback: on an instance without the method the job mu
 
 ## Verifying
 
-```bash
-curl -u admin:admin \
-  "http://localhost:4502/apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=<job>&includeDetails=true"
-```
+Call `GET …/api/detail.model.json?id=<job>&includeDetails=true`:
 
 ```json
 "progressLog": [
