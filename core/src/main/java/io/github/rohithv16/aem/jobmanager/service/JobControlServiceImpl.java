@@ -23,7 +23,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -985,7 +984,7 @@ public class JobControlServiceImpl implements JobControlService {
     /**
      * P6-02: carries the request's correlation id (and the client idempotency key, when one was
      * sent) into every action audit row. Reads already carried it through
-     * {@code ApiSupport.record}; action rows are exactly the ones an operator correlates during an
+     * {@code ApiSupport.recordAudit}; action rows are exactly the ones an operator correlates during an
      * incident, and they used to show no Request value at all.
      */
     private static void withRequest(Map<String, String> metadata, AuditContext context) {

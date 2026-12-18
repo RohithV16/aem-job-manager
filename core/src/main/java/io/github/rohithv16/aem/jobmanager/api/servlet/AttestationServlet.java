@@ -60,13 +60,13 @@ public class AttestationServlet extends ApiServlet {
     private static final int LAST_ACTIVITY_DAYS = 30;
 
     @Reference
-    private ConsoleContext context;
+    private transient ConsoleContext context;
 
     @Reference
-    private RoleResolver roleResolver;
+    private transient RoleResolver roleResolver;
 
     @Reference
-    private AuditService auditService;
+    private transient AuditService auditService;
 
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
@@ -177,12 +177,10 @@ public class AttestationServlet extends ApiServlet {
                     if (seenUsers.add(user.getID())) {
                         users.add(user.getID());
                     }
-                } else if (member instanceof Group child) {
-                    if (seenGroups.add(child.getID())) {
-                        nested.add(child.getID());
-                        collectMembers(userManager, child.getID(), seenUsers, seenGroups, users,
-                                nested, depth + 1);
-                    }
+                } else if (member instanceof Group child && seenGroups.add(child.getID())) {
+                    nested.add(child.getID());
+                    collectMembers(userManager, child.getID(), seenUsers, seenGroups, users,
+                            nested, depth + 1);
                 }
             }
         } catch (Exception exception) {

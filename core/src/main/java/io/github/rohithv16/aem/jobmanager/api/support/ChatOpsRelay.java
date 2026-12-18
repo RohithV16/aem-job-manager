@@ -120,19 +120,27 @@ public interface ChatOpsRelay {
     Delivery afterOperation(String action, String actor, String role, String reason,
                              String summary, List<Item> items, String consoleUrl);
 
-    /** Same as {@link #afterOperation(String, String, String, String, String, List, String)}
-     * with the request correlation id included in the redacted details. */
-    default Delivery afterOperation(String action, String actor, String role, String reason,
-                                    String summary, List<Item> items, String consoleUrl,
-                                    String requestId) {
-        return afterOperation(action, actor, role, reason, summary, items, consoleUrl);
+    /**
+     * Parameters for an operation summary that includes its request correlation id.
+     * This avoids a parameter-heavy overload while preserving request correlation details.
+     */
+    record OperationParameters(String action, String actor, String role, String reason,
+                               String summary, List<Item> items, String consoleUrl,
+                               String requestId) {
+    }
+
+    /** Posts an operation summary with correlation details supplied as a single parameter record. */
+    default Delivery afterOperation(OperationParameters parameters) {
+        java.util.Objects.requireNonNull(parameters, "parameters");
+        return afterOperation(parameters.action(), parameters.actor(), parameters.role(),
+                parameters.reason(), parameters.summary(), parameters.items(), parameters.consoleUrl());
     }
 
     /**
      * Posts an immediate failure notification for a newly quarantined job failure, with a redacted
      * `.txt` log attachment built from the quarantine record. Must never throw.
      */
-    Delivery afterJobFailure(JobDtos.QuarantineRecord record, String consoleUrl);
+    Delivery afterJobFailure(JobDtos.QuarantineRecord quarantineRecord, String consoleUrl);
 
     /**
      * Posts one batched digest of newly succeeded jobs produced by the cron task. Must never throw.

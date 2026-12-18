@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -18,7 +19,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -118,7 +118,6 @@ class SuccessDigestSchedulerTest {
                 .thenReturn(List.of(existing));
         SuccessDigestScheduler scheduler = new SuccessDigestScheduler();
         inject(scheduler, "jobManager", jobManager);
-        JobManagerSettings settings = mock(JobManagerSettings.class);
 
         scheduler.deactivate();
 
@@ -178,8 +177,8 @@ class SuccessDigestSchedulerTest {
             throw new AssertionError(exception);
         }
 
-        scheduler.activate();
-        scheduler.deactivate();
+        assertDoesNotThrow(scheduler::activate);
+        assertDoesNotThrow(scheduler::deactivate);
     }
 
     @Test
@@ -230,7 +229,7 @@ class SuccessDigestSchedulerTest {
     }
 
     private static void stubScheduling(JobManager jobManager, List<String> crons,
-                                       List<ScheduledJobInfo> schedules) throws Exception {
+                                       List<ScheduledJobInfo> schedules) {
         JobBuilder builder = mock(JobBuilder.class);
         JobBuilder.ScheduleBuilder schedule = mock(JobBuilder.ScheduleBuilder.class);
         when(jobManager.createJob(SuccessDigestJobConsumer.JOB_TOPIC)).thenReturn(builder);

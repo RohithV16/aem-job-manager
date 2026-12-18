@@ -109,9 +109,9 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 
 /** Every overlay that owns the keyboard: console dialogs, the job popup, the palette and Coral. */
 export const MODAL_SELECTOR = [
-  '.ajm-modal[role="dialog"][aria-modal="true"]',
-  '.ajm-dialog__panel[role="dialog"][aria-modal="true"]',
-  '[role="dialog"][aria-modal="true"][data-ajm-palette]',
+  '.ajm-modal:is(dialog[open], [role="dialog"])[aria-modal="true"]',
+  '.ajm-dialog__panel:is(dialog[open], [role="dialog"])[aria-modal="true"]',
+  ':is(dialog[open], [role="dialog"])[aria-modal="true"][data-ajm-palette]',
   'coral-dialog[open]',
 ].join(', ');
 
@@ -132,8 +132,8 @@ export function dialogIsOpen(root: ParentNode = document, except?: Element | nul
  */
 export function paletteBlockingDialogIsOpen(root: ParentNode = document): boolean {
   return Boolean(root.querySelector([
-    '.ajm-modal[role="dialog"][aria-modal="true"]',
-    '[role="dialog"][aria-modal="true"][data-ajm-palette]',
+    '.ajm-modal:is(dialog[open], [role="dialog"])[aria-modal="true"]',
+    ':is(dialog[open], [role="dialog"])[aria-modal="true"][data-ajm-palette]',
     'coral-dialog[open]',
   ].join(', ')));
 }

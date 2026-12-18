@@ -2,6 +2,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 
 import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import org.apache.jackrabbit.JcrConstants;
 import org.apache.sling.api.resource.ModifiableValueMap;
@@ -38,7 +39,7 @@ public class SuccessDigestJobConsumer implements JobConsumer {
     public static final String JOB_TOPIC = "io.github.rohithv16.aem.jobmanager.success-digest";
 
     private static final Logger LOG = LoggerFactory.getLogger(SuccessDigestJobConsumer.class);
-    private static final String CURSOR_PATH = "/var/aem-job-manager/notify/success-cursor";
+    private static final String CURSOR_PATH = AemRepositoryPaths.SUCCESS_CURSOR_PATH;
     private static final String KEY_LAST_RUN = "lastRun";
     private static final int INITIAL_QUERY_LIMIT = 100;
     private static final int MAX_QUERY_LIMIT = 5000;
@@ -71,15 +72,37 @@ public class SuccessDigestJobConsumer implements JobConsumer {
     }
 
     private void processDigest() {
-        String cron = settings == null ? null : settings.relaySuccessCron();
-        if (cron == null || cron.isBlank() || !JobManagerSettings.validCron(cron)) {
-            return;
-        }
-        if (!settings.relayEnabled() || !settings.relayNotifySuccesses()) {
+        if (!digestEnabled()) {
             return;
         }
         long queryStart = System.currentTimeMillis();
         long cursor = cursor(queryStart);
+        List<Job> fresh = freshJobs(querySuccessfulJobs(), cursor, queryStart);
+        fresh.sort(Comparator.comparingLong(SuccessDigestJobConsumer::finishedMillis));
+        if (capJobs(fresh)) {
+            // The query returns newest first, so keep the newest ceiling jobs and advance the
+            // cursor; the previous "hold the cursor" approach re-sent the same batch forever.
+            LOG.warn("Success digest reached the {}-job scan ceiling; the {} oldest succeeded "
+                    + "jobs since the last cursor are omitted. Use a more frequent "
+                    + "relaySuccessCron to report them.", MAX_QUERY_LIMIT, MAX_QUERY_LIMIT + 1);
+        }
+        List<ChatOpsRelay.Item> items = buildDigestItems(fresh);
+        if (items.isEmpty()) {
+            storeCursor(queryStart);
+            return;
+        }
+        sendDigest(items, queryStart);
+    }
+
+    private boolean digestEnabled() {
+        String cron = settings == null ? null : settings.relaySuccessCron();
+        if (cron == null || cron.isBlank() || !JobManagerSettings.validCron(cron)) {
+            return false;
+        }
+        return settings.relayEnabled() && settings.relayNotifySuccesses();
+    }
+
+    private Collection<Job> querySuccessfulJobs() {
         int maxQuery = MAX_QUERY_LIMIT + 1;
         int limit = INITIAL_QUERY_LIMIT;
         Collection<Job> found;
@@ -91,37 +114,45 @@ public class SuccessDigestJobConsumer implements JobConsumer {
             }
             limit = Math.min(maxQuery, limit * 2);
         }
+        return found;
+    }
+
+    private List<Job> freshJobs(Collection<Job> found, long cursor, long queryStart) {
         List<Job> fresh = new ArrayList<>();
         if (found != null) {
             for (Job job : found) {
-                if (job == null || job.getId() == null || JOB_TOPIC.equals(job.getTopic())) {
-                    continue;
-                }
-                long finished = finishedMillis(job);
-                if (finished > cursor && finished <= queryStart) {
-                    fresh.add(job);
+                if (job != null && job.getId() != null && !JOB_TOPIC.equals(job.getTopic())) {
+                    long finished = finishedMillis(job);
+                    if (finished > cursor && finished <= queryStart) {
+                        fresh.add(job);
+                    }
                 }
             }
         }
-        fresh.sort(Comparator.comparingLong(SuccessDigestJobConsumer::finishedMillis));
-        boolean truncated = fresh.size() > MAX_QUERY_LIMIT;
-        if (truncated) {
-            // The query returns newest first, so keep the newest ceiling jobs and advance the
-            // cursor; the previous "hold the cursor" approach re-sent the same batch forever.
-            fresh = new ArrayList<>(fresh.subList(fresh.size() - MAX_QUERY_LIMIT, fresh.size()));
-            LOG.warn("Success digest reached the {}-job scan ceiling; the {} oldest succeeded "
-                    + "jobs since the last cursor are omitted. Use a more frequent "
-                    + "relaySuccessCron to report them.", MAX_QUERY_LIMIT, MAX_QUERY_LIMIT + 1);
+        return fresh;
+    }
+
+    private boolean capJobs(List<Job> fresh) {
+        if (fresh.size() <= MAX_QUERY_LIMIT) {
+            return false;
         }
+        List<Job> capped = new ArrayList<>(
+                fresh.subList(fresh.size() - MAX_QUERY_LIMIT, fresh.size()));
+        fresh.clear();
+        fresh.addAll(capped);
+        return true;
+    }
+
+    private List<ChatOpsRelay.Item> buildDigestItems(List<Job> fresh) {
         List<ChatOpsRelay.Item> items = new ArrayList<>();
         for (Job job : fresh) {
             items.add(new ChatOpsRelay.Item(job.getId(), job.getTopic(), "SUCCEEDED",
                     digestMessage(job)));
         }
-        if (items.isEmpty()) {
-            storeCursor(queryStart);
-            return;
-        }
+        return items;
+    }
+
+    private void sendDigest(List<ChatOpsRelay.Item> items, long queryStart) {
         ChatOpsRelay.Delivery delivery = relay.afterSuccessDigest(items, settings.relayConsoleUrl());
         boolean queued = delivery != null && delivery.outcome() == ChatOpsRelay.Outcome.QUEUED;
         if (queued) {

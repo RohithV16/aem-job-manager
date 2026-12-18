@@ -40,13 +40,13 @@ public class QueueCsvServlet extends ApiServlet {
     };
 
     @Reference
-    private ConsoleContext context;
+    private transient ConsoleContext context;
 
     @Reference
-    private QueueHealthService queues;
+    private transient QueueHealthService queues;
 
     @Reference
-    private TopicCatalog catalog;
+    private transient TopicCatalog catalog;
 
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)

@@ -16,17 +16,37 @@ public record JobQuery(String scope, Set<String> topics, Set<String> states, Set
                        String fingerprint) {
 
     public JobQuery {
-        topics = topics == null ? Set.of() : Set.copyOf(topics);
-        states = states == null ? Set.of() : Set.copyOf(states);
-        rawStates = rawStates == null ? Set.of() : Set.copyOf(rawStates);
-        scope = scope == null || scope.isBlank() ? "custom" : scope.trim();
-        search = search == null ? "" : search.trim();
-        sort = sort == null || sort.isBlank() ? "created" : sort.trim();
-        order = order == null || order.isBlank() ? "desc" : order.trim();
+        topics = copySet(topics);
+        states = copySet(states);
+        rawStates = copySet(rawStates);
+        scope = normalizeScope(scope);
+        search = normalizeSearch(search);
+        sort = normalizeDefault(sort, "created");
+        order = normalizeDefault(order, "desc");
         limit = Math.max(1, limit);
-        cursor = cursor == null || cursor.isBlank() ? null : cursor.trim();
-        group = group == null || group.isBlank() ? null : group.trim();
-        fingerprint = fingerprint == null || fingerprint.isBlank() ? null : fingerprint.trim();
+        cursor = normalizeOptional(cursor);
+        group = normalizeOptional(group);
+        fingerprint = normalizeOptional(fingerprint);
+    }
+
+    private static Set<String> copySet(Set<String> values) {
+        return values == null ? Set.of() : Set.copyOf(values);
+    }
+
+    private static String normalizeScope(String value) {
+        return value == null || value.isBlank() ? "custom" : value.trim();
+    }
+
+    private static String normalizeSearch(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static String normalizeDefault(String value, String defaultValue) {
+        return value == null || value.isBlank() ? defaultValue : value.trim();
+    }
+
+    private static String normalizeOptional(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     /** Backwards-compatible shape for callers that predate grouping. */

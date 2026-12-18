@@ -71,14 +71,14 @@ describe('opening and closing', () => {
     // fixed overlay into a box inside the panel. The portal target is the body now.
     host.remove();
     renderPalette();
-    expect(document.body.querySelector('[role="dialog"][aria-label="Command palette"]')).not.toBeNull();
+    expect(document.body.querySelector('dialog[aria-label="Command palette"]')).not.toBeNull();
   });
 
   it('keeps the console token scope on the portal so the theme applies', () => {
     renderPalette();
     const wrapper = document.body.querySelector('.ajm-portal');
     expect(wrapper).not.toBeNull();
-    expect(wrapper?.querySelector('[role="dialog"][aria-label="Command palette"]')).not.toBeNull();
+    expect(wrapper?.querySelector('dialog[aria-label="Command palette"]')).not.toBeNull();
     expect(document.body.contains(screen.getByRole('combobox'))).toBe(true);
   });
 

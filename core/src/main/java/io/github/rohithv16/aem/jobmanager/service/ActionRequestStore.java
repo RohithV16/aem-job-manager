@@ -1,6 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
 
 import java.util.Set;
 
@@ -22,7 +23,7 @@ import java.util.Set;
  */
 public interface ActionRequestStore {
 
-    String BASE_PATH = "/var/aem-job-manager/requests";
+    String BASE_PATH = AemRepositoryPaths.REQUESTS_PATH;
 
     /** {@code COMPLETED} carries a replayable response; {@code IN_PROGRESS} is a concurrent claim. */
     String STATUS_IN_PROGRESS = "IN_PROGRESS";

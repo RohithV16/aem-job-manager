@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Play, Plus, Trash2, X } from 'lucide-react';
 import type { Meta } from '../api/types';
 import {
@@ -55,6 +56,31 @@ function blankRow(): ParamRow {
   };
 }
 
+function triggerRefusal(meta: Meta): string | null {
+  const capabilities = meta.capabilities;
+  const permitted = (capabilities.role === 'operator' || capabilities.role === 'admin')
+    && capabilities.writable === true;
+  if (permitted) return null;
+  if (capabilities.writable === false) {
+    return 'The console is in read-only mode, so a job cannot be triggered here.';
+  }
+  return 'Triggering a job requires the operator role.';
+}
+
+function templateLoadHint(error: unknown): string {
+  if (error instanceof ApiError && error.code === 'NO_SUCCESSFUL_JOB') {
+    return 'No successful job on this topic yet — enter parameters manually.';
+  }
+  if (error instanceof Error) return error.message;
+  return 'Last successful job could not be loaded.';
+}
+
+function submissionParamValue(row: Readonly<ParamRow>): string | number | boolean {
+  if (row.type === 'number') return Number(row.value);
+  if (row.type === 'boolean') return row.value === 'true';
+  return row.value;
+}
+
 /**
  * The Trigger dashboard (#13): a standalone page pinned in the sidebar like Jobs — never a
  * panel inside a job's detail view. Pick a catalog topic, type parameters (or prefill them
@@ -66,21 +92,17 @@ export function TriggerJobPage({
   notify,
   templateJobId,
   onOpenJob,
-}: {
+}: Readonly<{
   meta: Meta;
   notify: Notify;
   /** A job handed over from its detail page ("Trigger new job with same params"). */
   templateJobId?: string | null;
   onOpenJob: (jobId: string) => void;
-}) {
+}>) {
   const capabilities = meta.capabilities;
   const permitted = (capabilities.role === 'operator' || capabilities.role === 'admin')
     && capabilities.writable === true;
-  const refusal = !permitted
-    ? capabilities.writable === false
-      ? 'The console is in read-only mode, so a job cannot be triggered here.'
-      : 'Triggering a job requires the operator role.'
-    : null;
+  const refusal = triggerRefusal(meta);
 
   const topics = useMemo(() => {
     const prefixes = capabilities.topicPrefixes;
@@ -157,9 +179,7 @@ export function TriggerJobPage({
       applyTemplate(template, `Prefilled from last successful job ${shortId(template.jobId)}.`);
     } catch (error) {
       if (loadSequence.current !== sequence) return;
-      setPrefillHint(error instanceof ApiError && error.code === 'NO_SUCCESSFUL_JOB'
-        ? 'No successful job on this topic yet — enter parameters manually.'
-        : error instanceof Error ? error.message : 'Last successful job could not be loaded.');
+      setPrefillHint(templateLoadHint(error));
     } finally {
       if (loadSequence.current === sequence) setTemplateBusy(false);
     }
@@ -268,7 +288,7 @@ export function TriggerJobPage({
       const key = row.key.trim();
       // A template row the operator renamed keeps its server key unless it is removed too.
       if (row.originalKey && row.originalKey !== key) removals.add(row.originalKey);
-      params[key] = row.type === 'number' ? Number(row.value) : row.type === 'boolean' ? row.value === 'true' : row.value;
+      params[key] = submissionParamValue(row);
     });
     trigger.mutate(
       {
@@ -305,9 +325,9 @@ export function TriggerJobPage({
       </div>
 
       {refusal ? (
-        <div className="ajm-banner ajm-banner--warning" role="status" data-trigger-refusal="">
+        <output className="ajm-banner ajm-banner--warning" data-trigger-refusal="">
           <div>{refusal}</div>
-        </div>
+        </output>
       ) : null}
 
       <form
@@ -337,10 +357,10 @@ export function TriggerJobPage({
               <small className="ajm-muted">No topics are in scope for this role on this instance.</small>
             ) : null}
             {prefillHint ? (
-              <small className="ajm-muted" role="status">{prefillHint}</small>
+              <output className="ajm-muted">{prefillHint}</output>
             ) : null}
             {pendingPrefillTopic ? (
-              <span className="ajm-trigger__prefill-prompt" role="status">
+              <output className="ajm-trigger__prefill-prompt">
                 Load parameters from the last successful job on this topic?
                 {' '}
                 <button
@@ -358,7 +378,7 @@ export function TriggerJobPage({
                 >
                   Keep mine
                 </button>
-              </span>
+              </output>
             ) : null}
 
             <h2>Start from an existing job</h2>
@@ -389,10 +409,10 @@ export function TriggerJobPage({
               ) : null}
             </div>
             {templateOmitted ? (
-              <p className="ajm-muted" role="status">
+              <output className="ajm-muted ajm-trigger__template-omitted">
                 Some template parameters were omitted from the display by the size cap and will be
                 carried over unchanged unless removed by name.
-              </p>
+              </output>
             ) : null}
           </section>
 
@@ -407,6 +427,54 @@ export function TriggerJobPage({
                   // Redacted and truncated template values are display-only: editing their name,
                   // type or text before "Replace" would submit the hidden/cut string as the value.
                   const protectedRow = (row.redacted || row.truncated) && !row.dirty;
+                  let valueControl: ReactNode = null;
+                  if (protectedRow) {
+                    valueControl = (
+                      <div className="ajm-field">
+                        <span className="ajm-field__label">Value</span>
+                        <output className="ajm-muted" title={row.key}>
+                          {row.redacted
+                            ? '[REDACTED — kept from the template]'
+                            : '[TRUNCATED — kept from the template]'}
+                          <button
+                            type="button"
+                            className="ajm-link"
+                            onClick={() => updateRow(row.uid, { redacted: false, truncated: false, value: '' })}
+                          >
+                            Replace
+                          </button>
+                        </output>
+                      </div>
+                    );
+                  } else if (row.type === 'boolean') {
+                    valueControl = (
+                      <label className="ajm-field">
+                        <span className="ajm-field__label">Value</span>
+                        <select
+                          value={row.value === 'true' ? 'true' : 'false'}
+                          aria-label={`Parameter value ${row.key || row.uid}`}
+                          onChange={(event) => updateRow(row.uid, { value: event.target.value })}
+                        >
+                          <option value="true">true</option>
+                          <option value="false">false</option>
+                        </select>
+                      </label>
+                    );
+                  } else {
+                    valueControl = (
+                      <label className="ajm-field">
+                        <span className="ajm-field__label">Value</span>
+                        <input
+                          type="text"
+                          inputMode={row.type === 'number' ? 'decimal' : undefined}
+                          value={row.value}
+                          aria-label={`Parameter value ${row.key || row.uid}`}
+                          aria-invalid={Boolean(error)}
+                          onChange={(event) => updateRow(row.uid, { value: event.target.value })}
+                        />
+                      </label>
+                    );
+                  }
                   return (
                     <div key={row.uid} className="ajm-trigger__row" data-template={row.fromTemplate || undefined}>
                       <label className="ajm-field">
@@ -432,47 +500,7 @@ export function TriggerJobPage({
                           <option value="boolean">True/false</option>
                         </select>
                       </label>
-                      {protectedRow ? (
-                        <div className="ajm-field">
-                          <span className="ajm-field__label">Value</span>
-                          <span className="ajm-muted" role="status" title={row.key}>
-                            {row.redacted
-                              ? '[REDACTED — kept from the template]'
-                              : '[TRUNCATED — kept from the template]'}
-                            <button
-                              type="button"
-                              className="ajm-link"
-                              onClick={() => updateRow(row.uid, { redacted: false, truncated: false, value: '' })}
-                            >
-                              Replace
-                            </button>
-                          </span>
-                        </div>
-                      ) : row.type === 'boolean' ? (
-                        <label className="ajm-field">
-                          <span className="ajm-field__label">Value</span>
-                          <select
-                            value={row.value === 'true' ? 'true' : 'false'}
-                            aria-label={`Parameter value ${row.key || row.uid}`}
-                            onChange={(event) => updateRow(row.uid, { value: event.target.value })}
-                          >
-                            <option value="true">true</option>
-                            <option value="false">false</option>
-                          </select>
-                        </label>
-                      ) : (
-                        <label className="ajm-field">
-                          <span className="ajm-field__label">Value</span>
-                          <input
-                            type={row.type === 'number' ? 'text' : 'text'}
-                            inputMode={row.type === 'number' ? 'decimal' : undefined}
-                            value={row.value}
-                            aria-label={`Parameter value ${row.key || row.uid}`}
-                            aria-invalid={Boolean(error)}
-                            onChange={(event) => updateRow(row.uid, { value: event.target.value })}
-                          />
-                        </label>
-                      )}
+                      {valueControl}
                       <button
                         type="button"
                         className="ajm-icon-button"

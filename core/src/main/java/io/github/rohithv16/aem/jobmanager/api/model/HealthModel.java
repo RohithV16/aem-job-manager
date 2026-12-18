@@ -40,6 +40,9 @@ import java.util.Map;
 )
 public class HealthModel {
 
+    private static final String DEGRADED_VALUE = "DEGRADED";
+    private static final String STATUS_KEY = "status";
+
     @Self
     private SlingHttpServletRequest request;
 
@@ -94,21 +97,19 @@ public class HealthModel {
                     version(), instanceId(), available, ManagementFactory.getRuntimeMXBean().getUptime());
             response.setStatus(httpStatusFor(available, consoleStatus));
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("status", health.status());
+            body.put(STATUS_KEY, health.status());
             body.put("version", health.version());
             body.put("instanceId", health.instanceId());
             body.put("jobManagerAvailable", health.jobManagerAvailable());
             body.put("uptimeMs", health.uptimeMs());
             // Monitors key on `status` (and its HTTP code). `console.fail` is the count behind a
             // DEGRADED answer; `console.rows` names each cause.
+            String monitorReason = monitorReason(consoleFailed, consoleWarned, consoleUnknown,
+                    available);
             body.put("monitor", Map.of(
-                    "key", "status",
-                    "degradedValues", java.util.List.of("DEGRADED"),
-                    "reason", consoleFailed ? "console health FAIL"
-                            : consoleWarned ? "console health WARN"
-                            : consoleUnknown ? "console health UNKNOWN (the console cannot decide)"
-                            : available ? "all console checks passed"
-                            : "no JobManager service"));
+                    "key", STATUS_KEY,
+                    "degradedValues", java.util.List.of(DEGRADED_VALUE),
+                    "reason", monitorReason));
             EnvironmentIdentity.Identity identity = environment.current();
             Map<String, Object> env = new LinkedHashMap<>();
             env.put("label", identity.label());
@@ -123,7 +124,7 @@ public class HealthModel {
             body.put("readiness", readiness.report(request.getResourceResolver()));
             // F6.3: the console's own health, tagged so it can be told apart from the platform's.
             Map<String, Object> console = new LinkedHashMap<>();
-            console.put("status", report.status());
+            console.put(STATUS_KEY, report.status());
             console.put("fail", report.fail());
             console.put("warn", report.warn());
             console.put("unknown", report.unknown());
@@ -155,11 +156,28 @@ public class HealthModel {
      */
     static String statusFor(boolean jobManagerAvailable, String consoleStatus) {
         if (!jobManagerAvailable || "FAIL".equals(consoleStatus)) {
-            return "DEGRADED";
+            return DEGRADED_VALUE;
         }
         // PASS is the only value that may read UP. WARN, UNKNOWN (and any future state we do not
         // recognize) are all less than healthy.
-        return "PASS".equals(consoleStatus) ? "UP" : "DEGRADED";
+        return "PASS".equals(consoleStatus) ? "UP" : DEGRADED_VALUE;
+    }
+
+    private static String monitorReason(boolean consoleFailed, boolean consoleWarned,
+                                        boolean consoleUnknown, boolean available) {
+        if (consoleFailed) {
+            return "console health FAIL";
+        }
+        if (consoleWarned) {
+            return "console health WARN";
+        }
+        if (consoleUnknown) {
+            return "console health UNKNOWN (the console cannot decide)";
+        }
+        if (available) {
+            return "all console checks passed";
+        }
+        return "no JobManager service";
     }
 
     /** 503 only when the endpoint is genuinely not serviceable; WARN and UNKNOWN stay 200. */

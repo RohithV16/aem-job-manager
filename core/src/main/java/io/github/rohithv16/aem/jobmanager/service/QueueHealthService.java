@@ -93,6 +93,7 @@ public interface QueueHealthService {
         long[] sorted = values.clone();
         java.util.Arrays.sort(sorted);
         int rank = (int) Math.ceil(percentile / 100.0d * sorted.length);
-        return sorted[Math.max(0, Math.min(sorted.length - 1, rank - 1))];
+        int index = Math.clamp(rank, 1, sorted.length) - 1;
+        return sorted[index];
     }
 }

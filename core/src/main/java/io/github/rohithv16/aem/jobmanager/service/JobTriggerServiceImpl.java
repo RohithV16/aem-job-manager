@@ -33,6 +33,8 @@ import java.util.regex.Pattern;
 public class JobTriggerServiceImpl implements JobTriggerService {
 
     private static final Logger LOG = LoggerFactory.getLogger(JobTriggerServiceImpl.class);
+    private static final String JOB_TRIGGER = "JOB_TRIGGER";
+    private static final String PARAMETER_PREFIX = "Parameter '";
 
     /** Same display budget the scheduled exporter uses (32 KiB of sanitized property text). */
     private static final int MAX_PROPERTY_BYTES = 32 * 1024;
@@ -107,56 +109,18 @@ public class JobTriggerServiceImpl implements JobTriggerService {
 
         Map<String, Object> params = validateParams(command.params());
         List<String> removeKeys = validateRemoveKeys(command.removeKeys());
-
-        Map<String, Object> payload = new LinkedHashMap<>();
-        if (command.templateJobId() != null && !command.templateJobId().isBlank()) {
-            Job templateJob = resolveJob(command.templateJobId().trim(), command.capabilities());
-            if (!topic.equals(templateJob.getTopic())) {
-                throw new ApiException(400, "TEMPLATE_TOPIC_MISMATCH",
-                        "The template job is on topic " + templateJob.getTopic()
-                                + "; a template only fills parameters for its own topic.");
-            }
-            payload.putAll(payloadProperties(templateJob));
-        }
-        removeKeys.forEach(payload::remove);
-        payload.putAll(params);
-        if (payload.size() > JobMapper.MAX_PROPERTIES) {
-            throw ApiException.badRequest("Too many parameters: at most " + JobMapper.MAX_PROPERTIES
-                    + " are allowed on one job. This trigger carries " + payload.size() + ".");
-        }
+        Map<String, Object> payload = buildPayload(command, topic, params, removeKeys);
 
         String requestId = requestId(command.requestId());
         String fingerprint = fingerprint(command, topic, params, removeKeys);
         if (requestId != null) {
-            boolean claimed;
-            try {
-                claimed = requestStore.claim(requestId, fingerprint, "JOB_TRIGGER",
-                        command.actor(), 1);
-            } catch (RuntimeException exception) {
-                LOG.warn("Trigger request store unavailable for {}", requestId, exception);
-                throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
-                        "The request could not be recorded, so no job was triggered.");
-            }
-            if (!claimed) {
-                return replayOrRefuse(requestId, fingerprint, topic);
-            }
-            Set<String> alreadyApplied = requestStore.applied(requestId);
-            if (!alreadyApplied.isEmpty()) {
-                // An earlier attempt created the job but died before storing the result: the
-                // marker is the created job id, and re-creating would fire the work twice.
-                String createdJobId = alreadyApplied.iterator().next();
-                completeOrFail(requestId, topic, createdJobId);
-                return new TriggerResult(createdJobId, topic, true);
+            ClaimOutcome claim = claimTrigger(requestId, fingerprint, topic, command.actor());
+            if (!claim.proceed()) {
+                return claim.result();
             }
         }
 
-        Job created;
-        try {
-            created = jobManager.createJob(topic).properties(payload).add();
-        } catch (RuntimeException exception) {
-            LOG.warn("Triggering a job on {} failed", topic, exception);
-            created = null;
-        }
+        Job created = createTriggerJob(topic, payload);
         if (created == null) {
             if (requestId != null) {
                 requestStore.abandon(requestId);
@@ -178,9 +142,66 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         return new TriggerResult(createdJobId, topic, false);
     }
 
+    private Map<String, Object> buildPayload(TriggerCommand command, String topic,
+                                             Map<String, Object> params,
+                                             List<String> removeKeys) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        if (command.templateJobId() != null && !command.templateJobId().isBlank()) {
+            Job templateJob = resolveJob(command.templateJobId().trim(), command.capabilities());
+            if (!topic.equals(templateJob.getTopic())) {
+                throw new ApiException(400, "TEMPLATE_TOPIC_MISMATCH",
+                        "The template job is on topic " + templateJob.getTopic()
+                                + "; a template only fills parameters for its own topic.");
+            }
+            payload.putAll(payloadProperties(templateJob));
+        }
+        removeKeys.forEach(payload::remove);
+        payload.putAll(params);
+        if (payload.size() > JobMapper.MAX_PROPERTIES) {
+            throw ApiException.badRequest("Too many parameters: at most " + JobMapper.MAX_PROPERTIES
+                    + " are allowed on one job. This trigger carries " + payload.size() + ".");
+        }
+        return payload;
+    }
+
+    private ClaimOutcome claimTrigger(String requestId, String fingerprint, String topic, String actor) {
+        boolean claimed;
+        try {
+            claimed = requestStore.claim(requestId, fingerprint, JOB_TRIGGER, actor, 1);
+        } catch (RuntimeException exception) {
+            LOG.warn("Trigger request store unavailable for {}", requestId, exception);
+            throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                    "The request could not be recorded, so no job was triggered.");
+        }
+        if (!claimed) {
+            return new ClaimOutcome(false, replayOrRefuse(requestId, fingerprint, topic));
+        }
+        Set<String> alreadyApplied = requestStore.applied(requestId);
+        if (!alreadyApplied.isEmpty()) {
+            // An earlier attempt created the job but died before storing the result: the
+            // marker is the created job id, and re-creating would fire the work twice.
+            String createdJobId = alreadyApplied.iterator().next();
+            completeOrFail(requestId, topic, createdJobId);
+            return new ClaimOutcome(false, new TriggerResult(createdJobId, topic, true));
+        }
+        return new ClaimOutcome(true, null);
+    }
+
+    private Job createTriggerJob(String topic, Map<String, Object> payload) {
+        try {
+            return jobManager.createJob(topic).properties(payload).add();
+        } catch (RuntimeException exception) {
+            LOG.warn("Triggering a job on {} failed", topic, exception);
+            return null;
+        }
+    }
+
+    private record ClaimOutcome(boolean proceed, TriggerResult result) {
+    }
+
     /** Stores the synthetic action response the replay path reads the created id back from. */
     private void completeOrFail(String requestId, String topic, String createdJobId) {
-        JobDtos.ActionOutcome outcome = new JobDtos.ActionOutcome(null, "JOB_TRIGGER", "CREATED",
+        JobDtos.ActionOutcome outcome = new JobDtos.ActionOutcome(null, JOB_TRIGGER, "CREATED",
                 "Triggered job " + createdJobId + " on topic " + topic, createdJobId, true, true, "OK");
         JobDtos.ActionResponse response = new JobDtos.ActionResponse(List.of(outcome), true,
                 "Job triggered.", new JobDtos.ActionSummary(1, 0, 0), false);
@@ -254,37 +275,56 @@ public class JobTriggerServiceImpl implements JobTriggerService {
             String key = entry.getKey() == null ? "" : entry.getKey().trim();
             validateKey(key);
             Object value = entry.getValue();
-            if (value == null || value instanceof Map<?, ?> || value instanceof java.util.Collection<?>
-                    || value.getClass().isArray()) {
-                throw ApiException.badRequest("Parameter '" + key + "' must be a text, number or true/false value.");
-            }
-            if (value instanceof String string) {
-                if (string.length() > JobMapper.MAX_PROPERTY_LENGTH) {
-                    throw ApiException.badRequest("Parameter '" + key + "' is longer than "
-                            + JobMapper.MAX_PROPERTY_LENGTH + " characters.");
-                }
-                // A template's display form replaces hidden values with this placeholder; a write
-                // must never persist the placeholder in place of a real value.
-                if (string.equalsIgnoreCase(JobMapper.REDACTED)) {
-                    throw ApiException.badRequest("Parameter '" + key + "' carries the redaction "
-                            + "placeholder; enter a real value or remove the parameter.");
-                }
-                validated.put(key, string);
-            } else if (value instanceof Boolean bool) {
-                validated.put(key, bool);
-            } else if (value instanceof Number number) {
-                if (number instanceof Double d && !Double.isFinite(d)) {
-                    throw ApiException.badRequest("Parameter '" + key + "' must be a finite number.");
-                }
-                if (number instanceof Float f && !Float.isFinite(f)) {
-                    throw ApiException.badRequest("Parameter '" + key + "' must be a finite number.");
-                }
-                validated.put(key, number instanceof Float f ? f.doubleValue() : number);
-            } else {
-                throw ApiException.badRequest("Parameter '" + key + "' must be a text, number or true/false value.");
-            }
+            Object normalized = normalizeParam(key, value);
+            validated.put(key, normalized);
         }
         return validated;
+    }
+
+    private static Object normalizeParam(String key, Object value) {
+        return switch (value) {
+            case null -> throw unsupportedParam(key);
+            case Map<?, ?> ignored -> throw unsupportedParam(key);
+            case java.util.Collection<?> ignored -> throw unsupportedParam(key);
+            case String string -> normalizeStringParam(key, string);
+            case Boolean bool -> bool;
+            case Number number -> normalizeNumberParam(key, number);
+            default -> {
+                if (value.getClass().isArray()) {
+                    throw unsupportedParam(key);
+                }
+                throw unsupportedParam(key);
+            }
+        };
+    }
+
+    private static ApiException unsupportedParam(String key) {
+        return ApiException.badRequest(PARAMETER_PREFIX + key
+                + "' must be a text, number or true/false value.");
+    }
+
+    private static String normalizeStringParam(String key, String value) {
+        if (value.length() > JobMapper.MAX_PROPERTY_LENGTH) {
+            throw ApiException.badRequest(PARAMETER_PREFIX + key + "' is longer than "
+                    + JobMapper.MAX_PROPERTY_LENGTH + " characters.");
+        }
+        // A template's display form replaces hidden values with this placeholder; a write
+        // must never persist the placeholder in place of a real value.
+        if (value.equalsIgnoreCase(JobMapper.REDACTED)) {
+            throw ApiException.badRequest(PARAMETER_PREFIX + key + "' carries the redaction "
+                    + "placeholder; enter a real value or remove the parameter.");
+        }
+        return value;
+    }
+
+    private static Object normalizeNumberParam(String key, Number number) {
+        if (number instanceof Double d && !Double.isFinite(d)) {
+            throw ApiException.badRequest(PARAMETER_PREFIX + key + "' must be a finite number.");
+        }
+        if (number instanceof Float f && !Float.isFinite(f)) {
+            throw ApiException.badRequest(PARAMETER_PREFIX + key + "' must be a finite number.");
+        }
+        return number instanceof Float f ? f.doubleValue() : number;
     }
 
     private static List<String> validateRemoveKeys(List<String> removeKeys) {
@@ -373,13 +413,13 @@ public class JobTriggerServiceImpl implements JobTriggerService {
             // Canonical JSON, not `key=value;` concatenation: a value containing the delimiter
             // (e.g. a='1;b=2' vs a='1',b='2') must not hash like a different payload.
             canonical = io.github.rohithv16.aem.jobmanager.util.Json.MAPPER.writeValueAsString(
-                    List.of("JOB_TRIGGER", topic,
+                    List.of(JOB_TRIGGER, topic,
                             command.templateJobId() == null ? "" : command.templateJobId().trim(),
                             new TreeMap<>(params), new TreeSet<>(removeKeys),
                             command.reason() == null ? "" : command.reason(),
                             command.actor() == null ? "" : command.actor(), scope));
         } catch (Exception exception) {
-            canonical = "JOB_TRIGGER|" + topic + "|" + new TreeMap<>(params) + "|"
+            canonical = JOB_TRIGGER + "|" + topic + "|" + new TreeMap<>(params) + "|"
                     + new TreeSet<>(removeKeys) + "|" + command.reason() + "|"
                     + command.actor() + "|" + scope;
         }

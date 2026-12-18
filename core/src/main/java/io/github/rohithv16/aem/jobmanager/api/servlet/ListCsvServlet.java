@@ -82,9 +82,9 @@ public class ListCsvServlet extends ApiServlet {
             }
             response.getWriter().write(csv.toString());
             if (settings(context).auditExports()) {
-                record(request, context, capabilities, "EXPORT", null, null, "OK",
-                        "Exported job list CSV.", started,
-                        Map.of("returned", Integer.toString(page.jobs().size())));
+                audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                        "EXPORT", null, null, "OK", "Exported job list CSV.", started,
+                        Map.of("returned", Integer.toString(page.jobs().size()))));
             }
         } catch (ApiException exception) {
             writeError(response, exception);

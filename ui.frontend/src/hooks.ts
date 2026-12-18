@@ -198,8 +198,8 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
     let failures = 0;
     let nextAttempt = 0;
     const lifetime = new AbortController();
-    const tick = async () => {
-      if (document.hidden || pollRef.current) return;
+    const tick = () => {
+      if (document.hidden || pollRef.current !== null) return;
       if (Date.now() < nextAttempt) return;
       const old = queryClient.getQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey);
       if (!old?.pages.length) return;
@@ -228,7 +228,7 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
           queryClient.setQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey, (current) => {
             // A newer load (a page, a filter change) replaced the chain while this poll ran: its
             // result is no longer the truth, so it is dropped rather than spliced in.
-            if (!current || current.pageParams !== pageParams) return current;
+            if (current?.pageParams !== pageParams) return current;
             applied = true;
             return { pages: refreshed.pages, pageParams: refreshed.pageParams };
           });

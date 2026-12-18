@@ -82,8 +82,9 @@ public class ScheduledServlet extends ApiServlet {
             String scheduleTopic = topic != null ? topic : ScheduledJobs.topicOf(id);
             ApiSupport.requireTopic(capabilities, scheduleTopic);
             Map<String, String> metadata = cancelMetadata(id, reason, scheduleTopic);
-            boolean intent = record(request, context, capabilities, ACTION_CANCEL, null,
-                    scheduleTopic, "INTENT", "Cancel accepted for execution.", started, metadata);
+            boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    ACTION_CANCEL, null, scheduleTopic, "INTENT",
+                    "Cancel accepted for execution.", started, metadata));
             if (!intent) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so the schedule was not cancelled.");
@@ -95,8 +96,9 @@ public class ScheduledServlet extends ApiServlet {
             body.put("id", id);
             body.put(KEY_TOPIC, topic);
             body.put("message", message);
-            record(request, context, capabilities, ACTION_CANCEL, null, scheduleTopic,
-                    cancelled == 0 ? "NOT_FOUND" : "OK", message, started, metadata);
+            audit(new ApiSupport.AuditParameters(request, context, capabilities, ACTION_CANCEL,
+                    null, scheduleTopic, cancelled == 0 ? "NOT_FOUND" : "OK",
+                    message, started, metadata));
             notifyRelay(request, capabilities, id, topic, reason, cancelled, message);
             noStore(response);
             writeJson(response, 200, body);
@@ -150,11 +152,11 @@ public class ScheduledServlet extends ApiServlet {
     private void notifyRelay(SlingHttpServletRequest request, JobDtos.Capabilities capabilities,
             String id, String topic, String reason, int cancelled, String message) {
         if (relay != null && cancelled > 0) {
-            relay.afterOperation(ACTION_CANCEL, ApiSupport.userId(request), capabilities.role(),
-                    reason, message,
+            relay.afterOperation(new ChatOpsRelay.OperationParameters(ACTION_CANCEL,
+                    ApiSupport.userId(request), capabilities.role(), reason, message,
                     List.of(new ChatOpsRelay.Item(id, topic, "CANCELLED", message)),
-                    ApiSupport.consoleUrl(request, context),
-                    io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
+                    ApiSupport.consoleUrl(context),
+                    io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request)));
         }
     }
 

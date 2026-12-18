@@ -23,11 +23,15 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -43,6 +47,7 @@ import static org.mockito.Mockito.when;
 class ChatOpsRelayImplTest {
 
     private final List<String> bodies = Collections.synchronizedList(new ArrayList<>());
+    private final CountDownLatch webhookDeliveries = new CountDownLatch(2);
     private final List<AuditEvent> audited = new ArrayList<>();
     private final List<MultiPartEmail> emails = new ArrayList<>();
     private HttpServer webhook;
@@ -58,6 +63,7 @@ class ChatOpsRelayImplTest {
         webhook.createContext("/hook", exchange -> {
             try (InputStream in = exchange.getRequestBody()) {
                 bodies.add(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                webhookDeliveries.countDown();
             }
             exchange.sendResponseHeaders(204, -1);
             exchange.close();
@@ -409,7 +415,7 @@ class ChatOpsRelayImplTest {
         assertTrue(email.getSubject().contains("JOB_FAILED"), email.getSubject());
         assertTrue(email.isBoolHasAttachments(), "failure emails attach the .txt log");
         assertEquals(2, email.getToAddresses().size(), "every recipient receives the attachment");
-        assertTrue(email.getSubject().length() > 0);
+        assertFalse(email.getSubject().isEmpty());
         assertTrue(bodies.stream().allMatch(body -> body.contains("User id") || body.contains("system")),
                 "failure notifications name the actor");
         assertTrue(bodies.get(0).contains("Job id: job-1") || bodies.get(0).contains("Job id"),
@@ -447,7 +453,7 @@ class ChatOpsRelayImplTest {
                 assertTrue(part.getFileName().startsWith("job-"), part.getFileName());
             }
         }
-        assertTrue(attachment != null, "a .txt attachment part must be present");
+        assertNotNull(attachment, "a .txt attachment part must be present");
         assertTrue(attachment.contains("--- Stack trace ---"), attachment);
         assertTrue(attachment.contains("IllegalStateException: boom"), attachment);
         assertTrue(attachment.contains("line 2 boom"), attachment);
@@ -588,12 +594,12 @@ class ChatOpsRelayImplTest {
         for (int index = 0; index < 15; index++) {
             stack.append("at Frame").append(index).append("\n");
         }
-        JobDtos.QuarantineRecord record = new JobDtos.QuarantineRecord(
+        JobDtos.QuarantineRecord failure = new JobDtos.QuarantineRecord(
                 "fp/job-1", "job-1", "fp", "com/acme/import", "Import", "default",
                 "FAILED", "ERROR", "boom", Map.of(), false, stack.toString(), "line 1",
                 false, false, "2026-12-17T08:00:00Z", null, null, 12L, null, null);
 
-        relay.afterJobFailure(record, null);
+        relay.afterJobFailure(failure, null);
 
         String body = bodies.get(0);
         assertTrue(body.contains("Log excerpt"), body);
@@ -622,8 +628,9 @@ class ChatOpsRelayImplTest {
 
     @Test
     void operationWithRequestIdOverloadCarriesDetails() {
-        relay.afterOperation("AUDIT_PURGE", "ana", "admin", "r", "Purged.",
-                List.of(), null, "req-op-1");
+        relay.afterOperation(new ChatOpsRelay.OperationParameters(
+                "AUDIT_PURGE", "ana", "admin", "r", "Purged.",
+                List.of(), null, "req-op-1"));
         assertTrue(bodies.get(0).contains("User id: ana"), bodies.get(0));
         assertTrue(bodies.get(0).contains("Request id: req-op-1"), bodies.get(0));
     }
@@ -645,12 +652,12 @@ class ChatOpsRelayImplTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> broken = mock(Map.class);
         when(broken.isEmpty()).thenThrow(new IllegalStateException("broken props"));
-        JobDtos.QuarantineRecord record = new JobDtos.QuarantineRecord(
+        JobDtos.QuarantineRecord failure = new JobDtos.QuarantineRecord(
                 "fp/job-1", "job-1", "fp", "com/acme/import", "Import", "default",
                 "FAILED", "ERROR", "boom", broken, false, "stack", "log", false, false,
                 "2026-12-17T08:00:00Z", null, null, 12L, null, null);
 
-        ChatOpsRelay.Delivery delivery = relay.afterJobFailure(record, null);
+        ChatOpsRelay.Delivery delivery = relay.afterJobFailure(failure, null);
 
         assertEquals(ChatOpsRelay.Outcome.FAILED, delivery.outcome());
         assertTrue(bodies.isEmpty());
@@ -662,12 +669,12 @@ class ChatOpsRelayImplTest {
         when(settings.relayConsoleUrl()).thenReturn("https://console.example/dashboard.html");
         String longJobId = "job-" + "x".repeat(120);
         String hugeLog = "\uD83D\uDE00".repeat(80_000);
-        JobDtos.QuarantineRecord record = new JobDtos.QuarantineRecord(
+        JobDtos.QuarantineRecord failure = new JobDtos.QuarantineRecord(
                 "fp/" + longJobId, longJobId, "fp", "com/acme/import", null, "", null, null,
                 null, Map.of(), false, null, hugeLog, false, false, null, null, null, 10L,
                 null, null);
 
-        ChatOpsRelay.Delivery delivery = relay.afterJobFailure(record, null);
+        ChatOpsRelay.Delivery delivery = relay.afterJobFailure(failure, null);
 
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
         assertTrue(emails.size() == 1 && emails.get(0).isBoolHasAttachments());
@@ -691,11 +698,11 @@ class ChatOpsRelayImplTest {
 
     @Test
     void failureRecordWithoutAnIdSkipsNullDetails() {
-        JobDtos.QuarantineRecord record = new JobDtos.QuarantineRecord(
+        JobDtos.QuarantineRecord failure = new JobDtos.QuarantineRecord(
                 null, "job-1", "fp", "com/acme/import", null, null, null, null, null,
                 Map.of(), false, null, null, false, false, null, null, null, 0L, null, null);
 
-        ChatOpsRelay.Delivery delivery = relay.afterJobFailure(record, null);
+        ChatOpsRelay.Delivery delivery = relay.afterJobFailure(failure, null);
 
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
         assertFalse(bodies.stream().anyMatch(body -> body.contains("Quarantine id: null")),
@@ -762,14 +769,12 @@ class ChatOpsRelayImplTest {
     void activatedRelayQueuesAsynchronouslyAndDeactivateShutsThePoolDown() {
         relay.activate();
         try {
-            ChatOpsRelay.Delivery delivery = relay.afterOperation("AUDIT_PURGE", "ana", "admin",
-                    "r", "Purged.", List.of(), null, "req-q");
+            ChatOpsRelay.Delivery delivery = relay.afterOperation(
+                    new ChatOpsRelay.OperationParameters("AUDIT_PURGE", "ana", "admin",
+                            "r", "Purged.", List.of(), null, "req-q"));
             assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
             assertTrue(delivery.detail().startsWith("Queued for"), delivery.detail());
-            long deadline = System.currentTimeMillis() + 3000L;
-            while (bodies.size() < 2 && System.currentTimeMillis() < deadline) {
-                Thread.sleep(20L);
-            }
+            assertTrue(webhookDeliveries.await(3, TimeUnit.SECONDS), "Both webhooks must receive the operation");
             assertEquals(2, bodies.size());
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
@@ -809,7 +814,7 @@ class ChatOpsRelayImplTest {
 
         @SuppressWarnings("unchecked")
         MessageGateway<MultiPartEmail> failing = mock(MessageGateway.class);
-        org.mockito.Mockito.doThrow(new IllegalStateException("smtp down")).when(failing).send(any());
+        doThrow(new IllegalStateException("smtp down")).when(failing).send(any());
         MessageGatewayService failingService = mock(MessageGatewayService.class);
         when(failingService.getGateway(MultiPartEmail.class)).thenReturn(failing);
         set("mailer", failingService);
@@ -842,8 +847,9 @@ class ChatOpsRelayImplTest {
     @Test
     void nullActionAndAuditExceptionsDoNotBreakDelivery() {
         when(settings.relayMaxPerInterval()).thenReturn(5);
-        ChatOpsRelay.Delivery delivery = relay.afterOperation(null, null, null, null,
-                "summary", List.of(), null, "");
+        ChatOpsRelay.Delivery delivery = relay.afterOperation(
+                new ChatOpsRelay.OperationParameters(null, null, null, null,
+                        "summary", List.of(), null, ""));
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
 
         when(audit.append(any())).thenThrow(new IllegalStateException("audit down"));

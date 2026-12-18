@@ -40,14 +40,16 @@ const icons = {
  * - No live-region wrapper: each toast owns its politeness (errors assertive), so
  *   a failure is never queued behind routine "Saved" chatter.
  */
-export function ToastViewport({ toasts, onDismiss }: { toasts: ToastMessage[]; onDismiss: (id: number) => void }) {
+export function ToastViewport({
+  toasts,
+  onDismiss,
+}: Readonly<{ toasts: ToastMessage[]; onDismiss: (id: number) => void }>) {
   const visible = toasts.slice(-TOAST_LIMIT).reverse();
   const [paused, setPaused] = useState(false);
 
   return (
-    <div
+    <section
       className="ajm-toasts"
-      role="region"
       aria-label="Notifications"
       data-toast-count={visible.length}
       data-toast-paused={paused ? 'true' : 'false'}
@@ -62,7 +64,7 @@ export function ToastViewport({ toasts, onDismiss }: { toasts: ToastMessage[]; o
       {visible.map((toast) => (
         <Toast key={toast.id} toast={toast} paused={paused} onDismiss={onDismiss} />
       ))}
-    </div>
+    </section>
   );
 }
 
@@ -70,11 +72,11 @@ function Toast({
   toast,
   paused,
   onDismiss,
-}: {
+}: Readonly<{
   toast: ToastMessage;
   paused: boolean;
   onDismiss: (id: number) => void;
-}) {
+}>) {
   const Icon = icons[toast.tone];
   const ttl = TTL_MS[toast.tone];
   const remaining = useRef(ttl);
@@ -127,15 +129,8 @@ function Toast({
     remaining.current = ttl;
   }, [ttl]);
 
-  return (
-    <div
-      className={`ajm-toast ajm-toast--${toast.tone}${paused ? ' ajm-toast--paused' : ''}${leaving ? ' ajm-toast--out' : ''}`}
-      role={toast.tone === 'error' ? 'alert' : 'status'}
-      aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
-      aria-atomic="true"
-      data-toast-tone={toast.tone}
-      data-leaving={leaving ? 'true' : undefined}
-    >
+  const content = (
+    <>
       <Icon size={18} aria-hidden="true" />
       <div className="ajm-toast__body">
         <strong>{toast.title}</strong>
@@ -144,6 +139,31 @@ function Toast({
       <button type="button" className="ajm-icon-button" aria-label={`Dismiss: ${toast.title}`} onClick={requestDismiss}>
         <X size={15} />
       </button>
+    </>
+  );
+  const className = `ajm-toast ajm-toast--${toast.tone}${paused ? ' ajm-toast--paused' : ''}${leaving ? ' ajm-toast--out' : ''}`;
+  const dataLeaving = leaving ? 'true' : undefined;
+
+  return toast.tone === 'error' ? (
+    <div
+      className={className}
+      role="alert"
+      aria-live="assertive"
+      aria-atomic="true"
+      data-toast-tone={toast.tone}
+      data-leaving={dataLeaving}
+    >
+      {content}
     </div>
+  ) : (
+    <output
+      className={className}
+      aria-live="polite"
+      aria-atomic="true"
+      data-toast-tone={toast.tone}
+      data-leaving={dataLeaving}
+    >
+      {content}
+    </output>
   );
 }

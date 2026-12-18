@@ -123,3 +123,119 @@ describe('the Admin diagnostics fallbacks', () => {
     expect(screen.getAllByText('reported by this instance').length).toBeGreaterThan(0);
   });
 });
+
+describe('Admin instance and access characterization', () => {
+  it('renders publish/cloud tier, elevation, topic list, and elevated writes', async () => {
+    vi.mocked(fetchHealth).mockResolvedValue({
+      ...health,
+      readiness: { status: 'WARN', warn: 1, fail: 2, checks: [] },
+    } as never);
+    renderAdmin(meta({
+      runModes: 'author, publish',
+      environment: { configured: true, unresolved: false, label: 'Production', detail: '' },
+      topology: {
+        profile: 'aemaacs', tier: 'publish', publish: true, author: false,
+        cloud: true, sdk: false, mutableApps: true, selfServiceConfig: true,
+        installPermitted: true, packageManager: true, probeFailed: false, detail: '',
+        links: {},
+      } as never,
+      capabilities: {
+        ...meta().capabilities,
+        writable: true,
+        readOnlyMode: true,
+        topicPrefixes: ['com/acme/a', 'com/acme/b'],
+      },
+      elevation: { allowElevation: true, maxMinutes: 30, active: true, expiresAt: '2026-12-11T10:30:00Z' },
+      relay: {
+        enabled: true,
+        slack: false,
+        teams: false,
+        email: false,
+        notifyFailures: true,
+        notifyOperations: false,
+        notifySuccesses: true,
+        successCron: '0 8 * * *',
+        successCronValid: false,
+      },
+    }));
+
+    expect(await screen.findByText(/publish tier/)).toBeInTheDocument();
+    expect(screen.getByText(/Cloud/)).toBeInTheDocument();
+    expect(screen.getByText(/publish\s*·?\s*read-only/i)).toBeInTheDocument();
+    expect(screen.getByText('Production')).toBeInTheDocument();
+    expect(screen.getByText('on (elevated)')).toBeInTheDocument();
+    expect(screen.getByText('com/acme/a · com/acme/b')).toBeInTheDocument();
+    expect(screen.getByText(/Elevation is available for up to 30 minutes/)).toBeInTheDocument();
+    expect(screen.getByText(/your grant is active until/)).toBeInTheDocument();
+    expect(screen.getAllByText('on').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('off').length).toBeGreaterThan(0);
+    expect(screen.getByText('on · 0 8 * * * (cron invalid)')).toBeInTheDocument();
+    expect(await screen.findByText(/WARN/)).toBeInTheDocument();
+    expect(screen.getByText(/2 failing/)).toBeInTheDocument();
+    expect(screen.getByText(/1 warning/)).toBeInTheDocument();
+  });
+
+  it('characterizes SDK/author, empty and unrestricted scopes, disabled elevation, and alert fallbacks', async () => {
+    vi.mocked(fetchHealth).mockResolvedValue({
+      ...health,
+      readiness: { status: 'PASS', warn: 0, fail: 0, checks: [] },
+    } as never);
+    const { rerender } = renderAdmin(meta({
+      topology: {
+        profile: 'author', tier: 'author', publish: false, author: true,
+        cloud: false, sdk: true, mutableApps: true, selfServiceConfig: true,
+        installPermitted: true, packageManager: true, probeFailed: false, detail: '',
+        links: {},
+      } as never,
+      capabilities: {
+        ...meta().capabilities,
+        writable: false,
+        readOnlyMode: true,
+        topicPrefixes: [],
+      },
+      elevation: { allowElevation: false, maxMinutes: 0, active: false },
+      relay: {
+        enabled: false,
+        slack: false,
+        teams: false,
+        email: false,
+        notifyFailures: undefined,
+        notifyOperations: undefined,
+        notifySuccesses: undefined,
+      },
+    }));
+
+    expect(await screen.findByText(/author tier/)).toBeInTheDocument();
+    expect(screen.getByText(/SDK/)).toBeInTheDocument();
+    expect(screen.getByText('off (read-only mode)')).toBeInTheDocument();
+    expect(screen.getByText('none — no topic is in scope')).toBeInTheDocument();
+    expect(screen.getByText(/Elevation is disabled/)).toBeInTheDocument();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(await screen.findByText(/PASS/)).toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <AdminView meta={meta({
+          topology: {
+            profile: 'standalone', tier: 'author', publish: false, author: false,
+            cloud: false, sdk: false, mutableApps: false, selfServiceConfig: false,
+            installPermitted: false, packageManager: false, probeFailed: false, detail: '',
+            links: {},
+          } as never,
+          capabilities: {
+            ...meta().capabilities,
+            writable: false,
+            readOnlyMode: false,
+            topicPrefixes: null,
+          },
+          elevation: { allowElevation: true, maxMinutes: 0, active: false, expiresAt: null },
+          relay: { enabled: true, slack: false, teams: false, email: false, notifySuccesses: false, successCron: '' },
+        })} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText('all topics')).toBeInTheDocument();
+    expect(screen.getByText('off (no write capability)')).toBeInTheDocument();
+    expect(screen.getByText(/Elevation is available.*no grant right now/)).toBeInTheDocument();
+    expect(screen.getByText('off')).toBeInTheDocument();
+  });
+});

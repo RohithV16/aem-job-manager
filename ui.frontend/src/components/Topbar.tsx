@@ -17,21 +17,22 @@ import type { TimeZonePref } from '../lib/timezone';
  * outside closes it. One open at a time is not enforced — two small panels do not fight for the
  * same space.
  */
-function Menu({ label, ariaLabel, icon, children, className }: {
+function Menu({ label, ariaLabel, icon, children, className }: Readonly<{
   label: string;
   ariaLabel?: string;
   icon?: ReactNode;
   children: ReactNode;
   className?: string;
-}) {
+}>) {
   const ref = useRef<HTMLDetailsElement>(null);
   useDismissDetails(ref);
   // Phone widths: pin the panel inside the viewport instead of anchoring it past the left edge.
   useMenuPlacement(ref);
   const name = ariaLabel ?? label;
+  const menuClassName = className ? `ajm-menu ${className}` : 'ajm-menu';
   return (
     <details
-      className={`ajm-menu${className ? ` ${className}` : ''}`}
+      className={menuClassName}
       ref={ref}
       style={{ minWidth: 0, maxWidth: '100%' }}
     >
@@ -116,7 +117,7 @@ function storedActiveView(instanceId: string): ActiveView | null {
  * `title`, so a narrow topbar that ellipsises it still answers on hover, and the trail survives the
  * rail being collapsed (which hides the rail's own brand).
  */
-function Crumbs({ consoleTitle, tab }: { consoleTitle: string; tab: string }) {
+function Crumbs({ consoleTitle, tab }: Readonly<{ consoleTitle: string; tab: string }>) {
   const page = TAB_LABEL[tab] ?? consoleTitle;
   const isConsoleRoot = page === consoleTitle;
   const trail = isConsoleRoot ? page : `${consoleTitle} ${CRUMB_SEPARATOR} ${page}`;
@@ -143,7 +144,7 @@ function Crumbs({ consoleTitle, tab }: { consoleTitle: string; tab: string }) {
  * or by their own last click. The chip names it where the list is, and the × clears back to the
  * default view (every row, last 24 hours).
  */
-function ViewChip({ view, onClear }: { view: ActiveView; onClear?: () => void }) {
+function ViewChip({ view, onClear }: Readonly<{ view: ActiveView; onClear?: () => void }>) {
   return (
     <span className="ajm-view-chip" data-active-view={view.id}>
       <span className="ajm-view-chip__label">View:</span>{' '}
@@ -160,6 +161,77 @@ function ViewChip({ view, onClear }: { view: ActiveView; onClear?: () => void })
         </button>
       ) : null}
     </span>
+  );
+}
+
+function WritesStatus({ meta, remainingMinutes, elevationBusy, onEnableWrites, onDisableWrites }: Readonly<{
+  meta: Meta;
+  remainingMinutes: number | null;
+  elevationBusy: boolean;
+  onEnableWrites: () => void;
+  onDisableWrites: () => void;
+}>) {
+  if (meta.elevation?.active) {
+    return (
+      <span className="ajm-writes ajm-writes--on" data-elevation-minutes={remainingMinutes ?? ''}>
+        <ShieldCheck size={13} aria-hidden="true" />
+        Writes on{remainingMinutes !== null ? ` · ${remainingMinutes} min` : ''} until{' '}
+        {meta.elevation.expiresAt ? formatTime(meta.elevation.expiresAt) : '?'}
+        {meta.elevation.ticket ? ` · ${meta.elevation.ticket}` : ''}
+        <button type="button" className="ajm-link" onClick={onDisableWrites} disabled={elevationBusy}>
+          Disable
+        </button>
+      </span>
+    );
+  }
+  if (canOfferEnableWrites(meta)) {
+    return (
+      <button type="button" className="ajm-button ajm-button--secondary" onClick={onEnableWrites}>
+        <ShieldCheck size={14} aria-hidden="true" /> Enable writes
+      </button>
+    );
+  }
+  return (
+    <span className="ajm-writes" title="This instance cannot write: every action is refused">
+      {meta.capabilities.writable ? 'Writes are on' : 'Writes are off (read-only mode)'}
+    </span>
+  );
+}
+
+function ImpersonationNotice({ meta, effectiveUser }: Readonly<{ meta: Meta; effectiveUser: string }>) {
+  const impersonator = meta.impersonation?.impersonator ?? null;
+  if (!impersonator) return null;
+  return (
+    <output className="ajm-banner ajm-banner--warning ajm-impersonation" aria-live="polite" data-impersonating="true">
+      {impersonator} impersonating {effectiveUser}
+    </output>
+  );
+}
+
+function ViewsMenu({ onApplyView, views, activeViewId, canSaveView, currentUserId, isAdmin, onSaveView, onDeleteView }: Readonly<{
+  onApplyView?: (view: ViewDef) => void;
+  views?: ViewDef[];
+  activeViewId?: string | null;
+  canSaveView?: boolean;
+  currentUserId?: string;
+  isAdmin?: boolean;
+  onSaveView?: (name: string) => string | undefined | Promise<string | undefined>;
+  onDeleteView?: (id: string) => void | Promise<void>;
+}>) {
+  if (!onApplyView) return null;
+  return (
+    <Menu label="Views" ariaLabel="Views" icon={<Bookmark size={15} aria-hidden="true" />}>
+      <ViewBar
+        views={views ?? []}
+        activeId={activeViewId ?? null}
+        canSave={canSaveView ?? false}
+        currentUserId={currentUserId}
+        isAdmin={isAdmin ?? false}
+        onApply={onApplyView}
+        onSave={onSaveView ?? (() => undefined)}
+        onDelete={onDeleteView ?? (() => undefined)}
+      />
+    </Menu>
   );
 }
 
@@ -194,7 +266,7 @@ export function Topbar({
   tab,
   activeView,
   onClearView,
-}: {
+}: Readonly<{
   meta: Meta;
   autoRefresh: number;
   onAutoRefresh: (seconds: number) => void;
@@ -228,15 +300,13 @@ export function Topbar({
   activeView?: ActiveView | null;
   /** Clear the applied view. Without it the chip is read-only: it has no × to offer. */
   onClearView?: () => void;
-}) {  // Subscribed here, not passed from App: the refresh state changes on every poll.
+}>) {  // Subscribed here, not passed from App: the refresh state changes on every poll.
   const { refreshing, lastUpdated } = useStatus();
 
   const expiresAt = meta.elevation?.expiresAt ? new Date(meta.elevation.expiresAt).getTime() : null;
   const remainingMinutes = expiresAt === null ? null : Math.max(0, Math.ceil((expiresAt - Date.now()) / 60_000));
   const initials = meta.user.id.slice(0, 2).toUpperCase();
-  const impersonator = meta.impersonation?.impersonator ?? null;
   const effectiveUser = meta.impersonation?.effectiveUser ?? meta.user.id;
-  const canEnableWrites = canOfferEnableWrites(meta);
   const currentTab = tabOnScreen(tab);
   const applied = activeView === undefined ? storedActiveView(meta.instanceId) : activeView;
 
@@ -245,31 +315,15 @@ export function Topbar({
       <Crumbs consoleTitle={meta.title} tab={currentTab} />
       <span className="ajm-topbar__spacer" />
 
-      {meta.elevation?.active ? (
-        <span className="ajm-writes ajm-writes--on" data-elevation-minutes={remainingMinutes ?? ''}>
-          <ShieldCheck size={13} aria-hidden="true" />
-          Writes on{remainingMinutes !== null ? ` · ${remainingMinutes} min` : ''} until{' '}
-          {meta.elevation.expiresAt ? formatTime(meta.elevation.expiresAt) : '?'}
-          {meta.elevation.ticket ? ` · ${meta.elevation.ticket}` : ''}
-          <button type="button" className="ajm-link" onClick={onDisableWrites} disabled={elevationBusy}>
-            Disable
-          </button>
-        </span>
-      ) : canEnableWrites ? (
-        <button type="button" className="ajm-button ajm-button--secondary" onClick={onEnableWrites}>
-          <ShieldCheck size={14} aria-hidden="true" /> Enable writes
-        </button>
-      ) : (
-        <span className="ajm-writes" title="This instance cannot write: every action is refused">
-          {meta.capabilities.writable ? 'Writes are on' : 'Writes are off (read-only mode)'}
-        </span>
-      )}
+      <WritesStatus
+        meta={meta}
+        remainingMinutes={remainingMinutes}
+        elevationBusy={elevationBusy}
+        onEnableWrites={onEnableWrites}
+        onDisableWrites={onDisableWrites}
+      />
 
-      {impersonator ? (
-        <span className="ajm-banner ajm-banner--warning ajm-impersonation" role="status" aria-live="polite" data-impersonating="true">
-          {impersonator} impersonating {effectiveUser}
-        </span>
-      ) : null}
+      <ImpersonationNotice meta={meta} effectiveUser={effectiveUser} />
 
       <div className="ajm-role-wrapper">
         <span className={`ajm-role ajm-role--${meta.capabilities.role}`}>{meta.capabilities.role}</span>
@@ -279,20 +333,16 @@ export function Topbar({
           preset applied to a list that is not on screen. */}
       {currentTab === 'jobs' && applied ? <ViewChip view={applied} onClear={onClearView} /> : null}
 
-      {onApplyView ? (
-        <Menu label="Views" ariaLabel="Views" icon={<Bookmark size={15} aria-hidden="true" />}>
-          <ViewBar
-            views={views ?? []}
-            activeId={activeViewId ?? null}
-            canSave={canSaveView ?? false}
-            currentUserId={currentUserId}
-            isAdmin={isAdmin ?? false}
-            onApply={onApplyView}
-            onSave={onSaveView ?? (() => undefined)}
-            onDelete={onDeleteView ?? (() => undefined)}
-          />
-        </Menu>
-      ) : null}
+      <ViewsMenu
+        onApplyView={onApplyView}
+        views={views}
+        activeViewId={activeViewId}
+        canSaveView={canSaveView}
+        currentUserId={currentUserId}
+        isAdmin={isAdmin}
+        onSaveView={onSaveView}
+        onDeleteView={onDeleteView}
+      />
 
       <Menu label="Preferences" icon={<SlidersHorizontal size={15} aria-hidden="true" />}>
         <div className="ajm-prefs">
@@ -342,7 +392,7 @@ export function Topbar({
                 checked={announceChanges}
                 onChange={(event) => onAnnounceChanges(event.target.checked)}
               />
-              Screen reader
+              {'Screen reader'}
             </label>
           </div>
         </div>

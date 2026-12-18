@@ -43,7 +43,7 @@ describe('listCsvUrl (#2)', () => {
       q: 'import', range: '24h', limit: 5000, sort: 'created', order: 'desc',
       group: 'fingerprint', fingerprint: 'fp-1',
     });
-    expect(url.startsWith(`${api.apiBase}/list.csv?`)).toBe(true);
+    expect(url.startsWith(`${api.resolveApiBase()}/list.csv?`)).toBe(true);
     const params = new URL(url, 'http://localhost').searchParams;
     expect(params.get('scope')).toBe('all');
     expect(params.getAll('topic')).toEqual(['com/acme/import', 'com/acme/export']);
@@ -59,7 +59,7 @@ describe('listCsvUrl (#2)', () => {
 
   it('omits the query string when there are no params', async () => {
     const api = await loadClient();
-    expect(api.listCsvUrl({})).toBe(`${api.apiBase}/list.csv`);
+    expect(api.listCsvUrl({})).toBe(`${api.resolveApiBase()}/list.csv`);
   });
 });
 
@@ -75,7 +75,7 @@ describe('the trigger endpoint (#13)', () => {
     const result = await api.fetchTriggerTemplate('2026/12/job 1');
 
     expect(result).toEqual(template);
-    expect(callUrl(0)).toBe(`${api.apiBase}/trigger.json?jobId=2026%2F12%2Fjob%201`);
+    expect(callUrl(0)).toBe(`${api.resolveApiBase()}/trigger.json?jobId=2026%2F12%2Fjob%201`);
     expect(callInit(0).method ?? 'GET').toBe('GET');
   });
 
@@ -86,7 +86,7 @@ describe('the trigger endpoint (#13)', () => {
     const result = await api.fetchTriggerTemplateByTopic('com/acme/import');
 
     expect(result.jobId).toBe('job-2');
-    expect(callUrl(0)).toBe(`${api.apiBase}/trigger.json?topic=com%2Facme%2Fimport`);
+    expect(callUrl(0)).toBe(`${api.resolveApiBase()}/trigger.json?topic=com%2Facme%2Fimport`);
   });
 
   it('surfaces the NO_SUCCESSFUL_JOB refusal as an ApiError', async () => {
@@ -117,7 +117,7 @@ describe('the trigger endpoint (#13)', () => {
 
     expect(result.jobId).toBe('new-job');
     expect(callUrl(0)).toBe(CSRF_URL);
-    expect(callUrl(1)).toBe(`${api.apiBase}/trigger.json`);
+    expect(callUrl(1)).toBe(`${api.resolveApiBase()}/trigger.json`);
     expect(callInit(1).method).toBe('POST');
     expect(headerOf(1, 'csrf-token')).toBe('tok-1');
     expect(headerOf(1, 'content-type')).toBe('application/json');

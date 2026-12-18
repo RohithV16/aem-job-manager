@@ -252,45 +252,56 @@ public class JobManagerSettings {
             return false;
         }
         for (String part : field.split(",", -1)) {
-            if (part.isEmpty()) {
+            if (!validCronPart(part, min, max, names)) {
                 return false;
-            }
-            String range = part;
-            int slash = part.indexOf('/');
-            if (slash >= 0) {
-                if (part.indexOf('/', slash + 1) >= 0) {
-                    return false;
-                }
-                String step = part.substring(slash + 1);
-                if (!step.matches("\\d+") || parseCronInt(step) <= 0 || parseCronInt(step) > max) {
-                    return false;
-                }
-                range = part.substring(0, slash);
-                if ("*".equals(range)) {
-                    continue;
-                }
-            }
-            if ("*".equals(range)) {
-                continue;
-            }
-            if (range.indexOf('-') >= 0) {
-                String[] bounds = range.split("-", -1);
-                if (bounds.length != 2) {
-                    return false;
-                }
-                Integer start = cronValue(bounds[0], names);
-                Integer end = cronValue(bounds[1], names);
-                if (start == null || end == null || start < min || end > max || start > end) {
-                    return false;
-                }
-            } else {
-                Integer item = cronValue(range, names);
-                if (item == null || item < min || item > max) {
-                    return false;
-                }
             }
         }
         return true;
+    }
+
+    private static boolean validCronPart(String part, int min, int max,
+                                         Map<String, Integer> names) {
+        if (part.isEmpty()) {
+            return false;
+        }
+        String range = part;
+        int slash = part.indexOf('/');
+        if (slash >= 0) {
+            if (!validCronStep(part, slash, max)) {
+                return false;
+            }
+            range = part.substring(0, slash);
+            if ("*".equals(range)) {
+                return true;
+            }
+        }
+        if ("*".equals(range)) {
+            return true;
+        }
+        return validCronRange(range, min, max, names);
+    }
+
+    private static boolean validCronStep(String part, int slash, int max) {
+        if (part.indexOf('/', slash + 1) >= 0) {
+            return false;
+        }
+        String step = part.substring(slash + 1);
+        return step.matches("\\d+") && parseCronInt(step) > 0 && parseCronInt(step) <= max;
+    }
+
+    private static boolean validCronRange(String range, int min, int max,
+                                          Map<String, Integer> names) {
+        if (range.indexOf('-') >= 0) {
+            String[] bounds = range.split("-", -1);
+            if (bounds.length != 2) {
+                return false;
+            }
+            Integer start = cronValue(bounds[0], names);
+            Integer end = cronValue(bounds[1], names);
+            return start != null && end != null && start >= min && end <= max && start <= end;
+        }
+        Integer item = cronValue(range, names);
+        return item != null && item >= min && item <= max;
     }
 
     private static boolean validCronDayOfMonth(String field) {

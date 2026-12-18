@@ -89,8 +89,9 @@ public class ElevationServlet extends ApiServlet {
             if (ticket != null) {
                 metadata.put(KEY_TICKET, ticket);
             }
-            boolean audited = record(request, context, capabilities, ACTION_ELEVATION, null, null, "INTENT",
-                    "Write mode elevation requested for " + minutes + " minutes.", started, metadata);
+            boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    ACTION_ELEVATION, null, null, "INTENT",
+                    "Write mode elevation requested for " + minutes + " minutes.", started, metadata));
             if (!audited) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so write mode was not enabled.");
@@ -98,14 +99,15 @@ public class ElevationServlet extends ApiServlet {
             // The grant is written for the caller only: elevation is per user, so this request
             // can never lift the read-only switch for anybody else.
             ElevationService.State state = grant(actor, reason, ticket, minutes);
-            record(request, context, capabilities, ACTION_ELEVATION, null, null, "OK",
-                    "Write mode enabled for " + actor + " until " + state.expiresAt() + ".", started, metadata);
+            audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    ACTION_ELEVATION, null, null, "OK",
+                    "Write mode enabled for " + actor + " until " + state.expiresAt() + ".", started, metadata));
             if (relay != null) {
-                relay.afterOperation(ACTION_ELEVATION, actor, capabilities.role(), reason,
+                relay.afterOperation(new ChatOpsRelay.OperationParameters(ACTION_ELEVATION,
+                        actor, capabilities.role(), reason,
                         "Write mode enabled for " + actor + " for " + minutes + " minutes, until "
-                                + state.expiresAt() + ".",
-                        List.of(), ApiSupport.consoleUrl(request, context),
-                        io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
+                                + state.expiresAt() + ".", List.of(), ApiSupport.consoleUrl(context),
+                        io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request)));
             }
             noStore(response);
             writeJson(response, 200, body(request, state, true));
@@ -196,22 +198,25 @@ public class ElevationServlet extends ApiServlet {
             if (!target.equals(actor) && !capabilities.canViewAudit()) {
                 throw ApiException.forbidden("Only an administrator may revoke another user's elevation.");
             }
-            boolean audited = record(request, context, capabilities, ACTION_ELEVATION, null, null, "INTENT",
+            boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    ACTION_ELEVATION, null, null, "INTENT",
                     target.equals(actor) ? "Write mode disable requested."
-                            : "Write mode disable requested for " + target + ".", started, Map.of());
+                            : "Write mode disable requested for " + target + ".", started, Map.of()));
             if (!audited) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so write mode was not disabled.");
             }
             boolean revoked = elevation.revoke(target);
-            record(request, context, capabilities, ACTION_ELEVATION, null, null, "OK",
+            audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    ACTION_ELEVATION, null, null, "OK",
                     revoked ? "Write mode disabled early for " + target + " by " + actor + "."
-                            : "No elevation to disable for " + target + ".", started, Map.of());
+                            : "No elevation to disable for " + target + ".", started, Map.of()));
             if (relay != null && revoked) {
-                relay.afterOperation("ELEVATION_REVOKE", actor, capabilities.role(), null,
-                        "Write mode disabled early for " + target + ".",
-                        List.of(), ApiSupport.consoleUrl(request, context),
-                        io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
+                relay.afterOperation(new ChatOpsRelay.OperationParameters("ELEVATION_REVOKE",
+                        actor, capabilities.role(), null,
+                        "Write mode disabled early for " + target + ".", List.of(),
+                        ApiSupport.consoleUrl(context),
+                        io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request)));
             }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("changed", revoked);

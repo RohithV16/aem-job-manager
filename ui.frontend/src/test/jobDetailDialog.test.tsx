@@ -23,7 +23,7 @@ function renderDialog(over: Partial<Parameters<typeof JobDetailDialog>[0]> = {})
 describe('the job popup', () => {
   it('portals a modal panel to the body and focuses the panel itself', () => {
     const { container } = renderDialog();
-    // Portalled: the panel is a direct child of <body>, never inside the render container.
+    // Portalled: the backdrop is a direct child of <body>, never inside the render container.
     const panel = screen.getByRole('dialog', { name: 'Job detail' });
     expect(panel).toHaveAttribute('aria-modal', 'true');
     expect(panel.parentElement?.parentElement).toBe(document.body);
@@ -56,7 +56,7 @@ describe('the job popup', () => {
     fireEvent.mouseDown(panel);
     expect(onClose).not.toHaveBeenCalled();
 
-    fireEvent.mouseDown(panel.parentElement as HTMLElement);
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Close job detail' }));
     expect(onClose).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));

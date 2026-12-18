@@ -129,7 +129,7 @@ describe('job table semantics', () => {
         density="comfortable"
       />,
     );
-    const created = container.querySelector('[role="columnheader"][data-col="created"]');
+    const created = container.querySelector('th[data-col="created"]');
     expect(created).toHaveTextContent('Created');
     expect(created?.querySelector('button')).toBeNull();
     expect(container.querySelector('[aria-sort]')).toBeNull();

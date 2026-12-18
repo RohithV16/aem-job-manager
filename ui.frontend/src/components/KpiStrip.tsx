@@ -38,14 +38,14 @@ export function KpiStrip({
   summary,
   selected,
   onToggleState,
-}: {
+}: Readonly<{
   /** The per-state counts for this window, counted *before* the state filter. */
   summary: Summary;
   /** The states the status filter currently holds; a cell is pressed when its state is in here. */
   selected: readonly StateFilter[];
   /** Toggle one state in that selection — the same call the chip row makes. */
   onToggleState: (state: StateFilter) => void;
-}) {
+}>) {
   /**
    * F4.4 on the strip: a poll that moves a count says so, once, on the cell that moved.
    *

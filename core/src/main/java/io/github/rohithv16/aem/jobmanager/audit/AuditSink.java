@@ -22,7 +22,7 @@ public interface AuditSink {
      * @return true when the sink acknowledged the record (durably written, logged, or accepted
      *         into its bounded queue)
      */
-    boolean accept(SinkRecord record) throws Exception;
+    boolean accept(SinkRecord sinkRecord);
 
     /** Non-secret state for the admin diagnostics view and the health check. */
     Map<String, Object> health();

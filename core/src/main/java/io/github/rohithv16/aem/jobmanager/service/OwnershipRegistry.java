@@ -117,26 +117,32 @@ public interface OwnershipRegistry {
         Set<String> conflicts = new LinkedHashSet<>();
         for (int i = 0; i < rules.size(); i++) {
             for (int j = i + 1; j < rules.size(); j++) {
-                Rule left = rules.get(i);
-                Rule right = rules.get(j);
-                if (left.site().equals(right.site())) {
-                    continue;
-                }
-                for (String pattern : left.patterns()) {
-                    for (String other : right.patterns()) {
-                        // H1: a nested prefix (site/* + site/payroll/*) is the documented
-                        // hierarchy, not a conflict — the longest prefix wins deterministically.
-                        // Only two claims of EQUAL specificity can be ambiguous.
-                        if (pattern.equals(other)
-                                || (specificity(pattern) == specificity(other) && overlapping(pattern, other))) {
-                            conflicts.add(pattern + " (" + left.site() + ") vs " + other
-                                    + " (" + right.site() + ")");
-                        }
-                    }
-                }
+                addRuleConflicts(conflicts, rules.get(i), rules.get(j));
             }
         }
         return List.copyOf(conflicts);
+    }
+
+    private static void addRuleConflicts(Set<String> conflicts, Rule left, Rule right) {
+        if (left.site().equals(right.site())) {
+            return;
+        }
+        for (String pattern : left.patterns()) {
+            for (String other : right.patterns()) {
+                // H1: a nested prefix (site/* + site/payroll/*) is the documented
+                // hierarchy, not a conflict — the longest prefix wins deterministically.
+                // Only two claims of EQUAL specificity can be ambiguous.
+                if (patternsConflict(pattern, other)) {
+                    conflicts.add(pattern + " (" + left.site() + ") vs " + other
+                            + " (" + right.site() + ")");
+                }
+            }
+        }
+    }
+
+    private static boolean patternsConflict(String pattern, String other) {
+        return pattern.equals(other)
+                || (specificity(pattern) == specificity(other) && overlapping(pattern, other));
     }
 
     public static List<String> unsupportedPatterns(List<Rule> rules) {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Check, ChevronDown, Filter, FilterX, Search, X } from 'lucide-react';
 import type { Capabilities, StateFilter, Topic } from '../api/types';
 import { defaultFilters, filtersToQuery, type Filters, type Range } from '../lib/urlState';
@@ -53,6 +54,7 @@ export function FiltersBar({
   // The canonical serialisation omits every dimension at its default, so an empty query is the
   // one honest "nothing to reset" test. It covers hidden dimensions a hand-written condition missed.
   const pristine = filtersToQuery(filters) === filtersToQuery(defaultFilters);
+  const writableStatus = writableStatusText(capabilities);
 
   const resetFilters = () => {
     // Reset the draft as well: when the committed `q` is already empty, the sync effect sees no
@@ -154,7 +156,7 @@ export function FiltersBar({
             filters), so it names itself, names its clear, and explains its raw sub-states in
             visible text instead of a `title` only a mouse can reach. */}
         <div className="ajm-status-filter">
-          <div className="ajm-chipset" role="group" aria-labelledby="ajm-status-legend">
+          <fieldset className="ajm-chipset" aria-labelledby="ajm-status-legend">
             {/* One visible legend for the whole row: an aria-only group name left the chips reading
                 as an unlabelled tab strip next to fields that all carry a label. */}
             <span className="ajm-chipset__legend ajm-field__label" id="ajm-status-legend">Status</span>
@@ -184,7 +186,7 @@ export function FiltersBar({
             {/* Given up and Dropped are not two more peers of Active/Queued: they narrow FAILED by
                 raw Sling state, so they sit in their own named group under a visible family label.
                 Each chip keeps a self-describing name. */}
-            <div className="ajm-chipset__family" role="group" aria-labelledby="ajm-status-family">
+            <fieldset className="ajm-chipset__family" aria-labelledby="ajm-status-family">
               <span className="ajm-chipset__family-label ajm-field__label" id="ajm-status-family">Failed family</span>
               {RAW_STATES.map((state) => (
                 <button
@@ -198,8 +200,8 @@ export function FiltersBar({
                   {stateLabel(state)}
                 </button>
               ))}
-            </div>
-          </div>
+            </fieldset>
+          </fieldset>
         </div>
         <div className="ajm-filters__meta">
           {/* The matching total is printed by the KPI strip and the table footer; repeating it here
@@ -219,13 +221,11 @@ export function FiltersBar({
           >
             <FilterX size={13} aria-hidden="true" /> Reset filters
           </button>
-          {!capabilities.writable ? (
+          {writableStatus ? (
             // M4: a frozen console is not a role problem. Read-only mode is ON by default, so an
             // administrator sees exactly this state; telling them their role is read-only sends
             // them to the wrong place. 'role' language is kept for an actual insufficient role.
-            <span className="ajm-readonly">Writes are off (read-only mode)</span>
-          ) : !capabilities.canStop && !capabilities.canRetry ? (
-            <span className="ajm-readonly">Your role is read-only</span>
+            <span className="ajm-readonly">{writableStatus}</span>
           ) : null}
         </div>
       </div>
@@ -233,15 +233,21 @@ export function FiltersBar({
   );
 }
 
+function writableStatusText(capabilities: Capabilities): string | null {
+  if (!capabilities.writable) return 'Writes are off (read-only mode)';
+  if (!capabilities.canStop && !capabilities.canRetry) return 'Your role is read-only';
+  return null;
+}
+
 function TopicPicker({
   topics,
   selected,
   onChange,
-}: {
+}: Readonly<{
   topics: Topic[];
   selected: string[];
   onChange: (selected: string[]) => void;
-}) {
+}>) {
   const [open, setOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -297,8 +303,8 @@ function TopicPicker({
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (filtered.length === 0) return;
     const target = event.target as HTMLElement;
-    const rawIndex = target.getAttribute('data-option-index');
-    const from = rawIndex === null ? activeIndex : Number(rawIndex);
+    const rawIndex = target.dataset.optionIndex;
+    const from = rawIndex === undefined ? activeIndex : Number(rawIndex);
     let next: number | null = null;
     if (event.key === 'ArrowDown') next = from + 1;
     else if (event.key === 'ArrowUp') next = from - 1;
@@ -314,6 +320,19 @@ function TopicPicker({
   };
   const selectedTopic = selected.length === 1 ? topics.find((topic) => topic.topic === selected[0]) : undefined;
   const selectedLabel = selected.length === 1 ? (selectedTopic?.label ?? selected[0]) : null;
+  let selectedValue: ReactNode = 'All topics';
+  if (selected.length === 1) {
+    selectedValue = (
+      <>
+        <span className="ajm-topic-picker__label">{selectedLabel}</span>
+        {selectedLabel !== selected[0] ? (
+          <span className="ajm-topic-picker__path ajm-mono">{selected[0]}</span>
+        ) : null}
+      </>
+    );
+  } else if (selected.length > 1) {
+    selectedValue = `${selected.length} selected`;
+  }
 
   return (
     <div className="ajm-topic-picker ajm-field ajm-field--inline" ref={root}>
@@ -332,19 +351,12 @@ function TopicPicker({
         onClick={() => setOpen((value) => !value)}
       >
         <span className="ajm-field__value" id="ajm-topics-value">
-          {selected.length === 0 ? 'All topics' : selected.length === 1 ? (
-            <>
-              <span className="ajm-topic-picker__label">{selectedLabel}</span>
-              {selectedLabel !== selected[0] ? (
-                <span className="ajm-topic-picker__path ajm-mono">{selected[0]}</span>
-              ) : null}
-            </>
-          ) : `${selected.length} selected`}
+          {selectedValue}
         </span>
         <ChevronDown size={14} className="ajm-chevron" aria-hidden />
       </button>
       {open ? (
-        <div className="ajm-popover" role="group" aria-label="Topics">
+        <fieldset className="ajm-popover" aria-label="Topics">
           <div className="ajm-popover__search">
             <Search size={14} aria-hidden />
             <input
@@ -369,7 +381,7 @@ function TopicPicker({
           </div>
           <button type="button" className="ajm-popover__option" onClick={() => onChange([])}>
             <span className="ajm-checkbox">{selected.length === 0 ? <Check size={13} /> : null}</span>
-            All topics
+            {' '}All topics
           </button>
           {/* Only options are children of the listbox; the search field, "All topics" and the
               empty state are siblings. axe failed the old shape with aria-required-children on a
@@ -377,6 +389,7 @@ function TopicPicker({
           <div
             className="ajm-popover__list"
             role="listbox"
+            tabIndex={-1}
             aria-multiselectable="true"
             aria-labelledby="ajm-topics-label"
             onKeyDown={onListKeyDown}
@@ -408,7 +421,7 @@ function TopicPicker({
           {filtered.length === 0 ? (
             <div className="ajm-popover__empty" role="status" aria-live="polite">No topics match.</div>
           ) : null}
-        </div>
+        </fieldset>
       ) : null}
     </div>
   );

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns3, Download, FilterX, RefreshCw, X,
 } from 'lucide-react';
 import type {
   ActionPlan,
+  ActionOutcome,
+  ActionResponse,
   Capabilities,
   Job,
   JobActionName,
@@ -72,6 +74,196 @@ const APPLIED_OUTCOMES = new Set([
   'ALREADY_REQUEUED', 'SCHEDULED', 'ALREADY_APPLIED',
 ]);
 
+type Notify = (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
+
+function actionOutcomeTone(refused: boolean, skipped: boolean): 'success' | 'error' | 'warning' {
+  if (refused) return 'error';
+  if (skipped) return 'warning';
+  return 'success';
+}
+
+function blockedActionDetail(result: ActionOutcome | undefined, applied: boolean): string {
+  if (!result || applied) return '';
+  let reason: string | undefined = result.reason;
+  if (!reason || reason === 'OK') reason = result.outcome;
+  return `${result.jobId}: ${reason}: ${result.message}`;
+}
+
+function handleActionSuccess(
+  response: ActionResponse,
+  context: Readonly<{
+    actionJobId: string;
+    pendingAction: PendingAction;
+    jobId: string | null;
+    notify: Notify;
+    onCloseJob: () => void;
+    onFinish: () => void;
+  }>,
+) {
+  const result = response.results[0];
+  const outcome = result?.outcome ?? '';
+  const applied = APPLIED_OUTCOMES.has(outcome);
+  const refused = ['ERROR', 'NOT_REMOVED'].includes(outcome);
+  const skipped = !applied && !refused;
+  const stopRequested = outcome === 'STOP_REQUESTED';
+  const tone = actionOutcomeTone(refused, skipped);
+  const parts = [
+    applied ? '1 applied' : '',
+    stopRequested ? '1 stop requested' : '',
+    skipped ? '1 skipped' : '',
+    refused ? '1 refused' : '',
+  ].filter(Boolean);
+  const blockedDetail = blockedActionDetail(result, applied);
+  context.notify(
+    tone,
+    parts.join(' · ') || response.message,
+    blockedDetail || result?.message || response.message,
+  );
+  if (response.replayed) {
+    context.notify(
+      'info',
+      'Replayed',
+      'This request was already applied; the stored result was returned and nothing ran again.',
+    );
+  }
+  if (result && !result.auditRecorded) {
+    context.notify(
+      'warning',
+      'Audit incomplete',
+      '1 action was not recorded; check the audit service user mapping.',
+    );
+  }
+  context.onFinish();
+  if (context.pendingAction.action === 'REMOVE' && context.jobId === context.actionJobId) {
+    context.onCloseJob();
+  }
+}
+
+function isSessionExpired(error: Error): boolean {
+  return ('status' in error && error.status === 401)
+    || ('code' in error && error.code === 'SESSION_EXPIRED');
+}
+
+function jobsPageRange(data: boolean, pageJobs: number, firstRow: number, lastRow: number, matching: number): string {
+  if (!data) return 'Loading jobs…';
+  if (pageJobs > 0) return `Showing ${firstRow}–${lastRow} of ${matching}`;
+  return `Showing 0 of ${matching}`;
+}
+
+function JobsHeading({ loaded, matching, filters, topics }: Readonly<{
+  loaded: boolean;
+  matching: number;
+  filters: Filters;
+  topics: Topic[];
+}>) {
+  const scope = loaded ? headingClauses(filters, topics).join(' · ') : '';
+  return (
+    <h2 data-list-heading="">
+      {loaded ? countLabel(matching, filters.states) : 'Jobs'}
+      {scope ? <> <span className="ajm-list-head__count">· {scope}</span></> : null}
+    </h2>
+  );
+}
+
+function FeedStatus({ error, onRetry }: Readonly<{ error?: Error; onRetry: () => void }>) {
+  if (!error) return null;
+  if (isSessionExpired(error)) {
+    return (
+      <div className="ajm-banner ajm-banner--error" role="alert" data-session-expired="">
+        <AlertTriangle size={16} />
+        <div>
+          <strong>Your session expired.</strong>
+          <span>Reload the page to sign in again. The open job stays in the address bar.</span>
+        </div>
+        <button type="button" className="ajm-button ajm-button--ghost" onClick={() => window.location.reload()}>
+          <RefreshCw size={14} /> Reload
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="ajm-banner ajm-banner--error" role="alert">
+      <AlertTriangle size={16} />
+      <div>
+        <strong>The jobs query failed.</strong>
+        <span>{error.message}</span>
+      </div>
+      <button type="button" className="ajm-button ajm-button--ghost" onClick={onRetry}>
+        <RefreshCw size={14} /> Retry
+      </button>
+    </div>
+  );
+}
+
+function JobsStatus({
+  partial,
+  warnings,
+  truncated,
+  scopeNotice,
+  cursorReset,
+  onShowAll,
+  onDismissCursor,
+}: Readonly<{
+  partial: boolean;
+  warnings: readonly string[];
+  truncated: boolean;
+  scopeNotice: { code: string; message: string } | null | undefined;
+  cursorReset: { at: number; from: 'page' | 'poll' } | null;
+  onShowAll: () => void;
+  onDismissCursor: (at: number) => void;
+}>) {
+  return (
+    <>
+      {partial ? (
+        <output className="ajm-banner ajm-banner--warning" aria-live="polite">
+          <AlertTriangle size={16} />
+          <div>
+            <strong>Some job queries failed.</strong>
+            <span>{warnings.join(' ')}</span>
+          </div>
+        </output>
+      ) : null}
+      {truncated ? (
+        <output className="ajm-banner ajm-banner--info" aria-live="polite">
+          <AlertTriangle size={16} />
+          <div>
+            <strong>The window was capped.</strong>
+            <span>{warnings[0] ?? 'Narrow the filters to see the rest.'}</span>
+          </div>
+        </output>
+      ) : null}
+      {scopeNotice ? (
+        <output className="ajm-banner ajm-banner--info" aria-live="polite" data-scope-notice={scopeNotice.code}>
+          <AlertTriangle size={16} />
+          <div>
+            <strong>The application-jobs scope is empty.</strong>
+            <span>{scopeNotice.message}</span>
+          </div>
+          <button type="button" className="ajm-button ajm-button--ghost" data-scope-notice-action="all" onClick={onShowAll}>
+            Show all topics
+          </button>
+        </output>
+      ) : null}
+      {cursorReset ? (
+        <output className="ajm-banner ajm-banner--info" aria-live="polite" data-cursor-notice={cursorReset.from}>
+          <AlertTriangle size={16} />
+          <div>
+            <strong>The list was reset.</strong>
+            <span>
+              {cursorReset.from === 'page'
+                ? 'The cursor for the next page had expired, so the list was reset to page one. Load the page again to see the rest.'
+                : 'Filters or the sort order changed while a later page was loading, so the server refused the cursor. The head page was refreshed and the pages below it were dropped; the list is on page one.'}
+            </span>
+          </div>
+          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => onDismissCursor(cursorReset.at)}>
+            <X size={14} /> Dismiss
+          </button>
+        </output>
+      ) : null}
+    </>
+  );
+}
+
 /**
  * P1: how long the re-settle fade lasts. One transition token — the same 160 ms `--ajm-t-base`
  * names in the stylesheet — so the JS timer and the CSS animation end together and the flag is
@@ -81,7 +273,323 @@ const SETTLE_MS = MOTION_MS.rowEnter;
 
 const emptySummary: Summary = { total: 0, active: 0, queued: 0, succeeded: 0, failed: 0, stopped: 0 };
 
-// NOSONAR - the page orchestrates multiple independent server-backed UI surfaces.
+function TableSettings({
+  columns,
+  orderedChoices,
+  density,
+  onChooseColumn,
+  onMoveColumn,
+  onChooseDensity,
+}: Readonly<{
+  columns: ColumnId[];
+  orderedChoices: readonly ColumnId[];
+  density: Density;
+  onChooseColumn: (id: ColumnId) => void;
+  onMoveColumn: (id: ColumnId, direction: -1 | 1) => void;
+  onChooseDensity: (density: Density) => void;
+}>) {
+  return (
+    <details className="ajm-tablesettings">
+      <summary>
+        <Columns3 size={13} aria-hidden="true" />
+        Columns &amp; density
+        <ChevronDown size={14} className="ajm-chevron" aria-hidden="true" />
+      </summary>
+      <div className="ajm-tablesettings__panel">
+        <fieldset>
+          <legend>Columns</legend>
+          {orderedChoices.map((id) => {
+            const definition = columnDef(id);
+            if (!definition) return null;
+            const visible = columns.includes(id);
+            const position = columns.indexOf(id);
+            return (
+              <div key={id} className="ajm-tablesettings__row">
+                <label className="ajm-tablesettings__option">
+                  <input type="checkbox" checked={visible} disabled={definition.required} onChange={() => onChooseColumn(id)} />
+                  {definition.label}
+                </label>
+                {visible && id !== 'actions' ? (
+                  <span className="ajm-tablesettings__move">
+                    <button type="button" onClick={() => onMoveColumn(id, -1)} disabled={position <= 0} aria-label={`Move ${definition.label} up`} title={`Move ${definition.label} up`}>
+                      <ChevronUp size={12} aria-hidden="true" />
+                    </button>
+                    <button type="button" onClick={() => onMoveColumn(id, 1)} disabled={position >= columns.length - 2} aria-label={`Move ${definition.label} down`} title={`Move ${definition.label} down`}>
+                      <ChevronDown size={12} aria-hidden="true" />
+                    </button>
+                  </span>
+                ) : null}
+              </div>
+            );
+          })}
+        </fieldset>
+        <fieldset>
+          <legend>Density</legend>
+          {DENSITIES.map((option) => (
+            <label key={option} className="ajm-tablesettings__option">
+              <input type="radio" name="ajm-density" checked={density === option} onChange={() => onChooseDensity(option)} />
+              {option === 'compact' ? 'Compact' : 'Comfortable'}
+            </label>
+          ))}
+        </fieldset>
+      </div>
+    </details>
+  );
+}
+
+function JobsTableRegion({
+  data,
+  empty,
+  skeleton,
+  skeletonLeaving,
+  settling,
+  columns,
+  density,
+  emptyList,
+  table,
+}: Readonly<{
+  data: boolean;
+  empty: boolean;
+  skeleton: boolean;
+  skeletonLeaving: boolean;
+  settling: boolean;
+  columns: ColumnId[];
+  density: Density;
+  emptyList: ReactNode;
+  table: ReactNode;
+}>) {
+  return (
+    <div className="ajm-table-slot" data-skeleton={skeleton ? 'true' : 'false'} data-empty={empty ? 'true' : 'false'} data-settle={settling ? 'true' : 'false'}>
+      {data ? (
+        <div className={skeleton ? 'ajm-table-reveal' : undefined}>
+          {empty ? emptyList : table}
+        </div>
+      ) : null}
+      {skeleton ? (
+        <div className={`ajm-table-skel${skeletonLeaving ? ' ajm-table-skel--leaving' : ''}`} aria-hidden={skeletonLeaving ? 'true' : undefined}>
+          <TableSkeleton columns={columns} density={density} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function JobsTableFooter({
+  text,
+  truncated,
+  page,
+  hasNext,
+  loadingMore,
+  onPrevious,
+  onNext,
+}: Readonly<{
+  text: string;
+  truncated: boolean;
+  page: number;
+  hasNext: boolean;
+  loadingMore: boolean;
+  onPrevious: () => void;
+  onNext: () => void;
+}>) {
+  return (
+    <div className="ajm-table-footer">
+      <span data-page-range="">
+        {text}
+        {truncated ? ' · result window truncated' : ''}
+      </span>
+      <div className="ajm-table-footer__actions">
+        <button type="button" className="ajm-button ajm-button--ghost" data-page-previous="" disabled={page === 0} onClick={onPrevious}>
+          <ChevronLeft size={14} aria-hidden="true" /> Previous
+        </button>
+        <button type="button" className="ajm-button ajm-button--ghost" data-page-next="" disabled={!hasNext || loadingMore} onClick={onNext}>
+          {loadingMore ? 'Loading…' : 'Next'} <ChevronRight size={14} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ParkedFailures({
+  data,
+  loading,
+  error,
+  onRefresh,
+  onRedrive,
+}: Readonly<{
+  data: {
+    records: readonly QuarantineRecord[];
+    filteredOut?: number;
+    canRedrive?: boolean;
+  } | undefined;
+  loading: boolean;
+  error: { message: string } | null;
+  onRefresh: () => void;
+  onRedrive: (record: QuarantineRecord) => void;
+}>) {
+  return (
+    <section className="ajm-panel" aria-label="Parked failures">
+      <div className="ajm-page-heading">
+        <div>
+          <h2>Parked</h2>
+          <p>Failures captured before the history entry was removed. Opening one is audited.</p>
+          {(data?.filteredOut ?? 0) > 0 ? (
+            <p className="ajm-hint" data-parked-filtered-out={data?.filteredOut}>
+              {data?.filteredOut} captured failure
+              {data?.filteredOut === 1 ? ' is' : 's are'} on topics outside this console's scope and not listed here.
+            </p>
+          ) : null}
+        </div>
+        <button type="button" className="ajm-button ajm-button--ghost" onClick={onRefresh}>
+          <RefreshCw size={14} /> Refresh
+        </button>
+      </div>
+      {error ? (
+        <div className="ajm-banner ajm-banner--error" role="alert">{error.message}</div>
+      ) : null}
+      {!loading && (data?.records.length ?? 0) === 0 ? (
+        <EmptyState title="Nothing parked" message="No failure has been captured in the retention window." />
+      ) : (
+        <div className="ajm-table ajm-table--jobs ajm-table--parked" role="table" aria-label="Parked failures">
+          <div className="ajm-table__header" role="row">
+            <div role="columnheader">Job</div>
+            <div role="columnheader">Captured</div>
+            <div role="columnheader">Result</div>
+            <div role="columnheader" aria-label="Actions" />
+          </div>
+          {(data?.records ?? []).map((record) => {
+            let redriveContent: ReactNode = null;
+            if (record.redriveJobId) {
+              redriveContent = <span className="ajm-muted">redriven</span>;
+            } else if (data?.canRedrive) {
+              redriveContent = (
+                <button type="button" className="ajm-button ajm-button--ghost" onClick={() => onRedrive(record)}>
+                  Redrive
+                </button>
+              );
+            }
+            return (
+              <div key={record.id} className="ajm-table__row ajm-table__row--static" role="row">
+                <div role="cell" className="ajm-table__topic">
+                  <strong>{record.topicLabel || record.topic}</strong>
+                  <span className="ajm-mono" title={record.id}>{shortId(record.jobId)} · {record.fingerprint}</span>
+                </div>
+                <div role="cell" title={record.capturedAt ?? ''}>{formatDate(record.capturedAt)}</div>
+                <div role="cell" title={record.resultMessage ?? ''} className="ajm-muted">
+                  {(record.resultMessage ?? '—').slice(0, 80)}
+                  {record.propertiesOmitted ? ' · payload truncated' : ''}
+                </div>
+                <div role="cell" className="ajm-table__actions">{redriveContent}</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function NewJobsPill({ count, onJump }: Readonly<{ count: number; onJump: () => void }>) {
+  if (count <= 0) return null;
+  return (
+    <div className="ajm-newjobs">
+      <button type="button" className="ajm-newjobs__pill" onClick={onJump} data-new-since={count}>
+        <ArrowUp size={13} aria-hidden="true" />
+        {count} new since you started
+      </button>
+    </div>
+  );
+}
+
+function JobsActionDialogs({
+  meta,
+  pendingRedrive,
+  reason,
+  onReason,
+  redriveBusy,
+  onCancelRedrive,
+  onConfirmRedrive,
+  pending,
+  plan,
+  planLoading,
+  actionBusy,
+  actionError,
+  planError,
+  onCancelAction,
+  onConfirmAction,
+  exportWarn,
+  available,
+  onCancelExport,
+  onConfirmExport,
+}: Readonly<{
+  meta: Meta;
+  pendingRedrive: QuarantineRecord | null;
+  reason: string;
+  onReason: (reason: string) => void;
+  redriveBusy: boolean;
+  onCancelRedrive: () => void;
+  onConfirmRedrive: () => void;
+  pending: PendingAction | null;
+  plan: ActionPlan | null;
+  planLoading: boolean;
+  actionBusy: boolean;
+  actionError: string | undefined;
+  planError: string | undefined;
+  onCancelAction: () => void;
+  onConfirmAction: () => void;
+  exportWarn: boolean;
+  available: number;
+  onCancelExport: () => void;
+  onConfirmExport: () => void;
+}>) {
+  return (
+    <>
+      <ConfirmDialog
+        open={Boolean(pendingRedrive)}
+        title={pendingRedrive ? `Redrive ${pendingRedrive.topicLabel || pendingRedrive.topic}` : ''}
+        description="A new job is created from the stored payload. This repeats the work that failed, and is audited."
+        confirmLabel="Redrive"
+        reason={reason}
+        onReason={onReason}
+        requireReason={meta.features.requireReason !== false}
+        minReasonLength={meta.limits.minReasonLength}
+        busy={redriveBusy}
+        onCancel={onCancelRedrive}
+        onConfirm={onConfirmRedrive}
+      />
+      <ConfirmDialog
+        open={Boolean(pending)}
+        title={pending ? `${labelFor(pending.action)} job` : ''}
+        subject={pending?.job}
+        description={pending ? descriptionFor(pending.action, pending.job) : ''}
+        confirmLabel={pending ? labelFor(pending.action) : 'Confirm'}
+        tone={pending?.action === 'STOP' || pending?.action === 'REMOVE' ? 'danger' : 'primary'}
+        reason={reason}
+        onReason={onReason}
+        requireReason={meta.features.requireReason !== false}
+        minReasonLength={meta.limits.minReasonLength}
+        plan={plan}
+        planLoading={planLoading}
+        busy={actionBusy}
+        error={actionError ?? planError}
+        onCancel={onCancelAction}
+        onConfirm={onConfirmAction}
+      />
+      <ConfirmDialog
+        open={exportWarn}
+        title="Export a partial list?"
+        description={`Only the first ${meta.limits.maxExportRows} of ${available} matching jobs will be exported. Narrow the filters to export everything.`}
+        confirmLabel={`Export first ${meta.limits.maxExportRows}`}
+        reason=""
+        onReason={() => undefined}
+        requireReason={false}
+        onCancel={onCancelExport}
+        onConfirm={onConfirmExport}
+      />
+    </>
+  );
+}
+
+// The page orchestrates multiple independent server-backed UI surfaces.
 export function JobsPage({
   meta,
   filters,
@@ -225,7 +733,7 @@ export function JobsPage({
    * response, which sends an empty one) the strip is not rendered at all: a strip of zeros is a
    * claim, and a wrong one.
    */
-  const facetCounts = data?.stateCounts && data.stateCounts.total > 0 ? data.stateCounts : null;
+  const facetCounts = data?.stateCounts;
   // The flattened pages — every row loaded so far, not just the page on screen.
   const jobs = feed.jobs;
   const capabilities: Capabilities = data?.capabilities ?? meta.capabilities;
@@ -336,9 +844,6 @@ export function JobsPage({
 
   /* F21: the liveness line owns its own 1 s tick (see `<Liveness>`); the page does not re-render
      for it. */
-  /** F1: the heading is worded from the filters that produced the rows, not from a constant. */
-  const headingCount = data ? countLabel(matching, filters.states) : 'Jobs';
-  const headingScope = data ? headingClauses(filters, meta.topics).join(' · ') : '';
   const emptyCopy = emptyStateCopy(filters, meta.topics);
   /**
    * F5: a scope notice explains *why* the scope is empty; it does not replace the empty state.
@@ -500,40 +1005,19 @@ export function JobsPage({
       },
       {
         onSuccess: (response) => {
-          const result = response.results[0];
-          const outcome = result?.outcome ?? '';
-          const applied = APPLIED_OUTCOMES.has(outcome);
-          const refused = ['ERROR', 'NOT_REMOVED'].includes(outcome);
-          const skipped = !applied && !refused;
-          const stopRequested = outcome === 'STOP_REQUESTED';
-          const tone = refused ? 'error' : skipped ? 'warning' : 'success';
-          const parts = [
-            applied ? '1 applied' : '',
-            stopRequested ? '1 stop requested' : '',
-            skipped ? '1 skipped' : '',
-            refused ? '1 refused' : '',
-          ].filter(Boolean);
-          const blockedDetail = result && !applied
-            ? `${result.jobId}: ${result.reason && result.reason !== 'OK' ? result.reason : result.outcome}: ${result.message}`
-            : '';
-          notify(tone, parts.join(' · ') || response.message,
-            blockedDetail || result?.message || response.message);
-          if (response.replayed) {
-            notify('info', 'Replayed',
-              'This request was already applied; the stored result was returned and nothing ran again.');
-          }
-          if (result && !result.auditRecorded) {
-            notify('warning', 'Audit incomplete',
-              '1 action was not recorded; check the audit service user mapping.');
-          }
-          planSequence.current += 1;
-          setPending(null);
-          setPlan(null);
-          setPlanError(undefined);
-          if (pending.action === 'REMOVE' && jobId === actionJobId) {
-            // The job no longer exists: drop it from the route so the URL and the screen agree.
-            onCloseJob();
-          }
+          handleActionSuccess(response, {
+            actionJobId,
+            pendingAction: pending,
+            jobId,
+            notify,
+            onCloseJob,
+            onFinish: () => {
+              planSequence.current += 1;
+              setPending(null);
+              setPlan(null);
+              setPlanError(undefined);
+            },
+          });
         },
         onError: (error: Error) => setActionError(error.message),
       },
@@ -541,8 +1025,7 @@ export function JobsPage({
   };
 
   const refreshAll = () => {
-    // NOSONAR - void refetch is the existing refresh contract.
-    void feed.refetch();
+    feed.refetch();
     if (jobId) void detailQuery.refetch();
   };
 
@@ -617,76 +1100,53 @@ export function JobsPage({
   /** The confirm dialogs render with the detail page too: an action taken from the full
    *  page opens them, and they used to live only in the list branch. */
   const actionDialogs = (
-    <>
-      <ConfirmDialog
-        open={Boolean(pendingRedrive)}
-        title={pendingRedrive ? `Redrive ${pendingRedrive.topicLabel || pendingRedrive.topic}` : ''}
-        description="A new job is created from the stored payload. This repeats the work that failed, and is audited."
-        confirmLabel="Redrive"
-        reason={reason}
-        onReason={setReason}
-        requireReason={meta.features.requireReason !== false}
-        minReasonLength={meta.limits.minReasonLength}
-        busy={redriveAction.isPending}
-        onCancel={() => setPendingRedrive(null)}
-        onConfirm={() => {
-          if (!pendingRedrive) return;
-          redriveAction.mutate({ id: pendingRedrive.id, reason }, {
-            onSuccess: (result) => {
-              notify(result.jobId ? 'success' : 'error', result.message);
-              setPendingRedrive(null);
-            },
-            onError: (error: Error) => notify('error', 'Redrive failed', error.message),
-          });
-        }}
-      />
-
-      <ConfirmDialog
-        open={Boolean(pending)}
-        title={pending ? `${labelFor(pending.action)} job` : ''}
-        subject={pending?.job}
-        description={pending ? descriptionFor(pending.action, pending.job) : ''}
-        confirmLabel={pending ? labelFor(pending.action) : 'Confirm'}
-        tone={pending?.action === 'STOP' || pending?.action === 'REMOVE' ? 'danger' : 'primary'}
-        reason={reason}
-        onReason={setReason}
-        requireReason={meta.features.requireReason !== false}
-        minReasonLength={meta.limits.minReasonLength}
-        plan={plan}
-        planLoading={planMutation.isPending}
-        busy={action.isPending}
-        error={actionError ?? planError}
-        onCancel={() => {
-          planSequence.current += 1;
-          setPending(null);
-          setPlan(null);
-          setPlanError(undefined);
-          setActionError(undefined);
-        }}
-        onConfirm={runAction}
-      />
-
-      <ConfirmDialog
-        open={exportWarn}
-        title="Export a partial list?"
-        description={`Only the first ${meta.limits.maxExportRows} of ${data?.pagination.available ?? 0} matching jobs will be exported. Narrow the filters to export everything.`}
-        confirmLabel={`Export first ${meta.limits.maxExportRows}`}
-        reason=""
-        onReason={() => undefined}
-        requireReason={false}
-        onCancel={() => setExportWarn(false)}
-        onConfirm={() => {
-          setExportWarn(false);
-          const link = document.createElement('a');
-          link.href = listCsvUrl({ ...jobQueryFor(filters, meta.limits.maxExportRows), limit: meta.limits.maxExportRows });
-          link.download = '';
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-        }}
-      />
-    </>
+    <JobsActionDialogs
+      meta={meta}
+      pendingRedrive={pendingRedrive}
+      reason={reason}
+      onReason={setReason}
+      redriveBusy={redriveAction.isPending}
+      onCancelRedrive={() => setPendingRedrive(null)}
+      onConfirmRedrive={() => {
+        if (!pendingRedrive) return;
+        redriveAction.mutate({ id: pendingRedrive.id, reason }, {
+          onSuccess: (result) => {
+            notify(result.jobId ? 'success' : 'error', result.message);
+            setPendingRedrive(null);
+          },
+          onError: (error: Error) => notify('error', 'Redrive failed', error.message),
+        });
+      }}
+      pending={pending}
+      plan={plan}
+      planLoading={planMutation.isPending}
+      actionBusy={action.isPending}
+      actionError={actionError}
+      planError={planError}
+      onCancelAction={() => {
+        planSequence.current += 1;
+        setPending(null);
+        setPlan(null);
+        setPlanError(undefined);
+        setActionError(undefined);
+      }}
+      onConfirmAction={runAction}
+      exportWarn={exportWarn}
+      available={data?.pagination.available ?? 0}
+      onCancelExport={() => setExportWarn(false)}
+      onConfirmExport={() => {
+        setExportWarn(false);
+        const link = document.createElement('a');
+        link.href = listCsvUrl({ ...jobQueryFor(filters, meta.limits.maxExportRows), limit: meta.limits.maxExportRows });
+        link.download = '';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }}
+    />
   );
+
+  const pageRangeText = jobsPageRange(Boolean(data), pageJobs.length, firstRow, lastRow, matching);
 
   if (jobId && detailMode === 'page') {
     return (
@@ -702,7 +1162,7 @@ export function JobsPage({
         onBack={onCloseJob}
         onOpenJob={onOpenJob}
         onAction={openAction}
-        onRefresh={() => detailQuery.refetch()}
+        onRefresh={() => void detailQuery.refetch()}
         onNotify={notify}
         pinned={detailPinned}
         onTogglePin={onTogglePin}
@@ -728,97 +1188,21 @@ export function JobsPage({
             title: without this the Jobs view had no h1 at all while every other view had one. */}
         <h1 className="ajm-sr-only">Jobs</h1>
 
-        {feed.error ? (
-          (feed.error as { status?: number; code?: string }).status === 401
-            || (feed.error as { code?: string }).code === 'SESSION_EXPIRED' ? (
-            <div className="ajm-banner ajm-banner--error" role="alert" data-session-expired="">
-              <AlertTriangle size={16} />
-              <div>
-                <strong>Your session expired.</strong>
-                <span>Reload the page to sign in again. The open job stays in the address bar.</span>
-              </div>
-              <button type="button" className="ajm-button ajm-button--ghost" onClick={() => window.location.reload()}>
-                <RefreshCw size={14} /> Reload
-              </button>
-            </div>
-          ) : (
-            <div className="ajm-banner ajm-banner--error" role="alert">
-              <AlertTriangle size={16} />
-              <div>
-                <strong>The jobs query failed.</strong>
-                <span>{feed.error.message}</span>
-              </div>
-              <button type="button" className="ajm-button ajm-button--ghost" onClick={() => feed.refetch()}>
-                <RefreshCw size={14} /> Retry
-              </button>
-            </div>
-          )
-        ) : null}
-
-        {data?.partial ? (
-          <div className="ajm-banner ajm-banner--warning" role="status" aria-live="polite">
-            <AlertTriangle size={16} />
-            <div>
-              <strong>Some job queries failed.</strong>
-              <span>{data.warnings.join(' ')}</span>
-            </div>
-          </div>
-        ) : null}
-
-        {/* M1: truncation is routine, not failure - so it has its own copy and its own banner. */}
-        {data?.pagination.truncated && !data.partial ? (
-          <div className="ajm-banner ajm-banner--info" role="status" aria-live="polite">
-            <AlertTriangle size={16} />
-            <div>
-              <strong>The window was capped.</strong>
-              <span>{data.warnings[0] ?? 'Narrow the filters to see the rest.'}</span>
-            </div>
-          </div>
-        ) : null}
-
-        {/* Scope honesty: an empty application-jobs scope is a configuration fact, not an empty
-            queue. The callout says what to configure and offers the one scope that does work. */}
-        {data?.notice ? (
-          <div className="ajm-banner ajm-banner--info" role="status" aria-live="polite" data-scope-notice={data.notice.code}>
-            <AlertTriangle size={16} />
-            <div>
-              <strong>The application-jobs scope is empty.</strong>
-              <span>{data.notice.message}</span>
-            </div>
-            <button
-              type="button"
-              className="ajm-button ajm-button--ghost"
-              data-scope-notice-action="all"
-              onClick={() => onFilters({ ...filters, scope: 'all', topics: [] })}
-            >
-              Show all topics
-            </button>
-          </div>
-        ) : null}
-
-        {/* M9: worded from what actually happened. A poll refusal kept the refreshed head and
-            dropped the pages below it; a next-page refusal had the list reset to page one. */}
-        {cursorReset ? (
-          <div className="ajm-banner ajm-banner--info" role="status" aria-live="polite" data-cursor-notice={cursorReset.from}>
-            <AlertTriangle size={16} />
-            <div>
-              <strong>The list was reset.</strong>
-              <span>
-                {cursorReset.from === 'page'
-                  ? 'The cursor for the next page had expired, so the list was reset to page one. Load the page again to see the rest.'
-                  : 'Filters or the sort order changed while a later page was loading, so the server refused the cursor. The head page was refreshed and the pages below it were dropped; the list is on page one.'}
-              </span>
-            </div>
-            <button type="button" className="ajm-button ajm-button--ghost" onClick={() => setDismissedResetAt(cursorReset.at)}>
-              <X size={14} /> Dismiss
-            </button>
-          </div>
-        ) : null}
+        <FeedStatus error={feed.error} onRetry={() => feed.refetch()} />
+        <JobsStatus
+          partial={Boolean(data?.partial)}
+          warnings={data?.warnings ?? []}
+          truncated={Boolean(data?.pagination.truncated && !data.partial)}
+          scopeNotice={data?.notice}
+          cursorReset={cursorReset}
+          onShowAll={() => onFilters({ ...filters, scope: 'all', topics: [] })}
+          onDismissCursor={setDismissedResetAt}
+        />
 
         {segment === 'now' ? (<>
         {/* F2/F4: fed only the pre-filter facet counts; absent counts hide the strip instead of
             mirroring the filtered summary. */}
-        {facetCounts ? (
+        {facetCounts && facetCounts.total > 0 ? (
           <KpiStrip
             summary={facetCounts}
             selected={filters.states}
@@ -842,15 +1226,7 @@ export function JobsPage({
                 is off. */}
             <div className="ajm-list-head">
               <div className="ajm-list-head__title">
-                <h2 data-list-heading="">
-                  {headingCount}
-                  {headingScope ? (
-                    <>
-                      {' '}
-                      <span className="ajm-list-head__count">· {headingScope}</span>
-                    </>
-                  ) : null}
-                </h2>
+                <JobsHeading loaded={Boolean(data)} matching={matching} filters={filters} topics={meta.topics} />
                 <Liveness generatedAt={data?.generatedAt} autoRefresh={autoRefresh} />
               </div>
               {/* F16: the column set and the density are the operator's, per instance. */}
@@ -871,228 +1247,80 @@ export function JobsPage({
                 >
                   <Download size={14} aria-hidden="true" /> Export CSV
                 </a>
-                <details className="ajm-tablesettings">
-                  <summary>
-                    <Columns3 size={13} aria-hidden="true" />
-                    Columns &amp; density
-                    <ChevronDown size={14} className="ajm-chevron" aria-hidden="true" />
-                  </summary>
-                  <div className="ajm-tablesettings__panel">
-                    <fieldset>
-                      <legend>Columns</legend>
-                      {orderedColumnChoices.map((id) => {
-                        const definition = columnDef(id);
-                        if (!definition) return null;
-                        const visible = columns.includes(id);
-                        const position = columns.indexOf(id);
-                        return (
-                          <div key={id} className="ajm-tablesettings__row">
-                            <label className="ajm-tablesettings__option">
-                              <input
-                                type="checkbox"
-                                checked={visible}
-                                disabled={definition.required}
-                                onChange={() => chooseColumn(id)}
-                              />
-                              {definition.label}
-                            </label>
-                            {visible && id !== 'actions' ? (
-                              <span className="ajm-tablesettings__move">
-                                <button
-                                  type="button"
-                                  onClick={() => chooseMove(id, -1)}
-                                  disabled={position <= 0}
-                                  aria-label={`Move ${definition.label} up`}
-                                  title={`Move ${definition.label} up`}
-                                >
-                                  <ChevronUp size={12} aria-hidden="true" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => chooseMove(id, 1)}
-                                  disabled={position >= columns.length - 2}
-                                  aria-label={`Move ${definition.label} down`}
-                                  title={`Move ${definition.label} down`}
-                                >
-                                  <ChevronDown size={12} aria-hidden="true" />
-                                </button>
-                              </span>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    </fieldset>
-                    <fieldset>
-                      <legend>Density</legend>
-                      {DENSITIES.map((option) => (
-                        <label key={option} className="ajm-tablesettings__option">
-                          <input
-                            type="radio"
-                            name="ajm-density"
-                            checked={density === option}
-                            onChange={() => chooseDensity(option)}
-                          />
-                          {option === 'compact' ? 'Compact' : 'Comfortable'}
-                        </label>
-                      ))}
-                    </fieldset>
-                  </div>
-                </details>
+                <TableSettings
+                  columns={columns}
+                  orderedChoices={orderedColumnChoices}
+                  density={density}
+                  onChooseColumn={chooseColumn}
+                  onMoveColumn={chooseMove}
+                  onChooseDensity={chooseDensity}
+                />
               </div>
             </div>
 
             {/* F3.3: jobs that arrived after the list opened. The pill jumps to them and
                 acknowledges the batch, so it never counts the same arrival twice. */}
-            {feed.newSinceStart > 0 ? (
-              <div className="ajm-newjobs">
-                <button type="button" className="ajm-newjobs__pill" onClick={jumpToNew} data-new-since={feed.newSinceStart}>
-                  <ArrowUp size={13} aria-hidden="true" />
-                  {feed.newSinceStart} new since you started
-                </button>
-              </div>
-            ) : null}
+            <NewJobsPill count={feed.newSinceStart} onJump={jumpToNew} />
 
-            <div
-              className="ajm-table-slot"
-              data-skeleton={skeleton ? 'true' : 'false'}
-              data-empty={empty ? 'true' : 'false'}
-              data-settle={settling ? 'true' : 'false'}
-            >
-              {data ? (
-                <div className={skeleton ? 'ajm-table-reveal' : undefined}>
-                  {empty ? (
-                    /* F5: the guidance replaces the rows inside the slot — under the real column
-                       header, above the fold — instead of painting below the whole workspace. */
-                    <EmptyList
-                      columns={columns}
-                      density={density}
-                      title={emptyCopy.title}
-                      message={emptyCopy.message}
-                      onReset={resetFilters}
-                    />
-                  ) : (
-                    <JobTable
-                      jobs={pageJobs}
-                      capabilities={capabilities}
-                      onOpen={openJob}
-                      onAction={openAction}
-                      available={matching}
-                      onMoveColumn={chooseReorder}
-                      focusJobId={restoreJobId}
-                      focusToken={restoreToken}
-                      columns={columns}
-                      density={density}
-                      sort={filters.sort}
-                      order={filters.order}
-                      onSort={(sort, order) => onFilters({ ...filters, sort, order })}
-                    />
-                  )}
-                </div>
-              ) : null}
-              {/* First load only: shape-matched rows, covered by the live table as it fades. */}
-              {skeleton ? (
-                <div className={`ajm-table-skel${skeletonLeaving ? ' ajm-table-skel--leaving' : ''}`} aria-hidden={skeletonLeaving ? 'true' : undefined}>
-                  <TableSkeleton columns={columns} density={density} />
-                </div>
-              ) : null}
-            </div>
+            <JobsTableRegion
+              data={Boolean(data)}
+              empty={empty}
+              skeleton={skeleton}
+              skeletonLeaving={skeletonLeaving}
+              settling={settling}
+              columns={columns}
+              density={density}
+              emptyList={
+                <EmptyList
+                  columns={columns}
+                  density={density}
+                  title={emptyCopy.title}
+                  message={emptyCopy.message}
+                  onReset={resetFilters}
+                />
+              }
+              table={
+                <JobTable
+                  jobs={pageJobs}
+                  capabilities={capabilities}
+                  onOpen={openJob}
+                  onAction={openAction}
+                  available={matching}
+                  onMoveColumn={chooseReorder}
+                  focusJobId={restoreJobId}
+                  focusToken={restoreToken}
+                  columns={columns}
+                  density={density}
+                  sort={filters.sort}
+                  order={filters.order}
+                  onSort={(sort, order) => onFilters({ ...filters, sort, order })}
+                />
+              }
+            />
 
-            <div className="ajm-table-footer">
-              <span data-page-range="">
-                {data
-                  ? pageJobs.length > 0
-                    ? `Showing ${firstRow}–${lastRow} of ${matching}`
-                    : `Showing 0 of ${matching}`
-                  : 'Loading jobs…'}
-                {data?.pagination.truncated ? ' · result window truncated' : ''}
-              </span>
-              <div className="ajm-table-footer__actions">
-                <button
-                  type="button"
-                  className="ajm-button ajm-button--ghost"
-                  data-page-previous=""
-                  disabled={page === 0}
-                  onClick={previousPage}
-                >
-                  <ChevronLeft size={14} aria-hidden="true" /> Previous
-                </button>
-                <button
-                  type="button"
-                  className="ajm-button ajm-button--ghost"
-                  data-page-next=""
-                  disabled={!hasNextPage || feed.isLoadingMore}
-                  onClick={nextPage}
-                >
-                  {feed.isLoadingMore ? 'Loading…' : 'Next'} <ChevronRight size={14} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
+            <JobsTableFooter
+              text={pageRangeText}
+              truncated={Boolean(data?.pagination.truncated)}
+              page={page}
+              hasNext={hasNextPage}
+              loadingMore={feed.isLoadingMore}
+              onPrevious={previousPage}
+              onNext={nextPage}
+            />
           </div>
         </div>
 
         </>) : (
-          <section className="ajm-panel" aria-label="Parked failures">
-            <div className="ajm-page-heading">
-              <div>
-                <h2>Parked</h2>
-                <p>Failures captured before the history entry was removed. Opening one is audited.</p>
-                {(parkedQuery.data?.filteredOut ?? 0) > 0 ? (
-                  <p className="ajm-hint" data-parked-filtered-out={parkedQuery.data?.filteredOut}>
-                    {parkedQuery.data?.filteredOut} captured failure
-                    {parkedQuery.data?.filteredOut === 1 ? ' is' : 's are'} on topics outside this
-                    console's scope and not listed here.
-                  </p>
-                ) : null}
-              </div>
-              <button type="button" className="ajm-button ajm-button--ghost" onClick={() => parkedQuery.refetch()}>
-                <RefreshCw size={14} /> Refresh
-              </button>
-            </div>
-            {parkedQuery.error ? (
-              <div className="ajm-banner ajm-banner--error" role="alert">{parkedQuery.error.message}</div>
-            ) : null}
-            {!parkedQuery.isLoading && (parkedQuery.data?.records.length ?? 0) === 0 ? (
-              <EmptyState title="Nothing parked" message="No failure has been captured in the retention window." />
-            ) : (
-              <div className="ajm-table ajm-table--jobs ajm-table--parked" role="table" aria-label="Parked failures">
-                <div className="ajm-table__header" role="row">
-                  <div role="columnheader">Job</div>
-                  <div role="columnheader">Captured</div>
-                  <div role="columnheader">Result</div>
-                  <div role="columnheader" aria-label="Actions" />
-                </div>
-                {(parkedQuery.data?.records ?? []).map((record) => (
-                  <div key={record.id} className="ajm-table__row ajm-table__row--static" role="row">
-                    <div role="cell" className="ajm-table__topic">
-                      <strong>{record.topicLabel || record.topic}</strong>
-                      <span className="ajm-mono" title={record.id}>{shortId(record.jobId)} · {record.fingerprint}</span>
-                    </div>
-                    <div role="cell" title={record.capturedAt ?? ''}>{formatDate(record.capturedAt)}</div>
-                    <div role="cell" title={record.resultMessage ?? ''} className="ajm-muted">
-                      {(record.resultMessage ?? '—').slice(0, 80)}
-                      {record.propertiesOmitted ? ' · payload truncated' : ''}
-                    </div>
-                    <div role="cell" className="ajm-table__actions">
-                      {record.redriveJobId ? (
-                        <span className="ajm-muted">redriven</span>
-                      ) : parkedQuery.data?.canRedrive ? (
-                        // C1: the server's effective write verdict for this caller. Not
-                        // `meta.capabilities.canRequeue`, which ignores read-only mode and is up
-                        // to five minutes stale; not `writable` alone, which ignores the role.
-                        <button
-                          type="button"
-                          className="ajm-button ajm-button--ghost"
-                          onClick={() => { setReason(''); setPendingRedrive(record); }}
-                        >
-                          Redrive
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+          <ParkedFailures
+            data={parkedQuery.data}
+            loading={parkedQuery.isLoading}
+            error={parkedQuery.error}
+            onRefresh={() => void parkedQuery.refetch()}
+            onRedrive={(record) => {
+              setReason('');
+              setPendingRedrive(record);
+            }}
+          />
         )}
       </main>
 
@@ -1117,7 +1345,7 @@ export function JobsPage({
             onBack={onCloseJob}
             onOpenJob={onOpenJob}
             onAction={openAction}
-            onRefresh={() => detailQuery.refetch()}
+            onRefresh={() => void detailQuery.refetch()}
             onNotify={notify}
             pinned={detailPinned}
             onTogglePin={onTogglePin}

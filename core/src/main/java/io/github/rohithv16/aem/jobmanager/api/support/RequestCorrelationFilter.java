@@ -3,6 +3,7 @@ package io.github.rohithv16.aem.jobmanager.api.support;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
+import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.resource.Resource;
@@ -10,6 +11,7 @@ import org.apache.sling.settings.SlingSettingsService;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
+import org.osgi.service.component.annotations.ReferencePolicy;
 import org.slf4j.MDC;
 
 import javax.servlet.Filter;
@@ -19,6 +21,7 @@ import javax.servlet.ServletException;
 import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * F6.2: owns the per-request correlation lifecycle for the console API tree.
@@ -42,20 +45,41 @@ import java.io.IOException;
 public class RequestCorrelationFilter implements Filter {
 
     /** The endpoint resource tree under the console page. */
-    private static final String API_RESOURCE_PATH =
-            "/apps/aem-job-manager/content/dashboard/jcr:content/api";
+    private static final String API_RESOURCE_PATH = AemRepositoryPaths.DASHBOARD_API_PATH;
     /** Mirrors {@code ApiResources.BASE}: the resource types of the console API endpoints. */
     private static final String API_RESOURCE_TYPE_BASE = "aem-job-manager/components/api";
 
-    /** Optional so the filter still starts and logs when the console context is unavailable. */
-    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
-    private volatile ConsoleContext context;
+    private final AtomicReference<ConsoleContext> context = new AtomicReference<>();
+    private final AtomicReference<SlingSettingsService> slingSettings = new AtomicReference<>();
+    private final AtomicReference<ConsoleMetrics> metrics = new AtomicReference<>();
 
-    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
-    private volatile SlingSettingsService slingSettings;
+    // DS can bind a replacement before unbinding the previous service.
+    @Reference(name = "context", cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    void bindContext(ConsoleContext service) {
+        context.set(service);
+    }
 
-    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
-    private volatile ConsoleMetrics metrics;
+    void unbindContext(ConsoleContext service) {
+        context.compareAndSet(service, null);
+    }
+
+    @Reference(name = "slingSettings", cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    void bindSlingSettings(SlingSettingsService service) {
+        slingSettings.set(service);
+    }
+
+    void unbindSlingSettings(SlingSettingsService service) {
+        slingSettings.compareAndSet(service, null);
+    }
+
+    @Reference(name = "metrics", cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    void bindMetrics(ConsoleMetrics service) {
+        metrics.set(service);
+    }
+
+    void unbindMetrics(ConsoleMetrics service) {
+        metrics.compareAndSet(service, null);
+    }
 
     @Override
     public void init(FilterConfig filterConfig) {
@@ -81,7 +105,7 @@ public class RequestCorrelationFilter implements Filter {
         RequestCorrelation.begin(request, response);
         try {
             try {
-                ApiSupport.enforceRateLimit(request, context);
+                ApiSupport.enforceRateLimit(request, context.get());
                 request.setAttribute(ApiSupport.RATE_CHECKED_ATTRIBUTE, Boolean.TRUE);
             } catch (ApiException exception) {
                 response.setHeader("Retry-After", "60");
@@ -99,14 +123,15 @@ public class RequestCorrelationFilter implements Filter {
         String tier = tier();
         try {
             RequestCorrelation.complete(request, response, operation, tier,
-                    InstanceId.stamp(slingSettings), started);
+                    InstanceId.stamp(slingSettings.get()), started);
         } catch (RuntimeException exception) {
             // Logging must never fail a request; the MDC still must not leak.
             MDC.clear();
         }
-        if (metrics != null) {
+        ConsoleMetrics currentMetrics = metrics.get();
+        if (currentMetrics != null) {
             try {
-                metrics.api(operation, tier == null ? "unknown" : tier,
+                currentMetrics.api(operation, tier == null ? "unknown" : tier,
                         RequestCorrelation.outcome(status(response)),
                         Math.max(0L, System.currentTimeMillis() - started));
             } catch (RuntimeException exception) {
@@ -117,7 +142,7 @@ public class RequestCorrelationFilter implements Filter {
 
     /** The console's tier name, or null when the context cannot be read. */
     private String tier() {
-        ConsoleContext current = context;
+        ConsoleContext current = context.get();
         if (current == null) {
             return null;
         }

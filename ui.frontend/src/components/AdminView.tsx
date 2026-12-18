@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, ExternalLink, MinusCircle, RefreshCw, XCircle } from 'lucide-react';
-import type { Meta, ReadinessCheck, TopologyLink } from '../api/types';
+import type { Health, Meta, ReadinessCheck, TopologyLink } from '../api/types';
 import { useHealth } from '../hooks';
 import { formatTime } from '../lib/format';
 import type { ViewDef } from '../lib/views';
@@ -54,7 +54,7 @@ const STATUS_ICON = {
  * The purpose is part of the link's text, so four links are four explained destinations rather than
  * four bare nouns an operator has to have memorised.
  */
-function ToolLink({ toolKey, link }: { toolKey: string; link: TopologyLink }) {
+function ToolLink({ toolKey, link }: Readonly<{ toolKey: string; link: TopologyLink }>) {
   const info = toolInfo(toolKey);
   return (
     <li className="ajm-admin__tool" data-tool={toolKey}>
@@ -75,7 +75,7 @@ function ToolLink({ toolKey, link }: { toolKey: string; link: TopologyLink }) {
   );
 }
 
-function ReadinessRow({ row }: { row: ReadinessCheck }) {
+function ReadinessRow({ row }: Readonly<{ row: ReadinessCheck }>) {
   const Icon = STATUS_ICON[row.status] ?? MinusCircle;
   return (
     <li className={`ajm-admin__check ajm-admin__check--${row.status.toLowerCase()}`}>
@@ -109,7 +109,320 @@ export interface AdminSavedViews {
   onDelete: (id: string) => void | Promise<void>;
 }
 
-export function AdminView({ meta, savedViews }: { meta: Meta; savedViews?: AdminSavedViews }) {
+function profileTierSuffix(topology: NonNullable<Meta['topology']>): string {
+  if (topology.publish) return ' · publish tier';
+  if (topology.author) return ' · author tier';
+  return '';
+}
+
+function platformSuffix(topology: NonNullable<Meta['topology']>): string {
+  if (topology.cloud) return ' · Cloud';
+  if (topology.sdk) return ' · SDK';
+  return '';
+}
+
+function environmentText(environment: Meta['environment']): string {
+  if (environment?.unresolved) {
+    const detail = environment.detail ? ` · ${environment.detail}` : '';
+    return `environment unresolved${detail}`;
+  }
+  if (environment?.configured) return environment.label;
+  return 'not configured';
+}
+
+function tierSuffix(tier: string): string {
+  if (tier === 'publish') return ' · read-only';
+  return '';
+}
+
+function writesText(meta: Meta): string {
+  if (meta.capabilities.writable) {
+    if (meta.capabilities.readOnlyMode) return 'on (elevated)';
+    return 'on';
+  }
+  if (meta.capabilities.readOnlyMode) return 'off (read-only mode)';
+  return 'off (no write capability)';
+}
+
+function topicScopeText(meta: Meta): string {
+  if (meta.capabilities.topicPrefixes == null) return 'all topics';
+  if (meta.capabilities.topicPrefixes.length === 0) return 'none — no topic is in scope';
+  return meta.capabilities.topicPrefixes.join(' · ');
+}
+
+function elevationText(meta: Meta): string {
+  if (!meta.elevation?.allowElevation) {
+    return 'Elevation is disabled on this instance; writes require a writable role.';
+  }
+  let text = 'Elevation is available';
+  if (meta.elevation.maxMinutes) text += ` for up to ${meta.elevation.maxMinutes} minutes`;
+  if (meta.elevation.active && meta.elevation.expiresAt) {
+    text += ` — your grant is active until ${formatTime(meta.elevation.expiresAt)}`;
+  } else {
+    text += ' — you have no grant right now';
+  }
+  return `${text}. A grant applies to your user only, never to the whole instance.`;
+}
+
+function optionalAlertText(value: boolean | undefined): string {
+  if (value === undefined) return '—';
+  if (value) return 'on';
+  return 'off';
+}
+
+function successDigestText(relay: NonNullable<Meta['relay']>): string {
+  if (relay.notifySuccesses === undefined) return '—';
+  let text = relay.notifySuccesses ? 'on' : 'off';
+  if (relay.successCron) text += ` · ${relay.successCron}`;
+  if (relay.successCronValid === false) text += ' (cron invalid)';
+  return text;
+}
+
+function warningSuffix(count: number): string {
+  if (!count) return '';
+  if (count === 1) return ` · ${count} warning`;
+  return ` · ${count} warnings`;
+}
+
+function InstanceFacts({
+  meta,
+  topology,
+  environment,
+}: Readonly<{
+  meta: Meta;
+  topology: NonNullable<Meta['topology']>;
+  environment: Meta['environment'];
+}>) {
+  return (
+    <article className="ajm-card">
+      <h2>Instance</h2>
+      <dl className="ajm-admin__facts">
+        <dt>Instance id</dt>
+        <dd className="ajm-mono">{meta.instanceId || 'not stitched'}</dd>
+        <dt>Version</dt>
+        <dd>{meta.version}</dd>
+        <dt>Profile</dt>
+        <dd>
+          {topology.profile}
+          {profileTierSuffix(topology)}
+          {platformSuffix(topology)}
+        </dd>
+        <dt>Run modes</dt>
+        <dd className="ajm-mono">{meta.runModes || '—'}</dd>
+        <dt>Environment</dt>
+        <dd
+          data-environment={environment?.configured ? environment.label : undefined}
+          data-environment-unresolved={environment?.unresolved ? 'true' : undefined}
+        >
+          {environmentText(environment)}
+        </dd>
+        <dt>Tier</dt>
+        <dd data-tier={topology.tier}>
+          {topology.tier}
+          {tierSuffix(topology.tier)}
+        </dd>
+        <dt>Meta generated</dt>
+        <dd>{formatTime(meta.generatedAt)}</dd>
+      </dl>
+    </article>
+  );
+}
+
+function AccessFacts({ meta }: Readonly<{ meta: Meta }>) {
+  return (
+    <article className="ajm-card">
+      <h2>Your access</h2>
+      <dl className="ajm-admin__facts">
+        <dt>Identity</dt>
+        <dd className="ajm-mono">{meta.user.id}</dd>
+        <dt>Role</dt>
+        <dd>
+          <span className={`ajm-role ajm-role--${meta.capabilities.role}`}>{meta.capabilities.role}</span>
+        </dd>
+        <dt>Writes</dt>
+        <dd>{writesText(meta)}</dd>
+        <dt>May stop · retry · remove · requeue</dt>
+        <dd>
+          {['canStop', 'canRetry', 'canRemove', 'canRequeue']
+            .map((key) => `${key.replace('can', '').toLowerCase()} ${meta.capabilities[key as keyof typeof meta.capabilities] ? '✓' : '✗'}`)
+            .join(' · ')}
+        </dd>
+        <dt>Topic scope</dt>
+        <dd className="ajm-mono">{topicScopeText(meta)}</dd>
+        <dt>Audit</dt>
+        <dd>
+          {meta.capabilities.canViewAudit ? 'read' : 'no read'}
+          {meta.capabilities.canPurgeAudit ? ' · purge' : ''}
+        </dd>
+      </dl>
+      <p className="ajm-muted">{elevationText(meta)}</p>
+    </article>
+  );
+}
+
+function NotificationsSection({ relay }: Readonly<{ relay: Meta['relay'] }>) {
+  if (!relay) {
+    return (
+      <section className="ajm-card" aria-label="Notifications">
+        <h2>Notifications</h2>
+        <p className="ajm-muted">Notification status was not reported by this instance.</p>
+      </section>
+    );
+  }
+
+  const relayState = relay.enabled ? 'on' : 'off';
+  const slackState = relay.slack ? 'configured' : 'not configured';
+  const teamsState = relay.teams ? 'configured' : 'not configured';
+  const emailState = relay.email ? 'configured' : 'not configured';
+
+  return (
+    <section className="ajm-card" aria-label="Notifications">
+      <h2>Notifications</h2>
+      <dl className="ajm-admin__facts">
+        <dt>Relay</dt>
+        <dd>{relayState}</dd>
+        <dt>Slack</dt>
+        <dd>{slackState}</dd>
+        <dt>Teams</dt>
+        <dd>{teamsState}</dd>
+        <dt>Email</dt>
+        <dd>{emailState}</dd>
+        <dt>Failure alerts</dt>
+        <dd>{optionalAlertText(relay.notifyFailures)}</dd>
+        <dt>Operation alerts</dt>
+        <dd>{optionalAlertText(relay.notifyOperations)}</dd>
+        <dt>Success digest</dt>
+        <dd>{successDigestText(relay)}</dd>
+        {relay.lastOutcome ? (
+          <>
+            <dt>Last delivery outcome</dt>
+            <dd>{relay.lastOutcome}</dd>
+          </>
+        ) : null}
+        {relay.lastErrorAt ? (
+          <>
+            <dt>Last error at</dt>
+            <dd>{formatTime(relay.lastErrorAt)}</dd>
+          </>
+        ) : null}
+        {relay.posted !== undefined ? (
+          <>
+            <dt>Posted / refused / failed</dt>
+            <dd>{relay.posted} / {relay.refused ?? 0} / {relay.failed ?? 0}</dd>
+          </>
+        ) : null}
+        {relay.sentSlack !== undefined ? (
+          <>
+            <dt>Sent (Slack / Teams / Email)</dt>
+            <dd>{relay.sentSlack ?? 0} / {relay.sentTeams ?? 0} / {relay.sentEmail ?? 0}</dd>
+          </>
+        ) : null}
+        {relay.remaining !== undefined ? (
+          <>
+            <dt>Send cap remaining</dt>
+            <dd>
+              {relay.remaining} of {relay.cap ?? '—'}
+              {relay.failureRemaining !== undefined ? ` · failures ${relay.failureRemaining}` : ''}
+              {relay.queued !== undefined ? ` · queued ${relay.queued}` : ''}
+            </dd>
+          </>
+        ) : null}
+      </dl>
+      <p className="ajm-muted">
+        Counts are per instance since it started; they reset on restart and are not cluster
+        totals. No webhook URLs or recipients are shown here.
+      </p>
+    </section>
+  );
+}
+
+function failingSuffix(count: number): string {
+  if (!count) return '';
+  return ` · ${count} failing`;
+}
+
+function ReadinessSection({
+  readiness,
+  health,
+}: Readonly<{
+  readiness: Health['readiness'];
+  health: ReturnType<typeof useHealth>;
+}>) {
+  return (
+    <section className="ajm-card" aria-label="Readiness">
+      <h2>
+        Readiness{' '}
+        {readiness ? (
+          <span className={`ajm-badge ajm-badge--${readiness.status.toLowerCase()}`}>
+            {readiness.status}
+            {failingSuffix(readiness.fail)}
+            {warningSuffix(readiness.warn)}
+          </span>
+        ) : null}
+      </h2>
+      {health.isLoading ? <p className="ajm-muted">Running the doctor…</p> : null}
+      {health.error ? (
+        <div className="ajm-banner ajm-banner--error" role="alert">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <div>
+            <strong>The health probe failed:</strong> <span>{health.error.message}</span>
+          </div>
+          <button
+            type="button"
+            className="ajm-button ajm-button--ghost"
+            onClick={() => health.refetch()}
+            disabled={health.isFetching}
+          >
+            <RefreshCw size={14} aria-hidden="true" /> Retry
+          </button>
+        </div>
+      ) : null}
+      {readiness ? (
+        <ul className="ajm-admin__checks">
+          {readiness.checks.map((row) => <ReadinessRow key={row.id} row={row} />)}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function ToolsSection({
+  links,
+}: Readonly<{ links: NonNullable<Meta['topology']>['links'] }>) {
+  return (
+    <section className="ajm-card" aria-label="Tools">
+      <h2>AEM tools</h2>
+      <ul className="ajm-admin__tools">
+        {Object.keys(links)
+          .sort((a, b) => toolRank(a) - toolRank(b) || a.localeCompare(b))
+          .map((key) => <ToolLink key={key} toolKey={key} link={links[key]} />)}
+      </ul>
+      {Object.keys(links).length === 0 ? (
+        <p className="ajm-muted">This instance did not report any tool links.</p>
+      ) : null}
+    </section>
+  );
+}
+
+function LimitsSection({ limits }: Readonly<{ limits: Meta['limits'] }>) {
+  return (
+    <section className="ajm-card" aria-label="Limits">
+      <h2>Limits</h2>
+      <dl className="ajm-admin__facts ajm-admin__facts--wide">
+        <dt>Page size cap</dt>
+        <dd>{limits.maxLimit} jobs</dd>
+        <dt>Export cap</dt>
+        <dd>{limits.maxExportRows} rows</dd>
+        <dt>Reason</dt>
+        <dd>at least {limits.minReasonLength} characters on a write</dd>
+        <dt>Audit retention</dt>
+        <dd>{limits.auditRetentionDays} days</dd>
+      </dl>
+    </section>
+  );
+}
+
+export function AdminView({ meta, savedViews }: Readonly<{ meta: Meta; savedViews?: AdminSavedViews }>) {
   const health = useHealth();
   const readiness = health.data?.readiness;
   const topology = topologyOf(meta, health.data?.topology);
@@ -129,162 +442,12 @@ export function AdminView({ meta, savedViews }: { meta: Meta; savedViews?: Admin
       </div>
 
       <section className="ajm-admin__grid" aria-label="Instance and access">
-        <article className="ajm-card">
-          <h2>Instance</h2>
-          <dl className="ajm-admin__facts">
-            <dt>Instance id</dt>
-            <dd className="ajm-mono">{meta.instanceId || 'not stitched'}</dd>
-            <dt>Version</dt>
-            <dd>{meta.version}</dd>
-            <dt>Profile</dt>
-            <dd>
-              {topology.profile}
-              {topology.publish ? ' · publish tier' : topology.author ? ' · author tier' : ''}
-              {topology.cloud ? ' · Cloud' : topology.sdk ? ' · SDK' : ''}
-            </dd>
-            <dt>Run modes</dt>
-            <dd className="ajm-mono">{meta.runModes || '—'}</dd>
-            <dt>Environment</dt>
-            <dd
-              data-environment={environment?.configured ? environment.label : undefined}
-              data-environment-unresolved={environment?.unresolved ? 'true' : undefined}
-            >
-              {environment?.unresolved
-                ? `environment unresolved${environment.detail ? ` · ${environment.detail}` : ''}`
-                : environment?.configured
-                  ? environment.label
-                  : 'not configured'}
-            </dd>
-            <dt>Tier</dt>
-            <dd data-tier={topology.tier}>
-              {topology.tier}
-              {topology.tier === 'publish' ? ' · read-only' : ''}
-            </dd>
-            <dt>Meta generated</dt>
-            <dd>{formatTime(meta.generatedAt)}</dd>
-          </dl>
-        </article>
+        <InstanceFacts meta={meta} topology={topology} environment={environment} />
 
-        <article className="ajm-card">
-          <h2>Your access</h2>
-          <dl className="ajm-admin__facts">
-            <dt>Identity</dt>
-            <dd className="ajm-mono">{meta.user.id}</dd>
-            <dt>Role</dt>
-            <dd>
-              <span className={`ajm-role ajm-role--${meta.capabilities.role}`}>{meta.capabilities.role}</span>
-            </dd>
-            <dt>Writes</dt>
-            <dd>
-              {meta.capabilities.writable
-                ? meta.capabilities.readOnlyMode
-                  ? 'on (elevated)'
-                  : 'on'
-                : meta.capabilities.readOnlyMode
-                  ? 'off (read-only mode)'
-                  : 'off (no write capability)'}
-            </dd>
-            <dt>May stop · retry · remove · requeue</dt>
-            <dd>
-              {['canStop', 'canRetry', 'canRemove', 'canRequeue']
-                .map((key) => `${key.replace('can', '').toLowerCase()} ${meta.capabilities[key as keyof typeof meta.capabilities] ? '✓' : '✗'}`)
-                .join(' · ')}
-            </dd>
-            <dt>Topic scope</dt>
-            <dd className="ajm-mono">
-              {meta.capabilities.topicPrefixes == null
-                ? 'all topics'
-                : meta.capabilities.topicPrefixes.length === 0
-                  ? 'none — no topic is in scope'
-                  : meta.capabilities.topicPrefixes.join(' · ')}
-            </dd>
-            <dt>Audit</dt>
-            <dd>
-              {meta.capabilities.canViewAudit ? 'read' : 'no read'}
-              {meta.capabilities.canPurgeAudit ? ' · purge' : ''}
-            </dd>
-          </dl>
-          {meta.elevation?.allowElevation ? (
-            <p className="ajm-muted">
-              Elevation is available{meta.elevation.maxMinutes ? ` for up to ${meta.elevation.maxMinutes} minutes` : ''}
-              {meta.elevation.active && meta.elevation.expiresAt
-                ? ` — your grant is active until ${formatTime(meta.elevation.expiresAt)}`
-                : ' — you have no grant right now'}
-              . A grant applies to your user only, never to the whole instance.
-            </p>
-          ) : (
-            <p className="ajm-muted">Elevation is disabled on this instance; writes require a writable role.</p>
-          )}
-        </article>
+        <AccessFacts meta={meta} />
       </section>
 
-      <section className="ajm-card" aria-label="Notifications">
-        <h2>Notifications</h2>
-        {meta.relay ? (
-          <>
-            <dl className="ajm-admin__facts">
-              <dt>Relay</dt>
-              <dd>{meta.relay.enabled ? 'on' : 'off'}</dd>
-              <dt>Slack</dt>
-              <dd>{meta.relay.slack ? 'configured' : 'not configured'}</dd>
-              <dt>Teams</dt>
-              <dd>{meta.relay.teams ? 'configured' : 'not configured'}</dd>
-              <dt>Email</dt>
-              <dd>{meta.relay.email ? 'configured' : 'not configured'}</dd>
-              <dt>Failure alerts</dt>
-              <dd>{meta.relay.notifyFailures === undefined ? '—' : meta.relay.notifyFailures ? 'on' : 'off'}</dd>
-              <dt>Operation alerts</dt>
-              <dd>{meta.relay.notifyOperations === undefined ? '—' : meta.relay.notifyOperations ? 'on' : 'off'}</dd>
-              <dt>Success digest</dt>
-              <dd>
-                {meta.relay.notifySuccesses === undefined
-                  ? '—'
-                  : `${meta.relay.notifySuccesses ? 'on' : 'off'}${meta.relay.successCron ? ` · ${meta.relay.successCron}` : ''}${meta.relay.successCronValid === false ? ' (cron invalid)' : ''}`}
-              </dd>
-              {meta.relay.lastOutcome ? (
-                <>
-                  <dt>Last delivery outcome</dt>
-                  <dd>{meta.relay.lastOutcome}</dd>
-                </>
-              ) : null}
-              {meta.relay.lastErrorAt ? (
-                <>
-                  <dt>Last error at</dt>
-                  <dd>{formatTime(meta.relay.lastErrorAt)}</dd>
-                </>
-              ) : null}
-              {meta.relay.posted !== undefined ? (
-                <>
-                  <dt>Posted / refused / failed</dt>
-                  <dd>{meta.relay.posted} / {meta.relay.refused ?? 0} / {meta.relay.failed ?? 0}</dd>
-                </>
-              ) : null}
-              {meta.relay.sentSlack !== undefined ? (
-                <>
-                  <dt>Sent (Slack / Teams / Email)</dt>
-                  <dd>{meta.relay.sentSlack ?? 0} / {meta.relay.sentTeams ?? 0} / {meta.relay.sentEmail ?? 0}</dd>
-                </>
-              ) : null}
-              {meta.relay.remaining !== undefined ? (
-                <>
-                  <dt>Send cap remaining</dt>
-                  <dd>
-                    {meta.relay.remaining} of {meta.relay.cap ?? '—'}
-                    {meta.relay.failureRemaining !== undefined ? ` · failures ${meta.relay.failureRemaining}` : ''}
-                    {meta.relay.queued !== undefined ? ` · queued ${meta.relay.queued}` : ''}
-                  </dd>
-                </>
-              ) : null}
-            </dl>
-            <p className="ajm-muted">
-              Counts are per instance since it started; they reset on restart and are not cluster
-              totals. No webhook URLs or recipients are shown here.
-            </p>
-          </>
-        ) : (
-          <p className="ajm-muted">Notification status was not reported by this instance.</p>
-        )}
-      </section>
+      <NotificationsSection relay={meta.relay} />
 
       {savedViews ? (
         <section className="ajm-card" aria-label="Saved views">
@@ -308,66 +471,9 @@ export function AdminView({ meta, savedViews }: { meta: Meta; savedViews?: Admin
         </section>
       ) : null}
 
-      <section className="ajm-card" aria-label="Readiness">
-        <h2>
-          Readiness{' '}
-          {readiness ? (
-            <span className={`ajm-badge ajm-badge--${readiness.status.toLowerCase()}`}>
-              {readiness.status}
-              {readiness.fail ? ` · ${readiness.fail} failing` : ''}
-              {readiness.warn ? ` · ${readiness.warn} warning${readiness.warn === 1 ? '' : 's'}` : ''}
-            </span>
-          ) : null}
-        </h2>
-        {health.isLoading ? <p className="ajm-muted">Running the doctor…</p> : null}
-        {health.error ? (
-          <div className="ajm-banner ajm-banner--error" role="alert">
-            <AlertTriangle size={16} aria-hidden="true" />
-            <div>
-              <strong>The health probe failed:</strong> <span>{health.error.message}</span>
-            </div>
-            <button
-              type="button"
-              className="ajm-button ajm-button--ghost"
-              onClick={() => health.refetch()}
-              disabled={health.isFetching}
-            >
-              <RefreshCw size={14} aria-hidden="true" /> Retry
-            </button>
-          </div>
-        ) : null}
-        {readiness ? (
-          <ul className="ajm-admin__checks">
-            {readiness.checks.map((row) => <ReadinessRow key={row.id} row={row} />)}
-          </ul>
-        ) : null}
-      </section>
-
-      <section className="ajm-card" aria-label="Tools">
-        <h2>AEM tools</h2>
-        <ul className="ajm-admin__tools">
-          {Object.keys(topology.links)
-            .sort((a, b) => toolRank(a) - toolRank(b) || a.localeCompare(b))
-            .map((key) => <ToolLink key={key} toolKey={key} link={topology.links[key]} />)}
-        </ul>
-        {Object.keys(topology.links).length === 0 ? (
-          <p className="ajm-muted">This instance did not report any tool links.</p>
-        ) : null}
-      </section>
-
-      <section className="ajm-card" aria-label="Limits">
-        <h2>Limits</h2>
-        <dl className="ajm-admin__facts ajm-admin__facts--wide">
-          <dt>Page size cap</dt>
-          <dd>{limits.maxLimit} jobs</dd>
-          <dt>Export cap</dt>
-          <dd>{limits.maxExportRows} rows</dd>
-          <dt>Reason</dt>
-          <dd>at least {limits.minReasonLength} characters on a write</dd>
-          <dt>Audit retention</dt>
-          <dd>{limits.auditRetentionDays} days</dd>
-        </dl>
-      </section>
+      <ReadinessSection readiness={readiness} health={health} />
+      <ToolsSection links={topology.links} />
+      <LimitsSection limits={limits} />
     </main>
   );
 }

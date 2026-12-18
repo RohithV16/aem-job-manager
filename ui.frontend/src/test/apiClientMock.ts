@@ -44,7 +44,7 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
     revokeElevation: vi.fn(),
     // Gap #2: the shared views degrade to an empty team list by default, so a test that does not
     // care about them behaves exactly as before; one that does overrides these.
-    listSharedViews: vi.fn(async () => []),
+    listSharedViews: vi.fn(() => Promise.resolve([])),
     saveSharedView: vi.fn(),
     deleteSharedView: vi.fn(),
     // #2: the jobs CSV export URL; mirror the real param mapping closely enough for link assertions.
@@ -69,8 +69,7 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
             .filter(([, value]) => value !== undefined)
             .map(([key, value]) => [key, String(value)]),
         ).toString()}`),
-    apiBase,
-    exportBase: apiBase,
+    resolveApiBase: () => apiBase,
     isMockMode: () => false,
     JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
     // The richer shape: a test that constructs `new ApiError(status, code, message)` needs the

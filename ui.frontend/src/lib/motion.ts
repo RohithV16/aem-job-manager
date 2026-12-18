@@ -88,7 +88,7 @@ export function resolvedMotionFromDom(root: ParentNode | null | undefined = type
   const shell = self?.classList?.contains('ajm-shell')
     ? self
     : self?.querySelector?.('.ajm-shell') ?? self?.closest?.('.ajm-shell') ?? null;
-  const value = shell?.getAttribute('data-motion');
+  const value = (shell as HTMLElement | SVGElement | null)?.dataset.motion;
   return isMotionLevel(value) ? value : undefined;
 }
 

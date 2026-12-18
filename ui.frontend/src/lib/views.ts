@@ -198,7 +198,23 @@ function rangeOr(value: unknown): Range {
     : defaultFilters.range;
 }
 
-// NOSONAR - input validation intentionally handles malformed entries without changing valid views.
+function parseSavedViewEntry(entry: unknown, seen: Set<string>): SavedView | null {
+  if (!entry || typeof entry !== 'object') return null;
+  const raw = entry as Partial<SavedView>;
+  const id = typeof raw.id === 'string' ? raw.id.trim().toLowerCase() : '';
+  const name = typeof raw.name === 'string' ? normalizeViewName(raw.name) : '';
+  if (!VIEW_ID_PATTERN.test(id) || !name || seen.has(id)) return null;
+  const filters = sanitizeFilters(raw.filters);
+  if (!filters) return null;
+  seen.add(id);
+  return {
+    id,
+    name,
+    filters,
+    savedAt: typeof raw.savedAt === 'number' && Number.isFinite(raw.savedAt) ? raw.savedAt : 0,
+  };
+}
+
 export function parseSavedViews(json: string | null | undefined): SavedView[] {
   if (!json) return [];
   let parsed: unknown;
@@ -211,20 +227,8 @@ export function parseSavedViews(json: string | null | undefined): SavedView[] {
   const views: SavedView[] = [];
   const seen = new Set<string>();
   for (const entry of parsed) {
-    if (!entry || typeof entry !== 'object') continue;
-    const raw = entry as Partial<SavedView>;
-    const id = typeof raw.id === 'string' ? raw.id.trim().toLowerCase() : '';
-    const name = typeof raw.name === 'string' ? normalizeViewName(raw.name) : '';
-    if (!VIEW_ID_PATTERN.test(id) || !name || seen.has(id)) continue;
-    const filters = sanitizeFilters(raw.filters);
-    if (!filters) continue;
-    seen.add(id);
-    views.push({
-      id,
-      name,
-      filters,
-      savedAt: typeof raw.savedAt === 'number' && Number.isFinite(raw.savedAt) ? raw.savedAt : 0,
-    });
+    const view = parseSavedViewEntry(entry, seen);
+    if (view) views.push(view);
   }
   return views.slice(0, MAX_SAVED_VIEWS);
 }

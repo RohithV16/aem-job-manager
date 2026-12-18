@@ -341,7 +341,7 @@ describe('Audit: the trail itself', () => {
     const table = screen.getByRole('table');
     await waitFor(() => expect(within(table).getByText('LIST')).toBeInTheDocument());
 
-    const read = within(table).getByText('LIST').closest('[role="row"]') as HTMLElement;
+    const read = within(table).getByRole('row', { name: /LIST/ });
     expect(read).toHaveTextContent('—');
     expect(read.querySelector('[data-request-id]')).toBeNull();
     expect(read.querySelector('[title="No correlation id on this record"]')).not.toBeNull();

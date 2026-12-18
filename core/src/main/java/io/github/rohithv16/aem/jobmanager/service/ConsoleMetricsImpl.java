@@ -30,8 +30,8 @@ import java.util.concurrent.atomic.AtomicLongArray;
 @Component(service = ConsoleMetrics.class, immediate = true)
 public class ConsoleMetricsImpl implements ConsoleMetrics {
 
-    private static final int API_CELLS = OPERATIONS.length * OUTCOMES.length * TIERS.length;
-    private static final int SINK_CELLS = SINKS.length * SINK_RESULTS.length;
+    private static final int API_CELLS = ConsoleMetrics.apiCardinality();
+    private static final int SINK_CELLS = ConsoleMetrics.sinkCardinality();
 
     private final AtomicLongArray apiCalls = new AtomicLongArray(API_CELLS);
     private final AtomicLongArray apiTotalMs = new AtomicLongArray(API_CELLS);
@@ -159,9 +159,9 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
     }
 
     private void addApiRows(List<Map<String, Object>> rows) {
-        for (int tier = 0; tier < TIERS.length; tier++) {
-            for (int outcome = 0; outcome < OUTCOMES.length; outcome++) {
-                for (int operation = 0; operation < OPERATIONS.length; operation++) {
+        for (int tier = 0; tier < ConsoleMetricsLabels.TIERS.size(); tier++) {
+            for (int outcome = 0; outcome < ConsoleMetricsLabels.OUTCOMES.size(); outcome++) {
+                for (int operation = 0; operation < ConsoleMetricsLabels.OPERATIONS.size(); operation++) {
                     int index = cell(operation, outcome, tier);
                     long calls = apiCalls.get(index);
                     if (calls != 0) {
@@ -175,9 +175,9 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
     private Map<String, Object> apiRow(int operation, int outcome, int tier, int index,
             long calls) {
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("operation", OPERATIONS[operation]);
-        row.put("outcome", OUTCOMES[outcome]);
-        row.put("tier", TIERS[tier]);
+        row.put("operation", ConsoleMetricsLabels.OPERATIONS.get(operation));
+        row.put("outcome", ConsoleMetricsLabels.OUTCOMES.get(outcome));
+        row.put("tier", ConsoleMetricsLabels.TIERS.get(tier));
         row.put("calls", calls);
         row.put("totalMs", apiTotalMs.get(index));
         row.put("maxMs", apiMaxMs.get(index));
@@ -185,13 +185,13 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
     }
 
     private void addSinkRows(List<Map<String, Object>> rows) {
-        for (int sink = 0; sink < SINKS.length; sink++) {
-            for (int result = 0; result < SINK_RESULTS.length; result++) {
-                long value = sinkEvents.get(sink * SINK_RESULTS.length + result);
+        for (int sink = 0; sink < ConsoleMetricsLabels.SINKS.size(); sink++) {
+            for (int result = 0; result < ConsoleMetricsLabels.SINK_RESULTS.size(); result++) {
+                long value = sinkEvents.get(sink * ConsoleMetricsLabels.SINK_RESULTS.size() + result);
                 if (value != 0) {
                     Map<String, Object> row = new LinkedHashMap<>();
-                    row.put("sink", SINKS[sink]);
-                    row.put("result", SINK_RESULTS[result]);
+                    row.put("sink", ConsoleMetricsLabels.SINKS.get(sink));
+                    row.put("result", ConsoleMetricsLabels.SINK_RESULTS.get(result));
                     row.put("count", value);
                     rows.add(row);
                 }
@@ -226,13 +226,15 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
     private void appendApiCalls(StringBuilder out) {
         out.append("# HELP aem_jobmanager_api_calls_total API requests handled by the console.\n");
         out.append("# TYPE aem_jobmanager_api_calls_total counter\n");
-        for (int t = 0; t < TIERS.length; t++) {
-            for (int o = 0; o < OUTCOMES.length; o++) {
-                for (int op = 0; op < OPERATIONS.length; op++) {
+        for (int t = 0; t < ConsoleMetricsLabels.TIERS.size(); t++) {
+            for (int o = 0; o < ConsoleMetricsLabels.OUTCOMES.size(); o++) {
+                for (int op = 0; op < ConsoleMetricsLabels.OPERATIONS.size(); op++) {
                     int index = cell(op, o, t);
                     long calls = apiCalls.get(index);
                     if (calls != 0) {
-                        String labels = labels(OPERATIONS[op], OUTCOMES[o], TIERS[t]);
+                        String labels = labels(ConsoleMetricsLabels.OPERATIONS.get(op),
+                                ConsoleMetricsLabels.OUTCOMES.get(o),
+                                ConsoleMetricsLabels.TIERS.get(t));
                         out.append("aem_jobmanager_api_calls_total").append(labels).append(' ')
                                 .append(calls).append('\n');
                     }
@@ -244,9 +246,9 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
     private void appendApiDuration(StringBuilder out) {
         out.append("# HELP aem_jobmanager_api_duration_seconds Wall time of API requests.\n");
         out.append("# TYPE aem_jobmanager_api_duration_seconds summary\n");
-        for (int t = 0; t < TIERS.length; t++) {
-            for (int o = 0; o < OUTCOMES.length; o++) {
-                for (int op = 0; op < OPERATIONS.length; op++) {
+        for (int t = 0; t < ConsoleMetricsLabels.TIERS.size(); t++) {
+            for (int o = 0; o < ConsoleMetricsLabels.OUTCOMES.size(); o++) {
+                for (int op = 0; op < ConsoleMetricsLabels.OPERATIONS.size(); op++) {
                     int index = cell(op, o, t);
                     long calls = apiCalls.get(index);
                     if (calls != 0) {
@@ -258,7 +260,9 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
     }
 
     private void appendDuration(StringBuilder out, int op, int o, int t, int index, long calls) {
-        String labels = labels(OPERATIONS[op], OUTCOMES[o], TIERS[t]);
+        String labels = labels(ConsoleMetricsLabels.OPERATIONS.get(op),
+                ConsoleMetricsLabels.OUTCOMES.get(o),
+                ConsoleMetricsLabels.TIERS.get(t));
         double sum = apiTotalMs.get(index) / 1000.0d;
         out.append("aem_jobmanager_api_duration_seconds_sum").append(labels).append(' ')
                 .append(format(sum)).append('\n');
@@ -271,12 +275,15 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
     private void appendSinkEvents(StringBuilder out) {
         out.append("# HELP aem_jobmanager_sink_events_total Audit fan-out per sink and result.\n");
         out.append("# TYPE aem_jobmanager_sink_events_total counter\n");
-        for (int s = 0; s < SINKS.length; s++) {
-            for (int r = 0; r < SINK_RESULTS.length; r++) {
-                long value = sinkEvents.get(s * SINK_RESULTS.length + r);
+        for (int s = 0; s < ConsoleMetricsLabels.SINKS.size(); s++) {
+            for (int r = 0; r < ConsoleMetricsLabels.SINK_RESULTS.size(); r++) {
+                long value = sinkEvents.get(s * ConsoleMetricsLabels.SINK_RESULTS.size() + r);
                 if (value != 0) {
-                    out.append("aem_jobmanager_sink_events_total{sink=\"").append(SINKS[s])
-                            .append("\",result=\"").append(SINK_RESULTS[r]).append("\"} ")
+                    out.append("aem_jobmanager_sink_events_total{sink=\"")
+                            .append(ConsoleMetricsLabels.SINKS.get(s))
+                            .append("\",result=\"")
+                            .append(ConsoleMetricsLabels.SINK_RESULTS.get(r))
+                            .append("\"} ")
                             .append(value).append('\n');
                 }
             }
@@ -350,35 +357,38 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
     }
 
     private static int cell(int operation, int outcome, int tier) {
-        return (tier * OUTCOMES.length + outcome) * OPERATIONS.length + operation;
+        return (tier * ConsoleMetricsLabels.OUTCOMES.size() + outcome)
+                * ConsoleMetricsLabels.OPERATIONS.size() + operation;
     }
 
     private static int operationIndex(String value) {
-        return indexOf(OPERATIONS, value);
+        return indexOf(ConsoleMetricsLabels.OPERATIONS, value);
     }
 
     private static int outcomeIndex(String value) {
-        return indexOf(OUTCOMES, value);
+        return indexOf(ConsoleMetricsLabels.OUTCOMES, value);
     }
 
     private static int tierIndex(String value) {
-        return indexOf(TIERS, value);
+        return indexOf(ConsoleMetricsLabels.TIERS, value);
     }
 
-    private static int indexOf(String[] allowlist, String value) {
+    private static int indexOf(List<String> allowlist, String value) {
         if (value != null) {
-            for (int i = 0; i < allowlist.length; i++) {
-                if (allowlist[i].equals(value)) {
+            for (int i = 0; i < allowlist.size(); i++) {
+                if (allowlist.get(i).equals(value)) {
                     return i;
                 }
             }
         }
         // Last element of each allowlist is the "unknown"/"other" bucket by convention.
-        return allowlist.length - 1;
+        return allowlist.size() - 1;
     }
 
     private static int sinkIndex(String sink, String result) {
-        return indexOf(SINKS, sink) * SINK_RESULTS.length + indexOf(SINK_RESULTS, result);
+        return indexOf(ConsoleMetricsLabels.SINKS, sink)
+                * ConsoleMetricsLabels.SINK_RESULTS.size()
+                + indexOf(ConsoleMetricsLabels.SINK_RESULTS, result);
     }
 
     private static String labels(String operation, String outcome, String tier) {

@@ -69,7 +69,7 @@ describe('TableSkeleton', () => {
     expect(container.querySelectorAll('[role="row"][data-row-index]')).toHaveLength(3);
     expect(screen.getByRole('status', { name: '' }).textContent).toContain('Loading jobs');
     // Each column keeps its accessible name while there is no data in it.
-    expect(screen.getAllByRole('columnheader').length).toBe(DEFAULT_COLUMNS.length);
+    expect(screen.getAllByRole('columnheader')).toHaveLength(DEFAULT_COLUMNS.length);
   });
 });
 
@@ -437,7 +437,7 @@ describe('ElevationDialog', () => {
     expect(onCancel).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onCancel).toHaveBeenCalledTimes(1);
-    fireEvent.mouseDown(dialog.parentElement as HTMLElement);
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Close elevation dialog' }));
     expect(onCancel).toHaveBeenCalledTimes(2);
   });
 

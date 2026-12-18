@@ -350,8 +350,8 @@ export interface TopologyLink {
 
 /** F5.2: what kind of instance the console is running on, and what it may offer. */
 export interface Topology {
-  profile: 'aemaacs' | 'sdk' | 'ams' | 'unknown' | string;
-  tier: 'author' | 'publish' | 'unknown' | string;
+  profile: string;
+  tier: string;
   mutableApps: boolean;
   selfServiceConfig: boolean;
   installPermitted: boolean;
@@ -374,16 +374,19 @@ export interface EnvironmentIdentity {
 }
 
 /** F5.1: one readiness row. FAIL is actionable, SKIP means the probe could not judge. */
+export type ReadinessCheckStatus = 'PASS' | 'WARN' | 'FAIL' | 'SKIP';
+export type ReadinessStatus = 'PASS' | 'WARN' | 'FAIL';
+
 export interface ReadinessCheck {
   id: string;
   label: string;
-  status: 'PASS' | 'WARN' | 'FAIL' | 'SKIP';
+  status: ReadinessCheckStatus;
   detail: string;
   fix?: string | null;
 }
 
 export interface ReadinessReport {
-  status: 'PASS' | 'WARN' | 'FAIL';
+  status: ReadinessStatus;
   fail: number;
   warn: number;
   /** L5: rows the probe could not judge; absent on an older server. */
@@ -531,10 +534,12 @@ export interface Health {
 }
 
 /** One row of the console's own health report (F6.3). */
+export type HealthStatus = 'PASS' | 'WARN' | 'FAIL' | 'UNKNOWN' | 'SKIP';
+
 export interface ConsoleHealthRow {
   id: string;
   label: string;
-  status: 'PASS' | 'WARN' | 'FAIL' | 'UNKNOWN' | 'SKIP';
+  status: HealthStatus;
   detail: string;
   fix?: string | null;
   /** 'console' rows can turn the console check CRITICAL; 'platform' rows are AEM-side. */
@@ -542,7 +547,7 @@ export interface ConsoleHealthRow {
 }
 
 export interface ConsoleHealth {
-  status: 'PASS' | 'WARN' | 'FAIL' | 'UNKNOWN' | 'SKIP';
+  status: HealthStatus;
   fail: number;
   warn: number;
   unknown: number;
@@ -552,10 +557,12 @@ export interface ConsoleHealth {
 }
 
 /** F6.4: one queue on the health board. */
+export type QueueSloState = 'PASS' | 'BREACH' | 'NO_DATA' | 'UNKNOWN';
+
 export interface QueueSlo {
   targetMs: number;
   /** NO_DATA is not a pass: it means nothing was waiting to measure. */
-  state: 'PASS' | 'BREACH' | 'NO_DATA' | 'UNKNOWN';
+  state: QueueSloState;
   samples: number;
   breaches: number;
   /** P6-08: null below the minimum sample count — one job is not a share. */
@@ -590,7 +597,7 @@ export interface QueueRow {
 export interface QueueBoard {
   generatedAt: string;
   sloMs: number;
-  sloState: 'PASS' | 'BREACH' | 'NO_DATA' | 'UNKNOWN';
+  sloState: QueueSloState;
   sampleLimitPerTopic: number;
   truncated: boolean;
   queues: QueueRow[];
@@ -607,7 +614,7 @@ export interface QueueBoard {
 export interface DiagnosticsCheck {
   id: string;
   label: string;
-  status: 'PASS' | 'WARN' | 'FAIL' | 'UNKNOWN' | 'SKIP';
+  status: HealthStatus;
   detail: string;
   fix?: string | null;
 }

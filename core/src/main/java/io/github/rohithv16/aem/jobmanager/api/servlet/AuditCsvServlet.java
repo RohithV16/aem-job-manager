@@ -4,6 +4,7 @@ import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
 import io.github.rohithv16.aem.jobmanager.api.support.AuditRequest;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
@@ -34,10 +35,10 @@ import java.util.Map;
 public class AuditCsvServlet extends ApiServlet {
 
     @Reference
-    private AuditService auditService;
+    private transient AuditService auditService;
 
     @Reference
-    private ConsoleContext context;
+    private transient ConsoleContext context;
 
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
@@ -57,9 +58,9 @@ public class AuditCsvServlet extends ApiServlet {
             response.setHeader("X-Audit-Returned-Records", Integer.toString(page.records().size()));
             AuditRequest.writeCsv(response, page, context.environment().stamp());
             if (settings(context).auditExports()) {
-                record(request, context, capabilities, "EXPORT", null, null, "OK",
-                        "Exported audit CSV.", started,
-                        Map.of("records", Integer.toString(page.records().size())));
+                audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                        "EXPORT", null, null, "OK", "Exported audit CSV.", started,
+                        Map.of("records", Integer.toString(page.records().size()))));
             }
         } catch (AuditUnavailableException exception) {
             writeError(response, new ApiException(503, AuditUnavailableException.CODE,

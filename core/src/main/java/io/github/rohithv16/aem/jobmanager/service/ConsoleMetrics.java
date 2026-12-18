@@ -23,27 +23,14 @@ import java.util.Map;
  */
 public interface ConsoleMetrics {
 
-    /**
-     * The endpoints that may appear as the {@code operation} label. Adding an endpoint means
-     * adding it here; that is the allowlist the plan requires.
-     */
-    String[] OPERATIONS = {
-            "meta", "health", "stats", "audit", "list", "detail", "action", "elevation",
-            "quarantine", "scheduled", "queue", "diagnostics", "metrics", "export", "other"
-    };
-    String[] OUTCOMES = {
-            "success", "denied", "client_error", "error", "unknown"
-    };
-    String[] TIERS = { "author", "publish", "unknown" };
+    String UNKNOWN = "unknown";
 
     /**
-     * Sinks and their results are a fixed cross-product too: 4 x 4 cells, forever. P6-07: both
-     * lists end with a reserved bucket, so an unmapped customer sink id (for example
-     * {@code splunk}) or an unmapped result is reported as {@code other}/{@code unknown} instead of
-     * being miscounted as the shipped {@code webhook}/{@code dropped} pair.
+     * Whether an operation is part of the fixed endpoint allowlist.
      */
-    String[] SINKS = { "jcr", "logger", "webhook", "other" };
-    String[] SINK_RESULTS = { "sent", "failed", "dropped", "unknown" };
+    static boolean isKnownOperation(String operation) {
+        return operation != null && ConsoleMetricsLabels.OPERATIONS.contains(operation);
+    }
 
     /** Counters that are not per-request. Fixed enumeration, fixed array. */
     enum Named {
@@ -116,10 +103,12 @@ public interface ConsoleMetrics {
 
     /** The number of addressable API series. Constant by construction; asserted by a unit test. */
     static int apiCardinality() {
-        return OPERATIONS.length * OUTCOMES.length * TIERS.length;
+        return ConsoleMetricsLabels.OPERATIONS.size()
+                * ConsoleMetricsLabels.OUTCOMES.size()
+                * ConsoleMetricsLabels.TIERS.size();
     }
 
     static int sinkCardinality() {
-        return SINKS.length * SINK_RESULTS.length;
+        return ConsoleMetricsLabels.SINKS.size() * ConsoleMetricsLabels.SINK_RESULTS.size();
     }
 }

@@ -2,6 +2,7 @@ package io.github.rohithv16.aem.jobmanager.audit;
 
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
+import org.osgi.framework.ServiceReference;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
@@ -49,9 +50,10 @@ public class AuditSinkService {
     private static final int MAX_CONCURRENT_DELIVERIES = 4;
     private static final int DELIVERY_QUEUE_SIZE = 64;
     private static final int DEFAULT_TIMEOUT_MS = 2_000;
+    private static final String ENABLED = "enabled";
 
-    @Reference(cardinality = ReferenceCardinality.MULTIPLE, policy = ReferencePolicy.DYNAMIC)
-    private volatile List<AuditSink> sinks = List.of();
+    private final Map<ServiceReference<AuditSink>, AuditSink> registrations = new LinkedHashMap<>();
+    private List<AuditSink> sinks = List.of();
 
     @Reference
     private JobManagerSettings settings;
@@ -71,39 +73,35 @@ public class AuditSinkService {
      *         this is advisory only: {@link AuditServiceImpl} already decided the write on the
      *         durable commit (P6-01).
      */
-    public boolean deliver(SinkRecord record) {
-        if (record == null) {
+    public boolean deliver(SinkRecord sinkRecord) {
+        if (sinkRecord == null) {
             return false;
         }
         boolean acknowledged = false;
         for (AuditSink sink : sinks()) {
-            if (sink == null || JCR_SINK_ID.equals(sink.id())) {
-                continue;
-            }
-            boolean enabled;
-            try {
-                enabled = sink.enabled();
-            } catch (RuntimeException exception) {
-                enabled = false;
-                error(sink.id(), exception);
-            }
-            if (!enabled) {
-                continue;
-            }
-            if (accept(sink, record)) {
-                acknowledged = true;
-                clearError(sink.id());
+            if (sink != null && !JCR_SINK_ID.equals(sink.id())) {
+                boolean enabled;
+                try {
+                    enabled = sink.enabled();
+                } catch (RuntimeException exception) {
+                    enabled = false;
+                    error(sink.id(), exception);
+                }
+                if (enabled && accept(sink, sinkRecord)) {
+                    acknowledged = true;
+                    clearError(sink.id());
+                }
             }
         }
         return acknowledged;
     }
 
     /** P6-11: one bounded attempt, so a synchronous third-party sink cannot stall the action. */
-    private boolean accept(AuditSink sink, SinkRecord record) {
+    private boolean accept(AuditSink sink, SinkRecord sinkRecord) {
         int timeout = timeoutMs();
         Future<Boolean> future;
         try {
-            future = dispatcher.submit(() -> sink.accept(record));
+            future = dispatcher.submit(() -> sink.accept(sinkRecord));
         } catch (RejectedExecutionException exception) {
             error(sink.id(), exception);
             return false;
@@ -180,7 +178,7 @@ public class AuditSinkService {
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<String, Object> durable = new LinkedHashMap<>();
         durable.put("id", JCR_SINK_ID);
-        durable.put("enabled", jcrEnabled());
+        durable.put(ENABLED, jcrEnabled());
         durable.put("durable", true);
         durable.put("detail", jcrEnabled()
                 ? "Durable JCR store under /var/aem-job-manager/audit."
@@ -193,13 +191,13 @@ public class AuditSinkService {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", sink.id());
             try {
-                row.put("enabled", sink.enabled());
+                row.put(ENABLED, sink.enabled());
                 Map<String, Object> reported = sink.health();
                 if (reported != null) {
                     row.putAll(reported);
                 }
             } catch (RuntimeException exception) {
-                row.put("enabled", false);
+                row.put(ENABLED, false);
                 row.put("lastError", exception.getClass().getSimpleName());
             }
             String lastError = errorFor(sink.id());
@@ -242,15 +240,44 @@ public class AuditSinkService {
         return configured <= 0 ? DEFAULT_TIMEOUT_MS : configured;
     }
 
-    private List<AuditSink> sinks() {
-        List<AuditSink> current = sinks;
-        return current == null ? List.of() : current;
+    @Reference(name = "sinks", service = AuditSink.class, cardinality = ReferenceCardinality.MULTIPLE,
+            policy = ReferencePolicy.DYNAMIC, updated = "bindSink", unbind = "unbindSink")
+    synchronized void bindSink(AuditSink sink, ServiceReference<AuditSink> reference) {
+        registrations.put(reference, sink);
+        refreshSinks();
+    }
+
+    synchronized void unbindSink(ServiceReference<AuditSink> reference) {
+        registrations.remove(reference);
+        refreshSinks();
+    }
+
+    private void refreshSinks() {
+        // Preserve the DS collection order (natural ServiceReference ordering: lower ranking first).
+        // Re-sort on service property updates too.
+        sinks = registrations.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .map(Map.Entry::getValue)
+                .toList();
+    }
+
+    private synchronized List<AuditSink> sinks() {
+        return sinks == null ? List.of() : sinks;
     }
 
     private void error(String sinkId, Throwable exception) {
-        String message = exception == null ? "The sink reported the record was not accepted."
-                : exception.getClass().getSimpleName()
-                + (exception.getMessage() == null ? "" : ": " + exception.getMessage());
+        String message;
+        if (exception == null) {
+            message = "The sink reported the record was not accepted.";
+        } else {
+            String exceptionMessage = exception.getMessage();
+            if (exceptionMessage == null) {
+                exceptionMessage = "";
+            } else {
+                exceptionMessage = ": " + exceptionMessage;
+            }
+            message = exception.getClass().getSimpleName() + exceptionMessage;
+        }
         if (message.length() > 300) {
             message = message.substring(0, 300);
         }

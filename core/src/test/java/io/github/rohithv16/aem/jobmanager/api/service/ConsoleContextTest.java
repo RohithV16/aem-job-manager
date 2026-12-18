@@ -161,7 +161,7 @@ class ConsoleContextTest {
         inject(context, "elevation", elevation);
         inject(context, "environmentIdentity", identity);
 
-        assertTrue(context.record(event));
+        assertTrue(context.audit(event));
         assertSame(settings, context.settings());
         assertSame(elevation, context.elevation());
         assertEquals("author", context.environment().label());

@@ -81,7 +81,7 @@ class ChatOpsRelayTest {
             }
 
             @Override
-            public Delivery afterJobFailure(JobDtos.QuarantineRecord record, String consoleUrl) {
+            public Delivery afterJobFailure(JobDtos.QuarantineRecord failure, String consoleUrl) {
                 return new Delivery(Outcome.NOT_CONFIGURED, "none", 0);
             }
 
@@ -99,7 +99,8 @@ class ChatOpsRelayTest {
         assertEquals(ChatOpsRelay.Outcome.QUEUED,
                 legacy.afterAction("STOP", "ana", "operator", "r", null, null, "req-1").outcome());
         assertEquals(ChatOpsRelay.Outcome.QUEUED,
-                legacy.afterOperation("PURGE", "ana", "admin", "r", "s", List.of(), null, "req-2")
+                legacy.afterOperation(new ChatOpsRelay.OperationParameters(
+                        "PURGE", "ana", "admin", "r", "s", List.of(), null, "req-2"))
                         .outcome());
         assertEquals(1, actions.get());
         assertEquals(1, operations.get());

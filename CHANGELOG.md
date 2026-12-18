@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed — internal quality remediation
+
+- Resolved the tracked SonarQube/IDE findings across the Java services, frontend components and
+  stylesheet while preserving the existing API payloads, audit ordering, keyboard focus behavior
+  and responsive console layout.
+
 ### Added — Trigger job dashboard, triage views for every member, actionable audit links and CSV export
 
 - **Trigger job page (#13):** a standalone page pinned in the sidebar under Jobs (not inside job

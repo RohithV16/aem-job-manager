@@ -54,6 +54,7 @@ public final class ApiSupport {
     private static final int SCAN_LIMIT = 60;
     private static final int EXPORT_LIMIT = 30;
     private static final int WRITE_LIMIT = 30;
+    private static final String EXPORT_CATEGORY = "export";
     private static final Object NO_CONTEXT = new Object();
     private static final Map<Object, Map<String, Window>> RATE_WINDOWS =
             Collections.synchronizedMap(new WeakHashMap<>());
@@ -90,7 +91,7 @@ public final class ApiSupport {
             return;
         }
         int limit = switch (category) {
-            case "export" -> EXPORT_LIMIT;
+            case EXPORT_CATEGORY -> EXPORT_LIMIT;
             case "write" -> WRITE_LIMIT;
             default -> SCAN_LIMIT;
         };
@@ -125,8 +126,8 @@ public final class ApiSupport {
             return "write";
         }
         String operation = RequestCorrelation.operationFor(request);
-        if ("export".equals(operation)) {
-            return "export";
+        if (EXPORT_CATEGORY.equals(operation)) {
+            return EXPORT_CATEGORY;
         }
         if (List.of("list", "detail", "stats", "metrics", "audit", "queue", "diagnostics",
                 "explain").contains(operation)) {
@@ -323,19 +324,32 @@ public final class ApiSupport {
      * the Host header is client-controlled and must never become a link in an outbound message.
      * A blank configuration therefore omits the link, and readiness warns about it.
      */
-    public static String consoleUrl(SlingHttpServletRequest request, ConsoleContext context) {
+    public static String consoleUrl(ConsoleContext context) {
         JobManagerSettings settings = context == null ? null : context.settings();
         String configured = settings == null ? "" : settings.relayConsoleUrl();
         return configured == null || configured.isBlank() ? null : configured.trim();
     }
 
+    public record AuditParameters(SlingHttpServletRequest request, ConsoleContext context,
+                                  JobDtos.Capabilities capabilities, String action,
+                                  String jobId, String topic, String outcome, String message,
+                                  long started, Map<String, String> metadata) {
+    }
+
     /**
-     * @return true when the audit record was written. Write endpoints use this to fail closed.
+     * @return true when the audit row was written. Write endpoints use this to fail closed.
      */
-    public static boolean record(SlingHttpServletRequest request, ConsoleContext context,
-                                 JobDtos.Capabilities capabilities, String action,
-                                 String jobId, String topic, String outcome, String message, long started,
-                                 Map<String, String> metadata) {
+    public static boolean recordAudit(AuditParameters parameters) {
+        SlingHttpServletRequest request = parameters.request();
+        ConsoleContext context = parameters.context();
+        JobDtos.Capabilities capabilities = parameters.capabilities();
+        String action = parameters.action();
+        String jobId = parameters.jobId();
+        String topic = parameters.topic();
+        String outcome = parameters.outcome();
+        String message = parameters.message();
+        long started = parameters.started();
+        Map<String, String> metadata = parameters.metadata();
         try {
             JobManagerSettings settings = context == null ? null : context.settings();
             Identity identity = Identity.resolve(request, settings);
@@ -352,7 +366,7 @@ public final class ApiSupport {
             String sessionUser = request == null ? null : request.getResourceResolver().getUserID();
             Map<String, String> stamped = RequestCorrelation.stamp(request,
                     withElevation(sessionUser, context, stampedMetadata));
-            return context.record(new AuditEvent(action, identity.actor(),
+            return context.audit(new AuditEvent(action, identity.actor(),
                     capabilities == null ? "none" : capabilities.role(),
                     jobId, topic, outcome, message, remoteIp(request), userAgent(request),
                     System.currentTimeMillis() - started, stamped,

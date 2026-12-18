@@ -1,4 +1,4 @@
-import type { Job, JobState } from '../api/types';
+import type { Job } from '../api/types';
 import { getTimezonePreference, onTimezoneChange } from './timezone';
 
 /**
@@ -17,7 +17,7 @@ let cachedZoned: { pref: 'local' | 'utc'; format: Intl.DateTimeFormat } | null =
 
 function formatters(): ZoneFormatters {
   const pref = getTimezonePreference();
-  if (cached && cached.pref === pref) return cached;
+  if (cached?.pref === pref) return cached;
   // No `timeZone` key at all for local: some ICU builds reject an explicitly-undefined zone
   // when combined with other options (observed under vitest/jsdom).
   const zone = pref === 'utc' ? { timeZone: 'UTC' } : {};
@@ -40,7 +40,7 @@ function formatters(): ZoneFormatters {
 
 function zonedFormatter(): Intl.DateTimeFormat {
   const pref = getTimezonePreference();
-  if (cachedZoned && cachedZoned.pref === pref) return cachedZoned.format;
+  if (cachedZoned?.pref === pref) return cachedZoned.format;
   const zone = pref === 'utc' ? { timeZone: 'UTC' } : {};
   // Explicit parts, not dateStyle/timeStyle: Intl rejects timeZoneName when a style shortcut
   // is present ("Invalid option : option").
@@ -150,7 +150,7 @@ export function shortId(id: string): string {
   return id.length <= 18 ? id : `${id.slice(0, 8)}…${id.slice(-6)}`;
 }
 
-export function stateLabel(state: JobState | string): string {
+export function stateLabel(state: string): string {
   switch (state) {
     case 'ACTIVE':
       return 'Active';
@@ -175,7 +175,7 @@ export function stateLabel(state: JobState | string): string {
   }
 }
 
-export function stateRank(state: JobState | string): number {
+export function stateRank(state: string): number {
   switch (state) {
     case 'ACTIVE':
       return 0;

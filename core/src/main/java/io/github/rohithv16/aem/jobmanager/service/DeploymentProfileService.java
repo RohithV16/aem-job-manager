@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
 import org.apache.sling.api.resource.ResourceResolver;
 
 import java.util.LinkedHashMap;
@@ -29,11 +30,11 @@ import java.util.Map;
 public interface DeploymentProfileService {
 
     String CLOUD_CONFIGS = "/libs/settings/cloudconfigs";
-    String PACKAGES_PATH = "/etc/packages";
-    String CONSOLE_PATH = "/system/console";
-    String CONFIG_MGR_PATH = "/system/console/configMgr";
-    String CRX_DE_PATH = "/crx/de";
-    String PACKMGR_PATH = "/crx/packmgr";
+    String PACKAGES_PATH = AemRepositoryPaths.PACKAGES_TOOL_PATH;
+    String CONSOLE_PATH = AemRepositoryPaths.CONSOLE_TOOL_PATH;
+    String CONFIG_MGR_PATH = AemRepositoryPaths.CONFIG_MANAGER_TOOL_PATH;
+    String CRX_DE_PATH = AemRepositoryPaths.CRX_DE_TOOL_PATH;
+    String PACKMGR_PATH = AemRepositoryPaths.PACKAGE_MANAGER_TOOL_PATH;
 
     /** One console affordance: {@code enabled} is the only thing the SPA may render from. */
     record Link(boolean enabled, String href, String reason) {
@@ -91,24 +92,17 @@ public interface DeploymentProfileService {
         // The publish tier has no instance-admin console at all; the SDK/AMS links that work on
         // author would 404 there, so the tier is part of "can this caller use the target".
         boolean platformMutable = probe.mutableApps() && !publishTier;
-        boolean managed = "aemaacs".equals(probe.profile());
-        String platformBlocker = publishTier ? "not available on the publish tier"
-                : managed ? "not available on AEM as a Cloud Service"
-                : probe.probeFailed() ? "the platform could not be detected"
-                : "the instance does not expose an admin console";
+        boolean managed = aemAsACloudServiceProfile().equals(probe.profile());
+        String platformBlocker = platformBlocker(probe, publishTier, managed);
         Map<String, Link> links = new LinkedHashMap<>();
         links.put("osgiConsole", link(platformMutable && caller.console(),
-                CONSOLE_PATH, platformMutable ? "needs console admin" : platformBlocker));
+                CONSOLE_PATH, consoleReason(platformMutable, platformBlocker)));
         links.put("configMgr", link(platformMutable && caller.configManager(),
                 CONFIG_MGR_PATH,
-                platformMutable ? "needs console admin" : managed
-                        ? "configuration is managed through Cloud Manager" : platformBlocker));
+                configManagerReason(platformMutable, managed, platformBlocker)));
         links.put("crxDe", link(platformMutable && caller.crxDe(),
-                CRX_DE_PATH, platformMutable ? "needs console admin" : managed
-                        ? "CRX/DE is not available on AEM as a Cloud Service" : platformBlocker));
-        String packageReason = managed ? "packages are deployed through Cloud Manager"
-                : !probe.packageManagerPresent() ? "the package manager is not registered"
-                : platformMutable ? "needs package-manager admin" : platformBlocker;
+                CRX_DE_PATH, crxDeReason(platformMutable, managed, platformBlocker)));
+        String packageReason = packageReason(probe, platformMutable, managed, platformBlocker);
         links.put("packageManager", link(platformMutable && probe.packageManagerPresent() && caller.packages(),
                 PACKMGR_PATH, packageReason));
         return new Topology(probe.profile(), probe.tier(), platformMutable,
@@ -117,19 +111,80 @@ public interface DeploymentProfileService {
                 probe.publish(), probe.probeFailed(), probe.detail(), links);
     }
 
+    private static String aemAsACloudServiceProfile() {
+        return "aemaacs";
+    }
+
+    private static String needsConsoleAdmin() {
+        return "needs console admin";
+    }
+
+    private static String platformBlocker(Probe probe, boolean publishTier, boolean managed) {
+        if (publishTier) {
+            return "not available on the publish tier";
+        }
+        if (managed) {
+            return "not available on AEM as a Cloud Service";
+        }
+        if (probe.probeFailed()) {
+            return "the platform could not be detected";
+        }
+        return "the instance does not expose an admin console";
+    }
+
+    private static String consoleReason(boolean platformMutable, String platformBlocker) {
+        return platformMutable ? needsConsoleAdmin() : platformBlocker;
+    }
+
+    private static String configManagerReason(boolean platformMutable, boolean managed,
+                                              String platformBlocker) {
+        if (platformMutable) {
+            return needsConsoleAdmin();
+        }
+        if (managed) {
+            return "configuration is managed through Cloud Manager";
+        }
+        return platformBlocker;
+    }
+
+    private static String crxDeReason(boolean platformMutable, boolean managed,
+                                      String platformBlocker) {
+        if (platformMutable) {
+            return needsConsoleAdmin();
+        }
+        if (managed) {
+            return "CRX/DE is not available on AEM as a Cloud Service";
+        }
+        return platformBlocker;
+    }
+
+    private static String packageReason(Probe probe, boolean platformMutable, boolean managed,
+                                        String platformBlocker) {
+        if (managed) {
+            return "packages are deployed through Cloud Manager";
+        }
+        if (!probe.packageManagerPresent()) {
+            return "the package manager is not registered";
+        }
+        if (platformMutable) {
+            return "needs package-manager admin";
+        }
+        return platformBlocker;
+    }
+
     /**
      * Pure classification, so the "never lie upward" rule is testable without a repository.
      */
     static String classify(boolean cloudMarker, boolean cloudConfigs, boolean installPermitted,
                            boolean sdkMarker) {
         if (cloudMarker) {
-            return "aemaacs";
+            return aemAsACloudServiceProfile();
         }
         // Cloud configuration that the instance cannot install into is proof of a managed
         // platform. Without that proof, cloudconfigs alone proves nothing: the SDK ships the
         // same (empty) folder.
         if (cloudConfigs && !installPermitted && !sdkMarker) {
-            return "aemaacs";
+            return aemAsACloudServiceProfile();
         }
         if (sdkMarker) {
             return "sdk";
@@ -142,7 +197,13 @@ public interface DeploymentProfileService {
 
     /** Pure tier classification: a publish instance is always read-only. */
     static String tier(boolean publish, boolean author) {
-        return publish ? "publish" : (author ? "author" : "unknown");
+        if (publish) {
+            return "publish";
+        }
+        if (author) {
+            return "author";
+        }
+        return "unknown";
     }
 
     private static Link link(boolean enabled, String href, String reason) {

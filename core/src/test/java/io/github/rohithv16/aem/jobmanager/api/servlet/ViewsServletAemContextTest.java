@@ -66,9 +66,9 @@ class ViewsServletAemContextTest {
         console = mock(ConsoleContext.class);
         when(console.settings()).thenReturn(settings);
         when(console.capabilities(any())).thenReturn(admin());
-        when(console.record(any())).thenReturn(true);
+        when(console.audit(any())).thenReturn(true);
         // The audit path stamps the environment and tier on every row, so the context has to answer
-        // them; a null here would be swallowed by ApiSupport.record and silently drop the event.
+        // them; a null here would be swallowed by ApiSupport.recordAudit and silently drop the event.
         when(console.environment()).thenReturn(
                 io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of("Production"));
         when(console.tierName()).thenReturn("author");
@@ -148,7 +148,7 @@ class ViewsServletAemContextTest {
         assertEquals(403, response.getStatus());
         assertEquals("ROLE_TOO_LOW", errorCode(response));
         verify(store, never()).save(any(), any(), any(), any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -161,7 +161,7 @@ class ViewsServletAemContextTest {
         assertEquals(403, response.getStatus());
         assertEquals("ROLE_TOO_LOW", errorCode(response));
         verify(store, never()).save(any(), any(), any(), any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -174,7 +174,7 @@ class ViewsServletAemContextTest {
         assertEquals(403, response.getStatus());
         assertEquals("READ_ONLY", errorCode(response));
         verify(store, never()).save(any(), any(), any(), any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -187,12 +187,12 @@ class ViewsServletAemContextTest {
         assertEquals(403, response.getStatus());
         assertEquals("READ_ONLY", errorCode(response));
         verify(store, never()).delete(any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
     void aSaveThatCannotBeAuditedIsRefusedBeforeTheStoreIsTouched() throws Exception {
-        when(console.record(any())).thenReturn(false);
+        when(console.audit(any())).thenReturn(false);
 
         MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
                 saveBody("commerce-failures", "Commerce failures", "{}"), true);
@@ -234,7 +234,7 @@ class ViewsServletAemContextTest {
         assertEquals(400, response.getStatus());
         assertEquals("VIEW_TOO_LARGE", errorCode(response));
         verify(store, never()).save(any(), any(), any(), any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -258,7 +258,7 @@ class ViewsServletAemContextTest {
         assertEquals(403, response.getStatus());
         assertEquals("ROLE_TOO_LOW", errorCode(response));
         verify(store, never()).save(any(), any(), any(), any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -360,7 +360,7 @@ class ViewsServletAemContextTest {
         assertEquals(403, response.getStatus());
         assertEquals("ROLE_TOO_LOW", errorCode(response));
         verify(store, never()).delete(any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -374,7 +374,7 @@ class ViewsServletAemContextTest {
         assertEquals(403, response.getStatus());
         assertEquals("ROLE_TOO_LOW", errorCode(response));
         verify(store, never()).delete(any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -415,7 +415,7 @@ class ViewsServletAemContextTest {
 
         assertEquals(404, response.getStatus());
         verify(store, never()).delete(any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -463,7 +463,7 @@ class ViewsServletAemContextTest {
 
     private List<AuditEvent> audits() {
         ArgumentCaptor<AuditEvent> captor = ArgumentCaptor.captor();
-        verify(console, org.mockito.Mockito.atLeastOnce()).record(captor.capture());
+        verify(console, org.mockito.Mockito.atLeastOnce()).audit(captor.capture());
         return captor.getAllValues();
     }
 

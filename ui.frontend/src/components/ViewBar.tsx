@@ -20,7 +20,7 @@ export function ViewBar({
   onApply,
   onSave,
   onDelete,
-}: {
+}: Readonly<{
   views: ViewDef[];
   activeId: string | null;
   /** False until meta (and with it the instance id) is known, or for a read-only viewer. */
@@ -37,7 +37,7 @@ export function ViewBar({
   onSave: (name: string) => string | undefined | Promise<string | undefined>;
   /** A promise, when the view lives on the server: the bar stays busy until it settles. */
   onDelete: (id: string) => void | Promise<void>;
-}) {
+}>) {
   const [naming, setNaming] = useState(false);
   // Two bars can be mounted at once (Topbar dropdown + Admin card): the name input's id must
   // be unique per mount or the label association and error pointer cross between them.
@@ -142,7 +142,7 @@ export function ViewBar({
 
   return (
     <section className="ajm-views" aria-label="Views">
-      <div className="ajm-views__list" role="group" aria-label="Saved and built-in views">
+      <fieldset className="ajm-views__list" aria-label="Saved and built-in views">
         {views.map((view) => (
           <span
             key={view.id}
@@ -188,7 +188,7 @@ export function ViewBar({
             ) : null}
           </span>
         ))}
-      </div>
+      </fieldset>
 
       {naming ? (
         <form

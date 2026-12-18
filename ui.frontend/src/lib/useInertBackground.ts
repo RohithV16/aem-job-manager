@@ -24,7 +24,7 @@ const inerted = new Set<HTMLElement>();
 
 function openDialogs(): HTMLElement[] {
   if (typeof document === 'undefined') return [];
-  return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'));
+  return Array.from(document.querySelectorAll<HTMLElement>(':is(dialog[open], [role="dialog"])[aria-modal="true"]'));
 }
 
 function modalRoot(element: HTMLElement): HTMLElement {
@@ -44,7 +44,27 @@ function resetInert(): void {
   inerted.clear();
 }
 
-// NOSONAR - synchronization intentionally mirrors the modal stack and shell subtree.
+function inertEarlierModals(stack: readonly ModalEntry[], active: HTMLElement | null, activeRoot: HTMLElement | null): void {
+  for (const entry of stack) {
+    const element = entry.element;
+    if (!element || !element.isConnected || element === active) continue;
+    const root = modalRoot(element);
+    if (root !== activeRoot) markInert(root);
+  }
+}
+
+function inertInShellPath(active: HTMLElement, shell: HTMLElement): void {
+  let node: HTMLElement | null = active;
+  while (node && node !== shell) {
+    const parent: HTMLElement | null = node.parentElement;
+    if (!parent) break;
+    for (const child of Array.from(parent.children)) {
+      if (child instanceof HTMLElement && child !== node) markInert(child);
+    }
+    node = parent;
+  }
+}
+
 function syncInert(): void {
   resetInert();
   if (stack.length === 0) return;
@@ -55,12 +75,7 @@ function syncInert(): void {
 
   // Earlier stacked modals are background too: a confirm opened from the job popup must not leave
   // the popup's controls exposed behind its scrim.
-  for (const entry of stack) {
-    const element = entry.element;
-    if (!element || !element.isConnected || element === active) continue;
-    const root = modalRoot(element);
-    if (root !== activeRoot) markInert(root);
-  }
+  inertEarlierModals(stack, active, activeRoot);
 
   if (!active) {
     if (shell) markInert(shell);
@@ -70,15 +85,7 @@ function syncInert(): void {
   if (shell?.contains(active)) {
     // The active dialog lives inside the shell (AuditView's purge confirm). Inerting the whole
     // shell would inert the dialog itself, so mark only the sibling subtrees along the path.
-    let node: HTMLElement | null = active;
-    while (node && node !== shell) {
-      const parent: HTMLElement | null = node.parentElement;
-      if (!parent) break;
-      for (const child of Array.from(parent.children)) {
-        if (child instanceof HTMLElement && child !== node) markInert(child);
-      }
-      node = parent;
-    }
+    inertInShellPath(active, shell);
     return;
   }
 

@@ -4,31 +4,30 @@ import { ProgressBar } from '../components/ProgressBar';
 
 describe('progress truthfulness (F4.5)', () => {
   it('is determinate only when the job reports steps', () => {
-    render(<ProgressBar step={3} steps={4} state="ACTIVE" />);
+    const { container } = render(<ProgressBar step={3} steps={4} state="ACTIVE" />);
     const bar = screen.getByRole('progressbar');
-    expect(bar).toHaveAttribute('data-progress', 'determinate');
-    expect(bar).toHaveAttribute('aria-valuenow', '75');
+    expect(container.querySelector('[data-progress="determinate"]')).not.toBeNull();
+    expect(bar).toHaveAttribute('value', '75');
     expect(bar).toHaveAttribute('aria-valuetext', '3 of 4 steps, 75%');
-    expect(bar).toHaveTextContent('75%');
+    expect(container.querySelector('.ajm-progress')).toHaveTextContent('75%');
   });
 
   it('omits aria-valuenow and the percentage when there is no progress data', () => {
-    render(<ProgressBar step={0} steps={0} percent={40} state="ACTIVE" />);
+    const { container } = render(<ProgressBar step={0} steps={0} percent={40} state="ACTIVE" />);
     const bar = screen.getByRole('progressbar');
     // A percentage with no steps is not evidence; the bar refuses to print it.
-    expect(bar).toHaveAttribute('data-progress', 'indeterminate');
-    expect(bar).not.toHaveAttribute('aria-valuenow');
+    expect(container.querySelector('[data-progress="indeterminate"]')).not.toBeNull();
+    expect(bar).not.toHaveAttribute('value');
     expect(bar).not.toHaveAttribute('aria-valuetext');
-    expect(bar).not.toHaveTextContent('%');
-    expect(bar.querySelector('.ajm-progress__fill--sweep')).not.toBeNull();
+    expect(container.querySelector('.ajm-progress')).not.toHaveTextContent('%');
+    expect(container.querySelector('.ajm-progress__fill--sweep')).not.toBeNull();
   });
 
   it('marks a terminal job terminal, so nothing sweeps after it finished', () => {
     const { container } = render(<ProgressBar step={0} steps={0} state="SUCCEEDED" />);
-    const bar = container.querySelector('[role="progressbar"]');
-    expect(bar).toHaveAttribute('data-terminal', 'true');
-    expect(bar?.className).toContain('ajm-progress--terminal');
-    expect(bar).not.toHaveAttribute('aria-valuenow');
+    const visual = container.querySelector('[data-terminal="true"]');
+    expect(visual?.className).toContain('ajm-progress--terminal');
+    expect(screen.getByRole('progressbar')).not.toHaveAttribute('value');
   });
 
   it('uses a scaleX fill on a full-width track, not a width, so a poll does not thrash layout', () => {

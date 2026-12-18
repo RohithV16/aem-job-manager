@@ -117,14 +117,39 @@ public class DeploymentProfileServiceImpl implements DeploymentProfileService {
         boolean publish = runModes.contains(PUBLISH);
         boolean cloudMarker = runModes.contains("cloud");
         boolean sdkMarker = runModes.contains("sdk");
+        // The instance facts are read with the service resolver: the platform is the same for
+        // everyone, and the answer must not depend on who happened to warm the cache.
+        ResourceResolver service = serviceResolver(settings.readSubservice());
+        ProbeFacts facts = readProbeFacts(service);
+        boolean packageManager = facts.packageManager();
+        boolean cloudConfigs = facts.cloudConfigs();
+        String profile = probeProfile(facts, cloudMarker, cloudConfigs,
+                facts.serviceInstallPermitted(), sdkMarker);
+        if (facts.probeFailed()) {
+            // An unreadable probe must not advertise console links either.
+            packageManager = false;
+        }
+        String detail = baseProbeDetail(runModes);
+        if (facts.probeFailed()) {
+            detail += "; probe failed (" + facts.failure() + "), reporting unknown";
+        }
+        OverrideResult overridden = applyOverride(profile, detail, override);
+        profile = overridden.profile();
+        detail = overridden.detail();
+        String tier = DeploymentProfileService.tier(publish || PUBLISH.equals(override), author);
+        boolean managed = "aemaacs".equals(profile);
+        boolean mutable = !managed && !facts.probeFailed()
+                && ("sdk".equals(profile) || "ams".equals(profile));
+        return new Probe(profile, tier, mutable, packageManager, cloudMarker || managed, sdkMarker,
+                author, publish, facts.probeFailed(), detail);
+    }
+
+    private ProbeFacts readProbeFacts(ResourceResolver service) {
         boolean serviceInstallPermitted = false;
         boolean cloudConfigs = false;
         boolean packageManager = false;
         boolean probeFailed = false;
         String failure = null;
-        // The instance facts are read with the service resolver: the platform is the same for
-        // everyone, and the answer must not depend on who happened to warm the cache.
-        ResourceResolver service = serviceResolver(settings.readSubservice());
         try {
             Session session = service == null ? null : service.adaptTo(Session.class);
             serviceInstallPermitted = session != null
@@ -140,30 +165,40 @@ public class DeploymentProfileServiceImpl implements DeploymentProfileService {
                 service.close();
             }
         }
-        String profile = probeFailed ? "unknown"
-                : DeploymentProfileService.classify(cloudMarker, cloudConfigs, serviceInstallPermitted, sdkMarker);
-        if (probeFailed) {
-            // An unreadable probe must not advertise console links either.
-            packageManager = false;
-            cloudConfigs = false;
+        return new ProbeFacts(serviceInstallPermitted, cloudConfigs, packageManager, probeFailed, failure);
+    }
+
+    private String probeProfile(ProbeFacts facts, boolean cloudMarker, boolean cloudConfigs,
+                                boolean serviceInstallPermitted, boolean sdkMarker) {
+        if (facts.probeFailed()) {
+            return "unknown";
         }
-        String detail = "run modes " + (runModes.isEmpty() ? "(none)" : String.join(",", runModes));
-        if (probeFailed) {
-            detail += "; probe failed (" + failure + "), reporting unknown";
+        return DeploymentProfileService.classify(cloudMarker, cloudConfigs,
+                serviceInstallPermitted, sdkMarker);
+    }
+
+    private String baseProbeDetail(Set<String> runModes) {
+        String modes = runModes.isEmpty() ? "(none)" : String.join(",", runModes);
+        return "run modes " + modes;
+    }
+
+    private OverrideResult applyOverride(String profile, String detail, String override) {
+        if (override.isBlank()) {
+            return new OverrideResult(profile, detail);
         }
-        if (!override.isBlank()) {
-            if (PUBLISH.equals(override)) {
-                detail += "; tier forced to publish by topologyOverride";
-            } else {
-                profile = override;
-                detail += "; profile forced to " + override + " by topologyOverride";
-            }
+        if (PUBLISH.equals(override)) {
+            return new OverrideResult(profile,
+                    detail + "; tier forced to publish by topologyOverride");
         }
-        String tier = DeploymentProfileService.tier(publish || PUBLISH.equals(override), author);
-        boolean managed = "aemaacs".equals(profile);
-        boolean mutable = !managed && !probeFailed && ("sdk".equals(profile) || "ams".equals(profile));
-        return new Probe(profile, tier, mutable, packageManager, cloudMarker || managed, sdkMarker,
-                author, publish, probeFailed, detail);
+        return new OverrideResult(override,
+                detail + "; profile forced to " + override + " by topologyOverride");
+    }
+
+    private record ProbeFacts(boolean serviceInstallPermitted, boolean cloudConfigs,
+                              boolean packageManager, boolean probeFailed, String failure) {
+    }
+
+    private record OverrideResult(String profile, String detail) {
     }
 
     /**

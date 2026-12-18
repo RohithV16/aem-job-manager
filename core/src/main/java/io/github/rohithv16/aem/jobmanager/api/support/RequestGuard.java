@@ -48,26 +48,9 @@ public final class RequestGuard {
             while ((read = reader.read(buffer)) != -1) {
                 for (int index = 0; index < read; index++) {
                     char character = buffer[index];
-                    if (pendingHighSurrogate) {
-                        if (Character.isLowSurrogate(character)) {
-                            bytes += 4;
-                            pendingHighSurrogate = false;
-                            continue;
-                        }
-                        bytes += 3;
-                        pendingHighSurrogate = false;
-                    }
-                    if (Character.isHighSurrogate(character)) {
-                        pendingHighSurrogate = true;
-                    } else if (Character.isLowSurrogate(character)) {
-                        bytes += 3;
-                    } else if (character < 0x80) {
-                        bytes += 1;
-                    } else if (character < 0x800) {
-                        bytes += 2;
-                    } else {
-                        bytes += 3;
-                    }
+                    Utf8Count count = utf8Count(character, bytes, pendingHighSurrogate);
+                    bytes = count.bytes();
+                    pendingHighSurrogate = count.pendingHighSurrogate();
                     if (bytes > MAX_BODY_BYTES) {
                         throw ApiException.badRequest("Request body is too large.");
                     }
@@ -88,6 +71,32 @@ public final class RequestGuard {
         }
     }
 
+    private record Utf8Count(int bytes, boolean pendingHighSurrogate) {
+    }
+
+    private static Utf8Count utf8Count(char character, int bytes,
+                                       boolean pendingHighSurrogate) {
+        if (pendingHighSurrogate) {
+            if (Character.isLowSurrogate(character)) {
+                return new Utf8Count(bytes + 4, false);
+            }
+            bytes += 3;
+        }
+        if (Character.isHighSurrogate(character)) {
+            return new Utf8Count(bytes, true);
+        }
+        if (Character.isLowSurrogate(character)) {
+            return new Utf8Count(bytes + 3, false);
+        }
+        if (character < 0x80) {
+            return new Utf8Count(bytes + 1, false);
+        }
+        if (character < 0x800) {
+            return new Utf8Count(bytes + 2, false);
+        }
+        return new Utf8Count(bytes + 3, false);
+    }
+
     private static void requireSameOrigin(HttpServletRequest request) {
         String origin = request.getHeader("Origin");
         if (origin == null || origin.isBlank()) {
@@ -102,56 +111,69 @@ public final class RequestGuard {
         }
         try {
             URI uri = URI.create(origin.trim());
-            String originScheme = uri.getScheme();
-            String originHost = uri.getHost();
-            int originPort = uri.getPort();
-            if (originScheme == null || originHost == null
-                    || (!"http".equalsIgnoreCase(originScheme)
-                    && !"https".equalsIgnoreCase(originScheme))) {
-                throw ApiException.forbidden("The request origin is not allowed.");
-            }
-            // Host is what the browser actually addressed and cannot be set by page script;
-            // X-Forwarded-Host is client-controlled when AEM is reached without the dispatcher,
-            // so it is only a fallback when no Host header was sent.
-            String requestAuthority = firstNonBlank(request.getHeader("Host"),
-                    request.getHeader("X-Forwarded-Host"));
-            String requestHost;
-            Integer requestPort = null;
-            if (requestAuthority != null) {
-                HostPort parsed = parseAuthority(requestAuthority.trim());
-                requestHost = parsed.host();
-                requestPort = parsed.port();
-            } else {
-                requestHost = request.getServerName();
-            }
-            String requestScheme = request.getScheme();
-            if (requestScheme == null || requestScheme.isBlank()) {
-                String forwardedProto = request.getHeader("X-Forwarded-Proto");
-                if (forwardedProto != null && !forwardedProto.isBlank()) {
-                    requestScheme = forwardedProto.split(",")[0].trim();
-                }
-            }
-            if (requestScheme == null || requestScheme.isBlank()) {
-                // The servlet container always provides a scheme; this only keeps minimal mocks
-                // and tests able to exercise host/port comparisons.
-                requestScheme = originScheme;
-            }
-            int serverPort = request.getServerPort();
-            if (requestPort == null || requestPort <= 0) {
-                requestPort = serverPort > 0 ? serverPort : defaultPort(requestScheme);
-            }
-            int effectiveOriginPort = originPort > 0 ? originPort : defaultPort(originScheme);
-            if (originHost == null || requestHost == null
-                    || !normalizeHost(originHost).equalsIgnoreCase(normalizeHost(requestHost))
-                    || !originScheme.equalsIgnoreCase(requestScheme)
-                    || effectiveOriginPort != requestPort) {
-                throw ApiException.forbidden("Cross-origin write operations are not allowed.");
-            }
+            validateSameOrigin(request, uri);
         } catch (ApiException exception) {
             throw exception;
         } catch (IllegalArgumentException exception) {
             throw ApiException.forbidden("The request origin is not valid.");
         }
+    }
+
+    private record RequestInfo(String scheme, String host, int port) {
+    }
+
+    private static void validateSameOrigin(HttpServletRequest request, URI uri) {
+        String originScheme = uri.getScheme();
+        String originHost = uri.getHost();
+        int originPort = uri.getPort();
+        if (!validOriginScheme(originScheme) || originHost == null) {
+            throw ApiException.forbidden("The request origin is not allowed.");
+        }
+        RequestInfo requestInfo = requestInfo(request, originScheme);
+        int effectiveOriginPort = originPort > 0 ? originPort : defaultPort(originScheme);
+        if (requestInfo.host() == null
+                || !normalizeHost(originHost).equalsIgnoreCase(normalizeHost(requestInfo.host()))
+                || !originScheme.equalsIgnoreCase(requestInfo.scheme())
+                || effectiveOriginPort != requestInfo.port()) {
+            throw ApiException.forbidden("Cross-origin write operations are not allowed.");
+        }
+    }
+
+    private static boolean validOriginScheme(String scheme) {
+        return scheme != null
+                && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
+    }
+
+    private static RequestInfo requestInfo(HttpServletRequest request, String originScheme) {
+        String authority = firstNonBlank(request.getHeader("Host"),
+                request.getHeader("X-Forwarded-Host"));
+        String host;
+        Integer port = null;
+        if (authority != null) {
+            HostPort parsed = parseAuthority(authority.trim());
+            host = parsed.host();
+            port = parsed.port();
+        } else {
+            host = request.getServerName();
+        }
+        String scheme = request.getScheme();
+        if (scheme == null || scheme.isBlank()) {
+            String forwardedProto = request.getHeader("X-Forwarded-Proto");
+            if (forwardedProto != null && !forwardedProto.isBlank()) {
+                scheme = forwardedProto.split(",")[0].trim();
+            }
+        }
+        if (scheme == null || scheme.isBlank()) {
+            scheme = originScheme;
+        }
+        int effectivePort;
+        if (port == null || port <= 0) {
+            int serverPort = request.getServerPort();
+            effectivePort = serverPort > 0 ? serverPort : defaultPort(scheme);
+        } else {
+            effectivePort = port;
+        }
+        return new RequestInfo(scheme, host, effectivePort);
     }
 
     private record HostPort(String host, Integer port) {

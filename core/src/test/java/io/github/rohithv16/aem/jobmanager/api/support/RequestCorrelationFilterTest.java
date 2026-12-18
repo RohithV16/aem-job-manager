@@ -17,7 +17,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.MDC;
 
 import javax.servlet.ServletException;
-import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -70,8 +69,11 @@ class RequestCorrelationFilterTest {
         ConsoleContext console = mock(ConsoleContext.class);
         when(console.tierName()).thenReturn("author");
         ConsoleMetrics metrics = mock(ConsoleMetrics.class);
-        set(filter, "context", console);
-        set(filter, "metrics", metrics);
+        filter.bindContext(console);
+        ConsoleMetrics previous = mock(ConsoleMetrics.class);
+        filter.bindMetrics(previous);
+        filter.bindMetrics(metrics);
+        filter.unbindMetrics(previous);
         MockSlingHttpServletRequest request = apiRequest("trace-metrics-1");
         MockSlingHttpServletResponse response = new MockSlingHttpServletResponse();
 
@@ -126,9 +128,4 @@ class RequestCorrelationFilterTest {
         return request;
     }
 
-    private static void set(RequestCorrelationFilter target, String field, Object value) throws Exception {
-        Field declared = RequestCorrelationFilter.class.getDeclaredField(field);
-        declared.setAccessible(true);
-        declared.set(target, value);
-    }
 }

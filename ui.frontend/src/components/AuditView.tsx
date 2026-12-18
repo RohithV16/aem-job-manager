@@ -37,12 +37,12 @@ export function AuditView({
   meta,
   notify,
   onOpenJob,
-}: {
+}: Readonly<{
   meta: Meta;
   notify: (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
   /** #3a: jump from an audit row to the job it acted on. */
   onOpenJob?: (jobId: string) => void;
-}) {
+}>) {
   const today = new Date();
   const weekAgo = new Date(Date.now() - 6 * 86_400_000);
   const [from, setFrom] = useState(isoDate(weekAgo));
@@ -165,12 +165,12 @@ export function AuditView({
       </div>
 
       <section className="ajm-filters" aria-label="Audit filters">
-        <div className="ajm-filters__row" role="group" aria-label="Audit presets">
+        <fieldset className="ajm-filters__row" aria-label="Audit presets">
           <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('today')}>Today</button>
           <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('24h')}>Last 24 hours</button>
           <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('7d')}>Last 7 days</button>
           <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('mine')}>My actions</button>
-        </div>
+        </fieldset>
         <div className="ajm-filters__row">
           <label className="ajm-field ajm-field--inline">
             <span className="ajm-field__label">From</span>
@@ -222,29 +222,28 @@ export function AuditView({
         </div>
       ) : null}
 
-      <div
+      <table
         className="ajm-table ajm-table--audit"
-        role="table"
         aria-label="Audit trail records"
-        aria-rowcount={audit.data?.records.length ?? 0}
       >
-        <div className="ajm-table__header" role="row" >
-          <div role="columnheader">Time</div>
-          <div role="columnheader">Action</div>
-          <div role="columnheader">Actor</div>
-          <div role="columnheader">Job</div>
-          <div role="columnheader">Outcome</div>
-          <div role="columnheader">Message</div>
-          <div role="columnheader">Duration</div>
-          <div role="columnheader">Request</div>
-        </div>
-        <div className="ajm-table__scroll ajm-table__scroll--audit" role="rowgroup"
-             tabIndex={SCROLL_REGION_TAB_INDEX}>
+        <thead>
+          <tr className="ajm-table__header">
+            <th scope="col">Time</th>
+            <th scope="col">Action</th>
+            <th scope="col">Actor</th>
+            <th scope="col">Job</th>
+            <th scope="col">Outcome</th>
+            <th scope="col">Message</th>
+            <th scope="col">Duration</th>
+            <th scope="col">Request</th>
+          </tr>
+        </thead>
+        <tbody className="ajm-table__scroll ajm-table__scroll--audit" tabIndex={SCROLL_REGION_TAB_INDEX}>
           {audit.data?.records.map((record) => (
             <AuditRow key={record.id} record={record} onOpenJob={onOpenJob} onCopyRequestId={copyRequestId} />
           ))}
-        </div>
-      </div>
+        </tbody>
+      </table>
 
       <div className="ajm-table-footer">
         <span>{audit.data ? `${audit.data.records.length} of ${audit.data.total} records` : 'Loading audit…'}</span>
@@ -271,22 +270,22 @@ export function AuditView({
   );
 }
 
-function AuditRow({ record, onOpenJob, onCopyRequestId }: {
+function AuditRow({ record, onOpenJob, onCopyRequestId }: Readonly<{
   record: AuditRecord;
   onOpenJob?: (jobId: string) => void;
   onCopyRequestId?: (requestId: string) => void;
-}) {
+}>) {
   const created = formatDate(record.created);
   const duration = formatDuration(record.durationMs);
   const requestId = record.metadata?.requestId;
   return (
-    <div className="ajm-table__row ajm-table__row--static" role="row">
-      <div role="cell" data-col="time" title={formatDateZoned(record.created)} aria-label={`Audit time: ${created}`}>{created}</div>
-      <div role="cell" data-col="action" aria-label={`Audit action: ${record.action}`}>
+    <tr className="ajm-table__row ajm-table__row--static">
+      <td data-col="time" title={formatDateZoned(record.created)} aria-label={`Audit time: ${created}`}>{created}</td>
+      <td data-col="action" aria-label={`Audit action: ${record.action}`}>
         <span className={`ajm-action ajm-action--${record.action.toLowerCase()}`}>{record.action}</span>
-      </div>
-      <div role="cell" data-col="actor" aria-label={`Audit actor: ${record.actor}`}>{record.actor}</div>
-      <div role="cell" data-col="job" className="ajm-mono" aria-label={`Audit job: ${record.jobId ?? 'not recorded'}`} title={record.jobId}>
+      </td>
+      <td data-col="actor" aria-label={`Audit actor: ${record.actor}`}>{record.actor}</td>
+      <td data-col="job" className="ajm-mono" aria-label={`Audit job: ${record.jobId ?? 'not recorded'}`} title={record.jobId}>
         {record.jobId && onOpenJob ? (
           <button
             type="button"
@@ -299,16 +298,16 @@ function AuditRow({ record, onOpenJob, onCopyRequestId }: {
         ) : (
           record.jobId ?? '—'
         )}
-      </div>
-      <div role="cell" data-col="outcome" aria-label={`Audit outcome: ${record.outcome}`}>
+      </td>
+      <td data-col="outcome" aria-label={`Audit outcome: ${record.outcome}`}>
         <span className={`ajm-outcome ajm-outcome--${record.outcome.toLowerCase()}`}>{record.outcome}</span>
-      </div>
-      <div role="cell" data-col="message" aria-label={`Audit message: ${record.message ?? 'none'}`} title={record.message}>
+      </td>
+      <td data-col="message" aria-label={`Audit message: ${record.message ?? 'none'}`} title={record.message}>
         {record.message ?? '—'}
-      </div>
-      <div role="cell" data-col="duration" className="ajm-mono" aria-label={`Audit duration: ${duration}`}>{duration}</div>
+      </td>
+      <td data-col="duration" className="ajm-mono" aria-label={`Audit duration: ${duration}`}>{duration}</td>
       {/* F6.2: the same id as the access log line, so a screenshot and a log grep agree. */}
-      <div role="cell" data-col="request" className="ajm-mono"
+      <td data-col="request" className="ajm-mono"
         aria-label={`Audit request id: ${requestId ?? 'not recorded'}`}
         data-request-id={requestId ?? undefined}
         title={requestId ?? 'No correlation id on this record'}>
@@ -328,8 +327,8 @@ function AuditRow({ record, onOpenJob, onCopyRequestId }: {
         ) : (
           requestId ?? '—'
         )}
-      </div>
-    </div>
+      </td>
+    </tr>
   );
 }
 

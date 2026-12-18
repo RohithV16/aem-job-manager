@@ -17,7 +17,7 @@ function unstable(page: Page): Locator[] {
     page.locator('.ajm-table__time'),
     page.locator('.ajm-liveness'),
     page.locator('.ajm-jobdetail__id'),
-    page.locator('.ajm-table--audit [role="row"] [role="cell"]:first-child'),
+    page.locator('.ajm-table--audit tr td:first-child'),
     page.locator('.ajm-kv div:has(> dt:text-is("Created")) dd'),
     page.locator('.ajm-kv div:has(> dt:text-is("Started")) dd'),
     page.locator('.ajm-kv div:has(> dt:text-is("Finished")) dd'),
