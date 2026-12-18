@@ -29,7 +29,7 @@ import { VIEW_KEY, readStored, writeStored } from './storage';
  * `test/route.test.ts`.
  */
 
-export const TABS = ['jobs', 'audit', 'about', 'admin'] as const;
+export const TABS = ['jobs', 'trigger', 'audit', 'about', 'admin'] as const;
 export type Tab = (typeof TABS)[number];
 export const DEFAULT_TAB: Tab = 'jobs';
 

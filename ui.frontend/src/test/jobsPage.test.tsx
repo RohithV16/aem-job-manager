@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
-  ActionPlan, ActionResponse, Job, ListResponse, Meta, QuarantineRecord, ScheduledJob, Summary,
+  ActionPlan, ActionResponse, Job, ListResponse, Meta, QuarantineRecord, Summary,
 } from '../api/types';
 import { JobsPage } from '../components/JobsPage';
 import { defaultFilters, type Filters } from '../lib/urlState';
@@ -20,8 +20,7 @@ import { capabilities } from './fixtures';
 vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/api', newRequestId: () => 'req-bulk' }));
 
 import {
-  cancelSchedule, fetchJob, fetchJobs, fetchQuarantine, fetchScheduled, fetchStats, planAction,
-  postAction, redrive,
+  fetchJob, fetchJobs, fetchQuarantine, fetchStats, planAction, postAction, redrive,
 } from '../api/client';
 
 
@@ -135,16 +134,11 @@ beforeEach(() => {
   vi.mocked(fetchStats).mockResolvedValue({
     overall: {}, topics: [], history: [], health: {}, capabilities, generatedAt: '2026-12-11T09:00:00Z',
   });
-  vi.mocked(fetchScheduled).mockResolvedValue({
-    items: [], total: 0, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false, writable: true,
-    canCancel: true, horizonDays: 30, note: '',
-  });
   vi.mocked(fetchQuarantine).mockResolvedValue({
     records: [], total: 0, truncated: false, fingerprints: [], generatedAt: '2026-12-11T09:00:00Z',
   });
   vi.mocked(planAction).mockResolvedValue(plan);
   vi.mocked(postAction).mockResolvedValue(actionResponse);
-  vi.mocked(cancelSchedule).mockResolvedValue({ cancelled: 1, message: 'Schedule cancelled.' });
   vi.mocked(redrive).mockResolvedValue({
     quarantineId: 'q-1', jobId: 'job-77', topic: 'com/acme/payments/import', outcome: 'REQUEUED', message: 'Redriven.',
   });
@@ -166,13 +160,12 @@ const announcements: string[] = [];
 function Harness({ initialFilters = defaultFilters, initialJobId = null, meta: metaProp, autoRefresh = 0 }: HarnessProps) {
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [jobId, setJobId] = useState<string | null>(initialJobId);
-  // The sidebar owns the segment now; the harness stands in for it.
-  const [segment, setSegment] = useState<'now' | 'scheduled' | 'parked'>('now');
+  // The sidebar owns the segment now; the harness stands in for it. Scheduled is gone (#13).
+  const [segment, setSegment] = useState<'now' | 'parked'>('now');
   return (
     <>
       <nav aria-label="Harness views">
         <button type="button" onClick={() => setSegment('now')}>Jobs</button>
-        <button type="button" onClick={() => setSegment('scheduled')}>Scheduled</button>
         <button type="button" onClick={() => setSegment('parked')}>Parked</button>
       </nav>
       <JobsPage
@@ -543,51 +536,22 @@ describe('no bulk selection controls', () => {
   });
 });
 
-describe('the scheduled and parked segments', () => {
-  const scheduledJob: ScheduledJob = {
-    id: 'sched-1', topic: 'com/acme/payments/import', topicLabel: 'Payments Import',
-    nextExecution: '2026-12-12T10:00:00Z', suspended: false,
-  } as ScheduledJob;
-
+describe('the parked segment', () => {
   const parked: QuarantineRecord = {
     id: 'q-1', jobId: 'job-9', topic: 'com/acme/payments/import', topicLabel: 'Payments Import',
     fingerprint: 'fp-1', capturedAt: '2026-12-11T08:00:00Z', resultMessage: 'Vendor said no',
   } as QuarantineRecord;
 
-  it('lists what is scheduled and cancels one with a reason', async () => {
-    vi.mocked(fetchScheduled).mockResolvedValue({
-      items: [scheduledJob], total: 1, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false,
-      writable: true, canCancel: true, horizonDays: 30, note: 'Two jobs are waiting.',
-    });
+  it('offers no Scheduled segment anywhere (#13 removed scheduling from the console)', async () => {
     renderPage();
     await screen.findByRole('table', { name: 'Jobs' });
-
-    fireEvent.click(screen.getByRole('button', { name: /Scheduled/ }));
-    // The table exists while the request is in flight; the note is what proves the answer landed.
-    expect(await screen.findByText('Two jobs are waiting.')).toBeInTheDocument();
-    expect(await screen.findByRole('table', { name: 'Scheduled jobs' })).toBeInTheDocument();
-
-    // Regression: .ajm-table__row is position:absolute for the virtualised job list, so a plain row
-    // in this table paints outside the 34px box and the tab looks empty. Only the --static modifier
-    // puts a row back in flow.
-    const scheduledRow = screen.getAllByRole('row').find((row) => row.textContent?.includes('Payments Import'));
-    expect(scheduledRow).toBeDefined();
-    expect(scheduledRow?.className).toContain('ajm-table__row--static');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    const dialog = await screen.findByRole('dialog', { name: /Cancel schedule for Payments Import/ });
-    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'no longer needed' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel schedule' }));
-
-    await waitFor(() => expect(cancelSchedule).toHaveBeenCalledWith('sched-1', undefined, 'no longer needed'));
+    expect(screen.queryByRole('button', { name: /Scheduled/ })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Nothing scheduled' })).toBeNull();
   });
 
-  it('explains an empty schedule and an empty parked list', async () => {
+  it('explains an empty parked list', async () => {
     renderPage();
     await screen.findByRole('table', { name: 'Jobs' });
-
-    fireEvent.click(screen.getByRole('button', { name: /Scheduled/ }));
-    expect(await screen.findByRole('heading', { name: 'Nothing scheduled' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Parked/ }));
     expect(await screen.findByRole('heading', { name: 'Nothing parked' })).toBeInTheDocument();
@@ -744,5 +708,81 @@ describe('filtering from the count strip', () => {
     fireEvent.click(screen.getByRole('button', { name: '3 Queued in this window' }));
     fireEvent.click(screen.getByRole('button', { name: '1 Failed in this window' }));
     expect(filters().states).toEqual(['QUEUED', 'FAILED']);
+  });
+});
+
+describe('the CSV export and related-topic links (#2/#6a)', () => {
+  it('offers Export CSV with the active filters and downloads directly under the cap', async () => {
+    renderPage();
+    await ready();
+    const link = screen.getByRole('link', { name: /Export CSV/ });
+    const href = link.getAttribute('href') ?? '';
+    expect(href).toContain('/api/list.csv?');
+    expect(href).toContain('limit=5000');
+    expect(link).toHaveAttribute('download');
+    fireEvent.click(link);
+    // Under the cap: no warning dialog, the browser download proceeds.
+    expect(screen.queryByText('Export a partial list?')).toBeNull();
+  });
+
+  it('warns before a truncated download and offers both numbers', async () => {
+    jobsMock.mockResolvedValue(listResponse({
+      pagination: {
+        returned: 3, available: 5001, hasMore: false, cursorExpired: false, truncated: false,
+        generatedAt: '2026-12-11T09:00:00Z',
+      },
+    }));
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    try {
+      renderPage();
+      await ready();
+      const link = screen.getByRole('link', { name: /Export CSV/ });
+
+      // First click: over the cap, so the server would truncate; warn instead of a silent partial.
+      fireEvent.click(link);
+      const dialog = await screen.findByRole('dialog', { name: 'Export a partial list?' });
+      expect(within(dialog).getByText(/Only the first 5000 of 5001 matching jobs/)).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(clickSpy).not.toHaveBeenCalled();
+
+      // Confirming downloads the truncated CSV explicitly.
+      fireEvent.click(link);
+      const again = await screen.findByRole('dialog', { name: 'Export a partial list?' });
+      fireEvent.click(within(again).getByRole('button', { name: 'Export first 5000' }));
+      await waitFor(() => expect(clickSpy).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    } finally {
+      clickSpy.mockRestore();
+    }
+  });
+
+  it('lands on the topic list from the job detail related links and resets unrelated filters', async () => {
+    renderPage({
+      initialJobId: 'job-1',
+      initialFilters: {
+        ...defaultFilters, q: 'stale-search', site: 'site-a', owner: 'ops', slaOnly: true,
+        group: 'fingerprint', states: ['FAILED'], range: '1h',
+      },
+    });
+    await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recent jobs on this topic' }));
+    await waitFor(() => expect(JSON.parse(screen.getByTestId('filters').textContent ?? '{}').topics)
+      .toEqual(['com/acme/payments/import']));
+    expect(filters()).toMatchObject({
+      states: [], q: '', site: '', owner: '', slaOnly: false, group: '',
+      range: 'all', sort: 'created', order: 'desc',
+    });
+    expect(screen.getByTestId('job')).toHaveTextContent('');
+  });
+
+  it('filters the topic to succeeded runs from the last-successful link', async () => {
+    renderPage({ initialJobId: 'job-1' });
+    await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Last successful run on this topic' }));
+    await waitFor(() => expect(filters().states).toEqual(['SUCCEEDED']));
+    expect(filters()).toMatchObject({ topics: ['com/acme/payments/import'], range: 'all' });
   });
 });

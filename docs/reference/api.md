@@ -50,10 +50,11 @@ request. A request-scoped filter only owns cross-cutting correlation/access logg
 | `…/api/queue.model.json` / `queue.csv` | exporter + CSV servlet |
 | `…/api/diagnostics.model.json` | exporter (`DiagnosticsModel`, administrator) |
 | `…/api/views.json` | resource-type servlet (`GET` / `POST` / `DELETE`) |
+| `…/api/trigger.json` | resource-type servlet (`GET` template / `POST` trigger a job now) |
 | `POST …/api/action` | servlet, `resourceTypes=…/api/action`, `methods=POST` |
 | `…/api/elevation` | resource-type servlet (`POST` / `DELETE`) |
 
-The page declares 16 child resources under `jcr:content/api` (including `views`).
+The page declares 17 child resources under `jcr:content/api` (including `views` and `trigger`).
 
 Every endpoint requires an authenticated AEM session. Most require at least the viewer role; the
 audit, attestation, diagnostics and quarantine-read surfaces require the administrator role
@@ -134,8 +135,12 @@ mode is off. Do not recompute it from `capabilities` and the configuration.
 `relay` (F8.11) reports which outbound transports are configured: `slack`, `teams` and `email`,
 plus `emailDefault: true` naming the channel an operator should configure first. It also reports
 the event-class switches `notifyFailures`, `notifyOperations` and `notifySuccesses`, and the
-validated `successCron`/`successCronValid`. It never returns a webhook URL, a recipient address or
-a credential — a webhook path carries the token. `enabled` is the master switch; a transport is
+validated `successCron`/`successCronValid`. For the Admin Notifications card (#11a) it also carries
+this-instance counters since start — `posted`, `refused`, `failed`, `sentSlack`, `sentTeams`,
+`sentEmail`, `queued`, `cap`, `remaining`, `failureRemaining` — and the last delivery facts
+`lastOutcome`, `lastErrorAt` (they reset on restart and are not cluster totals; absent on older
+servers). It never returns a webhook URL, a recipient address or a credential — a webhook path
+carries the token. `enabled` is the master switch; a transport is
 enabled only by its own configuration (recipients or a valid webhook URL) — there are no channel
 checkboxes. Failure notifications are immediate with redacted `.txt` logs attached for all email
 recipients and a fixed 10-line chat excerpt, write operations are immediate with actor user id and
@@ -663,6 +668,10 @@ is audited as `FORBIDDEN` before anything is written.
   "at": "2026-12-12T02:00:00Z" }
 ```
 
+**Console note (#13):** the console no longer offers `SCHEDULE` (neither on jobs nor as a Scheduled
+segment) and triggers work now from the Trigger dashboard instead. The action and the scheduled
+endpoints below remain for API compatibility — nothing in this release removed them.
+
 `at` is a required ISO-8601 instant in the future and inside `scheduleHorizonDays` (default 30).
 The job is created with `JobBuilder.schedule().at(...)`: a **one-shot** schedule, never a cron or a
 recurring one, and a clone's payload and lineage are attached exactly as `REQUEUE` does. The
@@ -831,13 +840,55 @@ the `json` extension (so the path carries `.json`; the bare resource path is not
 
 | Method | Behaviour |
 | --- | --- |
-| `GET …/api/views.json` | `{"views":[…]}` — any console role |
-| `POST …/api/views.json` | Upsert `{id,name,filters}` — operator or administrator; audited `VIEW_SAVE` |
-| `DELETE …/api/views.json?id=<id>` | Remove — the creator or an administrator; audited `VIEW_DELETE` |
+| `GET …/api/views.json` | `{"views":[…]}` — any console role (every member can see and apply team views) |
+| `POST …/api/views.json` | Upsert `{id,name,filters}` — **administrator only** (`ROLE_TOO_LOW` for operators/viewers); audited `VIEW_SAVE` |
+| `DELETE …/api/views.json?id=<id>` | Remove — **administrator only**; audited `VIEW_DELETE` |
 
+Changing the team's views is admin-only in both the console and this servlet (#1); operators and
+viewers read and apply them. **Breaking change for API clients:** operators could previously save
+and remove their own views. An administrator may replace any view and the original `createdBy`
+is preserved on the stored record. In read-only mode an administrator receives `403 READ_ONLY`.
 `filters` is the serialised filter object as a JSON string (max 4096 chars). Views live under
 `/conf/aem-job-manager/views/<id>`. See [frontend.md — Shared views and job links](../architecture/frontend.md#shared-views-and-job-links) for the store model,
 validation codes and failure modes.
+
+## `…/api/trigger.json` (#13)
+
+The Trigger dashboard's endpoint, bound to `aem-job-manager/components/api/trigger` with the
+`json` extension. Jobs are created immediately; nothing here schedules work.
+
+| Method | Behaviour |
+| --- | --- |
+| `GET …/api/trigger.json?jobId=<id>` | Display form of one job's payload for template prefill — any console role, topic scope enforced; `404 JOB_NOT_FOUND` when absent |
+| `GET …/api/trigger.json?topic=<topic>` | Display form of the last `SUCCEEDED` job on that topic (created newest first); `404 NO_SUCCESSFUL_JOB` when the retained history has none; `403 TOPIC_NOT_PERMITTED` out of scope |
+| `POST …/api/trigger.json` | Create one job now — operator+ role, writable, topic in the catalog and in scope, reason per console config; audited `JOB_TRIGGER` INTENT-first then `OK` (or `ERROR` with `errorCode` when the service refuses) |
+
+Read one of `jobId`/`topic`, never both (both or neither is `400 BAD_REQUEST`). The request body:
+
+```json
+{
+  "topic": "com/acme/import",
+  "params": { "path": "/content/demo", "delayMs": 5000, "enabled": true },
+  "removeKeys": ["dropMe"],
+  "templateJobId": "2026/12/11/…",
+  "reason": "after deploy",
+  "requestId": "uuid"
+}
+```
+
+`templateJobId` (optional) resolves the template's **raw** server-side payload with
+`templateJobId`'s topic required to equal `topic` (`400 TEMPLATE_TOPIC_MISMATCH`); `removeKeys`
+drop template keys; `params` (strings, finite numbers, booleans only) override. Template keys the
+operator left untouched are absent from `params` and keep their raw server values — the display
+form's redaction sentinel never reaches the created job (a param whose string value equals
+`[REDACTED]`, case-insensitive, is refused `400 BAD_REQUEST`). Platform keys (`event.job.*`,
+`slingevent:`, `sling:`, `jcr:`, `rep:`, `ajm:requeued*`, `ajm:rootJobId`) are refused; parameter
+keys are audit/relay metadata, **parameter values are never written to the audit trail or the
+relay**. `503 JOB_CREATE_FAILED` / `503 AUDIT_UNAVAILABLE` leave nothing created; a repeated `requestId`
+with the same payload replays the created job instead of creating a second one (`requestId`
+reused with a different payload is `409 REQUEST_ID_REUSED`). Replays do not notify the relay
+again. Unknown/out-of-catalog topics are `400 UNKNOWN_TOPIC`. The response is
+`{"jobId","topic","replayed","message"}`.
 
 If the audit store cannot be read, `audit.model.json` and `audit.csv` answer
 `503 AUDIT_UNAVAILABLE` rather than an empty page.

@@ -4,14 +4,23 @@ import {
   LayoutList,
   ListChecks,
   Menu,
+  Play,
   ShieldCheck,
-  Timer,
+  X,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { Meta } from '../api/types';
 import iconUrl from '../assets/icon.svg';
 
-export type Segment = 'now' | 'scheduled' | 'parked';
+export type Segment = 'now' | 'parked';
+
+/** One pinned job as the rail renders it (#10): snapshot state, live state when known. */
+export interface SidebarPin {
+  id: string;
+  topicLabel: string;
+  state: string;
+  missing?: boolean;
+}
 
 /**
  * The console rail (sidebar).
@@ -30,15 +39,22 @@ export function Sidebar({
   onToggle,
   onTab,
   onSegment,
+  pins = [],
+  onOpenPin,
+  onUnpinPin,
 }: Readonly<{
   meta: Meta;
   tab: string;
   segment: Segment;
-  counts: { jobs: number; scheduled: number; parked: number };
+  counts: { jobs: number; parked: number };
   collapsed: boolean;
   onToggle: () => void;
   onTab: (tab: string) => void;
   onSegment: (segment: Segment) => void;
+  /** This browser's pinned jobs (#10), rendered between the views and the system pages. */
+  pins?: readonly SidebarPin[];
+  onOpenPin?: (jobId: string) => void;
+  onUnpinPin?: (jobId: string) => void;
 }>) {
   const railRef = useRef<HTMLElement>(null);
 
@@ -62,7 +78,6 @@ export function Sidebar({
   const parked = meta.features?.quarantine === true;
   const views: Array<{ id: Segment; label: string; icon: typeof LayoutList; count: number }> = [
     { id: 'now', label: 'Jobs', icon: LayoutList, count: counts.jobs },
-    { id: 'scheduled', label: 'Scheduled', icon: Timer, count: counts.scheduled },
     ...(parked ? [{ id: 'parked' as Segment, label: 'Parked', icon: FileClock, count: counts.parked }] : []),
   ];
   const pages = [
@@ -102,9 +117,9 @@ export function Sidebar({
 
       <nav className="ajm-rail__tree" id="ajm-rail-tree" aria-label="Views">
         <p className="ajm-rail__label">View</p>
-        {views.map((item) => {
+        {views.map((item, index) => {
           const active = tab === 'jobs' && segment === item.id;
-          return (
+          const button = (
             <button
               key={item.id}
               type="button"
@@ -120,8 +135,62 @@ export function Sidebar({
               <span className="ajm-rail__text">{item.label}</span>
             </button>
           );
+          // The Trigger dashboard (#13) is pinned directly under Jobs — a peer destination of
+          // its own page, never a view inside the jobs list or a panel inside a job detail.
+          if (index !== 0) return button;
+          const triggerActive = tab === 'trigger';
+          return [
+            button,
+            <button
+              key="trigger"
+              type="button"
+              className={`ajm-rail__item${triggerActive ? ' is-active' : ''}`}
+              aria-current={triggerActive ? 'page' : undefined}
+              aria-label="Trigger job"
+              title={collapsed ? 'Trigger job' : undefined}
+              onClick={() => onTab('trigger')}
+            >
+              <Play size={15} aria-hidden="true" />
+              <span className="ajm-rail__text">Trigger job</span>
+            </button>,
+          ];
         })}
       </nav>
+
+      {pins.length > 0 ? (
+        <nav className="ajm-rail__tree" aria-label="Pinned jobs">
+          <p className="ajm-rail__label">Pinned</p>
+          {pins.map((pin) => (
+            <div key={pin.id} className="ajm-rail__pin">
+              <button
+                type="button"
+                className="ajm-rail__item ajm-rail__pin-open"
+                aria-label={pin.missing
+                  ? `${pin.topicLabel}, no longer available`
+                  : `${pin.topicLabel}, ${pin.state}`}
+                title={collapsed ? pin.topicLabel : undefined}
+                onClick={() => onOpenPin?.(pin.id)}
+              >
+                <span className="ajm-rail__text">
+                  {pin.topicLabel}
+                  <span className="ajm-muted">
+                    {pin.missing ? ' · unavailable' : pin.state ? ` · ${pin.state.toLowerCase()}` : ''}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="ajm-rail__pin-remove"
+                aria-label={`Unpin ${pin.topicLabel}`}
+                title={`Unpin ${pin.topicLabel}`}
+                onClick={() => onUnpinPin?.(pin.id)}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </nav>
+      ) : null}
 
       <nav className="ajm-rail__tree ajm-rail__tree--foot" aria-label="System">
         <p className="ajm-rail__label">System</p>

@@ -1,7 +1,8 @@
 import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowRight, OctagonX, RotateCcw } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Check, Copy, OctagonX, RotateCcw } from 'lucide-react';
+import { copyText } from '../lib/clipboard';
 import type { Capabilities, Job, JobActionName } from '../api/types';
 import { formatDate, jobDuration, relativeTime, shortId, stateLabel } from '../lib/format';
 import { canAct } from '../lib/actions';
@@ -151,6 +152,9 @@ export const JobTable = memo(function JobTable({
   focusToken,
   columns,
   density,
+  sort,
+  order,
+  onSort,
 }: {
   jobs: Job[];
   capabilities: Capabilities;
@@ -172,6 +176,10 @@ export const JobTable = memo(function JobTable({
   focusToken?: number;
   columns: ColumnId[];
   density: Density;
+  /** #4: the active server sort, mirrored onto sortable headers with `aria-sort`. */
+  sort?: string;
+  order?: string;
+  onSort?: (sort: string, order: 'asc' | 'desc') => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -189,6 +197,7 @@ export const JobTable = memo(function JobTable({
 
   /* ── F4.3/F4.4: enter, exit and state-change marks ───────────────────────── */
 
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [entering, setEntering] = useState<Set<string>>(new Set());
   const [pulsing, setPulsing] = useState<Map<string, Job['state']>>(new Map());
   const [ghosts, setGhosts] = useState<Ghost[]>([]);
@@ -449,11 +458,14 @@ export const JobTable = memo(function JobTable({
     const column = columnDef(id);
     if (!column) return null;
     const reorderable = Boolean(onMoveColumn) && id !== 'actions';
+    const sortable = column.sort && onSort;
+    const isActiveSort = sortable && sort === column.sort?.key;
     return (
       <div
         key={id}
         role="columnheader"
         aria-colindex={index + 1}
+        aria-sort={isActiveSort ? (order === 'asc' ? 'ascending' : 'descending') : undefined}
         data-col={id}
         draggable={reorderable}
         title={reorderable ? `Drag ${column.label} to reorder columns` : undefined}
@@ -490,6 +502,29 @@ export const JobTable = memo(function JobTable({
           // A columnheader needs text a screen reader can read; aria-label alone leaves it empty
           // (axe: empty-table-header).
           <span className="ajm-sr-only">{column.label}</span>
+        ) : sortable ? (
+          <button
+            type="button"
+            className="ajm-table__sort"
+            title={`Sort by ${column.label}${isActiveSort ? ` (${order === 'asc' ? 'ascending' : 'descending'})` : ''}`}
+            aria-label={`Sort by ${column.label}`}
+            // The header div is the drag-reorder handle: a sort click must not start a drag.
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={() => {
+              const key = column.sort?.key as string;
+              const nextOrder = isActiveSort
+                ? (order === 'asc' ? 'desc' : 'asc')
+                : (column.sort?.order ?? 'desc');
+              onSort?.(key, nextOrder);
+            }}
+          >
+            {column.label}
+            {isActiveSort ? (
+              order === 'asc'
+                ? <ArrowUp size={12} aria-hidden="true" />
+                : <ArrowDown size={12} aria-hidden="true" />
+            ) : null}
+          </button>
         ) : (
           column.label
         )}
@@ -515,22 +550,46 @@ export const JobTable = memo(function JobTable({
       // action in it. The label is a real button now: "Open" with the job's name and id as its
       // name, tabbable, Enter opens — the row click stays as the pointer shortcut.
       <div {...cellProps('job', index)} className="ajm-table__topic">
-        <button
-          type="button"
-          className="ajm-table__open"
-          tabIndex={rowIndex === active ? 0 : -1}
-          /* The name follows the printed order (label, then short id) so voice control can say
-             what it sees; the comma-free form is what the two spans read as. */
-          aria-label={`${job.topicLabel} ${shortId(job.id)}`}
-          title={`${job.topicLabel} ${job.id}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onOpen(job);
-          }}
-        >
-          <strong title={job.topicLabel}>{job.topicLabel}</strong>{' '}
-          <span className="ajm-mono" title={job.id}>{shortId(job.id)}</span>
-        </button>
+        <div className="ajm-table__topicline">
+          <button
+            type="button"
+            className="ajm-table__open"
+            tabIndex={rowIndex === active ? 0 : -1}
+            /* The name follows the printed order (label, then id) so voice control can say
+               what it sees; the comma-free form is what the two spans read as. */
+            aria-label={`${job.topicLabel} ${job.id}`}
+            title={`${job.topicLabel} ${job.id}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen(job);
+            }}
+          >
+            <strong title={job.topicLabel}>{job.topicLabel}</strong>{' '}
+            <span className="ajm-mono ajm-jobid" title={job.id}>
+              <span className="ajm-jobid__full">{job.id}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ajm-icon-button ajm-table__copyid"
+            tabIndex={rowIndex === active ? 0 : -1}
+            aria-label={`Copy job id ${job.id}`}
+            title="Copy job id"
+            onClick={(event) => {
+              event.stopPropagation();
+              void copyText(job.id).then((ok) => {
+                if (ok) {
+                  setCopiedId(job.id);
+                  timers.current.push(window.setTimeout(() => setCopiedId(null), 1600));
+                }
+              });
+            }}
+          >
+            {copiedId === job.id
+              ? <Check size={12} aria-hidden="true" />
+              : <Copy size={12} aria-hidden="true" />}
+          </button>
+        </div>
       </div>
     ),
     created: ({ job, index }) => (

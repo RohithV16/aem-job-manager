@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlertTriangle, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns3, FilterX, RefreshCw, X,
+  AlertTriangle, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns3, Download, FilterX, RefreshCw, X,
 } from 'lucide-react';
 import type {
   ActionPlan,
@@ -11,27 +11,25 @@ import type {
   JobActionName,
   Meta,
   QuarantineRecord,
-  ScheduledJob,
   StateFilter,
   Summary,
   Topic,
 } from '../api/types';
-import { newRequestId } from '../api/client';
-import type { Filters } from '../lib/urlState';
+import { listCsvUrl, newRequestId } from '../api/client';
+import { defaultFilters, type Filters } from '../lib/urlState';
 import { toggleState } from '../lib/filters';
 import { jobQueryFor } from '../lib/query';
-import { formatDate, localDateTimeInput, shortId, stateLabel } from '../lib/format';
+import { formatDate, shortId, stateLabel } from '../lib/format';
 import { captureTableReturn, returnFocusTarget, type TableReturn } from '../lib/route';
 import {
-  useCancelSchedule,
   useJob,
   useJobAction,
   useJobPlan,
   useJobs,
   useQuarantine,
   useRedrive,
-  useScheduled,
 } from '../hooks';
+import type { PinEntry } from '../lib/pins';
 import { canAnimate, MOTION_MS } from '../lib/motion';
 import {
   DENSITIES,
@@ -59,7 +57,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
 
 type Action = JobActionName;
-type Segment = 'now' | 'scheduled' | 'parked';
+type Segment = 'now' | 'parked';
 
 interface PendingAction {
   action: Action;
@@ -102,6 +100,9 @@ export function JobsPage({
   refreshSignal,
   onStatus,
   notify,
+  pins = [],
+  onTogglePin,
+  onTriggerSimilar,
 }: Readonly<{
   meta: Meta;
   filters: Filters;
@@ -109,7 +110,12 @@ export function JobsPage({
   /** The sidebar's selection: the list, the schedules or the parked failures. */
   segment?: Segment;
   /** The sidebar's counts, fed from the same facets the list renders. */
-  onCounts?: (counts: { jobs: number; scheduled: number; parked: number }) => void;
+  onCounts?: (counts: { jobs: number; parked: number }) => void;
+  /** #10: this browser's pins, for the detail toggle. */
+  pins?: readonly PinEntry[];
+  onTogglePin?: (job: Job) => void;
+  /** #13: leave for the Trigger dashboard prefilled from this job. */
+  onTriggerSimilar?: (jobId: string) => void;
   /** Owned by the shell's preferences menu; the list only obeys it. */
   announceChanges?: boolean;
   onJobs: (jobs: Job[]) => void;
@@ -123,10 +129,9 @@ export function JobsPage({
   onStatus: (status: { lastUpdated?: string; busy: number; refreshing: boolean }) => void;
   notify: (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }>) {
-  /** F2.6: the scheduled instant, local datetime-local value. */
-  const [at, setAt] = useState('');
-  const [pendingSchedule, setPendingSchedule] = useState<ScheduledJob | null>(null);
   const [pendingRedrive, setPendingRedrive] = useState<QuarantineRecord | null>(null);
+  /** #2: the over-cap export warning, shown before a truncated download. */
+  const [exportWarn, setExportWarn] = useState(false);
   /** M9: the reset that forced the banner, dismissed by its timestamp. */
   const [dismissedResetAt, setDismissedResetAt] = useState(0);
   /** The pager: which loaded page is on screen. Previous re-uses a page already held. */
@@ -175,9 +180,7 @@ export function JobsPage({
     }, MOTION_MS.rowEnter + 40);
     return () => window.clearTimeout(timer);
   }, [feed.data, feed.error]);
-  const scheduledQuery = useScheduled(segment === 'scheduled');
   const parkedQuery = useQuarantine(segment === 'parked' && meta.features?.quarantine === true);
-  const cancelScheduleAction = useCancelSchedule();
   const redriveAction = useRedrive();
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [reason, setReason] = useState('');
@@ -189,6 +192,22 @@ export function JobsPage({
   /** Guards the dry-run answer: a slow plan from an earlier dialog must not land in a newer one. */
   const planSequence = useRef(0);
   const detailQuery = useJob(jobId, autoRefresh);
+  const detailPinned = jobId ? pins.some((pin) => pin.id === jobId) : false;
+  /** #6a: land on the list filtered to one topic (and, optionally, its successes). */
+  const showTopicJobs = useCallback((topic: string, succeededOnly: boolean) => {
+    // Reset every unrelated refinement (search, ownership/SLA, grouping): keeping an old q or
+    // site would silently narrow/empty the "related" list. Only the current scope is retained.
+    onFilters({
+      ...defaultFilters,
+      scope: filters.scope,
+      topics: [topic],
+      states: succeededOnly ? (['SUCCEEDED'] as StateFilter[]) : [],
+      sort: 'created',
+      order: 'desc',
+      range: 'all',
+    });
+    onCloseJob();
+  }, [filters, onCloseJob, onFilters]);
   /** Where the list was when the open job was entered — consumed on return. */
   const returnRef = useRef<TableReturn | null>(null);
   const wasOpen = useRef(Boolean(jobId));
@@ -259,10 +278,9 @@ export function JobsPage({
   useEffect(() => {
     onCounts({
       jobs: summary.total,
-      scheduled: scheduledQuery.data?.total ?? 0,
       parked: parkedQuery.data?.total ?? 0,
     });
-  }, [onCounts, parkedQuery.data?.total, scheduledQuery.data?.total, summary.total]);
+  }, [onCounts, parkedQuery.data?.total, summary.total]);
   // The scroll/focus restore below runs two frames later; it must read the *current*
   // row list, not the one captured when the detail opened.
   jobsRef.current = jobs;
@@ -441,7 +459,6 @@ export function JobsPage({
       setActionError(undefined);
       setPlanError(undefined);
       setPlan(null);
-      if (next === 'SCHEDULE') setAt('');
       const requestId = newRequestId();
       setPending({ action: next, job, requestId });
       planMutation.mutate(
@@ -473,20 +490,12 @@ export function JobsPage({
   const runAction = () => {
     if (!pending) return;
     setActionError(undefined);
-    if (pending.action === 'SCHEDULE') {
-      const minAt = localDateTimeInput(Date.now() + 60_000);
-      if (!at || at < minAt) {
-        setActionError('Choose a time at least a minute from now.');
-        return;
-      }
-    }
     const actionJobId = pending.job.id;
     action.mutate(
       {
         action: pending.action,
         jobIds: [actionJobId],
         reason,
-        at: pending.action === 'SCHEDULE' ? new Date(at).toISOString() : undefined,
         requestId: pending.requestId,
       },
       {
@@ -521,7 +530,6 @@ export function JobsPage({
           setPending(null);
           setPlan(null);
           setPlanError(undefined);
-          setAt('');
           if (pending.action === 'REMOVE' && jobId === actionJobId) {
             // The job no longer exists: drop it from the route so the URL and the screen agree.
             onCloseJob();
@@ -611,30 +619,6 @@ export function JobsPage({
   const actionDialogs = (
     <>
       <ConfirmDialog
-        open={Boolean(pendingSchedule)}
-        title={pendingSchedule ? `Cancel schedule for ${pendingSchedule.topicLabel}` : ''}
-        description="The scheduled announcement is removed. If it already fired, cancel has no effect on the running job."
-        confirmLabel="Cancel schedule"
-        tone="danger"
-        reason={reason}
-        onReason={setReason}
-        requireReason={meta.features.requireReason !== false}
-        minReasonLength={meta.limits.minReasonLength}
-        busy={cancelScheduleAction.isPending}
-        onCancel={() => setPendingSchedule(null)}
-        onConfirm={() => {
-          if (!pendingSchedule) return;
-          cancelScheduleAction.mutate({ id: pendingSchedule.id, reason }, {
-            onSuccess: (result) => {
-              notify(result.cancelled ? 'success' : 'info', result.message);
-              setPendingSchedule(null);
-            },
-            onError: (error: Error) => notify('error', 'Cancel failed', error.message),
-          });
-        }}
-      />
-
-      <ConfirmDialog
         open={Boolean(pendingRedrive)}
         title={pendingRedrive ? `Redrive ${pendingRedrive.topicLabel || pendingRedrive.topic}` : ''}
         description="A new job is created from the stored payload. This repeats the work that failed, and is audited."
@@ -672,9 +656,6 @@ export function JobsPage({
         planLoading={planMutation.isPending}
         busy={action.isPending}
         error={actionError ?? planError}
-        at={pending?.action === 'SCHEDULE' ? at : undefined}
-        onAt={pending?.action === 'SCHEDULE' ? setAt : undefined}
-        minAt={localDateTimeInput(Date.now() + 60_000)}
         onCancel={() => {
           planSequence.current += 1;
           setPending(null);
@@ -683,6 +664,26 @@ export function JobsPage({
           setActionError(undefined);
         }}
         onConfirm={runAction}
+      />
+
+      <ConfirmDialog
+        open={exportWarn}
+        title="Export a partial list?"
+        description={`Only the first ${meta.limits.maxExportRows} of ${data?.pagination.available ?? 0} matching jobs will be exported. Narrow the filters to export everything.`}
+        confirmLabel={`Export first ${meta.limits.maxExportRows}`}
+        reason=""
+        onReason={() => undefined}
+        requireReason={false}
+        onCancel={() => setExportWarn(false)}
+        onConfirm={() => {
+          setExportWarn(false);
+          const link = document.createElement('a');
+          link.href = listCsvUrl({ ...jobQueryFor(filters, meta.limits.maxExportRows), limit: meta.limits.maxExportRows });
+          link.download = '';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }}
       />
     </>
   );
@@ -703,6 +704,10 @@ export function JobsPage({
         onAction={openAction}
         onRefresh={() => detailQuery.refetch()}
         onNotify={notify}
+        pinned={detailPinned}
+        onTogglePin={onTogglePin}
+        onTriggerSimilar={onTriggerSimilar}
+        onShowTopicJobs={showTopicJobs}
       />
 
       {/* Portalled to the body like the job popup: AEM's transformed layout panel would otherwise
@@ -850,6 +855,22 @@ export function JobsPage({
               </div>
               {/* F16: the column set and the density are the operator's, per instance. */}
               <div className="ajm-table-tools">
+                {/* #2: the filtered list as CSV. Over the export cap the server truncates, so
+                    the button warns with both numbers instead of refusing or staying silent. */}
+                <a
+                  className="ajm-button ajm-button--ghost"
+                  href={listCsvUrl({ ...jobQueryFor(filters, meta.limits.maxExportRows), limit: meta.limits.maxExportRows })}
+                  download=""
+                  onClick={(event) => {
+                    const availableCount = data?.pagination.available ?? 0;
+                    if (availableCount > meta.limits.maxExportRows) {
+                      event.preventDefault();
+                      setExportWarn(true);
+                    }
+                  }}
+                >
+                  <Download size={14} aria-hidden="true" /> Export CSV
+                </a>
                 <details className="ajm-tablesettings">
                   <summary>
                     <Columns3 size={13} aria-hidden="true" />
@@ -961,6 +982,9 @@ export function JobsPage({
                       focusToken={restoreToken}
                       columns={columns}
                       density={density}
+                      sort={filters.sort}
+                      order={filters.order}
+                      onSort={(sort, order) => onFilters({ ...filters, sort, order })}
                     />
                   )}
                 </div>
@@ -1006,74 +1030,7 @@ export function JobsPage({
           </div>
         </div>
 
-        </>) : segment === 'scheduled' ? (
-          <section className="ajm-panel" aria-label="Scheduled jobs">
-            <div className="ajm-page-heading">
-              <div>
-                <h2>Scheduled</h2>
-                <p>{scheduledQuery.data?.note ?? 'Jobs Sling will create when their time comes.'}</p>
-                {(scheduledQuery.data?.filteredOut ?? 0) > 0 ? (
-                  <p className="ajm-hint" data-scheduled-filtered-out={scheduledQuery.data?.filteredOut}>
-                    {scheduledQuery.data?.filteredOut} schedule
-                    {scheduledQuery.data?.filteredOut === 1 ? ' is' : 's are'} on topics outside this
-                    console's scope and not listed here — configure <code>topicPrefixes</code> or
-                    <code>topicMappings</code>, or view All topics.
-                  </p>
-                ) : null}
-              </div>
-              <button type="button" className="ajm-button ajm-button--ghost" onClick={() => scheduledQuery.refetch()}>
-                <RefreshCw size={14} /> Refresh
-              </button>
-            </div>
-            {scheduledQuery.error ? (
-              <div className="ajm-banner ajm-banner--error" role="alert">{scheduledQuery.error.message}</div>
-            ) : null}
-            {!scheduledQuery.isLoading && (scheduledQuery.data?.items.length ?? 0) === 0 ? (
-              (scheduledQuery.data?.filteredOut ?? 0) > 0 ? (
-                // The payload counts schedules this console withholds, so the instance is not empty:
-                // "nothing scheduled on this instance" would contradict the number printed above.
-                <EmptyState
-                  title="Nothing in scope"
-                  message="No schedule on a topic this console operates on is waiting. The ones outside its scope are counted above, not listed here."
-                />
-              ) : (
-                <EmptyState title="Nothing scheduled" message="No Sling job is waiting for a future time on this instance." />
-              )
-            ) : (
-              <div className="ajm-table ajm-table--jobs ajm-table--scheduled" role="table" aria-label="Scheduled jobs">
-                <div className="ajm-table__header" role="row">
-                  <div role="columnheader">Job</div>
-                  <div role="columnheader">Next run</div>
-                  <div role="columnheader">State</div>
-                  <div role="columnheader" aria-label="Actions" />
-                </div>
-                {(scheduledQuery.data?.items ?? []).map((item) => (
-                  <div key={item.id} className="ajm-table__row ajm-table__row--static" role="row">
-                    <div role="cell" className="ajm-table__topic">
-                      <strong>{item.topicLabel}</strong>
-                      <span className="ajm-mono" title={item.topic}>{item.topic}</span>
-                    </div>
-                    <div role="cell" title={item.nextExecution ?? ''}>{formatDate(item.nextExecution)}</div>
-                    <div role="cell">
-                      {item.suspended ? <span className="ajm-chip ajm-chip--warn">suspended</span> : <span className="ajm-muted">scheduled, not yet queued</span>}
-                    </div>
-                    <div role="cell" className="ajm-table__actions">
-                      {scheduledQuery.data?.canCancel ? (
-                        <button
-                          type="button"
-                          className="ajm-button ajm-button--ghost"
-                          onClick={() => { setReason(''); setPendingSchedule(item); }}
-                        >
-                          Cancel
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        ) : (
+        </>) : (
           <section className="ajm-panel" aria-label="Parked failures">
             <div className="ajm-page-heading">
               <div>
@@ -1162,6 +1119,10 @@ export function JobsPage({
             onAction={openAction}
             onRefresh={() => detailQuery.refetch()}
             onNotify={notify}
+            pinned={detailPinned}
+            onTogglePin={onTogglePin}
+            onTriggerSimilar={onTriggerSimilar}
+            onShowTopicJobs={showTopicJobs}
             embedded
           />
         </JobDetailDialog>
@@ -1178,8 +1139,6 @@ function labelFor(action: Action): string {
       return 'Retry';
     case 'REQUEUE':
       return 'Requeue';
-    case 'SCHEDULE':
-      return 'Schedule';
     default:
       return 'Remove';
   }
@@ -1194,8 +1153,6 @@ function descriptionFor(action: Action, job: Job): string {
       return `Queue ${topic} for another attempt using the same properties?`;
     case 'REQUEUE':
       return `Create a new job from ${topic} with the same properties?`;
-    case 'SCHEDULE':
-      return `Schedule ${topic} to run once at a chosen time. It is not queued until it fires.`;
     default:
       return `Remove ${topic} from the job history? This does not undo side effects.`;
   }

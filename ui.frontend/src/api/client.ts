@@ -65,6 +65,8 @@ export interface AuditParams {
   actor?: string;
   jobId?: string;
   outcome?: string;
+  /** Exact request-correlation id; the server has always parsed it, the UI now exposes it (#3a). */
+  requestId?: string;
   limit?: number;
 }
 
@@ -368,6 +370,17 @@ export async function fetchAudit(params: AuditParams): Promise<AuditPage> {
   return request<AuditPage>(`/audit.model.json?${search.toString()}`);
 }
 
+/**
+ * The jobs list as CSV (#2): the same params the JSON list sends, resolved through the same
+ * window logic, at the export cap. The server truncates at `maxExportRows` (headers carry the
+ * counts, but a download cannot read them) — the caller checks `pagination.available` first
+ * and warns before downloading a partial file.
+ */
+export function listCsvUrl(params: JobQueryParams): string {
+  const query = jobQueryString(resolveJobWindow(params));
+  return `${resolveApiBase()}/list.csv${query ? `?${query}` : ''}`;
+}
+
 export function auditCsvUrl(params: AuditParams): string {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -535,6 +548,71 @@ export async function deleteSharedView(id: string): Promise<{ id: string; delete
   }
   return request<{ id: string; deleted: boolean }>(`/views.json?id=${encodeURIComponent(id)}`,
     { method: 'DELETE' });
+}
+
+/** One display row of a template job's payload, as the server redacted/truncated it (#13). */
+export interface TemplateEntry {
+  key: string;
+  value: string;
+  valueType: 'string' | 'number' | 'boolean' | 'other';
+  redacted: boolean;
+  truncated: boolean;
+}
+
+export interface TriggerTemplate {
+  jobId: string;
+  topic: string;
+  omitted: boolean;
+  entries: TemplateEntry[];
+}
+
+export interface TriggerResult {
+  jobId: string;
+  topic: string;
+  replayed: boolean;
+  message: string;
+}
+
+/** The display payload of a job, for Trigger-dashboard template prefill. */
+export async function fetchTriggerTemplate(jobId: string): Promise<TriggerTemplate> {
+  if (mockMode) {
+    throw new ApiError(404, 'NOT_FOUND', 'Templates are not available in mock mode.');
+  }
+  return request<TriggerTemplate>(`/trigger.json?jobId=${encodeURIComponent(jobId)}`);
+}
+
+/** The display payload of the last successful job on a topic (404 NO_SUCCESSFUL_JOB when none). */
+export async function fetchTriggerTemplateByTopic(topic: string): Promise<TriggerTemplate> {
+  if (mockMode) {
+    throw new ApiError(404, 'NO_SUCCESSFUL_JOB', 'Templates are not available in mock mode.');
+  }
+  return request<TriggerTemplate>(`/trigger.json?topic=${encodeURIComponent(topic)}`);
+}
+
+/**
+ * Create one job now from the dashboard (#13). `params` carries only operator-typed values;
+ * untouched template keys are absent and merged server-side over the template's raw payload.
+ */
+export async function triggerJob(command: {
+  topic: string;
+  params: Record<string, string | number | boolean>;
+  removeKeys: string[];
+  templateJobId?: string;
+  reason: string;
+  requestId: string;
+}): Promise<TriggerResult> {
+  if (mockMode) {
+    return {
+      jobId: 'mock-triggered-job',
+      topic: command.topic,
+      replayed: false,
+      message: `Triggered job mock-triggered-job on topic ${command.topic}. (mock)`,
+    };
+  }
+  return request<TriggerResult>('/trigger.json', {
+    method: 'POST',
+    body: JSON.stringify(command),
+  });
 }
 
 export async function fetchHealth(): Promise<Health> {

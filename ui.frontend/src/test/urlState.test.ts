@@ -35,6 +35,9 @@ describe('url state', () => {
   it('remembers the tab in storage, not in the address bar', () => {
     writeTab('audit');
     expect(readTab()).toBe('audit');
+    // The trigger page is a top-level tab too: a reload must land on it, not Jobs.
+    writeTab('trigger');
+    expect(readTab()).toBe('trigger');
     // The URL is untouched: the tab is console state, like the filters.
     expect(window.location.hash).toBe('');
   });

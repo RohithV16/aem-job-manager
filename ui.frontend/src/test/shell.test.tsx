@@ -274,7 +274,9 @@ describe('the mounted console', () => {
     expect(await screen.findByRole('table', { name: 'Jobs' })).toBeInTheDocument();
     const views = screen.getByRole('navigation', { name: 'Views' });
     expect(within(views).getByRole('button', { name: /Jobs/ })).toHaveAttribute('aria-current', 'page');
-    expect(within(views).getByRole('button', { name: /Scheduled/ })).toBeInTheDocument();
+    // #13: Trigger job is pinned under Jobs; the Scheduling segment is gone.
+    expect(within(views).getByRole('button', { name: 'Trigger job' })).toBeInTheDocument();
+    expect(within(views).queryByRole('button', { name: /Scheduled/ })).toBeNull();
 
     const system = screen.getByRole('navigation', { name: 'System' });
     expect(within(system).getByRole('button', { name: 'Audit' })).toBeInTheDocument();
@@ -317,19 +319,24 @@ describe('the mounted console', () => {
     }
   });
 
-  it('keeps saved views in Admin settings, not in the topbar (F23)', async () => {
+  it('offers team views from a Views dropdown beside Preferences on every tab (#1)', async () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
 
-    // Saved views moved into Admin settings; the topbar no longer carries a "Saved views" menu.
-    expect(document.querySelector('.ajm-menu__summary[aria-label="Saved views"]')).toBeNull();
-    expect(document.querySelector('.ajm-menu__summary[aria-label="Views"]')).toBeNull();
-    // The rail keeps the short name: Jobs / Scheduled / Parked are segments, not saved filters.
+    // The chip bar moved out of the Jobs page into a topbar dropdown beside Preferences,
+    // available on every tab; the same ViewBar also stays in Admin settings.
+    const topbar = document.querySelector('.ajm-topbar') as HTMLElement;
+    // The popover trigger is a `<summary>` inside the topbar's Views menu (not a <button>).
+    expect(topbar.querySelector('.ajm-menu__summary[aria-label="Views"]')).not.toBeNull();
+    expect(within(topbar).getByRole('region', { name: 'Views' })).toHaveTextContent('Running now');
+    // The rail keeps the short name: Jobs / Trigger job / Parked are destinations, not saved filters.
     const rail = screen.getByRole('navigation', { name: 'Views' });
     expect(within(rail).getByRole('button', { name: /Jobs/ })).toHaveAttribute('aria-current', 'page');
 
     openAdmin();
     await screen.findByRole('heading', { name: 'Admin' });
+    // Still there off the Jobs tab: the dropdown follows the operator, not just the list.
+    expect(document.querySelector('.ajm-topbar .ajm-menu__summary[aria-label="Views"]')).not.toBeNull();
     const card = screen.getByRole('region', { name: 'Saved views' });
     expect(within(card).getByRole('button', { name: /Running now/ })).toBeInTheDocument();
   });
@@ -596,17 +603,20 @@ describe('the address bar owns the view', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('does not show saved views to an operator or viewer (Admin is admin-only)', async () => {
+  it('shows shared views to an operator but keeps them apply-only (Admin stays admin-only)', async () => {
     metaMock.mockResolvedValue(meta({
       user: { id: 'olga', role: 'operator' },
-      // A topic-scoped operator: may retry, may not stop. `ViewsServlet` only requires the role.
+      // A topic-scoped operator: may retry, may not stop. Changing views is admin-only now (#1).
       capabilities: { ...capabilities, role: 'operator', canStop: false, canViewAudit: false },
     }));
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
 
-    expect(screen.queryByRole('button', { name: /Save view/ })).toBeNull();
-    expect(document.querySelector('.ajm-views')).toBeNull();
+    // The Views bar is present — every member sees team triage views — but the save control is
+    // disabled (and the server refuses ROLE_TOO_LOW for an operator anyway).
+    expect(screen.getByRole('region', { name: 'Views' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Save view/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /^Delete view / })).toBeNull();
     const system = screen.getByRole('navigation', { name: 'System' });
     expect(within(system).queryByRole('button', { name: 'Admin' })).toBeNull();
     expect(within(system).queryByRole('button', { name: 'Audit' })).toBeNull();
@@ -623,9 +633,10 @@ describe('the address bar owns the view', () => {
     renderShell();
     await screen.findByRole('table', { name: 'Jobs' });
 
-    expect(screen.queryByRole('button', { name: /Save view/ })).toBeNull();
+    // A viewer sees the team views to apply them, but gets no way to change the shared set.
+    expect(screen.getByRole('region', { name: 'Views' })).toHaveTextContent('Needs triage');
+    expect(screen.getByRole('button', { name: /Save view/ })).toBeDisabled();
     expect(screen.queryByRole('button', { name: /^Delete view / })).toBeNull();
-    expect(document.querySelector('.ajm-views')).toBeNull();
   });
 });
 
@@ -662,11 +673,16 @@ describe('the console’s own defaults', () => {
     // The preset is console state, so it never appears in the address bar.
     expect(window.location.search).toBe('');
 
+    // Both mounts (topbar dropdown + Admin card) mirror the same state, one active entry each.
+    const topbarCurrent = document.querySelectorAll('.ajm-topbar .ajm-views [aria-current="page"]');
+    expect(topbarCurrent).toHaveLength(1);
+    expect(topbarCurrent[0]).toHaveTextContent('Running now');
+
     openAdmin();
     await screen.findByRole('heading', { name: 'Admin' });
-    const current = document.querySelector('.ajm-views [aria-current="page"]');
-    expect(current).toHaveTextContent('Running now');
-    expect(document.querySelectorAll('.ajm-views [aria-current="page"]')).toHaveLength(1);
+    const adminCurrent = document.querySelectorAll('main .ajm-views [aria-current="page"]');
+    expect(adminCurrent).toHaveLength(1);
+    expect(adminCurrent[0]).toHaveTextContent('Running now');
   });
 
   it('names the applied view in the chrome, not only inside Admin settings (F26)', async () => {

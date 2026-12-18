@@ -32,9 +32,9 @@ import java.util.Map;
  * DELETE ?id=&lt;id&gt;      → remove; audited VIEW_DELETE
  * </pre>
  *
- * <p>The same line the console draws everywhere else: a <em>viewer</em> may use a shared view but
- * not create one (POST needs the operator tier, i.e. {@code canStop()}), the creator or an
- * administrator may remove one, and every write is audited INTENT-first through the one
+ * <p>Shared views are curated by administrators: any viewer may use one, but only an
+ * administrator (the {@code canViewAudit} signal, or the admin role) may create, replace or
+ * remove one, and every write is audited INTENT-first through the one
  * {@link ApiSupport#record} path. {@code filters} is the serialised filter object the address bar
  * uses, capped at {@link SharedViewStore#MAX_FILTERS_LENGTH} characters.
  * </p>
@@ -90,7 +90,7 @@ public class ViewsServlet extends ApiServlet {
             // any payload is read; a publish instance never looks like a permission problem.
             context.requireWriteTier();
             RequestGuard.requirePost(request);
-            requireOperator(capabilities);
+            requireAdmin(capabilities);
             if (!capabilities.writable()) {
                 throw new ApiException(403, JobActionPolicy.READ_ONLY,
                         "The console is in read-only mode. Shared views cannot be changed.");
@@ -110,11 +110,8 @@ public class ViewsServlet extends ApiServlet {
                                 + SharedViewStore.MAX_FILTERS_LENGTH + ".");
             }
             String actor = ApiSupport.userId(request);
-            String owner = readOwner(normalize(id));
-            if (owner != null && !owner.equals(actor) && !capabilities.canViewAudit()) {
-                throw ApiException.forbidden(
-                        "This view belongs to another operator. Only an administrator may replace it.");
-            }
+            // requireAdmin above is the whole ownership rule now: an administrator may replace
+            // any view, and the original creator is preserved by the store for display/audit.
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("viewId", id);
             metadata.put("viewName", name);
@@ -156,7 +153,7 @@ public class ViewsServlet extends ApiServlet {
             context.requireWriteTier();
             // A body-less write has no JSON content type to check, so it uses the CSRF/origin guard.
             RequestGuard.requireWrite(request);
-            requireOperator(capabilities);
+            requireAdmin(capabilities);
             if (!capabilities.writable()) {
                 throw new ApiException(403, JobActionPolicy.READ_ONLY,
                         "The console is in read-only mode. Shared views cannot be changed.");
@@ -170,11 +167,7 @@ public class ViewsServlet extends ApiServlet {
             if (owner == null) {
                 throw ApiException.notFound("No shared view with that id exists.");
             }
-            String actor = ApiSupport.userId(request);
-            if (!owner.equals(actor) && !capabilities.canViewAudit()) {
-                throw ApiException.forbidden(
-                        "Only the operator who saved this view, or an administrator, may remove it.");
-            }
+            // requireAdmin above is the whole ownership rule now (see doPost).
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("viewId", viewId);
             metadata.put("viewOwner", owner);
@@ -209,17 +202,17 @@ public class ViewsServlet extends ApiServlet {
     }
 
     /**
-     * Saving or removing a shared view is an operator action — decided by the <em>role</em>, never by
-     * one of the action flags. {@code canStop} looked like a convenient "is an operator" proxy, but
-     * it is false whenever {@code allowStop} is disabled, which would deny an operator a write that
-     * has nothing to do with stopping jobs. The console applies the same role rule, so the button and
-     * the endpoint agree in every configuration.
+     * Creating, replacing or removing a shared view is an administrator action — the same signal
+     * the console uses everywhere else (`canViewAudit`, or the admin role), never an action flag
+     * such as `canStop`, which is false whenever that unrelated action is switched off. Everyone
+     * may still read and apply shared views (doGet), so the triage presets stay available to the
+     * whole team while the set itself is curated in one place.
      */
-    private static void requireOperator(JobDtos.Capabilities capabilities) {
+    private static void requireAdmin(JobDtos.Capabilities capabilities) {
         String role = capabilities == null ? null : capabilities.role();
-        if (!"operator".equals(role) && !"admin".equals(role)) {
+        if (!"admin".equals(role) && (capabilities == null || !capabilities.canViewAudit())) {
             throw new ApiException(403, "ROLE_TOO_LOW",
-                    "Saving or removing a shared view requires the operator role.");
+                    "Saving or removing a shared view requires the administrator role.");
         }
     }
 

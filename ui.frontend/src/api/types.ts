@@ -436,6 +436,20 @@ export interface Meta {
     notifySuccesses?: boolean;
     successCron?: string;
     successCronValid?: boolean;
+    /** #11a: per-instance counters/outcome since start (absent on older servers). */
+    posted?: number;
+    refused?: number;
+    failed?: number;
+    sentSlack?: number;
+    sentTeams?: number;
+    sentEmail?: number;
+    queued?: number;
+    cap?: number;
+    remaining?: number;
+    failureRemaining?: number;
+    lastOutcome?: string;
+    lastError?: string;
+    lastErrorAt?: number | null;
   };
 }
 

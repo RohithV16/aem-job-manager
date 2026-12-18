@@ -175,6 +175,18 @@ public class MetaModel {
             relayBody.put("notifySuccesses", settings.relayNotifySuccesses());
             relayBody.put("successCron", settings.relaySuccessCron());
             relayBody.put("successCronValid", settings.relaySuccessCronValid());
+            // Admin visibility (#11a): counters and the last delivery outcome from the same
+            // status() row — per-JVM since this instance started, never a URL or a recipient.
+            // Absent when there is no relay, so older shapes simply omit them.
+            if (relay != null) {
+                for (String key : List.of("posted", "refused", "failed", "sentSlack", "sentTeams",
+                        "sentEmail", "queued", "cap", "remaining", "failureRemaining",
+                        "lastOutcome", "lastError", "lastErrorAt")) {
+                    if (relayStatus.containsKey(key)) {
+                        relayBody.put(key, relayStatus.get(key));
+                    }
+                }
+            }
             body.put("relay", relayBody);
             response.setStatus(200);
             data = body;

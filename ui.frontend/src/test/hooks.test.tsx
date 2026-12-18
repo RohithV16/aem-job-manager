@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Job, ListResponse, Meta, Summary } from '../api/types';
 import {
+  cancelSchedule,
   fetchAudit,
   fetchDiagnostics,
   fetchJob,
@@ -16,21 +17,25 @@ import {
   postAction,
   purgeAudit,
   redrive,
+  triggerJob,
   REQUEST_TIMEOUT_MS,
 } from '../api/client';
 import {
   useAudit,
+  useCancelSchedule,
   useDiagnostics,
   useJob,
   useJobAction,
   useJobPlan,
   useJobs,
   useMeta,
+  usePinnedJobs,
   usePurgeAudit,
   useQuarantine,
   useRedrive,
   useScheduled,
   useStats,
+  useTriggerJob,
 } from '../hooks';
 
 // One shared client mock (src/test/apiClientMock.ts); the factory is hoisted, so the
@@ -503,5 +508,88 @@ describe('mutations invalidate what they changed', () => {
       await result.current.mutateAsync({ action: 'STOP', jobIds: ['job-1'], at: '2026-12-12T10:00:00Z' });
     });
     expect(planAction).toHaveBeenCalledWith('STOP', ['job-1'], '2026-12-12T10:00:00Z');
+  });
+
+  it('invalidates the scheduled list and audit after a cancel and the jobs/audit after a trigger (#13)', async () => {
+    vi.mocked(cancelSchedule).mockResolvedValue({ cancelled: 1, message: 'cancelled' });
+    client.setQueryData(['scheduled'], {});
+    client.setQueryData(['audit', { limit: 10 }], {});
+    const cancel = renderHook(() => useCancelSchedule(), { wrapper });
+    await act(async () => {
+      await cancel.result.current.mutateAsync({ id: 's-1', topic: 'com/acme/a', reason: 'done' });
+    });
+    expect(client.getQueryState(['scheduled'])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(['audit', { limit: 10 }])?.isInvalidated).toBe(true);
+
+    vi.mocked(triggerJob).mockResolvedValue({
+      jobId: 'new-job', topic: 'com/acme/a', replayed: false, message: 'Triggered.',
+    });
+    client.setQueryData(['jobs', { scope: 'custom' }], page());
+    client.setQueryData(['audit', { limit: 10 }], {});
+    const trigger = renderHook(() => useTriggerJob(), { wrapper });
+    await act(async () => {
+      await trigger.result.current.mutateAsync({
+        topic: 'com/acme/a', params: { path: '/x' }, removeKeys: [], reason: 'manual', requestId: 'req-1',
+      });
+    });
+    expect(client.getQueryState(['jobs', { scope: 'custom' }])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(['audit', { limit: 10 }])?.isInvalidated).toBe(true);
+  });
+});
+
+describe('useJob polling and pinned-job live state (#10)', () => {
+  it('polls a non-terminal job every 4 s when auto-refresh is on, and stops once terminal', async () => {
+    vi.useFakeTimers();
+    const active = job('job-1', { state: 'ACTIVE', terminal: false });
+    vi.mocked(fetchJob).mockResolvedValue(active);
+    const { result } = renderHook(() => useJob('job-1', 30), { wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(result.current.data?.state).toBe('ACTIVE');
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_500); });
+    expect(vi.mocked(fetchJob).mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    // Terminal result stops the 4 s poll: no further request over another 10 s.
+    vi.mocked(fetchJob).mockResolvedValue(job('job-1', { state: 'FAILED', terminal: true }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_500); });
+    const count = vi.mocked(fetchJob).mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(vi.mocked(fetchJob).mock.calls.length).toBe(count);
+  });
+
+  it('resolves live state per pin, flags a 404 as missing and keeps the snapshot on other errors', async () => {
+    vi.mocked(fetchJob).mockImplementation(async (id: string) => {
+      if (id === 'pin-active') return job('pin-active', { state: 'ACTIVE', terminal: false });
+      if (id === 'pin-gone') {
+        throw Object.assign(new Error('No job'), { status: 404 });
+      }
+      throw new Error('network');
+    });
+    const pins = [
+      { id: 'pin-active', topicLabel: 'Active', state: 'QUEUED' },
+      { id: 'pin-gone', topicLabel: 'Gone', state: 'FAILED' },
+      { id: 'pin-err', topicLabel: 'Err', state: 'FAILED' },
+    ];
+    const { result } = renderHook(() => usePinnedJobs(pins, 30), { wrapper });
+    await waitFor(() => expect(vi.mocked(fetchJob)).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(result.current[0].liveState).toBe('ACTIVE'));
+    expect(result.current[0].missing).toBe(false);
+    expect(result.current[1].missing).toBe(true);
+    expect(result.current[1].liveState).toBeUndefined();
+    // A non-404 error keeps the pin's stored snapshot rather than blanking it.
+    await waitFor(() => expect(result.current[2].liveState).toBe('FAILED'));
+    expect(result.current[2].missing).toBe(false);
+  });
+
+  it('does not poll pinned jobs when auto-refresh is off or the tab is hidden', async () => {
+    vi.mocked(fetchJob).mockResolvedValue(job('pin-1', { state: 'ACTIVE', terminal: false }));
+    const first = renderHook(() => usePinnedJobs([{ id: 'pin-1', topicLabel: 'One', state: 'ACTIVE' }], 0), { wrapper });
+    await waitFor(() => expect(vi.mocked(fetchJob)).toHaveBeenCalled());
+    expect(first.result.current[0].liveState).toBe('ACTIVE');
+    first.unmount();
+
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    renderHook(() => usePinnedJobs([{ id: 'pin-1', topicLabel: 'One', state: 'ACTIVE' }], 30), { wrapper });
+    await waitFor(() => expect(vi.mocked(fetchJob)).toHaveBeenCalledTimes(2));
+    hiddenSpy.mockRestore();
   });
 });

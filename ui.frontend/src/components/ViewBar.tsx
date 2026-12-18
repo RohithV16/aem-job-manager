@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Trash2 } from 'lucide-react';
 import { canDeleteView, type ViewDef } from '../lib/views';
 import { MOTION_MS } from '../lib/motion';
@@ -39,6 +39,9 @@ export function ViewBar({
   onDelete: (id: string) => void | Promise<void>;
 }) {
   const [naming, setNaming] = useState(false);
+  // Two bars can be mounted at once (Topbar dropdown + Admin card): the name input's id must
+  // be unique per mount or the label association and error pointer cross between them.
+  const inputId = useId();
   const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | undefined>(undefined);
@@ -195,18 +198,18 @@ export function ViewBar({
             if (!busy) submit();
           }}
         >
-          <label className="ajm-sr-only" htmlFor="ajm-view-name">
+          <label className="ajm-sr-only" htmlFor={inputId}>
             View name
           </label>
           <input
-            id="ajm-view-name"
+            id={inputId}
             ref={nameRef}
             type="text"
             maxLength={40}
             placeholder="Name this view"
             value={name}
             aria-invalid={Boolean(error)}
-            aria-describedby={error ? 'ajm-view-error' : undefined}
+            aria-describedby={error ? `${inputId}-error` : undefined}
             onChange={(event) => {
               setName(event.target.value);
               setError(undefined);
@@ -235,7 +238,7 @@ export function ViewBar({
             Cancel
           </button>
           {error ? (
-            <span className="ajm-form__error" id="ajm-view-error" role="alert">
+            <span className="ajm-form__error" id={`${inputId}-error`} role="alert">
               {error}
             </span>
           ) : null}

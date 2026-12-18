@@ -28,9 +28,10 @@ public final class JobMapper {
     private static final DateTimeFormatter ISO = DateTimeFormatter
             .ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
             .withZone(ZoneOffset.UTC);
-    private static final int MAX_PROPERTIES = 200;
+    /** Payload caps shared with the trigger endpoint, so a created job obeys the same bounds a read does. */
+    public static final int MAX_PROPERTIES = 200;
     private static final int MAX_PHASES = 40;
-    private static final int MAX_PROPERTY_LENGTH = 4000;
+    public static final int MAX_PROPERTY_LENGTH = 4000;
     private static final String REDACTED_LOWER = "[redacted]";
 
     private JobMapper() {

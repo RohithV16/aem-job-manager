@@ -38,6 +38,12 @@ export interface ColumnDef {
   /** Only offered when the payload has something to say in it. */
   conditional?: 'sling';
   /**
+   * Server sort key (#4) when the list endpoint can sort by this column, with the order a
+   * first click applies (the Sort select's presets). Columns without it stay inert headers —
+   * a page-local sort would claim to order the whole list while ordering one page.
+   */
+  sort?: { key: string; order: 'asc' | 'desc' };
+  /**
    * Available in the column picker but not shown by default. The default set has to fit a laptop
    * table box (~1340 px at 1440 and ~1000 px at 1280) without forcing a horizontal scroll; retries
    * is useful, not load-bearing, so it starts hidden and the picker offers it.
@@ -49,12 +55,12 @@ export const COLUMNS: readonly ColumnDef[] = [
   { id: 'job', label: 'Job', width: 'minmax(200px, 1fr)', required: true },
   // F6: the list is a *time window* of recent jobs, so age is a default column and it sits
   // immediately after the job it belongs to. Hiding it stays allowed; a fresh browser gets it.
-  { id: 'created', label: 'Created', width: 'minmax(96px, 120px)' },
-  { id: 'status', label: 'Status', width: 'minmax(100px, 116px)', required: true },
+  { id: 'created', label: 'Created', width: 'minmax(96px, 120px)', sort: { key: 'created', order: 'desc' } },
+  { id: 'status', label: 'Status', width: 'minmax(100px, 116px)', required: true, sort: { key: 'state', order: 'asc' } },
   { id: 'sling', label: 'Sling state', width: '104px', conditional: 'sling' },
-  { id: 'topic', label: 'Topic', width: 'minmax(120px, 1fr)' },
+  { id: 'topic', label: 'Topic', width: 'minmax(120px, 1fr)', sort: { key: 'topic', order: 'asc' } },
   { id: 'queue', label: 'Queue', width: 'minmax(78px, 110px)' },
-  { id: 'duration', label: 'Duration', width: 'minmax(72px, 88px)' },
+  { id: 'duration', label: 'Duration', width: 'minmax(72px, 88px)', sort: { key: 'duration', order: 'desc' } },
   { id: 'retries', label: 'Retries', width: '84px', optional: true },
   // F8: a terminal row prints `failed at 1/4 · Replication` where it used to print a bar, so the
   // track has to hold a phrase rather than two digits and a percentage. The phrase measures 140 px;

@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InfiniteData } from '@tanstack/react-query';
 import {
   cancelSchedule,
@@ -17,11 +17,13 @@ import {
   purgeAudit,
   redrive,
   resolveJobWindow,
+  triggerJob,
   REQUEST_TIMEOUT_MS,
   type AuditParams,
   type JobQueryParams,
 } from './api/client';
-import type { ListResponse } from './api/types';
+import type { Job, ListResponse } from './api/types';
+import type { PinEntry } from './lib/pins';
 import {
   anyCursorExpired,
   createNextPageGuard,
@@ -363,6 +365,56 @@ export function useJob(id: string | null, autoRefresh = 0) {
       return 4_000;
     },
     refetchIntervalInBackground: false,
+  });
+}
+
+/** One pinned job, resolved live. `missing` means the job settled out of history (404). */
+export interface PinnedJobView extends PinEntry {
+  liveState?: Job['state'];
+  missing: boolean;
+}
+
+/**
+ * Live state for every pin (#10), sharing the detail query key so a pin and its open detail
+ * are the same cache entry. Polling mirrors `useJob` exactly (4s while non-terminal, off when
+ * the tab is hidden or auto-refresh is off) — the cap in `lib/pins` bounds the fan-out.
+ */
+export function usePinnedJobs(pins: readonly PinEntry[], autoRefresh = 0): PinnedJobView[] {
+  const results = useQueries({
+    queries: pins.map((pin) => ({
+      queryKey: ['job', pin.id],
+      queryFn: () => fetchJob(pin.id),
+      refetchInterval: (query: { state: { data?: Job } }) => {
+        if (autoRefresh <= 0 || document.hidden) return false;
+        const job = query.state.data;
+        if (!job || job.terminal) return false;
+        return 4_000;
+      },
+      refetchIntervalInBackground: false,
+    })),
+  });
+  return pins.map((pin, index) => {
+    const result = results[index];
+    const job = result?.data;
+    const missing = !job && result?.isError === true
+      && ((result.error as { status?: number })?.status === 404);
+    return {
+      ...pin,
+      liveState: job?.state ?? (missing ? undefined : (pin.state as Job['state'] | undefined)),
+      missing,
+    };
+  });
+}
+
+/** The Trigger dashboard's one write (#13). Invalidates the list so the new job shows up. */
+export function useTriggerJob() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (command: Parameters<typeof triggerJob>[0]) => triggerJob(command),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+    },
   });
 }
 

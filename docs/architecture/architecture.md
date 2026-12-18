@@ -120,7 +120,11 @@ All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound
 | `scheduled` | GET / POST | exporter + resource-type servlet (list / cancel a schedule) |
 | `action` | POST | resource-type servlet |
 | `elevation` | POST / DELETE | resource-type servlet (per-user grant / revoke) |
-| `views` | GET / POST / DELETE | resource-type servlet (shared saved views; `.json` extension) |
+| `views` | GET / POST / DELETE | resource-type servlet (shared saved views; `.json` extension; changes admin-only) |
+| `trigger` | GET / POST | resource-type servlet (template prefill by job id/topic; trigger a job now; `.json` extension) |
+
+The console no longer surfaces scheduling (the Scheduled segment and `SCHEDULE` action were removed
+from the UI, #13) but the `scheduled` endpoint and `SCHEDULE` action remain for API compatibility.
 
 The full parameter and payload contract is in [api.md](../reference/api.md).
 

@@ -47,6 +47,17 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
     listSharedViews: vi.fn(async () => []),
     saveSharedView: vi.fn(),
     deleteSharedView: vi.fn(),
+    // #2: the jobs CSV export URL; mirror the real param mapping closely enough for link assertions.
+    listCsvUrl: (params: Record<string, unknown>) =>
+      `${apiBase}/list.csv?${new URLSearchParams(
+        Object.entries(params)
+          .filter(([, value]) => value !== undefined && value !== '' && value !== null)
+          .flatMap(([key, value]) => (Array.isArray(value) ? value.map((v) => [key, String(v)]) : [[key, String(value)]])),
+      ).toString()}`,
+    // #13: the Trigger dashboard client calls.
+    fetchTriggerTemplate: vi.fn(),
+    fetchTriggerTemplateByTopic: vi.fn(),
+    triggerJob: vi.fn(),
     newRequestId: options.newRequestId ?? (() => 'req-1'),
     onSessionExpired: vi.fn(() => () => undefined),
     REQUEST_TIMEOUT_MS: 25_000,

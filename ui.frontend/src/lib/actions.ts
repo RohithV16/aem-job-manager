@@ -8,7 +8,8 @@ import type { ActionReason, Capabilities, Job, JobActionName } from '../api/type
  * console show a button the endpoint would refuse.
  */
 
-export const JOB_ACTIONS: JobActionName[] = ['STOP', 'RETRY', 'REQUEUE', 'SCHEDULE', 'REMOVE'];
+/** SCHEDULE is deliberately not offered (#13): the console triggers jobs now via the dashboard. */
+export const JOB_ACTIONS: JobActionName[] = ['STOP', 'RETRY', 'REQUEUE', 'REMOVE'];
 
 export const ACTION_LABEL: Record<JobActionName, string> = {
   STOP: 'Stop',
