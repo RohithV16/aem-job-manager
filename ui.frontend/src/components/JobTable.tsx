@@ -220,9 +220,9 @@ function TableHeader({
   }
 
   return (
-    <th
+    <div
       key={id}
-      scope="col"
+      role="columnheader"
       aria-colindex={index + 1}
       aria-sort={headerAriaSort(isActiveSort, activeOrder)}
       data-col={id}
@@ -256,7 +256,7 @@ function TableHeader({
       }}
     >
       {headerContent}
-    </th>
+    </div>
   );
 }
 

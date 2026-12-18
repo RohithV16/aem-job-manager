@@ -38,9 +38,9 @@ export function TableSkeleton({
     >
       <div className="ajm-table__header" role="row" aria-rowindex={1}>
         {columns.map((id) => (
-          <th key={id} scope="col" data-col={id} aria-label={columnDef(id)?.label}>
+          <div key={id} role="columnheader" data-col={id} aria-label={columnDef(id)?.label}>
             <span className="ajm-skeleton__bar ajm-skeleton__bar--header" aria-hidden="true" />
-          </th>
+          </div>
         ))}
       </div>
       <div className="ajm-table__scroll">
