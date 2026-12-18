@@ -6,7 +6,7 @@
 
     <groupId>io.github.rohithv16</groupId>
     <artifactId>aem-job-manager</artifactId>
-    <version>1.1.0</version>
+    <version>1.1.1-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>AEM Job Manager</name>
@@ -48,7 +48,7 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <project.build.outputTimestamp>2026-12-18T14:59:22Z</project.build.outputTimestamp>
+        <project.build.outputTimestamp>2026-12-18T15:00:08Z</project.build.outputTimestamp>
 
         <!-- Java 21 toolchain and bytecode: the Cloud Manager default runtime, and the last
              version every AEMaaCS environment can build and run today. `-Pjava25` emits Java 25
