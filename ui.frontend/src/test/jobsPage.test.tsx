@@ -757,14 +757,23 @@ describe('the CSV export and related-topic links (#2/#6a)', () => {
     }
   });
 
-  it('lands on the topic list from the job detail related links', async () => {
-    renderPage({ initialJobId: 'job-1' });
+  it('lands on the topic list from the job detail related links and resets unrelated filters', async () => {
+    renderPage({
+      initialJobId: 'job-1',
+      initialFilters: {
+        ...defaultFilters, q: 'stale-search', site: 'site-a', owner: 'ops', slaOnly: true,
+        group: 'fingerprint', states: ['FAILED'], range: '1h',
+      },
+    });
     await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Recent jobs on this topic' }));
     await waitFor(() => expect(JSON.parse(screen.getByTestId('filters').textContent ?? '{}').topics)
       .toEqual(['com/acme/payments/import']));
-    expect(filters()).toMatchObject({ states: [], range: 'all', sort: 'created', order: 'desc' });
+    expect(filters()).toMatchObject({
+      states: [], q: '', site: '', owner: '', slaOnly: false, group: '',
+      range: 'all', sort: 'created', order: 'desc',
+    });
     expect(screen.getByTestId('job')).toHaveTextContent('');
   });
 

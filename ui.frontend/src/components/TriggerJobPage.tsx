@@ -17,12 +17,16 @@ interface ParamRow {
   type: ParamType;
   value: string;
   fromTemplate: boolean;
+  /** The template key this row came in under, so a rename can remove the original server-side. */
+  originalKey?: string | null;
   redacted: boolean;
+  /** Server display value was truncated (>4000 chars); editing would persist the cut string. */
+  truncated: boolean;
   /** Template rows start clean; any edit makes the row part of the submitted overrides. */
   dirty: boolean;
 }
 
-const PLATFORM_PREFIXES = ['event.job.', 'slingevent:', 'jcr:', 'rep:'];
+const PLATFORM_PREFIXES = ['event.job.', 'slingevent:', 'sling:', 'jcr:', 'rep:'];
 
 let nextUid = 1;
 
@@ -37,13 +41,18 @@ function templateRow(entry: TemplateEntry): ParamRow {
     type: rowType(entry),
     value: entry.redacted ? '' : entry.value,
     fromTemplate: true,
+    originalKey: entry.key,
     redacted: entry.redacted,
+    truncated: entry.truncated,
     dirty: false,
   };
 }
 
 function blankRow(): ParamRow {
-  return { uid: nextUid++, key: '', type: 'string', value: '', fromTemplate: false, redacted: false, dirty: true };
+  return {
+    uid: nextUid++, key: '', type: 'string', value: '', fromTemplate: false,
+    originalKey: null, redacted: false, truncated: false, dirty: true,
+  };
 }
 
 /**
@@ -124,15 +133,18 @@ export function TriggerJobPage({
   const loadTemplate = useCallback(async (jobId: string) => {
     const id = jobId.trim();
     if (!id) return;
+    const sequence = ++loadSequence.current;
     setTemplateBusy(true);
     try {
       const template = await fetchTriggerTemplate(id);
+      if (loadSequence.current !== sequence) return;
       applyTemplate(template, null);
       notify('success', 'Template loaded', `${template.entries.length} parameters from ${template.jobId}.`);
     } catch (error) {
+      if (loadSequence.current !== sequence) return;
       notify('error', 'Template not loaded', error instanceof Error ? error.message : 'The job could not be read.');
     } finally {
-      setTemplateBusy(false);
+      if (loadSequence.current === sequence) setTemplateBusy(false);
     }
   }, [applyTemplate, notify]);
 
@@ -194,11 +206,38 @@ export function TriggerJobPage({
     setRows((current) => current.map((row) => (row.uid === uid ? { ...row, ...patch, dirty: true } : row)));
   };
 
+  /**
+   * Keep mine after a topic change: the old template belonged to the old topic, so it can no
+   * longer be attached. Visible rows become plain parameters for the new topic; template-only
+   * hidden (redacted) or truncated display values cannot be carried safely and are dropped.
+   */
+  const keepMine = () => {
+    if (!pendingPrefillTopic) return;
+    const droppedProtected = rows.some((row) => (row.redacted || row.truncated) && !row.dirty);
+    rotateRequestId();
+    setRows((current) => current
+      .filter((row) => !((row.redacted || row.truncated) && !row.dirty))
+      .map((row) => ({
+        ...row, fromTemplate: false, originalKey: null, dirty: true,
+        redacted: false, truncated: false,
+      })));
+    setLoadedTemplateId(null);
+    setRemovedKeys([]);
+    setTemplateOmitted(false);
+    setPrefillHint(droppedProtected
+      ? 'Kept your parameters; template-only hidden or truncated values were not kept.'
+      : 'Kept your parameters.');
+    setDismissedPrefillTopic(pendingPrefillTopic);
+    setPendingPrefillTopic(null);
+  };
+
   const removeRow = (row: ParamRow) => {
     rotateRequestId();
     setRows((current) => current.filter((candidate) => candidate.uid !== row.uid));
-    if (row.fromTemplate) {
-      setRemovedKeys((current) => (current.includes(row.key) ? current : [...current, row.key]));
+    // A renamed template row must remove the key the template stored, not its new name.
+    const removalKey = row.originalKey ?? (row.fromTemplate ? row.key : null);
+    if (removalKey) {
+      setRemovedKeys((current) => (current.includes(removalKey) ? current : [...current, removalKey]));
     }
   };
 
@@ -217,21 +256,25 @@ export function TriggerJobPage({
   const hasRowErrors = includedRows.some((row) => rowError(row) !== undefined);
   const requireReason = meta.features.requireReason !== false;
   const reasonTooShort = requireReason && reason.trim().length < meta.limits.minReasonLength;
-  const canSubmit = permitted && topic !== '' && !hasRowErrors && !reasonTooShort && !trigger.isPending;
+  const canSubmit = permitted && topic !== '' && !hasRowErrors && !reasonTooShort
+    && !trigger.isPending && !templateBusy && pendingPrefillTopic === null;
 
   const submit = () => {
     if (!canSubmit) return;
     setSubmitError(undefined);
     const params: Record<string, string | number | boolean> = {};
+    const removals = new Set(removedKeys);
     includedRows.forEach((row) => {
       const key = row.key.trim();
+      // A template row the operator renamed keeps its server key unless it is removed too.
+      if (row.originalKey && row.originalKey !== key) removals.add(row.originalKey);
       params[key] = row.type === 'number' ? Number(row.value) : row.type === 'boolean' ? row.value === 'true' : row.value;
     });
     trigger.mutate(
       {
         topic,
         params,
-        removeKeys: loadedTemplateId ? removedKeys : [],
+        removeKeys: [...removals],
         templateJobId: loadedTemplateId ?? undefined,
         reason,
         requestId,
@@ -311,10 +354,7 @@ export function TriggerJobPage({
                 <button
                   type="button"
                   className="ajm-link"
-                  onClick={() => {
-                    setDismissedPrefillTopic(pendingPrefillTopic);
-                    setPendingPrefillTopic(null);
-                  }}
+                  onClick={keepMine}
                 >
                   Keep mine
                 </button>
@@ -364,6 +404,9 @@ export function TriggerJobPage({
               <div className="ajm-trigger__rows">
                 {rows.map((row) => {
                   const error = (!row.fromTemplate || row.dirty) ? rowError(row) : undefined;
+                  // Redacted and truncated template values are display-only: editing their name,
+                  // type or text before "Replace" would submit the hidden/cut string as the value.
+                  const protectedRow = (row.redacted || row.truncated) && !row.dirty;
                   return (
                     <div key={row.uid} className="ajm-trigger__row" data-template={row.fromTemplate || undefined}>
                       <label className="ajm-field">
@@ -371,6 +414,7 @@ export function TriggerJobPage({
                         <input
                           type="text"
                           value={row.key}
+                          disabled={protectedRow}
                           aria-label={`Parameter name ${row.uid}`}
                           onChange={(event) => updateRow(row.uid, { key: event.target.value })}
                         />
@@ -379,6 +423,7 @@ export function TriggerJobPage({
                         <span className="ajm-field__label">Type</span>
                         <select
                           value={row.type}
+                          disabled={protectedRow}
                           aria-label={`Parameter type ${row.key || row.uid}`}
                           onChange={(event) => updateRow(row.uid, { type: event.target.value as ParamType })}
                         >
@@ -387,15 +432,17 @@ export function TriggerJobPage({
                           <option value="boolean">True/false</option>
                         </select>
                       </label>
-                      {row.redacted && !row.dirty ? (
+                      {protectedRow ? (
                         <div className="ajm-field">
                           <span className="ajm-field__label">Value</span>
-                          <span className="ajm-muted" role="status">
-                            [REDACTED — kept from the template]
+                          <span className="ajm-muted" role="status" title={row.key}>
+                            {row.redacted
+                              ? '[REDACTED — kept from the template]'
+                              : '[TRUNCATED — kept from the template]'}
                             <button
                               type="button"
                               className="ajm-link"
-                              onClick={() => updateRow(row.uid, { redacted: false, value: '' })}
+                              onClick={() => updateRow(row.uid, { redacted: false, truncated: false, value: '' })}
                             >
                               Replace
                             </button>

@@ -451,6 +451,129 @@ describe('the Trigger job page (#13)', () => {
     expect((screen.getByLabelText(/Parameter type odd/) as HTMLSelectElement).value).toBe('string');
   });
 
+  it('blocks submitting while the last-successful prefill request is still in flight', async () => {
+    let resolveTemplate: (value: TriggerTemplate) => void = () => undefined;
+    vi.mocked(fetchTriggerTemplateByTopic).mockReturnValue(
+      new Promise<TriggerTemplate>((resolve) => { resolveTemplate = resolve; }),
+    );
+    renderPage();
+    fireEvent.change(topicSelect(), { target: { value: 'com/acme/import' } });
+    fireEvent.change(screen.getByLabelText(/Why is this job being triggered/), { target: { value: 'incident' } });
+    expect(submitButton()).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Loading…' })).toBeDisabled();
+
+    resolveTemplate(template());
+    expect(await screen.findByLabelText('Parameter value demo')).toHaveValue('real');
+    expect(submitButton()).toBeEnabled();
+  });
+
+  it('detaches the old template on Keep mine and submits the kept visible params for the new topic', async () => {
+    vi.mocked(fetchTriggerTemplateByTopic).mockResolvedValueOnce(template());
+    renderPage();
+    fireEvent.change(topicSelect(), { target: { value: 'com/acme/import' } });
+    fireEvent.change(await screen.findByLabelText('Parameter value demo'), { target: { value: 'mine' } });
+
+    fireEvent.change(topicSelect(), { target: { value: 'com/acme/export' } });
+    await screen.findByText(/Load parameters from the last successful job on this topic\?/);
+    expect(submitButton()).toBeDisabled();
+
+    // Hidden template rows belong to the old topic's payload and cannot be carried over.
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    expect(await screen.findByText(/hidden or truncated values were not kept/)).toBeInTheDocument();
+    expect(screen.queryByText(/Template: job-tpl/)).toBeNull();
+    expect(screen.queryByLabelText('Parameter value apiToken')).toBeNull();
+
+    vi.mocked(triggerJob).mockResolvedValue({
+      jobId: 'new-2', topic: 'com/acme/export', replayed: false, message: 'ok',
+    });
+    fireEvent.change(screen.getByLabelText(/Why is this job being triggered/), { target: { value: 'after deploy' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(triggerJob).toHaveBeenCalled());
+    const sent = vi.mocked(triggerJob).mock.calls[0][0];
+    expect(sent.topic).toBe('com/acme/export');
+    expect(sent.templateJobId).toBeUndefined();
+    expect(sent.removeKeys).toEqual([]);
+    expect(sent.params).toEqual({ demo: 'mine', delayMs: 5000, enabled: true });
+  });
+
+  it('renaming a template row removes the original server-side key on submit', async () => {
+    vi.mocked(fetchTriggerTemplateByTopic).mockResolvedValueOnce(template());
+    vi.mocked(triggerJob).mockResolvedValue({
+      jobId: 'renamed-1', topic: 'com/acme/import', replayed: false, message: 'ok',
+    });
+    renderPage();
+    fireEvent.change(topicSelect(), { target: { value: 'com/acme/import' } });
+    await screen.findByLabelText('Parameter value demo');
+
+    fireEvent.change(nameInputs()[0], { target: { value: 'target' } });
+    fireEvent.change(screen.getByLabelText(/Why is this job being triggered/), { target: { value: 'rename' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(triggerJob).toHaveBeenCalled());
+    const sent = vi.mocked(triggerJob).mock.calls[0][0];
+    expect(sent.templateJobId).toBe('job-tpl-1234567890abcdef');
+    expect(sent.params).toEqual({ target: 'real' });
+    expect(sent.removeKeys).toEqual(['demo']);
+  });
+
+  it('removing a renamed template row still removes its original key', async () => {
+    vi.mocked(fetchTriggerTemplateByTopic).mockResolvedValueOnce(template());
+    vi.mocked(triggerJob).mockResolvedValue({
+      jobId: 'removed-1', topic: 'com/acme/import', replayed: false, message: 'ok',
+    });
+    renderPage();
+    fireEvent.change(topicSelect(), { target: { value: 'com/acme/import' } });
+    await screen.findByLabelText('Parameter value demo');
+
+    fireEvent.change(nameInputs()[0], { target: { value: 'target' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove parameter target' }));
+    fireEvent.change(screen.getByLabelText(/Why is this job being triggered/), { target: { value: 'drop it' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(triggerJob).toHaveBeenCalled());
+    expect(vi.mocked(triggerJob).mock.calls[0][0].params).toEqual({});
+    expect(vi.mocked(triggerJob).mock.calls[0][0].removeKeys).toEqual(['demo']);
+  });
+
+  it('protects redacted and truncated template rows until the operator explicitly replaces them', async () => {
+    vi.mocked(fetchTriggerTemplateByTopic).mockResolvedValueOnce(template({
+      entries: [
+        { key: 'demo', value: 'real', valueType: 'string', redacted: false, truncated: false },
+        { key: 'big', value: 'abcdefghij…', valueType: 'string', redacted: false, truncated: true },
+        { key: 'apiToken', value: '[REDACTED]', valueType: 'string', redacted: true, truncated: false },
+      ],
+    }));
+    vi.mocked(triggerJob).mockResolvedValue({
+      jobId: 'truncated-1', topic: 'com/acme/import', replayed: false, message: 'ok',
+    });
+    renderPage();
+    fireEvent.change(topicSelect(), { target: { value: 'com/acme/import' } });
+    await screen.findByLabelText('Parameter value demo');
+
+    expect(screen.getByText('[TRUNCATED — kept from the template]')).toBeInTheDocument();
+    expect(screen.getByText('[REDACTED — kept from the template]')).toBeInTheDocument();
+    const names = nameInputs();
+    expect(names[1]).toBeDisabled();
+    expect(names[2]).toBeDisabled();
+    expect(screen.getByLabelText(/Parameter type big/)).toBeDisabled();
+    expect(screen.getByLabelText(/Parameter type apiToken/)).toBeDisabled();
+
+    // Replacing the truncated row makes it editable; untouched hidden/truncated rows stay out
+    // of the submission entirely (merged server-side from the raw template payload).
+    fireEvent.click(screen.getAllByRole('button', { name: 'Replace' })[0]);
+    const big = screen.getByLabelText('Parameter value big');
+    expect(big).toBeEnabled();
+    fireEvent.change(big, { target: { value: 'full-value' } });
+    fireEvent.change(screen.getByLabelText(/Why is this job being triggered/), { target: { value: 'replace big' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(triggerJob).toHaveBeenCalled());
+    const sent = vi.mocked(triggerJob).mock.calls[0][0];
+    expect(sent.params).toEqual({ big: 'full-value' });
+    expect(sent.removeKeys).toEqual([]);
+  });
+
   it('shows a pending state while the trigger request is in flight and refuses a short reason', async () => {
     vi.mocked(fetchTriggerTemplateByTopic).mockRejectedValueOnce(new ApiError(404, 'NO_SUCCESSFUL_JOB', 'none'));
     let resolveTrigger: (value: { jobId: string; topic: string; replayed: boolean; message: string }) => void = () => undefined;

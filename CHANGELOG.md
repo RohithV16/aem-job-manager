@@ -30,7 +30,8 @@
   rendered in a sidebar Pinned section, live-resolved by `usePinnedJobs` (sharing the `['job', id]`
   query, polling only while non-terminal with auto-refresh on) with snapshot updates/announcements.
 - **Local/UTC time zone preference (#5):** display-only toggle in Preferences; formatters are
-  cached per zone; tooltip stamps name the zone; `datetime-local` inputs stay local.
+  cached per zone; detail metadata and audit Time tooltips name the zone; `datetime-local` inputs
+  stay local.
 - **Sortable headers (#4):** Created / Status / Topic / Duration headers sort through the existing
   `filters.sort/order` with `aria-sort`; non-sortable columns stay inert.
 - **Admin Notifications card (#11a):** `meta.relay` now carries per-instance counters, cap

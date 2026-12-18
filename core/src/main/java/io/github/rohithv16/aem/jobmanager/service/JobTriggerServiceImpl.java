@@ -263,6 +263,12 @@ public class JobTriggerServiceImpl implements JobTriggerService {
                     throw ApiException.badRequest("Parameter '" + key + "' is longer than "
                             + JobMapper.MAX_PROPERTY_LENGTH + " characters.");
                 }
+                // A template's display form replaces hidden values with this placeholder; a write
+                // must never persist the placeholder in place of a real value.
+                if (string.equalsIgnoreCase(JobMapper.REDACTED)) {
+                    throw ApiException.badRequest("Parameter '" + key + "' carries the redaction "
+                            + "placeholder; enter a real value or remove the parameter.");
+                }
                 validated.put(key, string);
             } else if (value instanceof Boolean bool) {
                 validated.put(key, bool);
@@ -299,14 +305,14 @@ public class JobTriggerServiceImpl implements JobTriggerService {
     private static void validateKey(String key) {
         if (key.isBlank() || isPlatformKey(key)) {
             throw ApiException.badRequest("Parameter names must be non-empty and must not start with "
-                    + "'event.job.', 'slingevent:', 'jcr:' or 'rep:' (platform-owned properties).");
+                    + "'event.job.', 'slingevent:', 'sling:', 'jcr:' or 'rep:' (platform-owned properties).");
         }
     }
 
     /** The same strip rule requeue applies to a clone's payload, plus lineage of the source. */
     private static boolean isPlatformKey(String name) {
         return name.startsWith("event.job.") || name.startsWith("slingevent:")
-                || name.startsWith("jcr:") || name.startsWith("rep:")
+                || name.startsWith("sling:") || name.startsWith("jcr:") || name.startsWith("rep:")
                 || name.startsWith("ajm:requeued") || JobLineage.ROOT_JOB_ID.equals(name);
     }
 
@@ -359,16 +365,24 @@ public class JobTriggerServiceImpl implements JobTriggerService {
      */
     private static String fingerprint(TriggerCommand command, String topic,
                                       Map<String, Object> params, List<String> removeKeys) {
-        StringBuilder paramsText = new StringBuilder();
-        params.forEach((key, value) -> paramsText.append(key).append('=').append(value).append(';'));
         String scope = command.capabilities() == null || command.capabilities().topicPrefixes() == null
                 ? "<unrestricted>"
                 : "scoped:" + String.join(",", new TreeSet<>(command.capabilities().topicPrefixes()));
-        String canonical = "JOB_TRIGGER|" + topic + "|"
-                + (command.templateJobId() == null ? "" : command.templateJobId().trim()) + "|"
-                + paramsText + "|" + new TreeSet<>(removeKeys) + "|"
-                + (command.reason() == null ? "" : command.reason()) + "|"
-                + (command.actor() == null ? "" : command.actor()) + "|" + scope;
+        String canonical;
+        try {
+            // Canonical JSON, not `key=value;` concatenation: a value containing the delimiter
+            // (e.g. a='1;b=2' vs a='1',b='2') must not hash like a different payload.
+            canonical = io.github.rohithv16.aem.jobmanager.util.Json.MAPPER.writeValueAsString(
+                    List.of("JOB_TRIGGER", topic,
+                            command.templateJobId() == null ? "" : command.templateJobId().trim(),
+                            new TreeMap<>(params), new TreeSet<>(removeKeys),
+                            command.reason() == null ? "" : command.reason(),
+                            command.actor() == null ? "" : command.actor(), scope));
+        } catch (Exception exception) {
+            canonical = "JOB_TRIGGER|" + topic + "|" + new TreeMap<>(params) + "|"
+                    + new TreeSet<>(removeKeys) + "|" + command.reason() + "|"
+                    + command.actor() + "|" + scope;
+        }
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(canonical.getBytes(StandardCharsets.UTF_8));

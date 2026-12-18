@@ -1012,6 +1012,14 @@ describe('the refinements wired through the shell (#1/#5/#6a/#10/#13)', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Trigger job' })).toBeInTheDocument();
     await waitFor(() => expect(fetchTriggerTemplate).toHaveBeenCalledWith('job-1'));
+
+    // The handoff is one visit only: returning to Trigger from the rail starts clean rather
+    // than loading the old job's template again.
+    fireEvent.click(screen.getByRole('button', { name: /^Jobs/ }));
+    await jobsReady();
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger job' }));
+    await screen.findByRole('heading', { level: 1, name: 'Trigger job' });
+    expect(vi.mocked(fetchTriggerTemplate)).toHaveBeenCalledTimes(1);
   });
 
   it('opens a job from an audit row link, and applies a topbar view from another tab', async () => {

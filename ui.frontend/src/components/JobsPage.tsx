@@ -16,7 +16,7 @@ import type {
   Topic,
 } from '../api/types';
 import { listCsvUrl, newRequestId } from '../api/client';
-import type { Filters } from '../lib/urlState';
+import { defaultFilters, type Filters } from '../lib/urlState';
 import { toggleState } from '../lib/filters';
 import { jobQueryFor } from '../lib/query';
 import { formatDate, shortId, stateLabel } from '../lib/format';
@@ -195,16 +195,16 @@ export function JobsPage({
   const detailPinned = jobId ? pins.some((pin) => pin.id === jobId) : false;
   /** #6a: land on the list filtered to one topic (and, optionally, its successes). */
   const showTopicJobs = useCallback((topic: string, succeededOnly: boolean) => {
+    // Reset every unrelated refinement (search, ownership/SLA, grouping): keeping an old q or
+    // site would silently narrow/empty the "related" list. Only the current scope is retained.
     onFilters({
-      ...filters,
+      ...defaultFilters,
+      scope: filters.scope,
       topics: [topic],
       states: succeededOnly ? (['SUCCEEDED'] as StateFilter[]) : [],
-      rawStates: [],
       sort: 'created',
       order: 'desc',
       range: 'all',
-      from: '',
-      to: '',
     });
     onCloseJob();
   }, [filters, onCloseJob, onFilters]);

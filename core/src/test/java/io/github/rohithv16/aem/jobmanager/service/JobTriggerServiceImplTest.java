@@ -165,6 +165,48 @@ class JobTriggerServiceImplTest {
     }
 
     @Test
+    void slingPrefixedKeysAndRedactionSentinelValuesAreRejected() {
+        ApiException sling = assertThrows(ApiException.class, () -> service.trigger(command(
+                "com/acme/import", Map.of("sling:jobTopic", "com/acme/import"), List.of(), null,
+                "incident", null, unrestricted())));
+        assertEquals(400, sling.status());
+
+        for (String sentinel : List.of("[REDACTED]", "[redacted]")) {
+            ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
+                    "com/acme/import", Map.of("apiToken", sentinel), List.of(), null,
+                    "incident", null, unrestricted())));
+            assertEquals(400, error.status());
+            assertEquals("BAD_REQUEST", error.code());
+            assertTrue(error.getMessage().toLowerCase().contains("redaction"));
+        }
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void delimiterAmbiguousPayloadsGetDifferentRequestFingerprints() {
+        JobBuilder builder = mock(JobBuilder.class);
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn("job-1");
+        when(jobManager.createJob("com/acme/import")).thenReturn(builder);
+        when(builder.properties(anyMap())).thenReturn(builder);
+        when(builder.add()).thenReturn(created);
+
+        String firstId = "00000000-0000-4000-8000-000000000003";
+        String secondId = "00000000-0000-4000-8000-000000000004";
+        service.trigger(command("com/acme/import", Map.of("a", "1;b=2"), List.of(), null,
+                "incident", firstId, unrestricted()));
+        service.trigger(command("com/acme/import", Map.of("a", "1", "b", "2"), List.of(), null,
+                "incident", secondId, unrestricted()));
+
+        org.mockito.ArgumentCaptor<String> first = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.ArgumentCaptor<String> second = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(requestStore).claim(eq(firstId), first.capture(), eq("JOB_TRIGGER"), eq("admin"), eq(1));
+        verify(requestStore).claim(eq(secondId), second.capture(), eq("JOB_TRIGGER"), eq("admin"), eq(1));
+        org.junit.jupiter.api.Assertions.assertNotEquals(first.getValue(), second.getValue(),
+                "a value containing the old delimiter must not hash like two separate params");
+    }
+
+    @Test
     void aTemplateForAnotherTopicIsRefused() {
         Job other = job("other-job", "com/acme/export", Map.of());
         when(jobManager.getJobById("other-job")).thenReturn(other);

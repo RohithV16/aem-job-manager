@@ -212,9 +212,18 @@ export default function App() {
   }, []);
   /** #10: this browser's pinned jobs for the sidebar rail. */
   const [pins, setPins] = useState<PinEntry[]>(() => readPins(instanceId));
+  /** Handlers read the current list here and compute outside setState, so StrictMode's double
+   *  updater invocation cannot double-toast or double-persist. */
+  const pinsRef = useRef<PinEntry[]>(pins);
+  pinsRef.current = pins;
   const pinnedJobs = usePinnedJobs(pins, autoRefresh);
   /** Template job handed to the Trigger dashboard from a job detail ("same params"). */
   const [triggerTemplateId, setTriggerTemplateId] = useState<string | null>(null);
+  // The handoff is for one visit: leaving the Trigger tab drops it so a later visit from the
+  // sidebar starts clean instead of silently reloading an old job's template.
+  useEffect(() => {
+    if (activeTab !== 'trigger' && triggerTemplateId !== null) setTriggerTemplateId(null);
+  }, [activeTab, triggerTemplateId]);
   /** M8: the URL as selectable text when neither clipboard path works on this origin. */
   const [copyFallback, setCopyFallback] = useState<string | null>(null);
   /** F3.7: the shell's one polite region and one assertive region. */
@@ -488,25 +497,24 @@ export default function App() {
   }, [instanceId]);
 
   const onTogglePin = useCallback((job: Job) => {
-    setPins((current) => {
-      const wasPinned = isPinned(current, job.id);
-      const next = togglePin(current, { id: job.id, topicLabel: job.topicLabel, state: job.state });
-      if (!wasPinned && next.length === current.length) {
-        notify('warning', 'Pin limit reached', `At most ${MAX_PINS} jobs can be pinned on this browser. Unpin one first.`);
-        return current;
-      }
-      writePins(instanceId, next);
-      notify('success', wasPinned ? 'Job unpinned' : 'Job pinned', job.topicLabel);
-      return next;
-    });
+    const current = pinsRef.current;
+    const wasPinned = isPinned(current, job.id);
+    const next = togglePin(current, { id: job.id, topicLabel: job.topicLabel, state: job.state });
+    if (!wasPinned && next.length === current.length) {
+      notify('warning', 'Pin limit reached', `At most ${MAX_PINS} jobs can be pinned on this browser. Unpin one first.`);
+      return;
+    }
+    pinsRef.current = next;
+    setPins(next);
+    writePins(instanceId, next);
+    notify('success', wasPinned ? 'Job unpinned' : 'Job pinned', job.topicLabel);
   }, [instanceId, notify]);
 
   const onUnpinPin = useCallback((jobId: string) => {
-    setPins((current) => {
-      const next = removePinEntry(current, jobId);
-      writePins(instanceId, next);
-      return next;
-    });
+    const next = removePinEntry(pinsRef.current, jobId);
+    pinsRef.current = next;
+    setPins(next);
+    writePins(instanceId, next);
   }, [instanceId]);
 
   // #10: a pin whose live state moved on announces once (when the announcer is on) and its
@@ -529,6 +537,7 @@ export default function App() {
       return pin;
     });
     if (snapshotChanged) {
+      pinsRef.current = next;
       setPins(next);
       writePins(instanceId, next);
     }

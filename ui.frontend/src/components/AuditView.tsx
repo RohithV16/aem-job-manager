@@ -3,7 +3,7 @@ import { Copy, Download, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import type { AuditRecord, Meta } from '../api/types';
 import { auditCsvUrl } from '../api/client';
 import { useAudit, usePurgeAudit } from '../hooks';
-import { formatDate, formatDuration } from '../lib/format';
+import { formatDate, formatDateZoned, formatDuration } from '../lib/format';
 import { copyText } from '../lib/clipboard';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
@@ -281,7 +281,7 @@ function AuditRow({ record, onOpenJob, onCopyRequestId }: {
   const requestId = record.metadata?.requestId;
   return (
     <div className="ajm-table__row ajm-table__row--static" role="row">
-      <div role="cell" data-col="time" aria-label={`Audit time: ${created}`}>{created}</div>
+      <div role="cell" data-col="time" title={formatDateZoned(record.created)} aria-label={`Audit time: ${created}`}>{created}</div>
       <div role="cell" data-col="action" aria-label={`Audit action: ${record.action}`}>
         <span className={`ajm-action ajm-action--${record.action.toLowerCase()}`}>{record.action}</span>
       </div>

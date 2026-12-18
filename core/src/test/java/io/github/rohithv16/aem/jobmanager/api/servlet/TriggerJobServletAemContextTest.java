@@ -155,6 +155,18 @@ class TriggerJobServletAemContextTest {
     }
 
     @Test
+    void aViewerIsRefusedBeforeTheirPayloadIsParsedOrValidated() throws Exception {
+        when(console.capabilities(any())).thenReturn(viewer());
+
+        MockSlingHttpServletResponse response = invoke("POST", "viewer", Map.of(), "{}", true);
+
+        assertEquals(403, response.getStatus());
+        assertEquals("ROLE_TOO_LOW", errorCode(response));
+        verify(triggerService, never()).trigger(any());
+        verify(console, never()).record(any());
+    }
+
+    @Test
     void aReadOnlyAdminCannotTriggerAJob() throws Exception {
         when(console.capabilities(any())).thenReturn(readOnlyAdmin());
 

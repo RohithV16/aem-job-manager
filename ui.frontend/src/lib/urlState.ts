@@ -239,7 +239,7 @@ export function rangeStart(range: Range): string | undefined {
 export function readTab(): string {
   const stored = readStored<unknown>(TAB_KEY);
   const tab = typeof stored === 'string' ? stored : '';
-  return ['jobs', 'audit', 'about', 'admin'].includes(tab) ? tab : 'jobs';
+  return ['jobs', 'trigger', 'audit', 'about', 'admin'].includes(tab) ? tab : 'jobs';
 }
 
 export function writeTab(tab: string): void {

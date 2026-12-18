@@ -113,6 +113,10 @@ public class TriggerJobServlet extends ApiServlet {
             // a publish instance answers TIER_READ_ONLY, never a permission or CSRF problem.
             context.requireWriteTier();
             RequestGuard.requirePost(request);
+            // Role and effective write mode are request-level facts: refuse a caller who could
+            // never trigger before parsing or validating their payload (a viewer gets
+            // ROLE_TOO_LOW, not a 400 about fields they had no right to send).
+            requireTriggerPermission(capabilities);
             Map<String, Object> payload = ApiSupport.readPayload(request);
             String topic = string(payload.get("topic"));
             String reason = string(payload.get("reason"));
@@ -123,7 +127,6 @@ public class TriggerJobServlet extends ApiServlet {
             if (topic == null) {
                 throw ApiException.badRequest("A topic is required to trigger a job.");
             }
-            requireTriggerPermission(capabilities);
             requireTriggerReason(reason);
             ApiSupport.requireTopic(capabilities, topic);
 

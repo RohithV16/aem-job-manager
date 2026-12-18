@@ -342,7 +342,8 @@ remain for API compatibility; the console no longer surfaces them. `hooks.ts` st
 - **Time zone (#5):** Preferences has a Local/UTC select (`lib/timezone.ts`); `lib/format.ts`
   caches `Intl.DateTimeFormat` per preference (UTC or browser local) and formats absolute stamps
   only. `datetime-local` inputs and `AuditView`'s local calendar dates are unchanged.
-  `formatDateZoned` supplies a zone-named tooltip stamp.
+  `formatDateZoned` supplies the zone-named tooltip `title` on detail Created/Started/Finished
+  metadata and the audit Time cell.
 - **Sortable headers (#4):** only the columns with a server sort key (Created, Status, Topic,
   Duration) render a header button; they write the same `filters.sort/order` as the Sort select and
   set `aria-sort` on the active header. The header div stays the drag-reorder handle (the button

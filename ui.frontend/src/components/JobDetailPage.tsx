@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, CalendarClock, ChevronDown, Copy, Download, Pin, PinOff, Play, RefreshCcw, RotateCcw, Square, Trash2 } from 'lucide-react';
 import type { ActionReason, Capabilities, Job, JobActionName, Phase } from '../api/types';
-import { formatDate, formatDuration, shortId, stateLabel } from '../lib/format';
+import { formatDate, formatDateZoned, formatDuration, shortId, stateLabel } from '../lib/format';
 import { JOB_LIST_TITLE, jobDocumentTitle } from '../lib/route';
 import {
   ACTION_LABEL,
@@ -632,15 +632,15 @@ export function JobDetailPage({
                 </div>
                 <div>
                   <dt>Created</dt>
-                  <dd>{formatDate(job.created)}</dd>
+                  <dd title={formatDateZoned(job.created)}>{formatDate(job.created)}</dd>
                 </div>
                 <div>
                   <dt>Started</dt>
-                  <dd>{formatDate(job.started)}</dd>
+                  <dd title={formatDateZoned(job.started)}>{formatDate(job.started)}</dd>
                 </div>
                 <div>
                   <dt>Finished</dt>
-                  <dd>{formatDate(job.finished)}</dd>
+                  <dd title={formatDateZoned(job.finished)}>{formatDate(job.finished)}</dd>
                 </div>
                 <div>
                   <dt>Duration</dt>

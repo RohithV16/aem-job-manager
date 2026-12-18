@@ -880,10 +880,11 @@ Read one of `jobId`/`topic`, never both (both or neither is `400 BAD_REQUEST`). 
 `templateJobId`'s topic required to equal `topic` (`400 TEMPLATE_TOPIC_MISMATCH`); `removeKeys`
 drop template keys; `params` (strings, finite numbers, booleans only) override. Template keys the
 operator left untouched are absent from `params` and keep their raw server values — the display
-form's redaction sentinel never reaches the created job. Platform keys (`event.job.*`,
-`slingevent:`, `jcr:`, `rep:`, `ajm:requeued*`, `ajm:rootJobId`) are refused; parameter keys are
-audit/relay metadata, **parameter values are never written to the audit trail or the relay**.
-`500 JOB_CREATE_FAILED` / `503 AUDIT_UNAVAILABLE` leave nothing created; a repeated `requestId`
+form's redaction sentinel never reaches the created job (a param whose string value equals
+`[REDACTED]`, case-insensitive, is refused `400 BAD_REQUEST`). Platform keys (`event.job.*`,
+`slingevent:`, `sling:`, `jcr:`, `rep:`, `ajm:requeued*`, `ajm:rootJobId`) are refused; parameter
+keys are audit/relay metadata, **parameter values are never written to the audit trail or the
+relay**. `503 JOB_CREATE_FAILED` / `503 AUDIT_UNAVAILABLE` leave nothing created; a repeated `requestId`
 with the same payload replays the created job instead of creating a second one (`requestId`
 reused with a different payload is `409 REQUEST_ID_REUSED`). Replays do not notify the relay
 again. Unknown/out-of-catalog topics are `400 UNKNOWN_TOPIC`. The response is
