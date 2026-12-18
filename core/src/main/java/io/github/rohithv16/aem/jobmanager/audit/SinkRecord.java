@@ -8,22 +8,21 @@ import java.util.Map;
 /**
  * F6.6: one audit record in sink-neutral form.
  *
- * <p>Carries the labels the plan requires ({@code tier}, {@code regionId}, {@code requestId}) so a
- * SIEM can attribute a record without parsing the message. There is no payload: only the audit
- * fields, never job properties.</p>
+ * <p>Carries the labels the plan requires ({@code tier}, {@code requestId}) so a SIEM can
+ * attribute a record without parsing the message. There is no payload: only the audit fields,
+ * never job properties.</p>
  */
 public record SinkRecord(String action, String actor, String role, String jobId, String topic,
                          String outcome, String message, String remoteIp, String userAgent,
                          long durationMs, Map<String, String> metadata, long created,
-                         String requestId, String tier, String regionId) {
+                         String requestId, String tier) {
 
-    public static SinkRecord of(AuditEvent event, String tier, String regionId) {
+    public static SinkRecord of(AuditEvent event, String tier) {
         Map<String, String> metadata = event.metadata() == null ? Map.of() : event.metadata();
         return new SinkRecord(event.action(), event.actor(), event.role(), event.jobId(),
                 event.topic(), event.outcome(), event.message(), event.remoteIp(), event.userAgent(),
                 event.durationMs(), metadata, event.created(),
-                metadata.getOrDefault("requestId", ""), tier == null ? "unknown" : tier,
-                regionId == null ? "" : regionId);
+                metadata.getOrDefault("requestId", ""), tier == null ? "unknown" : tier);
     }
 
     /** The JSON body every non-JCR sink writes. Stable field names; additive changes only. */
@@ -43,7 +42,6 @@ public record SinkRecord(String action, String actor, String role, String jobId,
         body.put("durationMs", durationMs);
         body.put("requestId", requestId);
         body.put("tier", tier);
-        body.put("regionId", regionId);
         body.put("metadata", metadata);
         try {
             return Json.MAPPER.writeValueAsString(body);

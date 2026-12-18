@@ -74,16 +74,11 @@ class ChatOpsRelayImplTest {
         when(settings.relayMaxPerInterval()).thenReturn(1);
         when(settings.relayIntervalSeconds()).thenReturn(3600);
         when(settings.relayQueueSize()).thenReturn(10);
-        when(settings.relayEmailEnabled()).thenReturn(true);
-        when(settings.relaySlackEnabled()).thenReturn(true);
-        when(settings.relayTeamsEnabled()).thenReturn(true);
         when(settings.relayNotifyFailures()).thenReturn(true);
         when(settings.relayNotifyOperations()).thenReturn(true);
         when(settings.relayNotifySuccesses()).thenReturn(true);
         when(settings.relaySuccessCron()).thenReturn("0 0 8 * * ?");
         when(settings.relaySuccessCronValid()).thenReturn(true);
-        when(settings.relayEmailAttachLogs()).thenReturn(true);
-        when(settings.relayChatInlineLogLines()).thenReturn(10);
 
         audit = mock(AuditService.class);
         when(audit.append(any())).thenAnswer(invocation -> {
@@ -381,20 +376,22 @@ class ChatOpsRelayImplTest {
     }
 
     @Test
-    void channelCheckboxesTurnTransportsOffWithoutClearingTheirConfiguration() {
-        when(settings.relayEmailEnabled()).thenReturn(false);
-        when(settings.relaySlackEnabled()).thenReturn(false);
-        when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com"));
+    void aTransportIsEnabledOnlyWhenItsOwnConfigurationIsPresent() {
+        when(settings.relaySlackWebhookUrl()).thenReturn("");
+        when(settings.relayEmailRecipients()).thenReturn(List.of());
 
         ChatOpsRelay.Delivery delivery = relay.afterAction("STOP", "ana", "operator", "r", batch(),
                 null);
 
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
-        assertEquals(1, bodies.size(), "only Teams remains enabled");
-        assertTrue(emails.isEmpty(), "email checkbox is off");
+        assertEquals(1, bodies.size(), "only Teams has a configured URL");
+        assertTrue(emails.isEmpty(), "no recipients means email is off");
         assertEquals(Boolean.FALSE, relay.status().get("emailConfigured"));
         assertEquals(Boolean.FALSE, relay.status().get("slackConfigured"));
         assertEquals(Boolean.TRUE, relay.status().get("teamsConfigured"));
+        assertFalse(relay.status().containsKey("slackEnabled"));
+        assertFalse(relay.status().containsKey("teamsEnabled"));
+        assertFalse(relay.status().containsKey("emailEnabled"));
     }
 
     @Test
@@ -459,14 +456,19 @@ class ChatOpsRelayImplTest {
     }
 
     @Test
-    void attachingLogsToFailureEmailsCanBeTurnedOff() {
-        when(settings.relayEmailAttachLogs()).thenReturn(false);
+    void operationAndSuccessEmailsNeverCarryLogAttachments() {
+        when(settings.relayMaxPerInterval()).thenReturn(5);
         when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com"));
 
-        relay.afterJobFailure(failureRecord(), null);
+        relay.afterAction("STOP", "ana", "operator", "r", batch(), null);
+        relay.afterSuccessDigest(List.of(
+                new ChatOpsRelay.Item("job-1", "com/acme/import", "SUCCEEDED", "ok")), null);
 
-        assertEquals(1, emails.size());
-        assertFalse(emails.get(0).isBoolHasAttachments(), "relayEmailAttachLogs=false disables the file");
+        assertEquals(2, emails.size());
+        for (MultiPartEmail email : emails) {
+            assertFalse(email.isBoolHasAttachments(),
+                    "only failure emails attach the redacted .txt log");
+        }
     }
 
     @Test
@@ -581,11 +583,25 @@ class ChatOpsRelayImplTest {
     }
 
     @Test
-    void inlineLogExcerptCanBeDisabled() {
-        when(settings.relayChatInlineLogLines()).thenReturn(0);
-        relay.afterJobFailure(failureRecord(), null);
-        assertFalse(bodies.get(0).contains("Log excerpt"), bodies.get(0));
-        assertFalse(bodies.get(0).contains("hunter2"));
+    void theInlineLogExcerptIsAlwaysPresentAndCappedAtTenLines() {
+        StringBuilder stack = new StringBuilder("java.lang.IllegalStateException: boom\n");
+        for (int index = 0; index < 15; index++) {
+            stack.append("at Frame").append(index).append("\n");
+        }
+        JobDtos.QuarantineRecord record = new JobDtos.QuarantineRecord(
+                "fp/job-1", "job-1", "fp", "com/acme/import", "Import", "default",
+                "FAILED", "ERROR", "boom", Map.of(), false, stack.toString(), "line 1",
+                false, false, "2026-12-17T08:00:00Z", null, null, 12L, null, null);
+
+        relay.afterJobFailure(record, null);
+
+        String body = bodies.get(0);
+        assertTrue(body.contains("Log excerpt"), body);
+        assertTrue(body.contains("at Frame0"), body);
+        assertTrue(body.contains("at Frame8"), body);
+        assertFalse(body.contains("at Frame10"),
+                "the inline excerpt is capped at ten lines: " + body);
+        assertFalse(body.contains("hunter2"));
     }
 
     @Test
@@ -596,11 +612,11 @@ class ChatOpsRelayImplTest {
         assertEquals(Boolean.TRUE, status.get("notifySuccesses"));
         assertEquals("0 0 8 * * ?", status.get("successCron"));
         assertEquals(Boolean.TRUE, status.get("successCronValid"));
-        assertEquals(Boolean.TRUE, status.get("emailAttachLogs"));
-        assertEquals(10, status.get("chatInlineLogLines"));
-        assertEquals(Boolean.TRUE, status.get("emailEnabled"));
-        assertEquals(Boolean.TRUE, status.get("slackEnabled"));
-        assertEquals(Boolean.TRUE, status.get("teamsEnabled"));
+        assertFalse(status.containsKey("emailAttachLogs"));
+        assertFalse(status.containsKey("chatInlineLogLines"));
+        assertFalse(status.containsKey("emailEnabled"));
+        assertFalse(status.containsKey("slackEnabled"));
+        assertFalse(status.containsKey("teamsEnabled"));
         assertFalse(String.valueOf(status).contains("/hook"));
     }
 
@@ -765,10 +781,11 @@ class ChatOpsRelayImplTest {
 
     @Test
     void payloadBuildFailureIsReportedAsFailedDelivery() {
-        when(settings.relayChatInlineLogLines()).thenThrow(new IllegalStateException("config boom"));
+        ChatOpsRelay.Item brokenItem = mock(ChatOpsRelay.Item.class);
+        when(brokenItem.outcome()).thenThrow(new IllegalStateException("item boom"));
 
         ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
-                "One job stopped.", List.of(), null);
+                "One job stopped.", List.of(brokenItem), null);
 
         assertEquals(ChatOpsRelay.Outcome.FAILED, delivery.outcome());
         assertTrue(delivery.detail().contains("payload could not be built"), delivery.detail());
@@ -796,8 +813,8 @@ class ChatOpsRelayImplTest {
         MessageGatewayService failingService = mock(MessageGatewayService.class);
         when(failingService.getGateway(MultiPartEmail.class)).thenReturn(failing);
         set("mailer", failingService);
-        when(settings.relaySlackEnabled()).thenReturn(false);
-        when(settings.relayTeamsEnabled()).thenReturn(false);
+        when(settings.relaySlackWebhookUrl()).thenReturn("");
+        when(settings.relayTeamsWebhookUrl()).thenReturn("");
 
         ChatOpsRelay.Delivery failedEmail = relay.afterOperation("STOP", "ana", "operator", "r",
                 "One job stopped.", List.of(), null);

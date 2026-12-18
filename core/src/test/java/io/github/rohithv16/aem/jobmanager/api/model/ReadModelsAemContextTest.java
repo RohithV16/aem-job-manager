@@ -101,7 +101,7 @@ class ReadModelsAemContextTest {
         when(console.settings()).thenReturn(settings);
         when(console.capabilities(any())).thenReturn(admin());
         when(console.tierName()).thenReturn("author");
-        when(console.environment()).thenReturn(EnvironmentIdentity.of("prod", "eu", "Production"));
+        when(console.environment()).thenReturn(EnvironmentIdentity.of("Production"));
         ElevationService elevation = mock(ElevationService.class);
         when(console.elevation()).thenReturn(elevation);
 
@@ -461,7 +461,7 @@ class ReadModelsAemContextTest {
         assertTrue(relay.containsKey("notifySuccesses"));
         assertTrue(relay.containsKey("successCron"));
         assertTrue(relay.containsKey("successCronValid"));
-        assertTrue(relay.containsKey("emailAttachLogs"));
+        assertFalse(relay.containsKey("emailAttachLogs"));
         @SuppressWarnings("unchecked")
         Map<String, Object> environmentBlock = (Map<String, Object>) model.getData().get("environment");
         assertEquals("Production", environmentBlock.get("label"));
@@ -678,7 +678,7 @@ class ReadModelsAemContextTest {
         return new EnvironmentIdentityImpl() {
             @Override
             public Identity current() {
-                return EnvironmentIdentity.of("prod", "eu", "Production");
+                return EnvironmentIdentity.of("Production");
             }
         };
     }

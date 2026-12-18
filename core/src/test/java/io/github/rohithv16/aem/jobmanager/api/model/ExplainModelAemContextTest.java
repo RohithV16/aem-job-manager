@@ -254,7 +254,7 @@ class ExplainModelAemContextTest {
         assertEquals(Boolean.TRUE, body.get("allowElevation"));
         assertEquals(Boolean.TRUE, body.get("elevationActive"),
                 "a live grant is what lifts read-only mode, and the answer must show it");
-        assertNotNull(body.get("ims"));
+        assertEquals(Boolean.FALSE, body.get("impersonating"));
     }
 
     @Test
@@ -283,7 +283,7 @@ class ExplainModelAemContextTest {
         when(deployment.writesAllowedByTier()).thenReturn(false);
         when(deployment.tierName()).thenReturn("publish");
         EnvironmentIdentity environment = mock(EnvironmentIdentity.class);
-        when(environment.current()).thenReturn(EnvironmentIdentity.of("prod", "us-east-1", "publish"));
+        when(environment.current()).thenReturn(EnvironmentIdentity.of("publish"));
         inject(real, "roleResolver", roleResolver);
         inject(real, "settings", settings);
         inject(real, "elevation", elevation);

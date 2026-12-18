@@ -67,8 +67,7 @@ class JobApiExportModelTest {
         when(console.capabilities(any())).thenReturn(admin());
         when(console.record(any())).thenReturn(true);
         when(console.environment()).thenReturn(
-                io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of("prod", "eu",
-                        "Production"));
+                io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of("Production"));
 
         queryService = mock(JobQueryService.class);
         when(queryService.list(any(), any())).thenReturn(emptyPage());

@@ -34,8 +34,8 @@ flowchart TD
 ## getting-started/
 
 - [configuration.md](./getting-started/configuration.md) — every OSGi key with its shipped default and
-  when to change it: groups, topic scope, write policy, environment identity, retention, IMS binding,
-  notifications, plus the fixed internal defaults.
+  when to change it: groups, topic scope, write policy, environment identity, retention,
+  impersonation, notifications, plus the fixed internal defaults.
 - [install.md](./getting-started/install.md) — install the `all` package and the first-run checklist.
 - [development.md](./getting-started/development.md) — toolchain, architecture, test layers and the
   gates a pull request must pass.

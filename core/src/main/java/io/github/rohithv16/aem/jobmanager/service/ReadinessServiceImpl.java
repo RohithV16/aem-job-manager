@@ -351,13 +351,13 @@ public class ReadinessServiceImpl implements ReadinessService {
         if (identity.unresolved()) {
             return Check.fail(ENVIRONMENT_ID, ENVIRONMENT_LABEL,
                     identity.detail(),
-                    "Set environmentId/regionId/environmentLabel to a real value, or define the referenced deployment variable.");
+                    "Set environmentLabel to a real value, or define the referenced deployment variable.");
         }
         if (!identity.configured()) {
-            // An unconfigured environment id is the honest default, not a defect: a single-instance
+            // An unconfigured environment label is the honest default, not a defect: a single-instance
             // trial should report a clean doctor. Only a configured-but-unresolved value is a FAIL.
             return Check.skip(ENVIRONMENT_ID, ENVIRONMENT_LABEL,
-                    identity.detail() + " Set environmentId to attribute audit rows and exports to one environment.");
+                    identity.detail() + " Set environmentLabel to attribute audit rows and exports to one environment.");
         }
         return Check.pass(ENVIRONMENT_ID, ENVIRONMENT_LABEL, identity.detail());
     }

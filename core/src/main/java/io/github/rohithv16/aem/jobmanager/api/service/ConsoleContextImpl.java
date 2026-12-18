@@ -100,6 +100,6 @@ public class ConsoleContextImpl implements ConsoleContext {
 
     @Override
     public EnvironmentIdentity.Identity environment() {
-        return environmentIdentity == null ? EnvironmentIdentity.of("", "", "") : environmentIdentity.current();
+        return environmentIdentity == null ? EnvironmentIdentity.of("") : environmentIdentity.current();
     }
 }

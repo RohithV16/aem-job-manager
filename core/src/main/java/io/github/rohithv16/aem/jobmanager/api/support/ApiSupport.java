@@ -152,26 +152,25 @@ public final class ApiSupport {
         if (userId == null || "anonymous".equals(userId)) {
             throw ApiException.unauthorized();
         }
-        // F7.5: the IMS org binding is a request-level gate, so it runs before the role check and
-        // before any endpoint body. With no configured org it is a no-op (the pre-F7.5 behaviour).
         Identity identity = Identity.resolve(request, context == null ? null : context.settings());
-        Identity.Binding binding = Identity.bind(identity, context == null ? null : context.settings());
-        if (!binding.allowed()) {
-            throw new ApiException(403, binding.code(), binding.message());
-        }
         JobDtos.Capabilities capabilities = context.capabilities(request.getResourceResolver());
         if (!capabilities.canView()) {
             throw ApiException.forbidden(NOT_MEMBER_MESSAGE);
         }
-        // F7.5: an impersonated session may be barred from writing. GET reads are unaffected, so
-        // the banner and the audit trail stay reachable while the session cannot act.
-        if (!"GET".equalsIgnoreCase(request.getMethod())
-                && context.settings().blockWritesWhileImpersonating() && identity.impersonating()) {
+        // F7.5: an impersonated session is always read-only. Safe reads are unaffected, so the
+        // banner and the audit trail stay reachable while the session cannot act.
+        if (!isReadMethod(request.getMethod()) && identity.impersonating()) {
             throw new ApiException(403, "IMPERSONATED_WRITE_BLOCKED",
                     "Writes are disabled while impersonating '" + identity.effectiveUser()
-                            + "'. End the impersonation or turn off the write block.");
+                            + "'. End the impersonation to resume writes.");
         }
         return capabilities;
+    }
+
+    private static boolean isReadMethod(String method) {
+        return "GET".equalsIgnoreCase(method)
+                || "HEAD".equalsIgnoreCase(method)
+                || "OPTIONS".equalsIgnoreCase(method);
     }
 
     static void writeJson(SlingHttpServletResponse response, int status, Object body) throws IOException {

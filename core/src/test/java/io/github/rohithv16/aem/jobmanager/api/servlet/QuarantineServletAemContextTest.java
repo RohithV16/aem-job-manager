@@ -78,7 +78,7 @@ class QuarantineServletAemContextTest {
         when(console.record(any())).thenReturn(true);
         when(console.environment())
                 .thenReturn(io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity
-                        .of("prod", "eu", "Production"));
+                        .of("Production"));
         when(console.tierName()).thenReturn("author");
 
         when(quarantine.list(any(), anyInt())).thenReturn(

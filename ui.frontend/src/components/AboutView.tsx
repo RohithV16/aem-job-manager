@@ -26,8 +26,7 @@ export function AboutView({ meta }: { meta: Meta }) {
           <h1>About this console</h1>
           <p>
             Version {meta.version} · instance {meta.instanceId}
-            {environment?.label ? ` · ${environment.label}` : ''}
-            {environment?.region ? ` (${environment.region})` : ''} · signed in as {meta.user.id}
+            {environment?.label ? ` · ${environment.label}` : ''} · signed in as {meta.user.id}
           </p>
         </div>
         <div className="ajm-page-heading__actions">
@@ -85,7 +84,7 @@ export function AboutView({ meta }: { meta: Meta }) {
             </div>
             <div><dt>Deployment</dt><dd>{profileLabel(meta)} · tier {topology?.tier ?? 'unknown'}</dd></div>
             <div><dt>Instance</dt><dd>{topology?.detail ?? 'not reported'}</dd></div>
-            <div><dt>Environment</dt><dd className="ajm-mono">{environment?.label || environment?.id || 'unconfigured'}</dd></div>
+            <div><dt>Environment</dt><dd className="ajm-mono">{environment?.label || 'unconfigured'}</dd></div>
           </dl>
           {report ? (
             <ul className="ajm-api-list ajm-readiness">

@@ -111,8 +111,6 @@ public class HealthModel {
                             : "no JobManager service"));
             EnvironmentIdentity.Identity identity = environment.current();
             Map<String, Object> env = new LinkedHashMap<>();
-            env.put("id", identity.id());
-            env.put("region", identity.region());
             env.put("label", identity.label());
             env.put("configured", identity.configured());
             env.put("unresolved", identity.unresolved());

@@ -43,20 +43,14 @@ class JobManagerSettingsTest {
         assertTrue(settings.topicPrefixes().isEmpty());
         assertEquals(Set.of("jcr"), settings.auditSinks(), "the durable store is on by default");
         assertEquals("aem-job-manager-audit", settings.auditSubservice());
-        assertEquals("x-ims-org", settings.imsOrgHeader());
         assertEquals("", settings.relaySlackWebhookUrl());
         assertEquals("", settings.relayTeamsWebhookUrl());
         assertTrue(settings.relayEnabled(), "notifications are on by default, with email as the channel");
-        assertTrue(settings.relayEmailEnabled(), "email checkbox defaults to on");
-        assertTrue(settings.relaySlackEnabled(), "Slack checkbox defaults to on when its URL is set");
-        assertTrue(settings.relayTeamsEnabled(), "Teams checkbox defaults to on when its URL is set");
         assertTrue(settings.relayNotifyFailures(), "failures are immediate and on by default");
         assertTrue(settings.relayNotifyOperations(), "write operations are immediate and on by default");
         assertFalse(settings.relayNotifySuccesses(), "the cron success digest is opt-in");
         assertEquals("", settings.relaySuccessCron(), "no success digest cron is shipped by default");
         assertFalse(settings.relaySuccessCronValid(), "a blank cron is not schedulable");
-        assertTrue(settings.relayEmailAttachLogs());
-        assertEquals(10, settings.relayChatInlineLogLines());
     }
 
     @Test
@@ -176,8 +170,6 @@ class JobManagerSettingsTest {
         assertEquals(14, settings.quarantineRetentionDays());
         assertEquals(64, settings.quarantineMaxMegabytes());
         assertEquals(24, settings.requestRetentionHours());
-        assertEquals("/var/aem-job-manager/quarantine", settings.quarantinePath());
-        assertEquals("/var/aem-job-manager/requests", settings.idempotencyPath());
         assertEquals(3, settings.minReasonLength());
         assertFalse(settings.auditReadOperations());
         assertTrue(settings.auditExports());
@@ -202,8 +194,6 @@ class JobManagerSettingsTest {
         assertEquals("aem-job-manager-read", settings.readSubservice());
         assertEquals("aem-job-manager-write", settings.writeSubservice());
         assertEquals("aem-job-manager-retention", settings.retentionSubservice());
-        assertTrue(settings.allowedEmailDomains().isEmpty());
-        assertFalse(settings.allowImsBypass());
     }
 
     @Test
@@ -213,8 +203,8 @@ class JobManagerSettingsTest {
         assertTrue(missing.ootbOperationsAbsent());
 
         JobManagerSettings placeholders = settings(cfg(
-                "environmentId", "$[env:A]", "regionId", "$[env:B]"));
-        assertEquals("$[env:A]", placeholders.environmentId());
+                "environmentLabel", "$[env:AJM_ENVIRONMENT_LABEL]"));
+        assertEquals("$[env:AJM_ENVIRONMENT_LABEL]", placeholders.environmentLabel());
 
         JobManagerSettings invalid = settings(cfg("elevationTicketPattern", "["));
         assertNotNull(invalid.elevationTicketPattern(),
@@ -244,20 +234,14 @@ class JobManagerSettingsTest {
     @Test
     void blankStringsBecomeEmptyRatherThanWhitespaceLabels() {
         JobManagerSettings settings = settings(cfg(
-                "environmentId", "   ",
-                "regionId", "  eu-west  ",
                 "environmentLabel", "   ",
                 "relaySlackWebhookUrl", "   ",
                 "relayTeamsWebhookUrl", "   ",
-                "allowedImsOrg", "  ORG@Adobe.Org  ",
                 "relayConsoleUrl", "  https://author.example.com  "));
 
-        assertEquals("", settings.environmentId());
-        assertEquals("eu-west", settings.regionId());
         assertEquals("", settings.environmentLabel());
         assertEquals("", settings.relaySlackWebhookUrl());
         assertEquals("", settings.relayTeamsWebhookUrl());
-        assertEquals("ORG@Adobe.Org", settings.allowedImsOrg());
         assertEquals("https://author.example.com", settings.relayConsoleUrl());
     }
 
@@ -307,14 +291,12 @@ class JobManagerSettingsTest {
         Map<String, Object> overrides = new LinkedHashMap<>();
         overrides.put("topicMappings", null);
         overrides.put("hiddenTopics", null);
-        overrides.put("allowedEmailDomains", null);
         overrides.put("relayEmailRecipients", null);
 
         JobManagerSettings settings = settings(overrides);
 
         assertEquals(0, settings.topicMappings().length);
         assertTrue(settings.hiddenTopics().isEmpty());
-        assertTrue(settings.allowedEmailDomains().isEmpty());
         assertEquals(List.of(), settings.relayEmailRecipients());
     }
 
@@ -347,7 +329,6 @@ class JobManagerSettingsTest {
                 "allowRerun", Boolean.TRUE,
                 "auditReadOperations", Boolean.TRUE,
                 "enableDynamicDiscovery", Boolean.FALSE,
-                "blockWritesWhileImpersonating", Boolean.TRUE,
                 "relayEnabled", Boolean.TRUE,
                 "allowElevation", Boolean.FALSE));
 
@@ -355,7 +336,6 @@ class JobManagerSettingsTest {
         assertTrue(settings.allowRerun());
         assertTrue(settings.auditReadOperations());
         assertFalse(settings.dynamicDiscovery());
-        assertTrue(settings.blockWritesWhileImpersonating());
         assertTrue(settings.relayEnabled());
         assertFalse(settings.allowElevation());
     }

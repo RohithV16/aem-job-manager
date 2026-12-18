@@ -12,12 +12,27 @@ state and job details), and a cron-batched **success digest** (`relayNotifySucce
 `relaySuccessCron` (empty by default; schedule is created only when enabled and a valid cron is
 present), Sling JobManager scheduled job `SuccessDigestScheduler` + `JobConsumer`
 `SuccessDigestJobConsumer`, cursor under
-`/var/aem-job-manager/notify`). Added channel checkboxes `relayEmailEnabled`/`relaySlackEnabled`/
-`relayTeamsEnabled`, category switches `relayNotifyFailures`/`relayNotifyOperations`/
-`relayNotifySuccesses`, `relayEmailAttachLogs` and `relayChatInlineLogLines`. Failures have a
-separate rolling cap budget so success/operation volume cannot suppress alerts. Email now uses
-`MultiPartEmail`; status/meta report the new switches without echoing URLs; readiness reports an
-invalid cron as `FAIL`.
+`/var/aem-job-manager/notify`). Transports are enabled purely by their configured recipients or
+webhook URL (no channel checkboxes); failure emails always attach the redacted `.txt` log and chat
+gets a fixed 10-line excerpt. Category switches `relayNotifyFailures`/`relayNotifyOperations`/
+`relayNotifySuccesses` are configurable. Failures have a separate rolling cap budget so
+success/operation volume cannot suppress alerts. Email now uses `MultiPartEmail`; status/meta
+report the new switches without echoing URLs; readiness reports an invalid cron as `FAIL`.
+
+### Changed — OSGi configuration simplified
+
+- Removed the `quarantinePath` and `idempotencyPath` settings: quarantine and idempotency records
+  use the fixed repoinit-backed JCR paths under `/var/aem-job-manager`.
+- Removed the relay channel checkboxes and the log-attachment/excerpt knobs. A transport is
+  enabled by non-empty `relayEmailRecipients`, `relaySlackWebhookUrl` or `relayTeamsWebhookUrl`;
+  failure `.txt` attachments are always on for failure emails, and chat inline excerpts are fixed
+  at 10 lines.
+- Environment identity is now just `environmentLabel`; `environmentId` and `regionId` were removed
+  from the configuration, `/meta`, `/health`, audit rows and the UI. The audit sink record no
+  longer emits `regionId`.
+- Removed `blockWritesWhileImpersonating` and the IMS org/domain binding settings. A present
+  `sling.sudo` cookie (or the `x-ims-impersonator` header) marks an impersonated session, which is
+  always read-only (`403 IMPERSONATED_WRITE_BLOCKED`).
 
 ### Fixed — responsive tablet and desktop layouts
 
@@ -41,8 +56,7 @@ the Maven Central snippets), and the docs no longer describe building or deployi
 Maven Central and GitHub Releases are the only documented consumption paths, and the build/deploy
 instructions in contributor, operations and onboarding docs were removed or reduced to what the
 gates prove. Shipped-configuration mismatches were corrected (the shipped `config.author` sets
-`topicPrefixes` and `blockWritesWhileImpersonating: true`; the vendor fields and `managedGroups` are
-not OSGi keys in this build).
+`topicPrefixes`; the vendor fields and `managedGroups` are not OSGi keys in this build).
 
 ### Fixed — release staging upload set
 

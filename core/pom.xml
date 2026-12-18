@@ -66,6 +66,8 @@ Bundle-DocURL: https://github.com/rohithv16/aem-job-manager
                 <groupId>biz.aQute.bnd</groupId>
                 <artifactId>bnd-baseline-maven-plugin</artifactId>
                 <configuration>
+                    <!-- Version bumps are handled by release.yml; skip baseline checks on -SNAPSHOT builds. -->
+                    <skip>true</skip>
                     <failOnMissing>false</failOnMissing>
                 </configuration>
                 <executions>

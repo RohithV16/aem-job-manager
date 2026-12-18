@@ -178,8 +178,8 @@ export async function mockMeta(): Promise<Meta> {
       reason: null, ticket: null, expiresAt: null },
     runModes: 'author,dev',
     environment: {
-      id: '', region: '', label: '', configured: false, unresolved: false,
-      detail: 'No environment id is configured; the instance is identified by its Sling id only.',
+      label: '', configured: false, unresolved: false,
+      detail: 'No environment label is configured; the instance is identified by its Sling id only.',
     },
     topology: {
       profile: 'sdk', tier: 'author', mutableApps: true, selfServiceConfig: true,
@@ -193,7 +193,7 @@ export async function mockMeta(): Promise<Meta> {
         packageManager: { enabled: true, href: '/crx/packmgr/index.jsp' },
       },
     },
-    relay: { enabled: true, slack: false, teams: false, email: true, emailDefault: true, notifyFailures: true, notifyOperations: true, notifySuccesses: false, successCron: '0 0 8 * * ?', successCronValid: true, emailAttachLogs: true },
+    relay: { enabled: true, slack: false, teams: false, email: true, emailDefault: true, notifyFailures: true, notifyOperations: true, notifySuccesses: false, successCron: '0 0 8 * * ?', successCronValid: true },
   };
 }
 

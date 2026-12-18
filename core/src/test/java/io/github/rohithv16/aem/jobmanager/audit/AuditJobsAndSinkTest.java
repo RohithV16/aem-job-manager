@@ -49,7 +49,7 @@ class AuditJobsAndSinkTest {
         ConsoleMetrics metrics = mock(ConsoleMetrics.class);
         inject(sink, "metrics", metrics);
 
-        assertTrue(sink.accept(SinkRecord.of(mock(AuditEvent.class), "author", "us-east-1")));
+        assertTrue(sink.accept(SinkRecord.of(mock(AuditEvent.class), "author")));
 
         verify(metrics).sink("logger", "sent");
         assertEquals(1L, sink.health().get("sent"));
@@ -64,7 +64,7 @@ class AuditJobsAndSinkTest {
                 .when(metrics).sink("logger", "sent");
         inject(sink, "metrics", metrics);
 
-        assertFalse(sink.accept(SinkRecord.of(mock(AuditEvent.class), "author", null)));
+        assertFalse(sink.accept(SinkRecord.of(mock(AuditEvent.class), "author")));
 
         verify(metrics).sink("logger", "failed");
         assertEquals(1L, sink.health().get("failed"));

@@ -379,8 +379,6 @@ export interface Topology {
 
 /** F5.3: an unresolved placeholder is a configuration error, never an environment label. */
 export interface EnvironmentIdentity {
-  id: string;
-  region: string;
   label: string;
   configured: boolean;
   unresolved: boolean;
@@ -438,18 +436,6 @@ export interface Meta {
     authenticatedAs?: string | null;
     impersonator?: string | null;
     impersonating?: boolean;
-    imsBound?: boolean;
-    imsOrg?: string | null;
-    imsEmail?: string | null;
-  };
-  /** F7.5: the IMS org/domain binding report the server computed for this request. */
-  ims?: {
-    enforced: boolean;
-    allowedOrg?: string | null;
-    claimPresent?: boolean;
-    org?: string | null;
-    email?: string | null;
-    bypassAllowed?: boolean;
   };
   /** F8.11: which outbound transports are on; URLs are never returned. */
   relay?: {
@@ -463,7 +449,6 @@ export interface Meta {
     notifySuccesses?: boolean;
     successCron?: string;
     successCronValid?: boolean;
-    emailAttachLogs?: boolean;
   };
 }
 

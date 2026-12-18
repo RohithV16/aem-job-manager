@@ -55,8 +55,6 @@ class ApiSupportTest {
     @BeforeEach
     void setUp() throws Exception {
         settings = mock(JobManagerSettings.class);
-        when(settings.imsOrgHeader()).thenReturn("x-ims-org");
-        when(settings.imsEmailHeader()).thenReturn("x-ims-email");
         when(settings.impersonatorHeader()).thenReturn("x-ims-impersonator");
 
         elevation = mock(ElevationService.class);
@@ -66,7 +64,7 @@ class ApiSupportTest {
         when(context.capabilities(any())).thenReturn(admin());
         when(context.record(any())).thenReturn(true);
         when(context.tierName()).thenReturn("author");
-        when(context.environment()).thenReturn(EnvironmentIdentity.of("prod", "eu", "Production"));
+        when(context.environment()).thenReturn(EnvironmentIdentity.of("Production"));
 
         request = request("admin", "GET");
         body = new StringWriter();
@@ -94,27 +92,6 @@ class ApiSupportTest {
                 () -> ApiSupport.requireView(request, context)).status());
     }
 
-    // --- requireView: the IMS binding ------------------------------------------------------------
-
-    @Test
-    void aRequestWithNoClaimIsRefusedWhenTheConsoleIsBoundToAnOrg() {
-        when(settings.allowedImsOrg()).thenReturn("ABC@AdobeOrg");
-
-        ApiException refused = assertThrows(ApiException.class, () -> ApiSupport.requireView(request, context));
-
-        assertEquals(403, refused.status());
-        assertEquals("IMS_CLAIM_MISSING", refused.code());
-    }
-
-    @Test
-    void aClaimForAnotherOrgIsRefusedWithItsOwnCode() {
-        when(settings.allowedImsOrg()).thenReturn("ABC@AdobeOrg");
-        when(request.getHeader("x-ims-org")).thenReturn("OTHER@AdobeOrg");
-
-        assertEquals("IMS_ORG_DENIED", assertThrows(ApiException.class,
-                () -> ApiSupport.requireView(request, context)).code());
-    }
-
     // --- requireView: role and the impersonated write gate ---------------------------------------
 
     @Test
@@ -131,7 +108,6 @@ class ApiSupportTest {
     @Test
     void anImpersonatedSessionMayReadButNotWrite() {
         request = request("bob", "GET");
-        when(settings.blockWritesWhileImpersonating()).thenReturn(true);
         when(request.getHeader("x-ims-impersonator")).thenReturn("support@adobe.com");
 
         JobDtos.Capabilities allowed = ApiSupport.requireView(request, context);
@@ -147,10 +123,25 @@ class ApiSupportTest {
     }
 
     @Test
-    void anImpersonatedSessionMayWriteWhenTheBlockIsConfiguredOff() {
-        when(settings.blockWritesWhileImpersonating()).thenReturn(false);
-        when(request.getHeader("x-ims-impersonator")).thenReturn("support@adobe.com");
+    void theSudoCookieAloneBlocksWritesAndAllowsSafeReads() {
+        request = request("bob", "HEAD");
+        when(request.getCookie("sling.sudo")).thenReturn(
+                new javax.servlet.http.Cookie("sling.sudo", "true"));
+
+        assertTrue(ApiSupport.requireView(request, context).canView(), "HEAD remains a safe read");
+
+        when(request.getMethod()).thenReturn("OPTIONS");
+        assertTrue(ApiSupport.requireView(request, context).canView(), "OPTIONS remains a safe read");
+
         when(request.getMethod()).thenReturn("POST");
+        ApiException refused = assertThrows(ApiException.class, () -> ApiSupport.requireView(request, context));
+        assertEquals(403, refused.status());
+        assertEquals("IMPERSONATED_WRITE_BLOCKED", refused.code());
+    }
+
+    @Test
+    void aNormalSessionMayWriteWithoutASudoCookie() {
+        request = request("bob", "POST");
 
         assertTrue(ApiSupport.requireView(request, context).canView());
     }

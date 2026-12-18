@@ -112,8 +112,7 @@ class WriteServletsAemContextTest {
         when(console.record(any())).thenAnswer(invocation -> auditAccepted);
         when(console.tierName()).thenReturn("author");
         when(console.environment()).thenReturn(
-                io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of(
-                        "prod", "eu", "Production"));
+                io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of("Production"));
 
         auditService = mock(AuditService.class);
         when(auditService.purge(any(Integer.class).intValue(), any()))

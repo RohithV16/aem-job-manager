@@ -152,17 +152,13 @@ public class MetaModel {
             elevationBody.put("ticketPattern", ticketPattern == null ? null : ticketPattern.pattern());
             body.put("elevation", elevationBody);
             // F7.5: the console can render the impersonation banner for the whole session from this
-            // block, and the IMS binding is reported whether or not it is enforced.
+            // block.
             io.github.rohithv16.aem.jobmanager.security.Identity requestIdentity =
                     io.github.rohithv16.aem.jobmanager.security.Identity.resolve(request, settings);
             body.put("impersonation", requestIdentity.describe());
-            body.put("ims", io.github.rohithv16.aem.jobmanager.security.Identity.bindingReport(
-                    requestIdentity, settings));
             body.put("runModes", runModes());
             EnvironmentIdentity.Identity identity = environment.current();
             Map<String, Object> environmentBody = new LinkedHashMap<>();
-            environmentBody.put("id", identity.id());
-            environmentBody.put("region", identity.region());
             environmentBody.put("label", identity.label());
             environmentBody.put("configured", identity.configured());
             environmentBody.put("unresolved", identity.unresolved());
@@ -184,7 +180,6 @@ public class MetaModel {
             relayBody.put("notifySuccesses", settings.relayNotifySuccesses());
             relayBody.put("successCron", settings.relaySuccessCron());
             relayBody.put("successCronValid", settings.relaySuccessCronValid());
-            relayBody.put("emailAttachLogs", settings.relayEmailAttachLogs());
             body.put("relay", relayBody);
             response.setStatus(200);
             data = body;

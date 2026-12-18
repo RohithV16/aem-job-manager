@@ -2,10 +2,11 @@
 
 Roles come from AEM group membership on the **request** resource resolver. There is no
 service-resolver shortcut for user-facing reads or writes. Impersonation is recorded explicitly:
-when the IMS impersonator header is present, every audit row carries `authenticatedAs` (the
+when the `x-ims-impersonator` header is present, every audit row carries `authenticatedAs` (the
 credential), `effectiveUser` (the resolver identity) and an `actor` of
-`<impersonator> as <effectiveUser>`. `blockWritesWhileImpersonating` (annotation default `false`,
-but shipped `config.author` sets `true`) makes an impersonated session read-only.
+`<impersonator> as <effectiveUser>`. A session carrying the `sling.sudo` cookie (or the
+impersonator header) is always read-only: writes answer `403 IMPERSONATED_WRITE_BLOCKED`, with no
+OSGi override.
 
 | Capability | Viewer | Operator | Administrator |
 | --- | --- | --- | --- |
@@ -148,17 +149,13 @@ irreversible **for the live repository only**: backup still holds the original, 
 reports `versioned:false` with the reason it checked. Property redaction is covered in
 [audit-trail.md — Property redaction](./audit-trail.md#property-redaction).
 
-## IMS binding and impersonation
+## Impersonation
 
-`allowedImsOrg` (plus optional `allowedEmailDomains`) is fail-closed: with an org configured, a
-mismatched claim is `403 IMS_ORG_DENIED` and a missing claim is `403 IMS_CLAIM_MISSING`.
-`allowImsBypass` is fixed `false` in this build (not an OSGi setting), so there is no bypass switch.
-Empty `allowedImsOrg` is the shipped default and means not enforced.
-
-**Trust boundary:** claims come from fixed request headers (`x-ims-org`, `x-ims-email`,
-`x-ims-impersonator`). That is only sound if the edge strips client-supplied copies; a request
-reaching AEM directly can set them. Run behind the dispatcher with those headers cleaned, or leave
-the binding off.
+A present `sling.sudo` cookie marks the session as impersonating; the fixed
+`x-ims-impersonator` header names the impersonator for attribution. Both are treated as
+impersonation mode and an impersonated session may read but cannot perform write actions
+(`403 IMPERSONATED_WRITE_BLOCKED`). The header is only sound if the edge strips client-supplied
+copies; a request reaching AEM directly can set it.
 
 ## Read-only mode and out-of-the-box topics
 

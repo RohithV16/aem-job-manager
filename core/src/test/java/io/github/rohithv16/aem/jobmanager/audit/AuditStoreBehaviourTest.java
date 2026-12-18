@@ -58,7 +58,6 @@ class AuditStoreBehaviourTest {
         when(settings.auditSubservice()).thenReturn("audit");
         when(settings.retentionSubservice()).thenReturn("retention");
         when(settings.auditRetentionDays()).thenReturn(30);
-        when(settings.regionId()).thenReturn("eu");
 
         sinks = mock(AuditSinkService.class);
         when(sinks.jcrEnabled()).thenReturn(true);
@@ -67,7 +66,7 @@ class AuditStoreBehaviourTest {
         metrics = mock(ConsoleMetrics.class);
 
         EnvironmentIdentity environment = mock(EnvironmentIdentity.class);
-        when(environment.current()).thenReturn(EnvironmentIdentity.of("prod", "eu", "Production"));
+        when(environment.current()).thenReturn(EnvironmentIdentity.of("Production"));
 
         context.create().resource("/var", "jcr:primaryType", "sling:Folder");
         context.create().resource("/var/aem-job-manager", "jcr:primaryType", "sling:Folder");

@@ -59,6 +59,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     private static final Logger LOG = LoggerFactory.getLogger(ChatOpsRelayImpl.class);
 
     private static final int MAX_ITEMS = 10;
+    private static final int INLINE_LOG_LINES = 10;
     private static final int MAX_ATTACHMENT_BYTES = 256 * 1024;
 
     @Reference
@@ -421,8 +422,8 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         Targets targets = targets();
         if (targets.none()) {
             return finish(Outcome.NOT_CONFIGURED,
-                    "No notification transport is configured or enabled (no enabled Slack URL, no "
-                            + "enabled Teams URL, and no enabled email recipients).",
+                    "No notification transport is configured (no valid Slack URL, no valid Teams "
+                            + "URL, and no email recipients).",
                     notification, true);
         }
         int remaining = reserveSlot(notification.category());
@@ -532,10 +533,9 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
                 text.append('\n');
             }
         }
-        int inlineLines = settings.relayChatInlineLogLines();
-        if (notification.category() == Category.FAILURE && inlineLines > 0
+        if (notification.category() == Category.FAILURE
                 && !notification.attachments().isEmpty()) {
-            String excerpt = inlineExcerpt(notification.attachments().get(0).content(), inlineLines);
+            String excerpt = inlineExcerpt(notification.attachments().get(0).content(), INLINE_LOG_LINES);
             if (!excerpt.isBlank()) {
                 text.append("Log excerpt (redacted):\n").append(excerpt).append('\n');
             }
@@ -692,8 +692,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             for (String recipient : task.targets().emailRecipients()) {
                 email.addTo(recipient);
             }
-            if (settings.relayEmailAttachLogs()
-                    && task.notification().category() == Category.FAILURE) {
+            if (task.notification().category() == Category.FAILURE) {
                 for (LogAttachment attachment : task.notification().attachments()) {
                     if (attachment == null || attachment.fileName() == null
                             || attachment.content() == null) {
@@ -775,12 +774,9 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     /** Resolves the configured transports. Webhook URLs must be HTTPS; loopback HTTP is test-only. */
     private Targets targets() {
-        String slack = settings.relaySlackEnabled()
-                ? webhook(settings.relaySlackWebhookUrl(), "Slack") : null;
-        String teams = settings.relayTeamsEnabled()
-                ? webhook(settings.relayTeamsWebhookUrl(), "Teams") : null;
-        List<String> recipients = settings.relayEmailEnabled()
-                ? settings.relayEmailRecipients() : List.of();
+        String slack = webhook(settings.relaySlackWebhookUrl(), "Slack");
+        String teams = webhook(settings.relayTeamsWebhookUrl(), "Teams");
+        List<String> recipients = settings.relayEmailRecipients();
         return new Targets(slack, teams, recipients == null ? List.of() : recipients);
     }
 
@@ -1022,18 +1018,12 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     public Map<String, Object> status() {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("enabled", settings.relayEnabled());
-        boolean slackEffective = settings.relaySlackEnabled()
-                && webhook(settings.relaySlackWebhookUrl(), "Slack", false) != null;
-        boolean teamsEffective = settings.relayTeamsEnabled()
-                && webhook(settings.relayTeamsWebhookUrl(), "Teams", false) != null;
-        boolean emailEffective = settings.relayEmailEnabled()
-                && !settings.relayEmailRecipients().isEmpty();
+        boolean slackEffective = webhook(settings.relaySlackWebhookUrl(), "Slack", false) != null;
+        boolean teamsEffective = webhook(settings.relayTeamsWebhookUrl(), "Teams", false) != null;
+        boolean emailEffective = !settings.relayEmailRecipients().isEmpty();
         row.put("slackConfigured", slackEffective);
         row.put("teamsConfigured", teamsEffective);
         row.put("emailConfigured", emailEffective);
-        row.put("slackEnabled", settings.relaySlackEnabled());
-        row.put("teamsEnabled", settings.relayTeamsEnabled());
-        row.put("emailEnabled", settings.relayEmailEnabled());
         row.put("emailDefault", true);
         row.put("emailRecipients", settings.relayEmailRecipients().size());
         row.put("notifyFailures", settings.relayNotifyFailures());
@@ -1041,8 +1031,6 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         row.put("notifySuccesses", settings.relayNotifySuccesses());
         row.put("successCron", settings.relaySuccessCron());
         row.put("successCronValid", settings.relaySuccessCronValid());
-        row.put("emailAttachLogs", settings.relayEmailAttachLogs());
-        row.put("chatInlineLogLines", settings.relayChatInlineLogLines());
         row.put("posted", posted.get());
         row.put("refused", refused.get());
         row.put("failed", failed.get());

@@ -95,7 +95,7 @@ What each part is for:
   `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` on every response,
   including errors.
 - `ApiSupport.requireView(request, context)` — never call `context.capabilities(...)` or
-  `RoleResolver` directly. `requireView` enforces the IMS org binding and role gate in one place.
+  `RoleResolver` directly. `requireView` enforces the impersonation and role gate in one place.
 - Set the HTTP status yourself and use a local `fail(...)` builder for errors: `ApiSupport.writeError`
   is package-private in `api.support`.
 - All `@OSGiService` fields must exist as services. Mark one optional only when a missing service
@@ -149,10 +149,10 @@ Map<String, Object> payload = ApiSupport.readPayload(request);
 ```
 
 1. **View gate — `ApiSupport.requireView(request, context)`.** In order: no user or `anonymous` →
-   `401 AUTHENTICATION_REQUIRED`; `Identity.resolve` + `Identity.bind` against `allowedImsOrg` →
-   `403` with the binding's code; `context.capabilities(resolver)` and `!capabilities.canView()` →
-   `403` naming `viewerGroups`/`operatorGroups`/`adminGroups`; a non-GET while impersonating with
-   `blockWritesWhileImpersonating()` → `403 IMPERSONATED_WRITE_BLOCKED`. Keep the returned capability
+   `401 AUTHENTICATION_REQUIRED`; `Identity.resolve` reads the `sling.sudo` cookie and the
+   impersonator claim; `context.capabilities(resolver)` and `!capabilities.canView()` →
+   `403` naming `viewerGroups`/`operatorGroups`/`adminGroups`; a non-GET/HEAD/OPTIONS while
+   impersonating → `403 IMPERSONATED_WRITE_BLOCKED`. Keep the returned capability
    matrix in a local and pass it to `record(...)`.
 2. **Write tier — `context.requireWriteTier()`.** Throws `403 TIER_READ_ONLY` on a publish instance;
    it runs before CSRF on purpose, so a publish instance never answers "bad CSRF token" for a write

@@ -35,13 +35,13 @@ refusal are documented in
 
 ## Environment identity
 
-`environmentId`, `regionId` and `environmentLabel` label the deployment (for example
-`{ "environmentId": "$[env:AJM_ENVIRONMENT_ID]", "regionId": "$[env:AJM_REGION]" }`); AEM substitutes
-`$[env:...]` at config-install time. A placeholder still literal at runtime is a configuration error:
-one WARN at activation, `/meta` and `/health` report `environment.unresolved=true`, the header shows
-an "environment unresolved" chip, About shows a banner, and readiness reports a FAIL. It is never
-printed as a name; the audit export file name maps it to `unresolved` and limits it to `[A-Za-z0-9._-]`.
-The stamp is injected in `AuditServiceImpl.record()`, so every audit row carries it.
+`environmentLabel` labels the deployment (for example `{ "environmentLabel": "$[env:AJM_ENVIRONMENT_LABEL]" }`);
+AEM substitutes `$[env:...]` at config-install time. A placeholder still literal at runtime is a
+configuration error: one WARN at activation, `/meta` and `/health` report
+`environment.unresolved=true`, the header shows an "environment unresolved" chip, About shows a
+banner, and readiness reports a FAIL. It is never printed as a name; the audit export file name maps
+it to `unresolved` and limits it to `[A-Za-z0-9._-]`. The stamp is injected in
+`AuditServiceImpl.record()`, so every audit row carries it.
 
 ## Deployment topology and the publish tier
 
