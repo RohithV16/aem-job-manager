@@ -7,7 +7,7 @@ import {
   revokeElevation, saveSharedView,
 } from './api/client';
 import type { Job, Meta } from './api/types';
-import { useMeta } from './hooks';
+import { useMeta, usePinnedJobs } from './hooks';
 import { defaultFilters, type Filters } from './lib/urlState';
 import { TABS, useRoute } from './lib/route';
 import { useMotionPreference, type MotionLevel } from './lib/motion';
@@ -34,6 +34,15 @@ import { JobsPage } from './components/JobsPage';
 import { AuditView } from './components/AuditView';
 import { AboutView } from './components/AboutView';
 import { AdminView } from './components/AdminView';
+import { TriggerJobPage } from './components/TriggerJobPage';
+import {
+  initTimezonePreference, readTimezonePreference, writeTimezonePreference,
+  TIMEZONE_KEY, type TimeZonePref,
+} from './lib/timezone';
+import {
+  isPinned, readPins, removePin as removePinEntry, togglePin, writePins,
+  MAX_PINS, type PinEntry,
+} from './lib/pins';
 import { CommandPalette } from './components/CommandPalette';
 import { LiveRegions, useLiveRegion } from './components/LiveRegion';
 import { TOAST_LIMIT, ToastViewport, type ToastMessage, type ToastTone } from './components/Toast';
@@ -84,15 +93,16 @@ export default function App() {
   const { applyView, closeJob, setTab } = router;
   const instanceId = (metaQuery.data as Meta | undefined)?.instanceId;
   /**
-   * Gap #2: the team's shared views, managed from Admin settings, which are admin-only. Disabled
-   * until the instance id is known and for non-admins, so the views endpoint is not queried by
-   * roles that cannot see the Saved views card. A failure is surfaced by the effect below and
+   * Gap #2 (#1): the team's shared views are for every role — the endpoint has always served
+   * any viewer, and gating the query on admin hid team triage views from the operators who need
+   * them most. Only *changing* views is admin-only now (server-enforced in ViewsServlet).
+   * Disabled until the instance id is known. A failure is surfaced by the effect below and
    * degrades to this browser's list — it never blocks the table.
    */
   const sharedViewsQuery = useQuery({
     queryKey: ['views', instanceId],
     queryFn: listSharedViews,
-    enabled: Boolean(instanceId) && isAdmin,
+    enabled: Boolean(instanceId),
     staleTime: 60_000,
     retry: 0,
   });
@@ -174,7 +184,7 @@ export default function App() {
     return () => query.removeEventListener?.('change', apply);
   }, []);
   /** The sidebar's counts come from the list's own facets, so they cannot disagree with it. */
-  const [jobCounts, setJobCounts] = useState({ jobs: 0, scheduled: 0, parked: 0 });
+  const [jobCounts, setJobCounts] = useState({ jobs: 0, parked: 0 });
   /** This browser's saved views, shared by the topbar menu and the palette. */
   const [savedViews, setSavedViews] = useState(() => readSavedViews(instanceId));
   /**
@@ -183,6 +193,28 @@ export default function App() {
    */
   const views = useMemo(() => allViews(savedViews, sharedViews), [savedViews, sharedViews]);
   const [announceChanges, setAnnounceChanges] = useState(() => readAnnounceEnabled(instanceId));
+  /** #5: display zone for absolute times. Module state in lib/timezone drives the formatters. */
+  const [timezone, setTimezone] = useState<TimeZonePref>(() => initTimezonePreference());
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === TIMEZONE_KEY) {
+        const pref = readTimezonePreference();
+        setTimezone(pref);
+        writeTimezonePreference(pref);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  const onTimezone = useCallback((pref: TimeZonePref) => {
+    setTimezone(pref);
+    writeTimezonePreference(pref);
+  }, []);
+  /** #10: this browser's pinned jobs for the sidebar rail. */
+  const [pins, setPins] = useState<PinEntry[]>(() => readPins(instanceId));
+  const pinnedJobs = usePinnedJobs(pins, autoRefresh);
+  /** Template job handed to the Trigger dashboard from a job detail ("same params"). */
+  const [triggerTemplateId, setTriggerTemplateId] = useState<string | null>(null);
   /** M8: the URL as selectable text when neither clipboard path works on this origin. */
   const [copyFallback, setCopyFallback] = useState<string | null>(null);
   /** F3.7: the shell's one polite region and one assertive region. */
@@ -284,7 +316,7 @@ export default function App() {
   const paletteCommands = useMemo<PaletteEntry[]>(() => {
     const commands: PaletteEntry[] = [];
     if (!metaQuery.data) return commands;
-    if (isAdmin) {
+    {
       views.forEach((view) => {
         commands.push({ // NOSONAR
           id: `view:${view.id}`,
@@ -374,6 +406,7 @@ export default function App() {
   useEffect(() => {
     setSavedViews(readSavedViews(instanceId));
     setAnnounceChanges(readAnnounceEnabled(instanceId));
+    setPins(readPins(instanceId));
   }, [instanceId]);
 
   const activeView = useMemo(
@@ -454,6 +487,53 @@ export default function App() {
     writeAnnounceEnabled(instanceId, enabled);
   }, [instanceId]);
 
+  const onTogglePin = useCallback((job: Job) => {
+    setPins((current) => {
+      const wasPinned = isPinned(current, job.id);
+      const next = togglePin(current, { id: job.id, topicLabel: job.topicLabel, state: job.state });
+      if (!wasPinned && next.length === current.length) {
+        notify('warning', 'Pin limit reached', `At most ${MAX_PINS} jobs can be pinned on this browser. Unpin one first.`);
+        return current;
+      }
+      writePins(instanceId, next);
+      notify('success', wasPinned ? 'Job unpinned' : 'Job pinned', job.topicLabel);
+      return next;
+    });
+  }, [instanceId, notify]);
+
+  const onUnpinPin = useCallback((jobId: string) => {
+    setPins((current) => {
+      const next = removePinEntry(current, jobId);
+      writePins(instanceId, next);
+      return next;
+    });
+  }, [instanceId]);
+
+  // #10: a pin whose live state moved on announces once (when the announcer is on) and its
+  // snapshot follows, so the same change is never announced twice.
+  const pinAnnounceSeen = useRef('');
+  useEffect(() => {
+    const signature = pinnedJobs.map((pin) => `${pin.id}:${pin.liveState ?? ''}`).join('|');
+    if (!signature || signature === pinAnnounceSeen.current) return;
+    pinAnnounceSeen.current = signature;
+    let snapshotChanged = false;
+    const next = pins.map((pin) => {
+      const view = pinnedJobs.find((candidate) => candidate.id === pin.id);
+      if (view?.liveState && view.liveState !== pin.state) {
+        snapshotChanged = true;
+        if (announceChanges) {
+          live.announce(`${pin.topicLabel} is now ${view.liveState.toLowerCase()}`);
+        }
+        return { ...pin, state: view.liveState };
+      }
+      return pin;
+    });
+    if (snapshotChanged) {
+      setPins(next);
+      writePins(instanceId, next);
+    }
+  }, [announceChanges, instanceId, pinnedJobs, pins]);
+
   const changeSegment = useCallback((next: Segment) => {
     // A rail item always lands on a list. Selecting Scheduled/Parked/Jobs while a job is open used
     // to move the highlight and nothing else — the detail page kept rendering, so the whole rail
@@ -494,6 +574,24 @@ export default function App() {
 
   const meta = metaQuery.data as Meta;
 
+  // #1: one saved-views wiring for both mounts (Admin card and the Jobs-page bar). The bar
+  // shows built-in + shared views only — personal (legacy, this-browser) views stay in the
+  // palette for one transition release and are not offered as team views. Saving is
+  // admin-only and needs effective write mode, mirroring ViewsServlet.
+  const barViews = views.filter((view) => view.kind !== 'personal');
+  const savedViewsProps = {
+    views: barViews,
+    activeId: activeView?.id ?? null,
+    canSave: Boolean(meta.instanceId) && isAdmin && meta.capabilities.writable === true,
+    currentUserId: meta.user.id,
+    onApply: (view: ViewDef) => {
+      applySavedView(view);
+      changeTab('jobs');
+    },
+    onSave: saveCurrentView,
+    onDelete: deleteView,
+  };
+
   return (
     <>
     <div
@@ -515,6 +613,9 @@ export default function App() {
         onToggle={() => setRailCollapsed((value) => !value)}
         onTab={changeTab}
         onSegment={changeSegment}
+        pins={pinnedJobs}
+        onOpenPin={(id) => router.openJob(id)}
+        onUnpinPin={onUnpinPin}
       />
 
       <div className="ajm-app">
@@ -527,6 +628,19 @@ export default function App() {
         onAutoRefresh={setAutoRefresh}
         theme={theme}
         onTheme={toggleTheme}
+        timezone={timezone}
+        onTimezone={onTimezone}
+        views={barViews}
+        activeViewId={activeView?.id ?? null}
+        canSaveView={savedViewsProps.canSave}
+        currentUserId={meta.user.id}
+        isAdmin={isAdmin}
+        onApplyView={(view) => {
+          applySavedView(view);
+          changeTab('jobs');
+        }}
+        onSaveView={saveCurrentView}
+        onDeleteView={deleteView}
         announceChanges={announceChanges}
         onAnnounceChanges={onAnnounceChanges}
         onRefresh={() => setRefreshSignal((value) => value + 1)}
@@ -559,27 +673,22 @@ export default function App() {
         </div>
       ) : null}
 
-      {activeTab === 'audit' ? <AuditView meta={meta} notify={notify} /> : null}
+      {activeTab === 'audit' ? (
+        <AuditView meta={meta} notify={notify} onOpenJob={(id) => router.openJob(id)} />
+      ) : null}
       {activeTab === 'about' ? <AboutView meta={meta} /> : null}
-      {activeTab === 'admin' ? (
-        <AdminView
+      {activeTab === 'trigger' ? (
+        <TriggerJobPage
           meta={meta}
-          savedViews={{
-            views,
-            activeId: activeView?.id ?? null,
-            canSave: Boolean(meta.instanceId)
-              && (meta.capabilities.role === 'operator' || meta.capabilities.role === 'admin'),
-            currentUserId: meta.user.id,
-            onApply: (view) => {
-              applySavedView(view);
-              changeTab('jobs');
-            },
-            onSave: saveCurrentView,
-            onDelete: deleteView,
-          }}
+          notify={notify}
+          templateJobId={triggerTemplateId}
+          onOpenJob={(id) => router.openJob(id)}
         />
       ) : null}
-      {activeTab === 'jobs' || !['audit', 'about', 'admin'].includes(activeTab) ? (
+      {activeTab === 'admin' ? (
+        <AdminView meta={meta} savedViews={savedViewsProps} />
+      ) : null}
+      {activeTab === 'jobs' ? (
         <JobsPage
           meta={meta}
           filters={filters}
@@ -596,6 +705,12 @@ export default function App() {
           refreshSignal={refreshSignal}
           onStatus={onStatus}
           notify={notify}
+          pins={pins}
+          onTogglePin={onTogglePin}
+          onTriggerSimilar={(id) => {
+            setTriggerTemplateId(id);
+            changeTab('trigger');
+          }}
         />
       ) : null}
       </div>

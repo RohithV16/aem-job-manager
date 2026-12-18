@@ -1,28 +1,90 @@
 import type { Job, JobState } from '../api/types';
+import { getTimezonePreference, onTimezoneChange } from './timezone';
 
-const dateTime = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'medium',
+/**
+ * Formatters are built per preference (local vs UTC, #5) and rebuilt when the preference flips:
+ * `Intl.DateTimeFormat` captures its zone at construction, so a module singleton could never
+ * honour the toggle. Display only — relative times and durations are zone-free by construction.
+ */
+interface ZoneFormatters {
+  pref: 'local' | 'utc';
+  dateTime: Intl.DateTimeFormat;
+  timeOnly: Intl.DateTimeFormat;
+}
+
+let cached: ZoneFormatters | null = null;
+let cachedZoned: { pref: 'local' | 'utc'; format: Intl.DateTimeFormat } | null = null;
+
+function formatters(): ZoneFormatters {
+  const pref = getTimezonePreference();
+  if (cached && cached.pref === pref) return cached;
+  // No `timeZone` key at all for local: some ICU builds reject an explicitly-undefined zone
+  // when combined with other options (observed under vitest/jsdom).
+  const zone = pref === 'utc' ? { timeZone: 'UTC' } : {};
+  cached = {
+    pref,
+    dateTime: new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+      ...zone,
+    }),
+    timeOnly: new Intl.DateTimeFormat(undefined, {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      ...zone,
+    }),
+  };
+  return cached;
+}
+
+function zonedFormatter(): Intl.DateTimeFormat {
+  const pref = getTimezonePreference();
+  if (cachedZoned && cachedZoned.pref === pref) return cachedZoned.format;
+  const zone = pref === 'utc' ? { timeZone: 'UTC' } : {};
+  // Explicit parts, not dateStyle/timeStyle: Intl rejects timeZoneName when a style shortcut
+  // is present ("Invalid option : option").
+  const format = new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZoneName: 'short',
+    ...zone,
+  });
+  cachedZoned = { pref, format };
+  return format;
+}
+
+// A flip in another tab (storage event -> App writes the preference) rebuilds on next read:
+// getTimezonePreference() already changed underneath, and the pref check above catches it.
+onTimezoneChange(() => {
+  cached = null;
+  cachedZoned = null;
 });
 
-const timeOnly = new Intl.DateTimeFormat(undefined, {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-});
+/** Absolute stamp with the zone named — for tooltips, so a screenshot says which zone it was in. */
+export function formatDateZoned(value?: string | number | null): string {
+  if (value === undefined || value === null) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return zonedFormatter().format(date);
+}
 
 export function formatDate(value?: string | number | null): string {
   if (value === undefined || value === null) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return dateTime.format(date);
+  return formatters().dateTime.format(date);
 }
 
 export function formatTime(value?: string | number): string {
   if (value === undefined || value === null) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return timeOnly.format(date);
+  return formatters().timeOnly.format(date);
 }
 
 /**
@@ -49,7 +111,7 @@ export function relativeTime(value?: string | number): string {
   if (abs < 3_600_000) return formatter.format(Math.round(diff / 60_000), 'minute');
   if (abs < 86_400_000) return formatter.format(Math.round(diff / 3_600_000), 'hour');
   if (abs < 2_592_000_000) return formatter.format(Math.round(diff / 86_400_000), 'day');
-  return dateTime.format(date);
+  return formatters().dateTime.format(date);
 }
 
 /**

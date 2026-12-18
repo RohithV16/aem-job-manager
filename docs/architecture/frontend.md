@@ -87,10 +87,13 @@ client-side refinements), and add a control in `Filters.tsx`. `sameFilters` comp
 query, so a new dimension counts as a change automatically.
 
 **View**: built-in presets live in `BUILTIN_VIEWS` (`lib/views.ts`), ids matching the route's
-`VIEW_PATTERN`; `applyViewFilters` keeps the current scope. Personal views are stored under
-`ajm.<instanceId>.views` (cap 12, name cap 40). Saved view id and filters live in
-`aem.jobmanager.view` / `aem.jobmanager.filters`, never in the URL. `ViewBar` and the command palette
-both read `allViews(saved, shared)`. Shared views are under
+`VIEW_PATTERN`; `applyViewFilters` keeps the current scope. Personal views are **retired legacy**
+data under `ajm.<instanceId>.views` (cap 12, name cap 40): they are no longer offered in the Views
+bar (which shows built-ins + shared views only) and remain reachable from the command palette for
+one transition release. Saved view id and filters live in `aem.jobmanager.view` /
+`aem.jobmanager.filters`, never in the URL. `ViewBar` (mounted in the topbar **Views** dropdown
+beside Preferences on every tab, and in the Admin card) and the command palette read
+`allViews(saved, shared)`. Shared views are under
 [Shared views and job links](#shared-views-and-job-links).
 
 **Tab**: add the id to `TABS` in `lib/route.ts`; the `readTab()` whitelist in `lib/urlState.ts`;
@@ -105,11 +108,12 @@ local state in `JobDetailPage.tsx`.
 | --- | --- | --- |
 | `aem.jobmanager.filters` | `{ v: 1, value: <Filters> }` | `lib/urlState.ts` via `lib/storage.ts` |
 | `aem.jobmanager.view` | `{ v: 1, value: "<view id>" }` | `lib/route.ts` via `lib/storage.ts` |
-| `aem.jobmanager.tab` | `{ v: 1, value: "jobs" \| "audit" \| "about" \| "admin" }` | `lib/urlState.ts` via `lib/storage.ts` |
+| `aem.jobmanager.tab` | `{ v: 1, value: "jobs" \| "trigger" \| "audit" \| "about" \| "admin" }` | `lib/urlState.ts` via `lib/storage.ts` |
 | `aem.jobmanager.theme` | `{ v: 1, value: "light" \| "dark" }` — explicit override only | `lib/theme.ts` |
+| `aem.jobmanager.timezone` | `{ v: 1, value: "local" \| "utc" }` — display-only preference (#5) | `lib/timezone.ts` via `lib/storage.ts` |
 | `spectrumTheme` | Spectrum's own JSON, e.g. `{"3782162603":"darkest"}` | AEM / Spectrum (read-only), `lib/theme.ts` |
 | `aem.jobmanager.refresh` | plain integer seconds | `App.tsx` via `readRaw`/`writeRaw` |
-| `ajm.<instanceId>.views` / `.columns` / `.density` / `.announce` | JSON array / JSON array / `comfortable`\|`compact` / `on`\|`off` | `lib/views.ts`, `lib/columns.ts`, `lib/announce.ts` |
+| `ajm.<instanceId>.views` / `.columns` / `.density` / `.announce` / `.pins` | JSON array / JSON array / `comfortable`\|`compact` / `on`\|`off` / JSON array (cap 20) | `lib/views.ts` (legacy), `lib/columns.ts`, `lib/announce.ts`, `lib/pins.ts` |
 
 - **The `{v, value}` envelope belongs to `lib/storage.ts`** (`STORAGE_VERSION = 1`); a different
   version is ignored, not half-read.
@@ -170,8 +174,8 @@ phone breakpoint at 720 px keeps the same layouts in a narrower column.
   made card rows overlap.
 - **Secondary tables:** below 1020 px the audit trail hides its header and lays each record out as
   a three-line grid (time/action/outcome/duration, actor/job/request, message); at 620 px it stacks
-  into two columns. Scheduled and parked compress their four tracks for portrait tablets and become
-  cards at 620 px.
+  into two columns. Parked compresses its four tracks for portrait tablets and becomes
+  cards at 620 px (the Scheduled segment was removed from the console, #13).
 - **Other surfaces:** About stacks at 820 px, the rail auto-collapses at 900 px, and the job dialog
   is sized to the viewport.
 
@@ -265,8 +269,10 @@ filters internally (not the URL contract), so older saved views still load.
 
 ## Shared views and job links
 
-A team saves a triage view others can use; `/conf/aem-job-manager/views` stores it, and every
-operator on the instance sees it in the view bar and command palette. A link carries only the job id
+A team's triage views are curated by administrators; `/conf/aem-job-manager/views` stores them and
+**every console member** sees and applies the built-ins + shared views from the topbar **Views**
+dropdown beside Preferences (available on every tab) and from the command palette. Only an
+administrator creates, replaces or removes shared views (#1). A link carries only the job id
 (`?job=<id>`, percent-encoded so `+` survives; `/` stays readable because Sling job ids are date
 paths), so a shared screen means the same rows and a shared link means exactly one job.
 `serializeRoute` rewrites only console-owned parameters, so `?mock=1` survives.
@@ -274,13 +280,14 @@ paths), so a shared screen means the same rows and a shared link means exactly o
 | Kind | Stored | Who sees it | Editable |
 | --- | --- | --- | --- |
 | Built-in (`needs-triage`, `running-now`, `todays-failures`) | Code (`ui.frontend/src/lib/views.ts`) | Everyone | No |
-| Shared | `/conf/aem-job-manager/views/<id>` | Everyone on the instance | Operator+ (own), admin (any) |
-| Personal | `localStorage` under `ajm.<instanceId>.views` | That browser | The operator (delete; **Save view** writes a shared view) |
+| Shared | `/conf/aem-job-manager/views/<id>` | Everyone on the instance | **Admin only** (create/replace/remove) |
+| Personal (retired legacy) | `localStorage` under `ajm.<instanceId>.views` | That browser; palette only for one transition release | None (no bar entry) |
 
 The bar labels "shared" vs "this browser"; a personal view whose name is taken by a shared one is
-shown once (the shared record). `ViewBar` mounts only inside Admin settings (`AdminView`); non-admin
-roles neither see the control nor query the views endpoint. Built-in presets keep the current scope
-and topics; saved views restore every dimension they were saved with.
+shown once (the shared record). `ViewBar` mounts in the topbar Views dropdown (all roles, apply-only
+for non-admins with the save control disabled and no delete) and in Admin settings (`AdminView`).
+Non-admins never see save/delete as usable; the servlet refuses `ROLE_TOO_LOW` regardless. Built-in
+presets keep the current scope and topics; saved views restore every dimension they were saved with.
 
 A shared record stores `name`, `filters` (JSON string, max 4096 chars), `createdBy` and `savedAt`;
 `id` is a slug (`^[a-z0-9][a-z0-9-]{0,31}$`, unique against built-ins and existing views, name
@@ -291,15 +298,63 @@ viewer reads it via the read service user's `jcr:read` on `/conf/aem-job-manager
 The endpoint is the `ApiResources.VIEWS` resource type
 (`aem-job-manager/components/api/views`) with `sling.servlet.extensions=json`, so the client calls
 `…/api/views.json` (a 404 on the bare path is expected). Full method/error contract:
-[api.md — Shared views](../reference/api.md). In short: `GET` any viewer; `POST` upsert requires
-operator role plus effective write mode (`403 READ_ONLY`), `400 VIEW_TOO_LARGE` above 4096 chars,
-audited `VIEW_SAVE`; `DELETE` by creator or admin requires effective write mode, audited
-`VIEW_DELETE`; unsafe ids are `400 VIEW_ID_INVALID`, bad names `400 VIEW_NAME_INVALID`, unwritable
-stores `503 VIEW_STORE_UNAVAILABLE`. A viewer may use a shared view but not create one; replacing
-another operator's view is admin-only and keeps the original `createdBy`.
+[api.md — Shared views](../reference/api.md). In short: `GET` any viewer; `POST` upsert and
+`DELETE` require the administrator role plus effective write mode (`403 ROLE_TOO_LOW` for
+operators/viewers, `403 READ_ONLY` in read-only mode), `400 VIEW_TOO_LARGE` above 4096 chars;
+audited `VIEW_SAVE` / `VIEW_DELETE` INTENT-first; unsafe ids are `400 VIEW_ID_INVALID`, bad names
+`400 VIEW_NAME_INVALID`, unwritable stores `503 VIEW_STORE_UNAVAILABLE`. An administrator may
+replace any view and the original `createdBy` is preserved.
 
 If the endpoint fails, the console keeps the personal list and shows a toast; it does not block the
 jobs list or pretend shared views are empty, and a failed save is not queued. A shared view is
 per-instance and respects each recipient's role/topic scope; filters are shared, permissions are not.
 Covered by `route.test.ts`, `views.test.ts`, `viewBar.test.tsx`, `SharedViewStoreImplTest` and
 `ViewsServletAemContextTest`.
+
+## Trigger dashboard and the removed scheduling UI (#13)
+
+The **Trigger job** page is a top-level tab (`TABS` includes `trigger`) pinned in the sidebar rail
+directly under Jobs; it is a standalone `<main>` (`components/TriggerJobPage.tsx`) and is never
+rendered inside `JobDetailPage` (page or popup). The operator picks a catalog topic (filtered to
+`topicPrefixes`), optionally loads a template by job id or from a detail's "Trigger new job with
+same params" handoff, edits typed parameter rows (text/number/boolean) and submits with a reason.
+Changing the topic auto-prefills the last successful job on that topic when the form is clean
+(empty, or untouched template rows); with typed edits it shows an explicit Replace mine / Keep mine
+prompt instead and never overwrites them. Template values are redacted/truncated by the server
+(same `JobMapper` rules as job detail); untouched rows are not submitted — only edits travel as
+overrides, with removed template rows in `removeKeys`, and the server merges against raw values.
+Permission refusal reasons disable the whole form (viewer → role; read-only → mode). The page never
+schedules anything.
+
+Scheduling was removed from the console in the same change: `SCHEDULE` is not in `JOB_ACTIONS` and
+`JobsPage` no longer renders the Scheduled segment (the sidebar rail is Jobs / Trigger job /
+[Parked]). The backend `SCHEDULE` action, `scheduled.model.json` and `POST /api/scheduled` cancel
+remain for API compatibility; the console no longer surfaces them. `hooks.ts` still exports
+`useScheduled`/`useCancelSchedule` for that retained surface and tests.
+
+## Pins, time zone, sorting and other console affordances
+
+- **Pins (#10):** this browser's watch list (`lib/pins.ts`, `ajm.<instanceId>.pins`, cap 20). The
+  pin toggle is on the job detail; `usePinnedJobs` resolves live state sharing the `['job', id]`
+  query and polling only while non-terminal with auto-refresh on. The sidebar renders a Pinned
+  section with open/unpin controls; a state change updates the snapshot and announces through the
+  live region when announcements are enabled.
+- **Time zone (#5):** Preferences has a Local/UTC select (`lib/timezone.ts`); `lib/format.ts`
+  caches `Intl.DateTimeFormat` per preference (UTC or browser local) and formats absolute stamps
+  only. `datetime-local` inputs and `AuditView`'s local calendar dates are unchanged.
+  `formatDateZoned` supplies a zone-named tooltip stamp.
+- **Sortable headers (#4):** only the columns with a server sort key (Created, Status, Topic,
+  Duration) render a header button; they write the same `filters.sort/order` as the Sort select and
+  set `aria-sort` on the active header. The header div stays the drag-reorder handle (the button
+  stops `mousedown`). Non-sortable columns stay inert.
+- **Triage views (#1):** team views apply for all roles from the topbar Views dropdown; save/delete
+  are admin-only. The chip bar above the KPI strip was removed.
+- **Jobs CSV (#2):** Export CSV in the jobs list header calls `…/api/list.csv` with the same filter
+  query; over `limits.maxExportRows` it confirms with the returned/available numbers before
+  downloading the server-truncated file.
+- **Audit (#3a):** job id links open `?job=`; request id has a copy control; exact Job id /
+  Request id inputs and Today / Last 24 hours / Last 7 days / My actions presets set the existing
+  filters; the CSV URL carries the same params.
+- **Notifications (#11a):** the Admin Notifications card renders `meta.relay` (channels configured,
+  switches, cron validity, per-instance counters and last outcome; absent on older servers →
+  "not reported"); no URLs or recipients are ever shown.

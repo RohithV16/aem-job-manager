@@ -34,6 +34,8 @@ public final class ApiResources {
     public static final String ATTESTATION = BASE + "/attestation";
     /** Gap #2: team-wide saved views. GET lists, POST saves, DELETE removes. */
     public static final String VIEWS = BASE + "/views";
+    /** Trigger dashboard: GET reads a template job's display payload, POST creates a job now. */
+    public static final String TRIGGER = BASE + "/trigger";
 
     private ApiResources() {
     }

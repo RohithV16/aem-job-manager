@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, CalendarClock, ChevronDown, Copy, Download, RefreshCcw, RotateCcw, Square, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CalendarClock, ChevronDown, Copy, Download, Pin, PinOff, Play, RefreshCcw, RotateCcw, Square, Trash2 } from 'lucide-react';
 import type { ActionReason, Capabilities, Job, JobActionName, Phase } from '../api/types';
 import { formatDate, formatDuration, shortId, stateLabel } from '../lib/format';
 import { JOB_LIST_TITLE, jobDocumentTitle } from '../lib/route';
@@ -128,6 +128,10 @@ export function JobDetailPage({
   onAction,
   onRefresh,
   onNotify,
+  pinned = false,
+  onTogglePin,
+  onTriggerSimilar,
+  onShowTopicJobs,
   embedded = false,
 }: {
   /** The id from the route (`?job=`); shown when the job cannot be resolved. */
@@ -146,6 +150,13 @@ export function JobDetailPage({
   onAction: (job: Job, action: Action) => void;
   onRefresh: () => void;
   onNotify: (tone: 'success' | 'error' | 'info', title: string, detail?: string) => void;
+  /** #10: whether this job is pinned on this browser, and the toggle for it. */
+  pinned?: boolean;
+  onTogglePin?: (job: Job) => void;
+  /** #13: leave for the Trigger dashboard prefilled from this job's parameters. */
+  onTriggerSimilar?: (jobId: string) => void;
+  /** #6a: land on the list filtered to this job's topic (optionally only its successes). */
+  onShowTopicJobs?: (topic: string, succeededOnly: boolean) => void;
   /**
    * Rendered inside the popup rather than as the route's page. A `<main>` cannot be nested in the
    * list's `<main>`, and there is already a page landmark on screen.
@@ -230,7 +241,8 @@ export function JobDetailPage({
         return { action: next, reason, text: refusalText(job, next, reason) };
       })
     : [];
-  const hiddenCount = overflowActions.length + refusals.length;
+  const hiddenCount = overflowActions.length + refusals.length
+    + (onTriggerSimilar && job ? 1 : 0);
   // Every verb refused for the same single cause; the bar can then name the cause instead of
   // making the operator open the menu to discover it.
   const readOnlyOnly = refusals.length > 0 && refusals.every((item) => item.reason === 'READ_ONLY');
@@ -271,6 +283,18 @@ export function JobDetailPage({
               {noticeText(readOnlyOnly)}
             </span>
           ) : null}
+          {job && onTogglePin ? (
+            <button
+              type="button"
+              className="ajm-icon-button"
+              aria-pressed={pinned}
+              aria-label={pinned ? `Unpin ${job.topicLabel}` : `Pin ${job.topicLabel}`}
+              title={pinned ? 'Unpin this job (this browser)' : 'Pin this job (this browser)'}
+              onClick={() => onTogglePin(job)}
+            >
+              {pinned ? <PinOff size={15} aria-hidden /> : <Pin size={15} aria-hidden />}
+            </button>
+          ) : null}
           <button
             type="button"
             className={`ajm-icon-button${loading ? ' ajm-icon-button--spin' : ''}`}
@@ -304,6 +328,17 @@ export function JobDetailPage({
               </summary>
               <div className="ajm-menu__body ajm-jobdetail__more-body">
                 <div className="ajm-jobdetail__more-body-actions">
+                  {job && onTriggerSimilar ? (
+                    <button
+                      type="button"
+                      className="ajm-button ajm-button--ghost"
+                      data-action="TRIGGER_SIMILAR"
+                      title="Open the Trigger dashboard with this job's parameters"
+                      onClick={() => onTriggerSimilar(job.id)}
+                    >
+                      <Play size={14} aria-hidden /> Trigger new job with same params
+                    </button>
+                  ) : null}
                   {overflowActions.map((next) => {
                     const Icon = ACTION_ICON[next];
                     return (
@@ -636,6 +671,28 @@ export function JobDetailPage({
                 <>
                   <h2>Result</h2>
                   <p className="ajm-jobdetail__result">{job.resultMessage}</p>
+                </>
+              ) : null}
+              {onShowTopicJobs && job.topic ? (
+                <>
+                  <h2>Related</h2>
+                  <div className="ajm-jobdetail__related">
+                    <button
+                      type="button"
+                      className="ajm-link"
+                      onClick={() => onShowTopicJobs(job.topic, false)}
+                    >
+                      Recent jobs on this topic
+                    </button>
+                    <button
+                      type="button"
+                      className="ajm-link"
+                      onClick={() => onShowTopicJobs(job.topic, true)}
+                    >
+                      Last successful run on this topic
+                    </button>
+                    <p className="ajm-muted">Within the retained history window.</p>
+                  </div>
                 </>
               ) : null}
             </aside>

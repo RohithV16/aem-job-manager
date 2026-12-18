@@ -19,8 +19,9 @@ vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClient
 
 import {
   ApiError, deleteSharedView, fetchAudit, fetchHealth, fetchJob, fetchJobs, fetchMeta, fetchQueue, fetchQuarantine,
-  fetchScheduled, fetchStats, grantElevation, listSharedViews, revokeElevation, saveSharedView,
+  fetchScheduled, fetchStats, fetchTriggerTemplate, grantElevation, listSharedViews, revokeElevation, saveSharedView,
 } from '../api/client';
+import { TIMEZONE_KEY } from '../lib/timezone';
 
 
 const summary: Summary = { total: 2, active: 1, queued: 0, succeeded: 0, failed: 1, stopped: 0 };
@@ -395,7 +396,10 @@ describe('shared view deletion and save failures', () => {
 
     openAdmin();
     await screen.findByRole('heading', { name: 'Admin' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete view Team view' }));
+    // The Views bar mounts in both the topbar dropdown and the Admin card; the Admin card is the
+    // one this test drives (the topbar duplicate is the same wiring).
+    const admin = screen.getByRole('main');
+    fireEvent.click(await within(admin).findByRole('button', { name: 'Delete view Team view' }));
 
     await waitFor(() => expect(vi.mocked(deleteSharedView)).toHaveBeenCalledWith('team-view'));
     expect(await screen.findByText('View deleted')).toBeInTheDocument();
@@ -410,15 +414,19 @@ describe('shared view deletion and save failures', () => {
 
     openAdmin();
     await screen.findByRole('heading', { name: 'Admin' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete view Team view' }));
+    const admin = screen.getByRole('main');
+    fireEvent.click(await within(admin).findByRole('button', { name: 'Delete view Team view' }));
 
     expect(await screen.findByText('The view was not deleted')).toBeInTheDocument();
     expect(screen.getByText('Only the creator may delete it.')).toBeInTheDocument();
     // The view is still there: a failed delete must not clear it from the bar.
-    expect(screen.getByRole('button', { name: 'Delete view Team view' })).toBeInTheDocument();
+    expect(within(admin).getByRole('button', { name: 'Delete view Team view' })).toBeInTheDocument();
   });
 
-  it('deletes a personal view from this browser only', async () => {
+  it('does not offer retired personal views in the team Views bar', async () => {
+    // #1: personal views are legacy localStorage data; the bar now shows only built-ins + shared.
+    // They stay reachable in the palette for one transition release, but the team bar never
+    // pretends a browser-local view belongs to the team.
     window.localStorage.setItem('ajm.test-instance.views', JSON.stringify([{
       id: 'my-desk', name: 'My desk', savedAt: 1, filters: { ...defaultFilters, q: 'import' },
     }]));
@@ -427,11 +435,10 @@ describe('shared view deletion and save failures', () => {
 
     openAdmin();
     await screen.findByRole('heading', { name: 'Admin' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete view My desk' }));
-
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete view My desk' })).toBeNull());
+    const admin = screen.getByRole('main');
+    expect(within(admin).queryByRole('button', { name: 'My desk' })).toBeNull();
+    expect(within(admin).queryByRole('button', { name: 'Delete view My desk' })).toBeNull();
     expect(vi.mocked(deleteSharedView)).not.toHaveBeenCalled();
-    expect(window.localStorage.getItem('ajm.test-instance.views')).not.toContain('My desk');
   });
 
   it('keeps the save form open with the server’s refusal when the shared store refuses', async () => {
@@ -441,7 +448,7 @@ describe('shared view deletion and save failures', () => {
 
     openAdmin();
     await screen.findByRole('heading', { name: 'Admin' });
-    fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: /Save view/ }));
     fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Fresh look' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -464,7 +471,7 @@ describe('shared view deletion and save failures', () => {
 
     openAdmin();
     await screen.findByRole('heading', { name: 'Admin' });
-    fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: /Save view/ }));
     fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Huge' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -835,7 +842,7 @@ describe('the command palette’s commands', () => {
     // Saving posts the team view; Admin settings and the palette re-read the server's answer.
     openAdmin();
     await screen.findByRole('heading', { name: 'Admin' });
-    fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: /Save view/ }));
     fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Fresh look' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -857,10 +864,10 @@ describe('the command palette’s commands', () => {
     renderShell();
     await jobsReady();
 
-    // Degrade, don't block: the personal view is still offered and the failure is named once.
-    openAdmin();
-    await screen.findByRole('heading', { name: 'Admin' });
-    expect(await screen.findByRole('button', { name: 'Vendor incident' })).toBeInTheDocument();
+    // Degrade, don't block: the legacy personal view stays reachable from the palette (one
+    // transition release) and the failure is named once. It is not offered as a team view.
+    const dialog = await openPalette();
+    expect(await within(dialog).findByRole('option', { name: /View · Vendor incident/ })).toBeInTheDocument();
     const toast = await screen.findByText('Shared views are unavailable');
     expect(toast).toBeInTheDocument();
     expect(screen.getByText(/The views store is down\./)).toBeInTheDocument();
@@ -892,17 +899,18 @@ describe('the rail from a full job page', () => {
    * else — the detail kept rendering, so every icon in the sidebar looked dead. A nav item has to
    * land on a list.
    */
-  it('leaves the open job when a segment is chosen', async () => {
+  it('leaves the open job when another rail destination is chosen', async () => {
     window.history.replaceState(null, '', '/?job=job-1');
     renderShell();
     expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Scheduled/ }));
+    // The Trigger job page is the rail destination under Jobs now that Scheduled is gone (#13).
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger job' }));
 
     await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeNull());
     expect(window.location.search).toBe('');
-    // ...and the segment you asked for is the one shown, not the one you left.
-    expect(screen.getByRole('button', { name: /^Scheduled/ })).toHaveAttribute('aria-current', 'page');
+    // ...and the destination you asked for is the one shown, not the one you left.
+    expect(screen.getByRole('button', { name: 'Trigger job' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('returns to the list when the segment you are already on is chosen', async () => {
@@ -915,5 +923,127 @@ describe('the rail from a full job page', () => {
 
     await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeNull());
     expect(window.location.search).toBe('');
+  });
+});
+
+describe('the refinements wired through the shell (#1/#5/#6a/#10/#13)', () => {
+  it('flips the display time-zone preference, persists it and follows another tab', async () => {
+    renderShell();
+    await jobsReady();
+    const prefs = document.querySelector('.ajm-menu__summary[aria-label="Preferences"]') as HTMLElement;
+    fireEvent.click(prefs);
+    const select = screen.getByLabelText('Time zone for displayed times') as HTMLSelectElement;
+    expect(select.value).toBe('local');
+    fireEvent.change(select, { target: { value: 'utc' } });
+    expect(window.localStorage.getItem(TIMEZONE_KEY)).toContain('utc');
+
+    // Another tab rewrote the preference: the storage event syncs this tab without a reload.
+    window.localStorage.setItem(TIMEZONE_KEY, JSON.stringify({ v: 1, value: 'local' }));
+    fireEvent(window, new StorageEvent('storage', { key: TIMEZONE_KEY }));
+    await waitFor(() => expect(select.value).toBe('local'));
+  });
+
+  it('pins and unpins a job from its full page and the rail Pinned section follows', async () => {
+    window.history.replaceState(null, '', '/?job=job-1');
+    renderShell();
+    await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Payments Import 1' }));
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem('ajm.test-instance.pins') ?? '[]'))
+      .toHaveLength(1));
+    expect(await screen.findByText('Job pinned')).toBeInTheDocument();
+    const pins = await screen.findByRole('navigation', { name: 'Pinned jobs' });
+    expect(within(pins).getByRole('button', { name: 'Payments Import 1, FAILED' })).toBeInTheDocument();
+
+    // Opening from the pin keeps the same job on screen; unpinning removes the section entry.
+    fireEvent.click(within(pins).getByRole('button', { name: 'Payments Import 1, FAILED' }));
+    fireEvent.click(within(pins).getByRole('button', { name: 'Unpin Payments Import 1' }));
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Pinned jobs' })).toBeNull());
+    expect(JSON.parse(window.localStorage.getItem('ajm.test-instance.pins') ?? '[]')).toEqual([]);
+  });
+
+  it('refuses a new pin with a warning when this browser already holds the maximum', async () => {
+    window.localStorage.setItem('ajm.test-instance.pins', JSON.stringify(
+      Array.from({ length: 20 }, (_, index) => ({
+        id: `old-pin-${index}`, topicLabel: `Old ${index}`, state: 'FAILED',
+      })),
+    ));
+    window.history.replaceState(null, '', '/?job=job-1');
+    renderShell();
+    await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Payments Import 1' }));
+    expect(await screen.findByText('Pin limit reached')).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem('ajm.test-instance.pins') ?? '[]')).toHaveLength(20);
+  });
+
+  it('updates a pin snapshot and announces when the pinned job moves state on refresh', async () => {
+    window.history.replaceState(null, '', '/?job=job-1');
+    renderShell();
+    await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Payments Import 1' }));
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem('ajm.test-instance.pins') ?? '[]'))
+      .toHaveLength(1));
+
+    // The shared ['job','job-1'] query now reports the job as active again; Refresh job refetches it.
+    vi.mocked(fetchJob).mockImplementation(async (id: string) => {
+      const found = jobs.find((candidate) => candidate.id === id);
+      if (!found) throw new Error('Job not found');
+      return id === 'job-1' ? job(1, { state: 'ACTIVE', terminal: false, slingState: 'ACTIVE' }) : found;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh job' }));
+
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem('ajm.test-instance.pins') ?? '[]')[0].state)
+      .toBe('ACTIVE'));
+  });
+
+  it('opens the Trigger page prefilled from the job detail "Trigger new job with same params"', async () => {
+    vi.mocked(fetchTriggerTemplate).mockResolvedValue({
+      jobId: 'job-1', topic: 'com/acme/payments/import', omitted: false, entries: [],
+    });
+    window.history.replaceState(null, '', '/?job=job-1');
+    renderShell();
+    await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' });
+
+    const more = document.querySelector('.ajm-jobdetail__more') as HTMLDetailsElement;
+    expect(more).not.toBeNull();
+    more.open = true;
+    fireEvent.click(within(more).getByRole('button', { name: /Trigger new job with same params/ }));
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trigger job' })).toBeInTheDocument();
+    await waitFor(() => expect(fetchTriggerTemplate).toHaveBeenCalledWith('job-1'));
+  });
+
+  it('opens a job from an audit row link, and applies a topbar view from another tab', async () => {
+    vi.mocked(fetchAudit).mockResolvedValue({
+      records: [{
+        id: 'audit-1', created: Date.now() - 60_000, action: 'STOP', actor: 'admin', role: 'admin',
+        jobId: 'job-1', topic: 'com/acme/payments/import', outcome: 'STOPPED', message: 'Stopped.',
+        durationMs: 12, metadata: { requestId: 'req-1' },
+      }],
+      total: 1,
+      truncated: false,
+    });
+    renderShell();
+    await jobsReady();
+
+    // Topbar views work from the Jobs tab: applying Running now runs the filtered list query.
+    const topbar = document.querySelector('.ajm-topbar') as HTMLElement;
+    fireEvent.click(within(topbar).getByRole('button', { name: 'Running now' }));
+    await waitFor(() => expect(vi.mocked(fetchJobs).mock.calls.at(-1)?.[0].states)
+      .toEqual(['ACTIVE', 'QUEUED']));
+    // The view chip names the applied view and its clear control resets the filters (#1).
+    fireEvent.click(screen.getByRole('button', { name: /Clear view Running now/ }));
+
+    // The Views menu follows onto Audit; there the audit row's job id opens the job detail.
+    fireEvent.click(screen.getByRole('button', { name: 'Audit' }));
+    await screen.findByRole('heading', { name: 'Audit trail' });
+    expect(document.querySelector('.ajm-topbar .ajm-menu__summary[aria-label="Views"]')).not.toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open job job-1' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeInTheDocument();
+
+    // The sidebar can collapse from the toggle (its inline handler runs through App).
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(document.querySelector('.ajm-rail')).toHaveClass('ajm-rail--collapsed');
   });
 });

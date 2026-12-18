@@ -146,10 +146,14 @@ function renderAbout(metaProp: Meta = meta()) {
   );
 }
 
-function renderAudit(metaProp: Meta = meta()) {
+function renderAudit(metaProp: Meta = meta(), onOpenJob?: (id: string) => void) {
   return render(
     <QueryClientProvider client={client}>
-      <AuditView meta={metaProp} notify={(tone, title, detail) => notified.push({ tone, title, detail })} />
+      <AuditView
+        meta={metaProp}
+        notify={(tone, title, detail) => notified.push({ tone, title, detail })}
+        onOpenJob={onOpenJob}
+      />
     </QueryClientProvider>,
   );
 }
@@ -426,5 +430,82 @@ describe('Audit: the trail itself', () => {
       tone: 'error', title: 'Purge failed', detail: 'Purge is disabled here.',
     }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+});
+
+describe('Audit: actionable rows and presets (#3a)', () => {
+  const iso = (date: Date) => {
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${date.getFullYear()}-${month}-${day}`;
+  };
+  const latest = () => vi.mocked(fetchAudit).mock.calls.at(-1)?.[0] as Record<string, unknown>;
+
+  it('sets the date window or actor from the one-click presets', async () => {
+    renderAudit();
+    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
+
+    const today = new Date();
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    await waitFor(() => expect(latest()).toMatchObject({ from: iso(today), to: iso(today) }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Last 24 hours' }));
+    await waitFor(() => expect(latest()).toMatchObject({
+      from: iso(new Date(today.getTime() - 86_400_000)), to: iso(today),
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Last 7 days' }));
+    await waitFor(() => expect(latest()).toMatchObject({
+      from: iso(new Date(today.getTime() - 6 * 86_400_000)), to: iso(today),
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'My actions' }));
+    await waitFor(() => expect(latest()).toMatchObject({ actor: 'admin' }));
+  });
+
+  it('sends exact jobId and requestId filters and keeps the CSV export in step', async () => {
+    renderAudit();
+    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByLabelText('Job id'), { target: { value: 'job-9' } });
+    fireEvent.change(screen.getByLabelText('Request id'), { target: { value: 'req-3' } });
+
+    await waitFor(() => expect(latest()).toMatchObject({ jobId: 'job-9', requestId: 'req-3' }));
+    const href = decodeURIComponent(screen.getByRole('link', { name: /Export CSV/ }).getAttribute('href') ?? '');
+    expect(href).toContain('jobId=job-9');
+    expect(href).toContain('requestId=req-3');
+  });
+
+  it('opens the job from its audit row', async () => {
+    const onOpenJob = vi.fn();
+    renderAudit(meta(), onOpenJob);
+    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open job job-1' }));
+
+    expect(onOpenJob).toHaveBeenCalledWith('job-1');
+  });
+
+  it('copies a request id and reports both clipboard outcomes', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    try {
+      renderAudit();
+      await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Copy request id req-9' }));
+      await waitFor(() => expect(notified).toContainEqual({
+        tone: 'success', title: 'Request id copied', detail: undefined,
+      }));
+      expect(writeText).toHaveBeenCalledWith('req-9');
+
+      writeText.mockRejectedValueOnce(new Error('denied'));
+      fireEvent.click(screen.getByRole('button', { name: 'Copy request id req-9' }));
+      await waitFor(() => expect(notified).toContainEqual({
+        tone: 'error', title: 'Could not copy request id', detail: undefined,
+      }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

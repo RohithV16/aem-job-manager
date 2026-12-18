@@ -218,6 +218,74 @@ export function AdminView({ meta, savedViews }: { meta: Meta; savedViews?: Admin
         </article>
       </section>
 
+      <section className="ajm-card" aria-label="Notifications">
+        <h2>Notifications</h2>
+        {meta.relay ? (
+          <>
+            <dl className="ajm-admin__facts">
+              <dt>Relay</dt>
+              <dd>{meta.relay.enabled ? 'on' : 'off'}</dd>
+              <dt>Slack</dt>
+              <dd>{meta.relay.slack ? 'configured' : 'not configured'}</dd>
+              <dt>Teams</dt>
+              <dd>{meta.relay.teams ? 'configured' : 'not configured'}</dd>
+              <dt>Email</dt>
+              <dd>{meta.relay.email ? 'configured' : 'not configured'}</dd>
+              <dt>Failure alerts</dt>
+              <dd>{meta.relay.notifyFailures === undefined ? '—' : meta.relay.notifyFailures ? 'on' : 'off'}</dd>
+              <dt>Operation alerts</dt>
+              <dd>{meta.relay.notifyOperations === undefined ? '—' : meta.relay.notifyOperations ? 'on' : 'off'}</dd>
+              <dt>Success digest</dt>
+              <dd>
+                {meta.relay.notifySuccesses === undefined
+                  ? '—'
+                  : `${meta.relay.notifySuccesses ? 'on' : 'off'}${meta.relay.successCron ? ` · ${meta.relay.successCron}` : ''}${meta.relay.successCronValid === false ? ' (cron invalid)' : ''}`}
+              </dd>
+              {meta.relay.lastOutcome ? (
+                <>
+                  <dt>Last delivery outcome</dt>
+                  <dd>{meta.relay.lastOutcome}</dd>
+                </>
+              ) : null}
+              {meta.relay.lastErrorAt ? (
+                <>
+                  <dt>Last error at</dt>
+                  <dd>{formatTime(meta.relay.lastErrorAt)}</dd>
+                </>
+              ) : null}
+              {meta.relay.posted !== undefined ? (
+                <>
+                  <dt>Posted / refused / failed</dt>
+                  <dd>{meta.relay.posted} / {meta.relay.refused ?? 0} / {meta.relay.failed ?? 0}</dd>
+                </>
+              ) : null}
+              {meta.relay.sentSlack !== undefined ? (
+                <>
+                  <dt>Sent (Slack / Teams / Email)</dt>
+                  <dd>{meta.relay.sentSlack ?? 0} / {meta.relay.sentTeams ?? 0} / {meta.relay.sentEmail ?? 0}</dd>
+                </>
+              ) : null}
+              {meta.relay.remaining !== undefined ? (
+                <>
+                  <dt>Send cap remaining</dt>
+                  <dd>
+                    {meta.relay.remaining} of {meta.relay.cap ?? '—'}
+                    {meta.relay.failureRemaining !== undefined ? ` · failures ${meta.relay.failureRemaining}` : ''}
+                    {meta.relay.queued !== undefined ? ` · queued ${meta.relay.queued}` : ''}
+                  </dd>
+                </>
+              ) : null}
+            </dl>
+            <p className="ajm-muted">
+              Counts are per instance since it started; they reset on restart and are not cluster
+              totals. No webhook URLs or recipients are shown here.
+            </p>
+          </>
+        ) : (
+          <p className="ajm-muted">Notification status was not reported by this instance.</p>
+        )}
+      </section>
+
       {savedViews ? (
         <section className="ajm-card" aria-label="Saved views">
           <h2>Saved views</h2>

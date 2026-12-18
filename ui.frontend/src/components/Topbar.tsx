@@ -1,5 +1,7 @@
 import { useRef, type ReactNode } from 'react';
-import { ChevronDown, Moon, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Sun, X } from 'lucide-react';
+import { Bookmark, ChevronDown, Moon, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Sun, X } from 'lucide-react';
+import { ViewBar } from './ViewBar';
+import type { ViewDef } from '../lib/views';
 import type { Meta } from '../api/types';
 import { formatTime, relativeTime } from '../lib/format';
 import { readStoredView } from '../lib/route';
@@ -8,6 +10,7 @@ import { useDismissDetails } from '../lib/useDismissDetails';
 import { useMenuPlacement } from '../lib/useMenuPlacement';
 import { useStatus } from '../lib/statusStore';
 import { findView, readSavedViews } from '../lib/views';
+import type { TimeZonePref } from '../lib/timezone';
 
 /**
  * A topbar popover on `<details>`: keyboard-reachable without a focus trap, and Escape or a click
@@ -171,6 +174,16 @@ export function Topbar({
   onAutoRefresh,
   theme,
   onTheme,
+  timezone,
+  onTimezone,
+  views,
+  activeViewId,
+  canSaveView,
+  currentUserId,
+  isAdmin,
+  onApplyView,
+  onSaveView,
+  onDeleteView,
   announceChanges,
   onAnnounceChanges,
   onRefresh,
@@ -187,6 +200,18 @@ export function Topbar({
   onAutoRefresh: (seconds: number) => void;
   theme: 'light' | 'dark';
   onTheme: () => void;
+  /** Display zone for absolute times (#5). Optional so older callers/tests render unchanged. */
+  timezone?: TimeZonePref;
+  onTimezone?: (pref: TimeZonePref) => void;
+  /** Triage views beside Preferences (#1 refinement): offered on every tab; absent = no menu. */
+  views?: ViewDef[];
+  activeViewId?: string | null;
+  canSaveView?: boolean;
+  currentUserId?: string;
+  isAdmin?: boolean;
+  onApplyView?: (view: ViewDef) => void;
+  onSaveView?: (name: string) => string | undefined | Promise<string | undefined>;
+  onDeleteView?: (id: string) => void | Promise<void>;
   announceChanges: boolean;
   onAnnounceChanges: (enabled: boolean) => void;
   onRefresh: () => void;
@@ -254,6 +279,21 @@ export function Topbar({
           preset applied to a list that is not on screen. */}
       {currentTab === 'jobs' && applied ? <ViewChip view={applied} onClear={onClearView} /> : null}
 
+      {onApplyView ? (
+        <Menu label="Views" ariaLabel="Views" icon={<Bookmark size={15} aria-hidden="true" />}>
+          <ViewBar
+            views={views ?? []}
+            activeId={activeViewId ?? null}
+            canSave={canSaveView ?? false}
+            currentUserId={currentUserId}
+            isAdmin={isAdmin ?? false}
+            onApply={onApplyView}
+            onSave={onSaveView ?? (() => undefined)}
+            onDelete={onDeleteView ?? (() => undefined)}
+          />
+        </Menu>
+      ) : null}
+
       <Menu label="Preferences" icon={<SlidersHorizontal size={15} aria-hidden="true" />}>
         <div className="ajm-prefs">
           <div className="ajm-prefs__row">
@@ -266,6 +306,17 @@ export function Topbar({
             >
               {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />} {theme === 'dark' ? 'Light' : 'Dark'}
             </button>
+          </div>
+          <div className="ajm-prefs__row">
+            <span className="ajm-prefs__label">Time zone</span>
+            <select
+              aria-label="Time zone for displayed times"
+              value={timezone ?? 'local'}
+              onChange={(event) => onTimezone?.(event.target.value as TimeZonePref)}
+            >
+              <option value="local">Local</option>
+              <option value="utc">UTC</option>
+            </select>
           </div>
           <div className="ajm-prefs__row">
             <span className="ajm-prefs__label">Auto-refresh</span>

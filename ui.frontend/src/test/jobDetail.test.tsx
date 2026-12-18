@@ -425,9 +425,10 @@ describe('the actions the server allows', () => {
     // the verb, and each one says which verb and why.
     expect(screen.queryByText(/does not allow this action/i)).toBeNull();
     const more = document.querySelector('.ajm-jobdetail__more') as HTMLElement;
-    expect(more).toHaveAttribute('data-blocked-actions', 'STOP,SCHEDULE');
+    // #13: SCHEDULE was removed from the console's actions, so only Stop is refused here.
+    expect(more).toHaveAttribute('data-blocked-actions', 'STOP');
     expect(within(more).getByText(/Stop isn't available — the job has already finished/)).toBeInTheDocument();
-    expect(within(more).getByText(/Schedule isn't available — this job does not offer it/)).toBeInTheDocument();
+    expect(within(more).queryByText(/Schedule/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 
@@ -453,9 +454,9 @@ describe('the actions the server allows', () => {
       capabilities: { ...capabilities, canRetry: false, canRequeue: false, canRemove: false },
     });
     const more = document.querySelector('.ajm-jobdetail__more') as HTMLElement;
-    expect(more).toHaveAttribute('data-blocked-actions', 'STOP,RETRY,REQUEUE,SCHEDULE,REMOVE');
-    expect(within(more).getAllByText(/isn't available/)).toHaveLength(5);
-    expect(within(more).getAllByText(/role is too low/)).toHaveLength(4);
+    expect(more).toHaveAttribute('data-blocked-actions', 'STOP,RETRY,REQUEUE,REMOVE');
+    expect(within(more).getAllByText(/isn't available/)).toHaveLength(4);
+    expect(within(more).getAllByText(/role is too low/)).toHaveLength(3);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
@@ -464,8 +465,8 @@ describe('the actions the server allows', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     // A frozen console is not a role problem: the refusals say read-only, not "your role is too low".
     const more = document.querySelector('.ajm-jobdetail__more') as HTMLElement;
-    // Stop's own reason is the job's state; the four role-gated verbs name the frozen console.
-    expect(within(more).getAllByText(/console is in read-only mode/)).toHaveLength(4);
+    // Stop's own reason is the job's state; the three role-gated verbs name the frozen console.
+    expect(within(more).getAllByText(/console is in read-only mode/)).toHaveLength(3);
     expect(within(more).queryByText(/role is too low/)).toBeNull();
     // Stop is still refused by the job's state, so the bar names no single cause.
     expect(screen.getByText('No actions available for this job')).toBeInTheDocument();
@@ -491,6 +492,40 @@ describe('the actions the server allows', () => {
       expect(within(more).getByText(new RegExp(`Stop isn't available — ${clause}`)), reason).toBeInTheDocument();
       unmount();
     }
+  });
+
+  it('offers pin, trigger-similar and related-topic actions (#6a/#10/#13)', () => {
+    const onTogglePin = vi.fn();
+    const onTriggerSimilar = vi.fn();
+    const onShowTopicJobs = vi.fn();
+    const { unmount } = renderDetail({ onTogglePin, onTriggerSimilar, onShowTopicJobs, pinned: false });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Payments Import' }));
+    expect(onTogglePin).toHaveBeenCalledWith(expect.objectContaining({ id: '2026/12/11/job-import-1' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Trigger new job with same params/ }));
+    expect(onTriggerSimilar).toHaveBeenCalledWith('2026/12/11/job-import-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recent jobs on this topic' }));
+    expect(onShowTopicJobs).toHaveBeenCalledWith('com/acme/payments/import', false);
+    fireEvent.click(screen.getByRole('button', { name: 'Last successful run on this topic' }));
+    expect(onShowTopicJobs).toHaveBeenLastCalledWith('com/acme/payments/import', true);
+    unmount();
+
+    // Already pinned: the control is the unpin affordance and still reports through the same prop.
+    renderDetail({ onTogglePin, pinned: true });
+    const unpin = screen.getByRole('button', { name: 'Unpin Payments Import' });
+    fireEvent.click(unpin);
+    expect(onTogglePin).toHaveBeenCalledTimes(2);
+  });
+
+  it('names an unnamed phase by its step number', () => {
+    renderDetail({
+      job: job({
+        phases: [{ number: 3, message: '', detail: '', status: 'PENDING' }],
+      }),
+    });
+    expect(screen.getByText('Step 3')).toBeInTheDocument();
   });
 
   it('says a non-terminal job is not running right now when Stop is refused by its state', () => {

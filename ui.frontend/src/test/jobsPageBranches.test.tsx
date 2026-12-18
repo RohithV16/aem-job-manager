@@ -3,10 +3,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
-  ActionResponse, ListResponse, Meta, QuarantineRecord, ScheduledJob, Summary,
+  ActionResponse, ListResponse, Meta, QuarantineRecord, Summary,
 } from '../api/types';
 import { JobsPage } from '../components/JobsPage';
-import { localDateTimeInput } from '../lib/format';
 import { defaultFilters, type Filters } from '../lib/urlState';
 import { capabilities, job } from './fixtures';
 
@@ -21,8 +20,7 @@ import { capabilities, job } from './fixtures';
 vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/api', auditCsvUrl: () => '/api/audit.csv', newRequestId: () => 'req-bulk' }));
 
 import {
-  cancelSchedule, fetchJob, fetchJobs, fetchQuarantine, fetchScheduled, fetchStats, planAction,
-  postAction, redrive,
+  fetchJob, fetchJobs, fetchQuarantine, fetchStats, planAction, postAction, redrive,
 } from '../api/client';
 
 
@@ -115,16 +113,11 @@ beforeEach(() => {
   vi.mocked(fetchStats).mockResolvedValue({
     overall: {}, topics: [], history: [], health: {}, capabilities, generatedAt: '2026-12-11T09:00:00Z',
   } as never);
-  vi.mocked(fetchScheduled).mockResolvedValue({
-    items: [], total: 0, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false, writable: true,
-    canCancel: true, horizonDays: 30, note: '',
-  });
   vi.mocked(fetchQuarantine).mockResolvedValue({
     records: [], total: 0, truncated: false, fingerprints: [], generatedAt: '2026-12-11T09:00:00Z',
   } as never);
   vi.mocked(planAction).mockResolvedValue(plan);
   vi.mocked(postAction).mockResolvedValue(actionResponse);
-  vi.mocked(cancelSchedule).mockResolvedValue({ cancelled: 1, message: 'Schedule cancelled.' });
   vi.mocked(redrive).mockResolvedValue({
     quarantineId: 'q-1', jobId: 'job-77', topic: 'com/acme/payments/import', outcome: 'REQUEUED', message: 'Redriven.',
   });
@@ -148,14 +141,13 @@ function Harness({
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [jobId, setJobId] = useState<string | null>(initialJobId);
   const [refreshSignal, setRefreshSignal] = useState(0);
-  // The sidebar owns the segment now; the harness stands in for it.
-  const [segment, setSegment] = useState<'now' | 'scheduled' | 'parked'>('now');
-  const [counts, setCounts] = useState({ jobs: 0, scheduled: 0, parked: 0 });
+  // The sidebar owns the segment now; the harness stands in for it. Scheduled is gone (#13).
+  const [segment, setSegment] = useState<'now' | 'parked'>('now');
+  const [counts, setCounts] = useState({ jobs: 0, parked: 0 });
   const content = (
     <>
       <nav aria-label="Harness views">
         <button type="button" onClick={() => setSegment('now')}>Jobs{counts.jobs ? ` ${counts.jobs}` : ''}</button>
-        <button type="button" onClick={() => setSegment('scheduled')}>Scheduled{counts.scheduled ? ` ${counts.scheduled}` : ''}</button>
         <button type="button" onClick={() => setSegment('parked')}>Parked{counts.parked ? ` ${counts.parked}` : ''}</button>
       </nav>
       <JobsPage
@@ -259,116 +251,11 @@ describe('banners for a payload that needs explaining', () => {
   });
 });
 
-describe('scheduled and parked tables with unusual rows', () => {
-  const scheduled: ScheduledJob = {
-    id: 'sched-1', topic: 'com/acme/payments/import', topicLabel: 'Payments Import',
-    nextExecution: '2026-12-12T10:00:00Z', suspended: true,
-  } as ScheduledJob;
-
+describe('parked tables with unusual rows', () => {
   const parked: QuarantineRecord = {
     id: 'q-1', jobId: 'job-9', topic: 'com/acme/payments/import', topicLabel: '',
     fingerprint: 'fp-1', capturedAt: '2026-12-11T08:00:00Z', propertiesOmitted: true,
   } as QuarantineRecord;
-
-  it('shows a suspended schedule, the singular scope hint, and cancels from the dialog’s own button', async () => {
-    vi.mocked(fetchScheduled).mockResolvedValue({
-      items: [scheduled], total: 2, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false,
-      writable: true, canCancel: true, horizonDays: 30, note: '', filteredOut: 1,
-    } as never);
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
-    fireEvent.click(screen.getByRole('button', { name: /Scheduled/ }));
-
-    expect(await screen.findByText('suspended')).toBeInTheDocument();
-    expect(screen.getByText(/schedule is on topics outside this/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Scheduled/ })).toHaveTextContent('2');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    const dialog = await screen.findByRole('dialog', { name: /Cancel schedule for Payments Import/ });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(cancelSchedule).not.toHaveBeenCalled();
-  });
-
-  it('pluralises the scope hint and refreshes the schedule on demand', async () => {
-    vi.mocked(fetchScheduled).mockResolvedValue({
-      items: [], total: 0, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false,
-      writable: true, canCancel: false, horizonDays: 30, note: '', filteredOut: 2,
-    } as never);
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
-    fireEvent.click(screen.getByRole('button', { name: /Scheduled/ }));
-
-    expect(await screen.findByText(/schedules are on topics outside this/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
-    const before = vi.mocked(fetchScheduled).mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
-    await waitFor(() => expect(vi.mocked(fetchScheduled).mock.calls.length).toBeGreaterThan(before));
-  });
-
-  it('never claims the instance has nothing scheduled while the payload withholds out-of-scope schedules', async () => {
-    // The live SDK answers items:[], total:0, filteredOut:2: two schedules exist on this instance,
-    // just not on a topic this console operates on. The empty state must not deny them.
-    vi.mocked(fetchScheduled).mockResolvedValue({
-      items: [], total: 0, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false,
-      writable: true, canCancel: false, horizonDays: 30, note: '', filteredOut: 2,
-    } as never);
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
-    fireEvent.click(screen.getByRole('button', { name: /Scheduled/ }));
-
-    expect(await screen.findByRole('heading', { name: 'Nothing in scope' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Nothing scheduled' })).toBeNull();
-    expect(screen.queryByText(/No Sling job is waiting for a future time on this instance/)).toBeNull();
-    expect(screen.getByText(/schedules? (is|are) on topics outside this/)).toBeInTheDocument();
-  });
-
-  it('reports a failed schedule read', async () => {
-    vi.mocked(fetchScheduled).mockRejectedValue(new Error('scheduled endpoint refused'));
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
-    fireEvent.click(screen.getByRole('button', { name: /Scheduled/ }));
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('scheduled endpoint refused');
-  });
-
-  it('cancels a schedule and reports the server’s verdict', async () => {
-    vi.mocked(fetchScheduled).mockResolvedValue({
-      items: [scheduled], total: 1, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false,
-      writable: true, canCancel: true, horizonDays: 30, note: '',
-    } as never);
-    vi.mocked(cancelSchedule).mockResolvedValue({ cancelled: 0, message: 'It had already fired.' } as never);
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
-    fireEvent.click(screen.getByRole('button', { name: /Scheduled/ }));
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'no longer needed' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel schedule' }));
-
-    await waitFor(() => expect(notified).toContainEqual({ tone: 'info', title: 'It had already fired.', detail: undefined }));
-  });
-
-  it('reports a refused cancel instead of closing silently', async () => {
-    vi.mocked(fetchScheduled).mockResolvedValue({
-      items: [scheduled], total: 1, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false,
-      writable: true, canCancel: true, horizonDays: 30, note: '',
-    } as never);
-    vi.mocked(cancelSchedule).mockRejectedValue(new Error('The schedule is gone.'));
-    renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
-    fireEvent.click(screen.getByRole('button', { name: /Scheduled/ }));
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'no longer needed' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel schedule' }));
-
-    await waitFor(() => expect(notified).toContainEqual({
-      tone: 'error', title: 'Cancel failed', detail: 'The schedule is gone.',
-    }));
-  });
 
   it('renders a parked record with no label, no message and a truncated payload', async () => {
     vi.mocked(fetchQuarantine).mockResolvedValue({
@@ -489,13 +376,13 @@ describe('a single job outcome', () => {
 });
 
 describe('the confirm dialog’s copy for each action', () => {
-  it('names the job for a stop, a requeue and a schedule, and offers a time for the schedule', async () => {
-    const scheduledJob = job(1, {
+  it('names the job for a stop and a requeue, and offers no schedule action (#13)', async () => {
+    const runningJob = job(1, {
       state: 'ACTIVE', terminal: false, stoppable: true,
-      allowedActions: ['STOP', 'REQUEUE', 'SCHEDULE'], blockedReasons: {},
+      allowedActions: ['STOP', 'REQUEUE'], blockedReasons: {},
     });
-    jobsMock.mockResolvedValue(listResponse({ jobs: [scheduledJob] }));
-    vi.mocked(fetchJob).mockResolvedValue(scheduledJob);
+    jobsMock.mockResolvedValue(listResponse({ jobs: [runningJob] }));
+    vi.mocked(fetchJob).mockResolvedValue(runningJob);
     renderPage({ initialJobId: 'job-1' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
@@ -508,21 +395,9 @@ describe('the confirm dialog’s copy for each action', () => {
     expect(within(dialog).getByText(/Create a new job from “Payments Import 1”/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
-    dialog = await screen.findByRole('dialog', { name: /^Schedule “Payments Import 1” ·/ });
-    expect(within(dialog).getByText(/It is not queued until it fires/)).toBeInTheDocument();
-
-    const at = within(dialog).getByLabelText(/Run at|when/i);
-    // The minimum is a local datetime-local value, not a UTC ISO slice.
-    expect(at).toHaveAttribute('min', expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/));
-    const when = localDateTimeInput(Date.now() + 3_600_000);
-    fireEvent.change(at, { target: { value: when } });
-    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'later tonight' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Schedule' }));
-
-    await waitFor(() => expect(postAction).toHaveBeenCalled());
-    const sent = vi.mocked(postAction).mock.calls[0][3];
-    expect(sent).toBe(new Date(when).toISOString());
+    // Scheduling was removed from the console: no Schedule affordance or "Run at" field.
+    expect(screen.queryByRole('button', { name: 'Schedule' })).toBeNull();
+    expect(document.querySelector('input[type="datetime-local"]')).toBeNull();
   });
 });
 

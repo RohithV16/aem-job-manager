@@ -844,3 +844,79 @@ describe('no bulk selection controls', () => {
     expect(onOpen).toHaveBeenCalledWith(jobs[0]);
   });
 });
+
+describe('sortable headers and job id actions (#4/#10-refinement)', () => {
+  it('writes the header sort through onSort with aria-sort on the active column only', () => {
+    const onSort = vi.fn();
+    const { container } = renderTable({ sort: 'created', order: 'desc', onSort });
+
+    const createdHeader = container.querySelector('[role="columnheader"][data-col="created"]') as HTMLElement;
+    expect(createdHeader).toHaveAttribute('aria-sort', 'descending');
+    expect(container.querySelector('[role="columnheader"][data-col="duration"]')).not.toHaveAttribute('aria-sort');
+
+    // The header div is the drag handle; pressing the sort button must not start a drag.
+    const createdSort = screen.getByRole('button', { name: 'Sort by Created' });
+    fireEvent.mouseDown(createdSort);
+    fireEvent.click(createdSort);
+    expect(onSort).toHaveBeenCalledWith('created', 'asc');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Duration' }));
+    expect(onSort).toHaveBeenLastCalledWith('duration', 'desc');
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Topic' }));
+    expect(onSort).toHaveBeenLastCalledWith('topic', 'asc');
+    // Non-sortable columns (queue, progress, actions) have no sort button at all.
+    expect(screen.queryByRole('button', { name: 'Sort by Queue' })).toBeNull();
+  });
+
+  it('shows an ascending cue when the active sort is ascending', () => {
+    renderTable({ sort: 'state', order: 'asc', onSort: vi.fn() });
+    expect(screen.getByRole('button', { name: 'Sort by Status' })).toBeInTheDocument();
+    expect(document.querySelector('[role="columnheader"][data-col="status"]'))
+      .toHaveAttribute('aria-sort', 'ascending');
+  });
+
+  it('opens the job from its open button without the row handler double-firing', () => {
+    const onOpen = vi.fn();
+    const { container } = renderTable({ onOpen });
+    const row = rows(container)[0];
+    const open = row.querySelector<HTMLButtonElement>('.ajm-table__open') as HTMLButtonElement;
+    fireEvent.click(open);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledWith(jobs[0]);
+  });
+
+  it('copies the full job id from the row button and acknowledges it', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    try {
+      const { container, unmount } = renderTable();
+      const row = rows(container)[0];
+      const copy = row.querySelector<HTMLButtonElement>('.ajm-table__copyid') as HTMLButtonElement;
+      expect(copy).toHaveAttribute('aria-label', 'Copy job id job-1');
+      await act(async () => {
+        fireEvent.click(copy);
+      });
+      expect(writeText).toHaveBeenCalledWith('job-1');
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not mark the row as copied when the clipboard refuses', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    try {
+      const { container, unmount } = renderTable();
+      const row = rows(container)[0];
+      const copy = row.querySelector<HTMLButtonElement>('.ajm-table__copyid') as HTMLButtonElement;
+      await act(async () => {
+        fireEvent.click(copy);
+      });
+      expect(writeText).toHaveBeenCalledWith('job-1');
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

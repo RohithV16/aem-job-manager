@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Download, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Copy, Download, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import type { AuditRecord, Meta } from '../api/types';
 import { auditCsvUrl } from '../api/client';
 import { useAudit, usePurgeAudit } from '../hooks';
 import { formatDate, formatDuration } from '../lib/format';
+import { copyText } from '../lib/clipboard';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
 
@@ -35,9 +36,12 @@ const OUTCOMES = [
 export function AuditView({
   meta,
   notify,
+  onOpenJob,
 }: {
   meta: Meta;
   notify: (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
+  /** #3a: jump from an audit row to the job it acted on. */
+  onOpenJob?: (jobId: string) => void;
 }) {
   const today = new Date();
   const weekAgo = new Date(Date.now() - 6 * 86_400_000);
@@ -46,6 +50,8 @@ export function AuditView({
   const [action, setAction] = useState('ALL');
   const [outcome, setOutcome] = useState('ALL');
   const [actor, setActor] = useState('');
+  const [jobIdFilter, setJobIdFilter] = useState('');
+  const [requestIdFilter, setRequestIdFilter] = useState('');
   const [limit, setLimit] = useState(500);
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [purgeError, setPurgeError] = useState<string | undefined>();
@@ -56,7 +62,32 @@ export function AuditView({
     action: action === 'ALL' ? undefined : action,
     outcome: outcome === 'ALL' ? undefined : outcome,
     actor: actor || undefined,
+    jobId: jobIdFilter.trim() || undefined,
+    requestId: requestIdFilter.trim() || undefined,
     limit,
+  };
+
+  const applyPreset = (preset: 'today' | '24h' | '7d' | 'mine') => {
+    const now = new Date();
+    if (preset === 'today') {
+      setFrom(isoDate(now));
+      setTo(isoDate(now));
+    } else if (preset === '24h') {
+      setFrom(isoDate(new Date(now.getTime() - 86_400_000)));
+      setTo(isoDate(now));
+    } else if (preset === '7d') {
+      setFrom(isoDate(new Date(now.getTime() - 6 * 86_400_000)));
+      setTo(isoDate(now));
+    }
+    if (preset === 'mine') {
+      setActor(meta.user.id);
+    }
+  };
+
+  const copyRequestId = (requestId: string) => {
+    void copyText(requestId).then((ok) => {
+      notify(ok ? 'success' : 'error', ok ? 'Request id copied' : 'Could not copy request id');
+    });
   };
   const audit = useAudit(params, meta.capabilities.canViewAudit);
   const purge = usePurgeAudit();
@@ -122,7 +153,7 @@ export function AuditView({
             <RefreshCw size={14} className={audit.isFetching ? 'ajm-spin' : undefined} /> Refresh
           </button>
           <a className="ajm-button ajm-button--secondary"
-             href={auditCsvUrl({ from, to, action: params.action, outcome: params.outcome, actor: params.actor })}>
+             href={auditCsvUrl({ from, to, action: params.action, outcome: params.outcome, actor: params.actor, jobId: params.jobId, requestId: params.requestId })}>
             <Download size={14} /> Export CSV
           </a>
           {canPurge ? (
@@ -134,6 +165,12 @@ export function AuditView({
       </div>
 
       <section className="ajm-filters" aria-label="Audit filters">
+        <div className="ajm-filters__row" role="group" aria-label="Audit presets">
+          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('today')}>Today</button>
+          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('24h')}>Last 24 hours</button>
+          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('7d')}>Last 7 days</button>
+          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('mine')}>My actions</button>
+        </div>
         <div className="ajm-filters__row">
           <label className="ajm-field ajm-field--inline">
             <span className="ajm-field__label">From</span>
@@ -158,6 +195,14 @@ export function AuditView({
           <label className="ajm-field ajm-field--inline">
             <span className="ajm-field__label">Actor</span>
             <input type="text" value={actor} placeholder="user id" onChange={(event) => setActor(event.target.value)} />
+          </label>
+          <label className="ajm-field ajm-field--inline">
+            <span className="ajm-field__label">Job id</span>
+            <input type="text" value={jobIdFilter} placeholder="exact job id" onChange={(event) => setJobIdFilter(event.target.value)} />
+          </label>
+          <label className="ajm-field ajm-field--inline">
+            <span className="ajm-field__label">Request id</span>
+            <input type="text" value={requestIdFilter} placeholder="exact request id" onChange={(event) => setRequestIdFilter(event.target.value)} />
           </label>
           <label className="ajm-field ajm-field--inline">
             <span className="ajm-field__label">Limit</span>
@@ -195,7 +240,9 @@ export function AuditView({
         </div>
         <div className="ajm-table__scroll ajm-table__scroll--audit" role="rowgroup"
              tabIndex={SCROLL_REGION_TAB_INDEX}>
-          {audit.data?.records.map((record) => <AuditRow key={record.id} record={record} />)}
+          {audit.data?.records.map((record) => (
+            <AuditRow key={record.id} record={record} onOpenJob={onOpenJob} onCopyRequestId={copyRequestId} />
+          ))}
         </div>
       </div>
 
@@ -224,7 +271,11 @@ export function AuditView({
   );
 }
 
-function AuditRow({ record }: { record: AuditRecord }) {
+function AuditRow({ record, onOpenJob, onCopyRequestId }: {
+  record: AuditRecord;
+  onOpenJob?: (jobId: string) => void;
+  onCopyRequestId?: (requestId: string) => void;
+}) {
   const created = formatDate(record.created);
   const duration = formatDuration(record.durationMs);
   const requestId = record.metadata?.requestId;
@@ -236,7 +287,18 @@ function AuditRow({ record }: { record: AuditRecord }) {
       </div>
       <div role="cell" data-col="actor" aria-label={`Audit actor: ${record.actor}`}>{record.actor}</div>
       <div role="cell" data-col="job" className="ajm-mono" aria-label={`Audit job: ${record.jobId ?? 'not recorded'}`} title={record.jobId}>
-        {record.jobId ?? '—'}
+        {record.jobId && onOpenJob ? (
+          <button
+            type="button"
+            className="ajm-link ajm-mono"
+            aria-label={`Open job ${record.jobId}`}
+            onClick={() => onOpenJob(record.jobId as string)}
+          >
+            {record.jobId}
+          </button>
+        ) : (
+          record.jobId ?? '—'
+        )}
       </div>
       <div role="cell" data-col="outcome" aria-label={`Audit outcome: ${record.outcome}`}>
         <span className={`ajm-outcome ajm-outcome--${record.outcome.toLowerCase()}`}>{record.outcome}</span>
@@ -250,7 +312,22 @@ function AuditRow({ record }: { record: AuditRecord }) {
         aria-label={`Audit request id: ${requestId ?? 'not recorded'}`}
         data-request-id={requestId ?? undefined}
         title={requestId ?? 'No correlation id on this record'}>
-        {requestId ?? '—'}
+        {requestId && onCopyRequestId ? (
+          <>
+            {requestId}{' '}
+            <button
+              type="button"
+              className="ajm-icon-button"
+              aria-label={`Copy request id ${requestId}`}
+              title="Copy request id"
+              onClick={() => onCopyRequestId(requestId)}
+            >
+              <Copy size={12} aria-hidden="true" />
+            </button>
+          </>
+        ) : (
+          requestId ?? '—'
+        )}
       </div>
     </div>
   );

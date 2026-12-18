@@ -143,8 +143,14 @@ class ReadModelsAemContextTest {
         context.registerService(RoleResolver.class, roleResolver);
         context.registerService(ConsoleContext.class, console);
         ChatOpsRelay relay = mock(ChatOpsRelay.class);
-        when(relay.status()).thenReturn(Map.of("slackConfigured", true, "teamsConfigured", false,
-                "emailConfigured", false));
+        when(relay.status()).thenReturn(Map.ofEntries(
+                Map.entry("slackConfigured", true), Map.entry("teamsConfigured", false),
+                Map.entry("emailConfigured", false),
+                Map.entry("posted", 4), Map.entry("refused", 1), Map.entry("failed", 2),
+                Map.entry("sentSlack", 3), Map.entry("sentTeams", 0), Map.entry("sentEmail", 1),
+                Map.entry("queued", 0), Map.entry("cap", 30), Map.entry("remaining", 7),
+                Map.entry("failureRemaining", 12),
+                Map.entry("lastOutcome", "QUEUED"), Map.entry("lastErrorAt", 1_700_000_000_000L)));
         context.registerService(ChatOpsRelay.class, relay);
         context.registerService(AuditService.class, auditService);
         context.registerService(ConsoleMetrics.class, metrics);
@@ -457,6 +463,21 @@ class ReadModelsAemContextTest {
         assertTrue(relay.containsKey("successCron"));
         assertTrue(relay.containsKey("successCronValid"));
         assertFalse(relay.containsKey("emailAttachLogs"));
+        // #11a: the Admin Notifications card gets the counters and last outcome from status(),
+        // never a URL or a recipient.
+        assertEquals(4, relay.get("posted"));
+        assertEquals(1, relay.get("refused"));
+        assertEquals(2, relay.get("failed"));
+        assertEquals(3, relay.get("sentSlack"));
+        assertEquals(0, relay.get("sentTeams"));
+        assertEquals(1, relay.get("sentEmail"));
+        assertEquals(30, relay.get("cap"));
+        assertEquals(7, relay.get("remaining"));
+        assertEquals(12, relay.get("failureRemaining"));
+        assertEquals("QUEUED", relay.get("lastOutcome"));
+        assertEquals(1_700_000_000_000L, relay.get("lastErrorAt"));
+        assertTrue(relay.keySet().stream().noneMatch(key -> key.toLowerCase().contains("url")
+                || key.toLowerCase().contains("webhook") || key.toLowerCase().contains("recipient")));
         @SuppressWarnings("unchecked")
         Map<String, Object> environmentBlock = (Map<String, Object>) model.getData().get("environment");
         assertEquals("Production", environmentBlock.get("label"));

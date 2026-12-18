@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+### Added — Trigger job dashboard, triage views for every member, actionable audit links and CSV export
+
+- **Trigger job page (#13):** a standalone page pinned in the sidebar under Jobs (not inside job
+  detail) where an operator chooses a catalog topic, types typed parameters (text/number/boolean)
+  or prefills them from an existing job template (`GET /api/trigger.json?jobId=`), and submits with
+  a reason; `POST /api/trigger.json` creates one job immediately (with `JOB_TRIGGER` INTENT/OK audit
+  and relay notification, parameter values never written to either). Changing the topic auto-loads
+  the last successful job's parameters (`GET /api/trigger.json?topic=`) only when the form is
+  clean; typed edits prompt Replace/Keep. Template values stay server-side unless overridden;
+  parameter keys are refused for platform names; repeated `requestId` replays the created job.
+- **Triage views for every member (#1):** built-in + shared views are available to all roles from a
+  **Views** dropdown beside Preferences on every tab (and still in Admin). Creating, replacing or
+  removing shared views is now **admin-only** in the console and in `POST`/`DELETE /api/views.json`
+  (`ROLE_TOO_LOW` for operators — a breaking change for API clients that saved views as an
+  operator). The Jobs-page chip bar was removed; legacy browser-local personal views are retired
+  from the bar and remain only in the command palette for one transition release.
+- **Jobs CSV export (#2):** an Export CSV button in the jobs list header calls `…/api/list.csv`
+  with the current filters; when matches exceed `maxExportRows` it warns with the available/
+  returned counts instead of silently downloading a truncated file.
+- **Audit trail actions (#3a):** audit job ids link to `?job=`, request ids are copyable, exact
+  Job id / Request id filters and Today / Last 24 hours / Last 7 days / My actions presets are
+  available, and the audit CSV carries the same filters.
+- **Job detail context (#6a):** Related links open the list filtered to the job's topic (recent
+  jobs, or succeeded runs); plus **"Trigger new job with same params"** from the actions menu.
+- **Pinned jobs (#10):** per-browser pins (cap 20, `ajm.<instanceId>.pins`) toggled from job detail,
+  rendered in a sidebar Pinned section, live-resolved by `usePinnedJobs` (sharing the `['job', id]`
+  query, polling only while non-terminal with auto-refresh on) with snapshot updates/announcements.
+- **Local/UTC time zone preference (#5):** display-only toggle in Preferences; formatters are
+  cached per zone; tooltip stamps name the zone; `datetime-local` inputs stay local.
+- **Sortable headers (#4):** Created / Status / Topic / Duration headers sort through the existing
+  `filters.sort/order` with `aria-sort`; non-sortable columns stay inert.
+- **Admin Notifications card (#11a):** `meta.relay` now carries per-instance counters, cap
+  remaining and last outcome/error timestamp from the relay's `status()` (no URLs/recipients);
+  the card shows channels, switches, cron validity and the counters with a per-instance caveat.
+
+### Removed — console scheduling UI (#13)
+
+- Removed `SCHEDULE` from the console's job actions and the Scheduled segment from the sidebar and
+  jobs list. The backend `SCHEDULE` action, `scheduled.model.json` and `POST /api/scheduled` cancel
+  remain for API compatibility; trigger work now from the Trigger job page instead.
+
 ### Removed — vendor mapping
 
 - Removed the single-vendor mapping (`vendorEnabled`, `vendorId`, `vendorName`,

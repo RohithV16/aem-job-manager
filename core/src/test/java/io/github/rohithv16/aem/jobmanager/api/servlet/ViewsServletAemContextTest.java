@@ -40,9 +40,9 @@ import static org.mockito.Mockito.when;
 /**
  * The views endpoint, driven through the real {@code service()} dispatch on its resource type.
  *
- * <p>The product here is the line the console draws: a viewer reads the team's views and cannot
- * create one, an operator saves and removes their own, an administrator may remove anyone's, and
- * every write is audited INTENT-first with the stable codes the SPA switches on.</p>
+ * <p>The product here is the line the console draws: any viewer reads the team's views, but only
+ * an administrator may create, replace or remove one, and every write is audited INTENT-first
+ * with the stable codes the SPA switches on.</p>
  */
 @ExtendWith(AemContextExtension.class)
 class ViewsServletAemContextTest {
@@ -65,7 +65,7 @@ class ViewsServletAemContextTest {
         store = mock(SharedViewStore.class);
         console = mock(ConsoleContext.class);
         when(console.settings()).thenReturn(settings);
-        when(console.capabilities(any())).thenReturn(operator());
+        when(console.capabilities(any())).thenReturn(admin());
         when(console.record(any())).thenReturn(true);
         // The audit path stamps the environment and tier on every row, so the context has to answer
         // them; a null here would be swallowed by ApiSupport.record and silently drop the event.
@@ -123,11 +123,11 @@ class ViewsServletAemContextTest {
     // --- save -----------------------------------------------------------------------------------
 
     @Test
-    void anOperatorMaySaveEvenWhenTheStopActionIsDisabled() throws Exception {
-        // `canStop` is false whenever `allowStop` is off. Using it as the "is an operator" proxy
-        // denied a write that has nothing to do with stopping jobs; the role is the honest gate.
-        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("operator", true,
-                false, true, false, true, false, false, false, true));
+    void anAdminMaySaveEvenWhenTheStopActionIsDisabled() throws Exception {
+        // `canStop` is false whenever `allowStop` is off; the admin gate reads the role /
+        // canViewAudit signal instead, so an unrelated action switch never denies a view write.
+        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("admin", true,
+                false, false, false, false, true, false, false, true));
         when(store.save(any(), any(), any(), any())).thenReturn(new SharedViewStore.View(
                 "commerce-failures", "Commerce failures", "{}", "alice", 7L));
 
@@ -136,6 +136,19 @@ class ViewsServletAemContextTest {
 
         assertEquals(200, response.getStatus());
         verify(store).save("commerce-failures", "Commerce failures", "{}", "alice");
+    }
+
+    @Test
+    void anOperatorMayNotSaveAView() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
+
+        MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
+                saveBody("commerce-failures", "Commerce failures", "{}"), true);
+
+        assertEquals(403, response.getStatus());
+        assertEquals("ROLE_TOO_LOW", errorCode(response));
+        verify(store, never()).save(any(), any(), any(), any());
+        verify(console, never()).record(any());
     }
 
     @Test
@@ -152,8 +165,8 @@ class ViewsServletAemContextTest {
     }
 
     @Test
-    void aReadOnlyOperatorCannotSaveAView() throws Exception {
-        when(console.capabilities(any())).thenReturn(readOnlyOperator());
+    void aReadOnlyAdminCannotSaveAView() throws Exception {
+        when(console.capabilities(any())).thenReturn(readOnlyAdmin());
 
         MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
                 saveBody("commerce-failures", "Commerce failures", "{}"), true);
@@ -165,8 +178,8 @@ class ViewsServletAemContextTest {
     }
 
     @Test
-    void aReadOnlyOperatorCannotDeleteAView() throws Exception {
-        when(console.capabilities(any())).thenReturn(readOnlyOperator());
+    void aReadOnlyAdminCannotDeleteAView() throws Exception {
+        when(console.capabilities(any())).thenReturn(readOnlyAdmin());
 
         MockSlingHttpServletResponse response = invoke("DELETE", "alice",
                 Map.of("id", "commerce-failures"), null, true);
@@ -190,7 +203,7 @@ class ViewsServletAemContextTest {
     }
 
     @Test
-    void anOperatorSavesAViewAndEveryStepIsAudited() throws Exception {
+    void anAdminSavesAViewAndEveryStepIsAudited() throws Exception {
         when(store.save(any(), any(), any(), any())).thenReturn(new SharedViewStore.View(
                 "commerce-failures", "Commerce failures", "{\"q\":\"orders\"}", "alice", 7L));
 
@@ -235,26 +248,29 @@ class ViewsServletAemContextTest {
     }
 
     @Test
-    void aSaveWhoseOwnerReadFailsAnswers503InsteadOfBypassingTheCheck() throws Exception {
-        when(store.owner("commerce-failures")).thenThrow(new IllegalStateException("repo down"));
+    void anOperatorCannotSaveOverTheirOwnStoredView() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
+        when(store.owner("commerce-failures")).thenReturn("alice");
 
-        MockSlingHttpServletResponse response = invoke("POST", "bob", Map.of(),
+        MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
                 saveBody("commerce-failures", "Commerce failures", "{}"), true);
 
-        assertEquals(503, response.getStatus());
-        assertEquals("VIEW_STORE_UNAVAILABLE", errorCode(response));
+        assertEquals(403, response.getStatus());
+        assertEquals("ROLE_TOO_LOW", errorCode(response));
         verify(store, never()).save(any(), any(), any(), any());
         verify(console, never()).record(any());
     }
 
     @Test
-    void aSaveOverAnotherOperatorsViewIs403() throws Exception {
+    void anOperatorCannotOverwriteAnotherOperatorsView() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
         when(store.owner("commerce-failures")).thenReturn("alice");
 
         MockSlingHttpServletResponse response = invoke("POST", "bob", Map.of(),
                 saveBody("commerce-failures", "Commerce failures", "{}"), true);
 
         assertEquals(403, response.getStatus());
+        assertEquals("ROLE_TOO_LOW", errorCode(response));
         verify(store, never()).save(any(), any(), any(), any());
     }
 
@@ -334,23 +350,40 @@ class ViewsServletAemContextTest {
     }
 
     @Test
-    void deletingAnotherOperatorsViewIs403() throws Exception {
+    void anOperatorCannotDeleteAnotherOperatorsView() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
         when(store.owner("commerce-failures")).thenReturn("alice");
 
         MockSlingHttpServletResponse response = invoke("DELETE", "bob",
                 Map.of("id", "commerce-failures"), null, true);
 
         assertEquals(403, response.getStatus());
+        assertEquals("ROLE_TOO_LOW", errorCode(response));
         verify(store, never()).delete(any());
         verify(console, never()).record(any());
     }
 
     @Test
-    void theCreatorDeletesTheirOwnViewAndItIsAudited() throws Exception {
+    void anOperatorCannotDeleteTheirOwnView() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
+        when(store.owner("commerce-failures")).thenReturn("alice");
+
+        MockSlingHttpServletResponse response = invoke("DELETE", "alice",
+                Map.of("id", "commerce-failures"), null, true);
+
+        assertEquals(403, response.getStatus());
+        assertEquals("ROLE_TOO_LOW", errorCode(response));
+        verify(store, never()).delete(any());
+        verify(console, never()).record(any());
+    }
+
+    @Test
+    void anAdministratorDeletesAnyoneElsesViewAndItIsAudited() throws Exception {
+        when(console.capabilities(any())).thenReturn(admin());
         when(store.owner("commerce-failures")).thenReturn("alice");
         when(store.delete("commerce-failures")).thenReturn(true);
 
-        MockSlingHttpServletResponse response = invoke("DELETE", "alice",
+        MockSlingHttpServletResponse response = invoke("DELETE", "root",
                 Map.of("id", "commerce-failures"), null, true);
 
         assertEquals(200, response.getStatus());
@@ -364,19 +397,6 @@ class ViewsServletAemContextTest {
         assertEquals("VIEW_DELETE", events.get(1).action());
         assertEquals("OK", events.get(1).outcome());
         assertEquals("alice", events.get(1).metadata().get("viewOwner"));
-    }
-
-    @Test
-    void anAdministratorDeletesAnyoneElsesView() throws Exception {
-        when(console.capabilities(any())).thenReturn(admin());
-        when(store.owner("commerce-failures")).thenReturn("alice");
-        when(store.delete("commerce-failures")).thenReturn(true);
-
-        MockSlingHttpServletResponse response = invoke("DELETE", "root",
-                Map.of("id", "commerce-failures"), null, true);
-
-        assertEquals(200, response.getStatus());
-        verify(store).delete("commerce-failures");
     }
 
     @Test
@@ -470,9 +490,9 @@ class ViewsServletAemContextTest {
                 false, true);
     }
 
-    private static JobDtos.Capabilities readOnlyOperator() {
-        return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                true, false);
+    private static JobDtos.Capabilities readOnlyAdmin() {
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, true,
+                false);
     }
 
     private static JobDtos.Capabilities viewer() {
