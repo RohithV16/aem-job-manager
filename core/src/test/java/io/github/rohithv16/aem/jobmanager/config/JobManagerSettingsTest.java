@@ -98,6 +98,60 @@ class JobManagerSettingsTest {
     }
 
     @Test
+    void malformedCronFieldsAndSpecialDayFormsAreRejected() throws Exception {
+        // '?' outside the two day fields, or embedded inside a field, is not allowed.
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? ? *"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? 1? *"));
+        // Empty comma-separated parts and malformed ranges/steps.
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? 1,,2 *"));
+        assertFalse(JobManagerSettings.validCron("*/2/3 0 8 ? * *"));
+        assertFalse(JobManagerSettings.validCron("*/x 0 8 ? * *"));
+        assertFalse(JobManagerSettings.validCron("*/0 0 8 ? * *"));
+        assertFalse(JobManagerSettings.validCron("*/60 0 8 ? * *"));
+        assertTrue(JobManagerSettings.validCron("*/5 0 8 ? * *"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? 1-2-3 *"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? DEC-JAN *"));
+        assertFalse(JobManagerSettings.validCron("5-1 0 8 ? * *"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? 0-5 *"));
+        // Day-of-month special forms.
+        assertTrue(JobManagerSettings.validCron("0 0 8 LW * ?"));
+        assertTrue(JobManagerSettings.validCron("0 0 8 L-2 * ?"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 L-x * ?"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 L-32 * ?"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 L-2W32 * ?"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 0W * ?"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 32W * ?"));
+        // Day-of-week special forms.
+        assertTrue(JobManagerSettings.validCron("0 0 8 ? * L"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * 8L"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * MON#2#3"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * MON#6"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * MON#0"));
+        // Unknown names, empty range bounds and overflowed integers fail closed.
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * FOO"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? JAN- *"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * * 99999999999999999999"));
+
+        Method field = JobManagerSettings.class.getDeclaredMethod("validCronField",
+                String.class, int.class, int.class, Map.class, boolean.class);
+        field.setAccessible(true);
+        assertFalse((Boolean) field.invoke(null, null, 0, 59, null, false));
+        assertFalse((Boolean) field.invoke(null, "", 0, 59, null, false));
+
+        Method dayOfMonth = JobManagerSettings.class.getDeclaredMethod(
+                "validCronDayOfMonth", String.class);
+        dayOfMonth.setAccessible(true);
+        assertFalse((Boolean) dayOfMonth.invoke(null, ""));
+        assertFalse((Boolean) dayOfMonth.invoke(null, (String) null));
+
+        Method dayOfWeek = JobManagerSettings.class.getDeclaredMethod(
+                "validCronDayOfWeek", String.class);
+        dayOfWeek.setAccessible(true);
+        assertFalse((Boolean) dayOfWeek.invoke(null, ""));
+        assertFalse((Boolean) dayOfWeek.invoke(null, (String) null));
+    }
+
+    @Test
     void everyConfiguredGetterExposesTheSnapshot() {
         JobManagerSettings settings = settings(EXPLICIT);
 

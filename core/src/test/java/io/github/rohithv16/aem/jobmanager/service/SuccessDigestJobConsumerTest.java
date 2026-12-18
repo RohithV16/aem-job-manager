@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.mock;
@@ -285,6 +286,186 @@ class SuccessDigestJobConsumerTest {
         inject(second, "resolverFactory", factory);
         second.process(mock(Job.class));
         verify(relay2, never()).afterSuccessDigest(any(), any());
+    }
+
+    @Test
+    void nullSettingsOrBlankResultStillRunsSafely() throws Exception {
+        SuccessDigestJobConsumer noSettings = new SuccessDigestJobConsumer();
+        noSettings.process(mock(Job.class));
+
+        SuccessDigestJobConsumer consumer = new SuccessDigestJobConsumer();
+        JobManagerSettings settings = settings();
+        JobManager jobManager = mock(JobManager.class);
+        List<Job> jobs = new ArrayList<>();
+        jobs.add(null);
+        Job noId = mock(Job.class);
+        when(noId.getId()).thenReturn(null);
+        jobs.add(noId);
+        Job digestJob = job("digest-1", SuccessDigestJobConsumer.JOB_TOPIC);
+        jobs.add(digestJob);
+        Job blankResult = mock(Job.class);
+        when(blankResult.getId()).thenReturn("job-blank");
+        when(blankResult.getTopic()).thenReturn("com/acme/import");
+        when(blankResult.getResultMessage()).thenReturn("   ");
+        Calendar finished = Calendar.getInstance();
+        finished.setTimeInMillis(System.currentTimeMillis() - 500L);
+        when(blankResult.getFinishedDate()).thenReturn(finished);
+        jobs.add(blankResult);
+        when(jobManager.findJobs(eq(JobManager.QueryType.SUCCEEDED), eq((String) null), anyLong(), any()))
+                .thenReturn(jobs);
+        ChatOpsRelay relay = mock(ChatOpsRelay.class);
+        when(relay.afterSuccessDigest(any(), any()))
+                .thenReturn(new ChatOpsRelay.Delivery(ChatOpsRelay.Outcome.QUEUED, "queued", 29));
+        inject(consumer, "jobManager", jobManager);
+        inject(consumer, "settings", settings);
+        inject(consumer, "relay", relay);
+
+        assertEquals(JobConsumer.JobResult.OK, consumer.process(mock(Job.class)));
+        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.forClass(List.class);
+        verify(relay, times(1)).afterSuccessDigest(items.capture(), any());
+        assertEquals(1, items.getValue().size());
+        assertTrue(items.getValue().get(0).message().startsWith("finished "),
+                items.getValue().get(0).message());
+    }
+
+    @Test
+    void digestMessageHandlesMissingFinishedDate() throws Exception {
+        java.lang.reflect.Method method = SuccessDigestJobConsumer.class.getDeclaredMethod(
+                "digestMessage", Job.class);
+        method.setAccessible(true);
+        Job job = mock(Job.class);
+        when(job.getFinishedDate()).thenReturn(null);
+        when(job.getResultMessage()).thenReturn("done");
+
+        assertEquals("done", method.invoke(null, job));
+
+        when(job.getResultMessage()).thenReturn(null);
+        assertEquals("", method.invoke(null, job));
+    }
+
+    @Test
+    void cursorNodeWithoutLastRunFallsBackToTheInitialWindow() throws Exception {
+        ResourceResolverFactory factory = cursorFactory();
+        context.create().resource("/var/aem-job-manager/notify/success-cursor",
+                "jcr:primaryType", "nt:unstructured");
+        JobManagerSettings settings = settings();
+        JobManager jobManager = mock(JobManager.class);
+        when(jobManager.findJobs(eq(JobManager.QueryType.SUCCEEDED), eq((String) null), anyLong(), any()))
+                .thenReturn(List.of());
+        ChatOpsRelay relay = mock(ChatOpsRelay.class);
+        SuccessDigestJobConsumer consumer = new SuccessDigestJobConsumer();
+        inject(consumer, "jobManager", jobManager);
+        inject(consumer, "settings", settings);
+        inject(consumer, "relay", relay);
+        inject(consumer, "resolverFactory", factory);
+
+        assertEquals(JobConsumer.JobResult.OK, consumer.process(mock(Job.class)));
+        verify(relay, never()).afterSuccessDigest(any(), any());
+    }
+
+    @Test
+    void cursorReadAndPersistExceptionsAreContained() throws Exception {
+        context.create().resource("/var", "jcr:primaryType", "sling:Folder");
+        context.create().resource("/var/aem-job-manager", "jcr:primaryType", "sling:Folder");
+        ResourceResolver delegate = context.resourceResolver();
+        ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(delegate));
+        doNothing().when(wrapper).close();
+        when(wrapper.getResource(any(String.class)))
+                .thenThrow(new IllegalStateException("read failed"));
+        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
+        when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
+        JobManagerSettings settings = settings();
+        JobManager jobManager = mock(JobManager.class);
+        when(jobManager.findJobs(eq(JobManager.QueryType.SUCCEEDED), eq((String) null), anyLong(), any()))
+                .thenReturn(List.of());
+        SuccessDigestJobConsumer consumer = new SuccessDigestJobConsumer();
+        inject(consumer, "jobManager", jobManager);
+        inject(consumer, "settings", settings);
+        inject(consumer, "relay", mock(ChatOpsRelay.class));
+        inject(consumer, "resolverFactory", factory);
+
+        assertEquals(JobConsumer.JobResult.OK, consumer.process(mock(Job.class)));
+        verify(wrapper).revert();
+    }
+
+    @Test
+    void cursorCommitFailureIsCaughtAndReverted() throws Exception {
+        ResourceResolverFactory factory = cursorFactory();
+        ResourceResolver wrapper = factory.getServiceResourceResolver(null);
+        org.mockito.Mockito.doThrow(new org.apache.sling.api.resource.PersistenceException("disk full"))
+                .when(wrapper).commit();
+        JobManagerSettings settings = settings();
+        JobManager jobManager = mock(JobManager.class);
+        stubSucceeded(jobManager, job("job-1"));
+        ChatOpsRelay relay = mock(ChatOpsRelay.class);
+        when(relay.afterSuccessDigest(any(), any()))
+                .thenReturn(new ChatOpsRelay.Delivery(ChatOpsRelay.Outcome.QUEUED, "queued", 29));
+        SuccessDigestJobConsumer consumer = new SuccessDigestJobConsumer();
+        inject(consumer, "jobManager", jobManager);
+        inject(consumer, "settings", settings);
+        inject(consumer, "relay", relay);
+        inject(consumer, "resolverFactory", factory);
+
+        assertEquals(JobConsumer.JobResult.OK, consumer.process(mock(Job.class)));
+        verify(wrapper).revert();
+    }
+
+    @Test
+    void cursorPathCreationConflictIsCaught() throws Exception {
+        context.create().resource("/var", "jcr:primaryType", "sling:Folder");
+        context.create().resource("/var/aem-job-manager", "jcr:primaryType", "sling:Folder");
+        ResourceResolver delegate = context.resourceResolver();
+        ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(delegate));
+        doNothing().when(wrapper).close();
+        org.mockito.Mockito.doThrow(new org.apache.sling.api.resource.PersistenceException("conflict"))
+                .when(wrapper).create(any(), anyString(), any());
+        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
+        when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
+        JobManagerSettings settings = settings();
+        JobManager jobManager = mock(JobManager.class);
+        when(jobManager.findJobs(eq(JobManager.QueryType.SUCCEEDED), eq((String) null), anyLong(), any()))
+                .thenReturn(List.of());
+        SuccessDigestJobConsumer consumer = new SuccessDigestJobConsumer();
+        inject(consumer, "jobManager", jobManager);
+        inject(consumer, "settings", settings);
+        inject(consumer, "relay", mock(ChatOpsRelay.class));
+        inject(consumer, "resolverFactory", factory);
+
+        assertEquals(JobConsumer.JobResult.OK, consumer.process(mock(Job.class)));
+        verify(wrapper).revert();
+    }
+
+    @Test
+    void cursorPathCreationConflictReusesAConcurrentlyCreatedNode() throws Exception {
+        context.create().resource("/var", "jcr:primaryType", "sling:Folder");
+        context.create().resource("/var/aem-job-manager", "jcr:primaryType", "sling:Folder");
+        context.create().resource(
+                "/var/aem-job-manager/notify", "jcr:primaryType", "sling:Folder");
+        org.apache.sling.api.resource.Resource existing = context.create().resource(
+                "/var/aem-job-manager/notify/success-cursor",
+                "jcr:primaryType", "nt:unstructured");
+        ResourceResolver delegate = context.resourceResolver();
+        ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(delegate));
+        doNothing().when(wrapper).close();
+        when(wrapper.getResource("/var/aem-job-manager/notify/success-cursor"))
+                .thenReturn(null, null, existing);
+        org.mockito.Mockito.doThrow(new org.apache.sling.api.resource.PersistenceException("conflict"))
+                .when(wrapper).create(any(), anyString(), any());
+        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
+        when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
+        JobManagerSettings settings = settings();
+        JobManager jobManager = mock(JobManager.class);
+        when(jobManager.findJobs(eq(JobManager.QueryType.SUCCEEDED), eq((String) null), anyLong(), any()))
+                .thenReturn(List.of());
+        SuccessDigestJobConsumer consumer = new SuccessDigestJobConsumer();
+        inject(consumer, "jobManager", jobManager);
+        inject(consumer, "settings", settings);
+        inject(consumer, "relay", mock(ChatOpsRelay.class));
+        inject(consumer, "resolverFactory", factory);
+
+        assertEquals(JobConsumer.JobResult.OK, consumer.process(mock(Job.class)));
+        Long stored = existing.getValueMap().get("lastRun", Long.class);
+        assertNotNull(stored);
     }
 
     private static List<Job> stubJobs(int count) {

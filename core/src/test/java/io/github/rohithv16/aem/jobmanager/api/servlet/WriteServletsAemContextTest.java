@@ -4,6 +4,7 @@ import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
+import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -51,7 +52,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -78,6 +83,7 @@ class WriteServletsAemContextTest {
     private ScheduledJobs scheduledJobs;
     private JobQueryService queryService;
     private TopicCatalog catalog;
+    private ChatOpsRelay relay;
     private int requestCount;
     private boolean auditAccepted = true;
 
@@ -131,6 +137,8 @@ class WriteServletsAemContextTest {
 
         scheduledJobs = mock(ScheduledJobs.class);
         when(scheduledJobs.cancel(any(), any())).thenReturn(2);
+
+        relay = mock(ChatOpsRelay.class);
 
         queryService = mock(JobQueryService.class);
         when(queryService.list(any(), any())).thenReturn(listResponse());
@@ -687,6 +695,57 @@ class WriteServletsAemContextTest {
                 String.valueOf(body(none).get("message")));
     }
 
+    // --- notification relay wiring -------------------------------------------------------------
+
+    @Test
+    void writeOperationsNotifyTheRelayWithTheirCorrelationId() throws Exception {
+        var purge = invoke(inject(new AuditPurgeServlet()), "POST", Map.of(), "application/json",
+                "{\"days\":365}",
+                Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-purge"));
+        assertEquals(200, purge.getStatus());
+        verify(relay).afterOperation(eq("AUDIT_PURGE"), eq("admin"), eq("admin"), isNull(),
+                contains("Purged"), anyList(), nullable(String.class), eq("trace-purge"));
+
+        var grant = invoke(inject(new ElevationServlet()), "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\",\"ticket\":\"INC-1\",\"minutes\":30}",
+                Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-grant"));
+        assertEquals(200, grant.getStatus());
+        verify(relay).afterOperation(eq("ELEVATION"), eq("admin"), eq("admin"), eq("incident"),
+                contains("Write mode enabled"), anyList(), nullable(String.class), eq("trace-grant"));
+
+        var revoke = invoke(inject(new ElevationServlet()), "DELETE", Map.of(), null, null,
+                Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-revoke"));
+        assertEquals(200, revoke.getStatus());
+        verify(relay).afterOperation(eq("ELEVATION_REVOKE"), eq("admin"), eq("admin"), isNull(),
+                contains("disabled early"), anyList(), nullable(String.class), eq("trace-revoke"));
+
+        var cancel = invoke(inject(new ScheduledServlet()), "POST", Map.of(), "application/json",
+                "{\"topic\":\"com/acme/import\",\"reason\":\"stale\"}",
+                Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-schedule"));
+        assertEquals(200, cancel.getStatus());
+        verify(relay).afterOperation(eq("SCHEDULE_CANCEL"), eq("admin"), eq("admin"), eq("stale"),
+                contains("2 schedules cancelled"), anyList(), nullable(String.class),
+                eq("trace-schedule"));
+    }
+
+    @Test
+    void quarantineRedriveAndRedactNotifyTheRelayWithTheirCorrelationId() throws Exception {
+        var redrive = invoke(inject(new QuarantineServlet()), "POST", Map.of(), "application/json",
+                "{\"id\":\"abcdef012345/instance_1\",\"reason\":\"fixed upstream\"}",
+                Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-redrive"));
+        assertEquals(200, redrive.getStatus());
+        verify(relay).afterOperation(eq("REDRIVE"), eq("admin"), eq("admin"), eq("fixed upstream"),
+                contains("new job"), anyList(), nullable(String.class), eq("trace-redrive"));
+
+        when(quarantine.read(anyString())).thenReturn(quarantineRecord(), redactedRecord());
+        var redact = invoke(inject(new QuarantineServlet()), "POST", Map.of(), "application/json",
+                "{\"id\":\"abcdef012345/instance_1\",\"action\":\"redact\",\"reason\":\"PII\"}",
+                Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-redact"));
+        assertEquals(200, redact.getStatus());
+        verify(relay).afterOperation(eq("QUARANTINE_REDACT"), eq("admin"), eq("admin"), eq("PII"),
+                contains("Cleared"), anyList(), nullable(String.class), eq("trace-redact"));
+    }
+
     // --- harness -------------------------------------------------------------------------------
 
     /** The request the console makes, with the guard-relevant headers and body. */
@@ -769,6 +828,7 @@ class WriteServletsAemContextTest {
         set(servlet, "metrics", metrics());
         set(servlet, "deployment", deployment());
         set(servlet, "slingSettings", slingSettings());
+        set(servlet, "relay", relay);
         return servlet;
     }
 

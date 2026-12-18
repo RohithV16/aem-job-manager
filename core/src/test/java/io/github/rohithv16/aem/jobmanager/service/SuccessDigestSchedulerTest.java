@@ -148,6 +148,69 @@ class SuccessDigestSchedulerTest {
         verify(schedule).add();
     }
 
+    @Test
+    void schedulingFailuresAndUnscheduleErrorsAreCaught() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        when(jobManager.createJob(SuccessDigestJobConsumer.JOB_TOPIC))
+                .thenThrow(new IllegalStateException("sling down"));
+        when(jobManager.getScheduledJobs(eq(SuccessDigestJobConsumer.JOB_TOPIC), anyLong(), any()))
+                .thenThrow(new IllegalStateException("history down"));
+        SuccessDigestScheduler scheduler = new SuccessDigestScheduler();
+        inject(scheduler, "jobManager", jobManager);
+        inject(scheduler, "settings", null);
+
+        scheduler.activateWithConfig(Map.of(
+                "relayEnabled", true,
+                "relayNotifySuccesses", true,
+                "relaySuccessCron", "0 0 8 * * ?"));
+
+        verify(jobManager).createJob(SuccessDigestJobConsumer.JOB_TOPIC);
+    }
+
+    @Test
+    void missingJobManagerIsANoOpOnActivateAndDeactivate() {
+        SuccessDigestScheduler scheduler = new SuccessDigestScheduler();
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.relayEnabled()).thenReturn(false);
+        try {
+            inject(scheduler, "settings", settings);
+        } catch (Exception exception) {
+            throw new AssertionError(exception);
+        }
+
+        scheduler.activate();
+        scheduler.deactivate();
+    }
+
+    @Test
+    void stringAndArrayConfigValuesAreAcceptedAndUnknownTypesDisableTheDigest() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        List<String> crons = new ArrayList<>();
+        List<ScheduledJobInfo> scheduled = new ArrayList<>();
+        stubScheduling(jobManager, crons, scheduled);
+        SuccessDigestScheduler scheduler = new SuccessDigestScheduler();
+        inject(scheduler, "jobManager", jobManager);
+        inject(scheduler, "settings", null);
+
+        scheduler.activateWithConfig(Map.of(
+                "relayEnabled", " true ",
+                "relayNotifySuccesses", "true",
+                "relaySuccessCron", new String[] {" 0 0 8 * * ? "}));
+        assertEquals(List.of("0 0 8 * * ?"), crons);
+
+        scheduler.modified(Map.of(
+                "relayEnabled", "true",
+                "relayNotifySuccesses", "true",
+                "relaySuccessCron", 12345));
+        assertEquals(1, crons.size(), "a non-string cron property is treated as blank");
+
+        scheduler.modified(Map.of(
+                "relayEnabled", 12345,
+                "relayNotifySuccesses", true,
+                "relaySuccessCron", "0 0 8 * * ?"));
+        assertEquals(1, crons.size(), "a non-boolean switch falls back to the snapshot");
+    }
+
     private static void assertNeverSchedules(boolean master, boolean enabled, String cron)
             throws Exception {
         JobManager jobManager = mock(JobManager.class);

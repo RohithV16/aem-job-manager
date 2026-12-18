@@ -138,6 +138,17 @@ class QuarantineStoreTest {
     }
 
     @Test
+    void aRelayExceptionDoesNotLoseTheCapturedFailure() {
+        io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay relay =
+                mock(io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay.class);
+        when(relay.afterJobFailure(any(), any())).thenThrow(new IllegalStateException("relay down"));
+        inject("relay", relay);
+
+        assertTrue(service.capture(failedJob("job-1", "com/acme/import", "boom")));
+        verify(relay).afterJobFailure(any(), any());
+    }
+
+    @Test
     void aJobThatSucceededIsNotQuarantined() {
         Job job = failedJob("job-1", "com/acme/import", "boom");
         when(job.getJobState()).thenReturn(Job.JobState.SUCCEEDED);

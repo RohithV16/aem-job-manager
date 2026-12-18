@@ -48,6 +48,8 @@ class ChatOpsRelayImplTest {
     private HttpServer webhook;
     private ChatOpsRelayImpl relay;
     private JobManagerSettings settings;
+    private AuditService audit;
+    private MessageGatewayService mailer;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -83,7 +85,7 @@ class ChatOpsRelayImplTest {
         when(settings.relayEmailAttachLogs()).thenReturn(true);
         when(settings.relayChatInlineLogLines()).thenReturn(10);
 
-        AuditService audit = mock(AuditService.class);
+        audit = mock(AuditService.class);
         when(audit.append(any())).thenAnswer(invocation -> {
             audited.add(invocation.getArgument(0));
             return true;
@@ -96,14 +98,14 @@ class ChatOpsRelayImplTest {
         set("settings", settings);
         set("audit", audit);
 
-        MessageGatewayService service = mock(MessageGatewayService.class);
+        mailer = mock(MessageGatewayService.class);
         MessageGateway<MultiPartEmail> gateway = mock(MessageGateway.class);
         org.mockito.Mockito.doAnswer(invocation -> {
             emails.add(invocation.getArgument(0));
             return null;
         }).when(gateway).send(any());
-        when(service.getGateway(MultiPartEmail.class)).thenReturn(gateway);
-        set("mailer", service);
+        when(mailer.getGateway(MultiPartEmail.class)).thenReturn(gateway);
+        set("mailer", mailer);
     }
 
     @AfterEach
@@ -608,5 +610,248 @@ class ChatOpsRelayImplTest {
                 List.of(), null, "req-op-1");
         assertTrue(bodies.get(0).contains("User id: ana"), bodies.get(0));
         assertTrue(bodies.get(0).contains("Request id: req-op-1"), bodies.get(0));
+    }
+
+    @Test
+    void emptySuccessDigestIsFilteredAndBrokenDigestFailsGracefully() {
+        ChatOpsRelay.Delivery empty = relay.afterSuccessDigest(List.of(), null);
+        assertEquals(ChatOpsRelay.Outcome.FILTERED, empty.outcome());
+        assertTrue(bodies.isEmpty());
+
+        ChatOpsRelay.Delivery broken = relay.afterSuccessDigest(
+                Collections.singletonList(null), null);
+        assertEquals(ChatOpsRelay.Outcome.FAILED, broken.outcome());
+        assertTrue(bodies.isEmpty());
+    }
+
+    @Test
+    void failureRecordBuildErrorsBecomeAFailedDelivery() {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> broken = mock(Map.class);
+        when(broken.isEmpty()).thenThrow(new IllegalStateException("broken props"));
+        JobDtos.QuarantineRecord record = new JobDtos.QuarantineRecord(
+                "fp/job-1", "job-1", "fp", "com/acme/import", "Import", "default",
+                "FAILED", "ERROR", "boom", broken, false, "stack", "log", false, false,
+                "2026-12-17T08:00:00Z", null, null, 12L, null, null);
+
+        ChatOpsRelay.Delivery delivery = relay.afterJobFailure(record, null);
+
+        assertEquals(ChatOpsRelay.Outcome.FAILED, delivery.outcome());
+        assertTrue(bodies.isEmpty());
+    }
+
+    @Test
+    void failureRecordFallbacksCoverEmptyPropertiesNullFieldsAndTruncation() {
+        when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com"));
+        when(settings.relayConsoleUrl()).thenReturn("https://console.example/dashboard.html");
+        String longJobId = "job-" + "x".repeat(120);
+        String hugeLog = "\uD83D\uDE00".repeat(80_000);
+        JobDtos.QuarantineRecord record = new JobDtos.QuarantineRecord(
+                "fp/" + longJobId, longJobId, "fp", "com/acme/import", null, "", null, null,
+                null, Map.of(), false, null, hugeLog, false, false, null, null, null, 10L,
+                null, null);
+
+        ChatOpsRelay.Delivery delivery = relay.afterJobFailure(record, null);
+
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
+        assertTrue(emails.size() == 1 && emails.get(0).isBoolHasAttachments());
+        assertTrue(emails.get(0).getSubject().contains("FAILURE"));
+    }
+
+    @Test
+    void nullOutcomesAndNullItemsBecomeFailedDeliveriesRatherThanThrowing() {
+        JobDtos.ActionResponse response = new JobDtos.ActionResponse(
+                Collections.singletonList(null), true, "x", new JobDtos.ActionSummary(0, 0, 0),
+                false);
+        ChatOpsRelay.Delivery action = relay.afterAction("STOP", "ana", "operator", "r",
+                response, null);
+        assertEquals(ChatOpsRelay.Outcome.FAILED, action.outcome());
+
+        ChatOpsRelay.Delivery operation = relay.afterOperation("STOP", "ana", "operator", "r",
+                "summary", Collections.singletonList(null), null);
+        assertEquals(ChatOpsRelay.Outcome.FAILED, operation.outcome());
+        assertTrue(bodies.isEmpty());
+    }
+
+    @Test
+    void failureRecordWithoutAnIdSkipsNullDetails() {
+        JobDtos.QuarantineRecord record = new JobDtos.QuarantineRecord(
+                null, "job-1", "fp", "com/acme/import", null, null, null, null, null,
+                Map.of(), false, null, null, false, false, null, null, null, 0L, null, null);
+
+        ChatOpsRelay.Delivery delivery = relay.afterJobFailure(record, null);
+
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
+        assertFalse(bodies.stream().anyMatch(body -> body.contains("Quarantine id: null")),
+                String.valueOf(bodies));
+    }
+
+    @Test
+    void failedActionBatchesUseTheFallbackAttachmentNameAndEmptyOutcomeList() {
+        when(settings.relayMaxPerInterval()).thenReturn(5);
+        JobDtos.ActionOutcome failed = new JobDtos.ActionOutcome("", "STOP", "FAILED",
+                "boom", "new-9", false, true, "STATE_NOT_STOPPABLE", "FAILED", "FAILED", false);
+        JobDtos.ActionResponse response = new JobDtos.ActionResponse(List.of(failed), false,
+                "1 job failed", new JobDtos.ActionSummary(0, 0, 1), false);
+
+        ChatOpsRelay.Delivery delivery = relay.afterAction("STOP", "ana", "operator", "r",
+                response, null, "req-9");
+
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
+        assertTrue(bodies.get(0).contains("New job id: new-9"), bodies.get(0));
+
+        when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com"));
+        JobDtos.ActionResponse emptyResults = new JobDtos.ActionResponse(List.of(), false,
+                "none", new JobDtos.ActionSummary(0, 0, 1), false);
+        ChatOpsRelay.Delivery emptyDelivery = relay.afterAction("STOP", "ana", "operator", "r",
+                emptyResults, null, null);
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, emptyDelivery.outcome());
+        assertEquals(1, emails.size());
+    }
+
+    @Test
+    void actionWithoutResponseOrSummaryUsesFallbackSummaries() {
+        when(settings.relayMaxPerInterval()).thenReturn(5);
+        relay.afterAction("STOP", "ana", "operator", "r", null, null);
+        assertTrue(bodies.stream().anyMatch(body -> body.contains("No result was returned.")),
+                String.valueOf(bodies));
+
+        JobDtos.ActionOutcome outcome = new JobDtos.ActionOutcome("job-1", "STOP", "OK", "done",
+                null, true, true, "OK", "ACTIVE", "STOPPED", false);
+        JobDtos.ActionResponse response = new JobDtos.ActionResponse(List.of(outcome), true,
+                "plain message", null, false);
+        relay.afterAction("STOP", "ana", "operator", "r", response, null);
+        assertTrue(bodies.stream().anyMatch(body -> body.contains("Result: plain message")),
+                String.valueOf(bodies));
+    }
+
+    @Test
+    void successDigestTruncatesTheItemListAfterTenJobs() {
+        List<ChatOpsRelay.Item> items = new ArrayList<>();
+        for (int index = 0; index < 12; index++) {
+            items.add(new ChatOpsRelay.Item("job-" + index, "com/acme/import", "SUCCEEDED", "ok"));
+        }
+        when(settings.relaySlackWebhookUrl()).thenReturn(
+                "http://127.0.0.1:" + webhook.getAddress().getPort() + "/hook");
+        when(settings.relayTeamsWebhookUrl()).thenReturn("");
+        when(settings.relayMaxPerInterval()).thenReturn(5);
+
+        ChatOpsRelay.Delivery delivery = relay.afterSuccessDigest(items, null);
+
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
+        assertTrue(bodies.get(0).contains("2 more (see the console)"), bodies.get(0));
+    }
+
+    @Test
+    void activatedRelayQueuesAsynchronouslyAndDeactivateShutsThePoolDown() {
+        relay.activate();
+        try {
+            ChatOpsRelay.Delivery delivery = relay.afterOperation("AUDIT_PURGE", "ana", "admin",
+                    "r", "Purged.", List.of(), null, "req-q");
+            assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
+            assertTrue(delivery.detail().startsWith("Queued for"), delivery.detail());
+            long deadline = System.currentTimeMillis() + 3000L;
+            while (bodies.size() < 2 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20L);
+            }
+            assertEquals(2, bodies.size());
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(exception);
+        } finally {
+            relay.deactivate();
+        }
+    }
+
+    @Test
+    void payloadBuildFailureIsReportedAsFailedDelivery() {
+        when(settings.relayChatInlineLogLines()).thenThrow(new IllegalStateException("config boom"));
+
+        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null);
+
+        assertEquals(ChatOpsRelay.Outcome.FAILED, delivery.outcome());
+        assertTrue(delivery.detail().contains("payload could not be built"), delivery.detail());
+        assertTrue(bodies.isEmpty());
+    }
+
+    @Test
+    void missingGatewayAndGatewayExceptionAreAuditedWithoutFailingOtherTransports() {
+        when(settings.relayMaxPerInterval()).thenReturn(5);
+        when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com"));
+        MessageGatewayService noGatewayService = mock(MessageGatewayService.class);
+        when(noGatewayService.getGateway(MultiPartEmail.class)).thenReturn(null);
+        set("mailer", noGatewayService);
+
+        ChatOpsRelay.Delivery missing = relay.afterOperation("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null);
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, missing.outcome());
+        assertEquals(2, bodies.size(), "Slack and Teams still delivered");
+        assertTrue(audited.stream().anyMatch(event -> "RELAY_FAILED".equals(event.outcome())
+                && "email".equals(event.metadata().get("transport"))));
+
+        @SuppressWarnings("unchecked")
+        MessageGateway<MultiPartEmail> failing = mock(MessageGateway.class);
+        org.mockito.Mockito.doThrow(new IllegalStateException("smtp down")).when(failing).send(any());
+        MessageGatewayService failingService = mock(MessageGatewayService.class);
+        when(failingService.getGateway(MultiPartEmail.class)).thenReturn(failing);
+        set("mailer", failingService);
+        when(settings.relaySlackEnabled()).thenReturn(false);
+        when(settings.relayTeamsEnabled()).thenReturn(false);
+
+        ChatOpsRelay.Delivery failedEmail = relay.afterOperation("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null);
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, failedEmail.outcome());
+        assertEquals("FAILED", relay.status().get("lastOutcome"));
+        assertTrue(String.valueOf(relay.status().get("lastError")).contains("email call failed"));
+    }
+
+    @Test
+    void unresolvableWebhookHostFailsAtDeliveryTimeWithoutThrowing() {
+        relay.allowPrivateHostsForTests(false);
+        when(settings.relaySlackWebhookUrl()).thenReturn("https://nonexistent.invalid/hook");
+        when(settings.relayTeamsWebhookUrl()).thenReturn("");
+        when(settings.relayMaxPerInterval()).thenReturn(5);
+
+        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null);
+
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
+        assertEquals("FAILED", relay.status().get("lastOutcome"));
+        assertTrue(audited.stream().anyMatch(event -> "RELAY_FAILED".equals(event.outcome())
+                && "slack".equals(event.metadata().get("transport"))));
+    }
+
+    @Test
+    void nullActionAndAuditExceptionsDoNotBreakDelivery() {
+        when(settings.relayMaxPerInterval()).thenReturn(5);
+        ChatOpsRelay.Delivery delivery = relay.afterOperation(null, null, null, null,
+                "summary", List.of(), null, "");
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
+
+        when(audit.append(any())).thenThrow(new IllegalStateException("audit down"));
+        ChatOpsRelay.Delivery auditedFailure = relay.afterOperation("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null);
+        assertEquals(ChatOpsRelay.Outcome.QUEUED, auditedFailure.outcome());
+    }
+
+    @Test
+    void privateHelpersHandleEmptyInputsAndNullCategory() throws Exception {
+        java.lang.reflect.Method inline = ChatOpsRelayImpl.class.getDeclaredMethod(
+                "inlineExcerpt", String.class, int.class);
+        inline.setAccessible(true);
+        assertEquals("", inline.invoke(null, null, 5));
+        assertEquals("", inline.invoke(null, "", 5));
+        assertEquals("", inline.invoke(null, "x", 0));
+
+        java.lang.reflect.Method truncate = ChatOpsRelayImpl.class.getDeclaredMethod(
+                "truncate", String.class, int.class);
+        truncate.setAccessible(true);
+        assertEquals("", truncate.invoke(null, null, 10));
+
+        java.lang.reflect.Method categoryEnabled = ChatOpsRelayImpl.class.getDeclaredMethod(
+                "categoryEnabled", ChatOpsRelay.Category.class);
+        categoryEnabled.setAccessible(true);
+        assertEquals(Boolean.TRUE, categoryEnabled.invoke(relay, (Object) null));
     }
 }
