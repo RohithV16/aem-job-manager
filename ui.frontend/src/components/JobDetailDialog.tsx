@@ -20,13 +20,13 @@ export function JobDetailDialog({
   children,
   onClose,
   onOpenFullPage,
-}: {
+}: Readonly<{
   children: ReactNode;
   onClose: () => void;
   /** Hand the same job to the route's full-page view; the address bar does not change. */
   onOpenFullPage?: () => void;
-}) {
-  const panel = useRef<HTMLDivElement>(null);
+}>) {
+  const panel = useRef<HTMLDialogElement>(null);
   const opener = useRef<Element | null>(null);
   // The shell passes an inline arrow; keeping it in a ref lets the modal effect run once on mount,
   // so a parent re-render cannot steal focus or overwrite the opener we must return to.
@@ -97,16 +97,19 @@ export function JobDetailDialog({
   }, []);
 
   return createPortal(
-    <div
-      className="ajm-dialog ajm-portal"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onCloseRef.current();
-      }}
-    >
-      <div
-        className="ajm-dialog__panel"
-        role="dialog"
+    <div className="ajm-dialog ajm-portal">
+      <button
+        type="button"
+        className="ajm-dialog-dismiss"
+        aria-label="Close job detail"
+        onMouseDown={() => onCloseRef.current()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') onCloseRef.current();
+        }}
+      />
+      <dialog
+        open
+        className="ajm-dialog__panel ajm-dialog__panel--popup"
         aria-modal="true"
         aria-label="Job detail"
         ref={panel}
@@ -123,7 +126,7 @@ export function JobDetailDialog({
           </button>
         </div>
         {children}
-      </div>
+      </dialog>
     </div>,
     document.body,
   );

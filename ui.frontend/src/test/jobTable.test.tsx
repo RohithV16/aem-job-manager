@@ -289,7 +289,7 @@ describe('column reordering by drag', () => {
   });
 
   const header = (container: HTMLElement, id: string) =>
-    container.querySelector<HTMLElement>(`[role="columnheader"][data-col="${id}"]`) as HTMLElement;
+    container.querySelector<HTMLElement>(`th[data-col="${id}"]`) as HTMLElement;
 
   it('moves the dragged column to the drop target', () => {
     const onMoveColumn = vi.fn();
@@ -362,7 +362,7 @@ describe('column headers', () => {
   it('renders static headers in the supplied order with no sort controls', () => {
     const columns: ColumnId[] = ['status', 'job', 'actions'];
     const { container } = renderTable({ columns });
-    const headers = [...container.querySelectorAll('[role="columnheader"]')];
+    const headers = [...container.querySelectorAll('th[data-col]')];
     expect(headers.map((header) => header.getAttribute('data-col'))).toEqual(columns);
     expect(container.querySelector('[aria-sort]')).toBeNull();
     expect(container.querySelector('.ajm-table__sort')).toBeNull();
@@ -381,7 +381,7 @@ describe('the narrow card layout', () => {
     const breaks = container.querySelectorAll('[data-col="break"]');
     expect(breaks).toHaveLength(rows(container).length);
     breaks.forEach((element) => {
-      expect(element).toHaveAttribute('role', 'presentation');
+      expect(element).not.toHaveAttribute('role');
       expect(element).toHaveAttribute('aria-hidden', 'true');
     });
     expect(table).toHaveAttribute('aria-colcount', String(DEFAULT_COLUMNS.length));
@@ -406,7 +406,7 @@ describe('the narrow card layout', () => {
     const table = screen.getByRole('grid');
     expect(table).toHaveAttribute('aria-colcount', String(columns.length));
     // Every remaining column is numbered 1..n with no gap where the hidden one was.
-    const indexes = [...container.querySelectorAll<HTMLElement>('[role="columnheader"]')]
+    const indexes = [...container.querySelectorAll<HTMLElement>('th[data-col]')]
       .map((header) => Number(header.getAttribute('aria-colindex')));
     expect(indexes).toEqual(columns.map((_, index) => index + 1));
   });
@@ -441,7 +441,7 @@ describe('the list’s states', () => {
 
 describe('the infinite-scroll sentinel', () => {
   const scrollRegion = (container: HTMLElement) =>
-    container.querySelector<HTMLElement>('#ajm-jobs-table > [role="presentation"]') as HTMLElement;
+    container.querySelector<HTMLElement>('#ajm-jobs-table > .ajm-table__scroll') as HTMLElement;
 
   const sentinel = (container: HTMLElement) =>
     container.querySelector<HTMLElement>('[aria-hidden="true"].ajm-table__sentinel') as HTMLElement;
@@ -646,7 +646,7 @@ describe('the orphan pill (T8.4)', () => {
 describe('the created column (F6)', () => {
   it('is a default column, mounted straight after the job and in its own track', () => {
     const { container } = renderTable();
-    const headers = [...container.querySelectorAll<HTMLElement>('[role="columnheader"][data-col]')]
+    const headers = [...container.querySelectorAll<HTMLElement>('th[data-col]')]
       .map((header) => header.dataset.col);
     expect(headers.slice(0, 3)).toEqual(['job', 'created', 'status']);
 
@@ -710,7 +710,7 @@ describe('the progress column is honest (F8)', () => {
     });
     const cell = progressCell(container);
     expect(cell).toHaveTextContent('completed 4/4');
-    expect(cell.querySelector('[role="progressbar"]')).toBeNull();
+    expect(cell.querySelector('progress')).toBeNull();
   });
 
   it('names the phase a failure stopped in, and paints no red quarter bar', () => {
@@ -742,8 +742,8 @@ describe('the progress column is honest (F8)', () => {
       ],
       available: 2,
     });
-    expect(progressCell(container, 0).querySelector('[role="progressbar"]')).not.toBeNull();
-    expect(progressCell(container, 1).querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(progressCell(container, 0).querySelector('progress')).not.toBeNull();
+    expect(progressCell(container, 1).querySelector('progress')).not.toBeNull();
   });
 
   it('leaves the progressbar as the cell’s name while the bar is shown', () => {
@@ -752,7 +752,7 @@ describe('the progress column is honest (F8)', () => {
     });
     // No cell-level label: the progressbar inside carries its own name and value text.
     expect(progressCell(container)).not.toHaveAttribute('aria-label');
-    expect(progressCell(container).querySelector('[role="progressbar"]')).toHaveAttribute('aria-valuetext', '2 of 4 steps, 50%');
+    expect(progressCell(container).querySelector('progress')).toHaveAttribute('aria-valuetext', '2 of 4 steps, 50%');
   });
 });
 
@@ -850,9 +850,9 @@ describe('sortable headers and job id actions (#4/#10-refinement)', () => {
     const onSort = vi.fn();
     const { container } = renderTable({ sort: 'created', order: 'desc', onSort });
 
-    const createdHeader = container.querySelector('[role="columnheader"][data-col="created"]') as HTMLElement;
+    const createdHeader = container.querySelector('th[data-col="created"]') as HTMLElement;
     expect(createdHeader).toHaveAttribute('aria-sort', 'descending');
-    expect(container.querySelector('[role="columnheader"][data-col="duration"]')).not.toHaveAttribute('aria-sort');
+    expect(container.querySelector('th[data-col="duration"]')).not.toHaveAttribute('aria-sort');
 
     // The header div is the drag handle; pressing the sort button must not start a drag.
     const createdSort = screen.getByRole('button', { name: 'Sort by Created' });
@@ -871,7 +871,7 @@ describe('sortable headers and job id actions (#4/#10-refinement)', () => {
   it('shows an ascending cue when the active sort is ascending', () => {
     renderTable({ sort: 'state', order: 'asc', onSort: vi.fn() });
     expect(screen.getByRole('button', { name: 'Sort by Status' })).toBeInTheDocument();
-    expect(document.querySelector('[role="columnheader"][data-col="status"]'))
+    expect(document.querySelector('th[data-col="status"]'))
       .toHaveAttribute('aria-sort', 'ascending');
   });
 

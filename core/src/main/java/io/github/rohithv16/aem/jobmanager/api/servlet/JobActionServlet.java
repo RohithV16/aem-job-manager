@@ -47,10 +47,10 @@ import java.io.IOException;
 public class JobActionServlet extends ApiServlet {
 
     @Reference
-    private JobControlService controlService;
+    private transient JobControlService controlService;
 
     @Reference
-    private ConsoleContext context;
+    private transient ConsoleContext context;
 
     /**
      * F8.11: the outbound chat-ops relay. It lives in the transport layer on purpose: it sees the
@@ -58,7 +58,7 @@ public class JobActionServlet extends ApiServlet {
      * control service (no inbound command can be expressed by this type).
      */
     @Reference
-    private ChatOpsRelay relay;
+    private transient ChatOpsRelay relay;
 
     @Override
     protected void doPost(SlingHttpServletRequest request, SlingHttpServletResponse response)
@@ -71,12 +71,7 @@ public class JobActionServlet extends ApiServlet {
             context.requireWriteTier();
             RequestGuard.requirePost(request);
             String body = RequestGuard.readBody(request);
-            JobDtos.ActionRequest actionRequest;
-            try {
-                actionRequest = Json.MAPPER.readValue(body, JobDtos.ActionRequest.class);
-            } catch (Exception exception) {
-                throw ApiException.badRequest("The action payload is not valid JSON.");
-            }
+            JobDtos.ActionRequest actionRequest = parseActionRequest(body);
             if (actionRequest == null) {
                 throw ApiException.badRequest("The action payload is required.");
             }
@@ -108,7 +103,7 @@ public class JobActionServlet extends ApiServlet {
             // not a second action, so it is not a second card.
             if (relay != null && !result.replayed()) {
                 relay.afterAction(actionRequest.action(), auditContext.actor(), capabilities.role(),
-                        actionRequest.reason(), result, ApiSupport.consoleUrl(request, context),
+                        actionRequest.reason(), result, ApiSupport.consoleUrl(context),
                         RequestCorrelation.id(request));
             }
             writeJson(response, status(result), result);
@@ -124,6 +119,14 @@ public class JobActionServlet extends ApiServlet {
      * otherwise — including when nothing could be applied: the per-item reason and
      * {@code success:false} are the answer.
      */
+    private static JobDtos.ActionRequest parseActionRequest(String body) {
+        try {
+            return Json.MAPPER.readValue(body, JobDtos.ActionRequest.class);
+        } catch (Exception exception) {
+            throw ApiException.badRequest("The action payload is not valid JSON.");
+        }
+    }
+
     static int status(JobDtos.ActionResponse response) {
         boolean pending = response.results() != null
                 && response.results().stream().anyMatch(JobDtos.ActionOutcome::pending);

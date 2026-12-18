@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowRight, ArrowUp, Check, Copy, OctagonX, RotateCcw } from 'lucide-react';
 import { copyText } from '../lib/clipboard';
@@ -26,15 +26,6 @@ const GHOST_CAP = 12;
 /** Long enough for the enter animation to finish, short enough not to linger. */
 const ENTER_MS = 200;
 const EXIT_MS = 200;
-
-/** A cell's inputs: the row it belongs to, and where its track sits in the visible columns. */
-interface CellContext {
-  job: Job;
-  rowIndex: number;
-  index: number;
-}
-
-type CellFactory = (context: CellContext) => ReactNode;
 
 /** What a cell prints when the payload had nothing to say — a dash, never an empty box. */
 const DASH = '—';
@@ -113,6 +104,476 @@ function statusExplanations(job: Job): string[] {
   return explanations;
 }
 
+function headerAriaSort(isActiveSort: boolean, order: string): 'ascending' | 'descending' | undefined {
+  if (!isActiveSort) return undefined;
+  if (order === 'asc') return 'ascending';
+  return 'descending';
+}
+
+function headerClassName(
+  id: ColumnId,
+  dragColumn: ColumnId | null,
+  dropColumn: ColumnId | null,
+): string | undefined {
+  if (dragColumn === id) return 'is-dragging';
+  if (dropColumn === id && dragColumn !== id) return 'is-drop-target';
+  return undefined;
+}
+
+function nextSortOrder(
+  isActiveSort: boolean,
+  order: string,
+  defaultOrder: 'asc' | 'desc',
+): 'asc' | 'desc' {
+  if (!isActiveSort) return defaultOrder;
+  if (order === 'asc') return 'desc';
+  return 'asc';
+}
+
+interface TableHeaderProps {
+  id: ColumnId;
+  index: number;
+  dragColumn: ColumnId | null;
+  dropColumn: ColumnId | null;
+  setDragColumn: Dispatch<SetStateAction<ColumnId | null>>;
+  setDropColumn: Dispatch<SetStateAction<ColumnId | null>>;
+  onMoveColumn?: (from: ColumnId, to: ColumnId) => void;
+  sort?: string;
+  order?: string;
+  onSort?: (sort: string, order: 'asc' | 'desc') => void;
+}
+
+function SortableHeaderButton({
+  columnLabel,
+  sortKey,
+  isActiveSort,
+  order,
+  defaultOrder,
+  onSort,
+}: Readonly<{
+  columnLabel: string;
+  sortKey: string;
+  isActiveSort: boolean;
+  order: string;
+  defaultOrder: 'asc' | 'desc';
+  onSort: (sort: string, order: 'asc' | 'desc') => void;
+}>) {
+  const direction = order === 'asc' ? 'ascending' : 'descending';
+  const suffix = isActiveSort ? ` (${direction})` : '';
+  const nextOrder = nextSortOrder(isActiveSort, order, defaultOrder);
+  let sortIcon: ReactNode = null;
+  if (isActiveSort) {
+    if (order === 'asc') {
+      sortIcon = <ArrowUp size={12} aria-hidden="true" />;
+    } else {
+      sortIcon = <ArrowDown size={12} aria-hidden="true" />;
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className="ajm-table__sort"
+      title={`Sort by ${columnLabel}${suffix}`}
+      aria-label={`Sort by ${columnLabel}`}
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={() => onSort(sortKey, nextOrder)}
+    >
+      {columnLabel}
+      {sortIcon}
+    </button>
+  );
+}
+
+function TableHeader({
+  id,
+  index,
+  dragColumn,
+  dropColumn,
+  setDragColumn,
+  setDropColumn,
+  onMoveColumn,
+  sort,
+  order,
+  onSort,
+}: Readonly<TableHeaderProps>) {
+  const column = columnDef(id);
+  if (!column) return null;
+  const reorderable = Boolean(onMoveColumn) && id !== 'actions';
+  const sortable = Boolean(column.sort && onSort);
+  const isActiveSort = Boolean(sortable && sort === column.sort?.key);
+  const activeOrder = order ?? 'desc';
+  let headerContent: ReactNode = column.label;
+  if (id === 'actions') {
+    headerContent = <span className="ajm-sr-only">{column.label}</span>;
+  } else if (sortable && column.sort && onSort) {
+    headerContent = (
+      <SortableHeaderButton
+        columnLabel={column.label}
+        sortKey={column.sort.key}
+        isActiveSort={isActiveSort}
+        order={activeOrder}
+        defaultOrder={column.sort.order ?? 'desc'}
+        onSort={onSort}
+      />
+    );
+  }
+
+  return (
+    <th
+      key={id}
+      scope="col"
+      aria-colindex={index + 1}
+      aria-sort={headerAriaSort(isActiveSort, activeOrder)}
+      data-col={id}
+      draggable={reorderable}
+      title={reorderable ? `Drag ${column.label} to reorder columns` : undefined}
+      className={headerClassName(id, dragColumn, dropColumn)}
+      onDragStart={(event) => {
+        if (!reorderable) return;
+        setDragColumn(id);
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', id);
+      }}
+      onDragOver={(event) => {
+        if (!dragColumn || dragColumn === id || !reorderable) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        setDropColumn(id);
+      }}
+      onDragLeave={() => {
+        if (dropColumn === id) setDropColumn(null);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        if (dragColumn && dragColumn !== id && reorderable) onMoveColumn?.(dragColumn, id);
+        setDragColumn(null);
+        setDropColumn(null);
+      }}
+      onDragEnd={() => {
+        setDragColumn(null);
+        setDropColumn(null);
+      }}
+    >
+      {headerContent}
+    </th>
+  );
+}
+
+interface CellRenderContext {
+  job: Job;
+  rowIndex: number;
+  index: number;
+  active: number;
+  copiedId: string | null;
+  copyJobId: (id: string) => void;
+  onOpen: (job: Job) => void;
+  onAction: (job: Job, action: JobActionName) => void;
+  capabilities: Capabilities;
+}
+
+function cellProps(id: ColumnId, index: number) {
+  return {
+    role: 'gridcell' as const,
+    'aria-colindex': index + 1,
+    'data-col': id,
+  };
+}
+
+function renderJobCell(context: Readonly<CellRenderContext>): ReactNode {
+  const { job, rowIndex, index, active, copiedId, copyJobId, onOpen } = context;
+  return (
+    <div {...cellProps('job', index)} className="ajm-table__topic">
+      <div className="ajm-table__topicline">
+        <button
+          type="button"
+          className="ajm-table__open"
+          tabIndex={rowIndex === active ? 0 : -1}
+          aria-label={`${job.topicLabel} ${job.id}`}
+          title={`${job.topicLabel} ${job.id}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen(job);
+          }}
+        >
+          <strong title={job.topicLabel}>{job.topicLabel}</strong>{' '}
+          <span className="ajm-mono ajm-jobid" title={job.id}>
+            <span className="ajm-jobid__full">{job.id}</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          className="ajm-icon-button ajm-table__copyid"
+          tabIndex={rowIndex === active ? 0 : -1}
+          aria-label={`Copy job id ${job.id}`}
+          title="Copy job id"
+          onClick={(event) => {
+            event.stopPropagation();
+            copyJobId(job.id);
+          }}
+        >
+          {copiedId === job.id
+            ? <Check size={12} aria-hidden="true" />
+            : <Copy size={12} aria-hidden="true" />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function renderCreatedCell(context: Readonly<CellRenderContext>): ReactNode {
+  const { job, index } = context;
+  return (
+    <div
+      {...cellProps('created', index)}
+      className="ajm-table__time"
+      title={formatDate(job.created)}
+      aria-label={`Created: ${relativeTime(job.created)}, ${formatDate(job.created)}`}
+    >
+      <span>{relativeTime(job.created)}</span>
+    </div>
+  );
+}
+
+function renderStatusCell(context: Readonly<CellRenderContext>): ReactNode {
+  const { job, rowIndex, index, active } = context;
+  const notes = statusExplanations(job);
+  const noteId = notes.length ? `ajm-status-notes-${job.id}` : undefined;
+  const noteTabIndex = rowIndex === active ? 0 : -1;
+  const annotations = [
+    job.orphaned ? stateLabel('ORPHAN') : null,
+    job.queueState?.suspended ? 'queued · suspended' : null,
+    job.queueState?.noHandler ? 'no consumer' : null,
+  ].filter(Boolean).join(' ');
+  const annotationSuffix = annotations ? ` ${annotations}` : '';
+  const statusLabel = `Status: ${stateLabel(job.state)}${annotationSuffix}`;
+
+  return (
+    <div {...cellProps('status', index)} aria-label={statusLabel}>
+      <StatusPill state={job.state} />
+      {job.orphaned ? (
+        <span
+          className="ajm-table__note"
+          tabIndex={noteTabIndex}
+          aria-describedby={noteId}
+          data-note="orphan"
+        >
+          <StatusPill state="ORPHAN" compact title={orphanExplanation(job)} />
+        </span>
+      ) : null}
+      {job.queueState?.suspended ? (
+        <span
+          className="ajm-chip ajm-chip--warn ajm-table__note"
+          tabIndex={noteTabIndex}
+          aria-describedby={noteId}
+          data-note="suspended"
+          title={job.queueState.explanation ?? SUSPENDED_COPY}
+        >
+          queued · suspended
+        </span>
+      ) : null}
+      {job.queueState?.noHandler ? (
+        <span
+          className="ajm-chip ajm-chip--warn ajm-table__note"
+          tabIndex={noteTabIndex}
+          aria-describedby={noteId}
+          data-note="no-consumer"
+          title={job.queueState.explanation ?? NO_CONSUMER_COPY}
+        >
+          no consumer
+        </span>
+      ) : null}
+      {noteId ? <span id={noteId} className="ajm-sr-only">{notes.join(' ')}</span> : null}
+    </div>
+  );
+}
+
+function renderSlingCell(context: Readonly<CellRenderContext>): ReactNode {
+  const { job, index } = context;
+  const slingDiffers = Boolean(job.slingState && job.slingState !== job.state);
+  const slingLabel = slingDiffers ? job.slingState : 'same as status';
+
+  return (
+    <div
+      {...cellProps('sling', index)}
+      aria-label={`Sling state: ${slingLabel}`}
+    >
+      {slingDiffers ? (
+        <span className="ajm-chip ajm-chip--rawstate" title={`Raw Sling state ${job.slingState}`}>
+          {job.slingState}
+        </span>
+      ) : (
+        <span className="ajm-muted">{DASH}</span>
+      )}
+    </div>
+  );
+}
+
+function renderTopicCell(context: Readonly<CellRenderContext>): ReactNode {
+  const { job, index } = context;
+  return (
+    <div {...cellProps('topic', index)} aria-label={`Topic: ${job.topic}`}>
+      <span className="ajm-mono" title={job.topic}>{job.topic}</span>
+    </div>
+  );
+}
+
+function renderQueueCell(context: Readonly<CellRenderContext>): ReactNode {
+  const { job, index } = context;
+  return (
+    <div
+      {...cellProps('queue', index)}
+      className="ajm-mono ajm-muted"
+      aria-label={`Queue: ${job.queue ?? 'not reported'}`}
+    >
+      {job.queue ?? DASH}
+    </div>
+  );
+}
+
+function renderDurationCell(context: Readonly<CellRenderContext>): ReactNode {
+  const { job, index } = context;
+  const label = jobDuration(job);
+  return (
+    <div
+      {...cellProps('duration', index)}
+      className="ajm-mono ajm-table__time"
+      title={job.duration ?? undefined}
+      aria-label={`Duration: ${label ?? 'not reported'}`}
+    >
+      {label ?? DASH}
+    </div>
+  );
+}
+
+function renderRetriesCell(context: Readonly<CellRenderContext>): ReactNode {
+  const { job, index } = context;
+  return (
+    <div
+      {...cellProps('retries', index)}
+      className="ajm-mono"
+      aria-label={`Retries: ${job.retryCount}/${job.numberOfRetries}`}
+    >
+      {job.retryCount > 0 ? `${job.retryCount}/${job.numberOfRetries}` : <span className="ajm-muted">{DASH}</span>}
+    </div>
+  );
+}
+
+function renderProgressCell(context: Readonly<CellRenderContext>): ReactNode {
+  const { job, index } = context;
+  const note = progressNote(job);
+  if (!note) {
+    return (
+      <div {...cellProps('progress', index)}>
+        <ProgressBar
+          step={job.progressStep}
+          steps={job.progressSteps}
+          percent={job.progressPercent}
+          state={job.state}
+        />
+      </div>
+    );
+  }
+  return (
+    <div {...cellProps('progress', index)} aria-label={`Progress: ${note.text}`}>
+      <span
+        className="ajm-progress-note"
+        data-state={job.state}
+        title={note.title}
+      >
+        {note.text}
+      </span>
+    </div>
+  );
+}
+
+function ActionsCell({ context }: Readonly<{ context: Readonly<CellRenderContext> }>): ReactNode {
+  const { job, rowIndex, index, active, onAction, onOpen, capabilities } = context;
+  const actionTabIndex = rowIndex === active ? 0 : -1;
+  return (
+    <fieldset
+      {...cellProps('actions', index)}
+      className="ajm-table__actions"
+      aria-label={`Actions for ${job.topicLabel}`}
+    >
+      {canAct(job, 'STOP', capabilities) ? (
+        <button
+          type="button"
+          className="ajm-icon-button"
+          tabIndex={actionTabIndex}
+          data-action="STOP"
+          title="Stop job"
+          aria-label={`Stop ${job.topicLabel} ${shortId(job.id)}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onAction(job, 'STOP');
+          }}
+        >
+          <OctagonX size={14} aria-hidden="true" />
+        </button>
+      ) : null}
+      {canAct(job, 'RETRY', capabilities) ? (
+        <button
+          type="button"
+          className="ajm-icon-button"
+          tabIndex={actionTabIndex}
+          data-action="RETRY"
+          title="Retry job"
+          aria-label={`Retry ${job.topicLabel} ${shortId(job.id)}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onAction(job, 'RETRY');
+          }}
+        >
+          <RotateCcw size={14} />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="ajm-icon-button"
+        tabIndex={actionTabIndex}
+        title="Open details"
+        aria-label={`Open ${job.topicLabel} ${shortId(job.id)}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpen(job);
+        }}
+      >
+        <ArrowRight size={14} />
+      </button>
+    </fieldset>
+  );
+}
+
+function renderActionsCell(context: Readonly<CellRenderContext>): ReactNode {
+  return <ActionsCell context={context} />;
+}
+
+function renderCell(id: ColumnId, context: Readonly<CellRenderContext>): ReactNode {
+  switch (id) {
+    case 'job':
+      return renderJobCell(context);
+    case 'created':
+      return renderCreatedCell(context);
+    case 'status':
+      return renderStatusCell(context);
+    case 'sling':
+      return renderSlingCell(context);
+    case 'topic':
+      return renderTopicCell(context);
+    case 'queue':
+      return renderQueueCell(context);
+    case 'duration':
+      return renderDurationCell(context);
+    case 'retries':
+      return renderRetriesCell(context);
+    case 'progress':
+      return renderProgressCell(context);
+    case 'actions':
+      return renderActionsCell(context);
+  }
+}
+
 interface Ghost {
   id: string;
   state: Job['state'];
@@ -155,7 +616,7 @@ export const JobTable = memo(function JobTable({
   sort,
   order,
   onSort,
-}: {
+}: Readonly<{
   jobs: Job[];
   capabilities: Capabilities;
   onOpen: (job: Job) => void;
@@ -180,7 +641,7 @@ export const JobTable = memo(function JobTable({
   sort?: string;
   order?: string;
   onSort?: (sort: string, order: 'asc' | 'desc') => void;
-}) {
+}>) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [activeRow, setActiveRow] = useState(0);
@@ -454,313 +915,13 @@ export const JobTable = memo(function JobTable({
   const [dragColumn, setDragColumn] = useState<ColumnId | null>(null);
   const [dropColumn, setDropColumn] = useState<ColumnId | null>(null);
 
-  const header = (id: ColumnId, index: number) => {
-    const column = columnDef(id);
-    if (!column) return null;
-    const reorderable = Boolean(onMoveColumn) && id !== 'actions';
-    const sortable = column.sort && onSort;
-    const isActiveSort = sortable && sort === column.sort?.key;
-    return (
-      <div
-        key={id}
-        role="columnheader"
-        aria-colindex={index + 1}
-        aria-sort={isActiveSort ? (order === 'asc' ? 'ascending' : 'descending') : undefined}
-        data-col={id}
-        draggable={reorderable}
-        title={reorderable ? `Drag ${column.label} to reorder columns` : undefined}
-        className={
-          dragColumn === id ? 'is-dragging' : dropColumn === id && dragColumn !== id ? 'is-drop-target' : undefined
-        }
-        onDragStart={(event) => {
-          if (!reorderable) return;
-          setDragColumn(id);
-          event.dataTransfer.effectAllowed = 'move';
-          event.dataTransfer.setData('text/plain', id);
-        }}
-        onDragOver={(event) => {
-          if (!dragColumn || dragColumn === id || !reorderable) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'move';
-          setDropColumn(id);
-        }}
-        onDragLeave={() => {
-          if (dropColumn === id) setDropColumn(null);
-        }}
-        onDrop={(event) => {
-          event.preventDefault();
-          if (dragColumn && dragColumn !== id && reorderable) onMoveColumn?.(dragColumn, id);
-          setDragColumn(null);
-          setDropColumn(null);
-        }}
-        onDragEnd={() => {
-          setDragColumn(null);
-          setDropColumn(null);
-        }}
-      >
-        {id === 'actions' ? (
-          // A columnheader needs text a screen reader can read; aria-label alone leaves it empty
-          // (axe: empty-table-header).
-          <span className="ajm-sr-only">{column.label}</span>
-        ) : sortable ? (
-          <button
-            type="button"
-            className="ajm-table__sort"
-            title={`Sort by ${column.label}${isActiveSort ? ` (${order === 'asc' ? 'ascending' : 'descending'})` : ''}`}
-            aria-label={`Sort by ${column.label}`}
-            // The header div is the drag-reorder handle: a sort click must not start a drag.
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={() => {
-              const key = column.sort?.key as string;
-              const nextOrder = isActiveSort
-                ? (order === 'asc' ? 'desc' : 'asc')
-                : (column.sort?.order ?? 'desc');
-              onSort?.(key, nextOrder);
-            }}
-          >
-            {column.label}
-            {isActiveSort ? (
-              order === 'asc'
-                ? <ArrowUp size={12} aria-hidden="true" />
-                : <ArrowDown size={12} aria-hidden="true" />
-            ) : null}
-          </button>
-        ) : (
-          column.label
-        )}
-      </div>
-    );
-  };
-
-  /** One cell's shared ARIA plumbing: its role, its number and the column it fills. */
-  const cellProps = (id: ColumnId, index: number) => ({
-    role: 'gridcell' as const,
-    'aria-colindex': index + 1,
-    'data-col': id,
-  });
-
-  /**
-   * F6: the cells are declared against the same array that builds `--ajm-cols`, and rendered in
-   * that order, so a column that moves in `columns.ts` moves here too. A caller that passes its own
-   * order still lands every cell in its own track instead of a neighbour's.
-   */
-  const cells: Record<ColumnId, CellFactory> = {
-    job: ({ job, rowIndex, index }) => (
-      // The row is a grid row with a click handler, which gives assistive technology a row with no
-      // action in it. The label is a real button now: "Open" with the job's name and id as its
-      // name, tabbable, Enter opens — the row click stays as the pointer shortcut.
-      <div {...cellProps('job', index)} className="ajm-table__topic">
-        <div className="ajm-table__topicline">
-          <button
-            type="button"
-            className="ajm-table__open"
-            tabIndex={rowIndex === active ? 0 : -1}
-            /* The name follows the printed order (label, then id) so voice control can say
-               what it sees; the comma-free form is what the two spans read as. */
-            aria-label={`${job.topicLabel} ${job.id}`}
-            title={`${job.topicLabel} ${job.id}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpen(job);
-            }}
-          >
-            <strong title={job.topicLabel}>{job.topicLabel}</strong>{' '}
-            <span className="ajm-mono ajm-jobid" title={job.id}>
-              <span className="ajm-jobid__full">{job.id}</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            className="ajm-icon-button ajm-table__copyid"
-            tabIndex={rowIndex === active ? 0 : -1}
-            aria-label={`Copy job id ${job.id}`}
-            title="Copy job id"
-            onClick={(event) => {
-              event.stopPropagation();
-              void copyText(job.id).then((ok) => {
-                if (ok) {
-                  setCopiedId(job.id);
-                  timers.current.push(window.setTimeout(() => setCopiedId(null), 1600));
-                }
-              });
-            }}
-          >
-            {copiedId === job.id
-              ? <Check size={12} aria-hidden="true" />
-              : <Copy size={12} aria-hidden="true" />}
-          </button>
-        </div>
-      </div>
-    ),
-    created: ({ job, index }) => (
-      // F6: this list is a time *window*, so age belongs at the front, beside the job it belongs
-      // to — and it keeps ticking between polls, which a fixed stamp cannot.
-      <div
-        {...cellProps('created', index)}
-        className="ajm-table__time"
-        title={formatDate(job.created)}
-        aria-label={`Created: ${relativeTime(job.created)}, ${formatDate(job.created)}`}
-      >
-        <span>{relativeTime(job.created)}</span>
-      </div>
-    ),
-    status: ({ job, rowIndex, index }) => {
-      const notes = statusExplanations(job);
-      const noteId = notes.length ? `ajm-status-notes-${job.id}` : undefined;
-      const noteTabIndex = rowIndex === active ? 0 : -1;
-      // The label carries the annotation words printed beside the pill, so the visible text
-      // stays part of the name (voice control says what it sees).
-      const annotations = [
-        job.orphaned ? stateLabel('ORPHAN') : null,
-        job.queueState?.suspended ? 'queued · suspended' : null,
-        job.queueState?.noHandler ? 'no consumer' : null,
-      ].filter(Boolean).join(' ');
-      const statusLabel = `Status: ${stateLabel(job.state)}${annotations ? ` ${annotations}` : ''}`;
-      return (
-        <div {...cellProps('status', index)} aria-label={statusLabel}>
-          <StatusPill state={job.state} />
-          {job.orphaned ? (
-            // T8.4 + F17: focusable, and described by a real sentence rather than by a `title`.
-            <span
-              className="ajm-table__note"
-              tabIndex={noteTabIndex}
-              aria-describedby={noteId}
-              data-note="orphan"
-            >
-              <StatusPill state="ORPHAN" compact title={orphanExplanation(job)} />
-            </span>
-          ) : null}
-          {job.queueState?.suspended ? (
-            <span
-              className="ajm-chip ajm-chip--warn ajm-table__note"
-              tabIndex={noteTabIndex}
-              aria-describedby={noteId}
-              data-note="suspended"
-              title={job.queueState.explanation ?? SUSPENDED_COPY}
-            >
-              queued · suspended
-            </span>
-          ) : null}
-          {job.queueState?.noHandler ? (
-            <span
-              className="ajm-chip ajm-chip--warn ajm-table__note"
-              tabIndex={noteTabIndex}
-              aria-describedby={noteId}
-              data-note="no-consumer"
-              title={job.queueState.explanation ?? NO_CONSUMER_COPY}
-            >
-              no consumer
-            </span>
-          ) : null}
-          {noteId ? <span id={noteId} className="ajm-sr-only">{notes.join(' ')}</span> : null}
-        </div>
-      );
-    },
-    sling: ({ job, index }) => (
-      <div
-        {...cellProps('sling', index)}
-        aria-label={`Sling state: ${job.slingState && job.slingState !== job.state ? job.slingState : 'same as status'}`}
-      >
-        {job.slingState && job.slingState !== job.state ? (
-          <span className="ajm-chip ajm-chip--rawstate" title={`Raw Sling state ${job.slingState}`}>
-            {job.slingState}
-          </span>
-        ) : (
-          <span className="ajm-muted">{DASH}</span>
-        )}
-      </div>
-    ),
-    topic: ({ job, index }) => (
-      <div {...cellProps('topic', index)} aria-label={`Topic: ${job.topic}`}>
-        <span className="ajm-mono" title={job.topic}>{job.topic}</span>
-      </div>
-    ),
-    queue: ({ job, index }) => (
-      <div
-        {...cellProps('queue', index)}
-        className="ajm-mono ajm-muted"
-        aria-label={`Queue: ${job.queue ?? 'not reported'}`}
-      >
-        {job.queue ?? DASH}
-      </div>
-    ),
-    duration: ({ job, index }) => {
-      // F7: `durationMs` is the number, and it is what the cell prints; the server's own `"828 s"`
-      // string stays in the tooltip. Ordering is the server's numeric `duration` sort key — the
-      // list is keyset-paginated, so there is no client-side sort of the label to repair.
-      const label = jobDuration(job);
-      return (
-        <div
-          {...cellProps('duration', index)}
-          className="ajm-mono ajm-table__time"
-          title={job.duration ?? undefined}
-          aria-label={`Duration: ${label ?? 'not reported'}`}
-        >
-          {label ?? DASH}
-        </div>
-      );
-    },
-    retries: ({ job, index }) => (
-      <div
-        {...cellProps('retries', index)}
-        className="ajm-mono"
-        aria-label={`Retries: ${job.retryCount}/${job.numberOfRetries}`}
-      >
-        {job.retryCount > 0 ? `${job.retryCount}/${job.numberOfRetries}` : <span className="ajm-muted">{DASH}</span>}
-      </div>
-    ),
-    progress: ({ job, index }) => {
-      const note = progressNote(job);
-      if (!note) {
-        return (
-          <div {...cellProps('progress', index)}>
-            <ProgressBar
-              step={job.progressStep}
-              steps={job.progressSteps}
-              percent={job.progressPercent}
-              state={job.state}
-            />
-          </div>
-        );
+  const copyJobId = (id: string) => {
+    void copyText(id).then((ok) => {
+      if (ok) {
+        setCopiedId(id);
+        timers.current.push(window.setTimeout(() => setCopiedId(null), 1600));
       }
-      return (
-        <div {...cellProps('progress', index)} aria-label={`Progress: ${note.text}`}>
-          <span
-            className="ajm-progress-note"
-            data-state={job.state}
-            title={note.title}
-          >
-            {note.text}
-          </span>
-        </div>
-      );
-    },
-    actions: ({ job, rowIndex, index }) => {
-      const actionTabIndex = rowIndex === active ? 0 : -1;
-      return (
-        <div
-          {...cellProps('actions', index)}
-          className="ajm-table__actions"
-          aria-label={`Actions for ${job.topicLabel}`}
-          onClick={(event) => event.stopPropagation()}
-        >
-          {/* Rendered from the server's matrix: a row never offers a call the endpoint refuses. */}
-          {canAct(job, 'STOP', capabilities) ? (
-            <button type="button" className="ajm-icon-button" tabIndex={actionTabIndex} data-action="STOP" title="Stop job" aria-label={`Stop ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onAction(job, 'STOP')}>
-              <OctagonX size={14} aria-hidden="true" />
-            </button>
-          ) : null}
-          {canAct(job, 'RETRY', capabilities) ? (
-            <button type="button" className="ajm-icon-button" tabIndex={actionTabIndex} data-action="RETRY" title="Retry job" aria-label={`Retry ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onAction(job, 'RETRY')}>
-              <RotateCcw size={14} />
-            </button>
-          ) : null}
-          <button type="button" className="ajm-icon-button" tabIndex={actionTabIndex} title="Open details" aria-label={`Open ${job.topicLabel} ${shortId(job.id)}`} onClick={() => onOpen(job)}>
-            <ArrowRight size={14} />
-          </button>
-        </div>
-      );
-    },
+    });
   };
 
   // H2: the header row is part of the row sequence (aria-rowindex=1), so the count includes it and
@@ -782,9 +943,23 @@ export const JobTable = memo(function JobTable({
       {/* The header lives INSIDE the scroller: the row grid is wider than the column at most
           widths once the operator picks columns, so header and body have to travel together
           horizontally — outside the scroller the header stayed put while the body slid away. */}
-      <div className="ajm-table__scroll" ref={scrollRef} role="presentation">
+      <div className="ajm-table__scroll" ref={scrollRef}>
         <div className="ajm-table__header" role="row" aria-rowindex={1}>
-          {columns.map((id, index) => header(id, index))}
+          {columns.map((id, index) => (
+            <TableHeader
+              key={id}
+              id={id}
+              index={index}
+              dragColumn={dragColumn}
+              dropColumn={dropColumn}
+              setDragColumn={setDragColumn}
+              setDropColumn={setDropColumn}
+              onMoveColumn={onMoveColumn}
+              sort={sort}
+              order={order}
+              onSort={onSort}
+            />
+          ))}
         </div>
         {/* L8: `row` ownership. The scroller is presentational and the body is the row group, so a
             real AT associates aria-rowindex/aria-rowcount with the table instead of losing the rows
@@ -814,18 +989,34 @@ export const JobTable = memo(function JobTable({
                 aria-rowindex={rowIndex + 2}
                 tabIndex={rowIndex === active ? 0 : -1}
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
-                onClick={() => onOpen(job)}
+                onClick={(event) => {
+                  const target = event.target as HTMLElement;
+                  if (target.closest('[data-col="actions"]')) return;
+                  onOpen(job);
+                }}
                 onFocus={() => setActiveRow(rowIndex)}
                 onKeyDown={(event) => onRowKeyDown(event, rowIndex, job)}
                 aria-label={`${job.topicLabel}, ${job.state}, ${relativeTime(job.created)}`}
               >
                 {columns.map((id, index) => (
-                  <Fragment key={id}>{cells[id]({ job, rowIndex, index })}</Fragment>
+                  <Fragment key={id}>
+                    {renderCell(id, {
+                      job,
+                      rowIndex,
+                      index,
+                      active,
+                      copiedId,
+                      copyJobId,
+                      onOpen,
+                      onAction,
+                      capabilities,
+                    })}
+                  </Fragment>
                 ))}
 
                 {/* Card mode only: a zero-height line break. In grid mode it is display:none,
                     so it never occupies a track and never disturbs aria-colcount. */}
-                <div role="presentation" data-col="break" aria-hidden="true" />
+                <div data-col="break" aria-hidden="true" />
               </div>
             );
           })}

@@ -32,7 +32,7 @@ public interface ConsoleContext {
      */
     JobDtos.Capabilities capabilitiesFor(ResourceResolver resolver, String userId);
 
-    boolean record(AuditEvent event);
+    boolean audit(AuditEvent event);
 
     JobManagerSettings settings();
 

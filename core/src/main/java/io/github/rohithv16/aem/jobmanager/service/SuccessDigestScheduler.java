@@ -75,17 +75,18 @@ public class SuccessDigestScheduler {
                     + "field cron expression", cron);
             return;
         }
+        String scheduledCron = cron.trim();
         try {
             ScheduledJobInfo added = jobManager.createJob(SuccessDigestJobConsumer.JOB_TOPIC)
                     .schedule()
-                    .cron(cron.trim())
+                    .cron(scheduledCron)
                     .add();
             if (added == null) {
-                LOG.warn("Success digest not scheduled: Sling rejected cron '{}'", cron.trim());
+                LOG.warn("Success digest not scheduled: Sling rejected cron '{}'", scheduledCron);
                 return;
             }
             LOG.info("Success digest scheduled with cron '{}' as Sling job topic {}",
-                    cron.trim(), SuccessDigestJobConsumer.JOB_TOPIC);
+                    scheduledCron, SuccessDigestJobConsumer.JOB_TOPIC);
         } catch (RuntimeException exception) {
             LOG.warn("Success digest failed to schedule for cron '{}'", cron, exception);
         }

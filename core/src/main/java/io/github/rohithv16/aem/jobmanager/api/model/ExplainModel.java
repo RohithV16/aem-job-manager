@@ -269,7 +269,7 @@ public class ExplainModel {
         response.setStatus(status);
         Map<String, Object> error = new LinkedHashMap<>();
         error.put("code", code);
-        error.put("message", message == null ? "The request failed." : message);
+        error.put(KEY_MESSAGE, message == null ? "The request failed." : message);
         data = Map.of("error", error);
     }
 }

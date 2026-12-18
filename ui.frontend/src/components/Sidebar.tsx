@@ -22,6 +22,17 @@ export interface SidebarPin {
   missing?: boolean;
 }
 
+function pinAriaLabel(pin: Readonly<SidebarPin>): string {
+  if (pin.missing) return `${pin.topicLabel}, no longer available`;
+  return `${pin.topicLabel}, ${pin.state}`;
+}
+
+function pinStatusSuffix(pin: Readonly<SidebarPin>): string {
+  if (pin.missing) return ' · unavailable';
+  if (pin.state) return ` · ${pin.state.toLowerCase()}`;
+  return '';
+}
+
 /**
  * The console rail (sidebar).
  *
@@ -165,16 +176,14 @@ export function Sidebar({
               <button
                 type="button"
                 className="ajm-rail__item ajm-rail__pin-open"
-                aria-label={pin.missing
-                  ? `${pin.topicLabel}, no longer available`
-                  : `${pin.topicLabel}, ${pin.state}`}
+                aria-label={pinAriaLabel(pin)}
                 title={collapsed ? pin.topicLabel : undefined}
                 onClick={() => onOpenPin?.(pin.id)}
               >
                 <span className="ajm-rail__text">
                   {pin.topicLabel}
                   <span className="ajm-muted">
-                    {pin.missing ? ' · unavailable' : pin.state ? ` · ${pin.state.toLowerCase()}` : ''}
+                    {pinStatusSuffix(pin)}
                   </span>
                 </span>
               </button>

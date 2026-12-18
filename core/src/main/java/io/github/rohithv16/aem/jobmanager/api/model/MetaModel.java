@@ -50,6 +50,8 @@ import java.util.Map;
 )
 public class MetaModel {
 
+    private static final String EMAIL_KEY = "email";
+
     @Self
     private SlingHttpServletRequest request;
 
@@ -101,10 +103,7 @@ public class MetaModel {
             body.put("capabilities", capabilities);
             // The configured catalogue is shared, but a topic-scoped caller must not be told about
             // topics outside its prefix scope (the same predicate the list query applies).
-            body.put("topics", catalog.topics().stream()
-                    .filter(topic -> topic != null
-                            && TopicPolicy.allows(capabilities.topicPrefixes(), topic.topic()))
-                    .toList());
+            body.put("topics", topicList(capabilities));
             body.put("defaults", Map.of("scope", settings.defaultScope(), "limit", defaultLimit));
             body.put("limits", Map.of("maxLimit", maxLimit,
                     "maxExportRows", settings.maxExportRows(),
@@ -114,80 +113,18 @@ public class MetaModel {
             // H5: derived from the same matrix every job row uses. A viewer must not be told it may
             // stop, retry or remove a job while the matrix (and every job's allowedActions) says
             // ROLE_TOO_LOW - recomputing the conjunction here was that exact bug.
-            Map<String, Object> features = new LinkedHashMap<>();
-            for (JobActionPolicy.Action action : JobActionPolicy.Action.values()) {
-                features.put(action.name().toLowerCase(java.util.Locale.ROOT),
-                        JobActionPolicy.gate(action, capabilities, settings).allowed());
-            }
-            features.put("rerun", settings.allowRerun());
-            features.put("quarantine", capabilities.canViewAudit());
-            features.put("audit", capabilities.canViewAudit());
-            features.put("metrics", settings.metricsEnabled());
-            features.put("requireReason", settings.requireReason());
-            body.put("features", features);
+            body.put("features", featureMap(settings, capabilities));
             body.put("readOnlyMode", settings.readOnlyMode());
-            String caller = request.getResourceResolver() == null
-                    ? null : request.getResourceResolver().getUserID();
-            ElevationService.State elevationState = elevation == null || caller == null
-                    ? null : elevation.active(caller);
-            Map<String, Object> elevationBody = new LinkedHashMap<>();
-            elevationBody.put("allowElevation", settings.allowElevation());
-            elevationBody.put("maxMinutes", settings.maxElevationMinutes());
-            elevationBody.put("active", elevationState != null);
-            elevationBody.put("id", elevationState == null ? null : elevationState.id());
-            // The holder is the caller: elevation is per user, so this block describes *your* grant.
-            elevationBody.put("userId", elevationState == null ? null : elevationState.userId());
-            elevationBody.put("reason", elevationState == null ? null : elevationState.reason());
-            elevationBody.put("ticket", elevationState == null ? null : elevationState.ticket());
-            elevationBody.put("expiresAt", elevationState == null || elevationState.expiresAt() == null
-                    ? null : elevationState.expiresAt().toString());
-            // The optional ticket rule is configuration the dialog needs: without it the operator
-            // learns the shape of a valid ticket only from a 400 after submitting.
-            java.util.regex.Pattern ticketPattern = settings.elevationTicketPattern();
-            elevationBody.put("ticketPattern", ticketPattern == null ? null : ticketPattern.pattern());
-            body.put("elevation", elevationBody);
+            body.put("elevation", elevationMap(settings));
             // F7.5: the console can render the impersonation banner for the whole session from this
             // block.
             io.github.rohithv16.aem.jobmanager.security.Identity requestIdentity =
                     io.github.rohithv16.aem.jobmanager.security.Identity.resolve(request, settings);
             body.put("impersonation", requestIdentity.describe());
             body.put("runModes", runModes());
-            EnvironmentIdentity.Identity identity = environment.current();
-            Map<String, Object> environmentBody = new LinkedHashMap<>();
-            environmentBody.put("label", identity.label());
-            environmentBody.put("configured", identity.configured());
-            environmentBody.put("unresolved", identity.unresolved());
-            environmentBody.put("detail", identity.detail());
-            body.put("environment", environmentBody);
+            body.put("environment", environmentMap());
             body.put("topology", deployment.topology(request.getResourceResolver()));
-            // F8.11: the relay is outbound only; meta reports which transports are actually
-            // configured (an unresolved $[secret:] may still be in place), never a URL or a recipient.
-            Map<String, Object> relayBody = new LinkedHashMap<>();
-            Map<String, Object> relayStatus = relay == null ? Map.of() : relay.status();
-            relayBody.put("enabled", settings.relayEnabled());
-            relayBody.put("slack", Boolean.TRUE.equals(relayStatus.get("slackConfigured")));
-            relayBody.put("teams", Boolean.TRUE.equals(relayStatus.get("teamsConfigured")));
-            relayBody.put("email", Boolean.TRUE.equals(relayStatus.get("emailConfigured")));
-            // Which channel an operator should configure first: email, unless they opted into chat.
-            relayBody.put("emailDefault", Boolean.TRUE.equals(relayStatus.get("emailDefault")));
-            relayBody.put("notifyFailures", settings.relayNotifyFailures());
-            relayBody.put("notifyOperations", settings.relayNotifyOperations());
-            relayBody.put("notifySuccesses", settings.relayNotifySuccesses());
-            relayBody.put("successCron", settings.relaySuccessCron());
-            relayBody.put("successCronValid", settings.relaySuccessCronValid());
-            // Admin visibility (#11a): counters and the last delivery outcome from the same
-            // status() row — per-JVM since this instance started, never a URL or a recipient.
-            // Absent when there is no relay, so older shapes simply omit them.
-            if (relay != null) {
-                for (String key : List.of("posted", "refused", "failed", "sentSlack", "sentTeams",
-                        "sentEmail", "queued", "cap", "remaining", "failureRemaining",
-                        "lastOutcome", "lastError", "lastErrorAt")) {
-                    if (relayStatus.containsKey(key)) {
-                        relayBody.put(key, relayStatus.get(key));
-                    }
-                }
-            }
-            body.put("relay", relayBody);
+            body.put("relay", relayMap(settings));
             response.setStatus(200);
             data = body;
         } catch (ApiException exception) {
@@ -195,6 +132,83 @@ public class MetaModel {
         } catch (Exception exception) {
             fail(500, "INTERNAL_ERROR", "The console metadata could not be read.");
         }
+    }
+
+    private List<?> topicList(JobDtos.Capabilities capabilities) {
+        return catalog.topics().stream()
+                .filter(topic -> topic != null
+                        && TopicPolicy.allows(capabilities.topicPrefixes(), topic.topic()))
+                .toList();
+    }
+
+    private static Map<String, Object> featureMap(JobManagerSettings settings,
+                                                  JobDtos.Capabilities capabilities) {
+        Map<String, Object> features = new LinkedHashMap<>();
+        for (JobActionPolicy.Action action : JobActionPolicy.Action.values()) {
+            features.put(action.name().toLowerCase(java.util.Locale.ROOT),
+                    JobActionPolicy.gate(action, capabilities, settings).allowed());
+        }
+        features.put("rerun", settings.allowRerun());
+        features.put("quarantine", capabilities.canViewAudit());
+        features.put("audit", capabilities.canViewAudit());
+        features.put("metrics", settings.metricsEnabled());
+        features.put("requireReason", settings.requireReason());
+        return features;
+    }
+
+    private Map<String, Object> elevationMap(JobManagerSettings settings) {
+        String caller = request.getResourceResolver() == null
+                ? null : request.getResourceResolver().getUserID();
+        ElevationService.State elevationState = elevation == null || caller == null
+                ? null : elevation.active(caller);
+        Map<String, Object> elevationBody = new LinkedHashMap<>();
+        elevationBody.put("allowElevation", settings.allowElevation());
+        elevationBody.put("maxMinutes", settings.maxElevationMinutes());
+        elevationBody.put("active", elevationState != null);
+        elevationBody.put("id", elevationState == null ? null : elevationState.id());
+        elevationBody.put("userId", elevationState == null ? null : elevationState.userId());
+        elevationBody.put("reason", elevationState == null ? null : elevationState.reason());
+        elevationBody.put("ticket", elevationState == null ? null : elevationState.ticket());
+        elevationBody.put("expiresAt", elevationState == null || elevationState.expiresAt() == null
+                ? null : elevationState.expiresAt().toString());
+        java.util.regex.Pattern ticketPattern = settings.elevationTicketPattern();
+        elevationBody.put("ticketPattern", ticketPattern == null ? null : ticketPattern.pattern());
+        return elevationBody;
+    }
+
+    private Map<String, Object> environmentMap() {
+        EnvironmentIdentity.Identity identity = environment.current();
+        Map<String, Object> environmentBody = new LinkedHashMap<>();
+        environmentBody.put("label", identity.label());
+        environmentBody.put("configured", identity.configured());
+        environmentBody.put("unresolved", identity.unresolved());
+        environmentBody.put("detail", identity.detail());
+        return environmentBody;
+    }
+
+    private Map<String, Object> relayMap(JobManagerSettings settings) {
+        Map<String, Object> relayStatus = relay == null ? Map.of() : relay.status();
+        Map<String, Object> relayBody = new LinkedHashMap<>();
+        relayBody.put("enabled", settings.relayEnabled());
+        relayBody.put("slack", Boolean.TRUE.equals(relayStatus.get("slackConfigured")));
+        relayBody.put("teams", Boolean.TRUE.equals(relayStatus.get("teamsConfigured")));
+        relayBody.put(EMAIL_KEY, Boolean.TRUE.equals(relayStatus.get("emailConfigured")));
+        relayBody.put("emailDefault", Boolean.TRUE.equals(relayStatus.get("emailDefault")));
+        relayBody.put("notifyFailures", settings.relayNotifyFailures());
+        relayBody.put("notifyOperations", settings.relayNotifyOperations());
+        relayBody.put("notifySuccesses", settings.relayNotifySuccesses());
+        relayBody.put("successCron", settings.relaySuccessCron());
+        relayBody.put("successCronValid", settings.relaySuccessCronValid());
+        if (relay != null) {
+            for (String key : List.of("posted", "refused", "failed", "sentSlack", "sentTeams",
+                    "sentEmail", "queued", "cap", "remaining", "failureRemaining",
+                    "lastOutcome", "lastError", "lastErrorAt")) {
+                if (relayStatus.containsKey(key)) {
+                    relayBody.put(key, relayStatus.get(key));
+                }
+            }
+        }
+        return relayBody;
     }
 
 
@@ -209,7 +223,14 @@ public class MetaModel {
         user.put("id", userId);
         user.put("role", capabilities == null ? null : capabilities.role());
         Authorizable authorizable = authorizable(userId);
-        String displayName = firstNonBlank(
+        user.put("displayName", displayName(authorizable, userId));
+        user.put(EMAIL_KEY, resolvedEmail(authorizable));
+        user.put("groups", resolvedGroups(userId));
+        return user;
+    }
+
+    private static String displayName(Authorizable authorizable, String userId) {
+        return firstNonBlank(
                 property(authorizable, "profile/displayName"),
                 joinNames(property(authorizable, "profile/givenName"),
                         property(authorizable, "profile/familyName")),
@@ -217,20 +238,24 @@ public class MetaModel {
                 property(authorizable, "displayName"),
                 property(authorizable, "rep:displayName"),
                 userId);
+    }
+
+    private static String resolvedEmail(Authorizable authorizable) {
         String email = firstNonBlank(property(authorizable, "profile/email"),
-                property(authorizable, "email"));
-        if (email == null) {
-            String principal = property(authorizable, "rep:principalName");
-            if (principal != null && principal.contains("@")) {
-                email = principal;
-            }
+                property(authorizable, EMAIL_KEY));
+        if (email != null) {
+            return email;
         }
-        user.put("displayName", displayName);
-        user.put("email", email);
+        String principal = property(authorizable, "rep:principalName");
+        return principal != null && principal.contains("@") ? principal : null;
+    }
+
+    private List<String> resolvedGroups(String userId) {
         List<String> groups = new ArrayList<>();
         try {
             if (roleResolver != null && request.getResourceResolver() != null && userId != null) {
-                java.util.Set<String> resolved = roleResolver.groupsOf(request.getResourceResolver(), userId);
+                java.util.Set<String> resolved =
+                        roleResolver.groupsOf(request.getResourceResolver(), userId);
                 if (resolved != null) {
                     for (String group : resolved) {
                         if (group != null && !group.isBlank()) {
@@ -243,8 +268,7 @@ public class MetaModel {
             // A group lookup failure must not take the shell metadata down.
         }
         groups.sort(String.CASE_INSENSITIVE_ORDER);
-        user.put("groups", List.copyOf(groups));
-        return user;
+        return List.copyOf(groups);
     }
 
     private Authorizable authorizable(String userId) {

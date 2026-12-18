@@ -514,7 +514,7 @@ describe('the columns and density controls', () => {
     renderPage();
     await ready();
     const headerCols = () => [...screen.getByRole('grid', { name: 'Jobs' })
-      .querySelectorAll('.ajm-table__header [role="columnheader"]')]
+      .querySelectorAll('.ajm-table__header th[data-col]')]
       .map((header) => header.getAttribute('data-col'));
     expect(headerCols().slice(0, 4)).toEqual(['job', 'created', 'status', 'topic']);
 

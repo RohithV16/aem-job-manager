@@ -36,6 +36,19 @@ export const DEFAULT_TAB: Tab = 'jobs';
 export const JOB_PARAM = 'job';
 export const VIEW_PARAM = 'view';
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.codePointAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
+function appendJobParam(kept: string, jobId: string | null): string {
+  if (!jobId) return kept;
+  const separator = kept ? '&' : '';
+  const encodedJobId = encodeJobId(jobId);
+  return `${kept}${separator}${JOB_PARAM}=${encodedJobId}`;
+}
+
 /** Longest job id we will accept from a link. Real ids are UUIDs or short paths. */
 export const MAX_JOB_ID_LENGTH = 200;
 
@@ -145,7 +158,7 @@ export function adoptStoredState(search = window.location.search,
   params.delete(VIEW_PARAM);
   // `motion` follows the OS, not a parameter; a link written under the old contract loses it.
   params.delete('motion');
-  const hashTab = tabFromHash(hash).replace(/\/+$/, '').trim().toLowerCase();
+  const hashTab = trimTrailingSlashes(tabFromHash(hash)).trim().toLowerCase();
   const hasLegacyTab = (TABS as readonly string[]).includes(hashTab);
   const legacyTab = hasLegacyTab ? (hashTab as Tab) : DEFAULT_TAB;
   // A named `#/jobs` is a deliberate migration too, not "no fragment": it has to overwrite whatever
@@ -159,7 +172,7 @@ export function adoptStoredState(search = window.location.search,
   const jobId = normalizeJobId(params.get(JOB_PARAM));
   params.delete(JOB_PARAM);
   const kept = params.toString();
-  const job = jobId ? `${kept ? `${kept}&` : ''}${JOB_PARAM}=${encodeJobId(jobId)}` : kept;
+  const job = appendJobParam(kept, jobId);
   const nextSearch = job ? `?${job}` : '';
   if (nextSearch !== search || hash) {
     window.history.replaceState(null, '',
@@ -185,7 +198,7 @@ export function readStoredView(): string | null {
  * address bar is unreadable. Query delimiters (`+`, `&`, `=`, `#`, spaces) remain encoded.
  */
 export function encodeJobId(id: string): string {
-  return encodeURIComponent(id).replace(/%2F/g, '/');
+  return encodeURIComponent(id).replaceAll('%2F', '/');
 }
 
 /**
@@ -206,7 +219,7 @@ export function serializeRoute(route: RouteState, base = ''): string {
   const kept = params.toString();
   // The job id is appended by hand so it keeps `encodeJobId`'s encoding instead of the form
   // encoding `toString()` would apply to it.
-  const query = jobId ? `${kept ? `${kept}&` : ''}${JOB_PARAM}=${encodeJobId(jobId)}` : kept;
+  const query = appendJobParam(kept, jobId);
   return query ? `?${query}` : '';
 }
 
@@ -330,7 +343,7 @@ export function useRoute(initial?: RouteState): RouteController {
     // `#/audit` after load is still honoured via `hashchange`, and the fragment is stripped.
     const onHashChange = () => {
       if (!window.location.hash) return;
-      const raw = tabFromHash(window.location.hash).replace(/\/+$/, '').toLowerCase();
+      const raw = trimTrailingSlashes(tabFromHash(window.location.hash)).toLowerCase();
       if (!(TABS as readonly string[]).includes(raw)) return;
       const legacyTab = raw as Tab;
       const current = routeRef.current;

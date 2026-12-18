@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
+
 import org.apache.sling.api.resource.ResourceResolver;
 
 import java.util.List;
@@ -25,8 +27,8 @@ import java.util.Set;
  */
 public interface ReadinessService {
 
-    public static final String AUDIT_PATH = "/var/aem-job-manager/audit";
-    public static final String INSTANCES_PATH = "/var/aem-job-manager/instances";
+    public static final String AUDIT_PATH = AemRepositoryPaths.AUDIT_PATH;
+    public static final String INSTANCES_PATH = AemRepositoryPaths.INSTANCES_PATH;
     /**
      * T8.1: how stale a heartbeat may be before its instance counts as gone. Two missed 15-minute
      * beats, so one dropped beat does not flag a live pod's jobs.

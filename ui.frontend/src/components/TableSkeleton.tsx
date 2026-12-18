@@ -17,12 +17,13 @@ export function TableSkeleton({
   columns,
   density,
   rows = 8,
-}: {
+}: Readonly<{
   columns: ColumnId[];
   density: Density;
   rows?: number;
-}) {
+}>) {
   const rowHeight = rowHeightVar(density);
+  const rowIds = Array.from({ length: rows }, (_, index) => `skeleton-row-${index}`);
   return (
     <div
       className="ajm-table ajm-table--jobs ajm-table--reflow ajm-table--skeleton"
@@ -37,16 +38,16 @@ export function TableSkeleton({
     >
       <div className="ajm-table__header" role="row" aria-rowindex={1}>
         {columns.map((id) => (
-          <div key={id} role="columnheader" data-col={id} aria-label={columnDef(id)?.label}>
+          <th key={id} scope="col" data-col={id} aria-label={columnDef(id)?.label}>
             <span className="ajm-skeleton__bar ajm-skeleton__bar--header" aria-hidden="true" />
-          </div>
+          </th>
         ))}
       </div>
       <div className="ajm-table__scroll">
-        <p className="ajm-sr-only" role="status" aria-live="polite">Loading jobs</p>
-        {Array.from({ length: rows }).map((_, index) => (
+        <output className="ajm-sr-only" aria-live="polite">Loading jobs</output>
+        {rowIds.map((rowId, index) => (
           <div
-            key={index}
+            key={rowId}
             className="ajm-table__row ajm-table__row--skeleton"
             role="row"
             aria-rowindex={index + 2}
@@ -62,7 +63,7 @@ export function TableSkeleton({
               </div>
             ))}
             {/* Same card shape as the live row below 1020 px. */}
-            <div role="presentation" data-col="break" aria-hidden="true" />
+            <div data-col="break" aria-hidden="true" />
           </div>
         ))}
       </div>

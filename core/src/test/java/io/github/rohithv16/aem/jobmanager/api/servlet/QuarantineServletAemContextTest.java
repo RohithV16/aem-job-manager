@@ -75,7 +75,7 @@ class QuarantineServletAemContextTest {
         console = mock(ConsoleContext.class);
         when(console.settings()).thenReturn(settings);
         when(console.capabilities(any())).thenReturn(admin());
-        when(console.record(any())).thenReturn(true);
+        when(console.audit(any())).thenReturn(true);
         when(console.environment())
                 .thenReturn(io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity
                         .of("Production"));
@@ -140,7 +140,7 @@ class QuarantineServletAemContextTest {
         assertEquals("0123456789ab/job-1", body(response).get("id"));
         org.mockito.ArgumentCaptor<io.github.rohithv16.aem.jobmanager.audit.AuditEvent> event =
                 org.mockito.ArgumentCaptor.forClass(io.github.rohithv16.aem.jobmanager.audit.AuditEvent.class);
-        verify(console).record(event.capture());
+        verify(console).audit(event.capture());
         assertEquals("QUARANTINE_READ", event.getValue().action());
         assertEquals("job-1", event.getValue().jobId());
         assertEquals(VALID_ID, event.getValue().metadata().get("quarantineId"));
@@ -313,7 +313,7 @@ class QuarantineServletAemContextTest {
 
     @Test
     void aRedriveWhoseIntentCannotBeAuditedIsNotExecuted() throws Exception {
-        when(console.record(any())).thenReturn(false);
+        when(console.audit(any())).thenReturn(false);
 
         MockSlingHttpServletResponse response = post(
                 "{\"id\":\"" + VALID_ID + "\",\"reason\":\"incident\"}", true);
@@ -332,7 +332,7 @@ class QuarantineServletAemContextTest {
         assertEquals(200, response.getStatus(), "a redrive is not a failure just because no reason was sent");
         org.mockito.ArgumentCaptor<io.github.rohithv16.aem.jobmanager.audit.AuditEvent> event =
                 org.mockito.ArgumentCaptor.forClass(io.github.rohithv16.aem.jobmanager.audit.AuditEvent.class);
-        verify(console, org.mockito.Mockito.atLeastOnce()).record(event.capture());
+        verify(console, org.mockito.Mockito.atLeastOnce()).audit(event.capture());
         assertEquals("", event.getAllValues().get(event.getAllValues().size() - 1).metadata().get("reason"),
                 "an absent reason is an empty cell, not a missing audit row");
     }
@@ -406,7 +406,7 @@ class QuarantineServletAemContextTest {
 
     @Test
     void aRedactionThatCannotBeAuditedIsNotExecuted() throws Exception {
-        when(console.record(any())).thenReturn(false);
+        when(console.audit(any())).thenReturn(false);
 
         MockSlingHttpServletResponse response = post(
                 "{\"id\":\"" + VALID_ID + "\",\"action\":\"redact\",\"reason\":\"gdpr\"}", true);

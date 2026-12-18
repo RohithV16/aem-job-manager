@@ -7,6 +7,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.util.FailureFingerprint;
+import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.jackrabbit.JcrConstants;
@@ -68,8 +69,8 @@ public class QuarantineServiceImpl implements QuarantineService {
     private static final String UNKNOWN = "unknown";
     private static final String STORE_UNAVAILABLE = "The quarantine store is not available.";
     private static final String RECORD_NOT_FOUND = "The quarantine record does not exist.";
-    private static final String QUARANTINE_PATH = "/var/aem-job-manager/quarantine";
-    private static final String IDEMPOTENCY_PATH = "/var/aem-job-manager/requests";
+    private static final String QUARANTINE_PATH = AemRepositoryPaths.QUARANTINE_PATH;
+    private static final String IDEMPOTENCY_PATH = AemRepositoryPaths.REQUESTS_PATH;
 
     public static final int MAX_MESSAGE_BYTES = 1024;
     static final int MAX_PROPERTY_BYTES = 32 * 1024;
@@ -130,9 +131,9 @@ public class QuarantineServiceImpl implements QuarantineService {
             stored.put(KEY_PAYLOAD, json);
             Resource parent = ensurePath(resolver, quarantinePath() + "/" + fingerprint);
             Resource created = resolver.create(parent, safeName(job.getId()), stored);
-            JobDtos.QuarantineRecord record = map(created);
+            JobDtos.QuarantineRecord quarantineRecord = map(created);
             resolver.commit();
-            notifyFailure(record);
+            notifyFailure(quarantineRecord);
             return true;
         } catch (Exception exception) {
             LOG.warn("Unable to quarantine job {}", job.getId(), exception);
@@ -205,20 +206,21 @@ public class QuarantineServiceImpl implements QuarantineService {
     }
 
     /** Fires the immediate failure notification after a new record has been committed. */
-    private void notifyFailure(JobDtos.QuarantineRecord record) {
+    private void notifyFailure(JobDtos.QuarantineRecord quarantineRecord) {
         ChatOpsRelay target = relay;
-        if (target == null || record == null) {
+        if (target == null || quarantineRecord == null) {
             return;
         }
         // A hidden topic is "never listed or operated on"; naming it outbound would disclose it.
         // Captured platform failures outside the console's operable topics are not its work either.
-        if (isHidden(record.topic()) || !isOperable(record.topic())) {
+        if (isHidden(quarantineRecord.topic()) || !isOperable(quarantineRecord.topic())) {
             return;
         }
         try {
-            target.afterJobFailure(record, settings.relayConsoleUrl());
+            target.afterJobFailure(quarantineRecord, settings.relayConsoleUrl());
         } catch (RuntimeException exception) {
-            LOG.debug("Unable to notify the relay about quarantined job {}", record.jobId(), exception);
+            LOG.debug("Unable to notify the relay about quarantined job {}",
+                    quarantineRecord.jobId(), exception);
         }
     }
 

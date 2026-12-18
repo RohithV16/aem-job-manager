@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.security;
 
+import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
+
 import java.time.Instant;
 import java.util.List;
 
@@ -22,7 +24,7 @@ import java.util.List;
 public interface ElevationService {
 
     /** Base path of the per-user elevation records; written by the service user only. */
-    String BASE_PATH = "/var/aem-job-manager/elevation";
+    String BASE_PATH = AemRepositoryPaths.ELEVATION_PATH;
 
     /** Shortest and longest grant accepted, regardless of configuration. */
     int MIN_MINUTES = 5;

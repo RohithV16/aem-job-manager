@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
 import org.apache.sling.event.jobs.Statistics;
 import org.apache.sling.event.jobs.TopicStatistics;
 
@@ -11,7 +12,7 @@ import java.util.Map;
  */
 public interface MetricsService {
 
-    String BASE_PATH = "/var/aem-job-manager/metrics";
+    String BASE_PATH = AemRepositoryPaths.METRICS_PATH;
 
     /** P6-12: what this instance did on one sampler tick. */
     enum SnapshotOutcome {

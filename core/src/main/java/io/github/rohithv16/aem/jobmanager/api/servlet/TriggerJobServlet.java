@@ -52,6 +52,8 @@ import java.util.TreeSet;
 public class TriggerJobServlet extends ApiServlet {
 
     private static final String ACTION_TRIGGER = "JOB_TRIGGER";
+    private static final String KEY_JOB_ID = "jobId";
+    private static final String KEY_TOPIC = "topic";
 
     @Reference
     private transient JobTriggerService triggerService;
@@ -68,8 +70,8 @@ public class TriggerJobServlet extends ApiServlet {
             throws ServletException, IOException {
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
-            String jobId = param(request, "jobId", null);
-            String topic = param(request, "topic", null);
+            String jobId = param(request, KEY_JOB_ID, null);
+            String topic = param(request, KEY_TOPIC, null);
             if (jobId != null && topic != null) {
                 throw ApiException.badRequest("Pass either jobId or topic, not both.");
             }
@@ -90,8 +92,8 @@ public class TriggerJobServlet extends ApiServlet {
                 entries.add(row);
             }
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("jobId", template.jobId());
-            body.put("topic", template.topic());
+            body.put(KEY_JOB_ID, template.jobId());
+            body.put(KEY_TOPIC, template.topic());
             body.put("omitted", template.omitted());
             body.put("entries", entries);
             noStore(response);
@@ -118,7 +120,7 @@ public class TriggerJobServlet extends ApiServlet {
             // ROLE_TOO_LOW, not a 400 about fields they had no right to send).
             requireTriggerPermission(capabilities);
             Map<String, Object> payload = ApiSupport.readPayload(request);
-            String topic = string(payload.get("topic"));
+            String topic = string(payload.get(KEY_TOPIC));
             String reason = string(payload.get("reason"));
             String templateJobId = string(payload.get("templateJobId"));
             String requestId = string(payload.get("requestId"));
@@ -132,43 +134,35 @@ public class TriggerJobServlet extends ApiServlet {
 
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("reason", reason == null ? "" : reason);
-            metadata.put("topic", topic);
+            metadata.put(KEY_TOPIC, topic);
             metadata.put("paramKeys", String.join(",", new TreeSet<>(params.keySet())));
             if (templateJobId != null) {
                 metadata.put("templateJobId", templateJobId);
             }
-            boolean intent = record(request, context, capabilities, ACTION_TRIGGER, null, topic,
-                    "INTENT", "Job trigger accepted for execution.", started, metadata);
+            boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    ACTION_TRIGGER, null, topic, "INTENT",
+                    "Job trigger accepted for execution.", started, metadata));
             if (!intent) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so no job was triggered.");
             }
-            JobTriggerService.TriggerResult result;
-            try {
-                result = triggerService.trigger(
-                        new JobTriggerService.TriggerCommand(topic, params, removeKeys, templateJobId,
-                                reason == null ? "" : reason, requestId, userId(request), capabilities));
-            } catch (ApiException refused) {
-                // INTENT is already on the trail; close it with the refusal instead of leaving
-                // an intent that reads as if the trigger happened.
-                Map<String, String> failMetadata = new LinkedHashMap<>(metadata);
-                failMetadata.put("errorCode", refused.code());
-                record(request, context, capabilities, ACTION_TRIGGER, null, topic, "ERROR",
-                        refused.getMessage(), started, failMetadata);
-                throw refused;
-            }
+            JobTriggerService.TriggerCommand command =
+                    new JobTriggerService.TriggerCommand(topic, params, removeKeys, templateJobId,
+                            reason == null ? "" : reason, requestId, userId(request), capabilities);
+            JobTriggerService.TriggerResult result =
+                    triggerJob(request, capabilities, topic, started, metadata, command);
             String message = "Triggered job " + result.jobId() + " on topic " + topic + ".";
             Map<String, String> okMetadata = new LinkedHashMap<>(metadata);
             okMetadata.put("createdJobId", result.jobId());
             okMetadata.put("replayed", Boolean.toString(result.replayed()));
-            record(request, context, capabilities, ACTION_TRIGGER, result.jobId(), topic,
-                    "OK", message, started, okMetadata);
+            audit(new ApiSupport.AuditParameters(request, context, capabilities, ACTION_TRIGGER,
+                    result.jobId(), topic, "OK", message, started, okMetadata));
             if (!result.replayed()) {
                 notifyRelay(request, capabilities, reason, result, message);
             }
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("jobId", result.jobId());
-            body.put("topic", result.topic());
+            body.put(KEY_JOB_ID, result.jobId());
+            body.put(KEY_TOPIC, result.topic());
             body.put("replayed", result.replayed());
             body.put("message", message);
             noStore(response);
@@ -177,6 +171,24 @@ public class TriggerJobServlet extends ApiServlet {
             writeError(response, exception);
         } catch (Exception exception) {
             handle(response, exception);
+        }
+    }
+
+    private JobTriggerService.TriggerResult triggerJob(SlingHttpServletRequest request,
+                                                       JobDtos.Capabilities capabilities,
+                                                       String topic, long started,
+                                                       Map<String, String> metadata,
+                                                       JobTriggerService.TriggerCommand command) {
+        try {
+            return triggerService.trigger(command);
+        } catch (ApiException refused) {
+            // INTENT is already on the trail; close it with the refusal instead of leaving
+            // an intent that reads as if the trigger happened.
+            Map<String, String> failMetadata = new LinkedHashMap<>(metadata);
+            failMetadata.put("errorCode", refused.code());
+            audit(new ApiSupport.AuditParameters(request, context, capabilities, ACTION_TRIGGER,
+                    null, topic, "ERROR", refused.getMessage(), started, failMetadata));
+            throw refused;
         }
     }
 
@@ -203,11 +215,10 @@ public class TriggerJobServlet extends ApiServlet {
     private void notifyRelay(SlingHttpServletRequest request, JobDtos.Capabilities capabilities,
                              String reason, JobTriggerService.TriggerResult result, String message) {
         if (relay != null) {
-            relay.afterOperation(ACTION_TRIGGER, userId(request), capabilities.role(), reason,
-                    message,
+            relay.afterOperation(new ChatOpsRelay.OperationParameters(ACTION_TRIGGER,
+                    userId(request), capabilities.role(), reason, message,
                     List.of(new ChatOpsRelay.Item(result.jobId(), result.topic(), "CREATED", message)),
-                    ApiSupport.consoleUrl(request, context),
-                    RequestCorrelation.id(request));
+                    ApiSupport.consoleUrl(context), RequestCorrelation.id(request)));
         }
     }
 

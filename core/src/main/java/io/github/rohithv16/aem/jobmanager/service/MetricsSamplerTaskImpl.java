@@ -28,7 +28,7 @@ import org.slf4j.LoggerFactory;
 @Component(service = MetricsSamplerTask.class, immediate = true)
 public class MetricsSamplerTaskImpl implements MetricsSamplerTask {
 
-    private static final Logger LOG = LoggerFactory.getLogger(MetricsSamplerTask.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MetricsSamplerTaskImpl.class);
 
     /**
      * Optional: the stamp is diagnostic, so an unbound settings service must degrade to
@@ -103,7 +103,6 @@ public class MetricsSamplerTaskImpl implements MetricsSamplerTask {
                     .name(JOB_NAME)
                     .canRunConcurrently(false));
         } catch (RuntimeException exception) {
-            accepted = false;
             LOG.warn("Metrics sampler failed to schedule every {} s", period, exception);
             return;
         }
@@ -130,16 +129,20 @@ public class MetricsSamplerTaskImpl implements MetricsSamplerTask {
                 schedule(configured);
             }
             metrics.recordIfDue(jobManager.getStatistics(), jobManager.getTopicStatistics(), instanceId());
-            try {
-                queueHealth.sample();
-            } catch (RuntimeException exception) {
-                // The queue board is a side product of this tick; never fail the snapshot for it.
-                LOG.debug("Queue sampling failed during the metrics tick", exception);
-            }
+            sampleQueueHealth();
             consoleMetrics.samplerTick(true, System.currentTimeMillis());
         } catch (RuntimeException exception) {
             consoleMetrics.samplerTick(false, System.currentTimeMillis());
             LOG.warn("Metrics sampler run failed", exception);
+        }
+    }
+
+    private void sampleQueueHealth() {
+        try {
+            queueHealth.sample();
+        } catch (RuntimeException exception) {
+            // The queue board is a side product of this tick; never fail the snapshot for it.
+            LOG.debug("Queue sampling failed during the metrics tick", exception);
         }
     }
 

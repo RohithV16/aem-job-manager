@@ -14,7 +14,6 @@ import java.util.regex.Pattern;
 public interface EnvironmentIdentity {
 
     /** AEM substitutes this shape at config-install time; seeing it at runtime is an error. */
-    /** Unanchored on purpose: {@code find()} answers "does one appear", with no leading .* to backtrack. */
     Pattern PLACEHOLDER = Pattern.compile("\\$\\[env:[^\\]]{1,200}]");
 
     /**

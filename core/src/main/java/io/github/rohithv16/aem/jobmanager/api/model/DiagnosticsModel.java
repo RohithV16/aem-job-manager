@@ -64,6 +64,22 @@ import java.util.Set;
 )
 public class DiagnosticsModel {
 
+    private static final String ADMIN = "admin";
+    private static final String ADD_NODE = "add_node";
+    private static final String ALLOW = "allow";
+    private static final String AUDIT = "audit";
+    private static final String ERROR = "error";
+    private static final String METRICS_ENABLED = "metricsEnabled";
+    private static final String METRICS_INTERVAL_SECONDS = "metricsIntervalSeconds";
+    private static final String REMOVE = "remove";
+    private static final String RESOLVED = "resolved";
+    private static final String SET_PROPERTY = "set_property";
+    private static final String SINKS_KEY = "sinks";
+    private static final String SNAPSHOT = "snapshot";
+    private static final String SNAPSHOT_FRESHNESS = "Snapshot freshness";
+    private static final String UNKNOWN = "UNKNOWN";
+    private static final String UNKNOWN_VALUE = "unknown";
+
     @Self
     private SlingHttpServletRequest request;
 
@@ -125,12 +141,12 @@ public class DiagnosticsModel {
             body.put("version", version());
             body.put("user", user(capabilities, settings, checks));
             body.put("serviceUser", serviceUser(settings, checks));
-            body.put("csrf", csrf(settings, checks));
+            body.put("csrf", csrf(checks));
             body.put("jobManager", jobManager(settings, checks));
             body.put("topics", topics(checks));
-            body.put("snapshot", snapshot(settings, checks));
-            body.put("audit", audit(settings, checks));
-            body.put("sinks", sinks == null ? List.of() : sinks.health());
+            body.put(SNAPSHOT, snapshot(settings, checks));
+            body.put(AUDIT, audit(settings, checks));
+            body.put(SINKS_KEY, sinks == null ? List.of() : sinks.health());
             body.put("health", health.report());
             body.put("queue", queueSummary());
             body.put("settings", effectiveSettings(settings));
@@ -163,10 +179,10 @@ public class DiagnosticsModel {
         List<String> derivation = new ArrayList<>();
         Map<String, Object> groups = new LinkedHashMap<>();
         UserManager userManager = request.getResourceResolver().adaptTo(UserManager.class);
-        if ("admin".equals(userId)) {
+        if (ADMIN.equals(userId)) {
             derivation.add("the built-in admin user always resolves to the administrator role");
         }
-        groups.put("admin", membership(userManager, settings.adminGroups(), "admin", derivation));
+        groups.put(ADMIN, membership(userManager, settings.adminGroups(), ADMIN, derivation));
         groups.put("operator", membership(userManager, settings.operatorGroups(), "operator", derivation));
         groups.put("viewer", membership(userManager, settings.viewerGroups(), "viewer", derivation));
         if (derivation.isEmpty()) {
@@ -210,7 +226,7 @@ public class DiagnosticsModel {
         // F7.1: the split is what the console actually uses. Each resolver is opened for real and
         // reported with the user it resolved as; a failed mapping is a FAIL, not a silent fallback.
         List<Map<String, Object>> split = new ArrayList<>();
-        String[] roles = { "read", "write", "audit", "retention" };
+        String[] roles = { "read", "write", AUDIT, "retention" };
         String[] subservices = { settings.readSubservice(), settings.writeSubservice(),
                 settings.auditSubservice(), settings.retentionSubservice() };
         String[] expectations = {
@@ -228,13 +244,13 @@ public class DiagnosticsModel {
             try {
                 service = resolverFactory.getServiceResourceResolver(
                         Map.of(ResourceResolverFactory.SUBSERVICE, subservices[index]));
-                row.put("resolved", true);
+                row.put(RESOLVED, true);
                 row.put("user", redact(service.getUserID()));
             } catch (Exception exception) {
                 allResolved = false;
-                row.put("resolved", false);
+                row.put(RESOLVED, false);
                 row.put("user", null);
-                row.put("error", exception.getClass().getSimpleName());
+                row.put(ERROR, exception.getClass().getSimpleName());
             } finally {
                 if (service != null) {
                     service.close();
@@ -248,7 +264,7 @@ public class DiagnosticsModel {
         body.put("subservice", settings.auditSubservice());
         body.put("mappingPid",
                 "org.apache.sling.serviceusermapping.impl.ServiceUserMapperImpl.amended~aem-job-manager");
-        body.put("resolved", Boolean.TRUE.equals(split.get(2).get("resolved")));
+        body.put(RESOLVED, Boolean.TRUE.equals(split.get(2).get(RESOLVED)));
         body.put("resolvedUser", split.get(2).get("user"));
         body.put("probes", probes(settings));
         check(checks, "serviceUser", "Service user split", allResolved ? "PASS" : "FAIL",
@@ -261,8 +277,7 @@ public class DiagnosticsModel {
         return body;
     }
 
-    private Map<String, Object> csrf(JobManagerSettings settings,
-                                     List<Map<String, Object>> checks) {
+    private Map<String, Object> csrf(List<Map<String, Object>> checks) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("tokenUrl", "/libs/granite/csrf/token.json");
         body.put("enforcedBy", "the Granite CSRF filter plus RequestGuard.requireWrite on every "
@@ -291,7 +306,7 @@ public class DiagnosticsModel {
         bounds.put("maxExportRows", settings.maxExportRows());
         bounds.put("scheduleHorizonDays", settings.scheduleHorizonDays());
         bounds.put("maxElevationMinutes", settings.maxElevationMinutes());
-        bounds.put("metricsIntervalSeconds", settings.metricsIntervalSeconds());
+        bounds.put(METRICS_INTERVAL_SECONDS, settings.metricsIntervalSeconds());
         bounds.put("queueWaitSloMs", settings.queueWaitSloMs());
         body.put("bounds", bounds);
         if (available) {
@@ -320,7 +335,7 @@ public class DiagnosticsModel {
             size = catalog.topics().size();
             handlersKnown = catalog.handlersKnown();
         } catch (RuntimeException exception) {
-            body.put("error", exception.getClass().getSimpleName());
+            body.put(ERROR, exception.getClass().getSimpleName());
         }
         body.put("catalogSize", size);
         body.put("handlersKnown", handlersKnown);
@@ -342,22 +357,22 @@ public class DiagnosticsModel {
         body.put("lastWrite", lastWrite == 0 ? null : lastWrite);
         body.put("lastTick", lastTick == 0 ? null : lastTick);
         body.put("ageSeconds", lastWrite == 0 ? null : (now - lastWrite) / 1000L);
-        body.put("metricsEnabled", settings.metricsEnabled());
+        body.put(METRICS_ENABLED, settings.metricsEnabled());
         long intervalMs = Math.max(1, settings.metricsIntervalSeconds()) * 1000L;
         if (!settings.metricsEnabled()) {
-            check(checks, "snapshot", "Snapshot freshness", "UNKNOWN",
+            check(checks, SNAPSHOT, SNAPSHOT_FRESHNESS, UNKNOWN,
                     "Snapshot persistence is disabled; freshness cannot be judged.", null);
         } else if (lastWrite == 0) {
-            check(checks, "snapshot", "Snapshot freshness", "UNKNOWN",
+            check(checks, SNAPSHOT, SNAPSHOT_FRESHNESS, UNKNOWN,
                     "No snapshot has been persisted yet on this instance.",
                     "Wait one interval (" + settings.metricsIntervalSeconds() + " s) and re-run.");
         } else if (now - lastWrite > 3 * intervalMs) {
-            check(checks, "snapshot", "Snapshot freshness", "WARN",
+            check(checks, SNAPSHOT, SNAPSHOT_FRESHNESS, "WARN",
                     "The last snapshot is " + (now - lastWrite) / 1000L + " s old (interval "
                             + settings.metricsIntervalSeconds() + " s).",
                     "Inspect the metrics write WARN and the scheduler.");
         } else {
-            check(checks, "snapshot", "Snapshot freshness", "PASS",
+            check(checks, SNAPSHOT, SNAPSHOT_FRESHNESS, "PASS",
                     "The last snapshot is " + (now - lastWrite) / 1000L + " s old.", null);
         }
         return body;
@@ -374,24 +389,25 @@ public class DiagnosticsModel {
         List<Map<String, Object>> rows = new ArrayList<>();
         // Oak evaluates add_node/remove against the parent, so the probe targets a concrete child
         // path: "can I append under this bucket" is hasPermission(bucket/child, add_node).
-        String auditYear = ReadinessService.AUDIT_PATH + "/" + java.time.LocalDate.now().getYear();
+        String auditYear = ReadinessService.AUDIT_PATH + "/"
+                + java.time.LocalDate.now(java.time.ZoneId.systemDefault()).getYear();
         probe(rows, "read", settings.readSubservice(), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
-                new String[] { "/var/aem-job-manager/quarantine", "add_node", "deny" },
-                new String[] { "/conf/aem-job-manager", "read", "allow" },
-                new String[] { "/var/aem-job-manager/instances", "read", "allow" }));
+                new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, "deny" },
+                new String[] { "/conf/aem-job-manager", "read", ALLOW },
+                new String[] { "/var/aem-job-manager/instances", "read", ALLOW }));
         probe(rows, "write", settings.writeSubservice(), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
-                new String[] { auditYear, "add_node", "deny" },
-                new String[] { "/var/aem-job-manager/quarantine", "add_node", "allow" },
-                new String[] { "/var/aem-job-manager/elevation", "set_property", "allow" }));
-        probe(rows, "audit", settings.auditSubservice(), List.of(
-                new String[] { ReadinessService.AUDIT_PATH, "read", "allow" },
-                new String[] { auditYear, "add_node", "allow" },
-                new String[] { ReadinessService.AUDIT_PATH, "set_property", "allow" },
-                new String[] { auditYear, "remove", "deny" }));
+                new String[] { auditYear, ADD_NODE, "deny" },
+                new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, ALLOW },
+                new String[] { "/var/aem-job-manager/elevation", SET_PROPERTY, ALLOW }));
+        probe(rows, AUDIT, settings.auditSubservice(), List.of(
+                new String[] { ReadinessService.AUDIT_PATH, "read", ALLOW },
+                new String[] { auditYear, ADD_NODE, ALLOW },
+                new String[] { ReadinessService.AUDIT_PATH, SET_PROPERTY, ALLOW },
+                new String[] { auditYear, REMOVE, "deny" }));
         probe(rows, "retention", settings.retentionSubservice(), java.util.List.<String[]>of(
-                new String[] { auditYear, "remove", "allow" }));
+                new String[] { auditYear, REMOVE, ALLOW }));
         return rows;
     }
 
@@ -404,37 +420,40 @@ public class DiagnosticsModel {
             javax.jcr.Session session = resolver.adaptTo(javax.jcr.Session.class);
             for (String[] check : checks) {
                 String action = switch (check[1]) {
-                    case "add_node" -> javax.jcr.Session.ACTION_ADD_NODE;
-                    case "set_property" -> javax.jcr.Session.ACTION_SET_PROPERTY;
-                    case "remove" -> javax.jcr.Session.ACTION_REMOVE;
+                    case ADD_NODE -> javax.jcr.Session.ACTION_ADD_NODE;
+                    case SET_PROPERTY -> javax.jcr.Session.ACTION_SET_PROPERTY;
+                    case REMOVE -> javax.jcr.Session.ACTION_REMOVE;
                     default -> javax.jcr.Session.ACTION_READ;
                 };
-                boolean actual;
-                try {
-                    actual = session != null && session.hasPermission(check[0], action);
-                } catch (javax.jcr.RepositoryException exception) {
-                    actual = false;
-                }
-                boolean expected = "allow".equals(check[2]);
+                boolean actual = hasPermission(session, check[0], action);
+                boolean expected = ALLOW.equals(check[2]);
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("role", role);
                 row.put("path", check[0]);
                 row.put("action", check[1]);
-                row.put("expected", expected ? "allow" : "deny");
-                row.put("actual", actual ? "allow" : "deny");
+                row.put("expected", expected ? ALLOW : "deny");
+                row.put("actual", actual ? ALLOW : "deny");
                 row.put("ok", actual == expected);
                 rows.add(row);
             }
         } catch (Exception exception) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("role", role);
-            row.put("error", exception.getClass().getSimpleName());
+            row.put(ERROR, exception.getClass().getSimpleName());
             row.put("ok", false);
             rows.add(row);
         } finally {
             if (resolver != null) {
                 resolver.close();
             }
+        }
+    }
+
+    private boolean hasPermission(javax.jcr.Session session, String path, String action) {
+        try {
+            return session != null && session.hasPermission(path, action);
+        } catch (javax.jcr.RepositoryException exception) {
+            return false;
         }
     }
 
@@ -511,7 +530,7 @@ public class DiagnosticsModel {
             body.put("sampleDurationMs", board.sampleDurationMs());
             return body;
         } catch (RuntimeException exception) {
-            return Map.of("sloState", "UNKNOWN", "error", exception.getClass().getSimpleName());
+            return Map.of("sloState", UNKNOWN, ERROR, exception.getClass().getSimpleName());
         }
     }
 
@@ -521,11 +540,11 @@ public class DiagnosticsModel {
      */
     private static final List<String> EFFECTIVE_KEYS = List.of(
             "readOnlyMode", "allowStop", "allowRetry", "allowRemove", "allowRequeue", "allowRerun",
-            "allowOotbOperations", "requireReason", "managedGroups", "metricsEnabled",
-            "metricsIntervalSeconds", "auditReadOperations", "auditExports",
+            "allowOotbOperations", "requireReason", "managedGroups", METRICS_ENABLED,
+            METRICS_INTERVAL_SECONDS, "auditReadOperations", "auditExports",
             "queueBoardStaleAfterSeconds", "auditSinkTimeoutMs",
             "enableDynamicDiscovery", "defaultScope",
-            "environment.configured", "topology.profile", "tier.name", "sinks");
+            "environment.configured", "topology.profile", "tier.name", SINKS_KEY);
 
     private Map<String, Object> effectiveSettings(JobManagerSettings settings) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -538,8 +557,8 @@ public class DiagnosticsModel {
         body.put("allowOotbOperations", settings.allowOotbOperations());
         body.put("requireReason", settings.requireReason());
         body.put("managedGroups", settings.managedGroups());
-        body.put("metricsEnabled", settings.metricsEnabled());
-        body.put("metricsIntervalSeconds", settings.metricsIntervalSeconds());
+        body.put(METRICS_ENABLED, settings.metricsEnabled());
+        body.put(METRICS_INTERVAL_SECONDS, settings.metricsIntervalSeconds());
         body.put("queueBoardStaleAfterSeconds", settings.queueBoardStaleAfterSeconds());
         body.put("auditSinkTimeoutMs", settings.auditSinkTimeoutMs());
         body.put("auditReadOperations", settings.auditReadOperations());
@@ -548,10 +567,10 @@ public class DiagnosticsModel {
         body.put("defaultScope", settings.defaultScope());
         EnvironmentIdentity.Identity identity = environment.current();
         body.put("environment.configured", identity.configured());
-        body.put("topology.profile", deployment == null ? "unknown" : deployment.topology(
+        body.put("topology.profile", deployment == null ? UNKNOWN_VALUE : deployment.topology(
                 request.getResourceResolver()).profile());
-        body.put("tier.name", deployment == null ? "unknown" : deployment.tierName());
-        body.put("sinks", settings.auditSinks());
+        body.put("tier.name", deployment == null ? UNKNOWN_VALUE : deployment.tierName());
+        body.put(SINKS_KEY, settings.auditSinks());
         return body;
     }
 
@@ -580,7 +599,7 @@ public class DiagnosticsModel {
      * refused: the report names the service user, the audit path and effective settings.
      */
     public static void requireAdmin(JobDtos.Capabilities capabilities) {
-        if (capabilities == null || !"admin".equals(capabilities.role())) {
+        if (capabilities == null || !ADMIN.equals(capabilities.role())) {
             throw ApiException.forbidden(
                     "Diagnostics require the administrator role: the report names the service "
                             + "user, the audit path and effective settings.");
@@ -633,7 +652,7 @@ public class DiagnosticsModel {
         Map<String, Object> error = new LinkedHashMap<>();
         error.put("code", code);
         error.put("message", message == null ? "The request failed." : message);
-        data = Map.of("error", error);
+        data = Map.of(ERROR, error);
     }
 
     private String instanceId() {
@@ -644,7 +663,7 @@ public class DiagnosticsModel {
         try {
             return FrameworkUtil.getBundle(DiagnosticsModel.class).getVersion().toString();
         } catch (RuntimeException exception) {
-            return "unknown";
+            return UNKNOWN_VALUE;
         }
     }
 }

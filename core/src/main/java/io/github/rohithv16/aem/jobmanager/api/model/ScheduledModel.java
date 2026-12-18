@@ -39,6 +39,9 @@ import java.util.Map;
 )
 public class ScheduledModel {
 
+    private static final String KEY_ERROR = "error";
+    private static final String KEY_MESSAGE = "message";
+
     @Self
     private SlingHttpServletRequest request;
 
@@ -90,18 +93,18 @@ public class ScheduledModel {
             // A role or IMS-org refusal is the answer, not an internal error: swallowing it into a
             // 500 hides who was denied and why.
             response.setStatus(exception.status());
-            data = Map.of("error", Map.of("code", exception.code() == null ? "FORBIDDEN" : exception.code(),
-                    "message", exception.getMessage() == null ? "The request was refused."
+            data = Map.of(KEY_ERROR, Map.of("code", exception.code() == null ? "FORBIDDEN" : exception.code(),
+                    KEY_MESSAGE, exception.getMessage() == null ? "The request was refused."
                             : exception.getMessage()));
         } catch (IllegalStateException exception) {
             response.setStatus(503);
-            data = Map.of("error", Map.of("code", "SCHEDULE_STORE_UNAVAILABLE",
-                    "message", "The scheduled jobs could not be read because the job manager store is "
+            data = Map.of(KEY_ERROR, Map.of("code", "SCHEDULE_STORE_UNAVAILABLE",
+                    KEY_MESSAGE, "The scheduled jobs could not be read because the job manager store is "
                             + "unavailable."));
         } catch (Exception exception) {
             response.setStatus(500);
-            data = Map.of("error", Map.of("code", "INTERNAL_ERROR",
-                    "message", "The scheduled jobs could not be read."));
+            data = Map.of(KEY_ERROR, Map.of("code", "INTERNAL_ERROR",
+                    KEY_MESSAGE, "The scheduled jobs could not be read."));
         }
     }
 

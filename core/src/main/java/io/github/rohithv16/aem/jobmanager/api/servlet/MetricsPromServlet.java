@@ -33,17 +33,19 @@ import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 })
 public class MetricsPromServlet extends ApiServlet {
 
-    @Reference
-    private ConsoleContext context;
+    private static final String UNKNOWN = "unknown";
 
     @Reference
-    private ConsoleMetrics metrics;
+    private transient ConsoleContext context;
 
     @Reference
-    private DeploymentProfileService deployment;
+    private transient ConsoleMetrics metrics;
 
     @Reference
-    private SlingSettingsService slingSettings;
+    private transient DeploymentProfileService deployment;
+
+    @Reference
+    private transient SlingSettingsService slingSettings;
 
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
@@ -72,15 +74,15 @@ public class MetricsPromServlet extends ApiServlet {
         try {
             return FrameworkUtil.getBundle(MetricsPromServlet.class).getVersion().toString();
         } catch (RuntimeException exception) {
-            return "unknown";
+            return UNKNOWN;
         }
     }
 
     private String tier() {
         try {
-            return deployment == null ? "unknown" : deployment.tierName();
+            return deployment == null ? UNKNOWN : deployment.tierName();
         } catch (RuntimeException exception) {
-            return "unknown";
+            return UNKNOWN;
         }
     }
 

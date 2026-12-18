@@ -48,8 +48,8 @@ afterEach(() => {
 describe('the API base', () => {
   it('falls back to the shipped page path when the root element is absent', async () => {
     const api = await loadClient();
-    expect(api.apiBase).toBe('/apps/aem-job-manager/content/dashboard/jcr:content/api');
-    expect(api.exportBase).toBe(api.apiBase);
+    expect(api.resolveApiBase()).toBe('/apps/aem-job-manager/content/dashboard/jcr:content/api');
+    expect(api.listCsvUrl({})).toBe(`${api.resolveApiBase()}/list.csv`);
   });
 
   it('derives the base from the page path the server stamped on the root', async () => {
@@ -57,7 +57,7 @@ describe('the API base', () => {
       '<div id="aem-job-manager-root" data-page-path="/content/acme/jobs/dashboard/jcr:content/shell"></div>';
     fetchMock.mockResolvedValueOnce(json({ jobs: [] }));
     const api = await loadClient();
-    expect(api.apiBase).toBe('/content/acme/jobs/dashboard/jcr:content/api');
+    expect(api.resolveApiBase()).toBe('/content/acme/jobs/dashboard/jcr:content/api');
 
     await api.fetchJobs({});
     // The derived base is what every request is prefixed with.
@@ -113,7 +113,7 @@ describe('query serialisation', () => {
   it('builds the CSV export URL from the same filters', async () => {
     const api = await loadClient();
     const url = api.auditCsvUrl({ action: 'REMOVE', actor: 'admin' });
-    expect(url).toBe(`${api.apiBase}/audit.csv?action=REMOVE&actor=admin`);
+    expect(url).toBe(`${api.resolveApiBase()}/audit.csv?action=REMOVE&actor=admin`);
   });
 });
 
@@ -123,7 +123,7 @@ describe('read requests', () => {
     const api = await loadClient();
     await api.fetchMeta();
 
-    expect(jsonCalls()).toEqual([`${api.apiBase}/meta.model.json`]);
+    expect(jsonCalls()).toEqual([`${api.resolveApiBase()}/meta.model.json`]);
     expect(headerOf(0, 'accept')).toBe('application/json');
     expect(headerOf(0, 'csrf-token')).toBeNull();
     expect(callInit(0).credentials).toBe('same-origin');
@@ -150,36 +150,36 @@ describe('read requests', () => {
     fetchMock.mockResolvedValueOnce(json({ jobs: [] }));
     await api.fetchJobs({});
     expect(callUrl(0)).toBe('/content/acme/jobs/dashboard/jcr:content/api/list.model.json');
-    expect(api.apiBase).toBe('/content/acme/jobs/dashboard/jcr:content/api');
+    expect(api.resolveApiBase()).toBe('/content/acme/jobs/dashboard/jcr:content/api');
   });
 
   it('percent-encodes a job id that carries path separators', async () => {
     fetchMock.mockResolvedValueOnce(json({ id: '2026/12/11/job_1' }));
     const api = await loadClient();
     await api.fetchJob('2026/12/11/job_1');
-    expect(callUrl(0)).toBe(`${api.exportBase}/detail.model.json?id=2026%2F12%2F11%2Fjob_1`);
+    expect(callUrl(0)).toBe(`${api.resolveApiBase()}/detail.model.json?id=2026%2F12%2F11%2Fjob_1`);
   });
 
   it('sends the scope and topics the statistics endpoint understands', async () => {
     fetchMock.mockResolvedValueOnce(json({ overall: {}, topics: [], history: [] }));
     const api = await loadClient();
     await api.fetchStats({ scope: 'ootb', topics: ['com/acme/a'] });
-    expect(callUrl(0)).toBe(`${api.apiBase}/stats.model.json?scope=ootb&topic=com%2Facme%2Fa`);
+    expect(callUrl(0)).toBe(`${api.resolveApiBase()}/stats.model.json?scope=ootb&topic=com%2Facme%2Fa`);
   });
 
   it('encodes a quarantine fingerprint only when one is given', async () => {
     fetchMock.mockResolvedValueOnce(json({ records: [] }));
     const api = await loadClient();
     await api.fetchQuarantine();
-    expect(callUrl(0)).toBe(`${api.apiBase}/quarantine`);
+    expect(callUrl(0)).toBe(`${api.resolveApiBase()}/quarantine`);
 
     fetchMock.mockResolvedValueOnce(json({ records: [] }));
     await api.fetchQuarantine('fp 1/2');
-    expect(callUrl(1)).toBe(`${api.apiBase}/quarantine?fingerprint=fp%201%2F2`);
+    expect(callUrl(1)).toBe(`${api.resolveApiBase()}/quarantine?fingerprint=fp%201%2F2`);
 
     fetchMock.mockResolvedValueOnce(json({ id: 'q1' }));
     await api.fetchQuarantineRecord('q 1');
-    expect(callUrl(2)).toBe(`${api.apiBase}/quarantine?id=q%201`);
+    expect(callUrl(2)).toBe(`${api.resolveApiBase()}/quarantine?id=q%201`);
   });
 
   it('addresses each remaining model exporter by its own path', async () => {
@@ -193,7 +193,7 @@ describe('read requests', () => {
     for (const [path, call] of endpoints) {
       fetchMock.mockResolvedValueOnce(json({}));
       await call();
-      expect(jsonCalls().at(-1)).toBe(`${api.apiBase}${path}`);
+      expect(jsonCalls().at(-1)).toBe(`${api.resolveApiBase()}${path}`);
     }
     // Every read is a GET: none of them may have asked for a CSRF token.
     expect(jsonCalls().filter((url) => url.includes('csrf'))).toHaveLength(0);
@@ -215,7 +215,7 @@ describe('write requests', () => {
     await api.postAction('STOP', ['job-1', 'job-2'], 'vendor incident',
       '2026-12-12T10:00:00Z', { requestId: 'rid-1', dryRun: true });
 
-    expect(jsonCalls()).toEqual([CSRF_URL, `${api.apiBase}/action`]);
+    expect(jsonCalls()).toEqual([CSRF_URL, `${api.resolveApiBase()}/action`]);
     expect(callInit(1).method).toBe('POST');
     expect(headerOf(1, 'csrf-token')).toBe('tok-1');
     expect(headerOf(1, 'content-type')).toBe('application/json');
@@ -277,7 +277,7 @@ describe('write requests', () => {
     const api = await loadClient();
     await api.planAction('RETRY', ['job-1'], '2026-12-12T11:00:00Z');
 
-    expect(jsonCalls()[1]).toBe(`${api.apiBase}/action`);
+    expect(jsonCalls()[1]).toBe(`${api.resolveApiBase()}/action`);
     expect(bodyOf(1)).toEqual({ action: 'RETRY', jobIds: ['job-1'], reason: '', dryRun: true, at: '2026-12-12T11:00:00Z' });
   });
 
@@ -567,7 +567,7 @@ describe('shared views', () => {
     const api = await loadClient();
     fetchMock.mockResolvedValueOnce(json({ views: [{ id: 'v1', name: 'One' }] }));
     await expect(api.listSharedViews()).resolves.toEqual([{ id: 'v1', name: 'One' }]);
-    expect(callUrl(0)).toBe(`${api.apiBase}/views.json`);
+    expect(callUrl(0)).toBe(`${api.resolveApiBase()}/views.json`);
 
     fetchMock.mockResolvedValueOnce(json({}));
     await expect(api.listSharedViews()).resolves.toEqual([]);
@@ -577,12 +577,12 @@ describe('shared views', () => {
     stubWrite(() => json({ id: 'v1', name: 'One' }));
     const api = await loadClient();
     await api.saveSharedView({ id: 'v1', name: 'One', filters: '{}' });
-    expect(callUrl(1)).toBe(`${api.apiBase}/views.json`);
+    expect(callUrl(1)).toBe(`${api.resolveApiBase()}/views.json`);
     expect(callInit(1).method).toBe('POST');
     expect(bodyOf(1)).toEqual({ id: 'v1', name: 'One', filters: '{}' });
 
     await api.deleteSharedView('v 1');
-    expect(callUrl(2)).toBe(`${api.apiBase}/views.json?id=v%201`);
+    expect(callUrl(2)).toBe(`${api.resolveApiBase()}/views.json?id=v%201`);
     expect(callInit(2).method).toBe('DELETE');
   });
 });

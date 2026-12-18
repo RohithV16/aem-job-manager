@@ -49,11 +49,13 @@ import java.util.Map;
 })
 public class ViewsServlet extends ApiServlet {
 
-    @Reference
-    private SharedViewStore views;
+    private static final String SHARED_VIEW_PREFIX = "Shared view ";
 
     @Reference
-    private ConsoleContext context;
+    private transient SharedViewStore views;
+
+    @Reference
+    private transient ConsoleContext context;
 
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
@@ -62,12 +64,7 @@ public class ViewsServlet extends ApiServlet {
             // Any role at or above viewer: reading the team's saved views is reading the list.
             requireView(request, context);
             List<Map<String, Object>> body = new ArrayList<>();
-            List<SharedViewStore.View> stored;
-            try {
-                stored = views.list();
-            } catch (RuntimeException exception) {
-                throw storeUnavailable("The shared views could not be read.", exception);
-            }
+            List<SharedViewStore.View> stored = listViews();
             for (SharedViewStore.View view : stored == null ? List.<SharedViewStore.View>of() : stored) {
                 body.add(map(view));
             }
@@ -115,26 +112,20 @@ public class ViewsServlet extends ApiServlet {
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("viewId", id);
             metadata.put("viewName", name);
-            boolean audited = record(request, context, capabilities, "VIEW_SAVE", null, null, "INTENT",
-                    "Shared view '" + name + "' save requested.", started, metadata);
+            boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    "VIEW_SAVE", null, null, "INTENT",
+                    "Shared view '" + name + "' save requested.", started, metadata));
             // INTENT first, the same rule every other write follows: a change that cannot be
             // audited is not applied.
             if (!audited) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so the shared view was not saved.");
             }
-            SharedViewStore.View saved;
-            try {
-                saved = views.save(id, name, filters, actor);
-            } catch (IllegalArgumentException exception) {
-                throw refused(exception);
-            } catch (IllegalStateException exception) {
-                throw new ApiException(503, "VIEW_STORE_UNAVAILABLE",
-                        "The shared view could not be written, so nothing changed.", exception);
-            }
-            record(request, context, capabilities, "VIEW_SAVE", null, null, "OK",
+            SharedViewStore.View saved = saveView(id, name, filters, actor);
+            audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    "VIEW_SAVE", null, null, "OK",
                     "Shared view '" + saved.name() + "' saved as " + saved.id() + ".", started,
-                    metadata);
+                    metadata));
             noStore(response);
             writeJson(response, 200, map(saved));
         } catch (ApiException exception) {
@@ -171,24 +162,19 @@ public class ViewsServlet extends ApiServlet {
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("viewId", viewId);
             metadata.put("viewOwner", owner);
-            boolean audited = record(request, context, capabilities, "VIEW_DELETE", null, null, "INTENT",
-                    "Shared view " + viewId + " removal requested.", started, metadata);
+            boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    "VIEW_DELETE", null, null, "INTENT",
+                    SHARED_VIEW_PREFIX + viewId + " removal requested.", started, metadata));
             if (!audited) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so the shared view was not removed.");
             }
-            boolean removed;
-            try {
-                removed = views.delete(viewId);
-            } catch (IllegalArgumentException exception) {
-                throw refused(exception);
-            } catch (IllegalStateException exception) {
-                throw new ApiException(503, "VIEW_STORE_UNAVAILABLE",
-                        "The shared view could not be removed, so nothing changed.", exception);
-            }
-            record(request, context, capabilities, "VIEW_DELETE", null, null, removed ? "OK" : "NOT_FOUND",
-                    removed ? "Shared view " + viewId + " removed." : "Shared view " + viewId + " was gone.",
-                    started, metadata);
+            boolean removed = deleteView(viewId);
+            audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    "VIEW_DELETE", null, null, removed ? "OK" : "NOT_FOUND",
+                    removed ? SHARED_VIEW_PREFIX + viewId + " removed."
+                            : SHARED_VIEW_PREFIX + viewId + " was gone.",
+                    started, metadata));
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("id", viewId);
             body.put("deleted", removed);
@@ -245,6 +231,36 @@ public class ViewsServlet extends ApiServlet {
                             + SharedViewStore.MAX_NAME_LENGTH + " characters.");
         }
         return new ApiException(400, "VIEW_INVALID", "The view is not valid.");
+    }
+
+    private List<SharedViewStore.View> listViews() {
+        try {
+            return views.list();
+        } catch (RuntimeException exception) {
+            throw storeUnavailable("The shared views could not be read.", exception);
+        }
+    }
+
+    private SharedViewStore.View saveView(String id, String name, String filters, String actor) {
+        try {
+            return views.save(id, name, filters, actor);
+        } catch (IllegalArgumentException exception) {
+            throw refused(exception);
+        } catch (IllegalStateException exception) {
+            throw new ApiException(503, "VIEW_STORE_UNAVAILABLE",
+                    "The shared view could not be written, so nothing changed.", exception);
+        }
+    }
+
+    private boolean deleteView(String id) {
+        try {
+            return views.delete(id);
+        } catch (IllegalArgumentException exception) {
+            throw refused(exception);
+        } catch (IllegalStateException exception) {
+            throw new ApiException(503, "VIEW_STORE_UNAVAILABLE",
+                    "The shared view could not be removed, so nothing changed.", exception);
+        }
     }
 
     /** Ownership is a security decision, so a store read failure must refuse rather than return null. */

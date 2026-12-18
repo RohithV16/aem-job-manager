@@ -11,6 +11,12 @@ import {
   type PaletteEntry,
 } from '../lib/palette';
 
+function paletteEmptyText(query: string, searching: boolean, searchFailed: boolean): string {
+  if (searching) return `Searching every job for “${query}”…`;
+  if (searchFailed) return `The search failed, and no loaded job matches “${query}”.`;
+  return `No command or job matches “${query}”.`;
+}
+
 /**
  * Command palette (F3.6).
  *
@@ -28,7 +34,7 @@ export function CommandPalette({
   onSearchJobs,
   onOpenJob,
   onClose,
-}: {
+}: Readonly<{
   open: boolean;
   /** Static commands: views, tabs, refresh, theme, motion, copy link. */
   commands: PaletteEntry[];
@@ -41,7 +47,7 @@ export function CommandPalette({
   onSearchJobs?: (query: string, signal: AbortSignal) => Promise<Job[]>;
   onOpenJob: (job: Job) => void;
   onClose: () => void;
-}) {
+}>) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [remoteJobs, setRemoteJobs] = useState<Job[]>([]);
@@ -183,17 +189,22 @@ export function CommandPalette({
 
   return createPortal(
     <div className="ajm-portal ajm-portal--bare">
-    {/* A layer, not a button: wrapping the dialog in a button made the dialog and its combobox
-        children of a "close" control (axe: nested-interactive). */}
-    <div className="ajm-palette-backdrop" onMouseDown={() => onCloseRef.current()}>
+      {/* The native backdrop and dialog are siblings so the dialog is not nested in a control. */}
+      <button
+        type="button"
+        className="ajm-palette-backdrop"
+        aria-label="Close command palette"
+        onMouseDown={() => onCloseRef.current()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') onCloseRef.current();
+        }}
+      />
       <dialog
         open
-        role="dialog"
         className="ajm-palette"
         aria-modal="true"
         aria-label="Command palette"
         data-ajm-palette=""
-        onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="ajm-palette__field">
           <span className="ajm-sr-only">Search commands and jobs</span>
@@ -238,11 +249,7 @@ export function CommandPalette({
         </ul>
         {ranked.length === 0 ? (
           <div className="ajm-palette__empty" role="status" aria-live="polite">
-            {searching
-              ? `Searching every job for “${query}”…`
-              : searchFailed
-                ? `The search failed, and no loaded job matches “${query}”.`
-                : `No command or job matches “${query}”.`}
+            {paletteEmptyText(query, searching, searchFailed)}
           </div>
         ) : null}
 
@@ -255,7 +262,6 @@ export function CommandPalette({
           </span>
         </p>
       </dialog>
-    </div>
     </div>,
     host,
   );

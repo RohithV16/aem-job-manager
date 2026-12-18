@@ -9,6 +9,7 @@ import org.apache.sling.api.resource.ResourceResolverFactory;
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobManager;
 import org.apache.sling.event.jobs.consumer.JobConsumer;
+import org.apache.sling.api.resource.PersistenceException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.AdditionalAnswers;
@@ -27,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -43,7 +45,6 @@ class SuccessDigestJobConsumerTest {
     private final AemContext context = new AemContext();
 
     @Test
-    @SuppressWarnings("unchecked")
     void aDigestRunSendsOneGroupedBatchAndDoesNotRepeatTheSameJobs() throws Exception {
         SuccessDigestJobConsumer consumer = new SuccessDigestJobConsumer();
         JobManagerSettings settings = settings();
@@ -58,7 +59,7 @@ class SuccessDigestJobConsumerTest {
         inject(consumer, "relay", relay);
 
         assertEquals(JobConsumer.JobResult.OK, consumer.process(mock(Job.class)));
-        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.captor();
         verify(relay, times(1)).afterSuccessDigest(items.capture(),
                 eq("https://console.example/dashboard.html"));
         assertEquals(1, items.getValue().size());
@@ -87,7 +88,6 @@ class SuccessDigestJobConsumerTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void theCursorIsPersistedUnderVarAndReadByTheNextRun() throws Exception {
         ResourceResolverFactory factory = cursorFactory();
         JobManagerSettings settings = settings();
@@ -158,7 +158,6 @@ class SuccessDigestJobConsumerTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void moreThanOneHundredJobsAreScannedWithoutDroppingBeyondTheOldLimit() throws Exception {
         ResourceResolverFactory factory = cursorFactory();
         JobManagerSettings settings = settings();
@@ -191,13 +190,12 @@ class SuccessDigestJobConsumerTest {
 
         consumer.process(mock(Job.class));
 
-        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.captor();
         verify(relay, times(1)).afterSuccessDigest(items.capture(), any());
         assertEquals(150, items.getValue().size());
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void theDigestsOwnScheduledJobIsNotReportedAsASuccess() throws Exception {
         SuccessDigestJobConsumer consumer = new SuccessDigestJobConsumer();
         JobManagerSettings settings = settings();
@@ -213,7 +211,7 @@ class SuccessDigestJobConsumerTest {
 
         consumer.process(mock(Job.class));
 
-        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.captor();
         verify(relay, times(1)).afterSuccessDigest(items.capture(), any());
         assertEquals(1, items.getValue().size());
         assertEquals("job-1", items.getValue().get(0).jobId());
@@ -237,7 +235,7 @@ class SuccessDigestJobConsumerTest {
 
         first.process(mock(Job.class));
 
-        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.captor();
         verify(relay, times(1)).afterSuccessDigest(items.capture(), any());
         assertEquals(5000, items.getValue().size(),
                 "exactly 5,000 jobs must not be treated as a truncated scan");
@@ -253,7 +251,6 @@ class SuccessDigestJobConsumerTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void aboveTheCeilingKeepsTheNewestBatchAndAdvancesTheCursor() throws Exception {
         ResourceResolverFactory factory = cursorFactory();
         JobManagerSettings settings = settings();
@@ -271,7 +268,7 @@ class SuccessDigestJobConsumerTest {
 
         first.process(mock(Job.class));
 
-        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.captor();
         verify(relay, times(1)).afterSuccessDigest(items.capture(), any());
         assertEquals(5000, items.getValue().size(), "the digest is capped at 5,000 jobs per run");
         assertEquals("job-1", items.getValue().get(0).jobId(),
@@ -321,7 +318,7 @@ class SuccessDigestJobConsumerTest {
         inject(consumer, "relay", relay);
 
         assertEquals(JobConsumer.JobResult.OK, consumer.process(mock(Job.class)));
-        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.captor();
         verify(relay, times(1)).afterSuccessDigest(items.capture(), any());
         assertEquals(1, items.getValue().size());
         assertTrue(items.getValue().get(0).message().startsWith("finished "),
@@ -392,7 +389,7 @@ class SuccessDigestJobConsumerTest {
     void cursorCommitFailureIsCaughtAndReverted() throws Exception {
         ResourceResolverFactory factory = cursorFactory();
         ResourceResolver wrapper = factory.getServiceResourceResolver(null);
-        org.mockito.Mockito.doThrow(new org.apache.sling.api.resource.PersistenceException("disk full"))
+        doThrow(new PersistenceException("disk full"))
                 .when(wrapper).commit();
         JobManagerSettings settings = settings();
         JobManager jobManager = mock(JobManager.class);
@@ -417,7 +414,7 @@ class SuccessDigestJobConsumerTest {
         ResourceResolver delegate = context.resourceResolver();
         ResourceResolver wrapper = mock(ResourceResolver.class, AdditionalAnswers.delegatesTo(delegate));
         doNothing().when(wrapper).close();
-        org.mockito.Mockito.doThrow(new org.apache.sling.api.resource.PersistenceException("conflict"))
+        doThrow(new PersistenceException("conflict"))
                 .when(wrapper).create(any(), anyString(), any());
         ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
         when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
@@ -449,7 +446,7 @@ class SuccessDigestJobConsumerTest {
         doNothing().when(wrapper).close();
         when(wrapper.getResource("/var/aem-job-manager/notify/success-cursor"))
                 .thenReturn(null, null, existing);
-        org.mockito.Mockito.doThrow(new org.apache.sling.api.resource.PersistenceException("conflict"))
+        doThrow(new PersistenceException("conflict"))
                 .when(wrapper).create(any(), anyString(), any());
         ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
         when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
@@ -536,18 +533,18 @@ class SuccessDigestJobConsumerTest {
     private static final class StubJob implements Job {
         private final String id;
         private final String topic;
-        private final long finished;
         private final Calendar finishedDate;
         private final Calendar created;
 
         StubJob(String id, String topic, long finished) {
             this.id = id;
             this.topic = topic;
-            this.finished = finished;
-            this.finishedDate = Calendar.getInstance();
-            this.finishedDate.setTimeInMillis(finished);
-            this.created = Calendar.getInstance();
-            this.created.setTimeInMillis(finished - 10L);
+            Calendar finishedDateValue = Calendar.getInstance();
+            finishedDateValue.setTimeInMillis(finished);
+            this.finishedDate = finishedDateValue;
+            Calendar createdValue = Calendar.getInstance();
+            createdValue.setTimeInMillis(finished - 10L);
+            this.created = createdValue;
         }
 
         @Override public String getTopic() { return topic; }

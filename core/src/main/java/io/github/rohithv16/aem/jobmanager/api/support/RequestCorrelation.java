@@ -44,6 +44,7 @@ public final class RequestCorrelation {
     private static final String UNKNOWN = "unknown";
     /** The operation label for the CSV export, whether it arrives as an extension or a selector. */
     private static final String EXPORT = "export";
+    private static final String OTHER = "other";
 
     static final String MDC_REQUEST_ID = "ajmRequestId";
     static final String MDC_ACTOR = "ajmActor";
@@ -170,19 +171,17 @@ public final class RequestCorrelation {
     /** The operation label, derived from the last path segment and never from a query string. */
     static String operation(String path) {
         if (path == null || path.isEmpty()) {
-            return "other";
+            return OTHER;
         }
         String last = path.substring(path.lastIndexOf('/') + 1);
         int dot = last.indexOf('.');
         if (dot > 0) {
             last = last.substring(0, dot);
         }
-        for (String known : io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics.OPERATIONS) {
-            if (known.equals(last)) {
-                return known;
-            }
+        if (io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics.isKnownOperation(last)) {
+            return last;
         }
-        return "other";
+        return OTHER;
     }
 
     /**
@@ -194,7 +193,7 @@ public final class RequestCorrelation {
         if (request == null) {
             // The null-tolerant path in `begin()`/`resolve()` reaches here with no request; there is
             // no selector to read, so the label is the neutral one.
-            return "other";
+            return OTHER;
         }
         try {
             String extension = request.getRequestPathInfo() == null ? null

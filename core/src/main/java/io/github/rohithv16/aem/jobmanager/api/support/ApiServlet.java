@@ -9,7 +9,6 @@ import org.apache.sling.api.servlets.SlingAllMethodsServlet;
 
 import javax.servlet.ServletException;
 import java.io.IOException;
-import java.util.Map;
 
 /**
  * Shared base for the remaining write endpoints, which are bound to a resource type rather than a
@@ -67,12 +66,8 @@ public abstract class ApiServlet extends SlingAllMethodsServlet {
         ApiSupport.noStore(response);
     }
 
-    protected boolean record(SlingHttpServletRequest request, ConsoleContext context,
-                          JobDtos.Capabilities capabilities, String action,
-                          String jobId, String topic, String outcome, String message, long started,
-                          Map<String, String> metadata) {
-        return ApiSupport.record(request, context, capabilities, action, jobId, topic, outcome, message,
-                started, metadata);
+    protected boolean audit(ApiSupport.AuditParameters parameters) {
+        return ApiSupport.recordAudit(parameters);
     }
 
     protected String remoteIp(SlingHttpServletRequest request) {
@@ -91,11 +86,13 @@ public abstract class ApiServlet extends SlingAllMethodsServlet {
         return ApiSupport.intParam(request, name, fallback);
     }
 
+    @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
             throws ServletException, IOException {
         response.sendError(405);
     }
 
+    @Override
     protected void doPost(SlingHttpServletRequest request, SlingHttpServletResponse response)
             throws ServletException, IOException {
         response.sendError(405);

@@ -325,21 +325,19 @@ export default function App() {
   const paletteCommands = useMemo<PaletteEntry[]>(() => {
     const commands: PaletteEntry[] = [];
     if (!metaQuery.data) return commands;
-    {
-      views.forEach((view) => {
-        commands.push({ // NOSONAR
-          id: `view:${view.id}`,
-          label: `View · ${view.name}`,
-          hint: view.description,
-          keywords: `view ${view.id}`,
-          group: 'Views',
-          kind: 'command',
-          run: () => applyView(applyViewFilters(view, filters), view.id),
-        });
+    views.forEach((view) => {
+      commands.push({
+        id: `view:${view.id}`,
+        label: `View · ${view.name}`,
+        hint: view.description,
+        keywords: `view ${view.id}`,
+        group: 'Views',
+        kind: 'command',
+        run: () => applyView(applyViewFilters(view, filters), view.id),
       });
-    }
+    });
     TABS.filter((next) => isAdmin || (next !== 'audit' && next !== 'admin')).forEach((next) => {
-      commands.push({ // NOSONAR
+      commands.push({
         id: `tab:${next}`,
         label: `Go to ${next}`,
         hint: 'section',
@@ -349,7 +347,7 @@ export default function App() {
         run: () => setTab(next),
       });
     });
-    commands.push({ // NOSONAR
+    commands.push({
       id: 'command:refresh',
       label: 'Refresh now',
       hint: 'jobs, statistics and the open job',
@@ -357,15 +355,13 @@ export default function App() {
       group: 'Commands',
       kind: 'command',
       run: () => setRefreshSignal((value) => value + 1),
-    });
-    commands.push({ // NOSONAR
+    }, {
       id: 'command:theme',
       label: `Switch to the ${theme === 'dark' ? 'light' : 'dark'} theme`,
       group: 'Appearance',
       kind: 'command',
       run: () => toggleTheme(),
-    });
-    commands.push({ // NOSONAR
+    }, {
       id: 'command:copy-link',
       label: 'Copy link to this job',
       hint: 'the filters, the open job and the view',
@@ -776,7 +772,103 @@ function LoadingScreen({ motion, theme }: Readonly<{ motion: MotionLevel; theme:
   );
 }
 
-// NOSONAR - access-state rendering deliberately covers several authentication outcomes.
+function getAccessState(unauthorized: boolean, forbidden: boolean): string {
+  if (unauthorized) return 'unauthorized';
+  if (forbidden) return 'forbidden';
+  return 'unavailable';
+}
+
+function getAccessTitle(unauthorized: boolean, forbidden: boolean): string {
+  if (unauthorized) return 'Sign in to AEM';
+  if (forbidden) return 'Jobs console access required';
+  return 'The job manager is unavailable';
+}
+
+function getAccessDescription(
+  unauthorized: boolean,
+  forbidden: boolean,
+  timedOut: boolean,
+  apiError: ApiError | undefined,
+): string {
+  if (unauthorized) {
+    if (apiError?.code === 'SESSION_EXPIRED') {
+      return 'Your AEM session has expired. Sign in again and reload this page; the open job stays in the address bar.';
+    }
+    return 'Your session is not authenticated. Sign in to the author instance and reload this page.';
+  }
+  if (forbidden) {
+    return 'Your user is not a member of a group listed in this console\u2019s configuration. The add-on ships no groups of its own — ask an AEM administrator to add your group to one of these keys (AEM Job Manager OSGi configuration):';
+  }
+  if (timedOut) {
+    return 'The console could not reach AEM in time. Check your connection and try again.';
+  }
+  return 'The console could not load the job manager.';
+}
+
+function getAccessDetail(apiError: ApiError | undefined, timedOut: boolean): string {
+  const message = apiError?.message?.trim();
+  if (message) return message;
+  if (timedOut) return 'The request timed out.';
+  return 'The job manager did not answer. Check your connection and try again.';
+}
+
+function AccessIcon({ unauthorized, forbidden }: Readonly<{ unauthorized: boolean; forbidden: boolean }>) {
+  if (unauthorized) return <LogIn size={26} />;
+  if (forbidden) return <ShieldAlert size={26} />;
+  return <AlertTriangle size={26} />;
+}
+
+function AccessGroups({ forbidden }: Readonly<{ forbidden: boolean }>) {
+  if (!forbidden) return null;
+  return (
+    <ul className="ajm-access-groups">
+      <li><code>viewerGroups</code><span>read jobs and details</span></li>
+      <li><code>operatorGroups</code><span>stop, retry and requeue</span></li>
+      <li><code>adminGroups</code><span>remove history and read audit</span></li>
+    </ul>
+  );
+}
+
+function AccessUnavailableError({
+  unauthorized,
+  forbidden,
+  detail,
+}: Readonly<{ unauthorized: boolean; forbidden: boolean; detail: string }>) {
+  if (unauthorized || forbidden) return null;
+  return <p className="ajm-inline-error" role="alert"><AlertTriangle size={14} /> {detail}</p>;
+}
+
+function AccessActions({
+  unauthorized,
+  forbidden,
+  onRetry,
+  loginUrl,
+}: Readonly<{
+  unauthorized: boolean;
+  forbidden: boolean;
+  onRetry?: () => void;
+  loginUrl: string;
+}>) {
+  let loginLabel = 'Open AEM login';
+  if (unauthorized) loginLabel = 'Sign in';
+
+  return (
+    <div className="ajm-access-actions">
+      {!unauthorized && !forbidden && onRetry ? (
+        <button type="button" className="ajm-button ajm-button--primary" onClick={onRetry}>
+          Retry
+        </button>
+      ) : null}
+      <a className="ajm-button ajm-button--primary" href={loginUrl}>
+        {loginLabel}
+      </a>
+      <button type="button" className="ajm-button ajm-button--ghost" onClick={() => window.location.reload()}>
+        Reload
+      </button>
+    </div>
+  );
+}
+
 function AccessScreen({
   error,
   motion,
@@ -792,62 +884,33 @@ function AccessScreen({
   const unauthorized = apiError?.status === 401 || apiError?.code === 'SESSION_EXPIRED';
   const forbidden = apiError?.status === 403;
   const timedOut = apiError?.code === 'REQUEST_TIMEOUT' || apiError?.status === 0;
-  const detail = apiError?.message?.trim()
-    || (timedOut
-      ? 'The request timed out.'
-      : 'The job manager did not answer. Check your connection and try again.');
+  const accessState = getAccessState(unauthorized, forbidden);
+  const accessTitle = getAccessTitle(unauthorized, forbidden);
+  const accessDescription = getAccessDescription(unauthorized, forbidden, timedOut, apiError);
+  const detail = getAccessDetail(apiError, timedOut);
+  const loginResource = `${window.location.pathname}${window.location.search}`;
+  const loginUrl = `/libs/granite/core/content/login.html?resource=${encodeURIComponent(loginResource)}`;
   return (
     <div
       className={`ajm-shell ajm-shell--centered ${theme === 'dark' ? 'ajm-shell--dark' : ''}`}
       data-motion={motion}
       data-theme={theme}
-      data-access-state={unauthorized ? 'unauthorized' : forbidden ? 'forbidden' : 'unavailable'}
+      data-access-state={accessState}
     >
       <div className="ajm-access-card">
         <div className="ajm-access-card__icon">
-          {unauthorized ? <LogIn size={26} /> : forbidden ? <ShieldAlert size={26} /> : <AlertTriangle size={26} />}
+          <AccessIcon unauthorized={unauthorized} forbidden={forbidden} />
         </div>
-        <h1>
-          {unauthorized
-            ? 'Sign in to AEM'
-            : forbidden
-              ? 'Jobs console access required'
-              : 'The job manager is unavailable'}
-        </h1>
-        <p>
-          {unauthorized
-            ? apiError?.code === 'SESSION_EXPIRED'
-              ? 'Your AEM session has expired. Sign in again and reload this page; the open job stays in the address bar.'
-              : 'Your session is not authenticated. Sign in to the author instance and reload this page.'
-            : forbidden
-              ? 'Your user is not a member of a group listed in this console\u2019s configuration. The add-on ships no groups of its own — ask an AEM administrator to add your group to one of these keys (AEM Job Manager OSGi configuration):'
-              : timedOut
-                ? 'The console could not reach AEM in time. Check your connection and try again.'
-                : 'The console could not load the job manager.'}
-        </p>
-        {forbidden ? (
-          <ul className="ajm-access-groups">
-            <li><code>viewerGroups</code><span>read jobs and details</span></li>
-            <li><code>operatorGroups</code><span>stop, retry and requeue</span></li>
-            <li><code>adminGroups</code><span>remove history and read audit</span></li>
-          </ul>
-        ) : null}
-        {!unauthorized && !forbidden ? (
-          <p className="ajm-inline-error" role="alert"><AlertTriangle size={14} /> {detail}</p>
-        ) : null}
-        <div className="ajm-access-actions">
-          {!unauthorized && !forbidden && onRetry ? (
-            <button type="button" className="ajm-button ajm-button--primary" onClick={onRetry}>
-              Retry
-            </button>
-          ) : null}
-          <a className="ajm-button ajm-button--primary" href={`/libs/granite/core/content/login.html?resource=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`}>
-            {unauthorized ? 'Sign in' : 'Open AEM login'}
-          </a>
-          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => window.location.reload()}>
-            Reload
-          </button>
-        </div>
+        <h1>{accessTitle}</h1>
+        <p>{accessDescription}</p>
+        <AccessGroups forbidden={forbidden} />
+        <AccessUnavailableError unauthorized={unauthorized} forbidden={forbidden} detail={detail} />
+        <AccessActions
+          unauthorized={unauthorized}
+          forbidden={forbidden}
+          onRetry={onRetry}
+          loginUrl={loginUrl}
+        />
       </div>
     </div>
   );

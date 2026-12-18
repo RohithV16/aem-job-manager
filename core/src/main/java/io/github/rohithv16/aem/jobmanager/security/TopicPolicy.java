@@ -7,6 +7,7 @@ import org.osgi.service.component.annotations.Reference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -47,31 +48,55 @@ public class TopicPolicy {
      *               denies rather than widens when rules are configured
      */
     public List<String> prefixesFor(Role role, Set<String> groups) {
+        return resolvePrefixes(role, groups).orElse(null);
+    }
+
+    private Optional<List<String>> resolvePrefixes(Role role, Set<String> groups) {
         Map<String, Set<String>> rules = settings == null ? null : settings.topicOperatorGroups();
         if (rules == null || rules.isEmpty() || (role != null && role.atLeast(Role.ADMIN))) {
-            return null;
+            return Optional.empty();
         }
         if (groups == null || groups.isEmpty()) {
             // Rules exist and we could not read the caller's groups: nothing is in scope.
-            return List.of();
+            return Optional.of(List.of());
         }
+        Set<String> normalizedGroups = normalizeGroups(groups);
+        List<String> prefixes = matchingPrefixes(rules, normalizedGroups);
+        return Optional.of(List.copyOf(prefixes));
+    }
+
+    private static Set<String> normalizeGroups(Set<String> groups) {
         Set<String> normalizedGroups = new java.util.HashSet<>();
         for (String group : groups) {
             if (group != null) {
                 normalizedGroups.add(group.toLowerCase(java.util.Locale.ROOT));
             }
         }
+        return normalizedGroups;
+    }
+
+    private static List<String> matchingPrefixes(Map<String, Set<String>> rules,
+                                                  Set<String> normalizedGroups) {
         List<String> prefixes = new ArrayList<>();
         for (Map.Entry<String, Set<String>> rule : rules.entrySet()) {
-            for (String group : rule.getValue()) {
-                if (group != null
-                        && normalizedGroups.contains(group.toLowerCase(java.util.Locale.ROOT))) {
-                    prefixes.add(rule.getKey());
-                    break;
-                }
+            if (ruleMatches(rule.getValue(), normalizedGroups)) {
+                prefixes.add(rule.getKey());
             }
         }
-        return List.copyOf(prefixes);
+        return prefixes;
+    }
+
+    private static boolean ruleMatches(Set<String> groups, Set<String> normalizedGroups) {
+        if (groups == null) {
+            return false;
+        }
+        for (String group : groups) {
+            if (group != null
+                    && normalizedGroups.contains(group.toLowerCase(java.util.Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether {@code topic} is inside the scope. A null prefix list allows everything. */
@@ -84,17 +109,13 @@ public class TopicPolicy {
             return false;
         }
         for (String prefix : prefixes) {
-            if (prefix == null || prefix.isEmpty()) {
-                continue;
-            }
-            // A configured entry may carry a trailing separator; "com/acme/" and "com/acme" are the
-            // same rule, and the bare topic must still match it.
-            String base = prefix.endsWith("/") ? prefix.substring(0, prefix.length() - 1) : prefix;
-            if (base.isEmpty()) {
-                continue;
-            }
-            if (topic.equals(base) || topic.startsWith(base + "/")) {
-                return true;
+            if (prefix != null && !prefix.isEmpty()) {
+                // A configured entry may carry a trailing separator; "com/acme/" and "com/acme" are the
+                // same rule, and the bare topic must still match it.
+                String base = prefix.endsWith("/") ? prefix.substring(0, prefix.length() - 1) : prefix;
+                if (!base.isEmpty() && (topic.equals(base) || topic.startsWith(base + "/"))) {
+                    return true;
+                }
             }
         }
         return false;

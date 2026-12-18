@@ -24,6 +24,7 @@ public class LoggerAuditSink implements AuditSink {
     public static final String LOGGER_NAME = "io.github.rohithv16.aem.jobmanager.audit.sink";
 
     private static final Logger LOG = LoggerFactory.getLogger(LOGGER_NAME);
+    private static final String SINK_ID = "logger";
 
     @Reference
     private JobManagerSettings settings;
@@ -36,28 +37,30 @@ public class LoggerAuditSink implements AuditSink {
 
     @Override
     public String id() {
-        return "logger";
+        return SINK_ID;
     }
 
     @Override
     public boolean enabled() {
         try {
-            return settings.auditSinks().contains("logger");
+            return settings.auditSinks().contains(SINK_ID);
         } catch (RuntimeException exception) {
             return false;
         }
     }
 
     @Override
-    public boolean accept(SinkRecord record) {
+    public boolean accept(SinkRecord sinkRecord) {
         try {
-            LOG.info(record.json());
+            if (LOG.isInfoEnabled()) {
+                LOG.info(sinkRecord.json());
+            }
             sent.incrementAndGet();
-            metrics.sink("logger", "sent");
+            metrics.sink(SINK_ID, "sent");
             return true;
         } catch (RuntimeException exception) {
             failed.incrementAndGet();
-            metrics.sink("logger", "failed");
+            metrics.sink(SINK_ID, "failed");
             return false;
         }
     }

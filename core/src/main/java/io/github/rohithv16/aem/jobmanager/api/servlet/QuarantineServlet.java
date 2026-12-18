@@ -79,9 +79,10 @@ public class QuarantineServlet extends ApiServlet {
                     throw ApiException.badRequest("The quarantine id is not valid.");
                 }
                 JobDtos.QuarantineRecord entry = quarantine.read(id);
-                record(request, context, capabilities, "QUARANTINE_READ", entry.jobId(),
-                        entry.topic(), "OK", "Read a quarantined failure.", started,
-                        Map.of(KEY_QUARANTINE_ID, entry.id()));
+                audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                        "QUARANTINE_READ", entry.jobId(), entry.topic(), "OK",
+                        "Read a quarantined failure.", started,
+                        Map.of(KEY_QUARANTINE_ID, entry.id())));
                 writeJson(response, 200, entry);
                 return;
             }
@@ -90,10 +91,10 @@ public class QuarantineServlet extends ApiServlet {
             // C1: emit the live write verdict. The Parked tab renders Redrive from this field, so
             // the control can never promise a write the POST below refuses.
             page = page.withCanRedrive(canRedrive(capabilities));
-            record(request, context, capabilities, "QUARANTINE_READ", null, null, "OK",
-                    "Listed quarantined failures.", started,
+            audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    "QUARANTINE_READ", null, null, "OK", "Listed quarantined failures.", started,
                     Map.of("returned", Integer.toString(page.records().size()),
-                            "total", Integer.toString(page.total())));
+                            "total", Integer.toString(page.total()))));
             writeJson(response, 200, page);
         } catch (ApiException exception) {
             writeError(response, exception);
@@ -182,17 +183,18 @@ public class QuarantineServlet extends ApiServlet {
             return;
         }
         Map<String, String> metadata = redriveMetadata(entry, reason, requestId);
-        boolean intent = record(request, context, capabilities, ACTION_REDRIVE, entry.jobId(),
-                entry.topic(), "INTENT", "Redrive accepted for execution.", started, metadata);
+        boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                ACTION_REDRIVE, entry.jobId(), entry.topic(), "INTENT",
+                "Redrive accepted for execution.", started, metadata));
         if (!intent) {
             throw new ApiException(503, "AUDIT_UNAVAILABLE",
                     "The audit trail is unavailable, so nothing was redriven.");
         }
         String actor = ApiSupport.userId(request);
         JobDtos.RedriveResponse result = runRedrive(id, actor, requestId);
-        record(request, context, capabilities, ACTION_REDRIVE, entry.jobId(), entry.topic(),
-                result.outcome(), result.message(), started,
-                outcomeMetadata(entry, reason, result));
+        audit(new ApiSupport.AuditParameters(request, context, capabilities, ACTION_REDRIVE,
+                entry.jobId(), entry.topic(), result.outcome(), result.message(), started,
+                outcomeMetadata(entry, reason, result)));
         notifyRedrive(request, capabilities, entry, reason, result);
         noStore(response);
         // The RedriveResponse outcome is the contract, including ERROR and REFUSED: a failed
@@ -207,9 +209,9 @@ public class QuarantineServlet extends ApiServlet {
                 entry.topic(), "REFUSED",
                 "This record was stored with redacted or omitted properties, so it cannot "
                         + "be redriven faithfully. Re-run the source pipeline instead.");
-        record(request, context, capabilities, ACTION_REDRIVE, entry.jobId(), entry.topic(),
-                "REFUSED", refused.message(), started,
-                Map.of(KEY_REASON, reason == null ? "" : reason, KEY_ROOT_JOB_ID, entry.jobId()));
+        audit(new ApiSupport.AuditParameters(request, context, capabilities, ACTION_REDRIVE,
+                entry.jobId(), entry.topic(), "REFUSED", refused.message(), started,
+                Map.of(KEY_REASON, reason == null ? "" : reason, KEY_ROOT_JOB_ID, entry.jobId())));
         noStore(response);
         writeJson(response, 200, refused);
     }
@@ -243,12 +245,12 @@ public class QuarantineServlet extends ApiServlet {
     private void notifyRedrive(SlingHttpServletRequest request, JobDtos.Capabilities capabilities,
             JobDtos.QuarantineRecord entry, String reason, JobDtos.RedriveResponse result) {
         if (relay != null && result.jobId() != null) {
-            relay.afterOperation(ACTION_REDRIVE, ApiSupport.userId(request), capabilities.role(),
-                    reason, result.message(),
+            relay.afterOperation(new ChatOpsRelay.OperationParameters(ACTION_REDRIVE,
+                    ApiSupport.userId(request), capabilities.role(), reason, result.message(),
                     List.of(new ChatOpsRelay.Item(entry.jobId(), entry.topic(),
                             result.outcome(), result.message())),
-                    ApiSupport.consoleUrl(request, context),
-                    io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
+                    ApiSupport.consoleUrl(context),
+                    io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request)));
         }
     }
 
@@ -272,21 +274,23 @@ public class QuarantineServlet extends ApiServlet {
                     + " characters is required to redact.");
         }
         JobDtos.QuarantineRecord before = quarantine.read(id);
-        boolean intent = record(request, context, capabilities, "REDACT", before.jobId(),
-                before.topic(), "INTENT", "Redaction requested for quarantine record " + id + ".",
-                started, Map.of(KEY_QUARANTINE_ID, id, KEY_REASON, reason == null ? "" : reason));
+        boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                "REDACT", before.jobId(), before.topic(), "INTENT",
+                "Redaction requested for quarantine record " + id + ".", started,
+                Map.of(KEY_QUARANTINE_ID, id, KEY_REASON, reason == null ? "" : reason)));
         if (!intent) {
             throw new ApiException(503, "AUDIT_UNAVAILABLE",
                     "The audit trail is unavailable, so the redaction was not executed.");
         }
         JobDtos.RedactionResult result = quarantine.redact(id, ApiSupport.userId(request), reason);
-        record(request, context, capabilities, "REDACTED", before.jobId(), before.topic(), "OK",
+        audit(new ApiSupport.AuditParameters(request, context, capabilities, "REDACTED",
+                before.jobId(), before.topic(), "OK",
                 "Cleared " + result.clearedFields().size() + " free-text field(s) from quarantine "
-                        + "record " + id + "; versioning: " + result.versioningDetail() + ".",
-                started, Map.of(KEY_QUARANTINE_ID, id,
+                        + "record " + id + "; versioning: " + result.versioningDetail() + ".", started,
+                Map.of(KEY_QUARANTINE_ID, id,
                         "clearedFields", String.join(",", result.clearedFields()),
                         "alreadyRedacted", Boolean.toString(result.alreadyRedacted()),
-                        "versioned", Boolean.toString(result.versioned())));
+                        "versioned", Boolean.toString(result.versioned()))));
         noStore(response);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("redaction", result);
@@ -304,12 +308,13 @@ public class QuarantineServlet extends ApiServlet {
                 "properties", after.properties().size()));
         body.put("irreversibilityCaveat", result.irreversibilityCaveat());
         if (relay != null) {
-            relay.afterOperation("QUARANTINE_REDACT", ApiSupport.userId(request), capabilities.role(),
-                    reason, "Cleared " + result.clearedFields().size() + " free-text field(s) from quarantine "
-                            + "record " + id + ".",
-                    List.of(new ChatOpsRelay.Item(before.jobId(), before.topic(), "REDACTED",
-                            "Quarantine record " + id)), ApiSupport.consoleUrl(request, context),
-                    io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
+            relay.afterOperation(new ChatOpsRelay.OperationParameters("QUARANTINE_REDACT",
+                    ApiSupport.userId(request), capabilities.role(), reason,
+                    "Cleared " + result.clearedFields().size() + " free-text field(s) from quarantine "
+                            + "record " + id + ".", List.of(new ChatOpsRelay.Item(before.jobId(),
+                            before.topic(), "REDACTED", "Quarantine record " + id)),
+                    ApiSupport.consoleUrl(context),
+                    io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request)));
         }
         writeJson(response, 200, body);
     }

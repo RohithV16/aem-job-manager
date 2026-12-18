@@ -109,12 +109,12 @@ test.describe('mock responsive layout', () => {
     const audit = await page.evaluate(() => {
       const table = document.querySelector<HTMLElement>('.ajm-table--audit')!;
       const bounds = table.getBoundingClientRect();
-      const cells = [...document.querySelectorAll<HTMLElement>('.ajm-table--audit .ajm-table__row:first-child [role="cell"]')];
+      const cells = [...document.querySelectorAll<HTMLElement>('.ajm-table--audit .ajm-table__row:first-child td')];
       return {
         docOverflow: document.documentElement.scrollWidth > window.innerWidth,
         rowOverflow: [...document.querySelectorAll<HTMLElement>('.ajm-table--audit .ajm-table__row')]
           .some((row) => row.scrollWidth > row.clientWidth + 1),
-        cellsHaveWidth: cells.every((cell) => {
+        cellsHaveWidth: cells.length === 8 && cells.every((cell) => {
           const box = cell.getBoundingClientRect();
           return box.width > 0 && box.left >= bounds.left - 1 && box.right <= bounds.right + 1;
         }),

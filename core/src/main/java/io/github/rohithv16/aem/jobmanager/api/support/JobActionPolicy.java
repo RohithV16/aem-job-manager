@@ -172,6 +172,16 @@ public final class JobActionPolicy {
         if ("UNKNOWN".equals(rawState)) {
             return Decision.deny(action, UNKNOWN_STATE);
         }
+        Decision scope = scopeDecision(action, job, capabilities, catalog, settings);
+        if (scope != null) {
+            return scope;
+        }
+        return decideAction(action, job, rawState, settings, queueSuspended);
+    }
+
+    private static Decision scopeDecision(Action action, Job job,
+                                          JobDtos.Capabilities capabilities,
+                                          TopicCatalog catalog, JobManagerSettings settings) {
         // Phase 7 (Gap #3): topic scope. It sits here, inside the one decision path, so the button
         // the console renders, the DTO's allowedActions and the write endpoint's refusal cannot
         // disagree. A null list is "unrestricted"; an empty one is "scoped to nothing" and denies.
@@ -182,40 +192,58 @@ public final class JobActionPolicy {
                 && catalog != null && !catalog.isCustom(job.getTopic())) {
             return Decision.deny(action, OOTB_PROTECTED);
         }
+        return null;
+    }
+
+    private static Decision decideAction(Action action, Job job, String rawState,
+                                         JobManagerSettings settings, boolean queueSuspended) {
         return switch (action) {
-            case STOP -> "ACTIVE".equals(rawState) || "QUEUED".equals(rawState)
-                    ? Decision.allow(action)
-                    : Decision.deny(action, STATE_NOT_STOPPABLE);
-            case RETRY -> {
-                String bucket = JobMapper.state(job);
-                if (!"FAILED".equals(bucket) && !"STOPPED".equals(bucket)) {
-                    yield Decision.deny(action, STATE_NOT_STOPPABLE);
-                }
-                // GIVEN_UP is Sling saying the retry budget is gone, even if the counters look odd.
-                if ("GIVEN_UP".equals(rawState) || job.getRetryCount() >= job.getNumberOfRetries()) {
-                    yield Decision.deny(action, RETRIES_EXHAUSTED);
-                }
-                yield Decision.allow(action);
-            }
-            case REMOVE -> JobMapper.terminal(job)
-                    ? Decision.allow(action)
-                    : Decision.deny(action, TERMINAL);
-            case REQUEUE, SCHEDULE -> {
-                if (!JobMapper.terminal(job)) {
-                    yield Decision.deny(action, TERMINAL);
-                }
-                // A clone of a job that already succeeded re-runs its side effects; that needs the
-                // separate RERUN switch, not the ordinary requeue affordance.
-                if (settings != null && !settings.allowRerun()
-                        && "SUCCEEDED".equals(JobMapper.state(job))) {
-                    yield Decision.deny(action, RERUN_NOT_ALLOWED);
-                }
-                if (action == Action.REQUEUE && queueSuspended) {
-                    yield Decision.deny(action, QUEUE_SUSPENDED);
-                }
-                yield Decision.allow(action);
-            }
+            case STOP -> decideStop(action, rawState);
+            case RETRY -> decideRetry(action, job, rawState);
+            case REMOVE -> decideRemove(action, job);
+            case REQUEUE, SCHEDULE -> decideRequeue(action, job, settings, queueSuspended);
         };
+    }
+
+    private static Decision decideStop(Action action, String rawState) {
+        return "ACTIVE".equals(rawState) || "QUEUED".equals(rawState)
+                ? Decision.allow(action)
+                : Decision.deny(action, STATE_NOT_STOPPABLE);
+    }
+
+    private static Decision decideRetry(Action action, Job job, String rawState) {
+        String bucket = JobMapper.state(job);
+        if (!"FAILED".equals(bucket) && !"STOPPED".equals(bucket)) {
+            return Decision.deny(action, STATE_NOT_STOPPABLE);
+        }
+        // GIVEN_UP is Sling saying the retry budget is gone, even if the counters look odd.
+        if ("GIVEN_UP".equals(rawState) || job.getRetryCount() >= job.getNumberOfRetries()) {
+            return Decision.deny(action, RETRIES_EXHAUSTED);
+        }
+        return Decision.allow(action);
+    }
+
+    private static Decision decideRemove(Action action, Job job) {
+        return JobMapper.terminal(job)
+                ? Decision.allow(action)
+                : Decision.deny(action, TERMINAL);
+    }
+
+    private static Decision decideRequeue(Action action, Job job,
+                                          JobManagerSettings settings, boolean queueSuspended) {
+        if (!JobMapper.terminal(job)) {
+            return Decision.deny(action, TERMINAL);
+        }
+        // A clone of a job that already succeeded re-runs its side effects; that needs the
+        // separate RERUN switch, not the ordinary requeue affordance.
+        if (settings != null && !settings.allowRerun()
+                && "SUCCEEDED".equals(JobMapper.state(job))) {
+            return Decision.deny(action, RERUN_NOT_ALLOWED);
+        }
+        if (action == Action.REQUEUE && queueSuspended) {
+            return Decision.deny(action, QUEUE_SUSPENDED);
+        }
+        return Decision.allow(action);
     }
 
     /** The operator-facing sentence for a verdict, kept next to the codes so they cannot drift. */

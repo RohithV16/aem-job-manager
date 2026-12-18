@@ -5,12 +5,12 @@ export function EmptyState({
   message,
   action,
   icon,
-}: {
+}: Readonly<{
   title: string;
   message?: string;
   action?: ReactNode;
   icon?: ReactNode;
-}) {
+}>) {
   return (
     <div className="ajm-empty" role="status" aria-live="polite">
       {icon ? <div className="ajm-empty__icon">{icon}</div> : null}

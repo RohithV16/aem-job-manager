@@ -28,13 +28,10 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -70,7 +67,7 @@ class TriggerJobServletAemContextTest {
         console = mock(ConsoleContext.class);
         when(console.settings()).thenReturn(settings);
         when(console.capabilities(any())).thenReturn(admin());
-        when(console.record(any())).thenReturn(true);
+        when(console.audit(any())).thenReturn(true);
         when(console.environment()).thenReturn(
                 io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of("Production"));
         when(console.tierName()).thenReturn("author");
@@ -97,12 +94,16 @@ class TriggerJobServletAemContextTest {
         assertEquals(200, response.getStatus());
         assertEquals("job-1", body(response).get("jobId"));
         assertEquals("com/acme/import", body(response).get("topic"));
-        List<Map<String, Object>> entries = (List<Map<String, Object>>) body(response).get("entries");
-        assertEquals("path", entries.get(0).get("key"));
-        assertEquals("/content/demo", entries.get(0).get("value"));
-        assertEquals("string", entries.get(0).get("valueType"));
-        assertEquals(false, entries.get(0).get("redacted"));
-        assertEquals(true, entries.get(1).get("redacted"));
+        Object entriesValue = body(response).get("entries");
+        List<?> entries = assertInstanceOf(List.class, entriesValue);
+        assertEquals(2, entries.size());
+        Map<?, ?> firstEntry = assertInstanceOf(Map.class, entries.get(0));
+        Map<?, ?> secondEntry = assertInstanceOf(Map.class, entries.get(1));
+        assertEquals("path", firstEntry.get("key"));
+        assertEquals("/content/demo", firstEntry.get("value"));
+        assertEquals("string", firstEntry.get("valueType"));
+        assertEquals(false, firstEntry.get("redacted"));
+        assertEquals(true, secondEntry.get("redacted"));
     }
 
     @Test
@@ -151,7 +152,7 @@ class TriggerJobServletAemContextTest {
         assertEquals(403, response.getStatus());
         assertEquals("ROLE_TOO_LOW", errorCode(response));
         verify(triggerService, never()).trigger(any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -163,7 +164,7 @@ class TriggerJobServletAemContextTest {
         assertEquals(403, response.getStatus());
         assertEquals("ROLE_TOO_LOW", errorCode(response));
         verify(triggerService, never()).trigger(any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -185,7 +186,7 @@ class TriggerJobServletAemContextTest {
         assertEquals(400, invoke("POST", "admin", Map.of(),
                 triggerBody("com/acme/import", Map.of("path", "/x"), "ab"), true).getStatus());
         verify(triggerService, never()).trigger(any());
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -203,7 +204,7 @@ class TriggerJobServletAemContextTest {
 
     @Test
     void anAuditThatCannotBeWrittenRefusesTheTriggerWith503() throws Exception {
-        when(console.record(any())).thenReturn(false);
+        when(console.audit(any())).thenReturn(false);
 
         MockSlingHttpServletResponse response = invoke("POST", "admin", Map.of(),
                 triggerBody("com/acme/import", Map.of("path", "/x"), "incident"), true);
@@ -230,7 +231,7 @@ class TriggerJobServletAemContextTest {
         assertEquals(false, body(response).get("replayed"));
 
         ArgumentCaptor<AuditEvent> audits = ArgumentCaptor.forClass(AuditEvent.class);
-        verify(console, times(2)).record(audits.capture());
+        verify(console, times(2)).audit(audits.capture());
         List<AuditEvent> events = audits.getAllValues();
         assertEquals("JOB_TRIGGER", events.get(0).action());
         assertEquals("INTENT", events.get(0).outcome());
@@ -241,8 +242,7 @@ class TriggerJobServletAemContextTest {
         assertFalse(events.get(1).metadata().containsValue("/content/secret-name-value"),
                 "parameter values must never be written to the audit metadata");
 
-        verify(relay).afterOperation(eq("JOB_TRIGGER"), eq("admin"), eq("admin"), eq("incident-42"),
-                anyString(), anyList(), isNull(), nullable(String.class));
+        verifyNotification(response, "admin", "admin", "incident-42", "new-job-1");
     }
 
     @Test
@@ -256,12 +256,11 @@ class TriggerJobServletAemContextTest {
         assertEquals(400, response.getStatus());
         assertEquals("UNKNOWN_TOPIC", errorCode(response));
         ArgumentCaptor<AuditEvent> audits = ArgumentCaptor.forClass(AuditEvent.class);
-        verify(console, times(2)).record(audits.capture());
+        verify(console, times(2)).audit(audits.capture());
         assertEquals("INTENT", audits.getAllValues().get(0).outcome());
         assertEquals("ERROR", audits.getAllValues().get(1).outcome());
         assertEquals("UNKNOWN_TOPIC", audits.getAllValues().get(1).metadata().get("errorCode"));
-        verify(relay, never()).afterOperation(anyString(), anyString(), anyString(), anyString(),
-                anyString(), anyList(), any(), anyString());
+        verify(relay, never()).afterOperation(any());
     }
 
     @Test
@@ -274,8 +273,7 @@ class TriggerJobServletAemContextTest {
 
         assertEquals(200, response.getStatus());
         assertEquals(true, body(response).get("replayed"));
-        verify(relay, never()).afterOperation(anyString(), anyString(), anyString(), anyString(),
-                anyString(), anyList(), any(), anyString());
+        verify(relay, never()).afterOperation(any());
     }
 
     @Test
@@ -329,11 +327,20 @@ class TriggerJobServletAemContextTest {
 
         assertEquals(200, response.getStatus());
         ArgumentCaptor<AuditEvent> audits = ArgumentCaptor.forClass(AuditEvent.class);
-        verify(console, times(2)).record(audits.capture());
+        verify(console, times(2)).audit(audits.capture());
         assertEquals("tpl-9", audits.getAllValues().get(0).metadata().get("templateJobId"));
         assertEquals("tpl-9", audits.getAllValues().get(1).metadata().get("templateJobId"));
-        verify(relay).afterOperation(eq("JOB_TRIGGER"), eq("alice"), eq("operator"), eq("incident"),
-                anyString(), anyList(), isNull(), nullable(String.class));
+        verifyNotification(response, "alice", "operator", "incident", "new-job-2");
+    }
+
+    private void verifyNotification(MockSlingHttpServletResponse response, String actor,
+                                    String role, String reason, String jobId) {
+        String topic = "com/acme/import";
+        String summary = "Triggered job " + jobId + " on topic " + topic + ".";
+        verify(relay).afterOperation(new ChatOpsRelay.OperationParameters(
+                "JOB_TRIGGER", actor, role, reason, summary,
+                List.of(new ChatOpsRelay.Item(jobId, topic, "CREATED", summary)),
+                null, response.getHeader("X-AJM-Request-Id")));
     }
 
     @Test

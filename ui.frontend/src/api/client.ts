@@ -89,17 +89,9 @@ function readApiBase(): string {
 }
 
 let resolvedBase: string | null = readApiBase() || null;
-export let apiBase = resolvedBase ?? FALLBACK_API_BASE;
-export let exportBase = apiBase;
 
-function resolveApiBase(): string {
-  if (!resolvedBase) {
-    resolvedBase = readApiBase() || null;
-    if (resolvedBase) {
-      apiBase = resolvedBase;
-      exportBase = resolvedBase;
-    }
-  }
+export function resolveApiBase(): string {
+  resolvedBase ??= readApiBase() || null;
   return resolvedBase ?? FALLBACK_API_BASE;
 }
 
@@ -337,7 +329,8 @@ export async function fetchJobs(params: JobQueryParams, signal?: AbortSignal): P
     return (await import('./mock')).mockJobs(resolved);
   }
   const query = jobQueryString(resolved);
-  return request<ListResponse>(`/list.model.json${query ? `?${query}` : ''}`, { signal }, true, resolveApiBase());
+  const querySuffix = query ? `?${query}` : '';
+  return request<ListResponse>(`/list.model.json${querySuffix}`, { signal }, true, resolveApiBase());
 }
 
 export async function fetchJob(id: string, signal?: AbortSignal): Promise<Job> {
@@ -378,7 +371,8 @@ export async function fetchAudit(params: AuditParams): Promise<AuditPage> {
  */
 export function listCsvUrl(params: JobQueryParams): string {
   const query = jobQueryString(resolveJobWindow(params));
-  return `${resolveApiBase()}/list.csv${query ? `?${query}` : ''}`;
+  const querySuffix = query ? `?${query}` : '';
+  return `${resolveApiBase()}/list.csv${querySuffix}`;
 }
 
 export function auditCsvUrl(params: AuditParams): string {

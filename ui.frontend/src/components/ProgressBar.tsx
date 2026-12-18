@@ -24,14 +24,14 @@ export function ProgressBar({
   percent,
   state,
   label,
-}: {
+}: Readonly<{
   step: number;
   steps: number;
   percent?: number;
   state: JobState;
   /** Overrides the default accessible name. */
   label?: string;
-}) {
+}>) {
   const terminal = state === 'SUCCEEDED' || state === 'FAILED' || state === 'STOPPED';
   const determinate = steps > 0;
   const value = determinate
@@ -41,51 +41,59 @@ export function ProgressBar({
 
   if (value === undefined) {
     return (
-      <span
-        className={`ajm-progress ajm-progress--indeterminate${terminal ? ' ajm-progress--terminal' : ''}`}
-        role="progressbar"
-        aria-label={accessibleLabel}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        data-progress="indeterminate"
-        data-terminal={terminal ? 'true' : 'false'}
-        title={terminal ? stateLabel(state) : 'Working — this job reports no step count'}
-      >
-        <span className="ajm-progress__track">
-          <span className="ajm-progress__fill ajm-progress__fill--sweep" aria-hidden="true" />
+      <>
+        <progress
+          className="ajm-sr-only"
+          aria-label={accessibleLabel}
+          max={100}
+        />
+        <span
+          className={`ajm-progress ajm-progress--indeterminate${terminal ? ' ajm-progress--terminal' : ''}`}
+          aria-hidden="true"
+          data-progress="indeterminate"
+          data-terminal={terminal ? 'true' : 'false'}
+          title={terminal ? stateLabel(state) : 'Working — this job reports no step count'}
+        >
+          <span className="ajm-progress__track">
+            <span className="ajm-progress__fill ajm-progress__fill--sweep" aria-hidden="true" />
+          </span>
+          {/* No percentage here: there is no honest one to print. */}
+          <span className="ajm-progress__label" aria-hidden="true">
+            {terminal ? stateLabel(state) : '—'}
+          </span>
         </span>
-        {/* No percentage here: there is no honest one to print. */}
-        <span className="ajm-progress__label" aria-hidden="true">
-          {terminal ? stateLabel(state) : '—'}
-        </span>
-      </span>
+      </>
     );
   }
 
   const valueText = `${step} of ${steps} steps, ${value}%`;
   return (
-    <span
-      className={`ajm-progress ajm-progress--${state.toLowerCase()}${terminal ? ' ajm-progress--terminal' : ''}`}
-      role="progressbar"
-      aria-label={accessibleLabel}
-      aria-valuenow={value}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuetext={valueText}
-      data-progress="determinate"
-      data-terminal={terminal ? 'true' : 'false'}
-      title={`${step} of ${steps} steps`}
-    >
-      <span className="ajm-progress__track">
-        {/* scaleX, not width: a poll animation must not thrash layout. The width stays 100% so the
-            fill always scales against the whole track — a percentage width would be re-laid-out. */}
-        <span
-          className="ajm-progress__fill"
-          aria-hidden="true"
-          style={{ transform: `scaleX(${value / 100})` }}
-        />
+    <>
+      <progress
+        className="ajm-sr-only"
+        aria-label={accessibleLabel}
+        aria-valuetext={valueText}
+        max={100}
+        value={value}
+      />
+      <span
+        className={`ajm-progress ajm-progress--${state.toLowerCase()}${terminal ? ' ajm-progress--terminal' : ''}`}
+        aria-hidden="true"
+        data-progress="determinate"
+        data-terminal={terminal ? 'true' : 'false'}
+        title={`${step} of ${steps} steps`}
+      >
+        <span className="ajm-progress__track">
+          {/* scaleX, not width: a poll animation must not thrash layout. The width stays 100% so the
+              fill always scales against the whole track — a percentage width would be re-laid-out. */}
+          <span
+            className="ajm-progress__fill"
+            aria-hidden="true"
+            style={{ transform: `scaleX(${value / 100})` }}
+          />
+        </span>
+        <span className="ajm-progress__label">{value}%</span>
       </span>
-      <span className="ajm-progress__label">{value}%</span>
-    </span>
+    </>
   );
 }

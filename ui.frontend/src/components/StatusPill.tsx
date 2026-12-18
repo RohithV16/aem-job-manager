@@ -1,4 +1,3 @@
-import type { JobState } from '../api/types';
 import { stateLabel } from '../lib/format';
 
 const tones: Record<string, string> = {
@@ -19,11 +18,11 @@ export function StatusPill({
   state,
   compact = false,
   title,
-}: {
-  state: JobState | string;
+}: Readonly<{
+  state: string;
   compact?: boolean;
   title?: string;
-}) {
+}>) {
   return (
     <span
       className={`ajm-pill ajm-pill--${tones[state] ?? 'stopped'}${compact ? ' ajm-pill--compact' : ''}`}

@@ -120,16 +120,16 @@ public class JobApiExportModel {
                 if (!(result instanceof JobDtos.Job job)) {
                     return;
                 }
-                ApiSupport.record(request, context, capabilities, "VIEW", job.id(), job.topic(), "OK",
-                        "Opened job detail.", started,
-                        Map.of("state", job.state() == null ? "" : job.state()));
+                ApiSupport.recordAudit(new ApiSupport.AuditParameters(request, context, capabilities,
+                        "VIEW", job.id(), job.topic(), "OK", "Opened job detail.", started,
+                        Map.of("state", job.state() == null ? "" : job.state())));
                 return;
             }
             if (result instanceof JobDtos.ListResponse page) {
-                ApiSupport.record(request, context, capabilities, "LIST", null, null, "OK",
-                        "Listed jobs.", started,
+                ApiSupport.recordAudit(new ApiSupport.AuditParameters(request, context, capabilities,
+                        "LIST", null, null, "OK", "Listed jobs.", started,
                         Map.of("returned", Integer.toString(page.pagination().returned()),
-                                "available", Integer.toString(page.pagination().available())));
+                                "available", Integer.toString(page.pagination().available()))));
             }
         } catch (RuntimeException exception) {
             // A failed read-audit write must not break the read itself.

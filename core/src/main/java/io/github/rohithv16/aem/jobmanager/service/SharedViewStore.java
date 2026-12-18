@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
+
 import java.util.List;
 
 /**
@@ -14,7 +16,7 @@ import java.util.List;
 public interface SharedViewStore {
 
     /** Written by the write service user; nothing else under {@code /conf} is writable. */
-    String BASE_PATH = "/conf/aem-job-manager/views";
+    String BASE_PATH = AemRepositoryPaths.VIEWS_PATH;
 
     /** The same limits {@code ui.frontend/src/lib/views.ts} applies, so the two cannot disagree. */
     int MAX_NAME_LENGTH = 40;

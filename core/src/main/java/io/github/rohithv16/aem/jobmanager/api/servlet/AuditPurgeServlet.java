@@ -35,13 +35,13 @@ import java.util.Map;
 public class AuditPurgeServlet extends ApiServlet {
 
     @Reference
-    private AuditService auditService;
+    private transient AuditService auditService;
 
     @Reference
-    private ConsoleContext context;
+    private transient ConsoleContext context;
 
     @Reference(cardinality = ReferenceCardinality.OPTIONAL)
-    private ChatOpsRelay relay;
+    private transient ChatOpsRelay relay;
 
     @Override
     protected void doPost(SlingHttpServletRequest request, SlingHttpServletResponse response)
@@ -67,24 +67,25 @@ public class AuditPurgeServlet extends ApiServlet {
             days = Math.max(settings(context).auditRetentionDays(), days);
             // Write-ahead: if the intent cannot be recorded, do not destroy evidence. This matches
             // the rule job actions already follow.
-            boolean intentRecorded = record(request, context, capabilities, "PURGE", null, null, "INTENT",
+            boolean intentRecorded = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    "PURGE", null, null, "INTENT",
                     "Purge requested for buckets older than " + days + " days.", started,
-                    Map.of("days", Integer.toString(days)));
+                    Map.of("days", Integer.toString(days))));
             if (!intentRecorded) {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so the purge was not executed.");
             }
             // The service deletes every day bucket older than the cutoff.
             JobDtos.PurgeOutcome outcome = auditService.purge(days, userId(request));
-            boolean outcomeRecorded = record(request, context, capabilities, "PURGE", null, null,
-                    outcome.failed() > 0 ? "PARTIAL" : "OK",
+            boolean outcomeRecorded = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    "PURGE", null, null, outcome.failed() > 0 ? "PARTIAL" : "OK",
                     "Purged " + outcome.buckets() + " bucket(s) / " + outcome.records()
                             + " record(s) older than " + days + " days; " + outcome.failed()
                             + " bucket(s) failed.",
                     started, Map.of("days", Integer.toString(days),
                             "buckets", Integer.toString(outcome.buckets()),
                             "records", Long.toString(outcome.records()),
-                            "failed", Integer.toString(outcome.failed())));
+                            "failed", Integer.toString(outcome.failed()))));
             noStore(response);
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("removedBuckets", outcome.buckets());
@@ -93,13 +94,12 @@ public class AuditPurgeServlet extends ApiServlet {
             result.put("olderThanDays", days);
             result.put("auditRecorded", outcomeRecorded);
             if (relay != null) {
-                relay.afterOperation("AUDIT_PURGE", ApiSupport.userId(request), capabilities.role(),
-                        null,
+                relay.afterOperation(new ChatOpsRelay.OperationParameters("AUDIT_PURGE",
+                        ApiSupport.userId(request), capabilities.role(), null,
                         "Purged " + outcome.buckets() + " bucket(s) / " + outcome.records()
                                 + " record(s) older than " + days + " days; " + outcome.failed()
-                                + " bucket(s) failed.",
-                        List.of(), ApiSupport.consoleUrl(request, context),
-                        io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
+                                + " bucket(s) failed.", List.of(), ApiSupport.consoleUrl(context),
+                        io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request)));
             }
             writeJson(response, 200, result);
         } catch (AuditUnavailableException exception) {

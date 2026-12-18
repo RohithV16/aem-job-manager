@@ -6,6 +6,7 @@ import org.apache.jackrabbit.JcrConstants;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
+import org.apache.sling.api.resource.PersistenceException;
 import org.apache.sling.api.resource.ValueMap;
 import org.apache.sling.event.jobs.Statistics;
 import org.apache.sling.event.jobs.TopicStatistics;
@@ -42,6 +43,9 @@ public class MetricsServiceImpl implements MetricsService {
     private static final String KEY_ACTIVE = "active";
     private static final String KEY_QUEUED = "queued";
     private static final String KEY_FINISHED = "finished";
+    private static final String KEY_FAILED = "failed";
+    private static final String KEY_CANCELLED = "cancelled";
+    private static final String KEY_PROCESSED = "processed";
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -96,9 +100,9 @@ public class MetricsServiceImpl implements MetricsService {
             properties.put(KEY_ACTIVE, statistics.getNumberOfActiveJobs());
             properties.put(KEY_QUEUED, statistics.getNumberOfQueuedJobs());
             properties.put(KEY_FINISHED, statistics.getNumberOfFinishedJobs());
-            properties.put("failed", statistics.getNumberOfFailedJobs());
-            properties.put("cancelled", statistics.getNumberOfCancelledJobs());
-            properties.put("processed", statistics.getNumberOfProcessedJobs());
+            properties.put(KEY_FAILED, statistics.getNumberOfFailedJobs());
+            properties.put(KEY_CANCELLED, statistics.getNumberOfCancelledJobs());
+            properties.put(KEY_PROCESSED, statistics.getNumberOfProcessedJobs());
             properties.put("topics", Json.MAPPER.writeValueAsString(topicCounts(topicStatistics)));
             resolver.create(base, bucket, properties);
             // Purge first: the deletes have to be covered by the commit below, otherwise closing
@@ -123,7 +127,7 @@ public class MetricsServiceImpl implements MetricsService {
 
     @Override
     public List<Map<String, Object>> history(int hours) {
-        int bounded = Math.max(1, Math.min(hours, settings.metricsRetentionHours()));
+        int bounded = Math.clamp(hours, 1, Math.max(1, settings.metricsRetentionHours()));
         // Use the same clock seam as the writer: a fixed test clock must not age out its own
         // buckets just because the wall clock moved past them.
         long cutoff = now() - bounded * 3600_000L;
@@ -145,24 +149,23 @@ public class MetricsServiceImpl implements MetricsService {
                     Math.max(1L, bounded * 3600L / Math.max(1, settings.metricsIntervalSeconds())) + 2);
             for (Resource child : base.getChildren()) {
                 long bucket = bucketMillis(child.getName());
-                if (bucket < cutoff) {
-                    continue;
+                if (bucket >= cutoff) {
+                    if (rows.size() >= cap) {
+                        break;
+                    }
+                    ValueMap values = child.getValueMap();
+                    java.util.Date timestamp = values.get("timestamp", java.util.Date.class);
+                    long created = timestamp == null ? bucket : timestamp.getTime();
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("t", created);
+                    row.put(KEY_ACTIVE, values.get(KEY_ACTIVE, 0L));
+                    row.put(KEY_QUEUED, values.get(KEY_QUEUED, 0L));
+                    row.put(KEY_FINISHED, values.get(KEY_FINISHED, 0L));
+                    row.put(KEY_FAILED, values.get(KEY_FAILED, 0L));
+                    row.put(KEY_CANCELLED, values.get(KEY_CANCELLED, 0L));
+                    row.put(KEY_PROCESSED, values.get(KEY_PROCESSED, 0L));
+                    rows.add(row);
                 }
-                if (rows.size() >= cap) {
-                    break;
-                }
-                ValueMap values = child.getValueMap();
-                java.util.Date timestamp = values.get("timestamp", java.util.Date.class);
-                long created = timestamp == null ? bucket : timestamp.getTime();
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("t", created);
-                row.put(KEY_ACTIVE, values.get(KEY_ACTIVE, 0L));
-                row.put(KEY_QUEUED, values.get(KEY_QUEUED, 0L));
-                row.put(KEY_FINISHED, values.get(KEY_FINISHED, 0L));
-                row.put("failed", values.get("failed", 0L));
-                row.put("cancelled", values.get("cancelled", 0L));
-                row.put("processed", values.get("processed", 0L));
-                rows.add(row);
             }
             rows.sort(Comparator.comparingLong(row -> (Long) row.get("t")));
             return rows;
@@ -204,7 +207,7 @@ public class MetricsServiceImpl implements MetricsService {
         return counts;
     }
 
-    private void purgeIfDue(ResourceResolver resolver, long now) throws Exception {
+    private void purgeIfDue(ResourceResolver resolver, long now) throws PersistenceException {
         long day = 24 * 3600_000L;
         long previous = lastPurge.get();
         if (now - previous < day || !lastPurge.compareAndSet(previous, now)) {
@@ -235,7 +238,7 @@ public class MetricsServiceImpl implements MetricsService {
         }
     }
 
-    private Resource ensurePath(ResourceResolver resolver, String path) throws Exception {
+    private Resource ensurePath(ResourceResolver resolver, String path) throws PersistenceException {
         Resource current = resolver.getResource(path);
         if (current != null) {
             return current;
@@ -255,14 +258,19 @@ public class MetricsServiceImpl implements MetricsService {
                 break;
             }
         }
+        return createMissingPath(resolver, parent, parentPath, missing);
+    }
+
+    private Resource createMissingPath(ResourceResolver resolver, Resource parent, String parentPath,
+                                       java.util.Deque<String> missing) throws PersistenceException {
         for (String segment : missing) {
-            String segmentPath = parentPath + "/" + segment;
+            String segmentPath = String.join("/", parentPath, segment);
             Resource child = resolver.getResource(segmentPath);
             if (child == null) {
                 try {
                     child = resolver.create(parent, segment,
                             Map.of(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED));
-                } catch (org.apache.sling.api.resource.PersistenceException exception) {
+                } catch (PersistenceException exception) {
                     // Another writer created the same path between our read and create.
                     child = resolver.getResource(segmentPath);
                     if (child == null) {

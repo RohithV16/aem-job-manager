@@ -154,7 +154,7 @@ export function anyCursorExpired(pages: readonly ListResponse[]): boolean {
 /** The next page token, or undefined when the server has handed out everything. */
 export function nextToken(page: ListResponse | undefined): string | undefined {
   const token = page?.pagination.nextCursorToken;
-  return token && token.length ? token : undefined;
+  return token?.length ? token : undefined;
 }
 
 /**

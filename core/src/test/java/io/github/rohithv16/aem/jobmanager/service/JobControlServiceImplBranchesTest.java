@@ -17,11 +17,8 @@ import java.lang.reflect.Field;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -29,7 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -577,7 +576,7 @@ class JobControlServiceImplBranchesTest {
     void aStopThatThrowsWhileBeingIssuedIsReportedAsAnError() {
         Job active = job(JOB_ID, Job.JobState.ACTIVE);
         when(jobManager.getJobById(JOB_ID)).thenReturn(active);
-        org.mockito.Mockito.doThrow(new IllegalStateException("stop failed"))
+        doThrow(new IllegalStateException("stop failed"))
                 .when(jobManager).stopJobById(JOB_ID);
 
         JobDtos.ActionResponse response = service.execute(

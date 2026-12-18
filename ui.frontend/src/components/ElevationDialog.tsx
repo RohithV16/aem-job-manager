@@ -7,6 +7,17 @@ import { useInertBackground } from '../lib/useInertBackground';
 /** The window the dialog offers when the operator has not chosen one. */
 const DEFAULT_MINUTES = 30;
 
+function reasonHintText(reasonMissing: number, minimumReason: number): string {
+  if (reasonMissing === 0) return `Minimum ${minimumReason} characters met.`;
+  const characterWord = reasonMissing === 1 ? 'character' : 'characters';
+  return `Required — ${reasonMissing} more ${characterWord} (minimum ${minimumReason}).`;
+}
+
+function reasonIsInvalid(reasonMissing: number, reasonLength: number): true | undefined {
+  if (reasonMissing > 0 && reasonLength > 0) return true;
+  return undefined;
+}
+
 /**
  * Grants a time-boxed break-glass elevation. Deliberately not a yes/no dialog: the reason, the
  * ticket and the window are the audit record, so they are entered before writes are enabled.
@@ -20,7 +31,7 @@ export function ElevationDialog({
   error,
   onCancel,
   onConfirm,
-}: {
+}: Readonly<{
   open: boolean;
   maxMinutes: number;
   /** The server's `minReasonLength`, so the dialog and the servlet agree. */
@@ -31,14 +42,14 @@ export function ElevationDialog({
   error?: string;
   onCancel: () => void;
   onConfirm: (minutes: number, reason: string, ticket: string) => void;
-}) {
+}>) {
   const fieldId = useId();
   useInertBackground(open);
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
   const [reason, setReason] = useState('');
   const [ticket, setTicket] = useState('');
   const [ticketError, setTicketError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const opener = useRef<Element | null>(null);
   // The shell passes an inline arrow; keeping it in a ref lets the effect below run on `open` only,
   // so it does not re-focus the dialog on every parent render.
@@ -123,6 +134,8 @@ export function ElevationDialog({
   const minimumReason = Math.max(1, minReasonLength);
   const trimmedReason = reason.trim();
   const reasonMissing = Math.max(0, minimumReason - trimmedReason.length);
+  const reasonHint = reasonHintText(reasonMissing, minimumReason);
+  const reasonInvalid = reasonIsInvalid(reasonMissing, reason.length);
 
   /**
    * Submits only when the optional ticket rule is satisfied. The server still has the last word —
@@ -140,21 +153,24 @@ export function ElevationDialog({
   // Portalled like the other overlays: inside `.ajm-shell` under AEM's transformed layout panel a
   // `position: fixed` backdrop is contained by the panel and cannot clear coral-shell-header.
   return createPortal(
-    <div
-      className="ajm-modal-backdrop ajm-portal ajm-portal--bare"
-      role="presentation"
-      onMouseDown={() => {
-        if (!busy) onCancel();
-      }}
-    >
-      <div
+    <div className="ajm-modal-backdrop ajm-portal">
+      <button
+        type="button"
+        className="ajm-dialog-dismiss"
+        aria-label="Close elevation dialog"
+        onMouseDown={() => {
+          if (!busy) onCancel();
+        }}
+        onKeyDown={(event) => {
+          if (!busy && (event.key === 'Enter' || event.key === ' ')) onCancel();
+        }}
+      />
+      <dialog
+        open
         ref={dialogRef}
-        className="ajm-modal"
-        role="dialog"
+        className="ajm-modal ajm-modal--elevation"
         aria-modal="true"
         aria-labelledby={`${fieldId}-title`}
-        tabIndex={-1}
-        onMouseDown={(event) => event.stopPropagation()}
       >
         <header className="ajm-modal__header">
           <h2 id={`${fieldId}-title`}>
@@ -173,14 +189,12 @@ export function ElevationDialog({
             value={reason}
             rows={2}
             aria-describedby={`${fieldId}-reason-hint`}
-            aria-invalid={reasonMissing > 0 && reason.length > 0 ? true : undefined}
+            aria-invalid={reasonInvalid}
             onChange={(event) => setReason(event.target.value)}
             placeholder="Change window, incident id, why writes are needed"
           />
           <p id={`${fieldId}-reason-hint`} className="ajm-muted">
-            {reasonMissing > 0
-              ? `Required — ${reasonMissing} more character${reasonMissing === 1 ? '' : 's'} (minimum ${minimumReason}).`
-              : `Minimum ${minimumReason} characters met.`}
+            {reasonHint}
           </p>
           <label htmlFor={`${fieldId}-ticket`}>
             Ticket {ticketPattern ? '' : '(optional)'}
@@ -229,7 +243,7 @@ export function ElevationDialog({
             {busy ? 'Enabling…' : 'Enable writes'}
           </button>
         </footer>
-      </div>
+      </dialog>
     </div>,
     document.body,
   );

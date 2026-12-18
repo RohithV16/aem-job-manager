@@ -65,7 +65,7 @@ class JobApiExportModelTest {
         console = mock(ConsoleContext.class);
         when(console.settings()).thenReturn(settings);
         when(console.capabilities(any())).thenReturn(admin());
-        when(console.record(any())).thenReturn(true);
+        when(console.audit(any())).thenReturn(true);
         when(console.environment()).thenReturn(
                 io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of("Production"));
 
@@ -236,7 +236,7 @@ class JobApiExportModelTest {
     void readAuditingIsOffByDefaultSoAPageViewWritesNothing() {
         request(JobApiExportModel.RESOURCE_TYPE_LIST, Map.of()).adaptTo(JobApiExportModel.class);
 
-        verify(console, never()).record(any());
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -246,7 +246,7 @@ class JobApiExportModelTest {
         request(JobApiExportModel.RESOURCE_TYPE_LIST, Map.of()).adaptTo(JobApiExportModel.class);
 
         ArgumentCaptor<AuditEvent> captor = ArgumentCaptor.forClass(AuditEvent.class);
-        verify(console).record(captor.capture());
+        verify(console).audit(captor.capture());
         assertEquals("LIST", captor.getValue().action());
         assertEquals("OK", captor.getValue().outcome());
         assertEquals("3", captor.getValue().metadata().get("returned"));
@@ -261,7 +261,7 @@ class JobApiExportModelTest {
                 .adaptTo(JobApiExportModel.class);
 
         ArgumentCaptor<AuditEvent> captor = ArgumentCaptor.forClass(AuditEvent.class);
-        verify(console).record(captor.capture());
+        verify(console).audit(captor.capture());
         assertEquals("VIEW", captor.getValue().action());
         assertEquals("job-1", captor.getValue().jobId());
         assertEquals("FAILED", captor.getValue().metadata().get("state"));
@@ -270,7 +270,7 @@ class JobApiExportModelTest {
     @Test
     void aFailedReadAuditDoesNotBreakTheRead() {
         when(settings.auditReadOperations()).thenReturn(true);
-        when(console.record(any())).thenThrow(new IllegalStateException("audit down"));
+        when(console.audit(any())).thenThrow(new IllegalStateException("audit down"));
 
         JobApiExportModel model = request(JobApiExportModel.RESOURCE_TYPE_LIST, Map.of())
                 .adaptTo(JobApiExportModel.class);

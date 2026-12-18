@@ -24,9 +24,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -117,8 +117,9 @@ class JobTriggerServiceImplTest {
                 new JobDtos.Pagination(1, 0, false, null, false, "2026-12-11T00:00:00Z", null, false, 1),
                 List.of(), false, List.of(), unrestricted(), "2026-12-11T00:00:00Z", List.of(), null));
 
+        JobDtos.Capabilities capabilities = unrestricted();
         ApiException error = assertThrows(ApiException.class,
-                () -> service.templateByTopic("com/acme/import", unrestricted()));
+                () -> service.templateByTopic("com/acme/import", capabilities));
 
         assertEquals(404, error.status());
         assertEquals("NO_SUCCESSFUL_JOB", error.code());
@@ -141,9 +142,9 @@ class JobTriggerServiceImplTest {
 
     @Test
     void anUnknownTopicIsRefusedBeforeAnythingIsCreated() {
-        ApiException error = assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/not-in-catalog", Map.of("path", "/content/x"), List.of(), null,
-                        "incident", "req-1", unrestricted())));
+        JobTriggerService.TriggerCommand trigger = command("com/acme/not-in-catalog",
+                Map.of("path", "/content/x"), List.of(), null, "incident", "req-1", unrestricted());
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
 
         assertEquals(400, error.status());
         assertEquals("UNKNOWN_TOPIC", error.code());
@@ -152,29 +153,32 @@ class JobTriggerServiceImplTest {
 
     @Test
     void platformKeysAndNonScalarValuesAreRejected() {
-        ApiException keyError = assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of("jcr:uuid", "x"), List.of(), null,
-                        "incident", null, unrestricted())));
+        JobTriggerService.TriggerCommand keyTrigger = command("com/acme/import",
+                Map.of("jcr:uuid", "x"), List.of(), null, "incident", null, unrestricted());
+        ApiException keyError = assertThrows(ApiException.class, () -> service.trigger(keyTrigger));
         assertEquals(400, keyError.status());
 
-        ApiException typeError = assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of("path", List.of("a", "b")), List.of(), null,
-                        "incident", null, unrestricted())));
+        JobTriggerService.TriggerCommand typeTrigger = command("com/acme/import",
+                Map.of("path", List.of("a", "b")), List.of(), null, "incident", null, unrestricted());
+        ApiException typeError = assertThrows(ApiException.class, () -> service.trigger(typeTrigger));
         assertEquals(400, typeError.status());
         verify(jobManager, never()).createJob(anyString());
     }
 
     @Test
     void slingPrefixedKeysAndRedactionSentinelValuesAreRejected() {
-        ApiException sling = assertThrows(ApiException.class, () -> service.trigger(command(
-                "com/acme/import", Map.of("sling:jobTopic", "com/acme/import"), List.of(), null,
-                "incident", null, unrestricted())));
+        JobTriggerService.TriggerCommand slingTrigger = command("com/acme/import",
+                Map.of("sling:jobTopic", "com/acme/import"), List.of(), null,
+                "incident", null, unrestricted());
+        ApiException sling = assertThrows(ApiException.class, () -> service.trigger(slingTrigger));
         assertEquals(400, sling.status());
 
         for (String sentinel : List.of("[REDACTED]", "[redacted]")) {
-            ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
+            JobTriggerService.TriggerCommand sentinelTrigger = command(
                     "com/acme/import", Map.of("apiToken", sentinel), List.of(), null,
-                    "incident", null, unrestricted())));
+                    "incident", null, unrestricted());
+            ApiException error = assertThrows(ApiException.class,
+                    () -> service.trigger(sentinelTrigger));
             assertEquals(400, error.status());
             assertEquals("BAD_REQUEST", error.code());
             assertTrue(error.getMessage().toLowerCase().contains("redaction"));
@@ -211,9 +215,9 @@ class JobTriggerServiceImplTest {
         Job other = job("other-job", "com/acme/export", Map.of());
         when(jobManager.getJobById("other-job")).thenReturn(other);
 
-        ApiException error = assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of("path", "/x"), List.of(), "other-job",
-                        "incident", null, unrestricted())));
+        JobTriggerService.TriggerCommand trigger = command("com/acme/import",
+                Map.of("path", "/x"), List.of(), "other-job", "incident", null, unrestricted());
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
 
         assertEquals(400, error.status());
         assertEquals("TEMPLATE_TOPIC_MISMATCH", error.code());
@@ -304,14 +308,15 @@ class JobTriggerServiceImplTest {
                 Map.of("path", "/x"), List.of(), null, "manual", requestId, unrestricted()));
         assertEquals("job-once", replay.jobId());
         assertTrue(replay.replayed());
-        verify(jobManager, org.mockito.Mockito.times(1)).createJob("com/acme/import");
+        verify(jobManager, times(1)).createJob("com/acme/import");
 
         // A different payload under the same request id is a bug, not a retry: refused.
-        ApiException refused = assertThrows(ApiException.class, () -> service.trigger(command("com/acme/import",
-                Map.of("path", "/different"), List.of(), null, "manual", requestId, unrestricted())));
+        JobTriggerService.TriggerCommand trigger = command("com/acme/import",
+                Map.of("path", "/different"), List.of(), null, "manual", requestId, unrestricted());
+        ApiException refused = assertThrows(ApiException.class, () -> service.trigger(trigger));
         assertEquals(409, refused.status());
         assertEquals("REQUEST_ID_REUSED", refused.code());
-        verify(jobManager, org.mockito.Mockito.times(1)).createJob("com/acme/import");
+        verify(jobManager, times(1)).createJob("com/acme/import");
     }
 
     @Test
@@ -319,9 +324,9 @@ class JobTriggerServiceImplTest {
         when(jobManager.createJob("com/acme/import")).thenThrow(new IllegalStateException("suspended"));
         String requestId = "00000000-0000-4000-8000-000000000002";
 
-        ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
-                "com/acme/import", Map.of("path", "/x"), List.of(), null, "manual", requestId,
-                unrestricted())));
+        JobTriggerService.TriggerCommand trigger = command("com/acme/import",
+                Map.of("path", "/x"), List.of(), null, "manual", requestId, unrestricted());
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
 
         assertEquals(503, error.status());
         assertEquals("JOB_CREATE_FAILED", error.code());
@@ -333,8 +338,9 @@ class JobTriggerServiceImplTest {
         JobDtos.Capabilities scoped = new JobDtos.Capabilities("operator", true, true, true, false,
                 true, false, false, false, true, List.of("com/other/"));
 
-        ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
-                "com/acme/import", Map.of("path", "/x"), List.of(), null, "manual", null, scoped)));
+        JobTriggerService.TriggerCommand trigger = command("com/acme/import",
+                Map.of("path", "/x"), List.of(), null, "manual", null, scoped);
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
 
         assertEquals(403, error.status());
         assertEquals("TOPIC_NOT_PERMITTED", error.code());
@@ -354,19 +360,20 @@ class JobTriggerServiceImplTest {
 
     @Test
     void templateReadersRefuseABlankTopicAndAMissingJob() {
+        JobDtos.Capabilities capabilities = unrestricted();
         ApiException blank = assertThrows(ApiException.class,
-                () -> service.templateByTopic("   ", unrestricted()));
+                () -> service.templateByTopic("   ", capabilities));
         assertEquals(400, blank.status());
         ApiException nullTopic = assertThrows(ApiException.class,
-                () -> service.templateByTopic(null, unrestricted()));
+                () -> service.templateByTopic(null, capabilities));
         assertEquals(400, nullTopic.status());
         ApiException blankJob = assertThrows(ApiException.class,
-                () -> service.template(" ", unrestricted()));
+                () -> service.template(" ", capabilities));
         assertEquals(400, blankJob.status());
 
         when(jobManager.getJobById("missing")).thenReturn(null);
         ApiException missing = assertThrows(ApiException.class,
-                () -> service.template("missing", unrestricted()));
+                () -> service.template("missing", capabilities));
         assertEquals(404, missing.status());
         assertEquals("JOB_NOT_FOUND", missing.code());
     }
@@ -378,8 +385,9 @@ class JobTriggerServiceImplTest {
                 new JobDtos.Pagination(1, 0, false, null, false, "2026-12-11T00:00:00Z", null, false, 1),
                 List.of(), false, List.of(), unrestricted(), "2026-12-11T00:00:00Z", List.of(), null));
 
+        JobDtos.Capabilities capabilities = unrestricted();
         ApiException error = assertThrows(ApiException.class,
-                () -> service.templateByTopic("com/acme/import", unrestricted()));
+                () -> service.templateByTopic("com/acme/import", capabilities));
         assertEquals(404, error.status());
         assertEquals("NO_SUCCESSFUL_JOB", error.code());
     }
@@ -464,12 +472,22 @@ class JobTriggerServiceImplTest {
 
     @Test
     void aBlankOrNullTopicCannotBeTriggered() {
-        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                command(null, Map.of(), List.of(), null, "r", null, unrestricted()))).status());
-        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                command("   ", Map.of(), List.of(), null, "r", null, unrestricted()))).status());
-        ApiException noCaps = assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of(), List.of(), null, "r", null, null)));
+        JobTriggerService.TriggerCommand nullTopic = command(
+                null, Map.of(), List.of(), null, "r", null, unrestricted());
+        ApiException nullTopicError = assertThrows(ApiException.class,
+                () -> service.trigger(nullTopic));
+        assertEquals(400, nullTopicError.status());
+
+        JobTriggerService.TriggerCommand blankTopic = command(
+                "   ", Map.of(), List.of(), null, "r", null, unrestricted());
+        ApiException blankTopicError = assertThrows(ApiException.class,
+                () -> service.trigger(blankTopic));
+        assertEquals(400, blankTopicError.status());
+
+        JobTriggerService.TriggerCommand noCapabilities = command(
+                "com/acme/import", Map.of(), List.of(), null, "r", null, null);
+        ApiException noCaps = assertThrows(ApiException.class,
+                () -> service.trigger(noCapabilities));
         assertEquals(403, noCaps.status());
         assertEquals("TOPIC_NOT_PERMITTED", noCaps.code());
     }
@@ -487,38 +505,48 @@ class JobTriggerServiceImplTest {
     void validateParamsCoversEveryRefusedValueShapeAndLimit() {
         stubCreate("job-x");
 
-        ApiException tooMany = assertThrows(ApiException.class, () -> {
-            Map<String, Object> many = new java.util.LinkedHashMap<>();
-            for (int i = 0; i < JobMapper.MAX_PROPERTIES + 1; i++) {
-                many.put("k" + i, "v");
-            }
-            service.trigger(command("com/acme/import", many, List.of(), null, "r", null, unrestricted()));
-        });
+        Map<String, Object> many = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < JobMapper.MAX_PROPERTIES + 1; i++) {
+            many.put("k" + i, "v");
+        }
+        JobTriggerService.TriggerCommand tooManyTrigger = command(
+                "com/acme/import", many, List.of(), null, "r", null, unrestricted());
+        ApiException tooMany = assertThrows(ApiException.class,
+                () -> service.trigger(tooManyTrigger));
         assertEquals(400, tooMany.status());
         assertTrue(tooMany.getMessage().contains("Too many parameters"));
 
         Map<String, Object> nullValue = new java.util.HashMap<>();
         nullValue.put("a", null);
-        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", nullValue, List.of(), null, "r", null, unrestricted()))).status());
-        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of("a", Map.of("x", 1)), List.of(), null, "r", null,
-                        unrestricted()))).status());
-        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of("a", new String[]{"x"}), List.of(), null, "r",
-                        null, unrestricted()))).status());
-        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of("a", "x".repeat(4001)), List.of(), null, "r",
-                        null, unrestricted()))).status());
-        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of("a", new Object()), List.of(), null, "r", null,
-                        unrestricted()))).status());
-        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of("a", Double.NaN), List.of(), null, "r", null,
-                        unrestricted()))).status());
-        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of("a", Float.POSITIVE_INFINITY), List.of(), null,
-                        "r", null, unrestricted()))).status());
+        JobTriggerService.TriggerCommand nullValueTrigger = command(
+                "com/acme/import", nullValue, List.of(), null, "r", null, unrestricted());
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> service.trigger(nullValueTrigger)).status());
+        JobTriggerService.TriggerCommand nestedTrigger = command(
+                "com/acme/import", Map.of("a", Map.of("x", 1)), List.of(), null, "r", null, unrestricted());
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> service.trigger(nestedTrigger)).status());
+        JobTriggerService.TriggerCommand arrayTrigger = command(
+                "com/acme/import", Map.of("a", new String[]{"x"}), List.of(), null, "r", null, unrestricted());
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> service.trigger(arrayTrigger)).status());
+        JobTriggerService.TriggerCommand longTrigger = command(
+                "com/acme/import", Map.of("a", "x".repeat(4001)), List.of(), null, "r", null, unrestricted());
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> service.trigger(longTrigger)).status());
+        JobTriggerService.TriggerCommand objectTrigger = command(
+                "com/acme/import", Map.of("a", new Object()), List.of(), null, "r", null, unrestricted());
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> service.trigger(objectTrigger)).status());
+        JobTriggerService.TriggerCommand nanTrigger = command(
+                "com/acme/import", Map.of("a", Double.NaN), List.of(), null, "r", null, unrestricted());
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> service.trigger(nanTrigger)).status());
+        JobTriggerService.TriggerCommand infinityTrigger = command(
+                "com/acme/import", Map.of("a", Float.POSITIVE_INFINITY),
+                List.of(), null, "r", null, unrestricted());
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> service.trigger(infinityTrigger)).status());
     }
 
     @Test
@@ -544,16 +572,24 @@ class JobTriggerServiceImplTest {
     void everyPlatformPrefixIsRefusedInParamsAndRemoveKeys() {
         for (String key : List.of("event.job.topic", "slingevent:topic", "sling:jobTopic",
                 "jcr:uuid", "rep:principalName", "ajm:requeuedFrom", "ajm:rootJobId")) {
-            assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                    command("com/acme/import", Map.of(key, "x"), List.of(), null, "r", null,
-                            unrestricted()))).status(), key);
-            assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                    command("com/acme/import", Map.of(), List.of(key), null, "r", null,
-                            unrestricted()))).status(), "remove " + key);
+            JobTriggerService.TriggerCommand paramsTrigger = command(
+                    "com/acme/import", Map.of(key, "x"), List.of(), null, "r", null, unrestricted());
+            ApiException paramsError = assertThrows(ApiException.class,
+                    () -> service.trigger(paramsTrigger));
+            assertEquals(400, paramsError.status(), key);
+
+            JobTriggerService.TriggerCommand removeTrigger = command(
+                    "com/acme/import", Map.of(), List.of(key), null, "r", null, unrestricted());
+            ApiException removeError = assertThrows(ApiException.class,
+                    () -> service.trigger(removeTrigger));
+            assertEquals(400, removeError.status(), "remove " + key);
         }
-        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of(), java.util.Arrays.asList("ok", null), null,
-                        "r", null, unrestricted()))).status());
+        JobTriggerService.TriggerCommand nullRemoveTrigger = command(
+                "com/acme/import", Map.of(), java.util.Arrays.asList("ok", null),
+                null, "r", null, unrestricted());
+        ApiException nullRemoveError = assertThrows(ApiException.class,
+                () -> service.trigger(nullRemoveTrigger));
+        assertEquals(400, nullRemoveError.status());
     }
 
     @Test
@@ -577,8 +613,9 @@ class JobTriggerServiceImplTest {
             params.put("p" + i, "v");
         }
 
-        ApiException error = assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", params, List.of(), "tpl-big", "r", null, unrestricted())));
+        JobTriggerService.TriggerCommand trigger = command(
+                "com/acme/import", params, List.of(), "tpl-big", "r", null, unrestricted());
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
 
         assertEquals(400, error.status());
         assertTrue(error.getMessage().contains("This trigger carries"));
@@ -587,8 +624,9 @@ class JobTriggerServiceImplTest {
 
     @Test
     void anInvalidRequestIdIsRefusedBeforeClaiming() {
-        ApiException invalid = assertThrows(ApiException.class, () -> service.trigger(
-                command("com/acme/import", Map.of(), List.of(), null, "r", "not-a-uuid", unrestricted())));
+        JobTriggerService.TriggerCommand trigger = command(
+                "com/acme/import", Map.of(), List.of(), null, "r", "not-a-uuid", unrestricted());
+        ApiException invalid = assertThrows(ApiException.class, () -> service.trigger(trigger));
         assertEquals(400, invalid.status());
         assertEquals("The requestId must be a UUID.", invalid.getMessage());
         verify(requestStore, never()).claim(anyString(), anyString(), anyString(), anyString(), anyInt());
@@ -600,9 +638,10 @@ class JobTriggerServiceImplTest {
         when(requestStore.claim(anyString(), anyString(), anyString(), anyString(), anyInt()))
                 .thenThrow(new IllegalStateException("repo down"));
 
-        ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
+        JobTriggerService.TriggerCommand trigger = command(
                 "com/acme/import", Map.of(), List.of(), null, "r",
-                "00000000-0000-4000-8000-000000000005", unrestricted())));
+                "00000000-0000-4000-8000-000000000005", unrestricted());
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
 
         assertEquals(503, error.status());
         assertEquals("REQUEST_STORE_UNAVAILABLE", error.code());
@@ -629,8 +668,9 @@ class JobTriggerServiceImplTest {
         String requestId = "00000000-0000-4000-8000-000000000007";
         when(requestStore.markApplied(requestId, "job-created")).thenReturn(false);
 
-        ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
-                "com/acme/import", Map.of(), List.of(), null, "r", requestId, unrestricted())));
+        JobTriggerService.TriggerCommand trigger = command(
+                "com/acme/import", Map.of(), List.of(), null, "r", requestId, unrestricted());
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
 
         assertEquals(503, error.status());
         assertEquals("REQUEST_STORE_UNAVAILABLE", error.code());
@@ -643,8 +683,9 @@ class JobTriggerServiceImplTest {
         String requestId = "00000000-0000-4000-8000-000000000008";
         when(requestStore.complete(eq(requestId), any())).thenReturn(false);
 
-        ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
-                "com/acme/import", Map.of(), List.of(), null, "r", requestId, unrestricted())));
+        JobTriggerService.TriggerCommand trigger = command(
+                "com/acme/import", Map.of(), List.of(), null, "r", requestId, unrestricted());
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
 
         assertEquals(503, error.status());
         assertEquals("REQUEST_STORE_UNAVAILABLE", error.code());
@@ -655,8 +696,9 @@ class JobTriggerServiceImplTest {
     void aCreationFailureWithoutARequestIdStill503s() {
         when(jobManager.createJob("com/acme/import")).thenThrow(new IllegalStateException("down"));
 
-        ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
-                "com/acme/import", Map.of(), List.of(), null, "r", null, unrestricted())));
+        JobTriggerService.TriggerCommand trigger = command(
+                "com/acme/import", Map.of(), List.of(), null, "r", null, unrestricted());
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
 
         assertEquals(503, error.status());
         assertEquals("JOB_CREATE_FAILED", error.code());

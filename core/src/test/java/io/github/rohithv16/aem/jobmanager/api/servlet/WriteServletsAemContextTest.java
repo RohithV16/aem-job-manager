@@ -52,11 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -109,7 +105,7 @@ class WriteServletsAemContextTest {
         console = mock(ConsoleContext.class);
         when(console.settings()).thenReturn(settings);
         when(console.capabilities(any())).thenReturn(admin());
-        when(console.record(any())).thenAnswer(invocation -> auditAccepted);
+        when(console.audit(any())).thenAnswer(invocation -> auditAccepted);
         when(console.tierName()).thenReturn("author");
         when(console.environment()).thenReturn(
                 io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of("Production"));
@@ -288,7 +284,7 @@ class WriteServletsAemContextTest {
         org.mockito.ArgumentCaptor<io.github.rohithv16.aem.jobmanager.audit.AuditEvent> events =
                 org.mockito.ArgumentCaptor.forClass(
                         io.github.rohithv16.aem.jobmanager.audit.AuditEvent.class);
-        verify(console, org.mockito.Mockito.atLeastOnce()).record(events.capture());
+        verify(console, org.mockito.Mockito.atLeastOnce()).audit(events.capture());
         assertEquals("trace-123", events.getAllValues()
                 .get(events.getAllValues().size() - 1).metadata().get("requestId"));
     }
@@ -702,29 +698,52 @@ class WriteServletsAemContextTest {
                 "{\"days\":365}",
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-purge"));
         assertEquals(200, purge.getStatus());
-        verify(relay).afterOperation(eq("AUDIT_PURGE"), eq("admin"), eq("admin"), isNull(),
-                contains("Purged"), anyList(), nullable(String.class), eq("trace-purge"));
+        verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
+                "AUDIT_PURGE".equals(parameters.action())
+                        && "admin".equals(parameters.actor())
+                        && "admin".equals(parameters.role())
+                        && parameters.reason() == null
+                        && parameters.summary().contains("Purged")
+                        && parameters.items() != null
+                        && "trace-purge".equals(parameters.requestId())));
 
         var grant = invoke(inject(new ElevationServlet()), "POST", Map.of(), "application/json",
                 "{\"reason\":\"incident\",\"ticket\":\"INC-1\",\"minutes\":30}",
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-grant"));
         assertEquals(200, grant.getStatus());
-        verify(relay).afterOperation(eq("ELEVATION"), eq("admin"), eq("admin"), eq("incident"),
-                contains("Write mode enabled"), anyList(), nullable(String.class), eq("trace-grant"));
+        verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
+                "ELEVATION".equals(parameters.action())
+                        && "admin".equals(parameters.actor())
+                        && "admin".equals(parameters.role())
+                        && "incident".equals(parameters.reason())
+                        && parameters.summary().contains("Write mode enabled")
+                        && parameters.items() != null
+                        && "trace-grant".equals(parameters.requestId())));
 
         var revoke = invoke(inject(new ElevationServlet()), "DELETE", Map.of(), null, null,
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-revoke"));
         assertEquals(200, revoke.getStatus());
-        verify(relay).afterOperation(eq("ELEVATION_REVOKE"), eq("admin"), eq("admin"), isNull(),
-                contains("disabled early"), anyList(), nullable(String.class), eq("trace-revoke"));
+        verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
+                "ELEVATION_REVOKE".equals(parameters.action())
+                        && "admin".equals(parameters.actor())
+                        && "admin".equals(parameters.role())
+                        && parameters.reason() == null
+                        && parameters.summary().contains("disabled early")
+                        && parameters.items() != null
+                        && "trace-revoke".equals(parameters.requestId())));
 
         var cancel = invoke(inject(new ScheduledServlet()), "POST", Map.of(), "application/json",
                 "{\"topic\":\"com/acme/import\",\"reason\":\"stale\"}",
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-schedule"));
         assertEquals(200, cancel.getStatus());
-        verify(relay).afterOperation(eq("SCHEDULE_CANCEL"), eq("admin"), eq("admin"), eq("stale"),
-                contains("2 schedules cancelled"), anyList(), nullable(String.class),
-                eq("trace-schedule"));
+        verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
+                "SCHEDULE_CANCEL".equals(parameters.action())
+                        && "admin".equals(parameters.actor())
+                        && "admin".equals(parameters.role())
+                        && "stale".equals(parameters.reason())
+                        && parameters.summary().contains("2 schedules cancelled")
+                        && parameters.items() != null
+                        && "trace-schedule".equals(parameters.requestId())));
     }
 
     @Test
@@ -733,16 +752,28 @@ class WriteServletsAemContextTest {
                 "{\"id\":\"abcdef012345/instance_1\",\"reason\":\"fixed upstream\"}",
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-redrive"));
         assertEquals(200, redrive.getStatus());
-        verify(relay).afterOperation(eq("REDRIVE"), eq("admin"), eq("admin"), eq("fixed upstream"),
-                contains("new job"), anyList(), nullable(String.class), eq("trace-redrive"));
+        verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
+                "REDRIVE".equals(parameters.action())
+                        && "admin".equals(parameters.actor())
+                        && "admin".equals(parameters.role())
+                        && "fixed upstream".equals(parameters.reason())
+                        && parameters.summary().contains("new job")
+                        && parameters.items() != null
+                        && "trace-redrive".equals(parameters.requestId())));
 
         when(quarantine.read(anyString())).thenReturn(quarantineRecord(), redactedRecord());
         var redact = invoke(inject(new QuarantineServlet()), "POST", Map.of(), "application/json",
                 "{\"id\":\"abcdef012345/instance_1\",\"action\":\"redact\",\"reason\":\"PII\"}",
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-redact"));
         assertEquals(200, redact.getStatus());
-        verify(relay).afterOperation(eq("QUARANTINE_REDACT"), eq("admin"), eq("admin"), eq("PII"),
-                contains("Cleared"), anyList(), nullable(String.class), eq("trace-redact"));
+        verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
+                "QUARANTINE_REDACT".equals(parameters.action())
+                        && "admin".equals(parameters.actor())
+                        && "admin".equals(parameters.role())
+                        && "PII".equals(parameters.reason())
+                        && parameters.summary().contains("Cleared")
+                        && parameters.items() != null
+                        && "trace-redact".equals(parameters.requestId())));
     }
 
     // --- harness -------------------------------------------------------------------------------

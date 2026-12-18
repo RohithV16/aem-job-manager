@@ -62,7 +62,7 @@ class ApiSupportTest {
         when(context.settings()).thenReturn(settings);
         when(context.elevation()).thenReturn(elevation);
         when(context.capabilities(any())).thenReturn(admin());
-        when(context.record(any())).thenReturn(true);
+        when(context.audit(any())).thenReturn(true);
         when(context.tierName()).thenReturn("author");
         when(context.environment()).thenReturn(EnvironmentIdentity.of("Production"));
 
@@ -158,12 +158,12 @@ class ApiSupportTest {
     void consoleUrlReturnsOnlyTheConfiguredValueAndNeverTheHostHeader() {
         when(settings.relayConsoleUrl()).thenReturn("");
         when(request.getHeader("Host")).thenReturn("evil.example");
-        assertNull(ApiSupport.consoleUrl(request, context),
+        assertNull(ApiSupport.consoleUrl(context),
                 "a blank relayConsoleUrl must not fall back to the Host header");
 
         when(settings.relayConsoleUrl()).thenReturn("  https://console.example/apps.html  ");
         assertEquals("https://console.example/apps.html",
-                ApiSupport.consoleUrl(request, context));
+                ApiSupport.consoleUrl(context));
     }
 
     @Test
@@ -286,10 +286,11 @@ class ApiSupportTest {
     void everyRecordRowCarriesTheTierTheEnvironmentAndTheCorrelationId() {
         ArgumentCaptor<AuditEvent> captured = ArgumentCaptor.forClass(AuditEvent.class);
 
-        assertTrue(ApiSupport.record(request, context, admin(), "STOP", "job-1", "com/acme/import",
-                "OK", "Stopped.", System.currentTimeMillis(), Map.of("reason", "incident")));
+        assertTrue(ApiSupport.recordAudit(new ApiSupport.AuditParameters(request, context, admin(),
+                "STOP", "job-1", "com/acme/import", "OK", "Stopped.",
+                System.currentTimeMillis(), Map.of("reason", "incident"))));
 
-        verify(context).record(captured.capture());
+        verify(context).audit(captured.capture());
         AuditEvent event = captured.getValue();
         assertEquals("STOP", event.action());
         assertEquals("admin", event.role());
@@ -303,10 +304,10 @@ class ApiSupportTest {
     void aRecordWithNoMetadataMapStillProducesARowRatherThanANullPointer() {
         ArgumentCaptor<AuditEvent> captured = ArgumentCaptor.forClass(AuditEvent.class);
 
-        assertTrue(ApiSupport.record(request, context, admin(), "READ", null, null, "OK", "Read.",
-                System.currentTimeMillis(), null));
+        assertTrue(ApiSupport.recordAudit(new ApiSupport.AuditParameters(request, context, admin(),
+                "READ", null, null, "OK", "Read.", System.currentTimeMillis(), null)));
 
-        verify(context).record(captured.capture());
+        verify(context).audit(captured.capture());
         assertEquals("Production", captured.getValue().metadata().get("environment"),
                 "the elevation/environment stamp must not depend on a caller-supplied map");
     }
@@ -315,10 +316,10 @@ class ApiSupportTest {
     void aRecordWithNoCapabilitiesNamesTheRoleNoneInsteadOfOmittingIt() {
         ArgumentCaptor<AuditEvent> captured = ArgumentCaptor.forClass(AuditEvent.class);
 
-        ApiSupport.record(request, context, null, "READ", null, null, "OK", "Read.",
-                System.currentTimeMillis(), Map.of());
+        ApiSupport.recordAudit(new ApiSupport.AuditParameters(request, context, null,
+                "READ", null, null, "OK", "Read.", System.currentTimeMillis(), Map.of()));
 
-        verify(context).record(captured.capture());
+        verify(context).audit(captured.capture());
         assertEquals("none", captured.getValue().role());
     }
 
@@ -328,10 +329,11 @@ class ApiSupportTest {
                 "change window", null, Instant.now().minusSeconds(60), Instant.now().plusSeconds(600)));
         ArgumentCaptor<AuditEvent> captured = ArgumentCaptor.forClass(AuditEvent.class);
 
-        ApiSupport.record(request, context, admin(), "STOP", "job-1", "com/acme/import", "OK",
-                "Stopped.", System.currentTimeMillis(), Map.of());
+        ApiSupport.recordAudit(new ApiSupport.AuditParameters(request, context, admin(),
+                "STOP", "job-1", "com/acme/import", "OK", "Stopped.",
+                System.currentTimeMillis(), Map.of()));
 
-        verify(context).record(captured.capture());
+        verify(context).audit(captured.capture());
         assertEquals("1700000000000", captured.getValue().metadata().get("elevation"));
         assertEquals("alice", captured.getValue().metadata().get("elevationActor"));
         assertNull(captured.getValue().metadata().get("ticket"),
@@ -344,27 +346,30 @@ class ApiSupportTest {
                 Instant.now(), Instant.now().plusSeconds(600)));
         ArgumentCaptor<AuditEvent> captured = ArgumentCaptor.forClass(AuditEvent.class);
 
-        ApiSupport.record(request, context, admin(), "STOP", "job-1", "com/acme/import", "OK",
-                "Stopped.", System.currentTimeMillis(), Map.of());
+        ApiSupport.recordAudit(new ApiSupport.AuditParameters(request, context, admin(),
+                "STOP", "job-1", "com/acme/import", "OK", "Stopped.",
+                System.currentTimeMillis(), Map.of()));
 
-        verify(context).record(captured.capture());
+        verify(context).audit(captured.capture());
         assertFalse(captured.getValue().metadata().containsKey("elevation"));
         assertFalse(captured.getValue().metadata().containsKey("elevationActor"));
     }
 
     @Test
     void aWriteWithNoConsoleWiringIsNotRecordedButDoesNotFailTheEndpoint() {
-        assertFalse(ApiSupport.record(request, null, admin(), "STOP", "job-1", "com/acme/import",
-                "OK", "Stopped.", System.currentTimeMillis(), Map.of()),
+        assertFalse(ApiSupport.recordAudit(new ApiSupport.AuditParameters(request, null, admin(),
+                "STOP", "job-1", "com/acme/import", "OK", "Stopped.",
+                System.currentTimeMillis(), Map.of())),
                 "failing to audit is a false, not an exception the caller must handle");
     }
 
     @Test
     void anAuditWriteThatThrowsIsReportedAsNotRecorded() {
-        when(context.record(any())).thenThrow(new IllegalStateException("repository down"));
+        when(context.audit(any())).thenThrow(new IllegalStateException("repository down"));
 
-        assertFalse(ApiSupport.record(request, context, admin(), "STOP", "job-1", "t", "OK", "m",
-                System.currentTimeMillis(), new LinkedHashMap<>()));
+        assertFalse(ApiSupport.recordAudit(new ApiSupport.AuditParameters(request, context, admin(),
+                "STOP", "job-1", "t", "OK", "m",
+                System.currentTimeMillis(), new LinkedHashMap<>())));
     }
 
     // --- rate limiting ---------------------------------------------------------------------------

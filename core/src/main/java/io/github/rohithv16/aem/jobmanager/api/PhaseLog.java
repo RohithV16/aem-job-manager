@@ -66,7 +66,7 @@ public final class PhaseLog {
      * {@code \s*} between optional groups lets a long non-matching line backtrack.
      */
     private static final Pattern LINE = Pattern.compile(
-            "^" + PREFIX + "[ \\t]+(" + NUMBER + ")(?![0-9])[ \\t]{0,8}"
+            "^" + PREFIX + "[ \\t]+(" + NUMBER + ")(?!\\d)[ \\t]{0,8}"
                     + "(?:[:\\-\u2013\u2014][ \\t]{0,8})?(.*)$",
             Pattern.CASE_INSENSITIVE);
 

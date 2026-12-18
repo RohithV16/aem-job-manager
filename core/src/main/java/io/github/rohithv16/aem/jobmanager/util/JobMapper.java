@@ -704,11 +704,11 @@ public final class JobMapper {
      * inline, which a viewer-level read would otherwise expose.
      */
     @SuppressWarnings({"java:S5843", "java:S5855", "java:S5869"})
-    private static final String SENSITIVE_KEY = "(?:[\\w.-]*"
+    private static final String SENSITIVE_KEY = "[\\w.-]*"
             + "(?:password|passwd|pwd|passphrase|passcode|secret|token|api[_-]?key"
             + "|authorization|credential|private[_-]?key|cookie|session|dsn"
-            + "|connection[_-]?string|auth(?!or))[\\w.-]*"
-            + "|(?-i:[\\w.-]*Key[\\w.-]*))";
+            // Disable case folding only for the last alternative; the group restores it.
+            + "|connection[_-]?string|auth(?!or)|(?-i)Key)[\\w.-]*";
 
     /** JSON/quoted key form, including values with spaces: {"password":"foo bar"}. */
     @SuppressWarnings({"java:S5843", "java:S5852", "java:S5998", "java:S8786"})
