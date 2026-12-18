@@ -1,5 +1,11 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "shell", "resource": "cat *", "effect": "deny" },
+    { "action": "shell", "resource": "sed *", "effect": "deny" },
+    { "action": "shell", "resource": "awk *", "effect": "deny" },
+    { "action": "shell", "resource": "tee *", "effect": "deny" }
+  ],
   "mcp": {
     "servers": {
       "codegraph": {

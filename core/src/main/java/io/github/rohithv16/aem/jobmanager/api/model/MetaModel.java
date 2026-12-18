@@ -15,7 +15,6 @@ import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
-import io.github.rohithv16.aem.jobmanager.service.VendorRegistry;
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
@@ -67,9 +66,6 @@ public class MetaModel {
     private TopicCatalog catalog;
 
     @OSGiService
-    private VendorRegistry vendors;
-
-    @OSGiService
     private ElevationService elevation;
 
     @OSGiService
@@ -109,7 +105,6 @@ public class MetaModel {
                     .filter(topic -> topic != null
                             && TopicPolicy.allows(capabilities.topicPrefixes(), topic.topic()))
                     .toList());
-            body.put("vendors", vendors.list());
             body.put("defaults", Map.of("scope", settings.defaultScope(), "limit", defaultLimit));
             body.put("limits", Map.of("maxLimit", maxLimit,
                     "maxExportRows", settings.maxExportRows(),

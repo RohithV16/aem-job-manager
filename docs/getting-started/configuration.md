@@ -39,7 +39,7 @@ Platform `administrators` membership does not grant a console role.
 | Key | Default | What it does / when to change |
 | --- | --- | --- |
 | `topicPrefixes` | `[]` (annotation); shipped `config.author` sets `["com/rohithaem/"]` | Topics starting with a prefix are application jobs (`scope=custom`). Empty means the application scope returns no rows and says why (`NO_TOPICS_CONFIGURED`) instead of listing every platform topic; `scope=all` still lists everything. **Set this to your namespace.** |
-| `topicMappings` | `[]` | Per-topic overrides: `topic\|Label\|vendorId` (vendorId optional). Use when a prefix is too broad or you want a friendly label. |
+| `topicMappings` | `[]` | Per-topic overrides: `topic\|Label`. Use when a prefix is too broad or you want a friendly label. |
 | `hiddenTopics` | `[]` | Topics that are never listed or operable, even when discovered. |
 | `enableDynamicDiscovery` | `true` | Adds topics from registered `JobConsumer`/`JobExecutor` services to the catalog. Turn off to show only configured/discovered-by-classpath topics. |
 
@@ -139,7 +139,6 @@ are deliberately not customer configuration in this build.
 | Chat inline log excerpt | `10` | Fixed redacted excerpt length in Slack/Teams failure messages |
 | `managedGroups` | `false` | Legacy field kept only so an old PID deserializes; it changes nothing |
 | `topologyOverride` | `""` | Diagnostics only; not an OSGi key |
-| `vendorEnabled`, `vendorId`, `vendorName`, `vendorTopicPatterns`, `vendorOwner`, `vendorContact`, `vendorSlaMinutes` | disabled / empty / `0` | No OSGi keys exist for these in this build; vendor mapping is inactive |
 
 ## Related
 

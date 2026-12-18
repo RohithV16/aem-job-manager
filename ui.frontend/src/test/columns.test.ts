@@ -22,10 +22,10 @@ describe('column definitions', () => {
   it('never lets a structural column be hidden', () => {
     expect(isRequiredColumn('job')).toBe(true);
     expect(isRequiredColumn('actions')).toBe(true);
-    expect(isRequiredColumn('vendor')).toBe(false);
+    expect(isRequiredColumn('retries')).toBe(false);
     // Toggling a structural column is a no-op, not a removal.
-    expect(toggleColumn(['job', 'status', 'vendor', 'actions'], 'job')).toEqual(
-      ['job', 'status', 'vendor', 'actions'],
+    expect(toggleColumn(['job', 'status', 'retries', 'actions'], 'job')).toEqual(
+      ['job', 'status', 'retries', 'actions'],
     );
     expect(toggleColumn(['status', 'job', 'actions'], 'actions')).toContain('actions');
   });
@@ -46,11 +46,10 @@ describe('column definitions', () => {
     expect(isRequiredColumn('created')).toBe(false);
   });
 
-  it('keeps vendor and retries out of the default set but on offer (F6/F16)', () => {
-    // The default grid has to fit a laptop table box; these two are useful, not load-bearing.
-    expect(DEFAULT_COLUMNS).not.toContain('vendor');
+  it('keeps retries out of the default set but on offer (F6/F16)', () => {
+    // The default grid has to fit a laptop table box; retries is useful, not load-bearing.
     expect(DEFAULT_COLUMNS).not.toContain('retries');
-    expect(availableColumns(true)).toEqual(expect.arrayContaining(['vendor', 'retries']));
+    expect(availableColumns(true)).toEqual(expect.arrayContaining(['retries']));
   });
 
   it('gives the three row actions room to breathe instead of a 52px track', () => {
@@ -62,8 +61,8 @@ describe('column definitions', () => {
 
 describe('normalising a stored list', () => {
   it('drops unknown ids, restores required columns and keeps the stored order', () => {
-    expect(normaliseColumns(['vendor', 'nope', 'actions', 'job']))
-      .toEqual(['status', 'vendor', 'job', 'actions']);
+    expect(normaliseColumns(['retries', 'nope', 'actions', 'job']))
+      .toEqual(['status', 'retries', 'job', 'actions']);
   });
 
   it('round-trips a custom order instead of forcing canonical order', () => {
@@ -78,10 +77,10 @@ describe('normalising a stored list', () => {
   });
 
   it('builds a grid with no gap for a hidden column', () => {
-    const withVendor = gridFor(['job', 'status', 'vendor', 'actions']);
-    const withoutVendor = gridFor(['job', 'status', 'actions']);
-    expect(withVendor).toBe('minmax(200px, 1fr) minmax(100px, 116px) 140px minmax(96px, 104px)');
-    expect(withoutVendor).toBe('minmax(200px, 1fr) minmax(100px, 116px) minmax(96px, 104px)');
+    const withRetries = gridFor(['job', 'status', 'retries', 'actions']);
+    const withoutRetries = gridFor(['job', 'status', 'actions']);
+    expect(withRetries).toBe('minmax(200px, 1fr) minmax(100px, 116px) 84px minmax(96px, 104px)');
+    expect(withoutRetries).toBe('minmax(200px, 1fr) minmax(100px, 116px) minmax(96px, 104px)');
     expect(gridFor(['job', 'actions'])).toBe('minmax(200px, 1fr) minmax(96px, 104px)');
   });
 
@@ -111,7 +110,7 @@ describe('normalising a stored list', () => {
     expect(moveColumn(base, 'status', 1)).toEqual(['job', 'created', 'status', 'actions']);
     expect(moveColumn(base, 'job', -1)).toEqual(base);
     expect(moveColumn(base, 'actions', -1)).toEqual(base);
-    expect(moveColumn(base, 'vendor', 1)).toEqual(base);
+    expect(moveColumn(base, 'created', 1)).toEqual(base);
   });
 
   it('reorders a column onto another column slot without moving the pinned edges', () => {

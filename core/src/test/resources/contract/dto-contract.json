@@ -7,20 +7,7 @@
       "ts": "Topic",
       "fields": [
         "topic",
-        "label",
-        "vendorId"
-      ]
-    },
-    {
-      "dto": "Vendor",
-      "ts": "Vendor",
-      "fields": [
-        "id",
-        "name",
-        "owner",
-        "contact",
-        "slaMinutes",
-        "topicPatterns"
+        "label"
       ]
     },
     {
@@ -40,7 +27,6 @@
         "id",
         "topic",
         "topicLabel",
-        "vendorId",
         "state",
         "slingState",
         "created",
@@ -150,7 +136,6 @@
         "summary",
         "topicGroups",
         "topics",
-        "vendors",
         "topicStatistics",
         "pagination",
         "warnings",

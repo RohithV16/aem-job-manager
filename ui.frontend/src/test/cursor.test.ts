@@ -39,7 +39,6 @@ function page(jobs: Job[], pagination: Partial<Pagination> = {}): ListResponse {
     summary: { total: jobs.length, active: 0, queued: 0, succeeded: 0, failed: jobs.length, stopped: 0 },
     topicGroups: {},
     topics: [],
-    vendors: [],
     topicStatistics: [],
     pagination: {
       returned: jobs.length,

@@ -81,8 +81,7 @@ Returns everything the shell needs before its first query:
   "user": { "id": "jdoe", "role": "operator" },
   "capabilities": { "role": "operator", "canStop": true, "...": "...",
                     "topicPrefixes": ["com/acme"] },
-  "topics": [{ "topic": "com/mandg/import", "label": "Import", "vendorId": "oag" }],
-  "vendors": [],
+  "topics": [{ "topic": "com/mandg/import", "label": "Import" }],
   "defaults": { "scope": "custom", "limit": 100 },
   "limits": { "maxLimit": 500, "maxExportRows": 5000,
               "minReasonLength": 3, "auditRetentionDays": 90 },
@@ -196,7 +195,7 @@ The page resource `jcr:content/api/list` has resource type `aem-job-manager/comp
 `JobApiExportModel` delegates to `JobQueryService`.
 
 Reads are topic-scoped when `topicOperatorGroups` is configured: the list, statistics, topic
-filter, `topicGroups` (custom and system), empty vendor/custom response `topics[]`, detail lookup,
+filter, `topicGroups` (custom and system), empty custom response `topics[]`, detail lookup,
 CSV/JSON exports, `meta.model.json` topic list and the scheduled list only include jobs/topics that
 match the caller's `Capabilities.topicPrefixes` (administrators are unrestricted; a scoped caller
 sees an empty scope as an empty result, never as "everything"). Out-of-scope detail and plan/explain
@@ -205,10 +204,9 @@ count in a filtered-out field. See [access-control.md — Topic-scoped permissio
 
 | Parameter | Meaning |
 | --- | --- |
-| `scope` | `custom` (default), `ootb`, `all`, `vendor:<id>`, `site:<id>` (F5.6). `custom` means this console's configured topics only; with no `topicPrefixes`, `topicMappings` or vendor patterns it is **empty on purpose** and says so in `notice` — it never falls through to scanning every topic. `all` is the explicit everything scope and does scan. The `topics[]` array in the response follows the scope: under `all` it lists every topic the job manager reports (plus anything configured), so a platform row can always be selected in the filter; under `custom` and `vendor:` it lists only the topics that scope scans. |
+| `scope` | `custom` (default), `ootb`, `all`, `site:<id>` (F5.6). `custom` means this console's configured topics only; with no `topicPrefixes` or `topicMappings` it is **empty on purpose** and says so in `notice` — it never falls through to scanning every topic. `all` is the explicit everything scope and does scan. The `topics[]` array in the response follows the scope: under `all` it lists every topic the job manager reports (plus anything configured), so a platform row can always be selected in the filter; under `custom` it lists only the topics that scope scans. |
 | `topic` | Exact topic; repeatable |
 | `state` | Normalised bucket: `ACTIVE`, `QUEUED`, `SUCCEEDED`, `FAILED`, `STOPPED`; repeatable. `GIVEN_UP` and `DROPPED` are accepted as **raw-state** filters that narrow the `FAILED` bucket. `states` is accepted as an alias. Any other value is a `400` listing the valid values — it is never silently dropped. |
-| `vendor` | Vendor id filter |
 | `queue` | Queue name filter |
 | `q` | Case-insensitive substring over id, topic, label, queue and result message |
 | `from`, `to` | ISO-8601 instants |
@@ -229,7 +227,6 @@ Response:
   "stateCounts": { "total": 34, "active": 4, "queued": 2, "succeeded": 19, "failed": 6, "stopped": 3 },
   "topicGroups": { "custom": { "com/mandg/import": "Import" }, "ootb": {} },
   "topics": [],
-  "vendors": [],
   "topicStatistics": [],
   "pagination": {
     "returned": 10, "available": 12, "hasMore": true,
@@ -266,7 +263,7 @@ succeeded, so it is never an error and the HTTP status stays `200`. The message 
 
 | `code` | Meaning | What the SPA does |
 | --- | --- | --- |
-| `NO_TOPICS_CONFIGURED` | `scope=custom` with an empty catalogue: no `topicPrefixes`, no `topicMappings`, no vendor topics. `jobs` is empty and no topic was scanned. | Shows a callout above the table with a link to All topics. |
+| `NO_TOPICS_CONFIGURED` | `scope=custom` with an empty catalogue: no `topicPrefixes` and no `topicMappings`. `jobs` is empty and no topic was scanned. | Shows a callout above the table with a link to All topics. |
 
 `scope=all` never carries this notice: it is the explicit "scan everything" scope.
 
@@ -451,7 +448,7 @@ same filters as `list.model.json` and is capped by `maxExportRows`. Columns:
 
 ```text
 id,topic,topicLabel,state,slingState,created,finished,durationMs,queue,retryCount,
-vendorId,site,owner,slaBreached,environment
+site,owner,slaBreached,environment
 ```
 
 ## `GET …/api/detail.model.json?id=<jobId>`
@@ -480,7 +477,7 @@ band and the 24-hour trend strip.
 
 For an unrestricted caller (no topic-scope rules configured, or an administrator), `overall` is
 `JobManager`'s instance-wide statistics — it carries `{"scope": "instance", …, "note": "…"}` because
-scope, topic and vendor filters **do not** apply to it. For a topic-scoped caller (`topicPrefixes`
+scope and topic filters **do not** apply to it. For a topic-scoped caller (`topicPrefixes`
 non-null), `overall` is `{"scope": "filtered", "note": "…"}` plus only the counters derivable from
 the caller's visible topics (`finished`, `failed`, `cancelled`, `processed`, `averageWaitingTime`,
 `averageProcessingTime`, `lastActivated`, `lastFinished`); `active`, `queued`, `jobs` and `startTime`

@@ -69,7 +69,7 @@ describe('query serialisation', () => {
   it('writes every filter parameter, repeating the multi-value ones', async () => {
     const api = await loadClient();
     const query = api.jobQueryString({
-      scope: 'all', vendor: 'acme', queue: 'main', q: 'imp ort',
+      scope: 'all', queue: 'main', q: 'imp ort',
       from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z',
       limit: 25, cursor: 'c1', sort: 'state', order: 'asc',
       includeDetails: true, group: 'fingerprint', fingerprint: 'fp-1',
@@ -77,7 +77,6 @@ describe('query serialisation', () => {
     });
     const params = new URLSearchParams(query);
     expect(params.get('scope')).toBe('all');
-    expect(params.get('vendor')).toBe('acme');
     expect(params.get('queue')).toBe('main');
     expect(params.get('q')).toBe('imp ort');
     expect(params.get('from')).toBe('2026-12-01T00:00:00Z');
@@ -161,11 +160,11 @@ describe('read requests', () => {
     expect(callUrl(0)).toBe(`${api.exportBase}/detail.model.json?id=2026%2F12%2F11%2Fjob_1`);
   });
 
-  it('sends the scope, vendor and topics the statistics endpoint understands', async () => {
+  it('sends the scope and topics the statistics endpoint understands', async () => {
     fetchMock.mockResolvedValueOnce(json({ overall: {}, topics: [], history: [] }));
     const api = await loadClient();
-    await api.fetchStats({ scope: 'vendor', vendor: 'acme', topics: ['com/acme/a'] });
-    expect(callUrl(0)).toBe(`${api.apiBase}/stats.model.json?scope=vendor&vendor=acme&topic=com%2Facme%2Fa`);
+    await api.fetchStats({ scope: 'ootb', topics: ['com/acme/a'] });
+    expect(callUrl(0)).toBe(`${api.apiBase}/stats.model.json?scope=ootb&topic=com%2Facme%2Fa`);
   });
 
   it('encodes a quarantine fingerprint only when one is given', async () => {

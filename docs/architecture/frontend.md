@@ -224,7 +224,7 @@ and a shared URL would silently re-filter the recipient; shared triage screens a
 the console follows the OS `prefers-reduced-motion` query and drops `?motion=` on the next route
 write.
 
-`Filters` covers `scope`, `topics`, `states`, `rawStates`, `vendor`, `q`, `range`, `from`, `to`,
+`Filters` covers `scope`, `topics`, `states`, `rawStates`, `q`, `range`, `from`, `to`,
 `site`, `owner`, `slaOnly`, `group`, `sort`, `order`, `pageSize`, `triage`. It is stored as one
 object and validated on read by `coerceFilters`/`parseFilters` in `lib/urlState.ts`, so a corrupt or
 foreign value falls back per field. `filtersToQuery`/`filtersFromQuery` are used for canonical query

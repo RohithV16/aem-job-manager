@@ -180,13 +180,6 @@ class JobManagerSettingsTest {
         assertEquals(120, settings.maxElevationMinutes());
         assertEquals(null, settings.elevationTicketPattern());
         assertEquals("", settings.elevationTicketPatternRaw());
-        assertFalse(settings.vendorEnabled());
-        assertEquals("", settings.vendorId());
-        assertEquals("", settings.vendorName());
-        assertArrayEquals(new String[0], settings.vendorTopicPatterns());
-        assertEquals("", settings.vendorOwner());
-        assertEquals("", settings.vendorContact());
-        assertEquals(0, settings.vendorSlaMinutes());
         assertEquals(5000, settings.maxExportRows());
         assertEquals(300000L, settings.queueWaitSloMs());
         assertEquals(180, settings.queueBoardStaleAfterSeconds());

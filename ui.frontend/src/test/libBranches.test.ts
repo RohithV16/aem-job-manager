@@ -594,15 +594,14 @@ describe('cursor, triage, columns, url and query edges', () => {
     expect(scoreMatch('z', 'abc')).toBe(0);
   });
 
-  it('derives the vendor scope from the scope value when no vendor is set', () => {
-    const filters: Filters = { ...defaultFilters, scope: 'vendor:acme', vendor: '' };
-    expect(jobQueryFor(filters, 100)).toMatchObject({ scope: 'vendor', vendor: 'acme' });
+  it('passes the scope through to the request', () => {
+    const filters: Filters = { ...defaultFilters, scope: 'ootb' };
+    expect(jobQueryFor(filters, 100)).toMatchObject({ scope: 'ootb' });
   });
 
   it('omits the request fields the filters do not set', () => {
-    const filters: Filters = { ...defaultFilters, scope: 'all', vendor: '', topics: [], q: '', group: '' };
+    const filters: Filters = { ...defaultFilters, scope: 'all', topics: [], q: '', group: '' };
     const query = jobQueryFor(filters, 100);
-    expect(query.vendor).toBeUndefined();
     expect(query.q).toBeUndefined();
     expect(query.group).toBeUndefined();
     expect(query.topics).toEqual([]);

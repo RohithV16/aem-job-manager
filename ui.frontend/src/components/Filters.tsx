@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Filter, FilterX, Search, X } from 'lucide-react';
-import type { Capabilities, StateFilter, Topic, Vendor } from '../api/types';
+import type { Capabilities, StateFilter, Topic } from '../api/types';
 import { defaultFilters, filtersToQuery, type Filters, type Range } from '../lib/urlState';
 import { JOB_STATES } from '../api/client';
 import { stateLabel } from '../lib/format';
@@ -13,21 +13,13 @@ export function FiltersBar({
   filters,
   onChange,
   topics,
-  vendors,
   capabilities,
 }: Readonly<{
   filters: Filters;
   onChange: (filters: Filters) => void;
   topics: Topic[];
-  vendors: Vendor[];
   capabilities: Capabilities;
 }>) {
-  const vendorId = filters.scope.startsWith('vendor:') ? filters.scope.slice('vendor:'.length) : undefined;
-  const visibleTopics = useMemo(
-    () => (vendorId ? topics.filter((topic) => topic.vendorId === vendorId) : topics),
-    [topics, vendorId],
-  );
-
   const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
 
   /**
@@ -81,32 +73,19 @@ export function FiltersBar({
             <select
               value={filters.scope}
               onChange={(event) => {
-                const scope = event.target.value;
-                // `vendor:<id>` and the `vendor` parameter are one fact; keep the pair in step so a
-                // saved view cannot restore a scope whose vendor filter points at another vendor.
-                set({
-                  scope,
-                  topics: [],
-                  vendor: scope.startsWith('vendor:') ? scope.slice('vendor:'.length) : '',
-                  site: '',
-                });
+                set({ scope: event.target.value, topics: [], site: '' });
               }}
             >
               <option value="custom">Application jobs</option>
               <option value="ootb">Platform jobs</option>
               <option value="all">All jobs</option>
-              {vendors.map((vendor) => (
-                <option key={vendor.id} value={`vendor:${vendor.id}`}>
-                  Vendor · {vendor.name}
-                </option>
-              ))}
             </select>
             <ChevronDown size={14} className="ajm-field__chevron" aria-hidden="true" />
           </span>
         </label>
 
         <TopicPicker
-          topics={visibleTopics}
+          topics={topics}
           selected={filters.topics}
           onChange={(selected) => set({ topics: selected })}
         />

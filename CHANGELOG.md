@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Removed — vendor mapping
+
+- Removed the single-vendor mapping (`vendorEnabled`, `vendorId`, `vendorName`,
+  `vendorTopicPatterns`, `vendorOwner`, `vendorContact`, `vendorSlaMinutes`), `VendorRegistry`,
+  the `vendor:<id>` scope and `vendor` filter, the optional `vendorId` segment in
+  `topicMappings`, vendor fields on topic/job/meta/list responses, the CSV `vendorId` column,
+  and the Vendor column, filter option and detail chip in the console. Topic scoping remains on
+  `topicPrefixes` / `topicMappings`; owner and SLA remain on `OwnershipRegistry`. Legacy
+  `topic|Label|vendorId` entries still parse with the vendor segment ignored, and old saved
+  views scoped to `vendor:<id>` open under the default scope.
+
 ### Added — enterprise notification routing, failure `.txt` logs and cron success digest
 
 Outbound notifications now split into three configurable classes on the existing Job Manager PID:

@@ -829,7 +829,6 @@ export function JobsPage({
               filters={filters}
               onChange={onFilters}
               topics={data?.topics ?? meta.topics}
-              vendors={data?.vendors ?? meta.vendors}
               capabilities={capabilities}
             />
 
@@ -1017,8 +1016,8 @@ export function JobsPage({
                   <p className="ajm-hint" data-scheduled-filtered-out={scheduledQuery.data?.filteredOut}>
                     {scheduledQuery.data?.filteredOut} schedule
                     {scheduledQuery.data?.filteredOut === 1 ? ' is' : 's are'} on topics outside this
-                    console's scope and not listed here — configure <code>topicPrefixes</code> or a
-                    vendor, or view All topics.
+                    console's scope and not listed here — configure <code>topicPrefixes</code> or
+                    <code>topicMappings</code>, or view All topics.
                   </p>
                 ) : null}
               </div>

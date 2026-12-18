@@ -26,7 +26,7 @@ const shared: SharedView[] = [
   {
     id: 'commerce-failures',
     name: 'Commerce failures',
-    filters: JSON.stringify({ ...defaultFilters, scope: 'vendor:acme', states: ['FAILED'], range: '6h' }),
+    filters: JSON.stringify({ ...defaultFilters, scope: 'ootb', states: ['FAILED'], range: '6h' }),
     createdBy: 'alice',
     savedAt: 1_765_670_400_000,
   },
@@ -82,7 +82,7 @@ describe('the view bar merges built-in, shared and personal views', () => {
     expect(applied.id).toBe('commerce-failures');
     // A saved view restores every dimension it stored.
     const filters = applyViewFilters(applied, defaultFilters);
-    expect(filters.scope).toBe('vendor:acme');
+    expect(filters.scope).toBe('ootb');
     expect(filters.states).toEqual(['FAILED']);
     expect(filters.range).toBe('6h');
   });
@@ -246,7 +246,7 @@ describe('a view that has just been saved announces itself', () => {
   const vendorX: SavedView = {
     id: 'vendor-x',
     name: 'Vendor X',
-    filters: { ...defaultFilters, vendor: 'x' },
+    filters: { ...defaultFilters },
     savedAt: 3,
   };
 

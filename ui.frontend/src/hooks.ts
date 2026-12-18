@@ -336,7 +336,7 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
   };
 }
 
-export function useStats(params: Pick<JobQueryParams, 'scope' | 'topics' | 'vendor'>, autoRefresh = 0) {
+export function useStats(params: Pick<JobQueryParams, 'scope' | 'topics'>, autoRefresh = 0) {
   return useQuery({
     queryKey: ['stats', params],
     queryFn: () => fetchStats(params),

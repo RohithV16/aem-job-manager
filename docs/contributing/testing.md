@@ -231,7 +231,7 @@ Shape of the fixture:
   "generatedFrom": "core/src/main/java/io/github/rohithv16/aem/jobmanager/model/JobDtos.java",
   "measuredOn": "2026-12-12",
   "dtos": [
-    { "dto": "Topic", "ts": "Topic", "fields": ["topic", "label", "vendorId"] },
+    { "dto": "Topic", "ts": "Topic", "fields": ["topic", "label"] },
     { "dto": "ScheduledPage", "ts": "ScheduledResponse",
       "fields": ["items", "filteredOut", "scopedToConsole"],
       "tsExtras": ["total", "generatedAt", "readOnlyMode", "writable", "canCancel", "horizonDays", "note"] }

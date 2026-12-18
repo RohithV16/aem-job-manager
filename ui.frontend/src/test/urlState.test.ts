@@ -19,7 +19,7 @@ describe('url state', () => {
     window.history.replaceState(null, '', '/apps/aem-job-manager/content/dashboard.html?mock=1');
     const filters = {
       ...defaultFilters,
-      scope: 'vendor:acme',
+      scope: 'ootb',
       topics: ['com/acme/a', 'com/acme/b'],
       states: ['FAILED' as const],
       q: 'import',

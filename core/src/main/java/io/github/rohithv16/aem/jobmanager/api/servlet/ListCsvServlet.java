@@ -62,7 +62,7 @@ public class ListCsvServlet extends ApiServlet {
             response.setHeader("X-Jobs-Available", Integer.toString(page.pagination().available()));
             StringBuilder csv = new StringBuilder();
             csv.append("id,topic,topicLabel,state,slingState,created,finished,durationMs,queue,retryCount,"
-                    + "vendorId,site,owner,slaBreached,environment\n");
+                    + "site,owner,slaBreached,environment\n");
             String environment = environmentLabel();
             for (JobDtos.Job job : page.jobs()) {
                 csv.append(escape(job.id())).append(',')
@@ -75,7 +75,6 @@ public class ListCsvServlet extends ApiServlet {
                         .append(job.durationMs() == null ? "" : job.durationMs()).append(',')
                         .append(escape(job.queue())).append(',')
                         .append(job.retryCount()).append(',')
-                        .append(escape(job.vendorId())).append(',')
                         .append(escape(job.site())).append(',')
                         .append(escape(job.owner())).append(',')
                         .append(job.slaBreached()).append(',')
@@ -96,7 +95,6 @@ public class ListCsvServlet extends ApiServlet {
 
     private JobQuery query(SlingHttpServletRequest request, int maxRows) {
         String scope = ApiSupport.param(request, "scope", settings(context).defaultScope());
-        String vendor = ApiSupport.param(request, "vendor", null);
         String queue = ApiSupport.param(request, "queue", null);
         String search = ApiSupport.param(request, "q", "");
         Integer requested = ApiParams.strictInt(request, "limit");
@@ -112,7 +110,7 @@ public class ListCsvServlet extends ApiServlet {
             throw ApiException.badRequest("to must not be before from.");
         }
         return new JobQuery(scope, topics, ApiParams.states(request), ApiParams.rawStates(request),
-                vendor, queue, search, from, to, limit, null,
+                queue, search, from, to, limit, null,
                 ApiSupport.param(request, "sort", "created"), ApiSupport.param(request, "order", "desc"),
                 false, ApiSupport.param(request, "group", null),
                 ApiSupport.param(request, "fingerprint", null));

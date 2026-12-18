@@ -88,13 +88,6 @@ public class JobManagerSettings {
     private final AtomicReference<java.util.regex.Pattern> elevationTicketPattern = new AtomicReference<>();
     /** The raw configured ticket pattern, kept so readiness can WARN about an invalid regex. */
     private volatile String elevationTicketPatternRaw = "";
-    private volatile boolean vendorEnabled;
-    private volatile String vendorId = "";
-    private volatile String vendorName = "";
-    private final AtomicReference<String[]> vendorTopicPatterns = new AtomicReference<>(new String[0]);
-    private volatile String vendorOwner = "";
-    private volatile String vendorContact = "";
-    private volatile int vendorSlaMinutes;
     private volatile int maxExportRows = 5000;
     private volatile long queueWaitSloMs = 300000;
     private volatile int queueBoardStaleAfterSeconds = 180;
@@ -531,13 +524,6 @@ public class JobManagerSettings {
     public java.util.regex.Pattern elevationTicketPattern() { return elevationTicketPattern.get(); }
     /** The raw configured pattern, so readiness can report a pattern that does not compile. */
     public String elevationTicketPatternRaw() { return elevationTicketPatternRaw; }
-    public boolean vendorEnabled() { return vendorEnabled; }
-    public String vendorId() { return vendorId; }
-    public String vendorName() { return vendorName; }
-    public String[] vendorTopicPatterns() { return vendorTopicPatterns.get().clone(); }
-    public String vendorOwner() { return vendorOwner; }
-    public String vendorContact() { return vendorContact; }
-    public int vendorSlaMinutes() { return vendorSlaMinutes; }
     public int maxExportRows() { return maxExportRows; }
     public long queueWaitSloMs() { return queueWaitSloMs; }
     public int queueBoardStaleAfterSeconds() { return queueBoardStaleAfterSeconds; }

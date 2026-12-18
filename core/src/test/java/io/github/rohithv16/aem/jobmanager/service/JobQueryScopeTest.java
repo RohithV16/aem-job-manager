@@ -32,7 +32,6 @@ class JobQueryScopeTest {
     private JobQueryServiceImpl service;
     private JobManager jobManager;
     private TopicCatalog catalog;
-    private VendorRegistry vendors;
     private JobManagerSettings settings;
 
     @BeforeEach
@@ -40,18 +39,15 @@ class JobQueryScopeTest {
         service = new JobQueryServiceImpl();
         jobManager = mock(JobManager.class);
         catalog = mock(TopicCatalog.class);
-        vendors = mock(VendorRegistry.class);
         settings = mock(JobManagerSettings.class);
         inject(service, "jobManager", jobManager);
         inject(service, "catalog", catalog);
-        inject(service, "vendors", vendors);
         inject(service, "settings", settings);
-        // An empty catalogue: no prefixes, no mappings, no vendor topics.
+        // An empty catalogue: no prefixes and no mappings.
         when(catalog.resolveTopics(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                org.mockito.ArgumentMatchers.any()))
                 .thenReturn(List.of());
         when(catalog.topics()).thenReturn(List.of());
-        when(vendors.list()).thenReturn(List.of());
         when(settings.maxLimit()).thenReturn(500);
         when(settings.defaultLimit()).thenReturn(100);
         when(settings.queryCacheSeconds()).thenReturn(0);
@@ -63,7 +59,7 @@ class JobQueryScopeTest {
     }
 
     private static JobQuery query(String scope) {
-        return new JobQuery(scope, Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
+        return new JobQuery(scope, Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
                 null, "created", "desc", false, null, null);
     }
 

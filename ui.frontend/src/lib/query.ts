@@ -13,11 +13,8 @@ import type { Filters } from './urlState';
  * parameter for them would be a filter that does nothing.
  */
 export function jobQueryFor(filters: Filters, maxLimit: number): JobQueryParams {
-  const vendor = filters.vendor
-    || (filters.scope.startsWith('vendor:') ? filters.scope.slice('vendor:'.length) : '');
   return {
-    scope: vendor ? 'vendor' : filters.scope,
-    vendor: vendor || undefined,
+    scope: filters.scope,
     topics: filters.topics,
     // Raw states (GIVEN_UP/DROPPED) travel as `state` too: the server splits them into its
     // rawStates filter, so one parameter list carries both halves of the FAILED family.

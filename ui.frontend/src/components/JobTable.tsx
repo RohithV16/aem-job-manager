@@ -616,11 +616,6 @@ export const JobTable = memo(function JobTable({
         <span className="ajm-mono" title={job.topic}>{job.topic}</span>
       </div>
     ),
-    vendor: ({ job, index }) => (
-      <div {...cellProps('vendor', index)} aria-label={`Vendor: ${job.vendorId ?? 'Internal'}`}>
-        {job.vendorId ? <span className="ajm-vendor">{job.vendorId}</span> : <span className="ajm-muted">Internal</span>}
-      </div>
-    ),
     queue: ({ job, index }) => (
       <div
         {...cellProps('queue', index)}

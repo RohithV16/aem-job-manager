@@ -10,7 +10,7 @@ import java.util.Set;
  * {@code group}/{@code fingerprint} are F2.4's failure clustering selectors.</p>
  */
 public record JobQuery(String scope, Set<String> topics, Set<String> states, Set<String> rawStates,
-                       String vendor, String queue,
+                       String queue,
                        String search, Instant from, Instant to, int limit, String cursor,
                        String sort, String order, boolean includeDetails, String group,
                        String fingerprint) {
@@ -31,9 +31,9 @@ public record JobQuery(String scope, Set<String> topics, Set<String> states, Set
 
     /** Backwards-compatible shape for callers that predate grouping. */
     public JobQuery(String scope, Set<String> topics, Set<String> states, Set<String> rawStates,
-                    String vendor, String queue, String search, Instant from, Instant to, int limit,
+                    String queue, String search, Instant from, Instant to, int limit,
                     String cursor, String sort, String order, boolean includeDetails) {
-        this(scope, topics, states, rawStates, vendor, queue, search, from, to, limit, cursor, sort,
+        this(scope, topics, states, rawStates, queue, search, from, to, limit, cursor, sort,
                 order, includeDetails, null, null);
     }
 

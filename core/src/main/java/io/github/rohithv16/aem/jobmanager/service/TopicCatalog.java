@@ -7,12 +7,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Catalog of topics the console knows about: explicit mappings, vendor patterns and
+ * Catalog of topics the console knows about: explicit mappings and
  * runtime-discovered JobConsumer/JobExecutor registrations.
  */
 public interface TopicCatalog {
 
-    public record TopicEntry(String topic, String label, String vendorId, boolean configured) {
+    public record TopicEntry(String topic, String label, boolean configured) {
     }
 
     List<JobDtos.Topic> topics();
@@ -23,14 +23,12 @@ public interface TopicCatalog {
 
     String label(String topic);
 
-    String vendorId(String topic);
-
     boolean isCustom(String topic);
 
     /**
      * Whether this console is responsible for the topic at all: one of its own topics, or any topic
      * when OOTB operations are allowed. Scheduled jobs and quarantined failures for platform topics
-     * belong to AEM, not to this console, and listing them made a vendor console look like it owned
+     * belong to AEM, not to this console, and listing them made the console look like it owned
      * Sling's own housekeeping.
      */
     boolean isOperable(String topic);
@@ -39,13 +37,11 @@ public interface TopicCatalog {
 
     List<String> allCustomTopics();
 
-    Set<String> topicsForVendor(String vendorId);
-
     /**
      * Resolves the concrete topics a query should scan. With no filters this is every
      * configured/discovered custom topic; an empty result means "ask JobManager for all topics".
      */
-    List<String> resolveTopics(String scope, Set<String> requested, String vendorId);
+    List<String> resolveTopics(String scope, Set<String> requested);
 
     /**
      * F2.2: every topic a registered {@code JobConsumer} / {@code JobExecutor} claims to handle,

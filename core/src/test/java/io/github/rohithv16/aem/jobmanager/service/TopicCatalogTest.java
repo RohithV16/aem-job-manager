@@ -19,9 +19,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -35,14 +33,12 @@ class TopicCatalogTest {
 
     private TopicCatalog catalog;
     private JobManagerSettings settings;
-    private VendorRegistry vendors;
     private BundleContext bundleContext;
 
     @BeforeEach
     void setUp() throws Exception {
         catalog = new TopicCatalogImpl();
         settings = mock(JobManagerSettings.class);
-        vendors = mock(VendorRegistry.class);
         bundleContext = mock(BundleContext.class);
 
         when(settings.revision()).thenReturn(1L);
@@ -51,15 +47,13 @@ class TopicCatalogTest {
         when(settings.hiddenTopics()).thenReturn(Set.of());
         when(settings.dynamicDiscovery()).thenReturn(false);
         when(settings.allowOotbOperations()).thenReturn(false);
-        when(vendors.forTopic(any())).thenReturn(null);
 
         set("settings", settings);
-        set("vendorRegistry", vendors);
         set("bundleContext", bundleContext);
     }
 
     @Test
-    void mappingsAreParsedWithTheirLabelVendorAndDefaultsAndSortedByLabel() {
+    void mappingsAreParsedWithTheirLabelAndDefaultsAndSortedByLabel() {
         when(settings.topicMappings()).thenReturn(new String[] {
                 "com/acme/zeta|Zeta import|acme",
                 "com/acme/alpha",
@@ -76,12 +70,11 @@ class TopicCatalogTest {
                 "a blank mapping is skipped, a hidden one is not listed, and the list is by label");
         JobDtos.Topic zeta = topics.stream().filter(t -> "com/acme/zeta".equals(t.topic()))
                 .findFirst().orElseThrow();
-        assertEquals("Zeta import", zeta.label());
-        assertEquals("acme", zeta.vendorId());
+        assertEquals("Zeta import", zeta.label(),
+                "a legacy third segment is ignored and the label still applies");
         JobDtos.Topic alpha = topics.get(0);
         assertEquals(generatedLabel("com/acme/alpha"), alpha.label(),
                 "a mapping without a label gets the generated one");
-        assertNull(alpha.vendorId());
     }
 
     @Test
@@ -94,30 +87,14 @@ class TopicCatalogTest {
     }
 
     @Test
-    void aVendorIdComesFromTheEntryThenFromTheRegistry() {
-        when(settings.topicMappings()).thenReturn(new String[] {"com/acme/import|Import|acme"});
-        VendorRegistry.VendorDef other = new VendorRegistry.VendorDef("beta", "Beta",
-                List.of("com/other/*"), "", "", 0);
-        when(vendors.forTopic("com/other/job")).thenReturn(other);
-        catalog.topics();
-
-        assertEquals("acme", catalog.vendorId("com/acme/import"));
-        assertEquals("beta", catalog.vendorId("com/other/job"));
-        assertNull(catalog.vendorId("com/unknown/job"));
-    }
-
-    @Test
-    void isCustomAnswersNullEntriesPrefixesAndVendorPatterns() {
+    void isCustomAnswersNullEntriesAndPrefixes() {
         when(settings.topicMappings()).thenReturn(new String[] {"com/acme/import"});
         when(settings.topicPrefixes()).thenReturn(Set.of("com/acme/"));
-        VendorRegistry.VendorDef vendor = new VendorRegistry.VendorDef("beta", "Beta",
-                List.of("com/other/*"), "", "", 0);
-        when(vendors.forTopic("com/other/job")).thenReturn(vendor);
 
         assertFalse(catalog.isCustom(null), "a null topic belongs to nobody");
         assertTrue(catalog.isCustom("com/acme/import"), "a mapping is a custom topic");
         assertTrue(catalog.isCustom("com/acme/anything"), "a configured prefix is enough");
-        assertTrue(catalog.isCustom("com/other/job"), "a vendor pattern is enough");
+        assertFalse(catalog.isCustom("com/other/job"));
         assertFalse(catalog.isCustom("org/apache/sling/housekeeping"));
     }
 
@@ -141,40 +118,30 @@ class TopicCatalogTest {
     }
 
     @Test
-    void resolveTopicsHonoursExplicitTopicsThenVendorThenScope() {
-        when(settings.topicMappings()).thenReturn(new String[] {"com/acme/import|Import|acme"});
-        VendorRegistry.VendorDef vendor = new VendorRegistry.VendorDef("acme", "Acme",
-                List.of("com/acme/*"), "", "", 0);
-        when(vendors.forTopic("com/acme/import")).thenReturn(vendor);
+    void resolveTopicsHonoursExplicitTopicsThenScope() {
+        when(settings.topicMappings()).thenReturn(new String[] {"com/acme/import|Import"});
 
         assertEquals(List.of("requested/topic"),
-                catalog.resolveTopics("all", Set.of("requested/topic"), "acme"),
-                "an explicit topic list wins over the scope and the vendor");
-        assertEquals(List.of("com/acme/import"),
-                catalog.resolveTopics("all", Set.of(), "acme"),
-                "a vendor scope scans only that vendor's topics");
-        assertEquals(List.of(), catalog.resolveTopics("ootb", Set.of(), null));
-        assertEquals(List.of(), catalog.resolveTopics("all_system", Set.of(), null));
-        assertEquals(List.of(), catalog.resolveTopics("all", Set.of(), null));
-        assertEquals(List.of("com/acme/import"), catalog.resolveTopics("custom", Set.of(), null));
-        assertEquals(List.of("com/acme/import"), catalog.resolveTopics("", Set.of(), "  "),
-                "a blank vendor id is not a vendor scope, so the custom topics still apply");
+                catalog.resolveTopics("all", Set.of("requested/topic")),
+                "an explicit topic list wins over the scope");
+        assertEquals(List.of(), catalog.resolveTopics("ootb", Set.of()));
+        assertEquals(List.of(), catalog.resolveTopics("all_system", Set.of()));
+        assertEquals(List.of(), catalog.resolveTopics("all", Set.of()));
+        assertEquals(List.of("com/acme/import"), catalog.resolveTopics("custom", Set.of()));
+        assertEquals(List.of("com/acme/import"), catalog.resolveTopics("", Set.of()));
     }
 
     @Test
-    void labelVendorIdAndSnapshotRefreshAfterAConfigurationChange() {
-        when(settings.topicMappings()).thenReturn(new String[] { "com/acme/one|One|acme" });
+    void labelAndSnapshotRefreshAfterAConfigurationChange() {
+        when(settings.topicMappings()).thenReturn(new String[] { "com/acme/one|One" });
         assertEquals("One", catalog.label("com/acme/one"));
-        assertEquals("acme", catalog.vendorId("com/acme/one"));
         assertEquals(1, catalog.snapshot().size());
 
         when(settings.revision()).thenReturn(2L);
-        when(settings.topicMappings()).thenReturn(new String[] { "com/acme/two|Two|beta" });
+        when(settings.topicMappings()).thenReturn(new String[] { "com/acme/two|Two" });
 
         assertEquals("Two", catalog.label("com/acme/two"),
                 "label() must refresh the cached catalogue");
-        assertEquals("beta", catalog.vendorId("com/acme/two"),
-                "vendorId() must refresh the cached catalogue");
         assertEquals(1, catalog.snapshot().size());
         assertTrue(catalog.snapshot().containsKey("com/acme/two"),
                 "snapshot() must refresh the cached catalogue");
@@ -200,7 +167,7 @@ class TopicCatalogTest {
         List<String> topics = catalog.topics().stream().map(JobDtos.Topic::topic).toList();
 
         assertEquals(List.of("com/acme/import"), topics,
-                "a discovered handler is not this console's topic without a prefix or a vendor match");
+                "a discovered handler is not this console's topic without a matching prefix");
         assertFalse(catalog.isCustom("org/apache/sling/x"));
     }
 
@@ -306,25 +273,9 @@ class TopicCatalogTest {
     }
 
     @Test
-    void topicsForVendorReturnsOnlyThatVendorsEntries() {
-        when(settings.topicMappings()).thenReturn(new String[] {
-                "com/acme/a|A|acme", "com/other/b|B|beta", "com/plain/c|C"});
-        VendorRegistry.VendorDef acme = new VendorRegistry.VendorDef("acme", "Acme",
-                List.of("com/acme/*"), "", "", 0);
-        VendorRegistry.VendorDef beta = new VendorRegistry.VendorDef("beta", "Beta",
-                List.of("com/other/*"), "", "", 0);
-        when(vendors.forTopic("com/acme/a")).thenReturn(acme);
-        when(vendors.forTopic("com/other/b")).thenReturn(beta);
-
-        assertEquals(Set.of("com/acme/a"), catalog.topicsForVendor("acme"));
-        assertEquals(Set.of("com/other/b"), catalog.topicsForVendor("beta"));
-        assertTrue(catalog.topicsForVendor("nobody").isEmpty());
-    }
-
-    @Test
     void theTestOverridesReplaceTheBuiltCatalogueWithoutDiscovery() {
         catalog.overrideForTests(Map.of("com/acme/forced",
-                new TopicCatalog.TopicEntry("com/acme/forced", "Forced", null, true)));
+                new TopicCatalog.TopicEntry("com/acme/forced", "Forced", true)));
 
         assertEquals(1, catalog.snapshot().size());
         assertEquals("Forced", catalog.label("com/acme/forced"));

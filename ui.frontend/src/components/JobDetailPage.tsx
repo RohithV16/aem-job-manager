@@ -380,7 +380,6 @@ export function JobDetailPage({
                   Sling · {stateLabel(job.slingState)}
                 </span>
               ) : null}
-              {job.vendorId ? <span className="ajm-chip">{job.vendorId}</span> : null}
               <button
                 type="button"
                 className="ajm-jobdetail__id"

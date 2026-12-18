@@ -13,7 +13,6 @@ export type ColumnId =
   | 'sling'
   | 'job'
   | 'topic'
-  | 'vendor'
   | 'queue'
   | 'created'
   | 'duration'
@@ -40,8 +39,8 @@ export interface ColumnDef {
   conditional?: 'sling';
   /**
    * Available in the column picker but not shown by default. The default set has to fit a laptop
-   * table box (~1340 px at 1440 and ~1000 px at 1280) without forcing a horizontal scroll; vendor
-   * and retries are useful, not load-bearing, so they start hidden and the picker offers them.
+   * table box (~1340 px at 1440 and ~1000 px at 1280) without forcing a horizontal scroll; retries
+   * is useful, not load-bearing, so it starts hidden and the picker offers it.
    */
   optional?: boolean;
 }
@@ -54,7 +53,6 @@ export const COLUMNS: readonly ColumnDef[] = [
   { id: 'status', label: 'Status', width: 'minmax(100px, 116px)', required: true },
   { id: 'sling', label: 'Sling state', width: '104px', conditional: 'sling' },
   { id: 'topic', label: 'Topic', width: 'minmax(120px, 1fr)' },
-  { id: 'vendor', label: 'Vendor', width: '140px', optional: true },
   { id: 'queue', label: 'Queue', width: 'minmax(78px, 110px)' },
   { id: 'duration', label: 'Duration', width: 'minmax(72px, 88px)' },
   { id: 'retries', label: 'Retries', width: '84px', optional: true },

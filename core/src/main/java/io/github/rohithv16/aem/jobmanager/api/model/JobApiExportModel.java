@@ -143,7 +143,6 @@ public class JobApiExportModel {
 
     private JobQuery query() {
         String scope = param("scope", settings.defaultScope());
-        String vendor = param("vendor", null);
         String queue = param("queue", null);
         String search = param("q", "");
         String sort = param("sort", "created");
@@ -166,7 +165,7 @@ public class JobApiExportModel {
         if (from != null && to != null && to.isBefore(from)) {
             throw ApiException.badRequest("to must not be before from.");
         }
-        return new JobQuery(scope, topics, states, rawStates, vendor, queue, search,
+        return new JobQuery(scope, topics, states, rawStates, queue, search,
                 from, to,
                 effectiveLimit, cursor, sort, order, includeDetails, group, fingerprint);
     }

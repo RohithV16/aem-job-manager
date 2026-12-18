@@ -122,7 +122,7 @@ class DiagnosticsModelAemContextTest {
         when(queues.board()).thenReturn(new QueueHealthService.Board("2026-12-11T00:00:00Z", "PASS",
                 300_000L, 50, false, List.of(), List.of(), true, 5_000L, 180_000L, 12L));
         catalog = mock(TopicCatalog.class);
-        when(catalog.topics()).thenReturn(List.of(new JobDtos.Topic("com/acme/import", "Import", null)));
+        when(catalog.topics()).thenReturn(List.of(new JobDtos.Topic("com/acme/import", "Import")));
         when(catalog.handlersKnown()).thenReturn(true);
         deployment = mock(DeploymentProfileService.class);
         when(deployment.topology(any())).thenReturn(new DeploymentProfileService.Topology("aemaacs",

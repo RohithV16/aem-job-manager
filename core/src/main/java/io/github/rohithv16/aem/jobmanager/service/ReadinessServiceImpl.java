@@ -307,8 +307,8 @@ public class ReadinessServiceImpl implements ReadinessService {
             return Check.warn(PREFIXES_ID, PREFIXES_LABEL,
                     "No topic prefixes are configured, so the application-jobs scope (scope=custom) is "
                             + "empty and says so. Only scope=all lists jobs on this instance.",
-                    "Set topicPrefixes to your application's topic prefixes (or topicMappings/vendor "
-                            + "patterns) so \"Application jobs\" shows your work.");
+                    "Set topicPrefixes to your application's topic prefixes (or topicMappings) so "
+                            + "\"Application jobs\" shows your work.");
         }
         List<String> unmatched = new ArrayList<>();
         for (String prefix : configured) {

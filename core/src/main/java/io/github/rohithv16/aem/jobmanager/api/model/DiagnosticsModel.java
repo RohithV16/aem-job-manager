@@ -524,7 +524,7 @@ public class DiagnosticsModel {
             "allowOotbOperations", "requireReason", "managedGroups", "metricsEnabled",
             "metricsIntervalSeconds", "auditReadOperations", "auditExports",
             "queueBoardStaleAfterSeconds", "auditSinkTimeoutMs",
-            "vendorEnabled", "vendorSlaMinutes", "enableDynamicDiscovery", "defaultScope",
+            "enableDynamicDiscovery", "defaultScope",
             "environment.configured", "topology.profile", "tier.name", "sinks");
 
     private Map<String, Object> effectiveSettings(JobManagerSettings settings) {
@@ -544,8 +544,6 @@ public class DiagnosticsModel {
         body.put("auditSinkTimeoutMs", settings.auditSinkTimeoutMs());
         body.put("auditReadOperations", settings.auditReadOperations());
         body.put("auditExports", settings.auditExports());
-        body.put("vendorEnabled", settings.vendorEnabled());
-        body.put("vendorSlaMinutes", settings.vendorSlaMinutes());
         body.put("enableDynamicDiscovery", settings.dynamicDiscovery());
         body.put("defaultScope", settings.defaultScope());
         EnvironmentIdentity.Identity identity = environment.current();

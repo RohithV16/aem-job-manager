@@ -13,7 +13,6 @@ function job(over: Partial<Job> = {}): Job {
     id: '2026/12/11/job-import-1',
     topic: 'com/acme/payments/import',
     topicLabel: 'Payments Import',
-    vendorId: 'acme',
     state: 'FAILED',
     slingState: 'ERROR',
     created: '2026-12-11T09:00:00Z',
@@ -109,7 +108,6 @@ describe('the job header', () => {
     expect(topic).toHaveClass('ajm-jobdetail__topic');
     // The raw Sling state is shown only when it says something the bucket cannot.
     expect(screen.getByText('Sling · Error')).toBeInTheDocument();
-    expect(screen.getByText('acme')).toBeInTheDocument();
   });
 
   it('offers the lineage links and follows them inside the console', () => {

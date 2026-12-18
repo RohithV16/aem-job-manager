@@ -252,7 +252,7 @@ export function AboutView({ meta }: { meta: Meta }) {
         <section className="ajm-panel">
           <h2>API surface</h2>
           <ul className="ajm-api-list">
-            <li><code>GET …/jcr:content/api/meta.model.json</code><span>topics, vendor, capabilities, limits, topology, environment</span></li>
+            <li><code>GET …/jcr:content/api/meta.model.json</code><span>topics, capabilities, limits, topology, environment</span></li>
             <li><code>GET …/jcr:content/api/list.model.json</code><span>filtered list + summary + facets (Sling Models exporter)</span></li>
             <li><code>GET …/jcr:content/api/list.csv</code><span>the same view with owner, site and environment columns</span></li>
             <li><code>GET …/jcr:content/api/detail.model.json?id=</code><span>detail, phases, log, properties (Sling Models exporter)</span></li>

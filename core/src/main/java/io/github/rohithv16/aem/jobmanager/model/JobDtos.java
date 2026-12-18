@@ -11,11 +11,7 @@ public final class JobDtos {
     private JobDtos() {
     }
 
-    public record Topic(String topic, String label, String vendorId) {
-    }
-
-    public record Vendor(String id, String name, String owner, String contact, int slaMinutes,
-                         List<String> topicPatterns) {
+    public record Topic(String topic, String label) {
     }
 
     public record Phase(int number, String message, String detail, String status) {
@@ -24,7 +20,6 @@ public final class JobDtos {
     public record Job(String id,
                       String topic,
                       String topicLabel,
-                      String vendorId,
                       String state,
                       String slingState,
                       String created,
@@ -145,7 +140,6 @@ public final class JobDtos {
                                Summary summary,
                                Map<String, Map<String, String>> topicGroups,
                                List<Topic> topics,
-                               List<Vendor> vendors,
                                List<Map<String, Object>> topicStatistics,
                                Pagination pagination,
                                List<String> warnings,
@@ -168,11 +162,11 @@ public final class JobDtos {
         /** Additive-compatible form: a response written before notices existed. */
         public ListResponse(List<Job> jobs, Summary summary,
                             Map<String, Map<String, String>> topicGroups, List<Topic> topics,
-                            List<Vendor> vendors, List<Map<String, Object>> topicStatistics,
+                            List<Map<String, Object>> topicStatistics,
                             Pagination pagination, List<String> warnings, boolean partial,
                             List<String> validStates, Capabilities capabilities, String generatedAt,
                             List<Issue> issues, String group) {
-            this(jobs, summary, topicGroups, topics, vendors, topicStatistics, pagination, warnings,
+            this(jobs, summary, topicGroups, topics, topicStatistics, pagination, warnings,
                     partial, validStates, capabilities, generatedAt, issues, group, null,
                     Summary.empty());
         }
@@ -180,11 +174,11 @@ public final class JobDtos {
         /** Form used before per-state counts existed. */
         public ListResponse(List<Job> jobs, Summary summary,
                             Map<String, Map<String, String>> topicGroups, List<Topic> topics,
-                            List<Vendor> vendors, List<Map<String, Object>> topicStatistics,
+                            List<Map<String, Object>> topicStatistics,
                             Pagination pagination, List<String> warnings, boolean partial,
                             List<String> validStates, Capabilities capabilities, String generatedAt,
                             List<Issue> issues, String group, Notice notice) {
-            this(jobs, summary, topicGroups, topics, vendors, topicStatistics, pagination, warnings,
+            this(jobs, summary, topicGroups, topics, topicStatistics, pagination, warnings,
                     partial, validStates, capabilities, generatedAt, issues, group, notice,
                     Summary.empty());
         }

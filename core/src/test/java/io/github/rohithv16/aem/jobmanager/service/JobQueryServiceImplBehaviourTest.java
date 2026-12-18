@@ -49,7 +49,7 @@ class JobQueryServiceImplBehaviourTest {
     private JobQueryServiceImpl service;
     private JobManager jobManager;
     private TopicCatalog catalog;
-    private VendorRegistry vendors;
+
     private JobManagerSettings settings;
     private MetricsService metrics;
     private QueueInspector queues;
@@ -63,7 +63,6 @@ class JobQueryServiceImplBehaviourTest {
         service = new JobQueryServiceImpl();
         jobManager = mock(JobManager.class);
         catalog = mock(TopicCatalog.class);
-        vendors = mock(VendorRegistry.class);
         settings = mock(JobManagerSettings.class);
         metrics = mock(MetricsService.class);
         queues = mock(QueueInspector.class);
@@ -72,7 +71,6 @@ class JobQueryServiceImplBehaviourTest {
 
         inject("jobManager", jobManager);
         inject("catalog", catalog);
-        inject("vendors", vendors);
         inject("settings", settings);
         inject("metrics", metrics);
         inject("queueInspector", queues);
@@ -98,7 +96,6 @@ class JobQueryServiceImplBehaviourTest {
         when(catalog.isHidden(any())).thenReturn(false);
         when(catalog.topics()).thenReturn(List.of());
         when(catalog.customTopicMap()).thenReturn(Map.of());
-        when(vendors.list()).thenReturn(List.of());
         when(metrics.history(24)).thenReturn(List.of());
         when(jobManager.getTopicStatistics()).thenReturn(null);
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of());
@@ -116,7 +113,7 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals(403, assertThrows(ApiException.class,
                 () -> service.detail("job-1", none)).status());
         assertEquals(403, assertThrows(ApiException.class,
-                () -> service.statistics("all", Set.of(), null, none)).status());
+                () -> service.statistics("all", Set.of(), none)).status());
     }
 
     @Test
@@ -187,7 +184,7 @@ class JobQueryServiceImplBehaviourTest {
         when(jobManager.getTopicStatistics())
                 .thenReturn(java.util.Arrays.asList(null, nullTopic, oneTopic));
 
-        JobDtos.Stats stats = service.statistics("all", Set.of(), null, admin());
+        JobDtos.Stats stats = service.statistics("all", Set.of(), admin());
 
         assertTrue(stats.overall().isEmpty(), "no statistics is an empty block, not an NPE");
         assertEquals(1, stats.topics().size(), "a null row and a null topic are skipped");
@@ -197,14 +194,14 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     @Test
-    void statisticsSkipsTopicsOutsideTheRequestedScopeAndOutOfTheVendor() {
+    void statisticsSkipsTopicsOutsideTheRequestedScope() {
         org.apache.sling.event.jobs.TopicStatistics outOfScope =
                 mock(org.apache.sling.event.jobs.TopicStatistics.class);
         when(outOfScope.getTopic()).thenReturn("org/apache/sling/housekeeping");
         when(catalog.isCustom("org/apache/sling/housekeeping")).thenReturn(false);
         when(jobManager.getTopicStatistics()).thenReturn(List.of(outOfScope));
 
-        JobDtos.Stats stats = service.statistics("custom", Set.of(), null, admin());
+        JobDtos.Stats stats = service.statistics("custom", Set.of(), admin());
 
         assertEquals(0, stats.topics().size(), "scope=custom must not report platform topics");
     }
@@ -266,7 +263,7 @@ class JobQueryServiceImplBehaviourTest {
         // filter still offered only the application's configured topics, so those rows could not be
         // selected at all.
         when(catalog.topics()).thenReturn(List.of(
-                new JobDtos.Topic("com/acme/import", "Payments import", null)));
+                new JobDtos.Topic("com/acme/import", "Payments import")));
         when(catalog.label("ref-updater/delete")).thenReturn("Delete");
         Job platform = job("job-1", "ref-updater/delete", Job.JobState.SUCCEEDED, null);
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(platform));
@@ -285,17 +282,17 @@ class JobQueryServiceImplBehaviourTest {
     @Test
     void anApplicationScopeOffersOnlyTheApplicationTopics() {
         when(catalog.topics()).thenReturn(List.of(
-                new JobDtos.Topic("com/acme/import", "Payments import", "acme")));
-        when(catalog.resolveTopics(eq("vendor:acme"), any(), any()))
+                new JobDtos.Topic("com/acme/import", "Payments import")));
+        when(catalog.resolveTopics(eq("custom"), any()))
                 .thenReturn(List.of("com/acme/import"));
         Job own = job("job-1", "com/acme/import", Job.JobState.SUCCEEDED, null);
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(own));
 
-        JobDtos.ListResponse response = service.list(query("vendor:acme"), admin());
+        JobDtos.ListResponse response = service.list(query("custom"), admin());
 
         assertEquals(List.of("com/acme/import"),
                 response.topics().stream().map(JobDtos.Topic::topic).toList(),
-                "a vendor scope must not offer platform topics it is not scanning");
+                "a custom scope must not offer platform topics it is not scanning");
     }
 
     @Test
@@ -344,14 +341,13 @@ class JobQueryServiceImplBehaviourTest {
         Job givenUp = job("job-2", TOPIC, Job.JobState.GIVEN_UP, null);
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(stopped, givenUp));
 
-        JobQuery onlyFailed = new JobQuery("all", Set.of(), Set.of("FAILED"), Set.of(), null, null,
+        JobQuery onlyFailed = new JobQuery("all", Set.of(), Set.of("FAILED"), Set.of(), null,
                 "", null, null, 10, null, "created", "desc", false);
         JobDtos.ListResponse failed = service.list(onlyFailed, admin());
         assertEquals(1, failed.jobs().size());
         assertEquals("job-2", failed.jobs().get(0).id());
 
-        JobQuery onlyGivenUp = new JobQuery("all", Set.of(), Set.of("FAILED"), Set.of("GIVEN_UP"),
-                null, null, "", null, null, 10, null, "created", "desc", false);
+        JobQuery onlyGivenUp = new JobQuery("all", Set.of(), Set.of("FAILED"), Set.of("GIVEN_UP"), null, "", null, null, 10, null, "created", "desc", false);
         assertEquals(1, service.list(onlyGivenUp, admin()).jobs().size(),
                 "a raw state narrows the bucket to one Sling state");
     }
@@ -366,13 +362,13 @@ class JobQueryServiceImplBehaviourTest {
         when(jobManager.findJobs(any(), any(), anyLong(), any()))
                 .thenReturn(List.of(match, otherTopic, otherQueue));
 
-        JobQuery filtered = new JobQuery("all", Set.of(TOPIC), Set.of(), Set.of(), null, "queue", "",
+        JobQuery filtered = new JobQuery("all", Set.of(TOPIC), Set.of(), Set.of(), "queue", "",
                 null, null, 10, null, "created", "desc", false);
         JobDtos.ListResponse byQueue = service.list(filtered, admin());
         assertEquals(1, byQueue.jobs().size());
         assertEquals("job-1", byQueue.jobs().get(0).id());
 
-        JobQuery byTopicOnly = new JobQuery("all", Set.of(TOPIC), Set.of(), Set.of(), null, null, "",
+        JobQuery byTopicOnly = new JobQuery("all", Set.of(TOPIC), Set.of(), Set.of(), null, "",
                 null, null, 10, null, "created", "desc", false);
         assertEquals(2, service.list(byTopicOnly, admin()).jobs().size(),
                 "the topic filter keeps both queues and drops the other topic");
@@ -385,7 +381,7 @@ class JobQueryServiceImplBehaviourTest {
         Job other = job("job-2", TOPIC, Job.JobState.ERROR, null);
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(match, other));
 
-        JobQuery search = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "503",
+        JobQuery search = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "503",
                 null, null, 10, null, "created", "desc", false);
 
         JobDtos.ListResponse response = service.list(search, admin());
@@ -402,7 +398,7 @@ class JobQueryServiceImplBehaviourTest {
         when(jobManager.findJobs(any(), any(), anyLong(), any()))
                 .thenReturn(List.of(inside, before, undated));
 
-        JobQuery window = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "",
+        JobQuery window = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "",
                 Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-11T00:00:00Z"),
                 10, null, "created", "desc", false);
 
@@ -416,27 +412,13 @@ class JobQueryServiceImplBehaviourTest {
     // --- scope ----------------------------------------------------------------------------------
 
     @Test
-    void aVendorScopeWithNoMappedTopicsIsEmptyAndSaysWhy() {
-        when(catalog.resolveTopics(any(), any(), any())).thenReturn(List.of());
+    void everyScopeSpellingNormalizesToOneOfTheKnownScopes() {
+        when(catalog.resolveTopics(any(), any())).thenReturn(List.of());
 
-        JobDtos.ListResponse response = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), "acme", null, "", null, null, 10,
-                        null, "created", "desc", false), admin());
-
-        assertEquals(0, response.jobs().size());
-        assertFalse(response.partial(), "an empty mapping is a configuration fact, not a failure");
-        assertTrue(response.warnings().get(0).contains("No topics are mapped to vendor acme"),
-                response.warnings().toString());
-    }
-
-    @Test
-    void everyScopeSpellingNormalizesToOneOfTheFourKnownScopes() {
-        when(catalog.resolveTopics(any(), any(), any())).thenReturn(List.of());
-
-        for (String scope : List.of("system", "ootb", "ALL", "all_system", "vendor", "custom",
-                "site:site-a", "vendor:acme")) {
+        for (String scope : List.of("system", "ootb", "ALL", "all_system", "custom",
+                "site:site-a")) {
             JobDtos.ListResponse response = service.list(
-                    new JobQuery(scope, Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
+                    new JobQuery(scope, Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
                             null, "created", "desc", false), admin());
             assertNotNull(response, scope + " must normalize instead of failing");
         }
@@ -452,26 +434,11 @@ class JobQueryServiceImplBehaviourTest {
         when(ownership.forTopic(eq("com/acme/payroll"), anyBoolean())).thenReturn(null);
 
         JobDtos.ListResponse response = service.list(
-                new JobQuery("site:site-a", Set.of(), Set.of(), Set.of(), null, null, "", null, null,
+                new JobQuery("site:site-a", Set.of(), Set.of(), Set.of(), null, "", null, null,
                         10, null, "created", "desc", false), admin());
 
         assertEquals(1, response.jobs().size(), "a topic nobody owns is not this site's job");
         assertEquals("job-1", response.jobs().get(0).id());
-    }
-
-    @Test
-    void aVendorPrefixedScopeBecomesAVendorQueryWithTheIdSplitOut() {
-        when(catalog.resolveTopics(eq("vendor"), any(), eq("acme"))).thenReturn(List.of(TOPIC));
-        when(catalog.vendorId(TOPIC)).thenReturn("acme");
-        Job job = job("job-1", TOPIC, Job.JobState.ERROR, null);
-        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(job));
-
-        JobDtos.ListResponse response = service.list(
-                new JobQuery("vendor:acme", Set.of(), Set.of(), Set.of(), null, null, "", null, null,
-                        10, null, "created", "desc", false), admin());
-
-        assertEquals(1, response.jobs().size());
-        assertTrue(response.vendors().isEmpty());
     }
 
     // --- grouping -------------------------------------------------------------------------------
@@ -485,7 +452,7 @@ class JobQueryServiceImplBehaviourTest {
                 .thenReturn(List.of(first, second, succeeded));
 
         JobDtos.ListResponse response = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
                         null, "created", "desc", false, "fingerprint", null), admin());
 
         assertEquals(1, response.issues().size(), "two identical failures are one issue");
@@ -506,7 +473,7 @@ class JobQueryServiceImplBehaviourTest {
                 .of(TOPIC, "queue", "boom");
 
         JobDtos.ListResponse response = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
                         null, "created", "desc", false, "fingerprint", fingerprint), admin());
 
         assertEquals(1, response.jobs().size());
@@ -524,7 +491,7 @@ class JobQueryServiceImplBehaviourTest {
                 job("job-3", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-03T00:00:00Z")),
                 job("job-4", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-04T00:00:00Z")));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
-        JobQuery firstPage = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "",
+        JobQuery firstPage = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "",
                 null, null, 2, null, "created", "desc", false);
         // First page desc is job-4, job-3; the cursor names job-4 (the last returned when limit=1)
         // or job-3 for limit=2. Use job-4 with limit=2 so the next page is job-3, job-2 and hasMore.
@@ -532,7 +499,7 @@ class JobQueryServiceImplBehaviourTest {
                 Long.toString(Instant.parse("2026-12-04T00:00:00Z").toEpochMilli()), "job-4");
 
         JobDtos.ListResponse response = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 2,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 2,
                         cursor, "created", "desc", false), admin());
 
         assertFalse(response.pagination().cursorExpired());
@@ -552,12 +519,12 @@ class JobQueryServiceImplBehaviourTest {
                 job("job-1", TOPIC, Job.JobState.ERROR, null),
                 job("job-2", TOPIC, Job.JobState.ERROR, null));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
-        JobQuery other = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "different",
+        JobQuery other = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "different",
                 null, null, 2, null, "created", "desc", false);
         String cursor = CursorCodec.encode(other, "1", "job-2");
 
         JobDtos.ListResponse response = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 2,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 2,
                         cursor, "created", "desc", false), admin());
 
         assertTrue(response.pagination().cursorExpired(),
@@ -576,10 +543,10 @@ class JobQueryServiceImplBehaviourTest {
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(first, second));
 
         JobDtos.ListResponse descending = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
                         null, "duration", "desc", false), admin());
         JobDtos.ListResponse ascending = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
                         null, "duration", "asc", false), admin());
 
         assertEquals(List.of("job-b", "job-a"),
@@ -601,7 +568,7 @@ class JobQueryServiceImplBehaviourTest {
                 List.of(failedOld, succeededNew, activeOld, queued, activeNew));
 
         JobDtos.ListResponse response = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
                         null, "state", "asc", false), admin());
 
         assertEquals(List.of("job-active-new", "job-active-old", "job-queued", "job-succeeded-new",
@@ -619,7 +586,7 @@ class JobQueryServiceImplBehaviourTest {
 
         for (String sort : List.of("topic", "state", "started", "finished", "created", "queue")) {
             JobDtos.ListResponse response = service.list(
-                    new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
+                    new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
                             null, sort, "desc", false), admin());
             assertEquals(1, response.jobs().size(), sort);
         }
@@ -663,7 +630,7 @@ class JobQueryServiceImplBehaviourTest {
     void theCacheIsClearedRatherThanGrowingWithoutBound() {
         when(settings.queryCacheSeconds()).thenReturn(60);
         for (int index = 0; index < 70; index++) {
-            service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null,
+            service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
                     "search-" + index, null, null, 1, null, "created", "desc", false), admin());
         }
         long before = countFindJobs();
@@ -731,12 +698,12 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     private static JobQuery query(String scope) {
-        return new JobQuery(scope, Set.of(), Set.of(), Set.of(), null, null, "", null, null, 10,
+        return new JobQuery(scope, Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
                 null, "created", "desc", false);
     }
 
     private static JobQuery queryWithStates(String scope, Set<String> states) {
-        return new JobQuery(scope, Set.of(), states, Set.of(), null, null, "", null, null, 10,
+        return new JobQuery(scope, Set.of(), states, Set.of(), null, "", null, null, 10,
                 null, "created", "desc", false);
     }
 
@@ -790,7 +757,7 @@ class JobQueryServiceImplBehaviourTest {
         when(live.getLastFinishedJobTime()).thenReturn(12L);
         when(jobManager.getStatistics()).thenReturn(live);
 
-        JobDtos.Stats stats = service.statistics(null, Set.of(), null, admin());
+        JobDtos.Stats stats = service.statistics(null, Set.of(), admin());
 
         assertEquals(8L, stats.overall().get("jobs"));
         assertEquals(5L, stats.overall().get("failed"));
@@ -838,14 +805,14 @@ class JobQueryServiceImplBehaviourTest {
                 job("job-1", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-01T00:00:00Z")),
                 job("job-3", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-03T00:00:00Z")));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
-        JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null,
+        JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null,
                 null, 5, null, "created", "desc", false);
         // In descending order the 12-02 cursor sits between job-3 (newer) and job-1 (older).
         String deletedRowCursor = CursorCodec.encode(query,
                 Long.toString(Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()), "job-gone");
 
         JobDtos.ListResponse response = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 5,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 5,
                         deletedRowCursor, "created", "desc", false), admin());
 
         assertFalse(response.jobs().stream().anyMatch(row -> "job-3".equals(row.id())),
@@ -861,13 +828,13 @@ class JobQueryServiceImplBehaviourTest {
                 job("job-b", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-02T00:00:00Z")),
                 job("job-a", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-02T00:00:00Z")));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
-        JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null,
+        JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null,
                 null, 5, null, "created", "desc", false);
         String cursor = CursorCodec.encode(query,
                 Long.toString(Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()), "job-b");
 
         JobDtos.ListResponse response = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 5,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 5,
                         cursor, "created", "desc", false), admin());
 
         assertEquals(List.of("job-a"),
@@ -880,14 +847,14 @@ class JobQueryServiceImplBehaviourTest {
         List<Job> jobs = List.of(
                 job("job-1", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-01T00:00:00Z")));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
-        JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null,
+        JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null,
                 null, 5, null, "created", "desc", false);
         String lateCursor = CursorCodec.encode(query,
                 // In descending order a key older than every row is past the end of the window.
                 Long.toString(Instant.parse("2020-01-01T00:00:00Z").toEpochMilli()), "job-9");
 
         JobDtos.ListResponse response = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 5,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 5,
                         lateCursor, "created", "desc", false), admin());
 
         assertEquals(0, response.jobs().size());
@@ -906,7 +873,7 @@ class JobQueryServiceImplBehaviourTest {
                 .thenReturn(List.of(first, second, third));
 
         JobDtos.ListResponse response = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 1,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 1,
                         null, "created", "desc", false, "fingerprint", null), admin());
 
         assertEquals(3, response.issues().size());
@@ -986,7 +953,7 @@ class JobQueryServiceImplBehaviourTest {
         JobDtos.Capabilities scoped = new JobDtos.Capabilities("viewer", true, false, false,
                 false, false, false, false, false, false, List.of("com/payments/"));
 
-        JobDtos.Stats stats = service.statistics("all", Set.of(), null, scoped);
+        JobDtos.Stats stats = service.statistics("all", Set.of(), scoped);
 
         Map<String, Object> overall = stats.overall();
         assertEquals("filtered", overall.get("scope"));
@@ -1007,11 +974,11 @@ class JobQueryServiceImplBehaviourTest {
     void aScopedViewerNeverSeesInstanceWideMetricsHistory() {
         when(metrics.history(24)).thenReturn(List.of(Map.of("t", 1L, "active", 99L)));
 
-        JobDtos.Stats scopedStats = service.statistics("all", Set.of(), null, scoped());
+        JobDtos.Stats scopedStats = service.statistics("all", Set.of(), scoped());
         assertTrue(scopedStats.history().isEmpty(),
                 "instance-wide snapshot history cannot be narrowed to the caller's topic scope");
 
-        JobDtos.Stats adminStats = service.statistics("all", Set.of(), null, admin());
+        JobDtos.Stats adminStats = service.statistics("all", Set.of(), admin());
         assertEquals(1, adminStats.history().size(),
                 "an unrestricted caller keeps the unfiltered history");
     }
@@ -1019,9 +986,9 @@ class JobQueryServiceImplBehaviourTest {
     @Test
     void aScopedViewerIsNeverOfferedOutOfScopeTopicsInEmptyResponses() {
         when(catalog.topics()).thenReturn(List.of(
-                new JobDtos.Topic("com/payments/import", "Payments", null),
-                new JobDtos.Topic("com/hr/import", "HR", null)));
-        when(catalog.resolveTopics(any(), any(), any())).thenReturn(List.of());
+                new JobDtos.Topic("com/payments/import", "Payments"),
+                new JobDtos.Topic("com/hr/import", "HR")));
+        when(catalog.resolveTopics(any(), any())).thenReturn(List.of());
         JobDtos.Capabilities scoped = scoped();
 
         JobDtos.ListResponse custom = service.list(query("custom"), scoped);
@@ -1029,14 +996,6 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals(List.of("com/payments/import"),
                 custom.topics().stream().map(JobDtos.Topic::topic).toList(),
                 "an empty custom response must not offer another team's topics");
-
-        JobDtos.ListResponse vendor = service.list(
-                new JobQuery("vendor", Set.of(), Set.of(), Set.of(), "acme", null, "", null, null,
-                        10, null, "created", "desc", false), scoped);
-
-        assertEquals(List.of("com/payments/import"),
-                vendor.topics().stream().map(JobDtos.Topic::topic).toList(),
-                "an empty vendor response must not offer another team's topics");
     }
 
     @Test
@@ -1085,7 +1044,7 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals("com/payments/import", response.topicStatistics().get(0).get("topic"));
         assertTrue(response.topics().stream().allMatch(topic -> topic.topic().startsWith("com/payments/")));
 
-        JobDtos.Stats stats = service.statistics("all", Set.of(), null, scoped);
+        JobDtos.Stats stats = service.statistics("all", Set.of(), scoped);
         assertEquals(1, stats.topics().size());
         assertEquals("com/payments/import", stats.topics().get(0).get("topic"));
 
@@ -1105,13 +1064,13 @@ class JobQueryServiceImplBehaviourTest {
         when(job.getProperty("apiToken")).thenReturn("tok-abc-123");
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(job));
 
-        assertEquals(0, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null,
+        assertEquals(0, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
                 "supersecret", null, null, 10, null, "created", "desc", false), admin())
                 .jobs().size(), "the raw message secret must not be searchable");
-        assertEquals(0, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null,
+        assertEquals(0, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
                 "tok-abc-123", null, null, 10, null, "created", "desc", false), admin())
                 .jobs().size(), "a redacted property value must not be searchable");
-        assertEquals(1, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null,
+        assertEquals(1, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
                 "password", null, null, 10, null, "created", "desc", false), admin())
                 .jobs().size(), "the redacted placeholder/name remains searchable");
     }
@@ -1126,14 +1085,14 @@ class JobQueryServiceImplBehaviourTest {
         when(jobManager.findJobs(any(), any(), anyLong(), any()))
                 .thenReturn(List.of(first, second, third));
 
-        JobQuery page1Query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "",
+        JobQuery page1Query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "",
                 null, null, 1, null, "created", "desc", false, "fingerprint", null);
         JobDtos.ListResponse page1 = service.list(page1Query, admin());
         assertEquals(3, page1.issues().size());
         assertNotNull(page1.pagination().nextCursorToken());
 
         JobDtos.ListResponse page2 = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 1,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 1,
                         page1.pagination().nextCursorToken(), "created", "desc", false,
                         "fingerprint", null), admin());
 
@@ -1146,7 +1105,7 @@ class JobQueryServiceImplBehaviourTest {
                 "the second page must show the next issue sample, not repeat the first");
 
         JobDtos.ListResponse page3 = service.list(
-                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, null, "", null, null, 1,
+                new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 1,
                         page2.pagination().nextCursorToken(), "created", "desc", false,
                         "fingerprint", null), admin());
         assertFalse(page3.pagination().hasMore());

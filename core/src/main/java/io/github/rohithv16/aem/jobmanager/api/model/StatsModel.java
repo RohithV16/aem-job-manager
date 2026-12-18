@@ -57,7 +57,6 @@ public class StatsModel {
             JobDtos.Stats stats = queryService.statistics(
                     ApiSupport.param(request, "scope", context.settings().defaultScope()),
                     ApiParams.values(request, "topic"),
-                    ApiSupport.param(request, "vendor", null),
                     capabilities);
             response.setStatus(200);
             data = Json.MAPPER.convertValue(stats, new TypeReference<Map<String, Object>>() { });

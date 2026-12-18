@@ -83,7 +83,7 @@ describe('route contract', () => {
       view: 'triage',
       filters: {
         ...defaultFilters,
-        scope: 'vendor:acme',
+        scope: 'ootb',
         topics: ['com/acme/a'],
         states: ['FAILED'],
         q: 'import',
