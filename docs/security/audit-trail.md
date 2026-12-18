@@ -37,7 +37,7 @@ when `auditReadOperations` is on. An `AuditEvent` carries:
 | `metadata` | Request id, elevation id, impersonation identities, ticket, per-transport facts |
 | `created` | Epoch millis; the day bucket is derived from it |
 
-The environment stamp (`environmentId`, `regionId`, tier) is merged in by the service, so a row is
+The environment stamp (`environmentLabel`, tier) is merged in by the service, so a row is
 self-describing when it is exported.
 
 ## The store

@@ -90,8 +90,8 @@ Returns everything the shell needs before its first query:
   "readOnlyMode": false,
   "runModes": "author,dev",
   "environment": {
-    "id": "prod-eu", "region": "eu", "label": "Prod EU",
-    "configured": true, "unresolved": false, "detail": "environment Prod EU in eu"
+    "label": "Prod EU",
+    "configured": true, "unresolved": false, "detail": "environment Prod EU"
   },
   "topology": {
     "profile": "sdk", "tier": "author", "mutableApps": true, "selfServiceConfig": true,
@@ -109,7 +109,7 @@ Returns everything the shell needs before its first query:
 }
 ```
 
-`environment` (F5.3) is the identity stamp used in the header, every audit row and the audit/job
+`environment` (F5.3) is the label stamp used in the header, every audit row and the audit/job
 CSV `environment` column (the audit CSV's file name also carries a sanitised stamp). `unresolved:
 true` means a `$[env:...]` placeholder survived substitution: it is a configuration error, the
 console shows a banner and the readiness doctor reports a FAIL. It is never rendered as an
@@ -132,16 +132,16 @@ UI.
 `allowedActions` and every write. A viewer therefore receives `"stop": false` even when read-only
 mode is off. Do not recompute it from `capabilities` and the configuration.
 
-`relay` (F8.11) reports which outbound transports are configured and enabled: `slack`, `teams`
-and `email`, plus `emailDefault: true` naming the channel an operator should configure first.
-It also reports the event-class switches `notifyFailures`, `notifyOperations` and
-`notifySuccesses`, the validated `successCron`/`successCronValid`, and `emailAttachLogs`.
-It never returns a webhook URL, a recipient address or a credential — a webhook path carries the
-token. `enabled` is the master switch; a transport is only used when it is individually configured
-and its checkbox is on. Failure notifications are immediate with redacted `.txt` logs attached for
-all email recipients, write operations are immediate with actor user id and job details, and
-successes are batched on the configured cron digest. Delivery is asynchronous and one-way: the
-response to a write never waits for it, and no inbound chat endpoint exists. See
+`relay` (F8.11) reports which outbound transports are configured: `slack`, `teams` and `email`,
+plus `emailDefault: true` naming the channel an operator should configure first. It also reports
+the event-class switches `notifyFailures`, `notifyOperations` and `notifySuccesses`, and the
+validated `successCron`/`successCronValid`. It never returns a webhook URL, a recipient address or
+a credential — a webhook path carries the token. `enabled` is the master switch; a transport is
+enabled only by its own configuration (recipients or a valid webhook URL) — there are no channel
+checkboxes. Failure notifications are immediate with redacted `.txt` logs attached for all email
+recipients and a fixed 10-line chat excerpt, write operations are immediate with actor user id and
+job details, and successes are batched on the configured cron digest. Delivery is asynchronous and
+one-way: the response to a write never waits for it, and no inbound chat endpoint exists. See
 [notifications.md](../operations/notifications.md).
 
 `Cache-Control: no-store, private`.
@@ -159,7 +159,7 @@ Monitor on `status` (or the HTTP code); the payload carries
 {
   "status": "UP", "version": "1.0.0", "instanceId": "fb85589d-...",
   "jobManagerAvailable": true, "uptimeMs": 2587141,
-  "environment": { "id": "prod-eu", "region": "eu", "label": "Prod EU",
+  "environment": { "label": "Prod EU",
                    "configured": true, "unresolved": false, "detail": "..." },
   "topology": { "profile": "sdk", "tier": "author", "...": "..." },
   "tier": "author",
@@ -576,7 +576,7 @@ Answers "why was this refused" from the **real** gate: the verdict is produced b
   "subject": { "user": "admin", "role": "admin", "grantedBy": "the built-in admin user (not a group membership)",
                "paths": [], "capabilities": { }, "note": "…" },
   "context": { "tier": "author", "readOnlyMode": true, "writable": false,
-               "elevationActive": false, "ims": { "enforced": false },
+               "elevationActive": false,
                "impersonating": false, "effectiveUser": "admin", "authenticatedAs": "admin" },
   "verdict": { "allowed": false, "reason": "READ_ONLY",
                "failingCheck": "readOnlyMode (and no live elevation)",

@@ -7,7 +7,7 @@ import org.osgi.service.component.annotations.Reference;
 /**
  * F5.3: the identity of the environment the console describes.
  *
- * <p>The id is what makes two runs distinguishable — in the header, in {@code /meta}, in every
+ * <p>The label is what makes two runs distinguishable — in the header, in {@code /meta}, in every
  * audit row and in the CSV header. A literal {@code $[env:...]} placeholder is not a label: it
  * means the deployment variable was never substituted, so it is reported as
  * {@code unresolved} and the shell shows a banner instead of quietly printing the placeholder
@@ -21,7 +21,6 @@ public class EnvironmentIdentityImpl implements EnvironmentIdentity {
 
     @Override
     public Identity current() {
-        return EnvironmentIdentity.of(settings.environmentId(), settings.regionId(),
-                settings.environmentLabel());
+        return EnvironmentIdentity.of(settings.environmentLabel());
     }
 }

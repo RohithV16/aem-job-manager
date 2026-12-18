@@ -56,9 +56,8 @@ something is a vulnerability.
   neither read nor write the audit tree, and the read user is denied every write.
 - **Impersonation is recorded, not hidden.** AEM's IMS handler may forward an impersonator claim
   (`x-ims-impersonator`); every audit row then records `authenticatedAs`, `effectiveUser` and an
-  `actor` of `<impersonator> as <effectiveUser>`. `blockWritesWhileImpersonating` (OSGi; annotation
-  default `false`, but the shipped `config.author` configuration sets it to `true`) makes an
-  impersonated session read-only.
+  `actor` of `<impersonator> as <effectiveUser>`. A present `sling.sudo` cookie (or the
+  impersonator header) always makes the session read-only — there is no OSGi override.
 - **Elevation is time-boxed and attributed.** An administrator can lift `readOnlyMode` with
   `POST …/api/elevation` for a bounded window (minimum 5 minutes, ceiling fixed at 120 minutes in
   this build — `maxElevationMinutes` is not an OSGi setting). The request requires a reason and an
@@ -102,16 +101,11 @@ a login redirect or a `401`/`403`; a `2xx` means the API is being served anonymo
 behind IMS, a VPN or egress rules cannot prove anything about the edge, which is why the console has
 no probe of its own.
 
-**IMS header trust is opt-in and off by default.** `allowedImsOrg` (with optional
-`allowedEmailDomains`) binds the console to an IMS organisation claim when set: a mismatched claim is
-`403 IMS_ORG_DENIED` and a missing claim is `403 IMS_CLAIM_MISSING`. `allowImsBypass` is a fixed
-`false` in this build (it is not an OSGi setting), so there is no bypass switch. `allowedImsOrg` is
-empty by default, which means the binding is **not enforced**. The claim is read from the fixed
-request headers (`x-ims-org`, `x-ims-email`, `x-ims-impersonator` — the header names are constants,
-not configuration); that is only sound when your edge strips client-supplied copies of those
-headers. A request that reaches AEM directly can set them. Leave the binding off where you cannot
-guarantee the edge behaviour, and do not treat it as authentication — AEM's own authentication is
-the control.
+**Impersonator header trust.** The impersonator claim is read from the fixed request header
+`x-ims-impersonator` (the header name is a constant, not configuration); that is only sound when
+your edge strips client-supplied copies of `x-ims-*` headers. A request that reaches AEM directly
+can set it. Impersonation mode is also triggered by the `sling.sudo` cookie. Do not treat either
+as authentication — AEM's own authentication is the control.
 
 **A viewer can read job payloads.** The detail view and exporters expose job properties to anyone
 with the viewer role. Do not put credentials or personal data in Sling job properties, or extend
@@ -137,8 +131,7 @@ with the viewer role. Do not put credentials or personal data in Sling job prope
   shipped state, reported as a readiness FAIL on the About tab, not a vulnerability.
 - A console that is reachable anonymously because the dispatcher was not configured — that is the
   deployment issue above.
-- Header spoofing when `allowedImsOrg` is empty (the binding is off) or when you run AEM without an
-  edge that strips the headers.
+- Header spoofing of `x-ims-impersonator` when you run AEM without an edge that strips the header.
 - Anything requiring write access to the JCR repository: a principal who can write
   `/var/aem-job-manager/audit` directly can edit an audit row, and `docs/security/access-control.md` says so.
 - Findings from a scanner that has no AEM session and no console role.

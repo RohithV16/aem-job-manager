@@ -155,7 +155,7 @@ class ConsoleContextTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         ElevationService elevation = mock(ElevationService.class);
         EnvironmentIdentity identity = mock(EnvironmentIdentity.class);
-        when(identity.current()).thenReturn(EnvironmentIdentity.of("prod", "us-east-1", "author"));
+        when(identity.current()).thenReturn(EnvironmentIdentity.of("author"));
         inject(context, "auditService", audit);
         inject(context, "settings", settings);
         inject(context, "elevation", elevation);
@@ -164,7 +164,7 @@ class ConsoleContextTest {
         assertTrue(context.record(event));
         assertSame(settings, context.settings());
         assertSame(elevation, context.elevation());
-        assertEquals("us-east-1", context.environment().region());
+        assertEquals("author", context.environment().label());
     }
 
     private static void inject(Object target, String field, Object value) throws Exception {

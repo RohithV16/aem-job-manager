@@ -70,8 +70,7 @@ class ViewsServletAemContextTest {
         // The audit path stamps the environment and tier on every row, so the context has to answer
         // them; a null here would be swallowed by ApiSupport.record and silently drop the event.
         when(console.environment()).thenReturn(
-                io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of(
-                        "prod", "eu", "Production"));
+                io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of("Production"));
         when(console.tierName()).thenReturn("author");
 
         context.registerService(ConsoleContext.class, console);

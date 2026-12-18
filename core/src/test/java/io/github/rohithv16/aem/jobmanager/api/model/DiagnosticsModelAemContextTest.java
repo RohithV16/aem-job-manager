@@ -112,7 +112,7 @@ class DiagnosticsModelAemContextTest {
         when(console.capabilities(any())).thenReturn(admin());
         when(console.tierName()).thenReturn("author");
         when(console.elevation()).thenReturn(mock(ElevationService.class));
-        when(console.environment()).thenReturn(EnvironmentIdentity.of("prod", "eu", "Production"));
+        when(console.environment()).thenReturn(EnvironmentIdentity.of("Production"));
 
         metrics = mock(ConsoleMetrics.class);
         health = mock(ConsoleHealthService.class);
@@ -687,7 +687,7 @@ class DiagnosticsModelAemContextTest {
         return new EnvironmentIdentityImpl() {
             @Override
             public Identity current() {
-                return EnvironmentIdentity.of("prod", "eu", "Production");
+                return EnvironmentIdentity.of("Production");
             }
         };
     }

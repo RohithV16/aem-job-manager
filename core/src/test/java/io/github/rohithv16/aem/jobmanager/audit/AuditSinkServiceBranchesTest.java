@@ -255,7 +255,7 @@ class AuditSinkServiceBranchesTest {
 
     private static SinkRecord record() {
         return SinkRecord.of(AuditEvent.of("STOP", "admin", "admin", "job-1", "com/acme/import",
-                "OK", "Stopped."), "author", "eu-west");
+                "OK", "Stopped."), "author");
     }
 
     private static void inject(Object target, String field, Object value) {

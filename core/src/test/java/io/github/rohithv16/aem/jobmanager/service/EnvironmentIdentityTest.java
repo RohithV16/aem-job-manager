@@ -13,32 +13,32 @@ class EnvironmentIdentityTest {
     @Test
     void unresolvedPlaceholderIsReportedNotPrinted() {
         EnvironmentIdentity.Identity identity =
-                EnvironmentIdentity.of("$[env:AJM_ENVIRONMENT_ID]", "", "");
+                EnvironmentIdentity.of("$[env:AJM_ENVIRONMENT_LABEL]");
         assertTrue(identity.unresolved());
         assertTrue(identity.detail().contains("still literal"));
-        assertTrue(identity.detail().contains("$[env:AJM_ENVIRONMENT_ID]"));
+        assertTrue(identity.detail().contains("$[env:AJM_ENVIRONMENT_LABEL]"));
     }
 
     @Test
     void placeholderInsideALabelIsAlsoUnresolved() {
-        assertTrue(EnvironmentIdentity.of("prod-eu", "eu", "Prod $[env:REGION]").unresolved());
+        assertTrue(EnvironmentIdentity.of("Prod $[env:REGION]").unresolved());
     }
 
     @Test
     void aResolvedValueIsConfiguredAndNotUnresolved() {
-        EnvironmentIdentity.Identity identity = EnvironmentIdentity.of("prod-eu", "eu", "");
+        EnvironmentIdentity.Identity identity = EnvironmentIdentity.of("  Production EU  ");
         assertTrue(identity.configured());
         assertFalse(identity.unresolved());
-        assertEquals("prod-eu", identity.id());
-        assertEquals("prod-eu", identity.label(), "the label falls back to the id");
+        assertEquals("Production EU", identity.label());
+        assertTrue(identity.detail().contains("Production EU"));
     }
 
     @Test
     void emptyIsValidAndSaysSo() {
-        EnvironmentIdentity.Identity identity = EnvironmentIdentity.of("", "", "");
+        EnvironmentIdentity.Identity identity = EnvironmentIdentity.of("");
         assertFalse(identity.configured());
         assertFalse(identity.unresolved());
-        assertTrue(identity.detail().contains("No environment id"));
+        assertTrue(identity.detail().contains("No environment label"));
     }
 
     @Test
@@ -52,27 +52,15 @@ class EnvironmentIdentityTest {
 
     @Test
     void stampDistinguishesUnresolvedFromConfiguredAndUnconfigured() {
-        assertEquals("unresolved", EnvironmentIdentity.of("$[env:ID]", "", "").stamp());
-        assertEquals("prod-eu", EnvironmentIdentity.of("prod-eu", "eu", "").stamp());
-        assertEquals("unconfigured", EnvironmentIdentity.of("", "", "").stamp());
+        assertEquals("unresolved", EnvironmentIdentity.of("$[env:ID]").stamp());
+        assertEquals("prod-eu", EnvironmentIdentity.of("prod-eu").stamp());
+        assertEquals("unconfigured", EnvironmentIdentity.of("").stamp());
     }
 
     @Test
-    void nullValuesAreTreatedAsEmptyAndRegionlessDetailHasNoSuffix() {
-        EnvironmentIdentity.Identity empty = EnvironmentIdentity.of(null, null, null);
+    void nullValuesAreTreatedAsEmpty() {
+        EnvironmentIdentity.Identity empty = EnvironmentIdentity.of(null);
         assertFalse(empty.configured());
-        assertTrue(empty.detail().contains("No environment id"));
-
-        EnvironmentIdentity.Identity idOnly = EnvironmentIdentity.of("prod-eu", "", "");
-        assertFalse(idOnly.detail().contains(" in "));
-        assertEquals("prod-eu", idOnly.stamp());
-    }
-
-    @Test
-    void aPlaceholderInTheRegionIsReported() {
-        EnvironmentIdentity.Identity identity =
-                EnvironmentIdentity.of("", "$[env:REGION]", "");
-        assertTrue(identity.unresolved());
-        assertTrue(identity.detail().contains("$[env:REGION]"));
+        assertTrue(empty.detail().contains("No environment label"));
     }
 }

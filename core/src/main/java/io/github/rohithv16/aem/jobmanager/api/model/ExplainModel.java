@@ -134,13 +134,10 @@ public class ExplainModel {
             contextBody.put("allowElevation", settings.allowElevation());
             contextBody.put("elevationActive", elevated);
             contextBody.put("writable", capabilities.writable());
-            contextBody.put("ims", Identity.bindingReport(identity,
-                    settings));
             contextBody.put("impersonating", identity.impersonating());
             contextBody.put("effectiveUser", identity.effectiveUser());
             contextBody.put("authenticatedAs", identity.authenticatedAs());
-            contextBody.put("writeBlockedWhileImpersonating",
-                    settings.blockWritesWhileImpersonating() && identity.impersonating());
+            contextBody.put("writeBlockedWhileImpersonating", identity.impersonating());
 
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("generatedAt", Instant.now().toString());

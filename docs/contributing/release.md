@@ -19,7 +19,7 @@ client library. Maven Central and GitHub Releases are the only consumption chann
 
 ## Versioning
 
-- `main` carries a `-SNAPSHOT` development version (currently `1.1.0-SNAPSHOT`) that is never
+- `main` carries a `-SNAPSHOT` development version (currently `2.0.0-SNAPSHOT`) that is never
   published by itself.
 - Release versions are immutable tags: `v1.0.0`, `v1.0.1`, `v1.1.0`.
 - The `bump` input moves the **last released tag**, not the POM: after `v1.0.0`, `patch` → `1.0.1`,
@@ -249,7 +249,7 @@ Limits worth stating in a release note:
   running instance and a browser. A green reactor does not prove the deployed UI rendered.
 - **Quarantine lives in its own tree** (`/var/aem-job-manager/quarantine/<fingerprint>/<jobId>`),
   created and granted to the write service user by repoinit.
-- **IMS claims are trusted from headers.** The org/email binding is sound only when the edge strips
-  client-supplied `x-ims-*` copies; with the shipped empty `allowedImsOrg`, no binding is enforced.
+- **Impersonation claims are trusted from headers.** `x-ims-impersonator` is only sound when the edge strips
+  client-supplied `x-ims-*` copies.
 - **The live dispatcher check is external.** The console cannot probe its own public URL; verify the
   deny fragment from outside AEM as described in [docs/dispatcher/README.md](../dispatcher/README.md).

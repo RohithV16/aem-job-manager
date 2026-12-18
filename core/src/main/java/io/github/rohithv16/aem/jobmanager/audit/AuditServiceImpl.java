@@ -96,7 +96,7 @@ public class AuditServiceImpl implements AuditService {
         event = withEnvironment(event);
         AuditSinkService fanout = sinks;
         boolean jcrEnabled = fanout == null || fanout.jcrEnabled();
-        SinkRecord sinkRecord = SinkRecord.of(event, tier(event), settings.regionId());
+        SinkRecord sinkRecord = SinkRecord.of(event, tier(event));
         if (!jcrEnabled) {
             // Sink-only deployment: the sink acknowledgement is the only record there is.
             boolean acknowledged = fanout != null && fanout.deliver(sinkRecord);

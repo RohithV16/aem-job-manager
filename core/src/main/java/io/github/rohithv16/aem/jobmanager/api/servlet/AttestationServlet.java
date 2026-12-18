@@ -291,11 +291,6 @@ public class AttestationServlet extends ApiServlet {
         values.put("allowOotbOperations", Boolean.toString(settings.allowOotbOperations()));
         values.put("requireReason", Boolean.toString(settings.requireReason()));
         values.put("auditRetentionDays", Integer.toString(settings.auditRetentionDays()));
-        values.put("allowedImsOrg", settings.allowedImsOrg());
-        values.put("allowedEmailDomains",
-                String.join(",", new java.util.TreeSet<>(settings.allowedEmailDomains())));
-        values.put("blockWritesWhileImpersonating",
-                Boolean.toString(settings.blockWritesWhileImpersonating()));
         values.put("adminGroups", String.join(",", settings.adminGroups()));
         values.put("operatorGroups", String.join(",", settings.operatorGroups()));
         values.put("viewerGroups", String.join(",", settings.viewerGroups()));

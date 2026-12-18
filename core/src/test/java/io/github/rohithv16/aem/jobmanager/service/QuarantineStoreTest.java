@@ -73,8 +73,6 @@ class QuarantineStoreTest {
         when(settings.writeSubservice()).thenReturn("write");
         when(settings.quarantineRetentionDays()).thenReturn(14);
         when(settings.quarantineMaxMegabytes()).thenReturn(64);
-        when(settings.quarantinePath()).thenReturn(BASE);
-        when(settings.idempotencyPath()).thenReturn("/var/aem-job-manager/requests");
 
         jobManager = mock(JobManager.class);
         catalog = mock(TopicCatalog.class);

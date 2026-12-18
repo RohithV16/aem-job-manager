@@ -79,7 +79,6 @@ class AuditServiceImplTest {
         when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
 
         JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.regionId()).thenReturn("eu-west");
         when(settings.auditSubservice()).thenReturn("aem-job-manager-audit");
         when(settings.retentionSubservice()).thenReturn("aem-job-manager-retention");
         when(settings.auditSinks()).thenReturn(Set.of("jcr", "logger", "webhook"));

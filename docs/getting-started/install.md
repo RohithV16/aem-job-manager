@@ -52,7 +52,7 @@ groups**.
    [`docs/dispatcher/ajm_filters.any`](../dispatcher/ajm_filters.any) into your dispatcher
    configuration and `$include` it **before** `default_filters.any`. See
    [dispatcher/README.md](../dispatcher/README.md) for ordering and the external verification check.
-6. **Optional:** set `environmentId` / `regionId` / `environmentLabel` per environment, add `logger`
+6. **Optional:** set `environmentLabel` per environment, add `logger`
    to `auditSinks` for SIEM forwarding, and configure `relayEmailRecipients` (or Slack/Teams
    webhooks) for write notifications. See [configuration.md](./configuration.md).
 

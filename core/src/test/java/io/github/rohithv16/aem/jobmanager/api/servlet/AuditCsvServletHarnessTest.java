@@ -44,7 +44,7 @@ class AuditCsvServletHarnessTest {
         when(settings.maxExportRows()).thenReturn(5_000);
         when(settings.auditExports()).thenReturn(true);
         EnvironmentIdentity identity = mock(EnvironmentIdentity.class);
-        EnvironmentIdentity.Identity stamp = EnvironmentIdentity.of("prod", "us-east-1", "author");
+        EnvironmentIdentity.Identity stamp = EnvironmentIdentity.of("author");
         when(identity.current()).thenReturn(stamp);
 
         console = mock(ConsoleContext.class);

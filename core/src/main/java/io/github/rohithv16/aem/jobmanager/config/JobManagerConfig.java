@@ -8,12 +8,12 @@ import org.osgi.service.metatype.annotations.ObjectClassDefinition;
  * Main OSGi configuration for the AEM Job Manager console.
  *
  * <p>Only enterprise-specific settings (RBAC groups, topic scope, environment identity,
- * compliance retention, IMS binding, and outbound integrations) are exposed here; internal
+ * compliance retention, impersonation, and outbound integrations) are exposed here; internal
  * plumbing, buffer sizes, and query guardrails use fixed defaults in {@link JobManagerSettings}.</p>
  */
 @ObjectClassDefinition(
         name = "AEM Job Manager",
-        description = "Permissions, topic scope, safety policy, audit retention, IMS binding and "
+        description = "Permissions, topic scope, safety policy, audit retention, impersonation and "
                 + "outbound integrations for the Jobs console."
 )
 public @interface JobManagerConfig {
@@ -94,21 +94,9 @@ public @interface JobManagerConfig {
     // --- Environment Identity -------------------------------------------------------------------
 
     @AttributeDefinition(
-            name = "Environment id",
-            description = "Stable id of this environment, used in /meta, audit rows and the CSV header. "
-                    + "Supports the AEM $[env:NAME] placeholder."
-    )
-    String environmentId() default "";
-
-    @AttributeDefinition(
-            name = "Region id",
-            description = "Region or data-center id, shown next to the environment id."
-    )
-    String regionId() default "";
-
-    @AttributeDefinition(
             name = "Environment label",
-            description = "Human-readable label (for example Production EU). Falls back to the environment id."
+            description = "Human-readable label (for example Production EU), used in /meta, audit rows "
+                    + "and the CSV header. Supports the AEM $[env:NAME] placeholder."
     )
     String environmentLabel() default "";
 
@@ -167,46 +155,11 @@ public @interface JobManagerConfig {
     int quarantineRetentionDays() default 14;
 
     @AttributeDefinition(
-            name = "Quarantine store path",
-            description = "Absolute JCR path under which quarantined failures are stored. The "
-                    + "service user must have read and write permission on this path."
-    )
-    String quarantinePath() default "/var/aem-job-manager/quarantine";
-
-    @AttributeDefinition(
-            name = "Idempotency store path",
-            description = "Absolute JCR path for redrive idempotency records. The service user "
-                    + "must have read and write permission on this path."
-    )
-    String idempotencyPath() default "/var/aem-job-manager/requests";
-
-    @AttributeDefinition(
             name = "Audit successful reads",
             description = "Record a LIST/VIEW event for every successful list and detail read. Off by default.",
             type = AttributeType.BOOLEAN
     )
     boolean auditReadOperations() default false;
-
-    // --- IMS & Identity Binding -----------------------------------------------------------------
-
-    @AttributeDefinition(
-            name = "Allowed IMS org",
-            description = "When set, a request whose IMS organisation claim does not match is refused (403)."
-    )
-    String allowedImsOrg() default "";
-
-    @AttributeDefinition(
-            name = "Allowed email domains",
-            description = "Optional allowlist of IMS email domains (for example acme.com)."
-    )
-    String[] allowedEmailDomains() default {};
-
-    @AttributeDefinition(
-            name = "Block writes while impersonating",
-            description = "When true, an impersonated session may read but may not run any write action.",
-            type = AttributeType.BOOLEAN
-    )
-    boolean blockWritesWhileImpersonating() default false;
 
     // --- External Sinks & Outbound Notifications ------------------------------------------------
 
@@ -223,7 +176,7 @@ public @interface JobManagerConfig {
             description = "Master switch for outbound notifications. On by default: failures and "
                     + "write operations are immediate, successful jobs are a cron-batched digest. "
                     + "Email is the default channel (set recipients below); Slack and Teams are used "
-                    + "only when their webhook URL is set and their checkbox is on.",
+                    + "only when their webhook URL is set.",
             type = AttributeType.BOOLEAN
     )
     boolean relayEnabled() default true;
@@ -256,30 +209,6 @@ public @interface JobManagerConfig {
             type = AttributeType.STRING
     )
     String relayConsoleUrl() default "";
-
-    @AttributeDefinition(
-            name = "Send email notifications",
-            description = "Checkbox: send email through the Day CQ Mail Service. Requires configured "
-                    + "recipients and an available mail service. Defaults to on.",
-            type = AttributeType.BOOLEAN
-    )
-    boolean relayEmailEnabled() default true;
-
-    @AttributeDefinition(
-            name = "Send Slack notifications",
-            description = "Checkbox: send Slack messages when relaySlackWebhookUrl is configured. "
-                    + "Defaults to on; an empty or invalid URL disables the transport regardless.",
-            type = AttributeType.BOOLEAN
-    )
-    boolean relaySlackEnabled() default true;
-
-    @AttributeDefinition(
-            name = "Send Teams notifications",
-            description = "Checkbox: send Teams messages when relayTeamsWebhookUrl is configured. "
-                    + "Defaults to on; an empty or invalid URL disables the transport regardless.",
-            type = AttributeType.BOOLEAN
-    )
-    boolean relayTeamsEnabled() default true;
 
     @AttributeDefinition(
             name = "Notify about failures",
@@ -315,20 +244,4 @@ public @interface JobManagerConfig {
             type = AttributeType.STRING
     )
     String relaySuccessCron() default "";
-
-    @AttributeDefinition(
-            name = "Attach .txt logs to failure emails",
-            description = "Attach a redacted .txt file containing stack trace, log tail and properties "
-                    + "to every recipient of a failure email. Defaults to on.",
-            type = AttributeType.BOOLEAN
-    )
-    boolean relayEmailAttachLogs() default true;
-
-    @AttributeDefinition(
-            name = "Inline log lines in chat notifications",
-            description = "Maximum redacted log excerpt lines included inline in Slack/Teams failure "
-                    + "messages (webhooks cannot upload files). 0 disables the inline excerpt.",
-            type = AttributeType.INTEGER
-    )
-    int relayChatInlineLogLines() default 10;
 }

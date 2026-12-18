@@ -146,13 +146,13 @@ export function AdminView({ meta, savedViews }: { meta: Meta; savedViews?: Admin
             <dd className="ajm-mono">{meta.runModes || '—'}</dd>
             <dt>Environment</dt>
             <dd
-              data-environment={environment?.configured ? environment.label || environment.id : undefined}
+              data-environment={environment?.configured ? environment.label : undefined}
               data-environment-unresolved={environment?.unresolved ? 'true' : undefined}
             >
               {environment?.unresolved
                 ? `environment unresolved${environment.detail ? ` · ${environment.detail}` : ''}`
                 : environment?.configured
-                  ? `${environment.label || environment.id}${environment.region ? ` · ${environment.region}` : ''}`
+                  ? environment.label
                   : 'not configured'}
             </dd>
             <dt>Tier</dt>

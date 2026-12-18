@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 /**
  * F5.3: the identity of the environment the console describes.
  *
- * <p>The id is what makes two runs distinguishable — in the header, in {@code /meta}, in every
+ * <p>The label is what makes two runs distinguishable — in the header, in {@code /meta}, in every
  * audit row and in the CSV header. A literal {@code $[env:...]} placeholder is not a label: it
  * means the deployment variable was never substituted, so it is reported as
  * {@code unresolved} and the shell shows a banner instead of quietly printing the placeholder
@@ -18,17 +18,15 @@ public interface EnvironmentIdentity {
     Pattern PLACEHOLDER = Pattern.compile("\\$\\[env:[^\\]]{1,200}]");
 
     /**
-     * @param configured   an id or label was actually set (empty is a valid "not configured")
+     * @param configured   a label was actually set (empty is a valid "not configured")
      * @param unresolved   a placeholder survived substitution
      */
-    record Identity(String id, String region, String label, boolean configured,
-                    boolean unresolved, String detail) {
+    record Identity(String label, boolean configured, boolean unresolved, String detail) {
 
         /**
          * The single environment stamp every audit row and export carries. A literal placeholder
          * is {@code unresolved}, an unconfigured instance is {@code unconfigured}, and a real
-         * environment is its label (which falls back from the id) so a label-only install still
-         * stamps something an operator can recognise.
+         * environment is its label.
          */
         public String stamp() {
             if (unresolved) {
@@ -41,36 +39,24 @@ public interface EnvironmentIdentity {
     Identity current();
 
     /** Pure, so placeholder detection can be unit-tested without OSGi. */
-    static Identity of(String environmentId, String regionId, String environmentLabel) {
-        String id = trim(environmentId);
-        String region = trim(regionId);
+    static Identity of(String environmentLabel) {
         String label = trim(environmentLabel);
-        boolean unresolved = isPlaceholder(id) || isPlaceholder(region) || isPlaceholder(label);
-        boolean configured = !id.isEmpty() || !label.isEmpty();
-        String display = !label.isEmpty() ? label : (!id.isEmpty() ? id : "");
+        boolean unresolved = isPlaceholder(label);
+        boolean configured = !label.isEmpty();
         String detail;
         if (unresolved) {
-            detail = "An environment placeholder is still literal: " + firstPlaceholder(id, region, label)
+            detail = "An environment placeholder is still literal: " + label
                     + ". Set the deployment variable or the configuration value.";
         } else if (!configured) {
-            detail = "No environment id is configured; the instance is identified by its Sling id only.";
+            detail = "No environment label is configured; the instance is identified by its Sling id only.";
         } else {
-            detail = "environment " + display + (region.isEmpty() ? "" : " in " + region);
+            detail = "environment " + label;
         }
-        return new Identity(id, region, display, configured, unresolved, detail);
+        return new Identity(label, configured, unresolved, detail);
     }
 
     static boolean isPlaceholder(String value) {
         return value != null && PLACEHOLDER.matcher(value).find();
-    }
-
-    private static String firstPlaceholder(String... values) {
-        for (String value : values) {
-            if (isPlaceholder(value)) {
-                return value;
-            }
-        }
-        return "";
     }
 
     private static String trim(String value) {

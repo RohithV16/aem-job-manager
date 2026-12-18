@@ -58,8 +58,6 @@ public class JobManagerSettings {
     private volatile boolean managedGroups;
     private volatile boolean topicPrefixesAbsent;
     private volatile boolean ootbOperationsAbsent;
-    private volatile String environmentId = "";
-    private volatile String regionId = "";
     private volatile String environmentLabel = "";
     private volatile String topologyOverride = "";
     private volatile boolean readOnlyMode = true;
@@ -73,8 +71,6 @@ public class JobManagerSettings {
     private volatile int quarantineRetentionDays = 14;
     private volatile int quarantineMaxMegabytes = 64;
     private volatile int requestRetentionHours = 24;
-    private volatile String quarantinePath = "";
-    private volatile String idempotencyPath = "";
     private volatile boolean allowOotbOperations;
     private volatile boolean requireReason = true;
     private volatile int minReasonLength = 3;
@@ -108,13 +104,7 @@ public class JobManagerSettings {
     private volatile String writeSubservice = "aem-job-manager-write";
     private volatile String auditSubservice = "aem-job-manager-audit";
     private volatile String retentionSubservice = "aem-job-manager-retention";
-    private volatile String allowedImsOrg = "";
-    private final AtomicReference<Set<String>> allowedEmailDomains = new AtomicReference<>(Set.of());
-    private volatile boolean allowImsBypass;
-    private volatile String imsOrgHeader = "x-ims-org";
-    private volatile String imsEmailHeader = "x-ims-email";
     private volatile String impersonatorHeader = "x-ims-impersonator";
-    private volatile boolean blockWritesWhileImpersonating;
     // F8.11: outbound notifications. On by default; email is the default channel, and the Slack
     // and Teams URLs are opt-in OSGi properties. Recipients and URLs are never echoed by status().
     private volatile boolean relayEnabled = true;
@@ -122,16 +112,11 @@ public class JobManagerSettings {
     private volatile String relayTeamsWebhookUrl = "";
     private final AtomicReference<List<String>> relayEmailRecipients = new AtomicReference<>(List.of());
     private volatile String relayConsoleUrl = "";
-    private volatile boolean relayEmailEnabled = true;
-    private volatile boolean relaySlackEnabled = true;
-    private volatile boolean relayTeamsEnabled = true;
     private volatile boolean relayNotifyFailures = true;
     private volatile boolean relayNotifyOperations = true;
     private volatile boolean relayNotifySuccesses;
     private volatile String relaySuccessCron = "";
     private volatile boolean relaySuccessCronValid = true;
-    private volatile boolean relayEmailAttachLogs = true;
-    private volatile int relayChatInlineLogLines = 10;
     private volatile int relayTimeoutMs = 3000;
     private volatile int relayMaxPerInterval = 30;
     private volatile int relayIntervalSeconds = 3600;
@@ -156,14 +141,10 @@ public class JobManagerSettings {
         topicPrefixesAbsent = properties != null && !properties.containsKey("topicPrefixes");
         ootbOperationsAbsent = properties != null && !properties.containsKey("allowOotbOperations");
         warnOnMissingUpgradeKeys();
-        environmentId = trim(config.environmentId());
-        regionId = trim(config.regionId());
         environmentLabel = trim(config.environmentLabel());
         readOnlyMode = config.readOnlyMode();
         allowRerun = config.allowRerun();
         quarantineRetentionDays = Math.max(1, config.quarantineRetentionDays());
-        quarantinePath = trim(config.quarantinePath());
-        idempotencyPath = trim(config.idempotencyPath());
         allowOotbOperations = config.allowOotbOperations();
         auditRetentionDays = Math.max(MIN_AUDIT_RETENTION_DAYS, config.auditRetentionDays());
         auditReadOperations = config.auditReadOperations();
@@ -171,17 +152,11 @@ public class JobManagerSettings {
         elevationTicketPatternRaw = trim(config.elevationTicketPattern());
         elevationTicketPattern.set(ticketPattern(elevationTicketPatternRaw));
         auditSinks.set(set(config.auditSinks()));
-        allowedImsOrg = trim(config.allowedImsOrg());
-        allowedEmailDomains.set(set(config.allowedEmailDomains()));
-        blockWritesWhileImpersonating = config.blockWritesWhileImpersonating();
         relayEnabled = config.relayEnabled();
         relaySlackWebhookUrl = trim(config.relaySlackWebhookUrl());
         relayTeamsWebhookUrl = trim(config.relayTeamsWebhookUrl());
         relayEmailRecipients.set(List.copyOf(set(config.relayEmailRecipients())));
         relayConsoleUrl = trim(config.relayConsoleUrl());
-        relayEmailEnabled = config.relayEmailEnabled();
-        relaySlackEnabled = config.relaySlackEnabled();
-        relayTeamsEnabled = config.relayTeamsEnabled();
         relayNotifyFailures = config.relayNotifyFailures();
         relayNotifyOperations = config.relayNotifyOperations();
         relayNotifySuccesses = config.relayNotifySuccesses();
@@ -191,8 +166,6 @@ public class JobManagerSettings {
             LOG.warn("AEM Job Manager: relaySuccessCron ('{}') is not a valid 6 or 7 field cron "
                     + "expression; the success digest is not scheduled until it is fixed.", relaySuccessCron);
         }
-        relayEmailAttachLogs = config.relayEmailAttachLogs();
-        relayChatInlineLogLines = Math.max(0, config.relayChatInlineLogLines());
         warnOnPlaceholders();
         revision.incrementAndGet();
     }
@@ -202,19 +175,10 @@ public class JobManagerSettings {
      * substituted. Say so once, at activation, instead of printing the placeholder as a label.
      */
     private void warnOnPlaceholders() {
-        StringBuilder unresolved = new StringBuilder();
-        for (String value : new String[] { environmentId, regionId, environmentLabel }) {
-            if (io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.isPlaceholder(value)) {
-                if (!unresolved.isEmpty()) {
-                    unresolved.append(", ");
-                }
-                unresolved.append(value);
-            }
-        }
-        if (!unresolved.isEmpty()) {
-            LOG.warn("AEM Job Manager: environment identity placeholders were not substituted: {}. "
+        if (io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.isPlaceholder(environmentLabel)) {
+            LOG.warn("AEM Job Manager: environment identity placeholder was not substituted: {}. "
                     + "Set the deployment variable or the configuration value; the console reports "
-                    + "environment.unresolved=true until this is fixed.", unresolved);
+                    + "environment.unresolved=true until this is fixed.", environmentLabel);
         }
     }
 
@@ -539,8 +503,6 @@ public class JobManagerSettings {
     public boolean topicPrefixesAbsent() { return topicPrefixesAbsent; }
     /** H3: true when the PID did not set {@code allowOotbOperations}; the historical default stays. */
     public boolean ootbOperationsAbsent() { return ootbOperationsAbsent; }
-    public String environmentId() { return environmentId; }
-    public String regionId() { return regionId; }
     public String environmentLabel() { return environmentLabel; }
     public String topologyOverride() { return topologyOverride; }
     public boolean readOnlyMode() { return readOnlyMode; }
@@ -554,8 +516,6 @@ public class JobManagerSettings {
     public int quarantineRetentionDays() { return quarantineRetentionDays; }
     public int quarantineMaxMegabytes() { return quarantineMaxMegabytes; }
     public int requestRetentionHours() { return requestRetentionHours; }
-    public String quarantinePath() { return quarantinePath; }
-    public String idempotencyPath() { return idempotencyPath; }
     public boolean allowOotbOperations() { return allowOotbOperations; }
     public boolean requireReason() { return requireReason; }
     public int minReasonLength() { return minReasonLength; }
@@ -587,28 +547,17 @@ public class JobManagerSettings {
     public String writeSubservice() { return writeSubservice; }
     public String auditSubservice() { return auditSubservice; }
     public String retentionSubservice() { return retentionSubservice; }
-    public String allowedImsOrg() { return allowedImsOrg; }
-    public Set<String> allowedEmailDomains() { return allowedEmailDomains.get(); }
-    public boolean allowImsBypass() { return allowImsBypass; }
-    public String imsOrgHeader() { return imsOrgHeader; }
-    public String imsEmailHeader() { return imsEmailHeader; }
     public String impersonatorHeader() { return impersonatorHeader; }
-    public boolean blockWritesWhileImpersonating() { return blockWritesWhileImpersonating; }
     public boolean relayEnabled() { return relayEnabled; }
     public String relaySlackWebhookUrl() { return relaySlackWebhookUrl; }
     public String relayTeamsWebhookUrl() { return relayTeamsWebhookUrl; }
     public List<String> relayEmailRecipients() { return relayEmailRecipients.get(); }
     public String relayConsoleUrl() { return relayConsoleUrl; }
-    public boolean relayEmailEnabled() { return relayEmailEnabled; }
-    public boolean relaySlackEnabled() { return relaySlackEnabled; }
-    public boolean relayTeamsEnabled() { return relayTeamsEnabled; }
     public boolean relayNotifyFailures() { return relayNotifyFailures; }
     public boolean relayNotifyOperations() { return relayNotifyOperations; }
     public boolean relayNotifySuccesses() { return relayNotifySuccesses; }
     public String relaySuccessCron() { return relaySuccessCron; }
     public boolean relaySuccessCronValid() { return relaySuccessCronValid; }
-    public boolean relayEmailAttachLogs() { return relayEmailAttachLogs; }
-    public int relayChatInlineLogLines() { return relayChatInlineLogLines; }
     public int relayTimeoutMs() { return relayTimeoutMs; }
     public int relayMaxPerInterval() { return relayMaxPerInterval; }
     public int relayIntervalSeconds() { return relayIntervalSeconds; }

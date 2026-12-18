@@ -55,21 +55,17 @@ All of it is OSGi configuration on the single **AEM Job Manager** configuration 
 | Property | Default | Meaning |
 | --- | --- | --- |
 | `relayEnabled` | `true` | Master switch |
-| `relayEmailEnabled` | `true` | Checkbox: send email; needs recipients and a working Day CQ Mail Service |
-| `relaySlackEnabled` | `true` | Checkbox: send Slack when a valid webhook URL is configured |
-| `relayTeamsEnabled` | `true` | Checkbox: send Teams when a valid webhook URL is configured |
-| `relayEmailRecipients` | `[]` | Recipients for every class; failure emails attach the `.txt` log to all of them |
-| `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; empty disables Slack |
-| `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; empty disables Teams |
+| `relayEmailRecipients` | `[]` | Recipients for every class; any non-empty list enables email and failure emails attach the `.txt` log to all of them |
+| `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; a valid non-empty URL enables Slack |
+| `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; a valid non-empty URL enables Teams |
 | `relayConsoleUrl` | `""` | Absolute console URL used in the "Open:" line; when blank the link is omitted from notifications and readiness shows a `WARN` |
 | `relayNotifyFailures` | `true` | Immediate failure notifications |
 | `relayNotifyOperations` | `true` | Immediate write-operation notifications |
 | `relayNotifySuccesses` | `false` | Enable the cron success digest |
 | `relaySuccessCron` | `""` | Quartz/Sling cron for the digest (6 or 7 fields, instance timezone). Empty means no schedule; the digest is only scheduled when this is set and valid |
-| `relayEmailAttachLogs` | `true` | Attach the redacted `.txt` log to failure emails |
-| `relayChatInlineLogLines` | `10` | Inline redacted log lines in Slack/Teams failure messages (`0` disables) |
 
-Email needs no webhook: it goes through the platform's Day CQ Mail Service
+There are no channel checkboxes: setting recipients or a valid webhook URL enables that transport,
+and empty configuration disables it. Email needs no webhook: it goes through the platform's Day CQ Mail Service
 (`MessageGatewayService`, `MultiPartEmail` gateway), so the From address and SMTP connection are
 that service's configuration. If the mail service is absent, email fails independently and the
 other transports still deliver.
@@ -105,10 +101,10 @@ request id, reason and each job outcome's states and messages. Hidden topics and
 console's operable scope do not generate failure notifications.
 
 Every value is redacted with `JobMapper.redactText` and capped (256 KB with an explicit
-`...[truncated]` marker). `relayEmailAttachLogs=true` attaches the file to **all** email
-recipients. Slack/Teams webhooks cannot upload files, so chat receives a short redacted inline
-excerpt (`relayChatInlineLogLines`) and the console link. Slack file upload would require a bot
-token transport and is not part of the webhook path.
+`...[truncated]` marker). Failure notifications always attach the file to **all** email recipients;
+write-operation and success-digest emails never carry an attachment. Slack/Teams webhooks cannot
+upload files, so chat receives a fixed 10-line redacted inline excerpt and the console link. Slack
+file upload would require a bot token transport and is not part of the webhook path.
 
 ## Success digest (cron)
 
@@ -191,10 +187,8 @@ transport in the audit metadata.
 ```json
 { "enabled": true, "slackConfigured": false, "teamsConfigured": true,
   "emailConfigured": true, "emailDefault": true, "emailRecipients": 2,
-  "slackEnabled": true, "teamsEnabled": true, "emailEnabled": true,
   "notifyFailures": true, "notifyOperations": true, "notifySuccesses": false,
   "successCron": "0 0 8 * * ?", "successCronValid": true,
-  "emailAttachLogs": true, "chatInlineLogLines": 10,
   "posted": 12, "refused": 0, "failed": 1,
   "sentSlack": 0, "sentTeams": 11, "sentEmail": 12,
   "queued": 0, "cap": 30, "remaining": 18, "failureRemaining": 29,
@@ -208,7 +202,8 @@ transport in the audit metadata.
 - Only **HTTPS** URLs are delivered. `http://127.0.0.1` and `http://localhost` are accepted for local
   testing; anything else logs one warning and disables that transport.
 - A value that still looks like an unresolved placeholder (`$[…`) counts as **not configured**.
-- A channel checkbox off disables that transport even when its URL/recipients are configured.
+- An empty webhook URL or recipient list disables that transport; a valid URL/recipient list
+  enables it without a separate switch.
 - An empty recipient list is not an error: it just means email is off.
 - `relaySuccessCron` must be non-blank and a valid 6 or 7 field cron for the digest to be
   scheduled; blank or invalid fails closed and readiness reports `FAIL` when the digest is enabled.
@@ -217,7 +212,7 @@ transport in the audit metadata.
 
 | Symptom | Cause | Where to look |
 | --- | --- | --- |
-| `slackConfigured: false` with a URL set | Not HTTPS, unresolved `$[secret:…]`, or `relaySlackEnabled` off | Author log, one warning per write path |
+| `slackConfigured: false` with a URL set | Not HTTPS, unresolved `$[secret:…]`, or empty URL | Author log, one warning per write path |
 | `lastOutcome: FAILED`, `sentEmail: 0` | Day CQ Mail Service missing or misconfigured | The mail service's own config; the relay audits "The Day CQ Mail Service is not available" |
 | Notifications stop for operations after ~30/hour | `CAP_REACHED` — the rolling cap; failures have their own budget (`failureRemaining`) | `remaining` in the status row |
 | No success digest | `relayNotifySuccesses` false, invalid cron (readiness `FAIL`), no new succeeded jobs, or cursor not advanced because the batch was not queued | Status row and author log |

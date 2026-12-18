@@ -68,6 +68,8 @@ public class QuarantineServiceImpl implements QuarantineService {
     private static final String UNKNOWN = "unknown";
     private static final String STORE_UNAVAILABLE = "The quarantine store is not available.";
     private static final String RECORD_NOT_FOUND = "The quarantine record does not exist.";
+    private static final String QUARANTINE_PATH = "/var/aem-job-manager/quarantine";
+    private static final String IDEMPOTENCY_PATH = "/var/aem-job-manager/requests";
 
     public static final int MAX_MESSAGE_BYTES = 1024;
     static final int MAX_PROPERTY_BYTES = 32 * 1024;
@@ -1080,11 +1082,11 @@ public class QuarantineServiceImpl implements QuarantineService {
     // --- plumbing -------------------------------------------------------------------------------
 
     private String quarantinePath() {
-        return settings.quarantinePath();
+        return QUARANTINE_PATH;
     }
 
     private String idempotencyPath() {
-        return settings.idempotencyPath();
+        return IDEMPOTENCY_PATH;
     }
 
     private Resource ensurePath(ResourceResolver resolver, String path) throws Exception {

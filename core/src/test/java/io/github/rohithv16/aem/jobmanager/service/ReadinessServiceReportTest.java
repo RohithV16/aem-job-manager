@@ -53,7 +53,7 @@ class ReadinessServiceReportTest {
         when(settings.topicPrefixesAbsent()).thenReturn(false);
 
         environment = mock(EnvironmentIdentity.class);
-        when(environment.current()).thenReturn(EnvironmentIdentity.of("prod", "eu", "Production"));
+        when(environment.current()).thenReturn(EnvironmentIdentity.of("Production"));
 
         deployment = mock(DeploymentProfileService.class);
         when(deployment.tierName()).thenReturn("author");
@@ -247,17 +247,17 @@ class ReadinessServiceReportTest {
     @Test
     void theEnvironmentRowDistinguishesUnresolvedUnconfiguredAndConfigured() {
         when(environment.current()).thenReturn(
-                EnvironmentIdentity.of("$[env:AJM_ENV]", "", ""));
+                EnvironmentIdentity.of("$[env:AJM_ENV]"));
         ReadinessService.Check unresolved = check(service.report(null), "environment");
         assertEquals("FAIL", unresolved.status());
         assertTrue(unresolved.detail().contains("placeholder"), unresolved.detail());
 
-        when(environment.current()).thenReturn(EnvironmentIdentity.of("", "", ""));
+        when(environment.current()).thenReturn(EnvironmentIdentity.of(""));
         ReadinessService.Check unconfigured = check(service.report(null), "environment");
         assertEquals("SKIP", unconfigured.status());
-        assertTrue(unconfigured.detail().contains("No environment id"), unconfigured.detail());
+        assertTrue(unconfigured.detail().contains("No environment label"), unconfigured.detail());
 
-        when(environment.current()).thenReturn(EnvironmentIdentity.of("prod", "eu", "Production"));
+        when(environment.current()).thenReturn(EnvironmentIdentity.of("Production"));
         assertEquals("PASS", check(service.report(null), "environment").status());
     }
 
@@ -359,7 +359,7 @@ class ReadinessServiceReportTest {
     @Test
     void theReportStatusIsTheWorstRowAndTheCountsAgreeWithIt() {
         when(settings.viewerGroups()).thenReturn(Set.of("viewers"));
-        when(environment.current()).thenReturn(EnvironmentIdentity.of("", "", ""));
+        when(environment.current()).thenReturn(EnvironmentIdentity.of(""));
 
         ReadinessService.Report report = service.report(null);
 

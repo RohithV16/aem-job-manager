@@ -7,9 +7,8 @@ configuration, not a factory one).
 Edit it in
 `ui.config/src/main/content/jcr_root/apps/aem-job-manager/osgiconfig/config.author/io.github.rohithv16.aem.jobmanager.config.JobManagerConfig.cfg.json`,
 through the Cloud Manager config pipeline, or in **Web Console → OSGi → Configuration**. The shipped
-`config.author` file sets two keys — `topicPrefixes: ["com/rohithaem/"]` and
-`blockWritesWhileImpersonating: true`; everything else falls back to the component default below.
-Replace `com/rohithaem/` with your own application namespace.
+`config.author` file sets one key — `topicPrefixes: ["com/rohithaem/"]`; everything else falls
+back to the component default below. Replace `com/rohithaem/` with your own application namespace.
 
 > The package creates **no groups** and ships **no principals**. Roles come only from the group lists
 > below; the console shell is readable by everyone, the API is not. See
@@ -65,9 +64,7 @@ is live. See [access-control.md](../security/access-control.md#break-glass-eleva
 
 | Key | Default | What it does / when to change |
 | --- | --- | --- |
-| `environmentId` | `""` | Stable id shown in `/meta`, every audit row and the audit CSV header. Supports the AEM `$[env:NAME]` placeholder. Set per environment via the config pipeline. |
-| `regionId` | `""` | Region or data-centre id shown next to the environment id. |
-| `environmentLabel` | `""` | Human-readable label; falls back to `environmentId`. |
+| `environmentLabel` | `""` | Human-readable label (for example `Production EU`) shown in `/meta`, `/health`, every audit row and the audit/job CSV header. Supports the AEM `$[env:NAME]` placeholder. Set per environment via the config pipeline. |
 
 A literal `$[env:…]` still present at runtime is reported: one WARN at activation,
 `environment.unresolved=true` in `/meta` and `/health`, a banner on About, and a readiness FAIL. It is
@@ -82,42 +79,40 @@ never printed as a name and never used as a download file name.
 | `auditSinks` | `["jcr"]` | Audit sinks: `jcr` (durable store, gates writes by default) and `logger` (one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink`, for SIEM forwarding). Set `["jcr","logger"]` to forward to your log platform. |
 | `redactPropertyPatterns` | `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]` | Case-insensitive globs (`*` only) matched against top-level property names; matching values are replaced with `[REDACTED]` in detail, JSON and CSV exports, and in quarantine captures. Setting the key **replaces** the list; the built-in credential floor always applies and cannot be switched off. |
 | `quarantineRetentionDays` | `14` | Captured terminal failures older than this are evicted (oldest first). Minimum 1. |
-| `quarantinePath` | `/var/aem-job-manager/quarantine` | Absolute JCR store path for quarantine. Needs matching repoinit ACEs for the write service user if moved. |
-| `idempotencyPath` | `/var/aem-job-manager/requests` | Absolute JCR store path for action idempotency records. Needs matching repoinit ACEs if moved. |
+
+Quarantine (`/var/aem-job-manager/quarantine`) and redrive idempotency records
+(`/var/aem-job-manager/requests`) use fixed JCR paths created and granted to the write service user
+by the shipped repoinit; they are not OSGi settings.
 
 The audit store and the NDJSON sink are covered in [audit-trail.md](../security/audit-trail.md).
 Retention and the nightly task are in [operations.md](../operations/operations.md).
 
-## IMS and impersonation
+## Impersonation
 
-| Key | Default | What it does / when to change |
-| --- | --- | --- |
-| `allowedImsOrg` | `""` | When set, a request whose `x-ims-org` claim does not match answers `403 IMS_ORG_DENIED`; a missing claim answers `403 IMS_CLAIM_MISSING`. Empty (shipped) means not enforced. Only enable behind an edge that strips client-supplied `x-ims-*` headers. |
-| `allowedEmailDomains` | `[]` | Optional allowlist of `x-ims-email` domains (for example `acme.com`). |
-| `blockWritesWhileImpersonating` | `false` (annotation); shipped `config.author` sets `true` | When true, an impersonated session may read but no write runs. Impersonation is always recorded: audit rows carry `authenticatedAs`, `effectiveUser` and `actor` `<impersonator> as <effectiveUser>`. |
+There is no OSGi key. A request carrying the `sling.sudo` cookie (or an `x-ims-impersonator` header
+claim) is treated as an impersonated session and is always read-only: reads succeed, writes answer
+`403 IMPERSONATED_WRITE_BLOCKED`. Impersonation is always recorded: audit rows carry
+`authenticatedAs`, `effectiveUser` and `actor` `<impersonator> as <effectiveUser>` when the header
+names the impersonator.
 
 ## Outbound notifications
 
 | Key | Default | What it does / when to change |
 | --- | --- | --- |
 | `relayEnabled` | `true` | Master switch for outbound notifications. |
-| `relayEmailRecipients` | `[]` | **The default channel.** Any non-empty list sends email through the platform Day CQ Mail Service. |
-| `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; empty disables Slack. Supports `$[secret:NAME]` — never commit the URL. |
-| `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; empty disables Teams. Supports `$[secret:NAME]`. |
+| `relayEmailRecipients` | `[]` | **The default channel.** Any non-empty list enables and sends email through the platform Day CQ Mail Service. |
+| `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; a valid non-empty URL enables Slack. Supports `$[secret:NAME]` — never commit the URL. |
+| `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; a valid non-empty URL enables Teams. Supports `$[secret:NAME]`. |
 | `relayConsoleUrl` | `""` | Absolute console URL used in the notification "Open:" line; derived from the request when empty (readiness WARNs while blank). |
-| `relayEmailEnabled` | `true` | Checkbox: send email when recipients and the Day CQ Mail Service are available. |
-| `relaySlackEnabled` | `true` | Checkbox: send Slack when a valid Slack webhook URL is configured. |
-| `relayTeamsEnabled` | `true` | Checkbox: send Teams when a valid Teams webhook URL is configured. |
-| `relayNotifyFailures` | `true` | Immediate failure notifications: background job failures (from quarantine capture) and failed action batches. Failure emails attach a redacted `.txt` log to **every** recipient. |
+| `relayNotifyFailures` | `true` | Immediate failure notifications: background job failures (from quarantine capture) and failed action batches. Failure emails always attach a redacted `.txt` log to **every** recipient; Slack/Teams receive a fixed 10-line redacted excerpt. |
 | `relayNotifyOperations` | `true` | Immediate write-operation notifications (actions, schedule cancel, elevation, redrive, redact, audit purge) including actor user id, role, state and job details. |
 | `relayNotifySuccesses` | `false` | Enables the batched cron digest of newly succeeded jobs. |
 | `relaySuccessCron` | `""` | Quartz/Sling 6 or 7 field cron for the success digest (instance timezone). Empty means the digest is not scheduled; it is only scheduled when both `relayNotifySuccesses` is on and this cron is present and valid. Invalid expressions fail closed and readiness reports `FAIL`. |
-| `relayEmailAttachLogs` | `true` | Attach the redacted `.txt` stack/log/properties file to failure emails. |
-| `relayChatInlineLogLines` | `10` | Redacted log excerpt lines included inline in Slack/Teams failure messages; webhooks cannot upload files. `0` disables. |
 
-Only HTTPS URLs are delivered (localhost HTTP is accepted for local testing); an unresolved
-placeholder counts as not configured. Caps, outcomes and failure modes:
-[notifications.md](../operations/notifications.md).
+There are no channel checkboxes: a transport is configured by setting its recipients/webhook URL,
+and empty configuration disables it. Only HTTPS URLs are delivered (localhost HTTP is accepted for
+local testing); an unresolved placeholder counts as not configured. Caps, outcomes and failure
+modes: [notifications.md](../operations/notifications.md).
 
 ## Fixed defaults (not OSGi settings)
 
@@ -141,7 +136,7 @@ are deliberately not customer configuration in this build.
 | `auditSinkTimeoutMs` | `2000` | Per-sink delivery budget |
 | `relayMaxPerInterval` / `relayIntervalSeconds` | `30` / `3600` | Notification cap |
 | `relayQueueSize` / `relayTimeoutMs` | `100` / `3000` | Notification queue and HTTP timeout |
-| `allowImsBypass` | `false` | No bypass switch |
+| Chat inline log excerpt | `10` | Fixed redacted excerpt length in Slack/Teams failure messages |
 | `managedGroups` | `false` | Legacy field kept only so an old PID deserializes; it changes nothing |
 | `topologyOverride` | `""` | Diagnostics only; not an OSGi key |
 | `vendorEnabled`, `vendorId`, `vendorName`, `vendorTopicPatterns`, `vendorOwner`, `vendorContact`, `vendorSlaMinutes` | disabled / empty / `0` | No OSGi keys exist for these in this build; vendor mapping is inactive |

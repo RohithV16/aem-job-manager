@@ -59,10 +59,9 @@ class AuditServiceImplErrorPathsTest {
         when(settings.auditSubservice()).thenReturn("audit");
         when(settings.retentionSubservice()).thenReturn("retention");
         when(settings.auditRetentionDays()).thenReturn(30);
-        when(settings.regionId()).thenReturn("eu");
 
         environment = mock(EnvironmentIdentity.class);
-        when(environment.current()).thenReturn(EnvironmentIdentity.of("prod", "eu", "Production"));
+        when(environment.current()).thenReturn(EnvironmentIdentity.of("Production"));
 
         context.create().resource("/var", "jcr:primaryType", "sling:Folder");
         context.create().resource("/var/aem-job-manager", "jcr:primaryType", "sling:Folder");
@@ -141,7 +140,7 @@ class AuditServiceImplErrorPathsTest {
 
     @Test
     void anUnconfiguredEnvironmentStampIsNotWrittenIntoTheRow() {
-        when(environment.current()).thenReturn(EnvironmentIdentity.of("", "", ""));
+        when(environment.current()).thenReturn(EnvironmentIdentity.of(""));
 
         assertTrue(service.append(event("STOP")));
 

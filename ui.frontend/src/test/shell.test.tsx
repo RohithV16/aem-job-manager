@@ -95,7 +95,7 @@ function meta(over: Partial<Meta> = {}): Meta {
     features: { quarantine: true },
     readOnlyMode: false,
     runModes: 'author,dev',
-    environment: { id: 'dev', region: 'eu', label: 'dev-author', configured: true, unresolved: false, detail: '' },
+    environment: { label: 'dev-author', configured: true, unresolved: false, detail: '' },
     topology: {
       profile: 'sdk', tier: 'author', mutableApps: true, selfServiceConfig: true, installPermitted: true,
       packageManager: true, cloud: false, sdk: true, author: true, publish: false, probeFailed: false,

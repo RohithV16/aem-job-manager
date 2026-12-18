@@ -167,13 +167,12 @@ describe('About: a fully reported instance', () => {
 
   it('reports the doctor, the console, the queues and every instance-admin link', async () => {
     renderAbout(meta({
-      environment: { id: 'dev', region: 'eu', label: 'dev-author', configured: true, unresolved: false, detail: '' },
+      environment: { label: 'dev-author', configured: true, unresolved: false, detail: '' },
       topology: topology as never,
     }));
 
-    // The header names the environment and the region.
+    // The header names the environment.
     expect(screen.getAllByText(/dev-author/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/\(eu\)/)).toBeInTheDocument();
     expect(await screen.findByText('Cloud Manager managed')).toBeInTheDocument();
     expect(screen.getByText(/AEMaaCS · tier author/)).toBeInTheDocument();
 
@@ -278,19 +277,19 @@ describe('About: a probe that could not decide', () => {
   it('raises the environment banner with the server’s own detail', async () => {
     renderAbout(meta({
       environment: {
-        id: 'dev', region: '', label: '', configured: false, unresolved: true,
+        label: '', configured: false, unresolved: true,
         detail: 'Placeholder ${env} was not substituted.',
       },
     }));
     const banner = await screen.findByText(/Placeholder \$\{env\} was not substituted/);
     expect(banner.closest('[data-environment-unresolved]')).toBeInTheDocument();
-    // No label: the panel falls back to the id.
-    expect(screen.getByText('dev')).toBeInTheDocument();
+    // No label: the panel says the environment is unconfigured.
+    expect(screen.getByText('unconfigured')).toBeInTheDocument();
   });
 
   it('uses its own copy when the banner has no detail', async () => {
     renderAbout(meta({
-      environment: { id: '', region: '', label: '', configured: false, unresolved: true, detail: '' },
+      environment: { label: '', configured: false, unresolved: true, detail: '' },
     }));
     expect(await screen.findByText(/An environment placeholder was not substituted/)).toBeInTheDocument();
   });

@@ -64,10 +64,10 @@ describe('environment identity (F5.3)', () => {
   it('raises the banner only for a literal placeholder', () => {
     expect(environmentBanner(meta())).toBeNull();
     expect(environmentBanner(meta({
-      environment: { id: '', region: '', label: '', configured: false, unresolved: false, detail: 'none' },
+      environment: { label: '', configured: false, unresolved: false, detail: 'none' },
     }))).toBeNull();
     expect(environmentBanner(meta({
-      environment: { id: '$[env:ID]', region: '', label: '', configured: true, unresolved: true, detail: 'still literal' },
+      environment: { label: '$[env:ID]', configured: true, unresolved: true, detail: 'still literal' },
     }))).toBe('still literal');
   });
 });

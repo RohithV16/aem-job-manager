@@ -241,7 +241,7 @@ describe('remembered preferences', () => {
   it('names an environment, a run-mode pair and a publish tier on Admin', async () => {
     vi.mocked(fetchMeta).mockResolvedValue(meta({
       runModes: 'author',
-      environment: { id: 'prod', region: 'eu', label: 'prod-publish', configured: true, unresolved: false, detail: '' },
+      environment: { label: 'prod-publish', configured: true, unresolved: false, detail: '' },
       topology: { profile: 'aemaacs', tier: 'publish', links: {} } as never,
     }));
     renderShell();
@@ -250,14 +250,14 @@ describe('remembered preferences', () => {
     fireEvent.click(within(screen.getByRole('navigation', { name: 'System' })).getByRole('button', { name: 'Admin' }));
 
     expect(await screen.findByRole('heading', { name: 'Admin' })).toBeInTheDocument();
-    expect(screen.getByText('prod-publish · eu')).toHaveAttribute('data-environment', 'prod-publish');
+    expect(screen.getByText('prod-publish')).toHaveAttribute('data-environment', 'prod-publish');
     expect(screen.getByText('author')).toBeInTheDocument();
     expect(screen.getByText(/publish · read-only/)).toHaveAttribute('data-tier', 'publish');
   });
 
   it('calls out an unresolved environment on Admin', async () => {
     vi.mocked(fetchMeta).mockResolvedValue(meta({
-      environment: { id: 'dev', region: '', label: '', configured: false, unresolved: true, detail: '' },
+      environment: { label: '', configured: false, unresolved: true, detail: '' },
     }));
     renderShell();
 
