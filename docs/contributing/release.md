@@ -19,7 +19,7 @@ client library. Maven Central and GitHub Releases are the only consumption chann
 
 ## Versioning
 
-- `main` carries a `-SNAPSHOT` development version (currently `1.0.3-SNAPSHOT`) that is never
+- `main` carries a `-SNAPSHOT` development version (currently `1.1.0-SNAPSHOT`) that is never
   published by itself.
 - Release versions are immutable tags: `v1.0.0`, `v1.0.1`, `v1.1.0`.
 - The `bump` input moves the **last released tag**, not the POM: after `v1.0.0`, `patch` → `1.0.1`,

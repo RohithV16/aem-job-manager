@@ -449,6 +449,35 @@ class ReadinessServiceReportTest {
         assertEquals("PASS", check(service.report(null), "relayLinks").status());
     }
 
+    @Test
+    void anInvalidSuccessDigestCronIsAFail() {
+        when(settings.relayEnabled()).thenReturn(true);
+        when(settings.relayNotifySuccesses()).thenReturn(true);
+        when(settings.relaySuccessCron()).thenReturn("");
+        when(settings.relaySuccessCronValid()).thenReturn(false);
+        ReadinessService.Check blank = check(service.report(null), "relaySuccessCron");
+        assertEquals("FAIL", blank.status());
+        assertTrue(blank.detail().contains("blank"), blank.detail());
+
+        when(settings.relaySuccessCron()).thenReturn("not a cron");
+        ReadinessService.Check failed = check(service.report(null), "relaySuccessCron");
+        assertEquals("FAIL", failed.status());
+        assertTrue(failed.detail().contains("relaySuccessCron"), failed.detail());
+
+        when(settings.relaySuccessCron()).thenReturn("0 0 8 * * ?");
+        when(settings.relaySuccessCronValid()).thenReturn(true);
+        assertEquals("PASS", check(service.report(null), "relaySuccessCron").status());
+
+        when(settings.relayNotifySuccesses()).thenReturn(false);
+        assertEquals("SKIP", check(service.report(null), "relaySuccessCron").status());
+
+        when(settings.relayNotifySuccesses()).thenReturn(true);
+        when(settings.relayEnabled()).thenReturn(false);
+        ReadinessService.Check masterOff = check(service.report(null), "relaySuccessCron");
+        assertEquals("SKIP", masterOff.status());
+        assertTrue(masterOff.detail().contains("relayEnabled"), masterOff.detail());
+    }
+
     private static ReadinessService.Check check(ReadinessService.Report report, String id) {
         return report.checks().stream().filter(row -> id.equals(row.id())).findFirst()
                 .orElseThrow(() -> new AssertionError("no check " + id + " in " + report.checks()));

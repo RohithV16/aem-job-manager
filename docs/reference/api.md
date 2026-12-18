@@ -132,13 +132,16 @@ UI.
 `allowedActions` and every write. A viewer therefore receives `"stop": false` even when read-only
 mode is off. Do not recompute it from `capabilities` and the configuration.
 
-`relay` (F8.11) reports which outbound transports are configured: `slack`, `teams` and `email`,
-plus `emailDefault: true` naming the channel an operator should configure first.
+`relay` (F8.11) reports which outbound transports are configured and enabled: `slack`, `teams`
+and `email`, plus `emailDefault: true` naming the channel an operator should configure first.
+It also reports the event-class switches `notifyFailures`, `notifyOperations` and
+`notifySuccesses`, the validated `successCron`/`successCronValid`, and `emailAttachLogs`.
 It never returns a webhook URL, a recipient address or a credential — a webhook path carries the
-token. `enabled` is the master switch; a transport is only used when it is also individually
-configured. Notifications are on by default and **email is the default channel**; Slack and Teams
-are opt-in by setting their URL in OSGi. Delivery is asynchronous and one-way: the response to a
-write never waits for it, and no inbound chat endpoint exists. See
+token. `enabled` is the master switch; a transport is only used when it is individually configured
+and its checkbox is on. Failure notifications are immediate with redacted `.txt` logs attached for
+all email recipients, write operations are immediate with actor user id and job details, and
+successes are batched on the configured cron digest. Delivery is asynchronous and one-way: the
+response to a write never waits for it, and no inbound chat endpoint exists. See
 [notifications.md](../operations/notifications.md).
 
 `Cache-Control: no-store, private`.

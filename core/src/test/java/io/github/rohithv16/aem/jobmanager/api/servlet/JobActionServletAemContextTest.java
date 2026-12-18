@@ -97,7 +97,7 @@ class JobActionServletAemContextTest {
         assertEquals(1, body.get("allowed"));
         assertEquals(0, body.get("blocked"));
         verify(controlService, never()).execute(any(), any(), any());
-        verify(relay, never()).afterAction(any(), any(), any(), any(), any(), any());
+        verify(relay, never()).afterAction(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -131,7 +131,7 @@ class JobActionServletAemContextTest {
         assertEquals(1, summary.get("applied"));
         assertEquals(Boolean.FALSE, body.get("replayed"));
         verify(relay).afterAction(eq("STOP"), eq("admin"), eq("admin"), any(),
-                any(JobDtos.ActionResponse.class), any());
+                any(JobDtos.ActionResponse.class), any(), any());
     }
 
     @Test
@@ -156,7 +156,7 @@ class JobActionServletAemContextTest {
 
         assertEquals(200, response.getStatus());
         assertEquals(Boolean.TRUE, body(response).get("replayed"));
-        verify(relay, never()).afterAction(any(), any(), any(), any(), any(), any());
+        verify(relay, never()).afterAction(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

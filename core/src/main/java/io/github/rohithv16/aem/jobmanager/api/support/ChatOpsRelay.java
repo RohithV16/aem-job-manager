@@ -2,14 +2,16 @@ package io.github.rohithv16.aem.jobmanager.api.support;
 
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
  * F8.11: the outbound notification relay.
  *
- * <p>After a write is applied, the console posts one redacted summary to Slack, Microsoft Teams
- * and/or email. The contract is intentionally one-way:</p>
+ * <p>Operator writes, background job failures and scheduled success digests are routed through
+ * one outbound pipeline. The contract is intentionally one-way:</p>
  * <ul>
  *   <li><b>Outbound only.</b> There is no inbound endpoint, no command vocabulary and no code path
  *       that reads a chat message. A message may carry a console link; acting on it is an ordinary
@@ -30,7 +32,9 @@ public interface ChatOpsRelay {
         QUEUED,
         /** The relay is off in configuration. */
         DISABLED,
-        /** No transport is configured (no Slack URL, no Teams URL, no email recipients). */
+        /** The event category is switched off in configuration; not audited. */
+        FILTERED,
+        /** No transport is configured for this event class. */
         NOT_CONFIGURED,
         /** The hard per-interval cap is exhausted; nothing was queued. */
         CAP_REACHED,
@@ -40,26 +44,55 @@ public interface ChatOpsRelay {
         FAILED
     }
 
+    /** The three enterprise notification classes with independent routing switches. */
+    enum Category {
+        /** Background job failures and failed action batches; immediate, `.txt` log attachment on email. */
+        FAILURE,
+        /** Operator write operations; immediate, includes actor user id and job details. */
+        OPERATION,
+        /** Scheduled cron digest of newly succeeded jobs; one capped notification per run. */
+        SUCCESS
+    }
+
     /** One job outcome in a summary. */
     record Item(String jobId, String topic, String outcome, String message) {
+    }
+
+    /** A redacted text file attached to failure emails. */
+    record LogAttachment(String fileName, String content) {
     }
 
     /**
      * A transport-neutral write summary.
      *
-     * @param action   the core action name (STOP, RETRY, ELEVATION, SCHEDULE_CANCEL, ...)
-     * @param actor    the authenticated principal
-     * @param role     the resolved console role
-     * @param reason   the operator reason (redacted before it leaves the instance)
-     * @param summary  a one-line result (redacted)
-     * @param items    up to ten per-job outcomes; the relay caps the list again
-     * @param consoleUrl absolute console link, or null when it could not be derived
+     * @param action      the core action name (STOP, RETRY, ELEVATION, SCHEDULE_CANCEL, JOB_FAILED, ...)
+     * @param actor       the authenticated principal, or "system" for background events
+     * @param role        the resolved console role
+     * @param reason      the operator reason (redacted before it leaves the instance)
+     * @param summary     a one-line result (redacted)
+     * @param items       up to ten per-job outcomes; the relay caps the list again
+     * @param consoleUrl  absolute console link, or null when it could not be derived
+     * @param category    routing class: failure, operation or success digest
+     * @param details     extra redacted key/value details (user id, request id, state, topic ...)
+     * @param attachments redacted `.txt` attachments for email (chat gets an inline excerpt)
      */
     record Notification(String action, String actor, String role, String reason, String summary,
-                        List<Item> items, String consoleUrl) {
+                        List<Item> items, String consoleUrl, Category category,
+                        Map<String, String> details, List<LogAttachment> attachments) {
 
         public Notification {
             items = items == null ? List.of() : List.copyOf(items);
+            category = category == null ? Category.OPERATION : category;
+            details = details == null ? Map.of()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(details));
+            attachments = attachments == null ? List.of() : List.copyOf(attachments);
+        }
+
+        /** Backwards-compatible shape for callers that predate categories and attachments. */
+        public Notification(String action, String actor, String role, String reason, String summary,
+                            List<Item> items, String consoleUrl) {
+            this(action, actor, role, reason, summary, items, consoleUrl, Category.OPERATION,
+                    Map.of(), List.of());
         }
     }
 
@@ -72,12 +105,39 @@ public interface ChatOpsRelay {
     Delivery afterAction(String action, String actor, String role, String reason,
                          JobDtos.ActionResponse response, String consoleUrl);
 
+    /** Same as {@link #afterAction(String, String, String, String, JobDtos.ActionResponse, String)}
+     * with the request correlation id included in the redacted details. */
+    default Delivery afterAction(String action, String actor, String role, String reason,
+                                 JobDtos.ActionResponse response, String consoleUrl,
+                                 String requestId) {
+        return afterAction(action, actor, role, reason, response, consoleUrl);
+    }
+
     /**
      * Posts a summary of any other write (schedule cancel, elevation, purge, hold, redrive,
      * attestation). Must never throw.
      */
     Delivery afterOperation(String action, String actor, String role, String reason,
-                            String summary, List<Item> items, String consoleUrl);
+                             String summary, List<Item> items, String consoleUrl);
+
+    /** Same as {@link #afterOperation(String, String, String, String, String, List, String)}
+     * with the request correlation id included in the redacted details. */
+    default Delivery afterOperation(String action, String actor, String role, String reason,
+                                    String summary, List<Item> items, String consoleUrl,
+                                    String requestId) {
+        return afterOperation(action, actor, role, reason, summary, items, consoleUrl);
+    }
+
+    /**
+     * Posts an immediate failure notification for a newly quarantined job failure, with a redacted
+     * `.txt` log attachment built from the quarantine record. Must never throw.
+     */
+    Delivery afterJobFailure(JobDtos.QuarantineRecord record, String consoleUrl);
+
+    /**
+     * Posts one batched digest of newly succeeded jobs produced by the cron task. Must never throw.
+     */
+    Delivery afterSuccessDigest(List<Item> items, String consoleUrl);
 
     /** Health/status row: presence of configuration, counters, cap remaining. Never a URL. */
     Map<String, Object> status();

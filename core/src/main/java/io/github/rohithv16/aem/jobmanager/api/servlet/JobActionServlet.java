@@ -108,7 +108,8 @@ public class JobActionServlet extends ApiServlet {
             // not a second action, so it is not a second card.
             if (relay != null && !result.replayed()) {
                 relay.afterAction(actionRequest.action(), auditContext.actor(), capabilities.role(),
-                        actionRequest.reason(), result, ApiSupport.consoleUrl(request, context));
+                        actionRequest.reason(), result, ApiSupport.consoleUrl(request, context),
+                        RequestCorrelation.id(request));
             }
             writeJson(response, status(result), result);
         } catch (ApiException exception) {

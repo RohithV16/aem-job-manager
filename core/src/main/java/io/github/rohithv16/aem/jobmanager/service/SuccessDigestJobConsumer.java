@@ -1,0 +1,226 @@
+package io.github.rohithv16.aem.jobmanager.service;
+
+import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
+import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.util.JobMapper;
+import org.apache.jackrabbit.JcrConstants;
+import org.apache.sling.api.resource.ModifiableValueMap;
+import org.apache.sling.api.resource.Resource;
+import org.apache.sling.api.resource.ResourceResolver;
+import org.apache.sling.api.resource.ResourceResolverFactory;
+import org.apache.sling.event.jobs.Job;
+import org.apache.sling.event.jobs.JobManager;
+import org.apache.sling.event.jobs.consumer.JobConsumer;
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
+import org.osgi.service.component.annotations.ReferenceCardinality;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Sling JobConsumer for the scheduled success digest. The schedule is created and removed by
+ * {@link SuccessDigestScheduler}; this consumer only runs one digest pass when Sling dispatches
+ * the job.
+ */
+@Component(service = JobConsumer.class, immediate = true,
+        property = { JobConsumer.PROPERTY_TOPICS + "=" + SuccessDigestJobConsumer.JOB_TOPIC })
+public class SuccessDigestJobConsumer implements JobConsumer {
+
+    public static final String JOB_TOPIC = "io.github.rohithv16.aem.jobmanager.success-digest";
+
+    private static final Logger LOG = LoggerFactory.getLogger(SuccessDigestJobConsumer.class);
+    private static final String CURSOR_PATH = "/var/aem-job-manager/notify/success-cursor";
+    private static final String KEY_LAST_RUN = "lastRun";
+    private static final int INITIAL_QUERY_LIMIT = 100;
+    private static final int MAX_QUERY_LIMIT = 5000;
+    /** First run without a stored cursor looks back one day, never the whole history. */
+    private static final long INITIAL_LOOKBACK_MS = 24L * 60 * 60 * 1000;
+
+    @Reference
+    private JobManager jobManager;
+
+    @Reference
+    private JobManagerSettings settings;
+
+    @Reference
+    private ChatOpsRelay relay;
+
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
+    private ResourceResolverFactory resolverFactory;
+
+    private final AtomicLong memoryCursor = new AtomicLong();
+
+    @Override
+    public JobConsumer.JobResult process(Job job) {
+        try {
+            processDigest();
+            return JobConsumer.JobResult.OK;
+        } catch (RuntimeException exception) {
+            LOG.warn("Success digest job failed", exception);
+            return JobConsumer.JobResult.FAILED;
+        }
+    }
+
+    private void processDigest() {
+        String cron = settings == null ? null : settings.relaySuccessCron();
+        if (cron == null || cron.isBlank() || !JobManagerSettings.validCron(cron)) {
+            return;
+        }
+        if (!settings.relayEnabled() || !settings.relayNotifySuccesses()) {
+            return;
+        }
+        long queryStart = System.currentTimeMillis();
+        long cursor = cursor(queryStart);
+        int maxQuery = MAX_QUERY_LIMIT + 1;
+        int limit = INITIAL_QUERY_LIMIT;
+        Collection<Job> found;
+        while (true) {
+            found = jobManager.findJobs(JobManager.QueryType.SUCCEEDED, null,
+                    limit, (Map<String, Object>[]) null);
+            if (found == null || found.size() < limit || limit >= maxQuery) {
+                break;
+            }
+            limit = Math.min(maxQuery, limit * 2);
+        }
+        List<Job> fresh = new ArrayList<>();
+        if (found != null) {
+            for (Job job : found) {
+                if (job == null || job.getId() == null || JOB_TOPIC.equals(job.getTopic())) {
+                    continue;
+                }
+                long finished = finishedMillis(job);
+                if (finished > cursor && finished <= queryStart) {
+                    fresh.add(job);
+                }
+            }
+        }
+        fresh.sort(Comparator.comparingLong(SuccessDigestJobConsumer::finishedMillis));
+        boolean truncated = fresh.size() > MAX_QUERY_LIMIT;
+        if (truncated) {
+            // The query returns newest first, so keep the newest ceiling jobs and advance the
+            // cursor; the previous "hold the cursor" approach re-sent the same batch forever.
+            fresh = new ArrayList<>(fresh.subList(fresh.size() - MAX_QUERY_LIMIT, fresh.size()));
+            LOG.warn("Success digest reached the {}-job scan ceiling; the {} oldest succeeded "
+                    + "jobs since the last cursor are omitted. Use a more frequent "
+                    + "relaySuccessCron to report them.", MAX_QUERY_LIMIT, MAX_QUERY_LIMIT + 1);
+        }
+        List<ChatOpsRelay.Item> items = new ArrayList<>();
+        for (Job job : fresh) {
+            items.add(new ChatOpsRelay.Item(job.getId(), job.getTopic(), "SUCCEEDED",
+                    digestMessage(job)));
+        }
+        if (items.isEmpty()) {
+            storeCursor(queryStart);
+            return;
+        }
+        ChatOpsRelay.Delivery delivery = relay.afterSuccessDigest(items, settings.relayConsoleUrl());
+        boolean queued = delivery != null && delivery.outcome() == ChatOpsRelay.Outcome.QUEUED;
+        if (queued) {
+            storeCursor(queryStart);
+        } else {
+            LOG.debug("Success digest was not queued ({}); cursor not advanced",
+                    delivery == null ? "null" : delivery.outcome());
+        }
+    }
+
+    private static String digestMessage(Job job) {
+        String finished = job.getFinishedDate() == null ? ""
+                : "finished " + Instant.ofEpochMilli(job.getFinishedDate().getTimeInMillis());
+        String result = JobMapper.redactText(job.getResultMessage());
+        if (result == null || result.isBlank()) {
+            return finished;
+        }
+        return finished.isBlank() ? result : finished + " — " + result;
+    }
+
+    private static long finishedMillis(Job job) {
+        return job.getFinishedDate() == null ? 0L : job.getFinishedDate().getTimeInMillis();
+    }
+
+    private long cursor(long now) {
+        long memory = memoryCursor.get();
+        Long stored = readCursor();
+        if (stored != null && stored > 0) {
+            return Math.max(stored, memory);
+        }
+        if (memory > 0) {
+            return memory;
+        }
+        return now - INITIAL_LOOKBACK_MS;
+    }
+
+    private void storeCursor(long value) {
+        memoryCursor.set(value);
+        ResourceResolver resolver = resolver();
+        if (resolver == null) {
+            return;
+        }
+        try {
+            Resource node = ensurePath(resolver, CURSOR_PATH);
+            ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
+            if (values != null) {
+                values.put(KEY_LAST_RUN, value);
+                resolver.commit();
+            }
+        } catch (Exception exception) {
+            LOG.debug("Unable to persist the success digest cursor", exception);
+            resolver.revert();
+        } finally {
+            resolver.close();
+        }
+    }
+
+    private Long readCursor() {
+        ResourceResolver resolver = resolver();
+        if (resolver == null) {
+            return null;
+        }
+        try {
+            Resource node = resolver.getResource(CURSOR_PATH);
+            if (node == null) {
+                return null;
+            }
+            Long value = node.getValueMap().get(KEY_LAST_RUN, Long.class);
+            return value == null ? null : value;
+        } catch (RuntimeException exception) {
+            return null;
+        } finally {
+            resolver.close();
+        }
+    }
+
+    private ResourceResolver resolver() {
+        Optional<ResourceResolver> opened =
+                ServiceResolvers.tryOpen(resolverFactory, settings.writeSubservice());
+        return opened.orElse(null);
+    }
+
+    private Resource ensurePath(ResourceResolver resolver, String path) throws Exception {
+        Resource existing = resolver.getResource(path);
+        if (existing != null) {
+            return existing;
+        }
+        int slash = path.lastIndexOf('/');
+        Resource parent = ensurePath(resolver, path.substring(0, slash));
+        String name = path.substring(slash + 1);
+        try {
+            return resolver.create(parent, name, Map.of(JcrConstants.JCR_PRIMARYTYPE,
+                    JcrConstants.NT_UNSTRUCTURED));
+        } catch (org.apache.sling.api.resource.PersistenceException exception) {
+            Resource created = resolver.getResource(path);
+            if (created != null) {
+                return created;
+            }
+            throw exception;
+        }
+    }
+}

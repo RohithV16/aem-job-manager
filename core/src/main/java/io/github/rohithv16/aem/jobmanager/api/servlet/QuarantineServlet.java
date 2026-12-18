@@ -247,7 +247,8 @@ public class QuarantineServlet extends ApiServlet {
                     reason, result.message(),
                     List.of(new ChatOpsRelay.Item(entry.jobId(), entry.topic(),
                             result.outcome(), result.message())),
-                    ApiSupport.consoleUrl(request, context));
+                    ApiSupport.consoleUrl(request, context),
+                    io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
         }
     }
 
@@ -307,7 +308,8 @@ public class QuarantineServlet extends ApiServlet {
                     reason, "Cleared " + result.clearedFields().size() + " free-text field(s) from quarantine "
                             + "record " + id + ".",
                     List.of(new ChatOpsRelay.Item(before.jobId(), before.topic(), "REDACTED",
-                            "Quarantine record " + id)), ApiSupport.consoleUrl(request, context));
+                            "Quarantine record " + id)), ApiSupport.consoleUrl(request, context),
+                    io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
         }
         writeJson(response, 200, body);
     }

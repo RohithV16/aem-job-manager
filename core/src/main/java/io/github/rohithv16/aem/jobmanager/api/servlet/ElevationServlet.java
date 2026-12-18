@@ -104,7 +104,8 @@ public class ElevationServlet extends ApiServlet {
                 relay.afterOperation(ACTION_ELEVATION, actor, capabilities.role(), reason,
                         "Write mode enabled for " + actor + " for " + minutes + " minutes, until "
                                 + state.expiresAt() + ".",
-                        List.of(), ApiSupport.consoleUrl(request, context));
+                        List.of(), ApiSupport.consoleUrl(request, context),
+                        io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
             }
             noStore(response);
             writeJson(response, 200, body(request, state, true));
@@ -209,7 +210,8 @@ public class ElevationServlet extends ApiServlet {
             if (relay != null && revoked) {
                 relay.afterOperation("ELEVATION_REVOKE", actor, capabilities.role(), null,
                         "Write mode disabled early for " + target + ".",
-                        List.of(), ApiSupport.consoleUrl(request, context));
+                        List.of(), ApiSupport.consoleUrl(request, context),
+                        io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
             }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("changed", revoked);

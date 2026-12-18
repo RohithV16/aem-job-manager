@@ -107,6 +107,37 @@ class QuarantineStoreTest {
     }
 
     @Test
+    void aNewlyCapturedFailureTriggersTheImmediateRelayNotification() {
+        io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay relay =
+                mock(io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay.class);
+        inject("relay", relay);
+
+        assertTrue(service.capture(failedJob("job-1", "com/acme/import", "boom")));
+
+        org.mockito.ArgumentCaptor<JobDtos.QuarantineRecord> record =
+                org.mockito.ArgumentCaptor.forClass(JobDtos.QuarantineRecord.class);
+        verify(relay).afterJobFailure(record.capture(), any());
+        assertEquals("job-1", record.getValue().jobId());
+        assertEquals("com/acme/import", record.getValue().topic());
+    }
+
+    @Test
+    void hiddenTopicsAndNonOperableTopicsDoNotTriggerFailureNotifications() {
+        io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay relay =
+                mock(io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay.class);
+        inject("relay", relay);
+
+        when(catalog.isHidden("com/acme/import")).thenReturn(true);
+        assertTrue(service.capture(failedJob("job-hidden", "com/acme/import", "boom")));
+        verify(relay, never()).afterJobFailure(any(), any());
+
+        when(catalog.isHidden("com/acme/import")).thenReturn(false);
+        when(catalog.isOperable("com/acme/import")).thenReturn(false);
+        assertTrue(service.capture(failedJob("job-platform", "com/acme/import", "boom")));
+        verify(relay, never()).afterJobFailure(any(), any());
+    }
+
+    @Test
     void aJobThatSucceededIsNotQuarantined() {
         Job job = failedJob("job-1", "com/acme/import", "boom");
         when(job.getJobState()).thenReturn(Job.JobState.SUCCEEDED);
