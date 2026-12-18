@@ -98,7 +98,6 @@ class JobApiExportModelTest {
         Instant to = Instant.parse("2026-12-11T00:00:00Z");
         Map<String, String> params = new java.util.HashMap<>();
         params.put("scope", "all");
-        params.put("vendor", "acme");
         params.put("queue", "queue-1");
         params.put("q", "timeout");
         params.put("sort", "duration");
@@ -119,7 +118,6 @@ class JobApiExportModelTest {
         verify(queryService).list(captor.capture(), any());
         JobQuery query = captor.getValue();
         assertEquals("all", query.scope());
-        assertEquals("acme", query.vendor());
         assertEquals("queue-1", query.queue());
         assertEquals("timeout", query.search());
         assertEquals("duration", query.sort());
@@ -315,7 +313,7 @@ class JobApiExportModelTest {
     }
 
     private static JobDtos.Job job() {
-        return new JobDtos.Job("job-1", "com/acme/import", "Import", null, "FAILED", "ERROR",
+        return new JobDtos.Job("job-1", "com/acme/import", "Import", "FAILED", "ERROR",
                 null, null, null, null, null, 0, 0, null, null, "queue", "boom", 0, 3, true,
                 false, false, false, false, List.of(), null, null, List.of(), Map.of(),
                 null, null, null, null, null, null, null, null, null, null, false, false);
@@ -323,7 +321,7 @@ class JobApiExportModelTest {
 
     private static JobDtos.ListResponse emptyPage() {
         return new JobDtos.ListResponse(List.of(), JobDtos.Summary.empty(), Map.of(), List.of(),
-                List.of(), List.of(),
+                List.of(),
                 new JobDtos.Pagination(3, 7, true, null, false, "2026-12-11T00:00:00Z", "token", false,
                         10),
                 List.of(), false, List.of(), admin(), "2026-12-11T00:00:00Z", List.of(), null);

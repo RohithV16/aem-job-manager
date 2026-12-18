@@ -14,7 +14,7 @@ function meta(overrides: Partial<Meta> = {}): Meta {
       role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true,
       canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: true, writable: false,
     },
-    topics: [], vendors: [], defaults: { scope: 'custom', limit: 100 },
+    topics: [], defaults: { scope: 'custom', limit: 100 },
     limits: { maxLimit: 500, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
     features: {}, readOnlyMode: true, runModes: 'author',
     ...overrides,

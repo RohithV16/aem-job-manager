@@ -34,7 +34,6 @@ export interface JobQueryParams {
   scope?: string;
   topics?: string[];
   states?: string[];
-  vendor?: string;
   queue?: string;
   q?: string;
   /**
@@ -291,7 +290,6 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true, ba
 export function jobQueryString(params: JobQueryParams): string {
   const search = new URLSearchParams();
   if (params.scope) search.set('scope', params.scope);
-  if (params.vendor) search.set('vendor', params.vendor);
   if (params.queue) search.set('queue', params.queue);
   if (params.q) search.set('q', params.q);
   if (params.from) search.set('from', params.from);
@@ -347,13 +345,12 @@ export async function fetchJob(id: string, signal?: AbortSignal): Promise<Job> {
   return request<Job>(`/detail.model.json?id=${encodeURIComponent(id)}`, { signal }, true, resolveApiBase());
 }
 
-export async function fetchStats(params: Pick<JobQueryParams, 'scope' | 'topics' | 'vendor'>): Promise<Stats> {
+export async function fetchStats(params: Pick<JobQueryParams, 'scope' | 'topics'>): Promise<Stats> {
   if (mockMode) {
     return (await import('./mock')).mockStats(params);
   }
   const search = new URLSearchParams();
   if (params.scope) search.set('scope', params.scope);
-  if (params.vendor) search.set('vendor', params.vendor);
   params.topics?.forEach((topic) => search.append('topic', topic));
   return request<Stats>(`/stats.model.json?${search.toString()}`);
 }

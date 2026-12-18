@@ -38,11 +38,11 @@ describe('built-in views', () => {
   });
 
   it('keeps the list scope and topics when a preset is applied', () => {
-    const scoped = { ...defaultFilters, scope: 'vendor:acme', topics: ['com/acme/import'] };
+    const scoped = { ...defaultFilters, scope: 'ootb', topics: ['com/acme/import'] };
     const applied = applyViewFilters(BUILTIN_VIEWS[1], scoped);
     expect(applied.states).toEqual(['ACTIVE', 'QUEUED']);
     expect(applied.range).toBe('6h');
-    expect(applied.scope).toBe('vendor:acme');
+    expect(applied.scope).toBe('ootb');
     expect(applied.topics).toEqual(['com/acme/import']);
   });
 
@@ -145,7 +145,7 @@ describe('view identity in the route', () => {
 describe('saved views restore every filter they stored (M3)', () => {
   const scoped = {
     ...defaultFilters,
-    scope: 'vendor:acme',
+    scope: 'ootb',
     topics: ['com/acme/import', 'com/acme/export'],
     states: ['FAILED' as const],
     q: 'replication',
@@ -163,7 +163,7 @@ describe('saved views restore every filter they stored (M3)', () => {
     const elsewhere = { ...defaultFilters, scope: 'all', topics: ['com/other/topic'] };
     const applied = applyViewFilters(asView!, elsewhere);
     expect(applied).toEqual(scoped);
-    expect(applied.scope).toBe('vendor:acme');
+    expect(applied.scope).toBe('ootb');
     expect(applied.topics).toEqual(['com/acme/import', 'com/acme/export']);
     expect(applied.q).toBe('replication');
     expect(applied.sort).toBe('topic');
@@ -179,8 +179,8 @@ describe('saved views restore every filter they stored (M3)', () => {
   });
 
   it('a built-in preset still inherits the list scope (the documented difference)', () => {
-    const applied = applyViewFilters(BUILTIN_VIEWS[0], { ...defaultFilters, scope: 'vendor:acme', topics: ['t'] });
-    expect(applied.scope).toBe('vendor:acme');
+    const applied = applyViewFilters(BUILTIN_VIEWS[0], { ...defaultFilters, scope: 'ootb', topics: ['t'] });
+    expect(applied.scope).toBe('ootb');
     expect(applied.topics).toEqual(['t']);
     expect(applied.states).toEqual(['FAILED']);
   });
@@ -229,11 +229,10 @@ describe('saved view round trip', () => {
    * hand-picked subset of it - is what a save → clear → restore returns.
    */
   const everyDimension: Filters = {
-    scope: 'vendor:acme',
+    scope: 'ootb',
     topics: ['com/acme/import', 'com/acme/export'],
     states: ['FAILED'],
     rawStates: ['GIVEN_UP'],
-    vendor: 'acme',
     q: 'nightly import',
     range: '7d',
     from: '2026-12-01T00:00:00.000Z',
@@ -281,8 +280,8 @@ describe('saved view round trip', () => {
 
     // Every dimension the endpoint accepts is actually in the request.
     const params = new URLSearchParams(roundTripped);
-    expect(params.get('scope')).toBe('vendor');
-    expect(params.get('vendor')).toBe('acme');
+    expect(params.get('scope')).toBe('ootb');
+    expect(params.get('vendor')).toBeNull();
     expect(params.getAll('topic')).toEqual(['com/acme/import', 'com/acme/export']);
     expect(params.getAll('state')).toEqual(['FAILED', 'GIVEN_UP']);
     expect(params.get('q')).toBe('nightly import');
@@ -326,7 +325,6 @@ describe('saved view round trip', () => {
     expect(views[0].filters.topics).toEqual(['com/acme/import']);
     // Missing fields are unset, never a crash and never a silently different filter.
     expect(views[0].filters.rawStates).toEqual([]);
-    expect(views[0].filters.vendor).toBe('');
     expect(views[0].filters.pageSize).toBe(0);
     expect(views[0].filters.triage).toBe('');
     expect(views[0].filters.slaOnly).toBe(false);

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
-import type { Capabilities, Topic, Vendor } from '../api/types';
+import type { Capabilities, Topic } from '../api/types';
 import { FiltersBar } from '../components/Filters';
 import { defaultFilters, filtersToQuery, type Filters } from '../lib/urlState';
 
@@ -11,13 +11,9 @@ const capabilities: Capabilities = {
 };
 
 const topics: Topic[] = [
-  { topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' },
-  { topic: 'com/acme/catalog/sync', label: 'Catalog Sync', vendorId: 'acme' },
+  { topic: 'com/acme/payments/import', label: 'Payments Import' },
+  { topic: 'com/acme/catalog/sync', label: 'Catalog Sync' },
   { topic: 'org/apache/sling/event', label: 'Platform Notification' },
-];
-
-const vendors: Vendor[] = [
-  { id: 'acme', name: 'Acme Payments', slaMinutes: 60, topicPatterns: ['com/acme/*'] },
 ];
 
 /** A controlled host: the bar is stateless, so a change has to be echoed back for the next click. */
@@ -35,7 +31,6 @@ function Harness({
         filters={filters}
         onChange={setFilters}
         topics={topics}
-        vendors={vendors}
         capabilities={caps}
       />
       <output data-testid="state">{filtersToQuery(filters)}</output>
@@ -200,14 +195,14 @@ describe('the filter summary', () => {
 });
 
 describe('scope, search, window and sort', () => {
-  it('keeps the scope and its vendor parameter in step, and drops the topics of the old scope', () => {
+  it('drops the topics of the old scope when the scope changes', () => {
     render(<Harness initial={{ ...defaultFilters, topics: ['com/acme/payments/import'] }} />);
-    fireEvent.change(screen.getByLabelText(/Scope/), { target: { value: 'vendor:acme' } });
+    fireEvent.change(screen.getByLabelText(/Scope/), { target: { value: 'ootb' } });
 
     const query = new URLSearchParams(state());
-    expect(query.get('scope')).toBe('vendor:acme');
-    expect(query.get('vendor')).toBe('acme');
-    // A topic from another scope would filter the new vendor's list down to nothing.
+    expect(query.get('scope')).toBe('ootb');
+    expect(query.get('vendor')).toBeNull();
+    // A topic from another scope would filter the new list down to nothing.
     expect(query.getAll('topic')).toEqual([]);
   });
 
@@ -268,14 +263,6 @@ describe('the topic picker', () => {
     open();
     fireEvent.click(screen.getByRole('option', { name: /Catalog Sync/ }));
     expect(screen.getByRole('button', { name: /Topics/ })).toHaveTextContent('2 selected');
-  });
-
-  it('offers only the topics of the vendor in scope', () => {
-    render(<Harness initial={{ ...defaultFilters, scope: 'vendor:acme', vendor: 'acme' }} />);
-    open();
-    const options = within(screen.getByRole('listbox')).getAllByRole('option').map((option) => option.textContent);
-    expect(options.some((label) => label?.includes('Payments Import'))).toBe(true);
-    expect(options.some((label) => label?.includes('Platform Notification'))).toBe(false);
   });
 
   it('narrows the list as the operator types, and says when nothing matches', () => {

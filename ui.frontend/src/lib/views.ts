@@ -55,8 +55,8 @@ export const MAX_VIEW_NAME_LENGTH = 40;
 
 /**
  * Built-in presets. Each one keeps the *scope* of the current list when applied
- * (see `applyViewFilters`): an operator looking at one vendor's jobs who clicks
- * "Needs triage" means that vendor, not everybody.
+ * (see `applyViewFilters`): an operator looking at one scope's jobs who clicks
+ * "Needs triage" means that scope, not everybody.
  *
  * None of them is applied on arrival: a URL with no filters stays that way, so the
  * console never pre-selects `state=FAILED&range=7d` before the operator asks for it.
@@ -162,7 +162,6 @@ function sanitizeFilters(value: unknown): Filters | null {
     topics: strings(raw.topics),
     states: stateFilters(raw.states),
     rawStates: stateFilters(raw.rawStates),
-    vendor: string(raw.vendor, ''),
     q: string(raw.q, ''),
     range: rangeOr(raw.range),
     from: string(raw.from, ''),
@@ -365,7 +364,7 @@ export function findView(id: string | null | undefined, saved: readonly SavedVie
  * Apply a view's filters.
  *
  * A **built-in** preset decides the states, range and sort but keeps the list's scope and topic
- * set: an operator looking at one vendor's jobs who clicks "Needs triage" means that vendor.
+ * set: an operator looking at one scope's jobs who clicks "Needs triage" means that scope.
  *
  * A **saved** view stores every filter dimension it was saved with — scope and topics included —
  * and restores them all. Overwriting those two with the current values left two of the seven

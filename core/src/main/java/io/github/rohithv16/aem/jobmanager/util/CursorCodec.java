@@ -115,7 +115,6 @@ public final class CursorCodec {
         parts.add(new TreeMap<>(unique(query.topics())).toString());
         parts.add(new TreeMap<>(unique(query.states())).toString());
         parts.add(new TreeMap<>(unique(query.rawStates())).toString());
-        parts.add(String.valueOf(query.vendor()));
         parts.add(String.valueOf(query.queue()));
         parts.add(query.search());
         parts.add(String.valueOf(query.from()));

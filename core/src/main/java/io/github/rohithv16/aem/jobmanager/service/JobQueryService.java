@@ -26,6 +26,6 @@ public interface JobQueryService {
 
     JobDtos.Job detail(String jobId, JobDtos.Capabilities capabilities);
 
-    JobDtos.Stats statistics(String scope, java.util.Set<String> topics, String vendor,
+    JobDtos.Stats statistics(String scope, java.util.Set<String> topics,
                              JobDtos.Capabilities capabilities);
 }

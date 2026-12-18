@@ -17,8 +17,6 @@ export interface Filters {
   states: StateFilter[];
   /** Raw Sling states (GIVEN_UP / DROPPED): narrower than their FAILED bucket. */
   rawStates: StateFilter[];
-  /** Vendor id when the scope names one (`vendor:<id>`); '' otherwise. */
-  vendor: string;
   q: string;
   range: Range;
   /** Absolute window (ISO-8601), when the operator pinned one instead of a relative range. */
@@ -43,7 +41,6 @@ export const defaultFilters: Filters = {
   topics: [],
   states: [],
   rawStates: [],
-  vendor: '',
   q: '',
   range: '24h',
   from: '',
@@ -76,17 +73,17 @@ export const FILTER_KEYS = [
 export function parseFilters(params: URLSearchParams): Filters {
   const range = params.get('range');
   const order = params.get('order');
-  const vendor = (params.get('vendor') || '').trim();
-  const scope = params.get('scope') || defaultFilters.scope;
+  const requestedScope = params.get('scope') || defaultFilters.scope;
+  // The retired `vendor:<id>` scope falls back to the default scope, so an old saved view or
+  // bookmark still opens.
+  const scope = requestedScope.toLowerCase().startsWith('vendor:')
+    ? defaultFilters.scope
+    : requestedScope;
   return {
     scope,
     topics: params.getAll('topic').filter(Boolean),
     states: params.getAll('state').filter(isStateFilter),
     rawStates: params.getAll('raw').filter(isStateFilter),
-    // Kept independent of `scope`: `vendor:<id>` is the documented single-value form and
-    // `jobQueryFor` derives the vendor from it. Deriving here as well made the object differ from
-    // the one that was written (a round trip has to be exact, or "restore" invents a filter).
-    vendor,
     q: params.get('q') || '',
     range: isRange(range) ? range : defaultFilters.range,
     from: params.get('from') || '',
@@ -109,7 +106,6 @@ export function parseFilters(params: URLSearchParams): Filters {
 export function applyFilters(params: URLSearchParams, filters: Filters): void {
   FILTER_KEYS.forEach((key) => params.delete(key));
   if (filters.scope !== defaultFilters.scope) params.set('scope', filters.scope);
-  if (filters.vendor) params.set('vendor', filters.vendor);
   if (filters.q) params.set('q', filters.q);
   if (filters.range !== defaultFilters.range) params.set('range', filters.range);
   if (filters.from) params.set('from', filters.from);
@@ -165,7 +161,6 @@ export function coerceFilters(value: unknown): Filters {
     topics: many(source.topics),
     states: many(source.states) as StateFilter[],
     rawStates: many(source.rawStates) as StateFilter[],
-    vendor: text(source.vendor),
     q: text(source.q),
     range: (text(source.range) || defaultFilters.range) as Range,
     from: text(source.from),

@@ -181,10 +181,10 @@ administrators, not by the general authoring population, and the audit user is a
 
 `JobQueryService` normalizes a `JobQuery`:
 
-- `scope`: `custom`, `ootb`, `all` or `vendor:<id>`
+- `scope`: `custom`, `ootb`, `all` or `site:<id>`
 - `topic`: repeatable exact topic
 - `state`: repeatable state, normalized from Sling/Adobe spellings
-- `vendor`, `queue`: optional exact filters
+- `queue`: optional exact filter
 - `q`: case-insensitive substring over id, topic, label, queue and result message
 - `from`, `to`: ISO-8601 instants
 - `limit`, `nextCursor`: a bounded window and an opaque keyset cursor (base64url of the last row's
@@ -228,13 +228,6 @@ platform log store and keep that copy as the record of truth.
 `AuditRetentionTask` runs daily at 03:30 (`0 30 3 * * ?`) on a single cluster member and removes day
 buckets older than `auditRetentionDays`, counting any bucket Oak refuses to delete. Administrators
 can purge earlier from the Audit view.
-
-## Vendor
-
-There are no OSGi keys for vendor fields in this build: `vendorEnabled`, `vendorId`,
-`vendorName`, `vendorTopicPatterns`, `vendorOwner`, `vendorContact` and `vendorSlaMinutes` are only
-legacy fields on `JobManagerSettings` and vendor mapping is inactive. `scope=vendor:<id>` parses for
-compatibility but has nothing to map against.
 
 ## Frontend design system
 

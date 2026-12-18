@@ -13,7 +13,6 @@ import type {
   Meta,
   SharedView,
   Stats,
-  Vendor,
 } from './types';
 import type { AuditParams, JobQueryParams } from './client';
 
@@ -34,25 +33,14 @@ const capabilities = {
 };
 
 const topics = [
-  { topic: 'com/example/payments/import', label: 'Payments Import', vendorId: 'acme-payments' },
-  { topic: 'com/example/catalog/sync', label: 'Catalog Sync', vendorId: 'acme-payments' },
+  { topic: 'com/example/payments/import', label: 'Payments Import' },
+  { topic: 'com/example/catalog/sync', label: 'Catalog Sync' },
   { topic: 'com/example/reports/nightly', label: 'Nightly Reports' },
-  { topic: 'com/example/vendor/ingest', label: 'Vendor Ingest', vendorId: 'acme-payments' },
+  { topic: 'com/example/vendor/ingest', label: 'Vendor Ingest' },
   { topic: 'org/apache/sling/event/notification', label: 'Platform Notification' },
 ];
 
-const vendors: Vendor[] = [
-  {
-    id: 'acme-payments',
-    name: 'Acme Payments',
-    owner: 'Payments integration',
-    contact: 'payments-integration@example.com',
-    slaMinutes: 60,
-    topicPatterns: ['com/example/payments/*'],
-  },
-];
-
-function makeJob(index: number, state: JobState, topic: string, label: string, vendorId?: string): Job {
+function makeJob(index: number, state: JobState, topic: string, label: string): Job {
   const active = state === 'ACTIVE';
   const queued = state === 'QUEUED';
   const terminal = !active && !queued;
@@ -81,7 +69,6 @@ function makeJob(index: number, state: JobState, topic: string, label: string, v
     id: `job-${String(index + 1).padStart(4, '0')}-${topic.split('/').pop()}`,
     topic,
     topicLabel: label,
-    vendorId,
     state,
     // A demo failure is a consumer exception (ERROR); the bucket alone would hide that.
     slingState: state === 'FAILED' ? 'ERROR' : state,
@@ -128,7 +115,6 @@ function makeJob(index: number, state: JobState, topic: string, label: string, v
     ],
     properties: {
       payloadPath: `/content/dam/example/${topic.split('/').pop()}.zip`,
-      vendor: vendorId ?? 'internal',
       requestedBy: 'scheduler',
       runId: `run-${index + 1}-${created}`,
     },
@@ -136,24 +122,24 @@ function makeJob(index: number, state: JobState, topic: string, label: string, v
 }
 
 const jobs: Job[] = [
-  makeJob(0, 'ACTIVE', topics[0].topic, topics[0].label, topics[0].vendorId),
+  makeJob(0, 'ACTIVE', topics[0].topic, topics[0].label),
   // T8.4: one orphaned fixture - an ACTIVE job whose pod recycled mid-deployment.
   {
-    ...makeJob(1, 'ACTIVE', topics[1].topic, topics[1].label, topics[1].vendorId),
+    ...makeJob(1, 'ACTIVE', topics[1].topic, topics[1].label),
     createdInstance: 'author-9',
     targetInstance: 'author-9',
     orphaned: true,
   },
-  makeJob(2, 'QUEUED', topics[3].topic, topics[3].label, topics[3].vendorId),
-  makeJob(3, 'FAILED', topics[0].topic, topics[0].label, topics[0].vendorId),
-  makeJob(4, 'SUCCEEDED', topics[1].topic, topics[1].label, topics[1].vendorId),
+  makeJob(2, 'QUEUED', topics[3].topic, topics[3].label),
+  makeJob(3, 'FAILED', topics[0].topic, topics[0].label),
+  makeJob(4, 'SUCCEEDED', topics[1].topic, topics[1].label),
   makeJob(5, 'SUCCEEDED', topics[2].topic, topics[2].label),
-  makeJob(6, 'STOPPED', topics[3].topic, topics[3].label, topics[3].vendorId),
+  makeJob(6, 'STOPPED', topics[3].topic, topics[3].label),
   makeJob(7, 'FAILED', topics[2].topic, topics[2].label),
-  makeJob(8, 'SUCCEEDED', topics[0].topic, topics[0].label, topics[0].vendorId),
-  makeJob(9, 'SUCCEEDED', topics[1].topic, topics[1].label, topics[1].vendorId),
+  makeJob(8, 'SUCCEEDED', topics[0].topic, topics[0].label),
+  makeJob(9, 'SUCCEEDED', topics[1].topic, topics[1].label),
   makeJob(10, 'SUCCEEDED', topics[2].topic, topics[2].label),
-  makeJob(11, 'FAILED', topics[3].topic, topics[3].label, topics[3].vendorId),
+  makeJob(11, 'FAILED', topics[3].topic, topics[3].label),
 ];
 
 export async function mockMeta(): Promise<Meta> {
@@ -166,7 +152,6 @@ export async function mockMeta(): Promise<Meta> {
     user: { id: 'admin', role: 'admin' },
     capabilities,
     topics,
-    vendors,
     defaults: { scope: 'custom', limit: 100 },
     limits: {
       maxLimit: 500, maxExportRows: 5000,
@@ -207,7 +192,6 @@ function inWindow(job: Job, params: JobQueryParams): boolean {
     if (raw.length && !raw.some((state) => state === job.slingState)) return false;
   }
   if (params.topics?.length && !params.topics.includes(job.topic)) return false;
-  if (params.vendor && job.vendorId !== params.vendor) return false;
   if (params.scope === 'ootb' && job.topic.startsWith('com/')) return false;
   if (params.scope === 'custom' && !job.topic.startsWith('com/')) return false;
   if (params.q) {
@@ -252,7 +236,6 @@ export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
       all_system: Object.fromEntries(topics.map((topic) => [topic.topic, topic.label])),
     },
     topics,
-    vendors,
     topicStatistics: [
       { topic: topics[0].topic, label: topics[0].label, finished: 184, failed: 7, averageProcessingTime: 48_000 },
       { topic: topics[1].topic, label: topics[1].label, finished: 92, failed: 2, averageProcessingTime: 31_000 },
@@ -282,7 +265,7 @@ export async function mockDetail(id: string): Promise<Job> {
   return job;
 }
 
-export async function mockStats(_params: Pick<JobQueryParams, 'scope' | 'topics' | 'vendor'>): Promise<Stats> {
+export async function mockStats(_params: Pick<JobQueryParams, 'scope' | 'topics'>): Promise<Stats> {
   const history = Array.from({ length: 24 }, (_, index) => ({
     t: now - (23 - index) * 60_000,
     active: 1 + (index % 4),
@@ -458,7 +441,7 @@ const sharedViews: SharedView[] = [
     id: 'commerce-failures',
     name: 'Commerce failures',
     filters: JSON.stringify({
-      scope: 'vendor:acme-payments',
+      scope: 'custom',
       states: ['FAILED'],
       range: '6h',
       q: '',

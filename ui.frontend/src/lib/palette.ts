@@ -107,7 +107,7 @@ export function jobEntries(jobs: readonly Job[], run: (job: Job) => void): Palet
     id: `job:${job.id}`,
     label: job.topicLabel,
     hint: `${job.state.toLowerCase()} · ${job.id}`,
-    keywords: `${job.id} ${job.topic} ${job.queue ?? ''} ${job.state} ${job.vendorId ?? ''}`,
+    keywords: `${job.id} ${job.topic} ${job.queue ?? ''} ${job.state}`,
     group: 'Jobs',
     kind: 'job',
     run: () => run(job),

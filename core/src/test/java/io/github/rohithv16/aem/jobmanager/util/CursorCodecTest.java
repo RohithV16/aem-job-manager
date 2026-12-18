@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CursorCodecTest {
 
     private static JobQuery query(String scope, Set<String> states, String sort, String order) {
-        return new JobQuery(scope, Set.of(), states, Set.of(), null, null, "", null, null, 50,
+        return new JobQuery(scope, Set.of(), states, Set.of(), null, "", null, null, 50,
                 null, sort, order, false);
     }
 
@@ -95,9 +95,9 @@ class CursorCodecTest {
     @Test
     void theFilterSignatureIgnoresLimitButNotSearch() {
         JobQuery base = query("custom", Set.of("FAILED"), "created", "desc");
-        JobQuery wider = new JobQuery("custom", Set.of(), Set.of("FAILED"), Set.of(), null, null, "",
+        JobQuery wider = new JobQuery("custom", Set.of(), Set.of("FAILED"), Set.of(), null, "",
                 null, null, 200, null, "created", "desc", false);
-        JobQuery searched = new JobQuery("custom", Set.of(), Set.of("FAILED"), Set.of(), null, null,
+        JobQuery searched = new JobQuery("custom", Set.of(), Set.of("FAILED"), Set.of(), null,
                 "invoice", null, null, 50, null, "created", "desc", false);
 
         assertEquals(CursorCodec.filterSignature(base), CursorCodec.filterSignature(wider));

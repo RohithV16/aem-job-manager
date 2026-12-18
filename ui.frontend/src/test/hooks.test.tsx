@@ -72,7 +72,6 @@ function page(options: {
     summary: summary({ total: options.available ?? ids.length, failed: ids.length }),
     topicGroups: {},
     topics: [],
-    vendors: [],
     topicStatistics: [],
     pagination: {
       returned: ids.length,
@@ -106,7 +105,6 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
     canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
   },
   topics: [],
-  vendors: [],
   defaults: { scope: 'custom', limit: 100 },
   limits: { maxLimit: 500, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
   features: {},

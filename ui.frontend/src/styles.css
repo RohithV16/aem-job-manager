@@ -1580,17 +1580,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-pill--stopped { background: var(--ajm-stopped-soft); color: var(--ajm-stopped); }
 .ajm-pill--orphan { background: var(--ajm-warning-soft); color: var(--ajm-warning); }
 
-.ajm-vendor {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--ajm-surface-3);
-  color: var(--ajm-muted);
-  font-size: var(--ajm-fs-2xs);
-  font-weight: 550;
-}
-
 .ajm-progress {
   display: flex;
   align-items: center;
@@ -3567,7 +3556,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-table[data-density="compact"] .ajm-table__row .ajm-pill,
 .ajm-table[data-density="compact"] .ajm-table__row .ajm-chip,
-.ajm-table[data-density="compact"] .ajm-table__row .ajm-vendor,
 .ajm-table[data-density="compact"] .ajm-table__row .ajm-mono,
 .ajm-table[data-density="compact"] .ajm-table__row .ajm-progress,
 .ajm-table[data-density="compact"] .ajm-table__row .ajm-progress__label,
@@ -3593,10 +3581,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-pill {
-  font-size: var(--ajm-fs-2xs);
-}
-
-.ajm-vendor {
   font-size: var(--ajm-fs-2xs);
 }
 
@@ -3847,7 +3831,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
   }
 
   /* Secondary columns do not fit a card; the detail view still shows every field. */
-  .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="vendor"],
   .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="sling"],
   .ajm-table--jobs.ajm-table--reflow .ajm-table__row [data-col="duration"] {
     display: none;
@@ -3898,7 +3881,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
   .ajm-pill,
   .ajm-chip,
-  .ajm-vendor,
   .ajm-triage__card,
   .ajm-views__button,
   .ajm-tablesettings > summary,

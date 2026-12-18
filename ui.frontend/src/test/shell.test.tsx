@@ -63,8 +63,7 @@ function listResponse(over: Partial<ListResponse> = {}): ListResponse {
     // The status strip is fed the pre-filter facet counts; without them it is hidden (F2/F4).
     stateCounts: summary,
     topicGroups: {},
-    topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' }],
-    vendors: [{ id: 'acme', name: 'Acme Payments', slaMinutes: 60, topicPatterns: ['com/acme/*'] }],
+    topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import' }],
     topicStatistics: [],
     pagination: {
       returned: jobs.length, available: jobs.length, hasMore: false, cursorExpired: false,
@@ -88,8 +87,7 @@ function meta(over: Partial<Meta> = {}): Meta {
     csrfTokenUrl: '/libs/granite/csrf/token.json',
     user: { id: 'admin', role: 'admin' },
     capabilities,
-    topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import', vendorId: 'acme' }],
-    vendors: [{ id: 'acme', name: 'Acme Payments', slaMinutes: 60, topicPatterns: ['com/acme/*'] }],
+    topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import' }],
     defaults: { scope: 'custom', limit: 100 },
     limits: { maxLimit: 500, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
     features: { quarantine: true },

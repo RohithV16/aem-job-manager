@@ -165,7 +165,6 @@ public final class JobMapper {
                 job.getId(),
                 topic,
                 topicLabel,
-                catalog == null ? null : catalog.vendorId(topic),
                 state,
                 slingState,
                 iso(created),

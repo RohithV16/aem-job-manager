@@ -35,9 +35,6 @@ public class TopicCatalogImpl implements TopicCatalog {
     @Reference
     private JobManagerSettings settings;
 
-    @Reference
-    private VendorRegistry vendorRegistry;
-
     private BundleContext bundleContext;
     private final java.util.concurrent.atomic.AtomicReference<Map<String, TopicEntry>> entries =
             new java.util.concurrent.atomic.AtomicReference<>(Map.of());
@@ -54,7 +51,7 @@ public class TopicCatalogImpl implements TopicCatalog {
         refresh();
         return entries.get().values().stream()
                 .sorted(Comparator.comparing(TopicEntry::label, String.CASE_INSENSITIVE_ORDER))
-                .map(entry -> new JobDtos.Topic(entry.topic(), entry.label(), entry.vendorId()))
+                .map(entry -> new JobDtos.Topic(entry.topic(), entry.label()))
                 .toList();
     }
 
@@ -84,17 +81,6 @@ public class TopicCatalogImpl implements TopicCatalog {
     }
 
     @Override
-    public String vendorId(String topic) {
-        refresh();
-        TopicEntry entry = entries.get().get(topic);
-        if (entry != null && entry.vendorId() != null) {
-            return entry.vendorId();
-        }
-        VendorRegistry.VendorDef vendor = vendorRegistry.forTopic(topic);
-        return vendor == null ? null : vendor.id();
-    }
-
-    @Override
     public boolean isCustom(String topic) {
         if (topic == null) {
             return false;
@@ -108,7 +94,7 @@ public class TopicCatalogImpl implements TopicCatalog {
                 return true;
             }
         }
-        return vendorRegistry.forTopic(topic) != null;
+        return false;
     }
 
     @Override
@@ -128,25 +114,9 @@ public class TopicCatalogImpl implements TopicCatalog {
     }
 
     @Override
-    public Set<String> topicsForVendor(String vendorId) {
-        refresh();
-        Set<String> topics = new LinkedHashSet<>();
-        for (String topic : entries.get().keySet()) {
-            VendorRegistry.VendorDef vendor = vendorRegistry.forTopic(topic);
-            if (vendor != null && vendor.id().equals(vendorId)) {
-                topics.add(topic);
-            }
-        }
-        return topics;
-    }
-
-    @Override
-    public List<String> resolveTopics(String scope, Set<String> requested, String vendorId) {
+    public List<String> resolveTopics(String scope, Set<String> requested) {
         if (requested != null && !requested.isEmpty()) {
             return new ArrayList<>(requested);
-        }
-        if (vendorId != null && !vendorId.isBlank()) {
-            return new ArrayList<>(topicsForVendor(vendorId));
         }
         if ("ootb".equalsIgnoreCase(scope) || "all_system".equalsIgnoreCase(scope) || "all".equalsIgnoreCase(scope)) {
             return List.of();
@@ -193,8 +163,8 @@ public class TopicCatalogImpl implements TopicCatalog {
             return;
         }
         String label = parts.length > 1 && !parts[1].isBlank() ? parts[1].trim() : TopicLabels.format(topic);
-        String vendorId = parts.length > 2 && !parts[2].isBlank() ? parts[2].trim() : null;
-        target.put(topic, new TopicEntry(topic, label, vendorId, true));
+        // Any extra `|` segments (such as the retired optional vendorId) are ignored.
+        target.put(topic, new TopicEntry(topic, label, true));
     }
 
     private <T> void discover(Class<T> serviceType, Map<String, TopicEntry> target) {
@@ -217,16 +187,15 @@ public class TopicCatalogImpl implements TopicCatalog {
         if (topic == null || topic.isBlank() || target.containsKey(topic) || settings.hiddenTopics().contains(topic)) {
             return;
         }
-        // A discovered handler is this console's topic only when the configuration claims it: a
-        // matching prefix, or a vendor pattern. An empty prefix set used to admit every discovered
-        // handler - which is how a caller asking for "Application jobs" was shown Sling's whole
-        // queue. Both the absent key and the explicit empty list now mean "nothing by prefix".
-        VendorRegistry.VendorDef vendor = vendorRegistry.forTopic(topic);
+        // A discovered handler is this console's topic only when the configuration claims it with a
+        // matching prefix. An empty prefix set used to admit every discovered handler - which is
+        // how a caller asking for "Application jobs" was shown Sling's whole queue. Both the absent
+        // key and the explicit empty list now mean "nothing by prefix".
         boolean prefixMatch = settings.topicPrefixes().stream().anyMatch(topic::startsWith);
-        if (!prefixMatch && vendor == null) {
+        if (!prefixMatch) {
             return;
         }
-        target.put(topic, new TopicEntry(topic, TopicLabels.format(topic), vendor == null ? null : vendor.id(), false));
+        target.put(topic, new TopicEntry(topic, TopicLabels.format(topic), false));
     }
 
     private List<String> readTopics(ServiceReference<?> reference) {

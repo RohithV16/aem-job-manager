@@ -14,7 +14,7 @@ class JobQueryTest {
 
     @Test
     void nullAndBlankFieldsFallBackToDefaults() {
-        JobQuery query = new JobQuery(null, null, null, null, null, null, null, null, null, 0,
+        JobQuery query = new JobQuery(null, null, null, null, null, null, null, null, 0,
                 null, null, null, false, null, null);
 
         assertEquals(Set.of(), query.topics());
@@ -32,7 +32,7 @@ class JobQueryTest {
 
     @Test
     void blankOptionalFieldsNormaliseToNull() {
-        JobQuery query = new JobQuery("   ", Set.of(), Set.of(), Set.of(), null, null, "",
+        JobQuery query = new JobQuery("   ", Set.of(), Set.of(), Set.of(), null, "",
                 null, null, 10, " ", " ", " ", false, " ", " ");
 
         assertEquals("custom", query.scope());
@@ -46,8 +46,7 @@ class JobQueryTest {
 
     @Test
     void valuesAreTrimmedAndPrefixedFieldsArePreserved() {
-        JobQuery query = new JobQuery(" site:a ", Set.of("t"), Set.of("s"), Set.of("r"),
-                null, null, " invoice ", null, null, 50, " cur ", " duration ", " asc ", true,
+        JobQuery query = new JobQuery(" site:a ", Set.of("t"), Set.of("s"), Set.of("r"), null, " invoice ", null, null, 50, " cur ", " duration ", " asc ", true,
                 " fingerprint ", " fp ");
 
         assertEquals("site:a", query.scope());
@@ -63,8 +62,7 @@ class JobQueryTest {
 
     @Test
     void backwardCompatibleConstructorLeavesGroupingUnset() {
-        JobQuery query = new JobQuery("site:abc", Set.of(), Set.of(), Set.of(),
-                null, null, "", null, null, 10, null, "created", "desc", false);
+        JobQuery query = new JobQuery("site:abc", Set.of(), Set.of(), Set.of(), null, "", null, null, 10, null, "created", "desc", false);
 
         assertNull(query.group());
         assertNull(query.fingerprint());
@@ -73,11 +71,11 @@ class JobQueryTest {
 
     @Test
     void siteScopeIsCaseInsensitiveAndBlankWithoutASite() {
-        JobQuery upper = new JobQuery("SITE: a", Set.of(), Set.of(), Set.of(), null, null, "",
+        JobQuery upper = new JobQuery("SITE: a", Set.of(), Set.of(), Set.of(), null, "",
                 null, null, 1, null, "created", "desc", false, null, null);
-        JobQuery emptySite = new JobQuery("site:", Set.of(), Set.of(), Set.of(), null, null, "",
+        JobQuery emptySite = new JobQuery("site:", Set.of(), Set.of(), Set.of(), null, "",
                 null, null, 1, null, "created", "desc", false, null, null);
-        JobQuery custom = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null, null, "",
+        JobQuery custom = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null, "",
                 null, null, 1, null, "created", "desc", false, null, null);
 
         assertEquals("a", upper.siteScope());
@@ -87,9 +85,9 @@ class JobQueryTest {
 
     @Test
     void groupingOnlyMatchesFingerprint() {
-        JobQuery fingerprint = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null, null, "",
+        JobQuery fingerprint = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null, "",
                 null, null, 1, null, "created", "desc", false, "FINGERPRINT", null);
-        JobQuery topic = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null, null, "",
+        JobQuery topic = new JobQuery("custom", Set.of(), Set.of(), Set.of(), null, "",
                 null, null, 1, null, "created", "desc", false, "topic", null);
 
         assertTrue(fingerprint.grouping());

@@ -959,13 +959,13 @@ class WriteServletsAemContextTest {
     }
 
     private static JobDtos.ListResponse listResponse() {
-        JobDtos.Job job = new JobDtos.Job("=cmd", "com/acme/import", "Import", null, "SUCCEEDED",
+        JobDtos.Job job = new JobDtos.Job("=cmd", "com/acme/import", "Import", "SUCCEEDED",
                 "SUCCEEDED", "2026-12-11T00:00:00Z", "2026-12-11T00:00:01Z",
                 "2026-12-11T00:01:00Z", 12L, "12 ms", 0, 0, null, null, "default", null, 0, 0,
                 true, false, false, true, false, List.of(), List.of(), Map.of(), List.of(),
                 Map.of(), null, null, null, null, null, null, null, null, null, null, false, false);
         return new JobDtos.ListResponse(List.of(job), new JobDtos.Summary(1, 0, 0, 1, 0, 0),
-                Map.of(), List.of(), List.of(), List.of(),
+                Map.of(), List.of(), List.of(),
                 new JobDtos.Pagination(1, 1, false, null, false, "2026-12-11T00:00:00Z", null, false,
                         1),
                 List.of(), false, List.of("SUCCEEDED"), admin(), "2026-12-11T00:00:00Z", List.of(),

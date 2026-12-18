@@ -30,7 +30,7 @@ function meta(over: Partial<Meta> = {}): Meta {
     title: 'Jobs', version: '1.2.3', instanceId: 'instance-1', generatedAt: '2026-12-11T09:00:00Z',
     csrfTokenUrl: '/libs/granite/csrf/token.json', user: { id: 'admin', role: 'admin' },
     capabilities,
-    topics: [], vendors: [],
+    topics: [],
     defaults: { scope: 'custom', limit: 100 },
     limits: { maxLimit: 500, maxExportRows: 5000, minReasonLength: 3, auditRetentionDays: 90 },
     features: {},

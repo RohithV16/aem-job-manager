@@ -66,16 +66,6 @@ export interface Elevation {
 export interface Topic {
   topic: string;
   label: string;
-  vendorId?: string;
-}
-
-export interface Vendor {
-  id: string;
-  name: string;
-  owner?: string;
-  contact?: string;
-  slaMinutes: number;
-  topicPatterns: string[];
 }
 
 /**
@@ -104,7 +94,6 @@ export interface Job {
   id: string;
   topic: string;
   topicLabel: string;
-  vendorId?: string;
   state: JobState;
   /** The real Sling state (`ERROR`, `GIVEN_UP`, `DROPPED`, ...) behind the bucket. */
   slingState: string;
@@ -298,7 +287,6 @@ export interface ListResponse {
   stateCounts?: Summary;
   topicGroups: Record<string, Record<string, string>>;
   topics: Topic[];
-  vendors: Vendor[];
   topicStatistics: Array<Record<string, unknown>>;
   pagination: Pagination;
   warnings: string[];
@@ -413,7 +401,6 @@ export interface Meta {
   user: { id: string; role: Role; displayName?: string; email?: string; groups?: string[] };
   capabilities: Capabilities;
   topics: Topic[];
-  vendors: Vendor[];
   defaults: { scope: string; limit: number };
   limits: {
     maxLimit: number;

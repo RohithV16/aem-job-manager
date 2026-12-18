@@ -87,7 +87,6 @@ public class JobQueryServiceImpl implements JobQueryService {
     private static final String KEY_TOTAL = "total";
     private static final String KEY_STOPPED = "stopped";
     private static final String KEY_SUCCEEDED = "succeeded";
-    private static final String SCOPE_VENDOR = "vendor";
     private static final String SCOPE_CUSTOM = "custom";
 
     /**
@@ -105,9 +104,6 @@ public class JobQueryServiceImpl implements JobQueryService {
 
     @Reference
     private TopicCatalog catalog;
-
-    @Reference
-    private VendorRegistry vendors;
 
     @Reference
     private MetricsService metrics;
@@ -186,12 +182,12 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     @Override
-    public JobDtos.Stats statistics(String scope, Set<String> topics, String vendor,
+    public JobDtos.Stats statistics(String scope, Set<String> topics,
                                     JobDtos.Capabilities capabilities) {
         if (!capabilities.canView()) {
             throw ApiException.forbidden(ACCESS_DENIED);
         }
-        String normalizedScope = normalizeScope(scope, vendor);
+        String normalizedScope = normalizeScope(scope);
         Statistics overall = jobManager.getStatistics();
         Iterable<TopicStatistics> topicStatistics = jobManager.getTopicStatistics();
         String instanceId = instanceId();
@@ -201,7 +197,7 @@ public class JobQueryServiceImpl implements JobQueryService {
 
         List<TopicStatistics> visibleStatistics = new ArrayList<>();
         List<Map<String, Object>> topicsList = new ArrayList<>();
-        collectVisibleStatistics(topicStatistics, normalizedScope, topics, vendor, capabilities,
+        collectVisibleStatistics(topicStatistics, normalizedScope, topics, capabilities,
                 visibleStatistics, topicsList);
         Map<String, Object> overallMap;
         if (capabilities != null && capabilities.topicPrefixes() != null) {
@@ -224,7 +220,7 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     private void collectVisibleStatistics(Iterable<TopicStatistics> topicStatistics,
-            String normalizedScope, Set<String> topics, String vendor,
+            String normalizedScope, Set<String> topics,
             JobDtos.Capabilities capabilities, List<TopicStatistics> visibleStatistics,
             List<Map<String, Object>> topicsList) {
         if (topicStatistics == null) {
@@ -232,7 +228,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
         for (TopicStatistics statistics : topicStatistics) {
             if (statistics != null && statistics.getTopic() != null
-                    && inScope(statistics.getTopic(), normalizedScope, topics, vendor)
+                    && inScope(statistics.getTopic(), normalizedScope, topics)
                     && visible(statistics.getTopic(), capabilities)) {
                 visibleStatistics.add(statistics);
                 topicsList.add(topicRow(statistics));
@@ -244,7 +240,6 @@ public class JobQueryServiceImpl implements JobQueryService {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put(KEY_TOPIC, statistics.getTopic());
         row.put("label", catalog.label(statistics.getTopic()));
-        row.put("vendorId", catalog.vendorId(statistics.getTopic()));
         row.put(KEY_FINISHED, statistics.getNumberOfFinishedJobs());
         row.put(KEY_FAILED, statistics.getNumberOfFailedJobs());
         row.put(KEY_CANCELLED, statistics.getNumberOfCancelledJobs());
@@ -299,8 +294,8 @@ public class JobQueryServiceImpl implements JobQueryService {
     private static Map<String, Object> instanceOverallMap(Statistics overall) {
         Map<String, Object> overallMap = new LinkedHashMap<>();
         overallMap.put("scope", "instance");
-        overallMap.put("note", "Instance-wide numbers from the Sling JobManager; scope, topic and "
-                + "vendor filters do not apply to this block, only to the topic rows.");
+        overallMap.put("note", "Instance-wide numbers from the Sling JobManager; scope and topic "
+                + "filters do not apply to this block, only to the topic rows.");
         overallMap.put("startTime", overall.getStartTime());
         overallMap.put(KEY_ACTIVE, overall.getNumberOfActiveJobs());
         overallMap.put(KEY_QUEUED, overall.getNumberOfQueuedJobs());
@@ -367,9 +362,9 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     private JobDtos.ListResponse query(JobQuery query, JobDtos.Capabilities capabilities) {
-        String scope = normalizeScope(query.scope(), query.vendor());
-        List<String> scanTopics = catalog.resolveTopics(scope, query.topics(), query.vendor());
-        JobDtos.ListResponse empty = emptyScopeResponse(scope, scanTopics, query.vendor(), capabilities);
+        String scope = normalizeScope(query.scope());
+        List<String> scanTopics = catalog.resolveTopics(scope, query.topics());
+        JobDtos.ListResponse empty = emptyScopeResponse(scope, scanTopics, capabilities);
         if (empty != null) {
             return empty;
         }
@@ -415,7 +410,7 @@ public class JobQueryServiceImpl implements JobQueryService {
 
         if (query.grouping() && query.fingerprint() == null) {
             return groupedResponse(query, filtered, summary, countsByState,
-                    topicsToOffer(scope, query.topics(), query.vendor(), observed, capabilities),
+                    topicsToOffer(scope, query.topics(), observed, capabilities),
                     topicGroups(observed, capabilities), warnings, truncated, windowSize,
                     capabilities, cursor, cursorExpired, failedQuery);
         }
@@ -448,9 +443,8 @@ public class JobQueryServiceImpl implements JobQueryService {
                 jobs,
                 toSummary(summary),
                 topicGroups,
-                topicsToOffer(scope, query.topics(), query.vendor(), observed, capabilities),
-                vendors.list(),
-                topicStatistics(scope, query.topics(), query.vendor(), capabilities),
+                topicsToOffer(scope, query.topics(), observed, capabilities),
+                topicStatistics(scope, query.topics(), capabilities),
                 pagination,
                 // The response contract is a list; the scan dedupes, so it builds a set first.
                 new ArrayList<>(warnings),
@@ -464,11 +458,8 @@ public class JobQueryServiceImpl implements JobQueryService {
                 toSummary(countsByState));
     }
 
-    private JobDtos.ListResponse emptyScopeResponse(String scope, List<String> scanTopics, String vendor,
+    private JobDtos.ListResponse emptyScopeResponse(String scope, List<String> scanTopics,
             JobDtos.Capabilities capabilities) {
-        if (SCOPE_VENDOR.equals(scope) && scanTopics.isEmpty()) {
-            return emptyVendorResponse(capabilities, vendor);
-        }
         if (SCOPE_CUSTOM.equals(scope) && scanTopics.isEmpty()) {
             return emptyCustomResponse(capabilities);
         }
@@ -536,8 +527,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                 toSummary(summary),
                 topicGroups,
                 topicsToOffer,
-                vendors.list(),
-                topicStatistics(query.scope(), query.topics(), query.vendor(), capabilities),
+                topicStatistics(query.scope(), query.topics(), capabilities),
                 pagination,
                 new ArrayList<>(warnings),
                 partial,
@@ -698,40 +688,14 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     /**
-     * A vendor scope whose patterns match no topic returns an empty page with a warning instead of
-     * falling back to a full instance scan.
-     */
-    private JobDtos.ListResponse emptyVendorResponse(JobDtos.Capabilities capabilities, String vendor) {
-        JobDtos.Summary summary = new JobDtos.Summary(0, 0, 0, 0, 0, 0);
-        JobDtos.Pagination pagination = new JobDtos.Pagination(0, 0, false, null, false,
-                Instant.now().toString(), null, false, 0);
-        return new JobDtos.ListResponse(
-                List.of(),
-                summary,
-                Map.of(),
-                visibleTopics(capabilities),
-                vendors.list(),
-                List.of(),
-                pagination,
-                List.of("No topics are mapped to vendor " + (vendor == null ? "" : vendor) + "."),
-                // An empty mapping is a configuration fact, not a failed query (M1).
-                false,
-                VALID_STATES,
-                capabilities,
-                Instant.now().toString(),
-                List.of(),
-                null);
-    }
-
-    /**
      * A {@code scope=custom} console with no configured topics. The response is empty on purpose
      * and carries a notice that names the two configuration keys and the one scope that still
      * works, so the answer cannot be mistaken for "this application has no jobs".
      */
     private JobDtos.ListResponse emptyCustomResponse(JobDtos.Capabilities capabilities) {
-        String message = "This console has no topic prefixes or vendor topics configured, so the "
-                + "application-jobs scope is empty. Configure topicPrefixes or a vendor, or switch "
-                + "to All topics.";
+        String message = "This console has no topic prefixes or topic mappings configured, so the "
+                + "application-jobs scope is empty. Configure topicPrefixes or topicMappings, or "
+                + "switch to All topics.";
         JobDtos.Pagination pagination = new JobDtos.Pagination(0, 0, false, null, false,
                 Instant.now().toString(), null, false, 0);
         return new JobDtos.ListResponse(
@@ -739,7 +703,6 @@ public class JobQueryServiceImpl implements JobQueryService {
                 JobDtos.Summary.empty(),
                 Map.of(),
                 visibleTopics(capabilities),
-                vendors.list(),
                 List.of(),
                 pagination,
                 List.of(message),
@@ -768,7 +731,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         if (!query.topics().isEmpty() && !query.topics().contains(topic)) {
             return false;
         }
-        if (!inScope(topic, scope, query.topics(), query.vendor())) {
+        if (!inScope(topic, scope, query.topics())) {
             return false;
         }
         if (query.queue() != null && !query.queue().isBlank()
@@ -802,15 +765,9 @@ public class JobQueryServiceImpl implements JobQueryService {
                 owner == null ? 0 : owner.slaMinutes());
     }
 
-    private boolean inScope(String topic, String scope, Set<String> topics, String vendor) {
+    private boolean inScope(String topic, String scope, Set<String> topics) {
         if (topic == null || catalog.isHidden(topic)) {
             return false;
-        }
-        if (vendor != null && !vendor.isBlank()) {
-            String topicVendor = catalog.vendorId(topic);
-            if (!vendor.equals(topicVendor)) {
-                return false;
-            }
         }
         if (!topics.isEmpty() && !topics.contains(topic)) {
             return false;
@@ -997,27 +954,27 @@ public class JobQueryServiceImpl implements JobQueryService {
      * "platform" and still be offered the application's topics. Configuration order is kept, then
      * the observed extras in a stable order, so the dropdown does not reshuffle between polls.</p>
      */
-    private List<JobDtos.Topic> topicsToOffer(String scope, Set<String> requestedTopics, String vendor,
+    private List<JobDtos.Topic> topicsToOffer(String scope, Set<String> requestedTopics,
                                              List<Observed> observed,
                                              JobDtos.Capabilities capabilities) {
         Map<String, JobDtos.Topic> byTopic = new LinkedHashMap<>();
-        addConfiguredTopics(byTopic, scope, requestedTopics, vendor, capabilities);
+        addConfiguredTopics(byTopic, scope, requestedTopics, capabilities);
         Set<String> extras = new TreeSet<>();
-        addStatisticTopics(extras, scope, requestedTopics, vendor, capabilities);
+        addStatisticTopics(extras, scope, requestedTopics, capabilities);
         addObservedTopics(extras, observed, capabilities);
         for (String topic : extras) {
             byTopic.computeIfAbsent(topic,
-                    key -> new JobDtos.Topic(key, catalog.label(key), catalog.vendorId(key)));
+                    key -> new JobDtos.Topic(key, catalog.label(key)));
         }
         return new ArrayList<>(byTopic.values());
     }
 
     private void addConfiguredTopics(Map<String, JobDtos.Topic> byTopic, String scope,
-            Set<String> requestedTopics, String vendor, JobDtos.Capabilities capabilities) {
+            Set<String> requestedTopics, JobDtos.Capabilities capabilities) {
         // The configured catalogue is instance-wide; a scoped request is only offered what that
-        // scope scans, or a vendor filter would list other vendors' topics it never returns.
+        // scope scans.
         for (JobDtos.Topic topic : catalog.topics()) {
-            if (inScope(topic.topic(), scope, requestedTopics, vendor)
+            if (inScope(topic.topic(), scope, requestedTopics)
                     && visible(topic.topic(), capabilities)) {
                 byTopic.put(topic.topic(), topic);
             }
@@ -1025,7 +982,7 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     private void addStatisticTopics(Set<String> extras, String scope, Set<String> requestedTopics,
-            String vendor, JobDtos.Capabilities capabilities) {
+            JobDtos.Capabilities capabilities) {
         // Every topic the job manager knows about, narrowed to this scope: page-derived only would
         // hide a platform topic whose jobs happen to sit outside the current window.
         Iterable<TopicStatistics> statistics = jobManager.getTopicStatistics();
@@ -1034,7 +991,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
         for (TopicStatistics item : statistics) {
             if (item != null && item.getTopic() != null
-                    && inScope(item.getTopic(), scope, requestedTopics, vendor)
+                    && inScope(item.getTopic(), scope, requestedTopics)
                     && visible(item.getTopic(), capabilities)) {
                 extras.add(item.getTopic());
             }
@@ -1088,7 +1045,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         return visible;
     }
 
-    private List<Map<String, Object>> topicStatistics(String scope, Set<String> topics, String vendor,
+    private List<Map<String, Object>> topicStatistics(String scope, Set<String> topics,
                                                       JobDtos.Capabilities capabilities) {
         List<Map<String, Object>> rows = new ArrayList<>();
         Iterable<TopicStatistics> statistics = jobManager.getTopicStatistics();
@@ -1097,7 +1054,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
         for (TopicStatistics item : statistics) {
             if (item == null || item.getTopic() == null
-                    || !inScope(item.getTopic(), scope, topics, vendor)
+                    || !inScope(item.getTopic(), scope, topics)
                     || !visible(item.getTopic(), capabilities)) {
                 continue;
             }
@@ -1114,31 +1071,20 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     private JobQuery normalize(JobQuery input, boolean export) {
-        String vendor = input.vendor();
         String requested = input.scope() == null ? "" : input.scope().trim();
-        // "vendor:<id>" is a documented scope value; split it into scope + vendor filter so a
-        // non-UI caller or a defaultScope set in OSGi behaves the same as the console.
-        if ((vendor == null || vendor.isBlank())
-                && requested.toLowerCase(Locale.ROOT).startsWith("vendor:")) {
-            vendor = requested.substring("vendor:".length()).trim();
-            requested = SCOPE_VENDOR;
-        }
-        String scope = normalizeScope(requested, vendor);
+        String scope = normalizeScope(requested);
         // Two different bounds, one clamp. A page is bounded by maxLimit so a screen-sized answer
         // cannot grow with the instance; an export is bounded by maxExportRows, which is what
         // docs/reference/api.md promises for list.csv and what the configuration describes. Clamping both to
         // maxLimit made maxExportRows unreachable and every CSV download one page long.
         int ceiling = export ? settings.maxExportRows() : settings.maxLimit();
         int limit = Math.clamp(input.limit(), 1, Math.max(1, ceiling));
-        return new JobQuery(scope, input.topics(), input.states(), input.rawStates(), vendor, input.queue(),
+        return new JobQuery(scope, input.topics(), input.states(), input.rawStates(), input.queue(),
                 input.search(), input.from(), input.to(), limit, input.cursor(), input.sort(),
                 input.order(), input.includeDetails(), input.group(), input.fingerprint());
     }
 
-    private String normalizeScope(String scope, String vendor) {
-        if (vendor != null && !vendor.isBlank()) {
-            return SCOPE_VENDOR;
-        }
+    private String normalizeScope(String scope) {
         if (scope == null || scope.isBlank()) {
             return settings.defaultScope();
         }
@@ -1150,7 +1096,6 @@ public class JobQueryServiceImpl implements JobQueryService {
         return switch (scope.trim().toLowerCase(Locale.ROOT)) {
             case "ootb", "system" -> "ootb";
             case "all", "all_system" -> "all";
-            case SCOPE_VENDOR -> SCOPE_VENDOR;
             default -> SCOPE_CUSTOM;
         };
     }
@@ -1169,7 +1114,6 @@ public class JobQueryServiceImpl implements JobQueryService {
                 String.join(",", new TreeMap<>(toMap(query.topics())).keySet()),
                 String.join(",", new TreeMap<>(toMap(query.states())).keySet()),
                 String.join(",", new TreeMap<>(toMap(query.rawStates())).keySet()),
-                String.valueOf(query.vendor()),
                 String.valueOf(query.queue()),
                 query.search(),
                 String.valueOf(query.from()),

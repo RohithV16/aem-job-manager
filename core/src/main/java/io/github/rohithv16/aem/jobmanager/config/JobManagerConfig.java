@@ -30,7 +30,7 @@ public @interface JobManagerConfig {
 
     @AttributeDefinition(
             name = "Custom topic mappings",
-            description = "One entry per topic: topic|Label|vendorId. vendorId is optional. "
+            description = "One entry per topic: topic|Label. "
                     + "Use exact Sling job topics (for example com/acme/import)."
     )
     String[] topicMappings() default {};

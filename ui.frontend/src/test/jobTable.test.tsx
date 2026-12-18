@@ -503,7 +503,7 @@ describe('the cells a row may not have data for', () => {
   it('prints a dash for an unreported queue, duration, retry count and Sling state', () => {
     const { container } = renderTable({
       jobs: [job(1, {
-        queue: undefined, duration: undefined, retryCount: 0, slingState: 'FAILED', vendorId: undefined,
+        queue: undefined, duration: undefined, retryCount: 0, slingState: 'FAILED',
       })],
       columns: [...ALL_COLUMNS],
     });
@@ -517,16 +517,14 @@ describe('the cells a row may not have data for', () => {
     // The raw Sling state equals the bucket, so the cell says "same as status" instead of repeating it.
     expect(row.querySelector('[data-col="sling"]')).toHaveTextContent('—');
     expect(row.querySelector('[data-col="sling"]')).toHaveAttribute('aria-label', 'Sling state: same as status');
-    expect(row.querySelector('[data-col="vendor"]')).toHaveTextContent('Internal');
   });
 
-  it('names the vendor when the payload has one, and prints the retry count when it is non-zero', () => {
+  it('prints the retry count when it is non-zero and the duration when reported', () => {
     const { container } = renderTable({
-      jobs: [job(1, { vendorId: 'acme', retryCount: 2, numberOfRetries: 5, duration: '1.2 s' })],
+      jobs: [job(1, { retryCount: 2, numberOfRetries: 5, duration: '1.2 s' })],
       columns: [...ALL_COLUMNS],
     });
     const row = container.querySelector('[data-row-index="0"]') as HTMLElement;
-    expect(row.querySelector('[data-col="vendor"]')).toHaveTextContent('acme');
     expect(row.querySelector('[data-col="retries"]')).toHaveTextContent('2/5');
     expect(row.querySelector('[data-col="duration"]')).toHaveTextContent('1.2 s');
   });
@@ -553,7 +551,7 @@ describe('the cells a row may not have data for', () => {
     const columns = ['job', 'status', 'actions'] as const;
     const { container } = renderTable({ columns: [...columns] });
     const row = container.querySelector('[data-row-index="0"]') as HTMLElement;
-    for (const missing of ['created', 'queue', 'retries', 'progress', 'sling', 'vendor', 'duration']) {
+    for (const missing of ['created', 'queue', 'retries', 'progress', 'sling', 'duration']) {
       expect(row.querySelector(`[data-col="${missing}"]`)).toBeNull();
     }
     expect(row.querySelectorAll('[role="gridcell"][data-col]')).toHaveLength(3);

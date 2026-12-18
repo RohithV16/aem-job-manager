@@ -22,7 +22,6 @@ import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
 import io.github.rohithv16.aem.jobmanager.service.ReadinessService;
 import io.github.rohithv16.aem.jobmanager.service.ScheduledJobs;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
-import io.github.rohithv16.aem.jobmanager.service.VendorRegistry;
 import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
 import org.apache.sling.api.resource.Resource;
@@ -123,17 +122,14 @@ class ReadModelsAemContextTest {
         when(scheduled.listPage(any())).thenReturn(new JobDtos.ScheduledPage(List.of(), 0, true));
 
         queryService = mock(JobQueryService.class);
-        when(queryService.statistics(any(), any(), any(), any())).thenReturn(
+        when(queryService.statistics(any(), any(), any())).thenReturn(
                 new JobDtos.Stats(Map.of("active", 2), List.of(), List.of(), Map.of("available", true),
                         admin(), "2026-12-11T00:00:00Z"));
 
         catalog = mock(TopicCatalog.class);
-        when(catalog.topics()).thenReturn(List.of(new JobDtos.Topic("com/acme/import", "Import", null)));
+        when(catalog.topics()).thenReturn(List.of(new JobDtos.Topic("com/acme/import", "Import")));
         when(catalog.handlersKnown()).thenReturn(true);
         when(catalog.customTopicMap()).thenReturn(Map.of("com/acme/import", "Import"));
-
-        VendorRegistry vendors = mock(VendorRegistry.class);
-        when(vendors.list()).thenReturn(List.of());
 
         deployment = mock(DeploymentProfileService.class);
         when(deployment.topology(any())).thenReturn(topology());
@@ -158,7 +154,6 @@ class ReadModelsAemContextTest {
         context.registerService(ScheduledJobs.class, scheduled);
         context.registerService(JobQueryService.class, queryService);
         context.registerService(TopicCatalog.class, catalog);
-        context.registerService(VendorRegistry.class, vendors);
         context.registerService(DeploymentProfileService.class, deployment);
         context.registerService(SlingSettingsService.class, slingSettings);
         context.registerService(EnvironmentIdentity.class, environment());
@@ -290,7 +285,7 @@ class ReadModelsAemContextTest {
 
     @Test
     void aStatsServiceFailureReportsInternalErrorRatherThanAnEmptyPage() {
-        when(queryService.statistics(any(), any(), any(), any()))
+        when(queryService.statistics(any(), any(), any()))
                 .thenThrow(new IllegalStateException("no job manager"));
         MockSlingHttpServletRequest request = request(ApiResources.STATS, Map.of());
 
@@ -503,8 +498,8 @@ class ReadModelsAemContextTest {
     void aScopedViewerOnlySeesItsOwnTopicsInMeta() {
         when(console.capabilities(any())).thenReturn(scopedViewer(List.of("com/payments/")));
         when(catalog.topics()).thenReturn(List.of(
-                new JobDtos.Topic("com/payments/import", "Payments import", null),
-                new JobDtos.Topic("com/hr/import", "HR import", null)));
+                new JobDtos.Topic("com/payments/import", "Payments import"),
+                new JobDtos.Topic("com/hr/import", "HR import")));
 
         MetaModel model = request(ApiResources.META, Map.of()).adaptTo(MetaModel.class);
 
