@@ -35,7 +35,7 @@ import java.util.Map;
  * <p>Shared views are curated by administrators: any viewer may use one, but only an
  * administrator (the {@code canViewAudit} signal, or the admin role) may create, replace or
  * remove one, and every write is audited INTENT-first through the one
- * {@link ApiSupport#record} path. {@code filters} is the serialised filter object the address bar
+ * {@link ApiSupport#recordAudit} path. {@code filters} is the serialised filter object the address bar
  * uses, capped at {@link SharedViewStore#MAX_FILTERS_LENGTH} characters.
  * </p>
  */

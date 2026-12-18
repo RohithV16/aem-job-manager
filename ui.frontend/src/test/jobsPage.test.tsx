@@ -514,7 +514,7 @@ describe('the columns and density controls', () => {
     renderPage();
     await ready();
     const headerCols = () => [...screen.getByRole('grid', { name: 'Jobs' })
-      .querySelectorAll('.ajm-table__header th[data-col]')]
+      .querySelectorAll('.ajm-table__header [role="columnheader"][data-col]')]
       .map((header) => header.getAttribute('data-col'));
     expect(headerCols().slice(0, 4)).toEqual(['job', 'created', 'status', 'topic']);
 
@@ -720,7 +720,13 @@ describe('the CSV export and related-topic links (#2/#6a)', () => {
     expect(href).toContain('/api/list.csv?');
     expect(href).toContain('limit=5000');
     expect(link).toHaveAttribute('download');
-    fireEvent.click(link);
+    const preventNavigation = (event: Event) => event.preventDefault();
+    link.addEventListener('click', preventNavigation);
+    try {
+      fireEvent.click(link);
+    } finally {
+      link.removeEventListener('click', preventNavigation);
+    }
     // Under the cap: no warning dialog, the browser download proceeds.
     expect(screen.queryByText('Export a partial list?')).toBeNull();
   });

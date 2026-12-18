@@ -7,6 +7,9 @@
 - Resolved the tracked SonarQube/IDE findings across the Java services, frontend components and
   stylesheet while preserving the existing API payloads, audit ordering, keyboard focus behavior
   and responsive console layout.
+- Restored valid ARIA-grid column-header markup for the virtualized jobs table and loading
+  skeleton, eliminating frontend test stderr warnings; corrected a stale Javadoc link and mapped
+  the `all` module's `auto-clean` execution for m2e/VS Code.
 
 ### Added — Trigger job dashboard, triage views for every member, actionable audit links and CSV export
 
