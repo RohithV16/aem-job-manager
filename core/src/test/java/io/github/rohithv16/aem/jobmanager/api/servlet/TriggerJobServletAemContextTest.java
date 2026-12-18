@@ -291,6 +291,122 @@ class TriggerJobServletAemContextTest {
         assertEquals("aem-job-manager/components/api/trigger", ApiResources.TRIGGER);
     }
 
+    // --- request parsing, role shape and unexpected failures -------------------------------------
+
+    @Test
+    void anUnexpectedReadFailureAnswers500() throws Exception {
+        when(triggerService.template(anyString(), any()))
+                .thenThrow(new IllegalStateException("boom"));
+
+        MockSlingHttpServletResponse response = invoke("GET", "viewer",
+                Map.of("jobId", "job-1"), null, false);
+
+        assertEquals(500, response.getStatus());
+        assertEquals("INTERNAL_ERROR", errorCode(response));
+    }
+
+    @Test
+    void anUnexpectedServiceFailureOnPostAnswers500() throws Exception {
+        when(triggerService.trigger(any())).thenThrow(new IllegalStateException("boom"));
+
+        MockSlingHttpServletResponse response = invoke("POST", "admin", Map.of(),
+                triggerBody("com/acme/import", Map.of("path", "/x"), "incident"), true);
+
+        assertEquals(500, response.getStatus());
+        assertEquals("INTERNAL_ERROR", errorCode(response));
+    }
+
+    @Test
+    void aTemplateIdIsCarriedIntoAuditMetaAndASuccessfulOperatorTriggerWorks() throws Exception {
+        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("operator", true,
+                true, true, false, true, false, false, false, true));
+        when(triggerService.trigger(any())).thenReturn(
+                new JobTriggerService.TriggerResult("new-job-2", "com/acme/import", false));
+
+        MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
+                "{\"topic\":\"com/acme/import\",\"reason\":\"incident\",\"templateJobId\":\"tpl-9\","
+                        + "\"params\":{\"path\":\"/x\"},\"removeKeys\":[\"old\"]}", true);
+
+        assertEquals(200, response.getStatus());
+        ArgumentCaptor<AuditEvent> audits = ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).record(audits.capture());
+        assertEquals("tpl-9", audits.getAllValues().get(0).metadata().get("templateJobId"));
+        assertEquals("tpl-9", audits.getAllValues().get(1).metadata().get("templateJobId"));
+        verify(relay).afterOperation(eq("JOB_TRIGGER"), eq("alice"), eq("operator"), eq("incident"),
+                anyString(), anyList(), isNull(), nullable(String.class));
+    }
+
+    @Test
+    void aTriggerStillSucceedsWhenTheOptionalRelayIsAbsent() throws Exception {
+        java.lang.reflect.Field relayField = TriggerJobServlet.class.getDeclaredField("relay");
+        relayField.setAccessible(true);
+        Object original = relayField.get(servlet);
+        relayField.set(servlet, null);
+        try {
+            when(triggerService.trigger(any())).thenReturn(
+                    new JobTriggerService.TriggerResult("new-job-3", "com/acme/import", false));
+            MockSlingHttpServletResponse response = invoke("POST", "admin", Map.of(),
+                    triggerBody("com/acme/import", Map.of(), "incident"), true);
+            assertEquals(200, response.getStatus());
+        } finally {
+            relayField.set(servlet, original);
+        }
+    }
+
+    @Test
+    void absentParamsAndRemoveKeysAreEmptyAndWrongShapesAre400() throws Exception {
+        when(triggerService.trigger(any())).thenReturn(
+                new JobTriggerService.TriggerResult("new-job-4", "com/acme/import", false));
+        MockSlingHttpServletResponse ok = invoke("POST", "admin", Map.of(),
+                "{\"topic\":\"com/acme/import\",\"reason\":\"incident\"}", true);
+        assertEquals(200, ok.getStatus());
+
+        MockSlingHttpServletResponse badParams = invoke("POST", "admin", Map.of(),
+                "{\"topic\":\"com/acme/import\",\"reason\":\"incident\",\"params\":[\"x\"]}", true);
+        assertEquals(400, badParams.getStatus());
+        assertEquals("BAD_REQUEST", errorCode(badParams));
+
+        MockSlingHttpServletResponse badRemove = invoke("POST", "admin", Map.of(),
+                "{\"topic\":\"com/acme/import\",\"reason\":\"incident\",\"removeKeys\":\"nope\"}", true);
+        assertEquals(400, badRemove.getStatus());
+        assertEquals("BAD_REQUEST", errorCode(badRemove));
+
+        MockSlingHttpServletResponse nonStringRemove = invoke("POST", "admin", Map.of(),
+                "{\"topic\":\"com/acme/import\",\"reason\":\"incident\",\"removeKeys\":[\"ok\",7]}", true);
+        assertEquals(400, nonStringRemove.getStatus());
+        assertEquals("BAD_REQUEST", errorCode(nonStringRemove));
+        verify(triggerService, times(1)).trigger(any());
+    }
+
+    @Test
+    void aBlankOrNonStringTopicIsTreatedAsMissing() throws Exception {
+        MockSlingHttpServletResponse blank = invoke("POST", "admin", Map.of(),
+                "{\"topic\":\"   \",\"reason\":\"incident\"}", true);
+        assertEquals(400, blank.getStatus());
+        MockSlingHttpServletResponse numeric = invoke("POST", "admin", Map.of(),
+                "{\"topic\":5,\"reason\":\"incident\"}", true);
+        assertEquals(400, numeric.getStatus());
+        verify(triggerService, never()).trigger(any());
+    }
+
+    @Test
+    void anUnknownOrNullRoleIsRefusedByTheRoleGate() throws Exception {
+        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("ghost", true,
+                true, true, false, true, false, false, false, true));
+        MockSlingHttpServletResponse unknown = invoke("POST", "ghost", Map.of(),
+                triggerBody("com/acme/import", Map.of(), "incident"), true);
+        assertEquals(403, unknown.getStatus());
+        assertEquals("ROLE_TOO_LOW", errorCode(unknown));
+
+        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities(null, true,
+                true, true, false, true, false, false, false, true));
+        MockSlingHttpServletResponse noRole = invoke("POST", "nobody", Map.of(),
+                triggerBody("com/acme/import", Map.of(), "incident"), true);
+        assertEquals(403, noRole.getStatus());
+        assertEquals("ROLE_TOO_LOW", errorCode(noRole));
+        verify(triggerService, never()).trigger(any());
+    }
+
     // --- harness --------------------------------------------------------------------------------
 
     private MockSlingHttpServletResponse invoke(String method, String user,

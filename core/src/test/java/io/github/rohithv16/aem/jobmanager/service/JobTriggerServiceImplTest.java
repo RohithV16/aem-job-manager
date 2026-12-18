@@ -341,6 +341,370 @@ class JobTriggerServiceImplTest {
         verify(jobManager, never()).createJob(anyString());
     }
 
+    // --- coverage hardening: validation, replay and recovery branches ---------------------------
+
+    private void stubCreate(String jobId) {
+        JobBuilder builder = mock(JobBuilder.class);
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn(jobId);
+        when(jobManager.createJob(anyString())).thenReturn(builder);
+        when(builder.properties(anyMap())).thenReturn(builder);
+        when(builder.add()).thenReturn(created);
+    }
+
+    @Test
+    void templateReadersRefuseABlankTopicAndAMissingJob() {
+        ApiException blank = assertThrows(ApiException.class,
+                () -> service.templateByTopic("   ", unrestricted()));
+        assertEquals(400, blank.status());
+        ApiException nullTopic = assertThrows(ApiException.class,
+                () -> service.templateByTopic(null, unrestricted()));
+        assertEquals(400, nullTopic.status());
+        ApiException blankJob = assertThrows(ApiException.class,
+                () -> service.template(" ", unrestricted()));
+        assertEquals(400, blankJob.status());
+
+        when(jobManager.getJobById("missing")).thenReturn(null);
+        ApiException missing = assertThrows(ApiException.class,
+                () -> service.template("missing", unrestricted()));
+        assertEquals(404, missing.status());
+        assertEquals("JOB_NOT_FOUND", missing.code());
+    }
+
+    @Test
+    void templateByTopicTreatsNullJobsAsNoSuccessfulJob() {
+        when(queryService.list(any(), any())).thenReturn(new JobDtos.ListResponse(null,
+                new JobDtos.Summary(0, 0, 0, 0, 0, 0), Map.of(), List.of(), List.of(),
+                new JobDtos.Pagination(1, 0, false, null, false, "2026-12-11T00:00:00Z", null, false, 1),
+                List.of(), false, List.of(), unrestricted(), "2026-12-11T00:00:00Z", List.of(), null));
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> service.templateByTopic("com/acme/import", unrestricted()));
+        assertEquals(404, error.status());
+        assertEquals("NO_SUCCESSFUL_JOB", error.code());
+    }
+
+    @Test
+    void aTemplateWithoutConfiguredSettingsStillShowsTheSanitizedDisplayForm() throws Exception {
+        set("settings", null);
+        Job source = job("job-1", "com/acme/import", Map.of("path", "/content/demo", "apiToken", "s"));
+        when(jobManager.getJobById("job-1")).thenReturn(source);
+
+        JobTriggerService.Template template = service.template("job-1", unrestricted());
+
+        assertEquals("job-1", template.jobId());
+        assertTrue(template.entries().stream().anyMatch(e -> e.key().equals("path")
+                && e.value().equals("/content/demo")));
+    }
+
+    @Test
+    void aTemplateShowsBooleanDateCalendarOtherAndTruncatedValueTypes() {
+        Map<String, Object> props = new java.util.LinkedHashMap<>();
+        props.put("flag", true);
+        props.put("when", new java.util.Date(1_700_000_000_000L));
+        props.put("cal", java.util.Calendar.getInstance());
+        props.put("obj", new Object() {
+            @Override
+            public String toString() {
+                return "custom";
+            }
+        });
+        props.put("long", "x".repeat(4001));
+        props.put("event.job.topic", "com/acme/import");
+        props.put("slingevent:topic", "x");
+        props.put("sling:resourceType", "x");
+        props.put("jcr:uuid", "x");
+        props.put("rep:principalName", "x");
+        props.put("ajm:requeuedFrom", "x");
+        props.put("ajm:rootJobId", "x");
+        Job source = mock(Job.class);
+        when(source.getId()).thenReturn("job-1");
+        when(source.getTopic()).thenReturn("com/acme/import");
+        when(source.getPropertyNames()).thenReturn(props.keySet());
+        when(source.getProperty(anyString())).thenAnswer(i -> {
+            if ("nullProp".equals(i.getArgument(0))) return null;
+            return props.get(i.getArgument(0));
+        });
+        when(jobManager.getJobById("job-1")).thenReturn(source);
+
+        JobTriggerService.Template template = service.template("job-1", unrestricted());
+
+        Map<String, JobTriggerService.TemplateEntry> byKey = template.entries().stream()
+                .collect(java.util.stream.Collectors.toMap(JobTriggerService.TemplateEntry::key, e -> e));
+        assertEquals("boolean", byKey.get("flag").valueType());
+        assertEquals("true", byKey.get("flag").value());
+        assertEquals("string", byKey.get("when").valueType());
+        assertEquals("string", byKey.get("cal").valueType());
+        assertEquals("other", byKey.get("obj").valueType());
+        assertTrue(byKey.get("long").truncated());
+        assertTrue(byKey.get("long").value().endsWith("…"));
+        assertFalse(byKey.containsKey("event.job.topic"));
+        assertFalse(byKey.containsKey("slingevent:topic"));
+        assertFalse(byKey.containsKey("sling:resourceType"));
+        assertFalse(byKey.containsKey("jcr:uuid"));
+        assertFalse(byKey.containsKey("rep:principalName"));
+        assertFalse(byKey.containsKey("ajm:requeuedFrom"));
+        assertFalse(byKey.containsKey("ajm:rootJobId"));
+    }
+
+    @Test
+    void aTemplateAppliesConfiguredRedactionPatterns() {
+        when(settings.redactPropertyPatterns()).thenReturn(List.of(
+                java.util.regex.Pattern.compile("custom.*")));
+        Job source = job("job-1", "com/acme/import", Map.of("customField", "secret-value"));
+        when(jobManager.getJobById("job-1")).thenReturn(source);
+
+        JobTriggerService.Template template = service.template("job-1", unrestricted());
+
+        JobTriggerService.TemplateEntry entry = template.entries().get(0);
+        assertEquals("customField", entry.key());
+        assertEquals(JobMapper.REDACTED, entry.value());
+        assertTrue(entry.redacted());
+    }
+
+    @Test
+    void aBlankOrNullTopicCannotBeTriggered() {
+        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                command(null, Map.of(), List.of(), null, "r", null, unrestricted()))).status());
+        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                command("   ", Map.of(), List.of(), null, "r", null, unrestricted()))).status());
+        ApiException noCaps = assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", Map.of(), List.of(), null, "r", null, null)));
+        assertEquals(403, noCaps.status());
+        assertEquals("TOPIC_NOT_PERMITTED", noCaps.code());
+    }
+
+    @Test
+    void aBlankTemplateIdAndNullCollectionsBehaveLikeNoTemplateAndNoParams() {
+        stubCreate("job-null");
+        JobTriggerService.TriggerResult result = service.trigger(command("com/acme/import", null,
+                null, "   ", "r", " ", unrestricted()));
+        assertEquals("job-null", result.jobId());
+        verify(jobManager).createJob("com/acme/import");
+    }
+
+    @Test
+    void validateParamsCoversEveryRefusedValueShapeAndLimit() {
+        stubCreate("job-x");
+
+        ApiException tooMany = assertThrows(ApiException.class, () -> {
+            Map<String, Object> many = new java.util.LinkedHashMap<>();
+            for (int i = 0; i < JobMapper.MAX_PROPERTIES + 1; i++) {
+                many.put("k" + i, "v");
+            }
+            service.trigger(command("com/acme/import", many, List.of(), null, "r", null, unrestricted()));
+        });
+        assertEquals(400, tooMany.status());
+        assertTrue(tooMany.getMessage().contains("Too many parameters"));
+
+        Map<String, Object> nullValue = new java.util.HashMap<>();
+        nullValue.put("a", null);
+        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", nullValue, List.of(), null, "r", null, unrestricted()))).status());
+        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", Map.of("a", Map.of("x", 1)), List.of(), null, "r", null,
+                        unrestricted()))).status());
+        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", Map.of("a", new String[]{"x"}), List.of(), null, "r",
+                        null, unrestricted()))).status());
+        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", Map.of("a", "x".repeat(4001)), List.of(), null, "r",
+                        null, unrestricted()))).status());
+        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", Map.of("a", new Object()), List.of(), null, "r", null,
+                        unrestricted()))).status());
+        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", Map.of("a", Double.NaN), List.of(), null, "r", null,
+                        unrestricted()))).status());
+        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", Map.of("a", Float.POSITIVE_INFINITY), List.of(), null,
+                        "r", null, unrestricted()))).status());
+    }
+
+    @Test
+    void finiteFloatIsAcceptedAndConvertedToDouble() {
+        Map<String, Object> params = new java.util.LinkedHashMap<>();
+        params.put("ratio", 1.5f);
+        JobBuilder builder = mock(JobBuilder.class);
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn("job-float");
+        when(jobManager.createJob("com/acme/import")).thenReturn(builder);
+        when(builder.properties(anyMap())).thenReturn(builder);
+        when(builder.add()).thenReturn(created);
+
+        service.trigger(command("com/acme/import", params, List.of(), null, "r", null, unrestricted()));
+
+        org.mockito.ArgumentCaptor<Map<String, Object>> captor =
+                org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(builder).properties(captor.capture());
+        assertEquals(1.5d, captor.getValue().get("ratio"));
+    }
+
+    @Test
+    void everyPlatformPrefixIsRefusedInParamsAndRemoveKeys() {
+        for (String key : List.of("event.job.topic", "slingevent:topic", "sling:jobTopic",
+                "jcr:uuid", "rep:principalName", "ajm:requeuedFrom", "ajm:rootJobId")) {
+            assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                    command("com/acme/import", Map.of(key, "x"), List.of(), null, "r", null,
+                            unrestricted()))).status(), key);
+            assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                    command("com/acme/import", Map.of(), List.of(key), null, "r", null,
+                            unrestricted()))).status(), "remove " + key);
+        }
+        assertEquals(400, assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", Map.of(), java.util.Arrays.asList("ok", null), null,
+                        "r", null, unrestricted()))).status());
+    }
+
+    @Test
+    void aDuplicatedRemoveKeyIsAcceptedOnce() {
+        stubCreate("job-remove");
+        service.trigger(command("com/acme/import", Map.of(), List.of("keep", "keep"), null,
+                "r", null, unrestricted()));
+        verify(jobManager).createJob("com/acme/import");
+    }
+
+    @Test
+    void aPayloadOverTheCombinedTemplateAndParamsCapIsRefused() {
+        Map<String, Object> templateProps = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < 150; i++) {
+            templateProps.put("t" + i, "v");
+        }
+        Job template = job("tpl-big", "com/acme/import", templateProps);
+        when(jobManager.getJobById("tpl-big")).thenReturn(template);
+        Map<String, Object> params = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < 150; i++) {
+            params.put("p" + i, "v");
+        }
+
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", params, List.of(), "tpl-big", "r", null, unrestricted())));
+
+        assertEquals(400, error.status());
+        assertTrue(error.getMessage().contains("This trigger carries"));
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void anInvalidRequestIdIsRefusedBeforeClaiming() {
+        ApiException invalid = assertThrows(ApiException.class, () -> service.trigger(
+                command("com/acme/import", Map.of(), List.of(), null, "r", "not-a-uuid", unrestricted())));
+        assertEquals(400, invalid.status());
+        assertEquals("The requestId must be a UUID.", invalid.getMessage());
+        verify(requestStore, never()).claim(anyString(), anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    void aRequestStoreFailureDuringClaimIs503() {
+        stubCreate("job-unused");
+        when(requestStore.claim(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .thenThrow(new IllegalStateException("repo down"));
+
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
+                "com/acme/import", Map.of(), List.of(), null, "r",
+                "00000000-0000-4000-8000-000000000005", unrestricted())));
+
+        assertEquals(503, error.status());
+        assertEquals("REQUEST_STORE_UNAVAILABLE", error.code());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void aReclaimWithAnAlreadyAppliedMarkerReturnsThatJobWithoutCreatingAnother() {
+        String requestId = "00000000-0000-4000-8000-000000000006";
+        when(requestStore.applied(requestId)).thenReturn(Set.of("recovered-job"));
+
+        JobTriggerService.TriggerResult result = service.trigger(command("com/acme/import",
+                Map.of(), List.of(), null, "r", requestId, unrestricted()));
+
+        assertEquals("recovered-job", result.jobId());
+        assertTrue(result.replayed());
+        verify(jobManager, never()).createJob(anyString());
+        verify(requestStore).complete(eq(requestId), any());
+    }
+
+    @Test
+    void aProgressMarkerThatCannotBeStoredIs503() {
+        stubCreate("job-created");
+        String requestId = "00000000-0000-4000-8000-000000000007";
+        when(requestStore.markApplied(requestId, "job-created")).thenReturn(false);
+
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
+                "com/acme/import", Map.of(), List.of(), null, "r", requestId, unrestricted())));
+
+        assertEquals(503, error.status());
+        assertEquals("REQUEST_STORE_UNAVAILABLE", error.code());
+        verify(requestStore).markIncomplete(requestId);
+    }
+
+    @Test
+    void aResultThatCannotBeCompletedIs503() {
+        stubCreate("job-created");
+        String requestId = "00000000-0000-4000-8000-000000000008";
+        when(requestStore.complete(eq(requestId), any())).thenReturn(false);
+
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
+                "com/acme/import", Map.of(), List.of(), null, "r", requestId, unrestricted())));
+
+        assertEquals(503, error.status());
+        assertEquals("REQUEST_STORE_UNAVAILABLE", error.code());
+        verify(requestStore).markIncomplete(requestId);
+    }
+
+    @Test
+    void aCreationFailureWithoutARequestIdStill503s() {
+        when(jobManager.createJob("com/acme/import")).thenThrow(new IllegalStateException("down"));
+
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(command(
+                "com/acme/import", Map.of(), List.of(), null, "r", null, unrestricted())));
+
+        assertEquals(503, error.status());
+        assertEquals("JOB_CREATE_FAILED", error.code());
+        verify(requestStore, never()).abandon(anyString());
+    }
+
+    @Test
+    void aReplayWithNoStoredRecordIs503AndAnInProgressRecordIs409() {
+        String requestId = "00000000-0000-4000-8000-000000000009";
+        stubCreate("job-replayed");
+        JobTriggerService.TriggerCommand command = command("com/acme/import", Map.of(), List.of(),
+                null, "r", requestId, unrestricted());
+        service.trigger(command);
+        org.mockito.ArgumentCaptor<String> fp = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(requestStore).claim(eq(requestId), fp.capture(), eq("JOB_TRIGGER"), eq("admin"), eq(1));
+        String fingerprint = fp.getValue();
+
+        when(requestStore.claim(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .thenReturn(false);
+        when(requestStore.find(requestId)).thenReturn(null);
+        ApiException missing = assertThrows(ApiException.class, () -> service.trigger(command));
+        assertEquals(503, missing.status());
+        assertEquals("REQUEST_STORE_UNAVAILABLE", missing.code());
+
+        when(requestStore.find(requestId)).thenReturn(new ActionRequestStore.Entry(
+                ActionRequestStore.STATUS_IN_PROGRESS, fingerprint, 1L, null));
+        ApiException inProgress = assertThrows(ApiException.class, () -> service.trigger(command));
+        assertEquals(409, inProgress.status());
+        assertEquals("REQUEST_IN_PROGRESS", inProgress.code());
+
+        // A completed record carrying no newJobId is not ghosted as a replay.
+        when(requestStore.find(requestId)).thenReturn(new ActionRequestStore.Entry(
+                ActionRequestStore.STATUS_COMPLETED, fingerprint, 1L,
+                new JobDtos.ActionResponse(List.of(), true, "ok", new JobDtos.ActionSummary(0, 0, 0), false)));
+        assertEquals("REQUEST_IN_PROGRESS",
+                assertThrows(ApiException.class, () -> service.trigger(command)).code());
+
+        // A legacy record with no fingerprint still replays its stored job id.
+        when(requestStore.find(requestId)).thenReturn(new ActionRequestStore.Entry(
+                ActionRequestStore.STATUS_COMPLETED, null, 1L,
+                new JobDtos.ActionResponse(List.of(new JobDtos.ActionOutcome(null, "JOB_TRIGGER",
+                        "CREATED", "exists", "legacy-job", true, true, "OK")),
+                        true, "ok", new JobDtos.ActionSummary(1, 0, 0), false)));
+        JobTriggerService.TriggerResult legacy = service.trigger(command);
+        assertEquals("legacy-job", legacy.jobId());
+        assertTrue(legacy.replayed());
+    }
+
     // --- harness ---------------------------------------------------------------------------------
 
     private static JobTriggerService.TriggerCommand command(String topic, Map<String, Object> params,
