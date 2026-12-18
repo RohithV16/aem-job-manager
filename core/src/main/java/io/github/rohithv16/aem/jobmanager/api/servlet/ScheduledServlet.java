@@ -153,7 +153,8 @@ public class ScheduledServlet extends ApiServlet {
             relay.afterOperation(ACTION_CANCEL, ApiSupport.userId(request), capabilities.role(),
                     reason, message,
                     List.of(new ChatOpsRelay.Item(id, topic, "CANCELLED", message)),
-                    ApiSupport.consoleUrl(request, context));
+                    ApiSupport.consoleUrl(request, context),
+                    io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
         }
     }
 

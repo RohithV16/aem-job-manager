@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Added — enterprise notification routing, failure `.txt` logs and cron success digest
+
+Outbound notifications now split into three configurable classes on the existing Job Manager PID:
+immediate **failures** (background job failures captured into quarantine plus failed action
+batches; emails attach a redacted `job-<id>.txt` stack/log/properties file to every recipient,
+chat gets a bounded inline excerpt), immediate **write operations** (actor user id, role, reason,
+state and job details), and a cron-batched **success digest** (`relayNotifySuccesses`,
+`relaySuccessCron` (empty by default; schedule is created only when enabled and a valid cron is
+present), Sling JobManager scheduled job `SuccessDigestScheduler` + `JobConsumer`
+`SuccessDigestJobConsumer`, cursor under
+`/var/aem-job-manager/notify`). Added channel checkboxes `relayEmailEnabled`/`relaySlackEnabled`/
+`relayTeamsEnabled`, category switches `relayNotifyFailures`/`relayNotifyOperations`/
+`relayNotifySuccesses`, `relayEmailAttachLogs` and `relayChatInlineLogLines`. Failures have a
+separate rolling cap budget so success/operation volume cannot suppress alerts. Email now uses
+`MultiPartEmail`; status/meta report the new switches without echoing URLs; readiness reports an
+invalid cron as `FAIL`.
+
 ### Fixed — responsive tablet and desktop layouts
 
 The jobs table now fits a 1280 laptop without horizontal scrolling by compressing its fixed tracks

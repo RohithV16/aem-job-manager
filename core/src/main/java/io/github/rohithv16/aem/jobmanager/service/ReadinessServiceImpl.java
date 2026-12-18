@@ -47,6 +47,8 @@ public class ReadinessServiceImpl implements ReadinessService {
     private static final String TICKET_LABEL = "Elevation ticket pattern";
     private static final String RELAY_ID = "relayLinks";
     private static final String RELAY_LABEL = "Notification console URL";
+    private static final String RELAY_CRON_ID = "relaySuccessCron";
+    private static final String RELAY_CRON_LABEL = "Success digest schedule";
     private static final String VERSIONS_ID = "versions";
     private static final String VERSIONS_LABEL = "Instance versions";
 
@@ -81,6 +83,7 @@ public class ReadinessServiceImpl implements ReadinessService {
             checks.add(environmentCheck());
             checks.add(ticketPattern());
             checks.add(relayLinks());
+            checks.add(relaySuccessCron());
             checks.add(topology(service));
             checks.add(versions(service));
         } catch (RuntimeException exception) {
@@ -392,6 +395,33 @@ public class ReadinessServiceImpl implements ReadinessService {
                     "Set relayConsoleUrl to the absolute console URL for this environment.");
         }
         return Check.pass(RELAY_ID, RELAY_LABEL, "Notifications link to " + url.trim() + ".");
+    }
+
+    /** The success digest cron must parse; an invalid expression fails closed (no schedule). */
+    private Check relaySuccessCron() {
+        if (!settings.relayEnabled()) {
+            return Check.skip(RELAY_CRON_ID, RELAY_CRON_LABEL,
+                    "Outbound notifications are disabled; relayEnabled is false.");
+        }
+        if (!settings.relayNotifySuccesses()) {
+            return Check.skip(RELAY_CRON_ID, RELAY_CRON_LABEL,
+                    "The scheduled success digest is off; relayNotifySuccesses is false.");
+        }
+        String cron = settings.relaySuccessCron();
+        if (cron == null || cron.isBlank()) {
+            return Check.fail(RELAY_CRON_ID, RELAY_CRON_LABEL,
+                    "relayNotifySuccesses is true but relaySuccessCron is blank, so the success digest "
+                            + "is not scheduled.",
+                    "Set relaySuccessCron to a valid Quartz/Sling cron expression such as 0 0 8 * * ?.");
+        }
+        if (!settings.relaySuccessCronValid()) {
+            return Check.fail(RELAY_CRON_ID, RELAY_CRON_LABEL,
+                    "relaySuccessCron ('" + cron + "') is not a valid 6 or 7 field "
+                            + "cron expression; the success digest is not scheduled.",
+                    "Set relaySuccessCron to a valid Quartz/Sling cron expression such as 0 0 8 * * ?.");
+        }
+        return Check.pass(RELAY_CRON_ID, RELAY_CRON_LABEL,
+                "Success digest is scheduled with cron '" + cron + "'.");
     }
 
     private Check topology(ResourceResolver service) {

@@ -179,6 +179,12 @@ public class MetaModel {
             relayBody.put("email", Boolean.TRUE.equals(relayStatus.get("emailConfigured")));
             // Which channel an operator should configure first: email, unless they opted into chat.
             relayBody.put("emailDefault", Boolean.TRUE.equals(relayStatus.get("emailDefault")));
+            relayBody.put("notifyFailures", settings.relayNotifyFailures());
+            relayBody.put("notifyOperations", settings.relayNotifyOperations());
+            relayBody.put("notifySuccesses", settings.relayNotifySuccesses());
+            relayBody.put("successCron", settings.relaySuccessCron());
+            relayBody.put("successCronValid", settings.relaySuccessCronValid());
+            relayBody.put("emailAttachLogs", settings.relayEmailAttachLogs());
             body.put("relay", relayBody);
             response.setStatus(200);
             data = body;

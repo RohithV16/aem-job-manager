@@ -122,6 +122,16 @@ public class JobManagerSettings {
     private volatile String relayTeamsWebhookUrl = "";
     private final AtomicReference<List<String>> relayEmailRecipients = new AtomicReference<>(List.of());
     private volatile String relayConsoleUrl = "";
+    private volatile boolean relayEmailEnabled = true;
+    private volatile boolean relaySlackEnabled = true;
+    private volatile boolean relayTeamsEnabled = true;
+    private volatile boolean relayNotifyFailures = true;
+    private volatile boolean relayNotifyOperations = true;
+    private volatile boolean relayNotifySuccesses;
+    private volatile String relaySuccessCron = "";
+    private volatile boolean relaySuccessCronValid = true;
+    private volatile boolean relayEmailAttachLogs = true;
+    private volatile int relayChatInlineLogLines = 10;
     private volatile int relayTimeoutMs = 3000;
     private volatile int relayMaxPerInterval = 30;
     private volatile int relayIntervalSeconds = 3600;
@@ -169,6 +179,20 @@ public class JobManagerSettings {
         relayTeamsWebhookUrl = trim(config.relayTeamsWebhookUrl());
         relayEmailRecipients.set(List.copyOf(set(config.relayEmailRecipients())));
         relayConsoleUrl = trim(config.relayConsoleUrl());
+        relayEmailEnabled = config.relayEmailEnabled();
+        relaySlackEnabled = config.relaySlackEnabled();
+        relayTeamsEnabled = config.relayTeamsEnabled();
+        relayNotifyFailures = config.relayNotifyFailures();
+        relayNotifyOperations = config.relayNotifyOperations();
+        relayNotifySuccesses = config.relayNotifySuccesses();
+        relaySuccessCron = trim(config.relaySuccessCron());
+        relaySuccessCronValid = validCron(relaySuccessCron);
+        if (!relaySuccessCron.isBlank() && !relaySuccessCronValid) {
+            LOG.warn("AEM Job Manager: relaySuccessCron ('{}') is not a valid 6 or 7 field cron "
+                    + "expression; the success digest is not scheduled until it is fixed.", relaySuccessCron);
+        }
+        relayEmailAttachLogs = config.relayEmailAttachLogs();
+        relayChatInlineLogLines = Math.max(0, config.relayChatInlineLogLines());
         warnOnPlaceholders();
         revision.incrementAndGet();
     }
@@ -214,6 +238,175 @@ public class JobManagerSettings {
 
     private static String trim(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    /**
+     * Structural cron validation: Quartz/Sling cron takes 6 or 7 whitespace-separated fields.
+     * Invalid expressions fail closed in the scheduler (no digest) and readiness reports FAIL.
+     */
+    public static boolean validCron(String value) {
+        if (value == null) {
+            return false;
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        String[] fields = trimmed.split("\\s+");
+        if (fields.length != 6 && fields.length != 7) {
+            return false;
+        }
+        // Quartz rejects an expression that specifies both day-of-month and day-of-week, and
+        // rejects '?' in both; exactly one of the two fields must be '?'.
+        boolean dayOfMonthQuestion = "?".equals(fields[3]);
+        boolean dayOfWeekQuestion = "?".equals(fields[5]);
+        if (dayOfMonthQuestion == dayOfWeekQuestion) {
+            return false;
+        }
+        if (!validCronField(fields[0], 0, 59, null, false)
+                || !validCronField(fields[1], 0, 59, null, false)
+                || !validCronField(fields[2], 0, 23, null, false)
+                || (!dayOfMonthQuestion && !validCronDayOfMonth(fields[3]))
+                || !validCronField(fields[4], 1, 12, CRON_MONTHS, false)
+                || (!dayOfWeekQuestion && !validCronDayOfWeek(fields[5]))) {
+            return false;
+        }
+        return fields.length != 7 || validCronField(fields[6], 1970, 9999, null, false);
+    }
+
+    private static final Map<String, Integer> CRON_MONTHS = Map.ofEntries(
+            Map.entry("JAN", 1), Map.entry("FEB", 2), Map.entry("MAR", 3), Map.entry("APR", 4),
+            Map.entry("MAY", 5), Map.entry("JUN", 6), Map.entry("JUL", 7), Map.entry("AUG", 8),
+            Map.entry("SEP", 9), Map.entry("OCT", 10), Map.entry("NOV", 11), Map.entry("DEC", 12));
+
+    private static final Map<String, Integer> CRON_DAYS = Map.ofEntries(
+            Map.entry("SUN", 1), Map.entry("MON", 2), Map.entry("TUE", 3), Map.entry("WED", 4),
+            Map.entry("THU", 5), Map.entry("FRI", 6), Map.entry("SAT", 7));
+
+    private static boolean validCronField(String field, int min, int max,
+                                          Map<String, Integer> names, boolean allowQuestion) {
+        if (field == null || field.isEmpty()) {
+            return false;
+        }
+        if ("?".equals(field)) {
+            return allowQuestion;
+        }
+        if (field.indexOf('?') >= 0) {
+            return false;
+        }
+        for (String part : field.split(",", -1)) {
+            if (part.isEmpty()) {
+                return false;
+            }
+            String range = part;
+            int slash = part.indexOf('/');
+            if (slash >= 0) {
+                if (part.indexOf('/', slash + 1) >= 0) {
+                    return false;
+                }
+                String step = part.substring(slash + 1);
+                if (!step.matches("\\d+") || parseCronInt(step) <= 0 || parseCronInt(step) > max) {
+                    return false;
+                }
+                range = part.substring(0, slash);
+                if ("*".equals(range)) {
+                    continue;
+                }
+            }
+            if ("*".equals(range)) {
+                continue;
+            }
+            if (range.indexOf('-') >= 0) {
+                String[] bounds = range.split("-", -1);
+                if (bounds.length != 2) {
+                    return false;
+                }
+                Integer start = cronValue(bounds[0], names);
+                Integer end = cronValue(bounds[1], names);
+                if (start == null || end == null || start < min || end > max || start > end) {
+                    return false;
+                }
+            } else {
+                Integer item = cronValue(range, names);
+                if (item == null || item < min || item > max) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean validCronDayOfMonth(String field) {
+        if (field == null || field.isEmpty()) {
+            return false;
+        }
+        String upper = field.toUpperCase(java.util.Locale.ROOT);
+        if ("L".equals(upper) || "LW".equals(upper)) {
+            return true;
+        }
+        if (upper.startsWith("L-") && upper.endsWith("W")) {
+            Integer offset = cronValue(field.substring(2, field.length() - 1), null);
+            return offset != null && offset >= 0 && offset <= 31;
+        }
+        if (upper.endsWith("W")) {
+            Integer day = cronValue(field.substring(0, field.length() - 1), null);
+            return day != null && day >= 1 && day <= 31;
+        }
+        if (upper.startsWith("L-")) {
+            Integer offset = cronValue(field.substring(2), null);
+            return offset != null && offset >= 0 && offset <= 31;
+        }
+        return validCronField(field, 1, 31, null, true);
+    }
+
+    private static boolean validCronDayOfWeek(String field) {
+        if (field == null || field.isEmpty()) {
+            return false;
+        }
+        if ("L".equalsIgnoreCase(field)) {
+            return true;
+        }
+        String upper = field.toUpperCase(java.util.Locale.ROOT);
+        if (upper.endsWith("L")) {
+            Integer day = cronValue(field.substring(0, field.length() - 1), CRON_DAYS);
+            return day != null && day >= 1 && day <= 7;
+        }
+        if (upper.indexOf('#') >= 0) {
+            String[] parts = field.split("#", -1);
+            if (parts.length != 2) {
+                return false;
+            }
+            Integer day = cronValue(parts[0], CRON_DAYS);
+            Integer occurrence = cronValue(parts[1], null);
+            return day != null && day >= 1 && day <= 7
+                    && occurrence != null && occurrence >= 1 && occurrence <= 5;
+        }
+        return validCronField(field, 1, 7, CRON_DAYS, true);
+    }
+
+    private static Integer cronValue(String token, Map<String, Integer> names) {
+        if (token == null || token.isEmpty()) {
+            return null;
+        }
+        String trimmed = token.trim();
+        if (names != null) {
+            Integer named = names.get(trimmed.toUpperCase(java.util.Locale.ROOT));
+            if (named != null) {
+                return named;
+            }
+        }
+        if (!trimmed.matches("\\d+")) {
+            return null;
+        }
+        return parseCronInt(trimmed);
+    }
+
+    private static int parseCronInt(String digits) {
+        try {
+            return Integer.parseInt(digits);
+        } catch (NumberFormatException exception) {
+            return -1;
+        }
     }
 
     /**
@@ -406,6 +599,16 @@ public class JobManagerSettings {
     public String relayTeamsWebhookUrl() { return relayTeamsWebhookUrl; }
     public List<String> relayEmailRecipients() { return relayEmailRecipients.get(); }
     public String relayConsoleUrl() { return relayConsoleUrl; }
+    public boolean relayEmailEnabled() { return relayEmailEnabled; }
+    public boolean relaySlackEnabled() { return relaySlackEnabled; }
+    public boolean relayTeamsEnabled() { return relayTeamsEnabled; }
+    public boolean relayNotifyFailures() { return relayNotifyFailures; }
+    public boolean relayNotifyOperations() { return relayNotifyOperations; }
+    public boolean relayNotifySuccesses() { return relayNotifySuccesses; }
+    public String relaySuccessCron() { return relaySuccessCron; }
+    public boolean relaySuccessCronValid() { return relaySuccessCronValid; }
+    public boolean relayEmailAttachLogs() { return relayEmailAttachLogs; }
+    public int relayChatInlineLogLines() { return relayChatInlineLogLines; }
     public int relayTimeoutMs() { return relayTimeoutMs; }
     public int relayMaxPerInterval() { return relayMaxPerInterval; }
     public int relayIntervalSeconds() { return relayIntervalSeconds; }

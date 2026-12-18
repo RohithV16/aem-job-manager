@@ -98,7 +98,8 @@ public class AuditPurgeServlet extends ApiServlet {
                         "Purged " + outcome.buckets() + " bucket(s) / " + outcome.records()
                                 + " record(s) older than " + days + " days; " + outcome.failed()
                                 + " bucket(s) failed.",
-                        List.of(), ApiSupport.consoleUrl(request, context));
+                        List.of(), ApiSupport.consoleUrl(request, context),
+                        io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request));
             }
             writeJson(response, 200, result);
         } catch (AuditUnavailableException exception) {

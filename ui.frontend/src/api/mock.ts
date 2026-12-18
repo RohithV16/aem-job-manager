@@ -193,7 +193,7 @@ export async function mockMeta(): Promise<Meta> {
         packageManager: { enabled: true, href: '/crx/packmgr/index.jsp' },
       },
     },
-    relay: { enabled: true, slack: false, teams: false, email: true, emailDefault: true },
+    relay: { enabled: true, slack: false, teams: false, email: true, emailDefault: true, notifyFailures: true, notifyOperations: true, notifySuccesses: false, successCron: '0 0 8 * * ?', successCronValid: true, emailAttachLogs: true },
   };
 }
 

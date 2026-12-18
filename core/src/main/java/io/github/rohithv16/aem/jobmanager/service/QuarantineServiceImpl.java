@@ -3,6 +3,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
+import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.util.FailureFingerprint;
@@ -18,6 +19,7 @@ import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobManager;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
+import org.osgi.service.component.annotations.ReferenceCardinality;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -85,6 +87,10 @@ public class QuarantineServiceImpl implements QuarantineService {
     @Reference
     private TopicCatalog catalog;
 
+    /** Optional outbound relay: a newly captured failure triggers an immediate notification. */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
+    private ChatOpsRelay relay;
+
     // --- capture --------------------------------------------------------------------------------
 
     @Override
@@ -121,8 +127,10 @@ public class QuarantineServiceImpl implements QuarantineService {
             stored.put(KEY_BYTES, (long) json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
             stored.put(KEY_PAYLOAD, json);
             Resource parent = ensurePath(resolver, quarantinePath() + "/" + fingerprint);
-            resolver.create(parent, safeName(job.getId()), stored);
+            Resource created = resolver.create(parent, safeName(job.getId()), stored);
+            JobDtos.QuarantineRecord record = map(created);
             resolver.commit();
+            notifyFailure(record);
             return true;
         } catch (Exception exception) {
             LOG.warn("Unable to quarantine job {}", job.getId(), exception);
@@ -192,6 +200,24 @@ public class QuarantineServiceImpl implements QuarantineService {
 
         payload.put("handlerBundleVersion", JobMapper.redactText(job.getProperty("slingevent:jobHandler", String.class)));
         return payload;
+    }
+
+    /** Fires the immediate failure notification after a new record has been committed. */
+    private void notifyFailure(JobDtos.QuarantineRecord record) {
+        ChatOpsRelay target = relay;
+        if (target == null || record == null) {
+            return;
+        }
+        // A hidden topic is "never listed or operated on"; naming it outbound would disclose it.
+        // Captured platform failures outside the console's operable topics are not its work either.
+        if (isHidden(record.topic()) || !isOperable(record.topic())) {
+            return;
+        }
+        try {
+            target.afterJobFailure(record, settings.relayConsoleUrl());
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to notify the relay about quarantined job {}", record.jobId(), exception);
+        }
     }
 
     @Override

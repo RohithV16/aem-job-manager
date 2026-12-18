@@ -9,7 +9,8 @@ import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import io.github.rohithv16.aem.jobmanager.util.Json;
-import org.apache.commons.mail.SimpleEmail;
+import org.apache.commons.mail.ByteArrayDataSource;
+import org.apache.commons.mail.MultiPartEmail;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
@@ -36,6 +37,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.time.Instant;
 
 /**
  * F8.11: the reference relay. Outbound only - this class registers no servlet, reads no request
@@ -57,6 +59,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     private static final Logger LOG = LoggerFactory.getLogger(ChatOpsRelayImpl.class);
 
     private static final int MAX_ITEMS = 10;
+    private static final int MAX_ATTACHMENT_BYTES = 256 * 1024;
 
     @Reference
     private JobManagerSettings settings;
@@ -76,8 +79,10 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     private final AtomicLong sentSlack = new AtomicLong();
     private final AtomicLong sentTeams = new AtomicLong();
     private final AtomicLong sentEmail = new AtomicLong();
-    /** Timestamps of accepted summaries inside the current interval; the cap is a hard refusal. */
+    /** Timestamps of accepted operation/success summaries inside the current interval. */
     private final Deque<Long> stamps = new ArrayDeque<>();
+    /** Failures have their own budget so a success/operation burst can never suppress an alert. */
+    private final Deque<Long> failureStamps = new ArrayDeque<>();
     private volatile String lastOutcome;
     private volatile String lastError;
     private volatile long lastErrorAt;
@@ -116,8 +121,15 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     @Override
     public Delivery afterAction(String action, String actor, String role, String reason,
                                 JobDtos.ActionResponse response, String consoleUrl) {
+        return afterAction(action, actor, role, reason, response, consoleUrl, null);
+    }
+
+    @Override
+    public Delivery afterAction(String action, String actor, String role, String reason,
+                                JobDtos.ActionResponse response, String consoleUrl,
+                                String requestId) {
         try {
-            return enqueue(notification(action, actor, role, reason, response, consoleUrl));
+            return enqueue(notification(action, actor, role, reason, response, consoleUrl, requestId));
         } catch (RuntimeException exception) {
             return failure("The notification could not be built.", exception);
         }
@@ -126,22 +138,127 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     @Override
     public Delivery afterOperation(String action, String actor, String role, String reason,
                                    String summary, List<Item> items, String consoleUrl) {
+        return afterOperation(action, actor, role, reason, summary, items, consoleUrl, null);
+    }
+
+    @Override
+    public Delivery afterOperation(String action, String actor, String role, String reason,
+                                   String summary, List<Item> items, String consoleUrl,
+                                   String requestId) {
         try {
-            return enqueue(new Notification(action, actor, role, reason, summary, items, consoleUrl));
+            Map<String, String> details = new LinkedHashMap<>();
+            if (actor != null && !actor.isBlank()) {
+                details.put("User id", actor);
+            }
+            if (role != null && !role.isBlank()) {
+                details.put("Role", role);
+            }
+            if (requestId != null && !requestId.isBlank()) {
+                details.put("Request id", requestId);
+            }
+            return enqueue(new Notification(action, actor, role, reason, summary, items,
+                    consoleUrl, Category.OPERATION, details, List.of()));
         } catch (RuntimeException exception) {
             return failure("The notification could not be built.", exception);
         }
     }
 
+    @Override
+    public Delivery afterJobFailure(JobDtos.QuarantineRecord record, String consoleUrl) {
+        try {
+            if (record == null) {
+                return new Delivery(Outcome.FAILED, "The failure record was missing.", remaining(null));
+            }
+            String jobId = record.jobId() == null ? "unknown" : record.jobId();
+            String topic = record.topic() == null ? "" : record.topic();
+            String state = record.state() == null ? "FAILED" : record.state();
+            String message = redact(record.resultMessage() == null ? "Job failed." : record.resultMessage());
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("Job id", jobId);
+            if (!topic.isBlank()) {
+                details.put("Topic", topic);
+                if (record.topicLabel() != null && !record.topicLabel().isBlank()) {
+                    details.put("Topic label", record.topicLabel());
+                }
+            }
+            if (record.queue() != null && !record.queue().isBlank()) {
+                details.put("Queue", record.queue());
+            }
+            details.put("State", state + (record.slingState() == null ? "" : " (" + record.slingState() + ")"));
+            if (record.capturedAt() != null) {
+                details.put("Captured", record.capturedAt());
+            }
+            details.put("Quarantine id", record.id());
+            if (record.createdInstance() != null && !record.createdInstance().isBlank()) {
+                details.put("Created instance", record.createdInstance());
+            }
+            if (record.targetInstance() != null && !record.targetInstance().isBlank()) {
+                details.put("Target instance", record.targetInstance());
+            }
+            List<LogAttachment> attachments = List.of(new LogAttachment(
+                    "job-" + safeFilePart(jobId) + ".txt", failureLog(record)));
+            List<Item> items = List.of(new Item(jobId, topic, state, record.resultMessage()));
+            Notification notification = new Notification("JOB_FAILED", "system", null, null, message,
+                    items, consoleUrl == null || consoleUrl.isBlank() ? settings.relayConsoleUrl() : consoleUrl,
+                    Category.FAILURE, details, attachments);
+            return enqueue(notification);
+        } catch (RuntimeException exception) {
+            return failure("The failure notification could not be built.", exception);
+        }
+    }
+
+    @Override
+    public Delivery afterSuccessDigest(List<Item> items, String consoleUrl) {
+        try {
+            List<Item> copy = items == null ? List.of() : List.copyOf(items);
+            if (copy.isEmpty()) {
+                return new Delivery(Outcome.FILTERED, "No successful jobs to report.", remaining(null));
+            }
+            String summary = copy.size() + " succeeded job" + (copy.size() == 1 ? "" : "s") + ".";
+            String url = consoleUrl == null || consoleUrl.isBlank() ? settings.relayConsoleUrl() : consoleUrl;
+            return enqueue(new Notification("SUCCESS_DIGEST", "system", null, null, summary, copy,
+                    url, Category.SUCCESS, Map.of(), List.of()));
+        } catch (RuntimeException exception) {
+            return failure("The success digest could not be built.", exception);
+        }
+    }
+
     private Notification notification(String action, String actor, String role, String reason,
-                                      JobDtos.ActionResponse response, String consoleUrl) {
+                                      JobDtos.ActionResponse response, String consoleUrl,
+                                      String requestId) {
         List<Item> items = new ArrayList<>();
+        Map<String, String> details = new LinkedHashMap<>();
+        if (actor != null && !actor.isBlank()) {
+            details.put("User id", actor);
+        }
+        if (role != null && !role.isBlank()) {
+            details.put("Role", role);
+        }
+        if (requestId != null && !requestId.isBlank()) {
+            details.put("Request id", requestId);
+        }
         if (response != null && response.results() != null) {
             for (JobDtos.ActionOutcome outcome : response.results()) {
-                if (items.size() >= MAX_ITEMS) {
-                    break;
+                if (items.size() < MAX_ITEMS) {
+                    items.add(new Item(outcome.jobId(), null, outcome.outcome(), outcome.message()));
                 }
-                items.add(new Item(outcome.jobId(), null, outcome.outcome(), outcome.message()));
+                if (details.isEmpty() || !details.containsKey("Job id")) {
+                    if (outcome.jobId() != null && !outcome.jobId().isBlank()) {
+                        details.put("Job id", outcome.jobId());
+                    }
+                    if (outcome.previousState() != null && !outcome.previousState().isBlank()) {
+                        details.put("Previous state", outcome.previousState());
+                    }
+                    if (outcome.observedState() != null && !outcome.observedState().isBlank()) {
+                        details.put("Observed state", outcome.observedState());
+                    }
+                    if (outcome.newJobId() != null && !outcome.newJobId().isBlank()) {
+                        details.put("New job id", outcome.newJobId());
+                    }
+                    if (outcome.reason() != null && !outcome.reason().isBlank()) {
+                        details.put("Reason code", outcome.reason());
+                    }
+                }
             }
         }
         String summary;
@@ -156,21 +273,159 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         } else {
             summary = response.message();
         }
-        return new Notification(action, actor, role, reason, summary, items, consoleUrl);
+        Category category = response != null && response.summary() != null
+                && response.summary().failed() > 0 ? Category.FAILURE : Category.OPERATION;
+        List<LogAttachment> attachments = List.of();
+        if (category == Category.FAILURE) {
+            attachments = List.of(new LogAttachment(actionFailureFileName(response),
+                    actionFailureLog(action, actor, role, reason, requestId, summary, response)));
+        }
+        return new Notification(action, actor, role, reason, summary, items, consoleUrl,
+                category, details, attachments);
+    }
+
+    private static String actionFailureFileName(JobDtos.ActionResponse response) {
+        if (response != null && response.results() != null) {
+            for (JobDtos.ActionOutcome outcome : response.results()) {
+                if (outcome != null && outcome.jobId() != null && !outcome.jobId().isBlank()) {
+                    return "job-" + safeFilePart(outcome.jobId()) + ".txt";
+                }
+            }
+        }
+        return "failure-batch.txt";
+    }
+
+    /** Builds the redacted `.txt` evidence for a failed action batch (no quarantine snapshot). */
+    private String actionFailureLog(String action, String actor, String role, String reason,
+                                    String requestId, String summary,
+                                    JobDtos.ActionResponse response) {
+        StringBuilder log = new StringBuilder();
+        log.append("AEM Job Manager - failure log\n");
+        log.append("Generated: ").append(Instant.now()).append('\n');
+        log.append("Action: ").append(redact(action)).append('\n');
+        log.append("Actor: ").append(redact(actor));
+        if (role != null && !role.isBlank()) {
+            log.append(" (").append(redact(role)).append(')');
+        }
+        log.append('\n');
+        if (requestId != null && !requestId.isBlank()) {
+            log.append("Request id: ").append(redact(requestId)).append('\n');
+        }
+        if (reason != null && !reason.isBlank()) {
+            log.append("Reason: ").append(redact(reason)).append('\n');
+        }
+        log.append("Result: ").append(redact(summary)).append('\n');
+        log.append("\n--- Action outcomes ---\n");
+        if (response == null || response.results() == null || response.results().isEmpty()) {
+            log.append("(none)\n");
+        } else {
+            for (JobDtos.ActionOutcome outcome : response.results()) {
+                if (outcome == null) {
+                    continue;
+                }
+                log.append("- Job id: ").append(redact(outcome.jobId())).append('\n');
+                log.append("  Action: ").append(redact(outcome.action())).append('\n');
+                log.append("  Outcome: ").append(redact(outcome.outcome())).append('\n');
+                if (outcome.previousState() != null && !outcome.previousState().isBlank()) {
+                    log.append("  Previous state: ").append(redact(outcome.previousState())).append('\n');
+                }
+                if (outcome.observedState() != null && !outcome.observedState().isBlank()) {
+                    log.append("  Observed state: ").append(redact(outcome.observedState())).append('\n');
+                }
+                if (outcome.newJobId() != null && !outcome.newJobId().isBlank()) {
+                    log.append("  New job id: ").append(redact(outcome.newJobId())).append('\n');
+                }
+                if (outcome.reason() != null && !outcome.reason().isBlank()) {
+                    log.append("  Reason code: ").append(redact(outcome.reason())).append('\n');
+                }
+                if (outcome.message() != null && !outcome.message().isBlank()) {
+                    log.append("  Message: ").append(redact(outcome.message())).append('\n');
+                }
+            }
+        }
+        return truncate(redact(log.toString()), MAX_ATTACHMENT_BYTES);
+    }
+
+    /** Builds the redacted `.txt` evidence attached to failure emails. */
+    private String failureLog(JobDtos.QuarantineRecord record) {
+        StringBuilder log = new StringBuilder();
+        log.append("AEM Job Manager - failure log\n");
+        log.append("Generated: ").append(Instant.now()).append('\n');
+        log.append("Job id: ").append(redact(record.jobId())).append('\n');
+        log.append("Quarantine id: ").append(redact(record.id())).append('\n');
+        log.append("Topic: ").append(redact(record.topic())).append('\n');
+        if (record.topicLabel() != null && !record.topicLabel().isBlank()) {
+            log.append("Topic label: ").append(redact(record.topicLabel())).append('\n');
+        }
+        log.append("Queue: ").append(redact(record.queue())).append('\n');
+        log.append("State: ").append(redact(record.state())).append(" (")
+                .append(redact(record.slingState())).append(")\n");
+        log.append("Captured: ").append(redact(record.capturedAt())).append('\n');
+        log.append("Created instance: ").append(redact(record.createdInstance())).append('\n');
+        log.append("Target instance: ").append(redact(record.targetInstance())).append('\n');
+        log.append("Result: ").append(redact(record.resultMessage())).append('\n');
+        log.append("\n--- Stack trace ---\n");
+        log.append(redact(record.stack() == null || record.stack().isBlank() ? "(none)" : record.stack()))
+                .append('\n');
+        log.append("\n--- Log tail ---\n");
+        log.append(redact(record.logTail() == null || record.logTail().isBlank() ? "(none)" : record.logTail()))
+                .append('\n');
+        log.append("\n--- Properties ---\n");
+        Map<String, Object> properties = record.properties();
+        if (properties == null || properties.isEmpty()) {
+            log.append("(none)\n");
+        } else {
+            for (Map.Entry<String, Object> entry : properties.entrySet()) {
+                log.append(redact(entry.getKey())).append(" = ")
+                        .append(redact(String.valueOf(entry.getValue()))).append('\n');
+            }
+        }
+        return truncate(redact(log.toString()), MAX_ATTACHMENT_BYTES);
+    }
+
+    private static String safeFilePart(String value) {
+        String cleaned = value == null ? "failure" : value.replaceAll("[^A-Za-z0-9_.-]", "_");
+        if (cleaned.length() > 80) {
+            cleaned = cleaned.substring(cleaned.length() - 80);
+        }
+        return cleaned.isBlank() ? "failure" : cleaned;
+    }
+
+    /** UTF-8 byte-capped text, ending with an explicit marker when cut. */
+    private static String truncate(String value, int maxBytes) {
+        if (value == null) {
+            return "";
+        }
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length <= maxBytes) {
+            return value;
+        }
+        String marker = "\n...[truncated]\n";
+        int budget = Math.max(0, maxBytes - marker.getBytes(StandardCharsets.UTF_8).length);
+        String cut = new String(bytes, 0, budget, StandardCharsets.UTF_8);
+        int replacement = cut.length();
+        while (replacement > 0 && cut.charAt(replacement - 1) == '\uFFFD') {
+            replacement--;
+        }
+        return cut.substring(0, replacement) + marker;
     }
 
     private Delivery enqueue(Notification notification) {
         if (!settings.relayEnabled()) {
             return finish(Outcome.DISABLED, "Outbound notifications are disabled.", notification, false);
         }
+        if (!categoryEnabled(notification.category())) {
+            return finish(Outcome.FILTERED, "Notifications for " + notification.category().name()
+                    + " events are disabled.", notification, false);
+        }
         Targets targets = targets();
         if (targets.none()) {
             return finish(Outcome.NOT_CONFIGURED,
-                    "No notification transport is configured (no Slack URL, no Teams URL, and no "
-                            + "email recipients).",
+                    "No notification transport is configured or enabled (no enabled Slack URL, no "
+                            + "enabled Teams URL, and no enabled email recipients).",
                     notification, true);
         }
-        int remaining = reserveSlot();
+        int remaining = reserveSlot(notification.category());
         if (remaining < 0) {
             return finish(Outcome.CAP_REACHED, "The notification cap of "
                     + settings.relayMaxPerInterval() + " per interval is exhausted; nothing was queued.",
@@ -187,7 +442,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         if (current == null) {
             // A unit test that did not run @Activate still exercises the transports directly.
             deliver(task);
-            return new Delivery(Outcome.QUEUED, "Delivered without a queue.", remaining());
+            return new Delivery(Outcome.QUEUED, "Delivered without a queue.", remaining(notification.category()));
         }
         lastOutcome = Outcome.QUEUED.name();
         try {
@@ -197,7 +452,19 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             return finish(Outcome.QUEUE_FULL,
                     "The notification queue is full; the summary was dropped.", notification, true);
         }
-        return new Delivery(Outcome.QUEUED, "Queued for " + targets.describe() + ".", remaining());
+        return new Delivery(Outcome.QUEUED, "Queued for " + targets.describe() + ".",
+                remaining(notification.category()));
+    }
+
+    private boolean categoryEnabled(Category category) {
+        if (category == null) {
+            return settings.relayNotifyOperations();
+        }
+        return switch (category) {
+            case FAILURE -> settings.relayNotifyFailures();
+            case OPERATION -> settings.relayNotifyOperations();
+            case SUCCESS -> settings.relayNotifySuccesses();
+        };
     }
 
     private Delivery failure(String detail, RuntimeException exception) {
@@ -215,9 +482,14 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         return new Task(notification, targets, text, slack, teams);
     }
 
-    private static String text(Notification notification) {
+    private String text(Notification notification) {
         StringBuilder text = new StringBuilder();
-        text.append("AEM Job Manager · write applied\n");
+        String header = switch (notification.category()) {
+            case FAILURE -> "failure";
+            case SUCCESS -> "success digest";
+            default -> "write applied";
+        };
+        text.append("AEM Job Manager · ").append(header).append('\n');
         text.append("Action: ").append(redact(notification.action())).append('\n');
         text.append("Actor: ").append(redact(notification.actor()));
         if (notification.role() != null && !notification.role().isBlank()) {
@@ -227,6 +499,13 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         if (notification.reason() != null && !notification.reason().isBlank()) {
             text.append("Reason: ").append(redact(notification.reason())).append('\n');
         }
+        for (Map.Entry<String, String> entry : notification.details().entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isBlank()) {
+                continue;
+            }
+            text.append(redact(entry.getKey())).append(": ")
+                    .append(redact(entry.getValue())).append('\n');
+        }
         if (notification.summary() != null && !notification.summary().isBlank()) {
             text.append("Result: ").append(redact(notification.summary())).append('\n');
         }
@@ -235,6 +514,8 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             int count = 0;
             for (Item item : notification.items()) {
                 if (count++ >= MAX_ITEMS) {
+                    text.append("- … ").append(notification.items().size() - MAX_ITEMS)
+                            .append(" more (see the console)\n");
                     break;
                 }
                 text.append("- ");
@@ -242,10 +523,21 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
                     text.append(redact(item.jobId())).append(" · ");
                 }
                 text.append(redact(item.outcome()));
+                if (item.topic() != null && !item.topic().isBlank()) {
+                    text.append(" · ").append(redact(item.topic()));
+                }
                 if (item.message() != null && !item.message().isBlank()) {
                     text.append(" — ").append(redact(item.message()));
                 }
                 text.append('\n');
+            }
+        }
+        int inlineLines = settings.relayChatInlineLogLines();
+        if (notification.category() == Category.FAILURE && inlineLines > 0
+                && !notification.attachments().isEmpty()) {
+            String excerpt = inlineExcerpt(notification.attachments().get(0).content(), inlineLines);
+            if (!excerpt.isBlank()) {
+                text.append("Log excerpt (redacted):\n").append(excerpt).append('\n');
             }
         }
         if (notification.consoleUrl() != null && !notification.consoleUrl().isBlank()) {
@@ -254,7 +546,34 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
                 text.append("Open: ").append(redact(link)).append('\n');
             }
         }
-        return text.toString();
+        return truncate(text.toString(), 64 * 1024);
+    }
+
+    private static String inlineExcerpt(String content, int maxLines) {
+        if (content == null || content.isBlank() || maxLines <= 0) {
+            return "";
+        }
+        // Skip the metadata preamble: the chat excerpt is for the stack/log evidence, not the
+        // same job id/topic lines already shown in the summary above it.
+        String body = content;
+        int stackStart = content.indexOf("--- Stack trace ---");
+        if (stackStart >= 0) {
+            body = content.substring(stackStart + "--- Stack trace ---".length());
+        }
+        String[] lines = body.split("\\r?\\n");
+        StringBuilder excerpt = new StringBuilder();
+        int count = 0;
+        for (String line : lines) {
+            if (count >= maxLines) {
+                break;
+            }
+            if (line.isBlank() || line.startsWith("---")) {
+                continue;
+            }
+            excerpt.append(line).append('\n');
+            count++;
+        }
+        return excerpt.toString().stripTrailing();
     }
 
     /** An absolute HTTP(S) console link with no credentials or control characters, or null. */
@@ -367,14 +686,26 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             return false;
         }
         try {
-            SimpleEmail email = new SimpleEmail();
-            email.setSubject("[AEM Job Manager] " + redact(task.notification().action())
-                    + " by " + redact(task.notification().actor()));
+            MultiPartEmail email = new MultiPartEmail();
+            email.setSubject(subject(task.notification()));
             email.setMsg(task.text());
             for (String recipient : task.targets().emailRecipients()) {
                 email.addTo(recipient);
             }
-            MessageGateway<SimpleEmail> gateway = service.getGateway(SimpleEmail.class);
+            if (settings.relayEmailAttachLogs()
+                    && task.notification().category() == Category.FAILURE) {
+                for (LogAttachment attachment : task.notification().attachments()) {
+                    if (attachment == null || attachment.fileName() == null
+                            || attachment.content() == null) {
+                        continue;
+                    }
+                    ByteArrayDataSource data = new ByteArrayDataSource(
+                            attachment.content(), "text/plain; charset=UTF-8");
+                    email.attach(data, attachment.fileName(),
+                            "Redacted failure log for " + redact(task.notification().action()));
+                }
+            }
+            MessageGateway<MultiPartEmail> gateway = service.getGateway(MultiPartEmail.class);
             if (gateway == null) {
                 audit(task.notification(), "email", false,
                         "The Day CQ Mail Service returned no email gateway; the email was not sent.");
@@ -391,6 +722,15 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             noteError("The email call failed (" + exception.getClass().getSimpleName() + ").");
             return false;
         }
+    }
+
+    private static String subject(Notification notification) {
+        if (notification.category() == Category.SUCCESS) {
+            return "[AEM Job Manager] SUCCESS digest (" + notification.items().size() + " jobs)";
+        }
+        String prefix = notification.category() == Category.FAILURE ? "FAILURE " : "";
+        return "[AEM Job Manager] " + prefix + redact(notification.action())
+                + " by " + redact(notification.actor());
     }
 
     private void increment(String transport) {
@@ -435,9 +775,13 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     /** Resolves the configured transports. Webhook URLs must be HTTPS; loopback HTTP is test-only. */
     private Targets targets() {
-        return new Targets(webhook(settings.relaySlackWebhookUrl(), "Slack"),
-                webhook(settings.relayTeamsWebhookUrl(), "Teams"),
-                settings.relayEmailRecipients());
+        String slack = settings.relaySlackEnabled()
+                ? webhook(settings.relaySlackWebhookUrl(), "Slack") : null;
+        String teams = settings.relayTeamsEnabled()
+                ? webhook(settings.relayTeamsWebhookUrl(), "Teams") : null;
+        List<String> recipients = settings.relayEmailEnabled()
+                ? settings.relayEmailRecipients() : List.of();
+        return new Targets(slack, teams, recipients == null ? List.of() : recipients);
     }
 
     /** A configured URL, or null when it is empty, an unresolved placeholder, or not HTTPS. */
@@ -605,7 +949,8 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
      * cap is exhausted. Synchronised on the deque: two concurrent writes must not both take the
      * last slot.
      */
-    private int reserveSlot() {
+    private int reserveSlot(Category category) {
+        Deque<Long> stamps = category == Category.FAILURE ? failureStamps : this.stamps;
         long now = System.currentTimeMillis();
         long windowMs = Math.max(5, settings.relayIntervalSeconds()) * 1000L;
         int cap = Math.max(1, settings.relayMaxPerInterval());
@@ -622,6 +967,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     }
 
     private int remaining() {
+        return remaining(null);
+    }
+
+    private int remaining(Category category) {
+        Deque<Long> stamps = category == Category.FAILURE ? failureStamps : this.stamps;
         long now = System.currentTimeMillis();
         long windowMs = Math.max(5, settings.relayIntervalSeconds()) * 1000L;
         int cap = Math.max(1, settings.relayMaxPerInterval());
@@ -638,13 +988,13 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         if (outcome == Outcome.CAP_REACHED || outcome == Outcome.QUEUE_FULL) {
             refused.incrementAndGet();
         }
-        // DISABLED is an explicit operator choice: auditing "relay is off" after every write would
-        // fill the audit trail with noise that says nothing about the write. Every other outcome is
-        // audited.
+        // DISABLED/FILTERED are explicit operator choices: auditing "relay is off" after every
+        // write would fill the audit trail with noise that says nothing about the write. Every
+        // other outcome is audited.
         if (auditIt) {
             auditCode(notification, "all", "RELAY_" + outcome.name(), detail);
         }
-        return new Delivery(outcome, detail, remaining());
+        return new Delivery(outcome, detail, remaining(notification == null ? null : notification.category()));
     }
 
     private void audit(Notification notification, String transport, boolean sent, String detail) {
@@ -655,6 +1005,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         try {
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("action", notification.action() == null ? "" : notification.action());
+            metadata.put("category", notification.category() == null ? "" : notification.category().name());
             metadata.put("transport", transport);
             audit.append(new AuditEvent("RELAY", notification.actor(), notification.role(), null, null,
                     code, detail, null, null, 0, metadata, System.currentTimeMillis()));
@@ -671,11 +1022,27 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
     public Map<String, Object> status() {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("enabled", settings.relayEnabled());
-        row.put("slackConfigured", webhook(settings.relaySlackWebhookUrl(), "Slack", false) != null);
-        row.put("teamsConfigured", webhook(settings.relayTeamsWebhookUrl(), "Teams", false) != null);
-        row.put("emailConfigured", !settings.relayEmailRecipients().isEmpty());
+        boolean slackEffective = settings.relaySlackEnabled()
+                && webhook(settings.relaySlackWebhookUrl(), "Slack", false) != null;
+        boolean teamsEffective = settings.relayTeamsEnabled()
+                && webhook(settings.relayTeamsWebhookUrl(), "Teams", false) != null;
+        boolean emailEffective = settings.relayEmailEnabled()
+                && !settings.relayEmailRecipients().isEmpty();
+        row.put("slackConfigured", slackEffective);
+        row.put("teamsConfigured", teamsEffective);
+        row.put("emailConfigured", emailEffective);
+        row.put("slackEnabled", settings.relaySlackEnabled());
+        row.put("teamsEnabled", settings.relayTeamsEnabled());
+        row.put("emailEnabled", settings.relayEmailEnabled());
         row.put("emailDefault", true);
         row.put("emailRecipients", settings.relayEmailRecipients().size());
+        row.put("notifyFailures", settings.relayNotifyFailures());
+        row.put("notifyOperations", settings.relayNotifyOperations());
+        row.put("notifySuccesses", settings.relayNotifySuccesses());
+        row.put("successCron", settings.relaySuccessCron());
+        row.put("successCronValid", settings.relaySuccessCronValid());
+        row.put("emailAttachLogs", settings.relayEmailAttachLogs());
+        row.put("chatInlineLogLines", settings.relayChatInlineLogLines());
         row.put("posted", posted.get());
         row.put("refused", refused.get());
         row.put("failed", failed.get());
@@ -685,6 +1052,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         row.put("queued", executor == null ? 0 : executor.getQueue().size());
         row.put("cap", settings.relayMaxPerInterval());
         row.put("remaining", remaining());
+        row.put("failureRemaining", remaining(Category.FAILURE));
         row.put("lastOutcome", lastOutcome);
         row.put("lastError", lastError);
         row.put("lastErrorAt", lastErrorAt == 0 ? null : lastErrorAt);

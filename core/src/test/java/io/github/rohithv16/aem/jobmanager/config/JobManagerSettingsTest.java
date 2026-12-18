@@ -47,6 +47,108 @@ class JobManagerSettingsTest {
         assertEquals("", settings.relaySlackWebhookUrl());
         assertEquals("", settings.relayTeamsWebhookUrl());
         assertTrue(settings.relayEnabled(), "notifications are on by default, with email as the channel");
+        assertTrue(settings.relayEmailEnabled(), "email checkbox defaults to on");
+        assertTrue(settings.relaySlackEnabled(), "Slack checkbox defaults to on when its URL is set");
+        assertTrue(settings.relayTeamsEnabled(), "Teams checkbox defaults to on when its URL is set");
+        assertTrue(settings.relayNotifyFailures(), "failures are immediate and on by default");
+        assertTrue(settings.relayNotifyOperations(), "write operations are immediate and on by default");
+        assertFalse(settings.relayNotifySuccesses(), "the cron success digest is opt-in");
+        assertEquals("", settings.relaySuccessCron(), "no success digest cron is shipped by default");
+        assertFalse(settings.relaySuccessCronValid(), "a blank cron is not schedulable");
+        assertTrue(settings.relayEmailAttachLogs());
+        assertEquals(10, settings.relayChatInlineLogLines());
+    }
+
+    @Test
+    void cronExpressionsAreValidatedAndFailClosed() {
+        assertTrue(JobManagerSettings.validCron("0 0 8 * * ?"));
+        assertTrue(JobManagerSettings.validCron("0 0 8 ? * MON-FRI *"));
+        assertFalse(JobManagerSettings.validCron(null));
+        assertFalse(JobManagerSettings.validCron(""));
+        assertTrue(JobManagerSettings.validCron("0 0 8 L * ?"));
+        assertTrue(JobManagerSettings.validCron("0 0 8 15W * ?"));
+        assertTrue(JobManagerSettings.validCron("0 0 8 ? * MON#2"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 * *"));
+        assertFalse(JobManagerSettings.validCron("every morning"));
+        assertFalse(JobManagerSettings.validCron("0 0 25 * * ?"), "hour must be 0-23");
+        assertFalse(JobManagerSettings.validCron("0 60 8 * * ?"), "minute must be 0-59");
+        assertFalse(JobManagerSettings.validCron("0 0 8 32 * ?"), "day-of-month must be 1-31");
+        assertFalse(JobManagerSettings.validCron("0 0 8 * 13 ?"), "month must be 1-12");
+        assertFalse(JobManagerSettings.validCron("0 0 8 * * 8"), "day-of-week must be 1-7");
+        assertFalse(JobManagerSettings.validCron("0 0 8 * * ? 1969"), "year must be >= 1970");
+        assertFalse(JobManagerSettings.validCron("0 0 8 * * */0"), "step must be positive");
+        assertTrue(JobManagerSettings.validCron("0 0 8 ? * *"), "day-of-week wildcard with day '?' is valid");
+        assertTrue(JobManagerSettings.validCron("0 0 8 L-3W * ?"), "last-minus-N weekday is valid");
+        assertTrue(JobManagerSettings.validCron("0 0 8 ? * 6L"), "last Saturday with day '?' is valid");
+        assertTrue(JobManagerSettings.validCron("0 0 8 * * ? 2100"), "four-digit years beyond 2099 are valid");
+        assertFalse(JobManagerSettings.validCron("0 0 8 * * *"),
+                "Quartz rejects both day-of-month and day-of-week specified");
+        assertFalse(JobManagerSettings.validCron("0 0 8 * * 1-5"),
+                "weekday range without day-of-month '?' is rejected by Quartz");
+        assertFalse(JobManagerSettings.validCron("0 0 8 1 * 2"),
+                "both day fields specified is rejected by Quartz");
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * ?"),
+                "'?' cannot be used in both day fields");
+        assertFalse(JobManagerSettings.validCron("0 0 8 * * 6L"),
+                "day-of-week L form also requires day-of-month '?'");
+
+        JobManagerSettings settings = settings(cfg("relaySuccessCron", "not a cron"));
+        assertFalse(settings.relaySuccessCronValid(),
+                "an invalid cron fails closed and is reported to readiness");
+    }
+
+    @Test
+    void malformedCronFieldsAndSpecialDayFormsAreRejected() throws Exception {
+        // '?' outside the two day fields, or embedded inside a field, is not allowed.
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? ? *"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? 1? *"));
+        // Empty comma-separated parts and malformed ranges/steps.
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? 1,,2 *"));
+        assertFalse(JobManagerSettings.validCron("*/2/3 0 8 ? * *"));
+        assertFalse(JobManagerSettings.validCron("*/x 0 8 ? * *"));
+        assertFalse(JobManagerSettings.validCron("*/0 0 8 ? * *"));
+        assertFalse(JobManagerSettings.validCron("*/60 0 8 ? * *"));
+        assertTrue(JobManagerSettings.validCron("*/5 0 8 ? * *"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? 1-2-3 *"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? DEC-JAN *"));
+        assertFalse(JobManagerSettings.validCron("5-1 0 8 ? * *"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? 0-5 *"));
+        // Day-of-month special forms.
+        assertTrue(JobManagerSettings.validCron("0 0 8 LW * ?"));
+        assertTrue(JobManagerSettings.validCron("0 0 8 L-2 * ?"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 L-x * ?"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 L-32 * ?"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 L-2W32 * ?"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 0W * ?"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 32W * ?"));
+        // Day-of-week special forms.
+        assertTrue(JobManagerSettings.validCron("0 0 8 ? * L"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * 8L"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * MON#2#3"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * MON#6"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * MON#0"));
+        // Unknown names, empty range bounds and overflowed integers fail closed.
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * FOO"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? JAN- *"));
+        assertFalse(JobManagerSettings.validCron("0 0 8 ? * * 99999999999999999999"));
+
+        Method field = JobManagerSettings.class.getDeclaredMethod("validCronField",
+                String.class, int.class, int.class, Map.class, boolean.class);
+        field.setAccessible(true);
+        assertFalse((Boolean) field.invoke(null, null, 0, 59, null, false));
+        assertFalse((Boolean) field.invoke(null, "", 0, 59, null, false));
+
+        Method dayOfMonth = JobManagerSettings.class.getDeclaredMethod(
+                "validCronDayOfMonth", String.class);
+        dayOfMonth.setAccessible(true);
+        assertFalse((Boolean) dayOfMonth.invoke(null, ""));
+        assertFalse((Boolean) dayOfMonth.invoke(null, (String) null));
+
+        Method dayOfWeek = JobManagerSettings.class.getDeclaredMethod(
+                "validCronDayOfWeek", String.class);
+        dayOfWeek.setAccessible(true);
+        assertFalse((Boolean) dayOfWeek.invoke(null, ""));
+        assertFalse((Boolean) dayOfWeek.invoke(null, (String) null));
     }
 
     @Test

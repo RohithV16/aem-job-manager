@@ -456,6 +456,12 @@ class ReadModelsAemContextTest {
         assertEquals(Boolean.FALSE, relay.get("enabled"));
         assertEquals(Boolean.TRUE, relay.get("slack"), "the transport flags come from the relay");
         assertEquals(Boolean.FALSE, relay.get("teams"));
+        assertTrue(relay.containsKey("notifyFailures"));
+        assertTrue(relay.containsKey("notifyOperations"));
+        assertTrue(relay.containsKey("notifySuccesses"));
+        assertTrue(relay.containsKey("successCron"));
+        assertTrue(relay.containsKey("successCronValid"));
+        assertTrue(relay.containsKey("emailAttachLogs"));
         @SuppressWarnings("unchecked")
         Map<String, Object> environmentBlock = (Map<String, Object>) model.getData().get("environment");
         assertEquals("Production", environmentBlock.get("label"));

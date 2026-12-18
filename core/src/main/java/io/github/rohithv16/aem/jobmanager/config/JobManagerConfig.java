@@ -220,9 +220,10 @@ public @interface JobManagerConfig {
 
     @AttributeDefinition(
             name = "Outbound notifications enabled",
-            description = "Notify after a successful write. On by default. Email is the default "
-                    + "channel (set recipients below); Slack and Teams are used only when their "
-                    + "webhook URL is set.",
+            description = "Master switch for outbound notifications. On by default: failures and "
+                    + "write operations are immediate, successful jobs are a cron-batched digest. "
+                    + "Email is the default channel (set recipients below); Slack and Teams are used "
+                    + "only when their webhook URL is set and their checkbox is on.",
             type = AttributeType.BOOLEAN
     )
     boolean relayEnabled() default true;
@@ -255,4 +256,79 @@ public @interface JobManagerConfig {
             type = AttributeType.STRING
     )
     String relayConsoleUrl() default "";
+
+    @AttributeDefinition(
+            name = "Send email notifications",
+            description = "Checkbox: send email through the Day CQ Mail Service. Requires configured "
+                    + "recipients and an available mail service. Defaults to on.",
+            type = AttributeType.BOOLEAN
+    )
+    boolean relayEmailEnabled() default true;
+
+    @AttributeDefinition(
+            name = "Send Slack notifications",
+            description = "Checkbox: send Slack messages when relaySlackWebhookUrl is configured. "
+                    + "Defaults to on; an empty or invalid URL disables the transport regardless.",
+            type = AttributeType.BOOLEAN
+    )
+    boolean relaySlackEnabled() default true;
+
+    @AttributeDefinition(
+            name = "Send Teams notifications",
+            description = "Checkbox: send Teams messages when relayTeamsWebhookUrl is configured. "
+                    + "Defaults to on; an empty or invalid URL disables the transport regardless.",
+            type = AttributeType.BOOLEAN
+    )
+    boolean relayTeamsEnabled() default true;
+
+    @AttributeDefinition(
+            name = "Notify about failures",
+            description = "Send immediate notifications for job failures and failed action batches, "
+                    + "including a redacted .txt log attachment for failure emails. Defaults to on.",
+            type = AttributeType.BOOLEAN
+    )
+    boolean relayNotifyFailures() default true;
+
+    @AttributeDefinition(
+            name = "Notify about write operations",
+            description = "Send immediate notifications for applied/skipped operator writes "
+                    + "(actions, schedule cancel, elevation, redrive, purge). Defaults to on.",
+            type = AttributeType.BOOLEAN
+    )
+    boolean relayNotifyOperations() default true;
+
+    @AttributeDefinition(
+            name = "Batch successful jobs on a schedule",
+            description = "Enable the scheduled digest of newly succeeded jobs. Off by default; "
+                    + "the schedule is only created when this is on and relaySuccessCron is a valid "
+                    + "non-empty cron expression. The digest counts as one notification.",
+            type = AttributeType.BOOLEAN
+    )
+    boolean relayNotifySuccesses() default false;
+
+    @AttributeDefinition(
+            name = "Success digest cron expression",
+            description = "Quartz/Sling cron expression for the success digest (6 fields, for example "
+                    + "0 0 8 * * ? for 08:00 daily in the instance timezone). Empty (the default) "
+                    + "means the digest is not scheduled; a cron expression and the enable switch are "
+                    + "both required. An invalid expression fails closed and readiness reports FAIL.",
+            type = AttributeType.STRING
+    )
+    String relaySuccessCron() default "";
+
+    @AttributeDefinition(
+            name = "Attach .txt logs to failure emails",
+            description = "Attach a redacted .txt file containing stack trace, log tail and properties "
+                    + "to every recipient of a failure email. Defaults to on.",
+            type = AttributeType.BOOLEAN
+    )
+    boolean relayEmailAttachLogs() default true;
+
+    @AttributeDefinition(
+            name = "Inline log lines in chat notifications",
+            description = "Maximum redacted log excerpt lines included inline in Slack/Teams failure "
+                    + "messages (webhooks cannot upload files). 0 disables the inline excerpt.",
+            type = AttributeType.INTEGER
+    )
+    int relayChatInlineLogLines() default 10;
 }

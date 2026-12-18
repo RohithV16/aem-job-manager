@@ -85,9 +85,9 @@ reported as unsupported; use a trailing `*` or an exact topic.
 
 ## Scheduled components
 
-Six scheduled tasks. Four are registered programmatically with
+Seven scheduled tasks. Four are registered programmatically with
 `ScheduleOptions.canRunConcurrently(false)`; the two retention sweeps use the Sling Scheduler
-whiteboard with `runOn=SINGLE`.
+whiteboard with `runOn=SINGLE`; the success digest is a Sling JobManager scheduled job.
 
 | Task | Registration | Period | What it does |
 | --- | --- | --- | --- |
@@ -97,6 +97,7 @@ whiteboard with `runOn=SINGLE`.
 | `service.ElevationExpiryTask` | Programmatic (`NOW(300, 300)`, single instance) | 300 s | Clears lapsed per-user elevations and audits one `EXPIRED` row per holder |
 | `service.QuarantineSamplerTask` | Programmatic (`NOW(-1, 60)`) | 60 s | Captures terminal failures into quarantine and evicts expired / over-ceiling records |
 | `service.InstanceRegistration` | Programmatic (`NOW(5, 900)`) | 900 s | Writes bundle version and tier to `/var/aem-job-manager/instances/<slingId>` for version-skew detection |
+| `service.SuccessDigestScheduler` + `service.SuccessDigestJobConsumer` | Sling JobManager scheduled job (`createJob(topic).schedule().cron(relaySuccessCron)`) + `JobConsumer` | cron, only when configured | Sends the batched digest of newly succeeded jobs when `relayNotifySuccesses` is on and `relaySuccessCron` is configured |
 
 The whiteboard path requires a typed property: `"scheduler.concurrent:Boolean=false"`. Without
 `:Boolean` DS publishes a `String`, the whiteboard logs `Property scheduler.concurrent is not of type

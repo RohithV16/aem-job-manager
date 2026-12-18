@@ -452,7 +452,19 @@ export interface Meta {
     bypassAllowed?: boolean;
   };
   /** F8.11: which outbound transports are on; URLs are never returned. */
-  relay?: { enabled: boolean; slack: boolean; teams: boolean; email: boolean; emailDefault?: boolean };
+  relay?: {
+    enabled: boolean;
+    slack: boolean;
+    teams: boolean;
+    email: boolean;
+    emailDefault?: boolean;
+    notifyFailures?: boolean;
+    notifyOperations?: boolean;
+    notifySuccesses?: boolean;
+    successCron?: string;
+    successCronValid?: boolean;
+    emailAttachLogs?: boolean;
+  };
 }
 
 export interface ActionOutcome {

@@ -100,11 +100,20 @@ Retention and the nightly task are in [operations.md](../operations/operations.m
 
 | Key | Default | What it does / when to change |
 | --- | --- | --- |
-| `relayEnabled` | `true` | Sends a redacted write summary after each successful write. |
+| `relayEnabled` | `true` | Master switch for outbound notifications. |
 | `relayEmailRecipients` | `[]` | **The default channel.** Any non-empty list sends email through the platform Day CQ Mail Service. |
 | `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; empty disables Slack. Supports `$[secret:NAME]` — never commit the URL. |
 | `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; empty disables Teams. Supports `$[secret:NAME]`. |
 | `relayConsoleUrl` | `""` | Absolute console URL used in the notification "Open:" line; derived from the request when empty (readiness WARNs while blank). |
+| `relayEmailEnabled` | `true` | Checkbox: send email when recipients and the Day CQ Mail Service are available. |
+| `relaySlackEnabled` | `true` | Checkbox: send Slack when a valid Slack webhook URL is configured. |
+| `relayTeamsEnabled` | `true` | Checkbox: send Teams when a valid Teams webhook URL is configured. |
+| `relayNotifyFailures` | `true` | Immediate failure notifications: background job failures (from quarantine capture) and failed action batches. Failure emails attach a redacted `.txt` log to **every** recipient. |
+| `relayNotifyOperations` | `true` | Immediate write-operation notifications (actions, schedule cancel, elevation, redrive, redact, audit purge) including actor user id, role, state and job details. |
+| `relayNotifySuccesses` | `false` | Enables the batched cron digest of newly succeeded jobs. |
+| `relaySuccessCron` | `""` | Quartz/Sling 6 or 7 field cron for the success digest (instance timezone). Empty means the digest is not scheduled; it is only scheduled when both `relayNotifySuccesses` is on and this cron is present and valid. Invalid expressions fail closed and readiness reports `FAIL`. |
+| `relayEmailAttachLogs` | `true` | Attach the redacted `.txt` stack/log/properties file to failure emails. |
+| `relayChatInlineLogLines` | `10` | Redacted log excerpt lines included inline in Slack/Teams failure messages; webhooks cannot upload files. `0` disables. |
 
 Only HTTPS URLs are delivered (localhost HTTP is accepted for local testing); an unresolved
 placeholder counts as not configured. Caps, outcomes and failure modes:
