@@ -1,3 +1,14 @@
+---
+title: "Audit trail"
+description: "The append-only store, NDJSON SIEM sink, retention schedule and property redaction limits."
+category: "Security"
+order: 2
+landing:
+  - group: prove
+    order: 1
+    title: "Write-ahead audit trail"
+    blurb: "INTENT is recorded before any Sling mutation; if the audit store cannot be written, the action is refused."
+---
 # Audit trail
 
 What the console records, where it lives, how it reaches a SIEM, what the nightly retention job
@@ -23,22 +34,28 @@ flowchart LR
 
 ## What is recorded
 
-Every write records an `INTENT` row before it acts and an outcome row after. Reads are recorded only
-when `auditReadOperations` is on. An `AuditEvent` carries:
+A write that proceeds records an `INTENT` row before it mutates anything and an outcome row after;
+a job-level or redrive refusal can record only its outcome row. List and detail reads are recorded
+only when `auditReadOperations` is on (default off); quarantine reads (`QUARANTINE_READ`) are
+always audited, and job/audit CSV exports (`EXPORT`) are gated by `auditExports` (default on). An
+`AuditEvent` carries:
 
 | Field | Notes |
 | --- | --- |
 | `action` | The core action: `STOP`, `RETRY`, `REQUEUE`, `REMOVE`, `ELEVATION`, `PURGE`, `RELAY`, `VIEW_SAVE`, `VIEW_DELETE` … |
-| `actor`, `role` | From the request's own resolver, never from a header |
+| `actor`, `role` | Request identity from the caller's resolver (`actor` becomes `<impersonator> as <effectiveUser>` when impersonating); background rows use `retention-task` or `system` |
+| `authenticatedAs`, `effectiveUser` | Credential identity and resolver identity; equal for an ordinary request, different when impersonating |
 | `jobId`, `topic` | Null for non-job actions |
-| `outcome`, `code`, `message` | `OK` / `DENIED` / `ERROR` plus the policy reason code |
+| `outcome`, `message` | Outcome code and human-readable text: `INTENT`, `OK`, `FORBIDDEN`, `ERROR`, `REFUSED`, `PARTIAL`, `EXPIRED`, or an action result such as `STOPPED` / `REQUEUED`. Job-action policy refusals also carry the reason in `metadata.policyReason` |
 | `remoteIp`, `userAgent` | Truncated; useful for correlating with the access log |
 | `durationMs` | Time the action took |
-| `metadata` | Request id, elevation id, impersonation identities, ticket, per-transport facts |
+| `metadata` | Request id, elevation grant id, impersonation identities, ticket, reason, policy reason, environment/tier and per-transport facts |
 | `created` | Epoch millis; the day bucket is derived from it |
 
-The environment stamp (`environmentLabel`, tier) is merged in by the service, so a row is
-self-describing when it is exported.
+`AuditServiceImpl` stamps `environment` (from `environmentLabel`) on rows when configured (or
+`unresolved` for a surviving placeholder). Rows created through `ApiSupport.recordAudit` also carry
+`tier`; the CSV export adds an `environment` column, falling back to the current stamp, so a row is
+self-describing when exported.
 
 ## The store
 
@@ -54,21 +71,22 @@ Append-only, one child node per record:
   delete one.
 - The record is written in **one commit**. There is no chain head to advance, so two cluster nodes
   appending in the same millisecond cannot conflict.
-- `schemaVersion` is 3 for rows written after this build. Rows written earlier keep whatever
-  properties they had, including `prevHash`/`recordHash`; readers ignore those.
+- Rows written by this build carry `schemaVersion` 3. Earlier rows keep their existing properties,
+  including `prevHash`/`recordHash`, which readers ignore.
 
 ## Forwarding to a SIEM
 
-`LoggerAuditSink` writes one NDJSON line per record on its own logger. The platform's log forwarder
-is what ships those lines to Splunk, Datadog, Sentinel or CloudWatch — this bundle makes no outbound
-call for auditing. Enable it by adding `logger` to `auditSinks` (default `["jcr"]`):
+`LoggerAuditSink` writes one NDJSON line per record to the
+`io.github.rohithv16.aem.jobmanager.audit.sink` logger. The platform's log forwarder ships those
+lines to Splunk, Datadog, Sentinel or CloudWatch; this bundle makes no outbound call for auditing.
+Enable the sink by adding `logger` to `auditSinks` (default `["jcr"]`):
 
 ```json
 "auditSinks": ["jcr", "logger"]
 ```
 
-This is the enterprise path: a second async HTTP pipeline with its own secret, retries and queue
-would duplicate what the log pipeline already does.
+Reusing the platform log pipeline avoids a second outbound HTTP pipeline with its own credentials,
+retries and queue.
 
 ## Retention
 
@@ -81,8 +99,8 @@ would duplicate what the log pipeline already does.
 - Uses the **retention** subservice, because the audit writer cannot remove.
 - Returns `PurgeOutcome(buckets, records, failed)`; a bucket that could not be deleted is counted, not
   thrown, so one bad node does not stop the sweep.
-- The purge itself is audited (`PURGE`), and `auditRetentionDays` (default `90`) is customer
-  configuration.
+- The purge itself is audited (`PURGE`), and `auditRetentionDays` (default `90`, minimum `7` —
+  lower values clamp to `7`) is customer configuration.
 
 There is no `GET` purge preview: the console's audit tab shows the range and the retention setting, and
 the CSV export is the way to take a copy before a purge.
@@ -90,27 +108,32 @@ the CSV export is the way to take a copy before a purge.
 ## What was removed, and why
 
 The old in-repo hash chain (`AuditChain`), day-bucket HMAC seals, `AuditVerifyServlet`, legal holds
-and purge receipts were removed for one reason: JCR is not WORM and a promise stored in the same
-repository as the data it protects proves nothing to an auditor. Consequence to state plainly:
-**the console does not claim tamper-evidence.** It claims append-only-by-ACL plus an external log
-stream — which is what an auditor can actually check.
+and purge receipts were removed for one reason: JCR is not WORM, and a promise stored in the same
+repository as the data it protects proves nothing to an auditor. The console therefore does not
+claim tamper-evidence; it provides append-only-by-ACL storage plus an external log stream, which
+is what an auditor can check.
 
 ## Querying
 
-- `GET …/api/audit.model.json?from=&to=&actor=&action=&outcome=&cursor=&limit=`
+- `GET …/api/audit.model.json?from=&to=&action=&actor=&jobId=&outcome=&requestId=&limit=` (defaults
+  to the last 7 days; the range is capped at 90 days)
 - `GET …/api/audit.csv` for the CSV export (bounded by `maxExportRows`)
-- `GET …/api/attestation` for the access attestation export (who had which role, last activity)
+- `GET …/api/attestation.model.json` (or `.csv`) for the point-in-time access attestation export:
+  users and nested groups, role/membership paths, and last activity over the last 30 day buckets
 
-`lastActivity(userIds, maxDays)` reads at most `maxDays` buckets, newest first, and answers "when did
-this user last touch the console" without scanning the whole tree.
+`lastActivity(userIds, maxDays)` clamps `maxDays` to 1–90 and reads at most that many day buckets,
+newest first, answering "when did this user last touch the console" without scanning the whole
+tree.
 
 ## Failure semantics
 
 Write-ahead `INTENT` rows are **fail-closed**: if the durable audit store cannot record the INTENT,
-the write is refused with `503 AUDIT_UNAVAILABLE` and nothing is mutated. Once the mutation has run,
-a failure to record the outcome row is logged and surfaced through health rather than pretending the
-write did not happen. Audit reads (`audit.model.json`, `audit.csv`) answer `503 AUDIT_UNAVAILABLE`
-when the store cannot be read, instead of returning an empty page that looks like "no records".
+nothing is mutated. Most write endpoints refuse with `503 AUDIT_UNAVAILABLE`; job actions return a
+per-item `ERROR` outcome (HTTP 200, `auditRecorded: false`) saying the audit store was unavailable.
+Once the mutation has run, a failure to record the outcome row is logged and surfaced through
+health rather than pretending the write did not happen. Audit reads (`audit.model.json`,
+`audit.csv`) answer `503 AUDIT_UNAVAILABLE` when the store cannot be read, instead of returning an
+empty page that looks like "no records".
 
 ## Property redaction
 
@@ -120,17 +143,18 @@ the **values** of property names that match a sensitive-name rule with `[REDACTE
 
 ### Two rules apply together
 
-| Rule | Source | Switched off by an empty list? |
+| Rule | Source | Does an empty list switch it off? |
 | --- | --- | --- |
 | Configured globs | `redactPropertyPatterns` (OSGi) | Yes — the configured list replaces the component default wholesale |
 | Built-in credential floor | `JobMapper.isSensitive` | **No** — always applied, even when the list is empty |
 
-`JobMapper.redactName` checks the built-in floor first and then the configured globs, so an operator
-who configures patterns adds to the floor and cannot switch it off: a typo in the list must not
-start printing tokens. The built-in rule covers password/passwd/pwd, secret, token, apiKey,
-credential, authorization, auth* (but not author*), cookie, session, privateKey, dsn,
-connectionstring, passphrase/passcode, `*pass`, `*_key`/`-key`/`key_*`, camel-case `*Key` and
-`*Passphrase`.
+`JobMapper.redactName` checks the built-in floor first, then the configured globs. Configured
+patterns only add to the floor, which cannot be switched off: a typo in the list must not start
+printing tokens. The built-in rule matches names containing password/passwd/pwd, secret, token,
+apiKey/api_key/api-key, credential, authorization, cookie, session, privateKey/private_key, dsn,
+connectionstring, passphrase/passcode; names starting with `auth` (but not `author`); names ending
+with `pass`, `_key` or `-key`, equal to `key`, or starting with `key_`; and names ending `Key` or
+`Passphrase` (camel-case suffixes such as `signingKey`).
 
 ### Configuration
 
@@ -143,7 +167,7 @@ The default list is `["*token*","*secret*","*password*","*passwd*","*auth*token*
   segment), so a pattern such as `customer+id` matches that exact name instead of acting as a regex.
 - Matching is on the whole name: `*token*` matches `apiToken`, `token` and `my_token_value`.
 - Setting the key **replaces** the default list rather than extending it; the built-in floor still
-  applies. `*auth*token*` deliberately replaces an earlier `*auth*`, which redacted `author` and
+  applies. The default `*auth*token*` avoids a broader `*auth*`, which would redact `author` and
   `authorEmail`.
 
 ### What happens to a match
@@ -155,19 +179,20 @@ The key survives; the value does not:
 ```
 
 Keeping the key is intentional: "the job carried no credentials" and "the job carried a credential
-we will not show you" are different diagnoses.
+we will not show you" are different diagnoses. Name-matched values become `[REDACTED]`; inline
+scrubbing of `key=value` fragments and `Bearer` tokens in free text uses lowercase `[redacted]`.
 
 ### Where it is applied
 
 | Path | Applied in |
 | --- | --- |
-| Job detail (`includeDetails=true`) | `JobMapper.properties(...)` before the DTO is built |
-| Job JSON export | Same DTO — nothing to do separately |
-| CSV export | Same DTO |
-| Quarantine capture | `QuarantineServiceImpl` before the payload is written to `/var/aem-job-manager/quarantine` |
+| Job detail (`includeDetails=true`) and JSON detail export | `JobMapper.properties(...)` before the DTO is built |
+| List JSON (`includeDetails=true`) | Same DTO — nothing to do separately |
+| Job list CSV export | Fixed columns only; no job property map is exported |
+| Quarantine capture | `QuarantineServiceImpl.snapshot(...)` calls `JobMapper.sanitizeTyped(...)` before the payload is written to `/var/aem-job-manager/quarantine` |
 
-Because the mapper is the only producer of the property map, a new export endpoint cannot bypass it
-without re-reading `job.getPropertyNames()`, which the architecture test would catch.
+The mapper is the only producer of the job property map, so a new JSON or UI surface that reads the
+DTO inherits redaction; re-reading `job.getPropertyNames()` directly would bypass it.
 
 ### Nested values
 
@@ -178,7 +203,9 @@ scrubs `key=value` fragments and `Bearer <token>` pairs in place.
 
 ### What is not redacted
 
-- **The job's own metadata** (`topic`, `queue`, retry counts, timestamps) — not customer data.
+- **Job structural fields** (`topic`, `queue`, retry counts, timestamps) — not customer data.
+  Free-text fields such as the result message and progress log are not name-redacted either, but
+  `JobMapper.redactText` scrubs inline credentials from them.
 - **Audit metadata** — the audit trail is deliberately not name-redacted: it contains action facts,
   and a redacted audit row would defeat its purpose. Do not put payloads in audit metadata.
 
@@ -187,6 +214,8 @@ scrubs `key=value` fragments and `Bearer <token>` pairs in place.
 - `data` or `payload` is not matched by default; add `*payload*`/`*data*` if your application hides
   secrets there, accepting that a generic name also hides debug content.
 - Configured globs do not reach nested map keys; only the built-in floor does.
-- A quarantine **redrive** sends a redacted value as the literal `[REDACTED]` — redaction is a
-  display guarantee, not a reversible mask.
+- Quarantine **redrive** does not replay a redacted payload: if the stored record has
+  `propertiesOmitted` or any property value containing `[REDACTED]`, the endpoint refuses with
+  outcome `REFUSED` (HTTP `200`) rather than running the handler against placeholder values.
+  Redaction is a display guarantee, not a reversible mask.
 - This is display/export hygiene, not access control: CRX/DE can still read the job's properties.

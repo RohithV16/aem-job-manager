@@ -1,3 +1,9 @@
+---
+title: "Dispatcher protection for AEM Job Manager"
+description: "The deny fragment to include before the stock AEMaaCS filters, and how to verify the CDN no longer serves the API."
+category: "Operations"
+order: 3
+---
 # Dispatcher protection for AEM Job Manager
 
 The console is an **author-tier operations tool**. The package installs it under
@@ -5,7 +11,7 @@ The console is an **author-tier operations tool**. The package installs it under
 (`…/jcr:content/api/*.model.json`) and its writes are resource-type servlets on the same tree. None
 of that belongs on a CDN.
 
-This folder ships one dispatcher filter fragment (`ajm_filters.any`, beside this README) that
+This folder contains one dispatcher filter fragment (`ajm_filters.any`, beside this README) that
 denies the installed console subtree (and the legacy `/content` paths), so an enterprise that
 installs the console cannot accidentally publish its job data, topic names, KPI counters or
 audit trail. It is documentation for the customer's own dispatcher configuration, not a Maven
@@ -19,26 +25,26 @@ The stock AEMaaCS filter set allows exactly the shape this API uses:
 /0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }
 ```
 
-With that rule in place — and it is in `filters.any` of a default AEMaaCS dispatcher configuration — an unauthenticated `GET /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json`
+With that rule in place — and it is in `default_filters.any` of a default AEMaaCS dispatcher
+configuration — an unauthenticated `GET /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json`
 (and the equivalent `/content/...` mount) can be answered by the dispatcher cache. The application's
 own ACLs do not help there, because the request never reaches the publish instance.
 
 ## How to install it
 
 1. Copy `ajm_filters.any` (beside this README) into your dispatcher configuration.
-2. Include it **first** in `filters.any`, before `./default_filters.any`:
+2. Include it **first** in `filters.any`, before the existing `$include "./default_filters.any"`:
 
 ```apache
 $include "./ajm_filters.any"
 $include "./default_filters.any"
-$include "./filters.any"
 ```
 
 Rules are evaluated in order and the first match wins, so a deny that appears after the allow is
 dead configuration. Including this file first is the whole point.
 
-3. If your console is mounted outside `/apps/aem-job-manager`, adjust rule `/0001`. The other rules
-   are path-independent safety nets covering `/apps/*/aem-job-manager/**`, the API paths under both
+3. If your console is mounted at another path, adjust rule `/0001` to cover it. The other rules are
+   path-independent safety nets covering `/apps/*/aem-job-manager/**`, the API paths under both
    `jcr:content` and `_jcr_content`, the legacy `/content` tree, `/conf/aem-job-manager*`,
    `/var/aem-job-manager*` and `/bin/aem-job-manager/*`.
 
@@ -55,10 +61,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
   "https://www.example.com/content/aem-job-manager/dashboard/jcr:content/api/list.model.json"
 ```
 
-The console does **not** perform this check itself: an Author JVM behind IMS, a VPN or egress rules
-cannot reach its own public URL, so the answer would mean nothing. Run the curl above from CI or a
-synthetic check outside AEM; a `2xx` means the filters are wrong and the API is reachable, and an
-unreachable URL is not the same as protected.
+The console does **not** perform this check itself: an Author JVM behind IMS or a VPN, or restricted
+by egress rules, cannot reach its own public URL, so the answer would mean nothing. Run the curl
+above from CI or a synthetic check outside AEM; a `2xx` means the filters are wrong and the API is
+reachable, and an unreachable URL is not the same as protected.
 
 ## Notes
 

@@ -1,3 +1,14 @@
+---
+title: "Library consumers"
+description: "How another bundle depends on aem-job-manager.core from Maven Central and uses the exported PhaseLog API."
+category: "Reference"
+order: 2
+landing:
+  - group: build
+    order: 2
+    title: "Exported for other bundles"
+    blurb: "Depend on aem-job-manager.core from Maven Central and compile against the published PhaseLog API."
+---
 # Library consumers
 
 How another bundle depends on `io.github.rohithv16:aem-job-manager.core` and uses its exported `api`
@@ -19,16 +30,16 @@ Export-Package: io.github.rohithv16.aem.jobmanager.api,
                 io.github.rohithv16.aem.jobmanager.service
 ```
 
-All six are exported at `version="1.0.0"` with `uses:` constraints on `model` and
-`org.osgi.framework` where applicable.
+All six carry a package version derived from the bundle version and bnd-generated `uses:`
+constraints (on `model` and `org.osgi.framework` where applicable).
 
 | Package | Classes | What it holds |
 | --- | --- | --- |
 | `…jobmanager.api` | 2 | `PhaseLog` (the progress-log contract) and `ApiResources` (the resource-type constants) |
 | `…jobmanager.model` | 1 | `JobDtos` — every nested record the API serialises |
-| `…jobmanager.audit` | 10 | `AuditService`, its append-only JCR store, retention and `LoggerAuditSink` |
-| `…jobmanager.config` | 3 | `InstanceId`, `JobManagerConfig` (the OSGi configuration interface), `JobManagerSettings` |
-| `…jobmanager.security` | 4 | `Identity`, `Role`, `RoleResolver`, `ElevationService` |
+| `…jobmanager.audit` | 11 | `AuditService`, its append-only JCR store, retention, sinks and supporting records |
+| `…jobmanager.config` | 4 | `InstanceId`, `JobManagerConfig` (the OSGi configuration interface), `JobManagerSettings`, `AemRepositoryPaths` |
+| `…jobmanager.security` | 5 | `Identity`, `Role`, `RoleResolver`, `ElevationService`, `TopicPolicy` |
 | `…jobmanager.service` | 55 | Service interfaces and implementations (job query, control, queue health, metrics, readiness, quarantine, ...) |
 
 ## Supported API, and exported-but-not-supported
@@ -44,7 +55,7 @@ supported dependency.
   [phase-log-format.md](../architecture/phase-log-format.md).
 * `io.github.rohithv16.aem.jobmanager.api.ApiResources` — `META`, `STATS`, `AUDIT`, `HEALTH`,
   `ACTION`, `ELEVATION`, `QUARANTINE`, `METRICS`, `QUEUE`, `DIAGNOSTICS`, `EXPLAIN`,
-  `ATTESTATION`. Use these constants to address an endpoint by resource type.
+  `ATTESTATION`, `VIEWS`, `TRIGGER`. Use these constants to address an endpoint by resource type.
 
 **Exported, but internal — no compatibility promise:**
 
@@ -82,10 +93,10 @@ resolver wires your class against your copy while AEM wires its servlets against
 `PhaseLog` classes, one of which never sees the other's changes. `provided` also keeps the jar out of
 your content package.
 
-bnd generates the import for you (no `Import-Package` is written by hand):
-`io.github.rohithv16.aem.jobmanager.api;version="[1.0,2)"` under the default consumer policy, so a
-1.x release is import-compatible and a 2.0 is not. If you override the policy, keep that range
-explicit.
+bnd generates the import from the package version (no `Import-Package` is written by hand): a
+1.0.x package yields `io.github.rohithv16.aem.jobmanager.api;version="[1.0,2)"`, and a 1.1.x
+package yields `[1.1,2)`. Either range accepts later 1.x releases but not 2.0. If you override the
+default consumer policy, keep the range explicit.
 
 ## Worked example: write a phase line and parse one back
 
@@ -122,7 +133,8 @@ Facts that code depends on, verified in `PhaseLogTest`:
   into single spaces, and returns `Phase <n>` with no separator when the text is empty.
 * `parse` returns `Optional.empty()` for a non-matching line, a `Phase 0` line and a ten-digit number
   — not an exception.
-* `Parsed.line()` is the trimmed input (modulo newline folding).
+* `Parsed.line()` is the trimmed input; unlike `line(number, text)`, `parse` does not fold internal
+  newlines.
 
 `JobExecutionContext.log(String, Object...)` is present in Sling Event 4.x and absent from the AEM 6.5
 uber-jar. If your bundle must compile against both, reach it reflectively —
@@ -140,7 +152,7 @@ What `core/pom.xml` configures:
 | `ModelsScannerPlugin` | `org.apache.sling.bnd.models:1.0.0` | Emits `Sling-Model-Classes` from `@Model` annotations |
 | `Export-Package` | the six packages above | No wildcard: a new package is unexported until listed |
 | `Import-Package` | computed by bnd | Do not add ranges by hand |
-| `maven-source-plugin` / `maven-javadoc-plugin` | attached under `-Prelease` | Central requires both next to the jar |
+| `maven-source-plugin` / `maven-javadoc-plugin` | declared in `core/pom.xml`; `-Prelease` binds both to `package` | Central requires both next to the jar |
 | `aem-sdk-api` | `2026.3.25194.20260330T181734Z-260300`, `provided` | Your bundle needs the same SDK on its classpath |
 
 The manifest also declares OSGi service capabilities (`Provide-Capability`, `Require-Capability`) for
@@ -150,11 +162,11 @@ the SCR-registered services and their collaborators.
 
 | Dimension | Supported | Notes |
 | --- | --- | --- |
-| Library version | `1.0.x` | `Import-Package` is `[1.0,2)`; a 2.0 is a breaking change |
+| Library version | `1.x` | Import ranges follow the package version (`1.0.x` → `[1.0,2)`, `1.1.x` → `[1.1,2)`); 2.0 is a breaking change |
 | Runtime | AEM as a Cloud Service, SDK `2026.3.25194.20260330T181734Z-260300` | Author tier; the console is an author-side tool |
 | Java | Build toolchain 21+ (25 accepted), bytecode 21 | `maven.compiler.release` is 21 |
 | OSGi | R7 bundle (`Bundle-ManifestVersion: 2`) | Installed by the `all` package, not by Maven |
-| Maven Central | `1.0.x` published (`1.0.2` current) | `core`, `all` and the parent POM; see [release.md](../contributing/release.md) |
+| Maven Central | `1.x` published | `core`, `all` and the parent POM; `1.0.2` is the latest verified Central release and `1.1.0` is tagged — see [release.md](../contributing/release.md) |
 | AEM 6.5 / AMS | not a target | Only the phase-log class has an explicit 6.5 story |
 
 ## Rules for a consumer

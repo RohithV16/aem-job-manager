@@ -1,3 +1,9 @@
+---
+title: "Extending the console"
+description: "Recipes for adding an API endpoint or OSGi service, and the guardrails the build enforces."
+category: "Contributing"
+order: 1
+---
 # Extending the console
 
 Two recipes for adding to the Java side of the console: a new **API endpoint** (a JCR resource,
@@ -138,8 +144,8 @@ public class JobActionServlet extends ApiServlet {
 
 ### 5. The authorisation order
 
-Quoted from `JobActionServlet.doPost` and `QuarantineServlet.doPost`. Do not reorder it: each step
-depends on the one before.
+The order is the same in `JobActionServlet.doPost` and `QuarantineServlet.doPost`. Do not reorder
+it: each step depends on the one before.
 
 ```java
 JobDtos.Capabilities capabilities = requireView(request, context);
@@ -153,12 +159,13 @@ Map<String, Object> payload = ApiSupport.readPayload(request);
    impersonator claim; `context.capabilities(resolver)` and `!capabilities.canView()` →
    `403` naming `viewerGroups`/`operatorGroups`/`adminGroups`; a non-GET/HEAD/OPTIONS while
    impersonating → `403 IMPERSONATED_WRITE_BLOCKED`. Keep the returned capability
-   matrix in a local and pass it to `record(...)`.
+   matrix in a local and pass it to `audit(...)`.
 2. **Write tier — `context.requireWriteTier()`.** Throws `403 TIER_READ_ONLY` on a publish instance;
    it runs before CSRF on purpose, so a publish instance never answers "bad CSRF token" for a write
    it will never perform.
 3. **POST/CSRF guard — `RequestGuard.requirePost(request)`** (`application/json`, then
-   `requireWrite`): non-blank `CSRF-Token` header and same-origin `Origin`. A body-less verb
+   `requireWrite`): requires a non-blank `CSRF-Token` header and rejects a present `Origin` that is
+   not same-origin (a missing `Origin` is allowed for non-browser clients). A body-less verb
    (`DELETE`) calls `RequestGuard.requireWrite(request)`. Granite's CSRF filter is the primary
    defence; this is the second.
 4. **Payload.** `ApiSupport.readPayload(request)` returns `Map<String, Object>` and maps a blank body
@@ -168,13 +175,14 @@ Map<String, Object> payload = ApiSupport.readPayload(request);
    `403 JobActionPolicy.READ_ONLY`; `!capabilities.canViewAudit()` → `403` for administrator
    surfaces; `roleAllowsRedrive(capabilities)` → `403 JobActionPolicy.ROLE_TOO_LOW`;
    `requireReason` / `minReasonLength` → `400`.
-6. **Audit before the mutation where it must fail closed.** `record(...)` returns `boolean`;
+6. **Audit before the mutation where it must fail closed.** The audit helper returns `boolean`;
    `QuarantineServlet.redact` refuses to continue when the intent row could not be written:
 
    ```java
-   boolean intent = record(request, context, capabilities, "REDACT", before.jobId(),
-           before.topic(), "INTENT", "Redaction requested for quarantine record " + id + ".",
-           started, Map.of("quarantineId", id, "reason", reason == null ? "" : reason));
+   boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+           "REDACT", before.jobId(), before.topic(), "INTENT",
+           "Redaction requested for quarantine record " + id + ".", started,
+           Map.of("quarantineId", id, "reason", reason == null ? "" : reason)));
    if (!intent) {
        throw new ApiException(503, "AUDIT_UNAVAILABLE",
                "The audit trail is unavailable, so the redaction was not executed.");
@@ -214,13 +222,13 @@ error paths; never set `Cache-Control` yourself.
 Resolver rules: **no endpoint uses `sling.servlet.paths`**; **a read never opens the write resolver**
 (repository reads use the `read` subservice; `write` is opened only where the endpoint mutates —
 `QuarantineServiceImpl`, `MetricsServiceImpl`, `ElevationServiceImpl`, `ActionRequestStoreImpl`,
-`InstanceRegistrationImpl`; `DiagnosticsModel` opens all four only to prove their rights with
-`hasPermission` and writes nothing).
+`InstanceRegistrationImpl`, `SharedViewStoreImpl`, `SuccessDigestJobConsumer`; `DiagnosticsModel`
+opens all four only to prove their rights with `hasPermission` and writes nothing).
 
 ### 7. Adding a DTO
 
-A new response shape is three files plus two tests. Public nested records live in
-`model/JobDtos.java`:
+A new response shape is three file edits, checked by two existing tests. Public nested records
+live in `model/JobDtos.java`:
 
 1. `JobDtos.java` — the record.
 2. `ui.frontend/src/api/types.ts` — the matching interface with the same field names.
@@ -248,7 +256,7 @@ Servlet servlet = ServletHarness.resolve(context, resource, "POST", "json");
 ServletHarness.invoke(context, resource, "POST", "json");
 ```
 
-`QuarantineServletAemContextTest` and `WriteServletsAemContextTest` are the models to copy;
+`QuarantineServletAemContextTest` and `WriteServletsAemContextTest` are the templates to copy;
 `QueueCsvServletHarnessTest` covers the extension-bound CSV variant. Assert status, error code and
 one value that would be wrong if the endpoint mis-derived it.
 
@@ -264,7 +272,7 @@ one value that would be wrong if the endpoint mis-derived it.
 | --- | --- |
 | no path-bound servlet | `ArchitectureRulesTest.no_path_bound_servlets` |
 | every concrete servlet declares a resource type | `ArchitectureRulesTest.servlets_have_a_resource_type` |
-| resource-type wiring is real | `ServletHarness` in every servlet test |
+| resource-type wiring is real | `ServletHarness` in servlet tests |
 | model registered for its type | `assertNotNull` on `request.adaptTo(...)` in model tests |
 | DTO ↔ fixture ↔ SPA agree | `DtoContractTest` + `dtoContract.test.ts` |
 | layer direction | `ArchitectureRulesTest.no_new_layer_dependency` |
@@ -295,16 +303,17 @@ public class QuarantineServiceImpl implements QuarantineService {
     @Reference private ResourceResolverFactory resolverFactory;
     @Reference private JobManagerSettings settings;
 
-    /** Optional so an upgrade that has not run the new repoinit still evicts. */
-    @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
-    private volatile AuditSinkService sinks;
+    /** Optional outbound relay: notification is best-effort. */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL)
+    private ChatOpsRelay relay;
 }
 ```
 
 - Interface and `*Impl` in the same package, `@Component(service = X.class, immediate = true)`.
-  Every service component sets `immediate = true` except the three `HealthCheck` registrations
-  (`ConsoleHealthCheckImpl`, `PlatformHealthCheckImpl`, `ReadinessHealthCheckImpl`), registered by
-  `service` **and** `HealthCheck` with `hc.*` properties.
+  Service components set `immediate = true`; the whiteboard `Runnable` task (`RequestRetentionTask`)
+  omits it, and the three `HealthCheck` registrations (`ConsoleHealthCheckImpl`,
+  `PlatformHealthCheckImpl`, `ReadinessHealthCheckImpl`) register under `service` **and**
+  `HealthCheck` with `hc.*` properties.
 - Return `JobDtos.*` records or plain values (`boolean`, `int`, `List<…>`). Never return a `Resource`,
   `Node`, `Session`, `ValueMap` or `ResourceResolver`: a resolver escaping the service tier is closed
   underneath its caller, and `ArchitectureRulesTest` forbids `model`/`config`/`util` from touching
@@ -316,18 +325,18 @@ public class QuarantineServiceImpl implements QuarantineService {
 - State the failure contract in the javadoc: `null` means not found, `true` means a new record was
   written, an exception means the endpoint cannot answer.
 - Declare references on the concrete component class; OSGi DS does not inject a `@Reference` on a
-  non-component superclass. Optional dynamic references only for cross-feature dependencies whose
-  absence is supported, and handle `null` on every use. No `new`, no static singletons, no service
-  locator — tests construct the Impl directly and inject fields by reflection.
+  non-component superclass. Optional references only for cross-feature dependencies whose absence
+  is supported, and handle `null` on every use. No `new`, no static singletons, no service locator —
+  tests construct the Impl directly and inject fields by reflection.
 
 ### 2. Pick the narrowest service user
 
 | Subservice | Use it for | Grant / deny |
 | --- | --- | --- |
-| `aem-job-manager-read` | ownership, deployment profile, readiness, instance view, role membership | read `/conf/aem-job-manager`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances`, `/libs`; **deny** `audit`, `requests`, `elevation`, `metrics` |
-| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration, shared views | read/write those subtrees with `jcr:nodeTypeManagement`; **deny** the audit tree |
-| `aem-job-manager-audit` | appending and reading audit records | `jcr:addChildNodes`/`jcr:modifyProperties` on `/var/aem-job-manager/audit`; **deny** `jcr:removeNode` |
-| `aem-job-manager-retention` | nightly retention and manual purge | read/write on `audit` |
+| `aem-job-manager-read` | ownership, deployment profile, readiness, instance view, role membership | read `/conf/aem-job-manager/ownership`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances`, `/libs/settings/cloudconfigs`; **deny** `quarantine`, `audit`, `requests`, `elevation`, `metrics`, `notify` |
+| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration, shared views, outbound notifications | read/write those subtrees with `jcr:nodeTypeManagement`; **deny** the audit tree |
+| `aem-job-manager-audit` | appending and reading audit records | `jcr:read`, `jcr:addChildNodes`, `jcr:modifyProperties` and `jcr:nodeTypeManagement` on `/var/aem-job-manager/audit`; **deny** `jcr:removeNode`/`jcr:removeChildNodes` |
+| `aem-job-manager-retention` | nightly retention and manual purge | `jcr:read`, `jcr:removeNode`, `jcr:removeChildNodes` on `audit` |
 
 Open it through `ServiceResolvers`, never directly:
 
@@ -398,10 +407,10 @@ to nothing and every `getServiceResourceResolver` call returns `null`.
 #### 3.3 A diagnostics probe
 
 The repoinit states intent; `hasPermission` on the service user's own session states the effective
-rights. Add a row in `DiagnosticsModel.probes(JobManagerSettings)`:
+rights. Add checks to `DiagnosticsModel.probes(JobManagerSettings, Map<String, OpenedResolver>)`:
 
 ```java
-probe(rows, "write", settings.writeSubservice(), List.of(
+probe(rows, "write", opened.get("write"), List.of(
         new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
         new String[] { "/var/aem-job-manager/quarantine", "add_node", "allow" }));
 ```
@@ -445,11 +454,12 @@ Four edits. The key name is the **interface method name**, exactly; the file nam
 
    Clamp in `activate(...)` (`Math.max`, `Math.min`, `trim`, `set(...)`), never in the accessor: the
    accessor runs on every request and must be a field read. `JobManagerSettings` is the only
-   `@Designate` in the tree and the only place a key is read.
+   `@Designate` in the tree; tasks read configured values from it at run time.
 
-3. `config.author/…JobManagerConfig.cfg.json` — add the key only if the shipped value must differ
-   from the annotation default. The file is partial on purpose: absent keys come from the annotation
-   default, keeping an existing PID valid after upgrade.
+3. `config.author/…JobManagerConfig.cfg.json` — no `JobManagerConfig` file ships in the repository;
+   every key falls back to the annotation default unless a deployment supplies the PID (config
+   pipeline or Web Console). If you add a shipped override, keep the file partial on purpose:
+   absent keys come from the annotation default, keeping an existing PID valid after upgrade.
 4. If absence must be distinguishable from the default, read the properties map the way
    `activate(...)` already does (`properties != null && !properties.containsKey("topicPrefixes")`).
 
@@ -459,7 +469,8 @@ parsing the Felix console.
 
 ### 5. Scheduled work
 
-Two registration mechanisms. Choose the one that matches whether the period is a constant.
+Two scheduling mechanisms (programmatic and whiteboard), plus an event-driven listener when
+repository state is the trigger.
 
 **Programmatic, when the period comes from configuration** (`MetricsSamplerTaskImpl`,
 `ElevationExpiryTaskImpl`):
@@ -526,8 +537,9 @@ Every `service/` class is inside the coverage gate, so an untested service fails
 `coverage-ratchet`: 0.95 instruction, 0.84 branch, bound to `package`; see
 [CONTRIBUTING.md](../../CONTRIBUTING.md#coverage-rules)).
 
-- A plain JUnit test with Mockito constructing `new <Name>Impl()` and injecting private fields by
-  reflection — `PeriodicTasksTest` for a task, `MetricsServiceImplTest`, `QuarantineStoreTest` and
+- A JUnit test with Mockito constructs `new <Name>Impl()` and injects private fields by reflection
+  (add AemContext when the store needs a JCR session, as `QuarantineStoreTest` does) —
+  `PeriodicTasksTest` for a task, `MetricsServiceImplTest`, `QuarantineStoreTest` and
   `ActionRequestStoreImplTest` for services with a store.
 - Assert the degradation paths explicitly: no resolver → `false`/`0`, `ApiException.unavailable`, no
   partial write. Those branches are what the branch floor measures.
@@ -540,7 +552,7 @@ Every `service/` class is inside the coverage gate, so an untested service fails
 | layer direction | `ArchitectureRulesTest.no_new_layer_dependency` |
 | no resolver outside the service tier | `ArchitectureRulesTest.repository_access_stays_in_the_service_tier` |
 | coverage floor | JaCoCo `coverage-ratchet` in `core/pom.xml` |
-| binary compatibility | `bnd-baseline-maven-plugin` (`failOnMissing=false`) |
+| binary compatibility | `bnd-baseline-maven-plugin` in `core/pom.xml` (currently `<skip>true</skip>`, `failOnMissing=false`; version bumps are handled by `release.yml`) |
 | exported packages | bnd `Export-Package` in `core/pom.xml` |
 
 The layer allowlist is frozen and fails in both directions — an added edge and a stale entry:
@@ -559,4 +571,5 @@ Exported packages are `api`, `audit`, `config`, `model`, `security`, `service`. 
 
 Not enforced, so verify by hand after a deploy: the repoinit path and ACE (prove it with the
 `diagnostics.model.json` probe row); the subservice mapping under the right bundle symbolic name; and
-whether a new configuration key is present in `config.author` or intentionally left to default.
+whether a new configuration key is deliberately overridden in deployment config or intentionally
+left to the annotation default.

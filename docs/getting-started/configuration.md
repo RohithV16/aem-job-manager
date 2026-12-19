@@ -1,14 +1,24 @@
+---
+title: "Configuration"
+description: "Every AEM Job Manager OSGi key, its shipped default, and when to change it."
+category: "Getting Started"
+order: 2
+landing:
+  - group: safety
+    order: 1
+    title: "Read-only by default"
+    blurb: "Writes stay off until you deliberately allow them or open a per-user break-glass window."
+---
 # Configuration
 
 Every key the **AEM Job Manager** OSGi configuration accepts, its shipped default, and when to change
 it. The configuration PID is `io.github.rohithv16.aem.jobmanager.config.JobManagerConfig` (a single
 configuration, not a factory one).
 
-Edit it in
-`ui.config/src/main/content/jcr_root/apps/aem-job-manager/osgiconfig/config.author/io.github.rohithv16.aem.jobmanager.config.JobManagerConfig.cfg.json`,
-through the Cloud Manager config pipeline, or in **Web Console → OSGi → Configuration**. The shipped
-`config.author` file sets one key — `topicPrefixes: ["com/rohithaem/"]`; everything else falls
-back to the component default below. Replace `com/rohithaem/` with your own application namespace.
+Configure it in **Web Console → OSGi → Configuration**, through the Cloud Manager config pipeline,
+or by adding `io.github.rohithv16.aem.jobmanager.config.JobManagerConfig.cfg.json` under
+`ui.config/src/main/content/jcr_root/apps/aem-job-manager/osgiconfig/config.author/`. The repository
+ships no `JobManagerConfig` PID file, so every key starts at the annotation default below.
 
 > The package creates **no groups** and ships **no principals**. Roles come only from the group lists
 > below; the console shell is readable by everyone, the API is not. See
@@ -18,10 +28,10 @@ back to the component default below. Replace `com/rohithaem/` with your own appl
 
 | Key | Default | What it grants / when to change |
 | --- | --- | --- |
-| `viewerGroups` | `[]` | Opens the console, lists jobs, reads details. **Required to read anything.** While empty, only the `admin` user and members of configured `adminGroups` can read; everyone else gets `403 FORBIDDEN`, and the readiness doctor FAILs naming this key. |
-| `operatorGroups` | `[]` | Adds stop, retry and requeue. |
-| `adminGroups` | `[]` | Adds remove history, read/export/purge audit, manage shared views, open/close break-glass elevation. |
-| `topicOperatorGroups` | `[]` | Scopes operators by topic prefix: one entry per prefix, `prefix\|group1,group2`. When at least one entry parses, operators may act only on matching topics and lists/exports are scoped to the caller's prefixes. Administrators are unrestricted. Empty keeps global behaviour. A malformed entry is ignored; a typo fails closed (the operator sees nothing). |
+| `viewerGroups` | `[]` | Grants console access, job listing and job details. **Required for any read.** While empty, only `admin` and members of configured `adminGroups` can read; everyone else gets `403 FORBIDDEN`, and the readiness doctor FAILs naming the key. |
+| `operatorGroups` | `[]` | Viewer access plus stop, retry and requeue. |
+| `adminGroups` | `[]` | Operator access plus remove history, read/export/purge audit, manage shared views and open/close break-glass elevation. |
+| `topicOperatorGroups` | `[]` | Scopes operators by topic prefix: one entry per prefix, `prefix\|group1,group2`. Once at least one entry parses, operators may act only on matching topics, and reads (lists, details, exports) are scoped to the caller's prefixes for non-admins. Administrators are unrestricted. Empty keeps global behaviour. Malformed entries are ignored; a typo fails closed (the caller sees nothing). |
 
 Group names are whatever your organisation already uses; membership is resolved recursively.
 Platform `administrators` membership does not grant a console role.
@@ -38,13 +48,13 @@ Platform `administrators` membership does not grant a console role.
 
 | Key | Default | What it does / when to change |
 | --- | --- | --- |
-| `topicPrefixes` | `[]` (annotation); shipped `config.author` sets `["com/rohithaem/"]` | Topics starting with a prefix are application jobs (`scope=custom`). Empty means the application scope returns no rows and says why (`NO_TOPICS_CONFIGURED`) instead of listing every platform topic; `scope=all` still lists everything. **Set this to your namespace.** |
-| `topicMappings` | `[]` | Per-topic overrides: `topic\|Label`. Use when a prefix is too broad or you want a friendly label. |
+| `topicPrefixes` | `[]` | Topics starting with a prefix are application jobs (`scope=custom`). Empty means the application scope returns no rows and says why (`NO_TOPICS_CONFIGURED`) instead of listing every platform topic; `scope=all` still lists everything. **Set this to your namespace.** |
+| `topicMappings` | `[]` | Per-topic entries (`topic\|Label`); use when a prefix is too broad or you want a friendly label. |
 | `hiddenTopics` | `[]` | Topics that are never listed or operable, even when discovered. |
-| `enableDynamicDiscovery` | `true` | Adds topics from registered `JobConsumer`/`JobExecutor` services to the catalog. Turn off to show only configured/discovered-by-classpath topics. |
+| `enableDynamicDiscovery` | `true` | Adds registered `JobConsumer`/`JobExecutor` topics that match `topicPrefixes` to the catalog. Turn off to keep only explicitly configured `topicMappings`. |
 
-An upgrade whose PID does not set `topicPrefixes` logs a WARN and the readiness doctor names the key;
-the same applies to `allowOotbOperations`.
+When the PID does not set `topicPrefixes`, activation logs a WARN and the readiness doctor names the
+key. A missing `allowOotbOperations` logs INFO and keeps the `false` default.
 
 ## Safety and write policy
 
@@ -76,8 +86,8 @@ never printed as a name and never used as a download file name.
 | --- | --- | --- |
 | `auditRetentionDays` | `90` | Nightly retention deletes audit day buckets older than this. Minimum 7; lower values are clamped to 7. |
 | `auditReadOperations` | `false` | Records a `LIST`/`VIEW` audit event for every successful read. Leave off: successful reads appear in `metrics.prom` without one JCR write per view. |
-| `auditSinks` | `["jcr"]` | Audit sinks: `jcr` (durable store, gates writes by default) and `logger` (one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink`, for SIEM forwarding). Set `["jcr","logger"]` to forward to your log platform. |
-| `redactPropertyPatterns` | `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]` | Case-insensitive globs (`*` only) matched against top-level property names; matching values are replaced with `[REDACTED]` in detail, JSON and CSV exports, and in quarantine captures. Setting the key **replaces** the list; the built-in credential floor always applies and cannot be switched off. |
+| `auditSinks` | `["jcr"]` | Audit sinks: `jcr` (durable store; omitting it leaves no durable store and audited writes are refused) and `logger` (one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink`, for SIEM forwarding). Set `["jcr","logger"]` to forward to your log platform. |
+| `redactPropertyPatterns` | `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]` | Case-insensitive globs (`*` only) matched against top-level property names; matching values are replaced with `[REDACTED]` in detail, JSON and CSV exports, and in quarantine captures. Setting this key **replaces** the list; the built-in credential floor always applies and cannot be disabled. |
 | `quarantineRetentionDays` | `14` | Captured terminal failures older than this are evicted (oldest first). Minimum 1. |
 
 Quarantine (`/var/aem-job-manager/quarantine`) and redrive idempotency records
@@ -100,26 +110,26 @@ names the impersonator.
 | Key | Default | What it does / when to change |
 | --- | --- | --- |
 | `relayEnabled` | `true` | Master switch for outbound notifications. |
-| `relayEmailRecipients` | `[]` | **The default channel.** Any non-empty list enables and sends email through the platform Day CQ Mail Service. |
-| `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; a valid non-empty URL enables Slack. Supports `$[secret:NAME]` — never commit the URL. |
-| `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; a valid non-empty URL enables Teams. Supports `$[secret:NAME]`. |
-| `relayConsoleUrl` | `""` | Absolute console URL used in the notification "Open:" line; derived from the request when empty (readiness WARNs while blank). |
+| `relayEmailRecipients` | `[]` | **Email is the default channel.** Any non-empty list enables email through the platform Day CQ Mail Service. |
+| `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; a valid, public HTTPS URL enables Slack. Supports `$[secret:NAME]` — never commit the URL. |
+| `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; a valid, public HTTPS URL enables Teams. Supports `$[secret:NAME]`. |
+| `relayConsoleUrl` | `""` | Absolute console URL used in the notification "Open:" line; when empty the link is omitted and readiness reports a `WARN`. |
 | `relayNotifyFailures` | `true` | Immediate failure notifications: background job failures (from quarantine capture) and failed action batches. Failure emails always attach a redacted `.txt` log to **every** recipient; Slack/Teams receive a fixed 10-line redacted excerpt. |
 | `relayNotifyOperations` | `true` | Immediate write-operation notifications (actions, elevation, redrive, redact, audit purge) including actor user id, role, state and job details. |
 | `relayNotifySuccesses` | `false` | Enables the batched cron digest of newly succeeded jobs. |
-| `relaySuccessCron` | `""` | Quartz/Sling 6 or 7 field cron for the success digest (instance timezone). Empty means the digest is not scheduled; it is only scheduled when both `relayNotifySuccesses` is on and this cron is present and valid. Invalid expressions fail closed and readiness reports `FAIL`. |
+| `relaySuccessCron` | `""` | Quartz/Sling 6 or 7 field cron for the success digest (instance timezone). Empty means the digest is not scheduled; it is only scheduled when `relayEnabled` and `relayNotifySuccesses` are on and this cron is present and valid. With the digest enabled, a blank or invalid expression fails closed and readiness reports `FAIL`. |
 
 There are no channel checkboxes: a transport is configured by setting its recipients/webhook URL,
-and empty configuration disables it. Only HTTPS URLs are delivered (localhost HTTP is accepted for
-local testing); an unresolved placeholder counts as not configured. Caps, outcomes and failure
-modes: [notifications.md](../operations/notifications.md).
+and empty configuration disables it. Webhook URLs must be HTTPS to a public host (loopback, private
+and link-local hosts are rejected); an unresolved placeholder counts as not configured. Caps,
+outcomes and failure modes: [notifications.md](../operations/notifications.md).
 
 ## Tuning and storage limits
 
 | Key | Default | What it does / when to change |
 | --- | --- | --- |
 | `maxQueryLimit` | `1000` | Upper bound for one Sling query per topic and failure state. Minimum 1. |
-| `maxExportRows` | `5000` | Upper bound for CSV/JSON list exports (`X-Audit-Truncated` when hit). Minimum 1. |
+| `maxExportRows` | `5000` | Upper bound for the job-list and audit CSV exports. The job CSV reports `X-Jobs-Returned`/`X-Jobs-Available`; the audit CSV sets `X-Audit-Truncated`. Minimum 1. |
 | `metricsIntervalSeconds` | `60` | Metrics snapshot/report interval in seconds; changing it reschedules the sampler. Minimum 1. |
 | `quarantineMaxMegabytes` | `64` | Quarantine store size ceiling in megabytes; oldest records are evicted first. Minimum 1. |
 

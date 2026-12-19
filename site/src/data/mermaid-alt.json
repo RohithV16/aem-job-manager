@@ -1,0 +1,38 @@
+{
+  "architecture/architecture": [
+    {
+      "title": "System architecture",
+      "description": "Flowchart of the runtime architecture: the React console calls dashboard API resources; Sling Models exporters serve reads and resource-type servlets serve writes; the core OSGi bundle contains policy, job control, query, audit, JCR stores and ChatOps relay services that talk to the Sling JobManager."
+    }
+  ],
+  "architecture/modules": [
+    {
+      "title": "Five modules and the installable package",
+      "description": "Flowchart showing ui.frontend publishing its clientlib into ui.apps, while core, ui.apps and ui.config are embedded in the installable all content package; the dispatcher deny fragment is copied into customer pipeline code and is not packaged."
+    }
+  ],
+  "getting-started/install": [
+    {
+      "title": "Install and first-run checklist",
+      "description": "Five-step flow: install the all zip, set groups and topicPrefixes, check readiness on About, add the dispatcher deny fragment, then open Tools → General → Job Manager."
+    }
+  ],
+  "operations/notifications": [
+    {
+      "title": "Notification pipeline and caps",
+      "description": "Flowchart of the outbound notification pipeline: quarantine capture, applied writes and the success digest cron feed ChatOpsRelay; relayMaxPerInterval caps delivery, excess is audited as CAP_REACHED, and accepted notifications pass through a bounded queue and single worker thread to Slack, Teams and email."
+    }
+  ],
+  "security/access-control": [
+    {
+      "title": "Access control request flow",
+      "description": "Flowchart of an API request: authentication returns 401 when missing; RoleResolver evaluates configured groups and returns 403 when no role resolves; reads pass through TopicPolicy scope and return 200 or hide the job; writes must pass CSRF, RequestGuard, role and writable gates, then JobActionPolicy, before executing with a write-ahead audit."
+    }
+  ],
+  "security/audit-trail": [
+    {
+      "title": "Audit write path, store, forwarding and retention",
+      "description": "Flowchart of the audit trail: a write endpoint records an INTENT before the Sling job mutation and the outcome after it; AuditService writes to the append-only JCR store and LoggerAuditSink forwards NDJSON lines to the platform log forwarder; administrators read or purge the store through the audit exporter, while AuditRetentionTask purges expired day buckets nightly."
+    }
+  ]
+}

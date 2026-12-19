@@ -40,6 +40,7 @@ NOTE = ("shape=note;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#94a3b8
 BAND = ("rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#94a3b8;"
         "strokeWidth=1;dashed=1;verticalAlign=top;fontFamily=Helvetica;fontSize=12;"
         "fontStyle=1;align=left;spacingLeft=8;")
+BAND_BOTTOM = BAND.replace("verticalAlign=top", "verticalAlign=bottom")
 TITLE = ("text;html=1;fontFamily=Helvetica;fontSize=18;fontStyle=1;align=left;"
          "verticalAlign=middle;fontColor=#101828;")
 SUBTITLE = ("text;html=1;fontFamily=Helvetica;fontSize=12;align=left;verticalAlign=middle;"
@@ -66,8 +67,9 @@ class Graph:
     def v(self, value, x, y, w, h, style=BOX):
         self.n += 1
         cid = f"v{self.n}"
+        label = html.escape(value).replace("\n", "&lt;br&gt;")
         self.cells.append(
-            f'<mxCell id="{cid}" value="{html.escape(value)}" style="{style}" vertex="1" parent="1">'
+            f'<mxCell id="{cid}" value="{label}" style="{style}" vertex="1" parent="1">'
             f'<mxGeometry x="{int(x)}" y="{int(y)}" width="{int(w)}" height="{int(h)}" as="geometry"/>'
             "</mxCell>")
         self.geom[cid] = (int(x), int(y), int(w), int(h))
@@ -88,7 +90,8 @@ class Graph:
 
     def e(self, src, dst, label="", style=EDGE, exit_at=None, entry_at=None, points=None):
         self.n += 1
-        lab = f' value="{html.escape(label)}"' if label else ' value=""'
+        lab = (f' value="{html.escape(label).replace(chr(10), "&lt;br&gt;")}"'
+               if label else ' value=""')
         st = style
         if exit_at:
             st += f"exitX={exit_at[0]};exitY={exit_at[1]};exitDx=0;exitDy=0;"
@@ -146,29 +149,34 @@ def architecture():
     browser = g.v("Browser — Granite page + React client library\n"
                   "/apps/aem-job-manager/content/dashboard.html", 24, 96, 736, 58, INGRESS)
     read = g.v("Read endpoints — Sling Models exporters\n"
-               "meta · stats · audit · health · queue · diagnostics · explain", 24, 190, 356, 62, BOX)
+               "meta · list · detail · stats · audit · health\n"
+               "metrics · queue · diagnostics · explain", 24, 190, 356, 62, BOX)
     write = g.v("Write endpoints — resource-type servlets\naction · elevation · quarantine · "
-                "scheduled · views · bulk", 404, 190, 356, 62, BOX)
+                "views · trigger", 404, 190, 356, 62, BOX)
 
-    band_y, band_h = 276, 172
+    band_y, band_h = 300, 184
     g.v("SERVICE TIER  (OSGi DS components)", 24, band_y, 736, band_h, BAND)
+    col_x = (48, 292, 536)
+    row_y = (band_y + 32, band_y + 104)
     services = [
-        ("RoleResolver + TopicPolicy\n+ ElevationService", 44, band_y + 32),
-        ("JobQueryService\nread model · cursors", 292, band_y + 32),
-        ("JobControlService\nJobActionPolicy · audit", 540, band_y + 32),
-        ("BulkRecoveryService\nchunks · progress", 44, band_y + 98),
-        ("AuditService\nappend · query · purge", 292, band_y + 98),
-        ("QuarantineService\nReadinessService", 540, band_y + 98),
+        ("RoleResolver + TopicPolicy\n+ ElevationService", col_x[0], row_y[0]),
+        ("JobQueryService\nread model · cursors", col_x[1], row_y[0]),
+        ("JobControlService\nJobActionPolicy · audit", col_x[2], row_y[0]),
+        ("SharedViewStore\nOwnershipRegistry", col_x[0], row_y[1]),
+        ("AuditService\nappend · query · purge", col_x[1], row_y[1]),
+        ("QuarantineService\nReadinessService", col_x[2], row_y[1]),
     ]
-    svc = {label.split("\n")[0].split(" ")[0]: g.v(label, x, y, 228, 54, SERVICE)
+    svc = {label.split("\n")[0].split(" ")[0]: g.v(label, x, y, 200, 56, SERVICE)
            for label, x, y in services}
 
-    store_y = 478
-    g.v("REPOSITORY  (service users only)", 24, store_y, 736, 128, BAND)
-    var_store = g.v("/var/aem-job-manager\naudit · requests · elevation\nquarantine · bulk",
-                    44, store_y + 34, 232, 62, STORE)
-    inst_store = g.v("/var/aem-job-manager\ninstances · metrics", 292, store_y + 34, 196, 62, STORE)
-    conf_store = g.v("/conf/aem-job-manager\nownership · views", 504, store_y + 34, 236, 62, STORE)
+    store_y = 512
+    g.v("REPOSITORY  (service users only)", 24, store_y, 736, 128, BAND_BOTTOM)
+    var_store = g.v("/var/aem-job-manager\naudit · requests · elevation\nquarantine · notify",
+                    col_x[0], 546, 200, 66, STORE)
+    inst_store = g.v("/var/aem-job-manager\ninstances · metrics",
+                     col_x[1], 546, 200, 66, STORE)
+    conf_store = g.v("/conf/aem-job-manager\nownership · views",
+                     col_x[2], 546, 200, 66, STORE)
 
     out_x, out_w = 800, 356
     g.v("OUTBOUND  (one pipeline, one log stream)", out_x, 190, out_w, 450, BAND)
@@ -186,28 +194,51 @@ def architecture():
 
     g.e(browser, read)
     g.e(browser, write)
-    g.e(read, svc["JobQueryService"], "queries")
-    g.e(write, svc["RoleResolver"], "authorizes")
-    g.e(write, svc["JobControlService"], "executes")
-    g.e(write, svc["BulkRecoveryService"], "starts")
-    for src in (svc["RoleResolver"], svc["JobControlService"], svc["BulkRecoveryService"],
-                svc["AuditService"], svc["QuarantineService"]):
-        g.e(src, var_store, "", EDGE)
-    g.e(svc["QuarantineService"], inst_store, "", EDGE)
-    g.e(svc["JobQueryService"], inst_store, "", EDGE)
-    g.e(svc["RoleResolver"], conf_store, "", EDGE)
-    g.e(svc["JobControlService"], relay, "on applied write")
+    g.e(read, svc["JobQueryService"], "queries", EDGE,
+        exit_at=(0.9157, 1.0), entry_at=(0.29, 0.0))
+    g.e(write, svc["RoleResolver"], "authorizes", EDGE,
+        exit_at=(0.073, 1.0), entry_at=(0.5, 0.0),
+        points=[(430, 264), (148, 264)])
+    g.e(write, svc["JobControlService"], "executes", EDGE,
+        exit_at=(0.5506, 1.0), entry_at=(0.32, 0.0))
+    g.e(write, svc["SharedViewStore"], "views", EDGE,
+        exit_at=(0.1292, 1.0), entry_at=(1.0, 0.5),
+        points=[(450, 284), (270, 284), (270, 432)])
+    g.e(svc["RoleResolver"], var_store, "", EDGE,
+        exit_at=(0.0, 0.5), entry_at=(0.0, 0.5),
+        points=[(36, 360), (36, 579)])
+    g.e(svc["JobControlService"], var_store, "", EDGE,
+        exit_at=(0.0, 0.5), entry_at=(0.81, 0.0),
+        points=[(522, 360), (522, 494), (210, 494)])
+    g.e(svc["AuditService"], var_store, "", EDGE,
+        exit_at=(0.19, 1.0), entry_at=(0.51, 0.0),
+        points=[(330, 500), (150, 500)])
+    g.e(svc["QuarantineService"], var_store, "", EDGE,
+        exit_at=(0.32, 1.0), entry_at=(0.21, 0.0),
+        points=[(600, 506), (90, 506)])
+    g.e(svc["QuarantineService"], inst_store, "", EDGE,
+        exit_at=(0.72, 1.0), entry_at=(0.69, 0.0),
+        points=[(680, 522), (430, 522)])
+    g.e(svc["JobQueryService"], inst_store, "", EDGE,
+        exit_at=(1.0, 0.5), entry_at=(1.0, 0.5),
+        points=[(506, 360), (506, 579)])
+    g.e(svc["SharedViewStore"], conf_store, "", EDGE,
+        exit_at=(1.0, 0.5), entry_at=(0.42, 0.0),
+        points=[(270, 432), (270, 532), (620, 532)])
+    g.e(svc["JobControlService"], relay, "after write", EDGE,
+        exit_at=(1.0, 0.2143), entry_at=(0.0, 0.551))
     g.e(relay, slack, "", EDGE, exit_at=(1.0, 0.14), entry_at=(0.0, 0.5))
     g.e(relay, teams, "", EDGE, exit_at=(1.0, 0.45), entry_at=(0.0, 0.5))
     g.e(relay, email, "", EDGE, exit_at=(1.0, 0.78), entry_at=(0.0, 0.5))
     g.e(email, mailer, "SMTP")
-    g.e(svc["AuditService"], logger, "every record", EDGE,
-        exit_at=(1.0, 0.5), entry_at=(0.0, 0.5))
+    g.e(svc["AuditService"], logger, "opt-in sink", EDGE,
+        exit_at=(0.79, 1.0), entry_at=(0.0, 0.5),
+        points=[(450, 488), (780, 488), (780, 527)])
     g.e(logger, forwarder)
-    legend(g, 660,
+    legend(g, 662,
            "Blue: request ingress   Indigo: OSGi service   Grey/bold: JCR store   "
            "Green: default channel   Dashed grey: platform or outside this bundle")
-    g.write(os.path.join(OUT, "01-architecture.drawio"), "architecture", width, 704)
+    g.write(os.path.join(OUT, "01-architecture.drawio"), "architecture", width, 708)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -218,7 +249,7 @@ def notifications():
     width = 1180
     header(g, "Notification pipeline — one relay, email by default",
            "ChatOpsRelayImpl + JobManagerConfig. Slack and Teams are opt-in by URL; email is the "
-           "default channel. Caps: 30 per hour, queue 100.", width)
+           "default channel. Caps: 30 per hour per budget, queue 100.", width)
 
     x, w = 330, 470
     rail_x, rail_w = 880, 270
@@ -255,8 +286,8 @@ def notifications():
     g.e(deliver, audit)
 
     # rail: one terminal per refusal, centred on the decision that produced it
-    disabled = g.rail(enabled, "DISABLED\nnot audited: relay off is the shipped default")
-    notcfg = g.rail(targets, "NOT_CONFIGURED\naudited — names email as the default channel")
+    disabled = g.rail(enabled, "DISABLED\nnot audited: relayEnabled turned off by the operator")
+    notcfg = g.rail(targets, "NOT_CONFIGURED\naudited — no transport configured")
     caphit = g.rail(cap, "CAP_REACHED\naudited — nothing queued")
     full = g.rail(accepted, "QUEUE_FULL\naudited — summary dropped")
     g.e(enabled, disabled, "no", EDGE_BAD, exit_at=(1.0, 0.5))
@@ -278,9 +309,9 @@ def notifications():
 def authorization():
     g = Graph()
     width = 1180
-    header(g, "Write authorization — one decision, four consumers",
-           "JobActionPolicy.decide(...) is called by JobMapper (buttons), JobControlServiceImpl "
-           "(the write), the console, and the explainer.", width)
+    header(g, "Write authorization — one decision, three consumers",
+           "JobActionPolicy.decide(...) feeds JobMapper (buttons), JobControlServiceImpl "
+           "(the write) and the React console; the explainer reuses plan().", width)
 
     x, w = 330, 470
     rail_x, rail_w = 880, 270
@@ -326,7 +357,8 @@ def authorization():
         ("UNKNOWN_STATE — fail closed", state),
         ("TOPIC_NOT_PERMITTED — outside your teams", topic),
         ("OOTB_PROTECTED", ootb),
-        ("STATE_NOT_STOPPABLE · TERMINAL ·\nRETRIES_EXHAUSTED · RERUN_NOT_ALLOWED", jobstate),
+        ("STATE_NOT_STOPPABLE · TERMINAL ·\nRETRIES_EXHAUSTED · RERUN_NOT_ALLOWED ·\n"
+         "QUEUE_SUSPENDED", jobstate),
     ]
     for label, src in denies:
         box = g.rail(src, label)
@@ -346,8 +378,8 @@ def elevation():
     g = Graph()
     width = 1180
     header(g, "Break-glass elevation — per user, time-boxed",
-           "ElevationService + ElevationServiceImpl. Record path: "
-           "/var/aem-job-manager/elevation/[sha256 of the user id].", width)
+           "ElevationService + ElevationServiceImpl. Record path: /var/aem-job-manager/"
+           "elevation/(first 40 hex of sha256(userId)).", width)
 
     x, w = 330, 470
     rail_x, rail_w = 880, 270
@@ -361,7 +393,8 @@ def elevation():
         y += h + 22
         return cid
 
-    idle = step("No grant for this user\nwrites stay read-only FOR THEM", INGRESS, 54)
+    idle = step("No grant for this user\nif readOnlyMode is on, writes stay read-only FOR THEM",
+                INGRESS, 54)
     post = step("POST /api/elevation\nrole admin · allowElevation on · write tier", BOX, 60)
     reason = step("Reason long enough? (minReasonLength when required)", DECISION, 80)
     ticket = step("Ticket matches elevationTicketPattern?\n(empty pattern = not enforced)",
@@ -371,7 +404,7 @@ def elevation():
     active = step("active(userId) — this user's grant is live", OK, 54)
     uses = step("capabilitiesFor(userId): writable =\n!readOnlyMode OR active(userId) != null",
                 SERVICE, 60)
-    lapse = step("Expiry task / DELETE revoke\nclear properties, keep the node", BOX, 60)
+    lapse = step("Expiry sweep clears; DELETE marks revokedAt\nfor the next sweep — node kept", BOX, 60)
     cleared = step("Record cleared — audit records the lapse or the early revoke", STORE, 54)
 
     g.e(idle, post)
@@ -383,7 +416,7 @@ def elevation():
     g.e(uses, lapse)
     g.e(lapse, cleared)
 
-    no_reason = g.rail(reason, "403 — reason required", width=250, height=52)
+    no_reason = g.rail(reason, "400 — reason required", width=250, height=52)
     bad_ticket = g.rail(ticket, "400 TICKET_INVALID", width=250, height=52)
     g.e(reason, no_reason, "no", EDGE_BAD, exit_at=(1.0, 0.5))
     g.e(ticket, bad_ticket, "no", EDGE_BAD, exit_at=(1.0, 0.5))
@@ -420,7 +453,8 @@ def audit():
     record = step("record(event)\nINTENT before the write, outcome after it", BOX, 56)
     append = step("Append one child node\n/var/aem-job-manager/audit/[yyyy]/[MM]/[dd]/[ts]-[uuid]",
                   STORE, 64)
-    fanout = step("AuditSinkService fan-out\nafter the durable commit", BOX, 54)
+    fanout = step("AuditSinkService fan-out after the durable commit\n"
+                  "(when the logger sink is enabled; opt-in)", BOX, 54)
     logger = step("LoggerAuditSink — NDJSON\none line per record, no request state", SERVICE, 58)
     forwarder = step("Platform log forwarder\n(Splunk · Datadog · Sentinel — outside this repo)",
                      EXTERNAL, 58)

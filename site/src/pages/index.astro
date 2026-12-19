@@ -1,0 +1,544 @@
+---
+import '../styles/global.css';
+import Icon from '../components/Icon.astro';
+import iconUrl from '../assets/icon.svg?url';
+import consoleDashboardUrl from '../assets/console-dashboard.webp?url';
+import architectureDiagramUrl from '../assets/diagrams/01-architecture.webp?url';
+import docsIndex from '../generated/docs-index.json';
+
+const index = docsIndex as any;
+const landingGroups = index.landingGroups as any[];
+const developerPath = index.developerPath as any;
+const totals = index.totals as any;
+const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+const href = (path: string) => `${base}${path.replace(/^\/+/, '')}`;
+const docHome = href('docs/');
+const apiUrl = href('docs/reference/api/');
+const changelogUrl = href('changelog/');
+const githubUrl = 'https://github.com/RohithV16/aem-job-manager';
+const releasesUrl = `${githubUrl}/releases`;
+const docsRepoUrl = `${githubUrl}/tree/main/docs`;
+const mavenUrl = 'https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all';
+const quickInstall = 'curl -sSL https://raw.githubusercontent.com/rohithv16/aem-job-manager/main/scripts/install-job-manager-package.sh | bash';
+const mavenDependency = `<dependency>
+  <groupId>io.github.rohithv16</groupId>
+  <artifactId>aem-job-manager.all</artifactId>
+  <version>1.1.0</version>
+  <type>zip</type>
+</dependency>`;
+const guideCount = totals.guides + totals.apiPages;
+const canonical = Astro.site ? new URL(base, Astro.site).href : base;
+const ogImage = Astro.site ? new URL(href('og-banner.png'), Astro.site).href : href('og-banner.png');
+const pageDescription = 'An operations console for Apache Sling jobs on AEM as a Cloud Service. Inspect, stop, retry, requeue and audit without SSH, JMX or the Felix console.';
+
+const jobs = [
+  { job: 'Bulk item rollout', topic: 'com/acme/sites/bulk-item', state: 'ACTIVE', bucket: 'in progress', detail: 'step 5 of 10' },
+  { job: 'Asset metadata sync', topic: 'com/acme/assets/metadata-sync', state: 'ERROR', bucket: 'execution failed', detail: 'NullPointerException' },
+  { job: 'Content update consumer', topic: 'com/acme/sites/content-update', state: 'GIVEN_UP', bucket: 'retries exhausted', detail: '10 retries' },
+  { job: 'Legacy export worker', topic: 'com/acme/legacy/export', state: 'DROPPED', bucket: 'no consumer', detail: 'queue: legacy' },
+];
+
+const gates = [
+  { n: '01', title: 'Request guard', text: 'CSRF token, same-origin, content type and a 16 KB body ceiling for every write.' },
+  { n: '02', title: 'Role & write mode', text: 'Configured group membership, role capability and the effective readOnlyMode or live elevation.' },
+  { n: '03', title: 'Topic scope', text: 'Topic prefixes and mappings narrow what an operator may act on — and what a reader may see.' },
+  { n: '04', title: 'One shared policy', text: 'JobActionPolicy returns the same allowedActions and blockedReasons the UI already renders.' },
+  { n: '05', title: 'Write-ahead intent', text: 'An INTENT audit record is written before Sling is asked to mutate. No audit, no action.' },
+  { n: '06', title: 'Outcome & proof', text: 'The result is re-read, audited as OK or FORBIDDEN, and fanned out to configured sinks.' },
+];
+
+const installSteps = [
+  { n: '01', title: 'Install the all zip', text: 'Upload the release zip in Package Manager, add the Maven dependency to your Cloud Manager pipeline, or run the quick-install script against a local SDK.' },
+  { n: '02', title: 'Set groups and topicPrefixes', text: 'The package creates no groups and ships no config file. viewerGroups is required before anyone other than admin or configured adminGroups can read console data; set topicPrefixes to your own namespace.' },
+  { n: '03', title: 'Run the readiness doctor', text: 'Open About, or read the readiness health check. FAIL rows name the broken thing and its fix — most often an empty or misspelled group.' },
+  { n: '04', title: 'Add the dispatcher deny fragment', text: 'Include ajm_filters.any before default_filters.any so the CDN no longer serves the API, then verify from outside the instance.' },
+  { n: '05', title: 'Open Tools → General → Job Manager', text: 'Inspect the queue, explain failures, and keep readOnlyMode on until a change window or break-glass elevation is deliberate.' },
+];
+
+const heroFeatures = [
+  { title: 'Read-only by default', text: 'readOnlyMode is on until you deliberately allow writes.' },
+  { title: 'Write-ahead audit', text: 'INTENT is recorded before any Sling mutation runs.' },
+  { title: 'Break-glass elevation', text: 'Time-boxed, per-user, with a reason and optional ticket pattern.' },
+  { title: '16 API resources', text: 'Reads, writes, CSV, Prometheus, health and diagnostics under one tree.' },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AEM Job Manager — See every Sling job, know why it is stuck, and act on it</title>
+    <meta name="description" content={pageDescription} />
+    <meta name="color-scheme" content="light dark" />
+    <meta id="ajm-theme-color" name="theme-color" content="#E7EEE7" />
+    <link rel="icon" href={href('favicon.svg')} type="image/svg+xml" />
+    <link rel="canonical" href={canonical} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AEM Job Manager" />
+    <meta property="og:title" content="AEM Job Manager — See every Sling job, know why it is stuck, and act on it" />
+    <meta property="og:description" content={pageDescription} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:locale" content="en" />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="2560" />
+    <meta property="og:image:height" content="1280" />
+    <meta property="og:image:alt" content="AEM Job Manager — Operations Register" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="AEM Job Manager — See every Sling job, know why it is stuck, and act on it" />
+    <meta name="twitter:description" content={pageDescription} />
+    <meta name="twitter:image" content={ogImage} />
+    <meta name="twitter:image:alt" content="AEM Job Manager — Operations Register" />
+    <script is:inline>
+      (() => {
+        let stored = '';
+        try {
+          stored = localStorage.getItem('starlight-theme') || '';
+        } catch (error) {
+          stored = '';
+        }
+        const theme = stored || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+        const meta = document.getElementById('ajm-theme-color');
+        if (meta) meta.setAttribute('content', theme === 'light' ? '#E7EEE7' : '#0B1B17');
+      })();
+    </script>
+  </head>
+  <body class="ajm-landing">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="landing-sheet">
+      <header class="landing-top">
+        <a class="landing-brand" href={base}>
+          <img src={iconUrl} alt="" width="34" height="34" />
+          <span class="landing-brand-name">AEM Job Manager</span>
+          <span class="landing-brand-sub mono">Operations Register · Vol. 01</span>
+        </a>
+        <nav class="landing-nav" aria-label="Primary">
+          <a href={docHome}>Docs</a>
+          <a href={apiUrl}>API</a>
+          <a href={changelogUrl}>Changelog</a>
+          <a href={githubUrl} target="_blank" rel="noopener">GitHub <Icon name="arrowUpRight" size={13} /></a>
+        </nav>
+        <a class="landing-search" href={docHome} aria-keyshortcuts="Meta+K Control+K">
+          <Icon name="search" size={16} />
+          <span>Search docs</span>
+          <kbd class="mono" aria-hidden="true" data-search-kbd>⌘K</kbd>
+        </a>
+        <button class="landing-theme" type="button" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme">
+          <span class="theme-icon theme-icon--moon"><Icon name="moon" size={16} /></span>
+          <span class="theme-icon theme-icon--sun"><Icon name="sun" size={16} /></span>
+        </button>
+        <span class="landing-license mono">Apache-2.0</span>
+      </header>
+
+      <main id="main">
+        <section class="hero-register" aria-labelledby="hero-title">
+          <div class="hero-margin mono" aria-hidden="true">
+            <span>001</span><span>002</span><span>003</span><span>004</span><span>005</span><span>006</span><span>007</span><span>008</span><span>009</span><span>010</span>
+          </div>
+
+          <div class="hero-copy">
+            <div class="hero-entryline mono">
+              <span class="entry-chip">Entry 001</span>
+              <span>Opening statement</span>
+              <span class="entry-rule" aria-hidden="true"></span>
+              <span>AEMaaCS · SDK 2026.10+</span>
+            </div>
+            <h1 id="hero-title">See every Sling job, know why it is stuck, <span class="hero-marked">and act on it.</span></h1>
+            <p class="hero-lede">Inspect, stop, retry, requeue and audit Apache Sling jobs on AEM as a Cloud Service — without SSH, JMX or the Felix console. Reads follow your configured roles. Every write is gated, audited, and off by default.</p>
+            <div class="hero-actions">
+              <a class="btn-stamp" href="#install">
+                <span>Install AEM Job Manager</span>
+                <Icon name="arrowDown" size={18} />
+              </a>
+              <a class="btn-text" href={docHome}>Read the developer docs <Icon name="arrowRight" size={16} /></a>
+            </div>
+            <div class="hero-code">
+              <span class="hero-code-prompt mono" aria-hidden="true">$</span>
+              <code class="hero-code-text">{quickInstall}</code>
+              <button class="copy-btn copy-btn--dark" type="button" data-copy-text={quickInstall} data-copy-announce="Quick-install command copied to clipboard" aria-label="Copy quick-install command">
+                <Icon name="copy" size={14} /><span data-copy-label>Copy</span>
+              </button>
+            </div>
+            <div class="hero-proof">
+              {heroFeatures.map((item) => (
+                <div class="hero-proof-item">
+                  <b>{item.title}</b>
+                  <span>{item.text}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <aside class="hero-evidence" aria-label="Synthetic console and audit register preview">
+            <div class="evidence-plate">
+              <div class="evidence-head mono">
+                <b>Attachment A — Job queue</b>
+                <span>Synthetic demonstration rows</span>
+              </div>
+              <div class="evidence-jobs">
+                {jobs.map((job) => (
+                  <div class="evidence-job">
+                    <div class="evidence-job-name">
+                      <b>{job.job}</b>
+                      <span class="mono">{job.topic}</span>
+                    </div>
+                    <span class:list={['state-pill', 'mono', `state-pill--${job.state.toLowerCase().replace('_', '-')}`]}>{job.state}</span>
+                    <span class="evidence-bucket">{job.bucket}</span>
+                    <span class="evidence-detail mono">{job.detail}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div class="evidence-trail">
+              <div class="evidence-head mono">
+                <b>Register trail · request 7f3a</b>
+                <span>actor m.santos · operator</span>
+              </div>
+              <div class="trail-entry">
+                <span class="trail-stamp trail-stamp--intent mono">INTENT</span>
+                <div>
+                  <p><b>Stop requested</b> for <code>com/acme/sites/bulk-item</code></p>
+                  <small>reason: runaway workflow · elevation active until 14:32 UTC</small>
+                </div>
+                <span class="trail-time mono">14:18:02.114</span>
+              </div>
+              <div class="trail-entry">
+                <span class="trail-stamp trail-stamp--ok mono">OK</span>
+                <div>
+                  <p><b>Pending stop accepted</b> · HTTP 202 · replayed: false</p>
+                  <small>outcome written after re-reading the Sling job · requestId 7f3a</small>
+                </div>
+                <span class="trail-time mono">14:18:02.391</span>
+              </div>
+            </div>
+            <p class="evidence-note mono">Synthetic demonstration data · not a live instance</p>
+          </aside>
+
+          <div class="hero-seal mono" aria-hidden="true">Read-only by default</div>
+        </section>
+
+        <section class="notifications-section" id="notifications" aria-labelledby="notifications-title">
+          <div class="notifications-inner">
+            <div class="notifications-copy">
+              <div class="entryline mono"><span class="entry-chip">Entry 002</span><span>Notifications</span><span class="entry-rule" aria-hidden="true"></span><span>One pipeline · three event classes</span></div>
+              <h2 id="notifications-title">Failures reach your team with the evidence attached.</h2>
+              <p>Notifications are part of the product, not a bolt-on webhook. One pipeline routes immediate failure alerts, immediate write-operation notices and an optional cron success digest to email, Slack and Teams — with caps, independent transport attempts and audited outcomes.</p>
+              <ul class="notif-points">
+                <li>
+                  <b>Failures first, with detail</b>
+                  <span>Background job failures and failed action batches notify immediately. Failure emails attach a redacted <code>.txt</code> log for every recipient; Slack and Teams get a fixed 10-line redacted excerpt.</span>
+                </li>
+                <li>
+                  <b>Writes and digests on the same rail</b>
+                  <span>Applied or skipped actions, elevation grant/revoke, redrive, redact and audit purge send operation notices. Newly succeeded jobs can be batched on a cron digest when <code>relayNotifySuccesses</code> is enabled.</span>
+                </li>
+                <li>
+                  <b>Bounded and accountable</b>
+                  <span>A rolling per-budget cap and bounded queue protect the relay; excess is audited as <code>CAP_REACHED</code> or <code>QUEUE_FULL</code>, and each transport records <code>RELAY_SENT</code> or <code>RELAY_FAILED</code>.</span>
+                </li>
+              </ul>
+              <div class="notif-actions">
+                <a class="btn-stamp btn-stamp--small" href={href('docs/operations/notifications/')}><span>Read the notifications guide</span><Icon name="arrowRight" size={17} /></a>
+                <a class="btn-text" href={href('docs/getting-started/configuration/#outbound-notifications')}>Configure transports <Icon name="arrowRight" size={16} /></a>
+              </div>
+            </div>
+
+            <div class="notif-board" role="group" aria-label="Notification pipeline at a glance">
+              <div class="notif-board-head mono"><b>Notification pipeline</b><span>One outbound path · audited outcomes</span></div>
+              <div class="notif-events">
+                <div class="notif-event">
+                  <span class="notif-tag mono">Failures</span>
+                  <b>Immediate</b>
+                  <p>Quarantine capture and failed action batches</p>
+                </div>
+                <div class="notif-event">
+                  <span class="notif-tag mono">Write ops</span>
+                  <b>Immediate</b>
+                  <p>Actions, elevation, redrive, redact, purge</p>
+                </div>
+                <div class="notif-event">
+                  <span class="notif-tag mono">Successes</span>
+                  <b>Cron digest</b>
+                  <p>Batched newly succeeded jobs, optional</p>
+                </div>
+              </div>
+              <div class="notif-flow">
+                <span class="notif-stage mono">Event class</span>
+                <Icon name="arrowRight" size={14} />
+                <span class="notif-stage mono">Cap + bounded queue</span>
+                <Icon name="arrowRight" size={14} />
+                <span class="notif-stage notif-stage--accent mono">Email · Slack · Teams</span>
+              </div>
+              <div class="notif-facts">
+                <div><span class="mono">Failure email</span><b>Redacted <code>.txt</code> log attached for every recipient</b></div>
+                <div><span class="mono">Chat</span><b>Fixed 10-line redacted excerpt with console link</b></div>
+                <div><span class="mono">Outcome</span><b>RELAY_SENT / RELAY_FAILED per transport, audited</b></div>
+              </div>
+              <div class="notif-board-foot mono">Cap reached → CAP_REACHED (audited) · queue full → QUEUE_FULL (audited)</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="gate-section" id="safety" aria-labelledby="gate-title">
+          <div class="gate-intro">
+            <div class="entryline mono"><span class="entry-chip">Entry 003</span><span>Safety model</span><span class="entry-rule" aria-hidden="true"></span><span>No silent writes</span></div>
+            <h2 id="gate-title">A write does not happen until every gate says yes.</h2>
+            <p>The console cannot render a button the endpoint would refuse: each job carries the same <code>allowedActions</code> and <code>blockedReasons</code> that the write path re-evaluates. When <code>readOnlyMode</code> is on, whole capabilities are false whatever the role.</p>
+            <div class="gate-stamp" aria-hidden="true">
+              <span class="gate-stamp-top mono">Ship state</span>
+              <strong>Read-only<br />by default</strong>
+              <span class="gate-stamp-bottom mono">readOnlyMode: true</span>
+            </div>
+          </div>
+          <ol class="gate-steps">
+            {gates.map((gate) => (
+              <li>
+                <span class="gate-num mono">{gate.n}</span>
+                <div>
+                  <b>{gate.title}</b>
+                  <p>{gate.text}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <div class="gate-links">
+            <a class="btn-text" href={href('docs/security/access-control/')}>Read access control <Icon name="arrowRight" size={16} /></a>
+            <a class="btn-text" href={href('docs/security/audit-trail/')}>Read the audit trail <Icon name="arrowRight" size={16} /></a>
+          </div>
+        </section>
+
+        <section class="proof-section" id="console" aria-labelledby="proof-title">
+          <div class="section-heading section-heading--split">
+            <div>
+              <div class="entryline mono"><span class="entry-chip">Entry 004</span><span>Console and architecture</span><span class="entry-rule" aria-hidden="true"></span><span>Repo assets · real views</span></div>
+              <h2 id="proof-title">From the queue in front of you to the services behind it.</h2>
+            </div>
+            <p class="section-side-note">A real console capture and the runtime plate generated from the code, each linked to the guide that keeps it current.</p>
+          </div>
+          <div class="proof-grid">
+            <figure class="proof-figure">
+              <div class="proof-frame">
+                <div class="proof-frame-bar mono"><b>Plate 01 — Console · Jobs</b><span>Writes off in read-only mode</span></div>
+                <img
+                  src={consoleDashboardUrl}
+                  alt="AEM Job Manager console Jobs view showing active, queued, succeeded, failed and stopped counters, scope and status filters, and a job table with succeeded and failed rows while writes are off in read-only mode."
+                  width="1400"
+                  height="767"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption><b>Console in action.</b> Totals, scope and topic filters, status pills, and job progress in one register. <a href={href('docs/operations/operations/')}>Read Operations</a></figcaption>
+            </figure>
+            <figure class="proof-figure">
+              <div class="proof-frame">
+                <div class="proof-frame-bar mono"><b>Plate 02 — Runtime architecture</b><span>One outbound pipeline</span></div>
+                <img
+                  src={architectureDiagramUrl}
+                  alt="Runtime architecture diagram: the browser console calls Sling Models exporters and resource-type servlets, which share core OSGi services over JCR stores, while audit records and outbound notifications leave through dedicated pipelines."
+                  width="1400"
+                  height="833"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption><b>Runtime architecture.</b> One service tier, split service users, and dedicated outbound paths for audit and notifications. <a href={href('docs/architecture/architecture/')}>Read Architecture</a></figcaption>
+            </figure>
+          </div>
+        </section>
+
+        <section class="capabilities" id="capabilities" aria-labelledby="capabilities-title">
+          <div class="section-heading section-heading--split">
+            <div>
+              <div class="entryline mono"><span class="entry-chip">Entry 005</span><span>Capability register</span><span class="entry-rule" aria-hidden="true"></span><span>Source: docs frontmatter</span></div>
+              <h2 id="capabilities-title">One register for the questions that matter in production.</h2>
+            </div>
+            <p class="section-side-note">Each row below is generated from the frontmatter of the guide it links to. Change the guide, rebuild the site, and this register moves with it.</p>
+          </div>
+          <div class="capability-grid">
+            {landingGroups.map((group) => (
+              <div class="capability-col">
+                <div class="capability-col-head">
+                  <h3>{group.label}</h3>
+                  <p>{group.blurb}</p>
+                </div>
+                <div class="capability-list">
+                  {group.items.map((item: any) => (
+                    <article class="capability-item">
+                      <h4>{item.title}</h4>
+                      <p>{item.blurb}</p>
+                      <a href={item.docUrl}>Read {item.docTitle} <Icon name="arrowRight" size={14} /></a>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section class="docs-section" id="docs" aria-labelledby="docs-title">
+          <div class="docs-copy">
+            <div class="entryline mono"><span class="entry-chip">Entry 006</span><span>Developer documentation</span><span class="entry-rule" aria-hidden="true"></span><span>{totals.guides} guides · {totals.apiPages} API pages</span></div>
+            <h2 id="docs-title">{guideCount} public pages. Two sidebars. One source of truth.</h2>
+            <p>Every guide is written in <code>/docs</code> and imported at build time. This is developer documentation: install and configure the console, learn the architecture and request lifecycle, call the HTTP API, then extend and test with the same gates CI enforces.</p>
+            <p>The HTTP API is split from the canonical <code>api.md</code> through an explicit manifest, so each endpoint gets a clean URL, method badges and its own right-hand outline. A configuration filter on the Configuration guide extracts every OSGi key from the Markdown tables.</p>
+            <ol class="docs-path" aria-label="Developer quick path">
+              {developerPath.steps.map((step: any, i: number) => (
+                <li>
+                  <span class="mono">{String(i + 1).padStart(2, '0')}</span>
+                  <a href={step.url}>{step.title}</a>
+                </li>
+              ))}
+            </ol>
+            <ul class="docs-facts">
+              <li><b class="mono">Left rail</b><span>Guides grouped by concern, plus generated API groups and conventions.</span></li>
+              <li><b class="mono">Right rail</b><span>On this page with H2/H3 scrollspy, Copy page, View as Markdown and Edit on GitHub.</span></li>
+              <li><b class="mono">AI-ready</b><span><code>llms.txt</code>, <code>llms-full.txt</code> and a clean Markdown file for every page.</span></li>
+            </ul>
+            <div class="docs-actions">
+              <a class="btn-stamp btn-stamp--small" href={docHome}><span>Open the developer docs</span><Icon name="arrowRight" size={17} /></a>
+              <a class="btn-text" href={apiUrl}>Browse the API <Icon name="arrowRight" size={16} /></a>
+            </div>
+          </div>
+          <figure class="docs-window" aria-labelledby="docs-window-caption">
+            <figcaption id="docs-window-caption" class="sr-only">Preview of the three-pane developer documentation shell: a left navigation tree, an Access control article, and a right-hand On this page outline with Copy page and View as Markdown actions.</figcaption>
+            <div class="docs-window-frame" aria-hidden="true">
+              <div class="docs-window-bar mono">
+                <span class="window-dots"><i></i><i></i><i></i></span>
+                <span>Docs / Security / Access control</span>
+                <span>⌘K</span>
+              </div>
+              <div class="docs-window-body">
+                <aside class="dw-left">
+                  <div class="dw-search mono"><Icon name="search" size={12} /><span>Search docs…</span><kbd>⌘K</kbd></div>
+                  <span class="dw-link">Developer docs</span>
+                  <div class="dw-group mono">Getting Started</div>
+                  <span class="dw-link">Install and first-run setup</span>
+                  <span class="dw-link">Configuration</span>
+                  <div class="dw-group mono">Security</div>
+                  <span class="dw-link is-active">Access control</span>
+                  <span class="dw-link">Audit trail</span>
+                  <div class="dw-group mono">API reference</div>
+                  <span class="dw-link">Browse endpoints</span>
+                </aside>
+                <article class="dw-center">
+                  <div class="dw-crumb mono">Docs / Security / Access control</div>
+                  <h3>Access control</h3>
+                  <div class="dw-kicker mono">Developer documentation</div>
+                  <p>Roles come from AEM group membership on the request resolver. Every write also requires the effective write mode, CSRF, and the same policy decision the UI uses.</p>
+                  <div class="dw-table" role="presentation">
+                    <div class="dw-tr dw-th"><span>Capability</span><span>Viewer</span><span>Operator</span><span>Admin</span></div>
+                    <div class="dw-tr"><span>List jobs, read details</span><span class="yes">Yes</span><span class="yes">Yes</span><span class="yes">Yes</span></div>
+                    <div class="dw-tr"><span>Stop / retry / requeue</span><span class="no">No</span><span class="yes">Yes</span><span class="yes">Yes</span></div>
+                    <div class="dw-tr"><span>Open elevation window</span><span class="no">No</span><span class="no">No</span><span class="yes">Yes</span></div>
+                  </div>
+                </article>
+                <aside class="dw-right">
+                  <div class="dw-group mono">On this page</div>
+                  <span class="dw-toc is-active">Groups come from your config</span>
+                  <span class="dw-toc">What empty lists mean</span>
+                  <span class="dw-toc">Service users</span>
+                  <span class="dw-toc">Break-glass elevation</span>
+                  <div class="dw-tools">
+                    <span><Icon name="copy" size={12} /> Copy page</span>
+                    <span><Icon name="file" size={12} /> View as Markdown</span>
+                  </div>
+                </aside>
+              </div>
+            </div>
+          </figure>
+        </section>
+
+        <section class="install-section" id="install" aria-labelledby="install-title">
+          <div class="install-head">
+            <div class="entryline mono"><span class="entry-chip">Entry 007</span><span>Install sequence</span><span class="entry-rule" aria-hidden="true"></span><span>5 steps · ready to clear</span></div>
+            <h2 id="install-title">From package upload to your first job in five steps.</h2>
+            <p>The short path is in the install guide; every OSGi key, default and refusal code lives one click away in the <a href={href('docs/getting-started/configuration/')}>configuration reference</a>.</p>
+          </div>
+          <div class="install-grid">
+            <ol class="install-steps">
+              {installSteps.map((step) => (
+                <li>
+                  <span class="install-num mono">{step.n}</span>
+                  <div>
+                    <h3>{step.title}</h3>
+                    <p>{step.text}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <aside class="install-card" aria-label="Cloud Manager dependency and install options">
+              <div class="install-card-head mono"><span>Cloud Manager dependency</span><span>all package · Maven Central</span></div>
+              <div class="install-card-code">
+                <span class="mono install-prompt" aria-hidden="true">›</span>
+                <code>{mavenDependency}</code>
+                <button class="copy-btn copy-btn--dark" type="button" data-copy-text={mavenDependency} data-copy-announce="Maven dependency copied to clipboard" aria-label="Copy Maven dependency">
+                  <Icon name="copy" size={14} /><span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <p>Add the installable <code>all</code> zip to your Cloud Manager pipeline, or run the local quick-install script from the hero with <code>-v &lt;tag&gt;</code> to pin a release. The local script defaults to <code>http://localhost:4502</code> with <code>admin:admin</code>.</p>
+              <div class="install-card-links">
+                <a class="btn-text" href={href('docs/getting-started/install/')}>Full install checklist <Icon name="arrowRight" size={16} /></a>
+                <a class="btn-text" href={releasesUrl} target="_blank" rel="noopener">GitHub Releases <Icon name="external" size={15} /></a>
+              </div>
+              <div class="install-card-meta mono">
+                <span><Icon name="shield" size={14} /> Apache-2.0</span>
+                <span><Icon name="layers" size={14} /> all · core · ui.apps · ui.config</span>
+              </div>
+            </aside>
+          </div>
+        </section>
+      </main>
+
+      <footer class="landing-footer">
+        <div class="landing-footer-main">
+          <div class="landing-footer-brand">
+            <a class="landing-brand landing-brand--footer" href={base}>
+              <img src={iconUrl} alt="" width="34" height="34" />
+              <span class="landing-brand-name">AEM Job Manager</span>
+            </a>
+            <p>See every Sling job, know why it is stuck, and act on it.</p>
+            <span class="footer-chip mono">SLING · OSGi · AEMaaCS</span>
+          </div>
+          <div class="footer-col">
+            <h3 class="mono">Documentation</h3>
+            <a href={docHome}>Developer docs</a>
+            <a href={href('docs/getting-started/install/')}>Getting Started</a>
+            <a href={href('docs/architecture/architecture/')}>Architecture</a>
+            <a href={href('docs/security/access-control/')}>Security</a>
+            <a href={href('docs/operations/operations/')}>Operations</a>
+            <a href={href('docs/reference/api/')}>Reference</a>
+          </div>
+          <div class="footer-col">
+            <h3 class="mono">Resources</h3>
+            <a href={apiUrl}>HTTP API</a>
+            <a href={changelogUrl}>Changelog</a>
+            <a href={githubUrl} target="_blank" rel="noopener">GitHub <Icon name="external" size={13} /></a>
+            <a href={releasesUrl} target="_blank" rel="noopener">Releases <Icon name="external" size={13} /></a>
+            <a href={mavenUrl} target="_blank" rel="noopener">Maven Central <Icon name="external" size={13} /></a>
+            <a href={href('llms.txt')}>llms.txt</a>
+          </div>
+          <div class="footer-col">
+            <h3 class="mono">Repository</h3>
+            <a href={`${githubUrl}/blob/main/README.md`} target="_blank" rel="noopener">README</a>
+            <a href={`${githubUrl}/blob/main/CONTRIBUTING.md`} target="_blank" rel="noopener">Contributing</a>
+            <a href={`${githubUrl}/blob/main/SECURITY.md`} target="_blank" rel="noopener">Security policy</a>
+            <a href={docsRepoUrl} target="_blank" rel="noopener">/docs source</a>
+            <a href={`${githubUrl}/blob/main/LICENSE`} target="_blank" rel="noopener">Apache-2.0 license</a>
+          </div>
+        </div>
+        <div class="landing-footer-bottom mono">
+          <span>AEM Job Manager · Apache License 2.0</span>
+          <span>Landing + docs built from /docs in this repository</span>
+          <a href="#main">Back to top <Icon name="arrowUpRight" size={13} /></a>
+        </div>
+      </footer>
+    </div>
+
+    <script is:inline src={href('scripts/copy-text.js')}></script>
+    <script is:inline src={href('scripts/landing.js')}></script>
+  </body>
+</html>

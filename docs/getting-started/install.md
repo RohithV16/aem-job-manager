@@ -1,3 +1,9 @@
+---
+title: "Install and first-run setup"
+description: "Install the all package on AEM as a Cloud Service or SDK, configure groups and topics, and run the readiness checklist."
+category: "Getting Started"
+order: 1
+---
 # Install and first-run setup
 
 Short checklist to get the console running on an AEM as a Cloud Service (or SDK) author instance.
@@ -9,7 +15,7 @@ flowchart LR
     A[Install all zip] --> B[Set groups +<br/>topicPrefixes]
     B --> C[Check readiness<br/>on About]
     C --> D[Add dispatcher<br/>deny fragment]
-    D --> E[Open Tools → Jobs]
+    D --> E[Open Tools → General → Job Manager]
 ```
 
 ## Requirements
@@ -25,28 +31,29 @@ flowchart LR
 2. Upload and install it in **Tools → Deployment → Packages**, or add
    `io.github.rohithv16:aem-job-manager.all:<version>` (`<type>zip</type>`) to your Cloud Manager
    pipeline.
-3. Open **Tools → Jobs** (`/apps/aem-job-manager/content/dashboard.html`).
+3. Open **Tools → General → Job Manager** (`/apps/aem-job-manager/content/dashboard.html`).
 
-The package creates four service users and the `/var/aem-job-manager` stores. It creates **no
-groups**.
+The package creates four service users and the `/var/aem-job-manager` and `/conf/aem-job-manager`
+stores. It creates **no groups**.
 
 ## First-run checklist
 
-1. **Configure your role groups.** The shipped configuration creates no principals, so until
-   `viewerGroups` names a group you manage (and optionally `operatorGroups` / `adminGroups`), only
-   `admin` can read data. See [Groups](./configuration.md#groups-start-here).
-2. **Set `topicPrefixes`** to your application namespace. The shipped `config.author` sets
-   `["com/rohithaem/"]` as an example; replace it. Empty means the *Application jobs* scope is empty
-   (and says why) while `scope=all` still lists everything. See
-   [Scope and topics](./configuration.md#scope-and-topics).
-3. **Decide write access.** `readOnlyMode` defaults to `true` and `allowOotbOperations` defaults to
-   `false`, so a fresh install cannot act on jobs. Keep those defaults and let administrators use
-   [break-glass elevation](../security/access-control.md#break-glass-elevation), or turn read-only
-   off deliberately for a change window. See
+1. **Configure your role groups.** The package ships no principals, so until `viewerGroups` names a
+   group you manage (and optionally `operatorGroups` / `adminGroups`), only `admin` and members of
+   any configured `adminGroups` can read data. See
+   [Groups](./configuration.md#groups-start-here).
+2. **Set `topicPrefixes`** to your application namespace, for example `["com/acme/"]`. The default
+   is `[]`, so the *Application jobs* scope is empty (and says why) while `scope=all` still lists
+   everything. See [Scope and topics](./configuration.md#scope-and-topics).
+3. **Decide write access.** `readOnlyMode` defaults to `true` and `allowOotbOperations` to `false`,
+   so writes stay off and, once enabled, are limited to custom topics. Keep the defaults and let
+   administrators use [break-glass elevation](../security/access-control.md#break-glass-elevation),
+   or turn read-only off deliberately for a change window. See
    [Safety and write policy](./configuration.md#safety-and-write-policy).
 4. **Check readiness.** The About tab runs the readiness doctor (also exposed as the `AEM Job
    Manager readiness` Sling health check and in `/api/health.model.json`). A FAIL row names the broken
-   thing and its fix — most commonly an empty `viewerGroups` or a group name that does not exist.
+   thing and its fix — most commonly an empty `viewerGroups` or a configured group that does not
+   exist.
 5. **Add the dispatcher deny fragment.** The API is ordinary `.model.json` under the page and the
    stock AEMaaCS filters allow that shape. Copy
    [`docs/dispatcher/ajm_filters.any`](../dispatcher/ajm_filters.any) into your dispatcher
@@ -64,8 +71,8 @@ The list endpoint is the page's Sling Models exporter; there is no `/jobs` or `/
 /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json?scope=all&limit=10
 ```
 
-`pagination.available = 0` means the instance has no `ACTIVE`/`QUEUED` jobs and no retained history
-to open. A job detail is fetched from:
+`pagination.available = 0` means there are no `ACTIVE`/`QUEUED` jobs and no retained history in that
+scope to open. Fetch a job detail from:
 
 ```text
 /apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=<job-id>
@@ -80,7 +87,7 @@ The console logs under `io.github.rohithv16.aem.jobmanager` on the AEM error log
 
 - `...api` — servlet errors and request failures
 - `...service.JobControlServiceImpl` — job action failures
-- `...audit.AuditServiceImpl` — audit write failures
+- `...audit.AuditServiceImpl` — audit store and service-resolver failures
 
 A `JSC_PARSE_ERROR` for `jobmanager-dashboard/js/app.js` means AEM's GCC minifier cannot parse the
 bundle; the client library sets `jsProcessor="[min:none]"` — keep it. Logs, metrics, health checks
