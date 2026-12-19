@@ -1,25 +1,16 @@
+---
+title: "Roadmap ideas"
+description: "Idea catalogue and remaining backlog; nothing here is a commitment."
+category: "Contributing"
+order: 4
+---
 # Roadmap ideas
 
-An idea catalogue, not a commitment. Many items are already shipped (the policy matrix, keyset
-cursors, quarantine, elevation, split service users, diagnostics, structured logs, health checks,
-the queue board, saved views, the DTO contract and the coverage ratchet). What follows is the
-remaining backlog, grouped by theme, at one entry each.
+An idea catalogue, not a commitment. Shipped work is recorded in `CHANGELOG.md` and the guides;
+everything below is unimplemented backlog, grouped by theme, one entry each.
 
 ## Job control
 
-- **Preserve the real Sling state** — surface `ERROR`, `GIVEN_UP` and `DROPPED` next to the
-  normalised `FAILED` bucket so operators can tell a consumer exception from an exhausted retry
-  budget or a dropped job.
-- **Requeue lineage** — record `requeuedFrom`/`requeuedBy`/`requeuedAt` on the created job and
-  refuse silent duplicate requeues.
-- **Plan → intent → apply** — a dry-run preflight that re-resolves every id, evaluates policy per
-  item and returns per-item outcomes (207 for mixed batches), with idempotent submission.
-- **Query-type targeting** — map state filters to the narrowest Sling `QueryType` set instead of
-  scanning `ALL`+`HISTORY` then filtering.
-- **Explain a waiting job** — show queue suspension, missing consumers and instance pinning so
-  operators do not retry work that cannot run.
-- **Failure clustering** — fingerprint `topic` + exception class + normalised result message and
-  render one incident row with a member list.
 - **Two-person approval** — require an approver for destructive actions, with approval state stored
   in JCR so it survives restarts and multi-pod authors.
 
@@ -34,55 +25,40 @@ remaining backlog, grouped by theme, at one entry each.
 - **Outcome ledger** — append terminal-job facts per day under `/var/aem-job-manager/ledger` and
   compact older days into daily rollups as a substrate for trend reporting.
 - **Extension SPI** — versioned OSGi interfaces for customer actions, columns and links, dispatched
-  through the existing role/CSRF/size/audit gates.
+  through the existing role, CSRF, size, write-tier and audit gates.
 
 ## Security, compliance and audit
 
 - **Tamper-evident audit** — a hash chain/seal or receipt mechanism only if anchored outside the
-  repository; the current design deliberately claims append-only plus an external NDJSON copy.
+  repository; the current design deliberately claims only append-only storage plus an external
+  NDJSON log stream.
 - **Legal hold and purge receipts** — block retention while a hold exists and write an immutable
   receipt before a purge; per-record erasure redaction for privacy requests.
-- **Permission explainer and attestation** — admin diagnostics showing the transitive group path
-  behind a role, plus a scheduled monthly access attestation export.
-- **Anonymous-reachability probe** — an external check that the dispatcher denies the API; the
-  console itself cannot test its public URL.
+- **Scheduled access attestation** — deliver the existing point-in-time access attestation export
+  on a recurring schedule instead of only on demand.
+- **Anonymous-reachability probe** — an external CI or synthetic check that the dispatcher denies
+  the API; the console itself cannot test its public URL.
 
 ## Observability and integrations
 
-- **Self-instrumentation** — Micrometer counters/timers for console API latency and outcomes, with a
-  bounded label allowlist.
-- **More audit/metrics sinks** — an `AuditSink` SPI with a signed HTTP webhook alongside the JCR and
-  logger sinks.
-- **Webhooks, ticketing and automation policies** — outbound hooks for job failures, ticket
-  creation/update and policy-driven auto-retry, all with `$[secret:…]` credentials.
+- **Webhooks, ticketing and automation policies** — general-purpose outbound hooks and ticket
+  creation/update beyond the built-in relay, plus policy-driven auto-retry, all with `$[secret:…]`
+  credentials.
 - **Chat-ops through a signed relay** — interactive Slack/Teams actions via a customer-hosted relay
   that maps the chat user to an AEM principal and calls the action endpoint with audit attribution.
 - **CLI and OpenAPI** — a generated API description and a thin CLI for scripted support workflows.
 
 ## UX and accessibility
 
-- **Command palette (⌘K)** — ranked local job search plus static commands, portalled inside the
-  shell's token scope.
 - **Triage lane** — a default "what is broken now" surface (failed, retries exhausted, stalled,
   queued past a threshold) above the full table.
-- **Table keyboard model** — roving tabindex, arrow navigation, `aria-rowindex`/`aria-selected`,
-  `aria-sort` on sortable headers and a skip link.
-- **Honest bulk selection** — distinguish explicit ids from "all matching", keep orphaned ids
-  visible, announce count changes and chunk large submits.
-- **Live regions and focus repair** — split assertive errors from polite updates, announce job-state
-  changes with throttling, and restore focus when returning from detail.
-- **Reflow and column control** — container-query layout below ~900 px, `rem` type ramp, persisted
-  column chooser and `forced-colors` support.
-- **Motion polish** — a small duration/easing token set, row-flash on poll changes, forward-only
-  progress animation, overlay enter/exit, KPI deltas, log-tail following without scroll hijack and
-  reduced-motion fallbacks; CSS/WAAPI only, no motion library.
 - **i18n and white-labelling** — externalised strings and configurable product naming.
 
 ## Business value and operational scale
 
 - **SLA register and retry tax** — per-topic SLAs, retry-cost rollups and heatmaps over the ledger.
-- **Incident packet and digest** — one-click evidence bundle for an incident and a scheduled summary
-  delivered through the existing notification relay.
+- **Incident packet and digest** — one-click evidence bundle for an incident and a scheduled
+  incident summary delivered through the existing notification relay.
 - **Load and soak profile** — a seeded large-job fixture and a repeatable performance baseline.
 - **Containerised SDK end-to-end suite** — Playwright against a real AEM SDK in CI, complementing
   the hermetic mock suite.
@@ -103,7 +79,7 @@ remaining backlog, grouped by theme, at one entry each.
 ## Anti-ideas (do not build)
 
 - A publish callback servlet for Slack/Teams — invert the flow through a customer relay.
-- Storing audit or quarantine payloads in the content package — packages are deploy artefacts.
+- Storing audit or quarantine payloads in the content package — packages are deploy artifacts.
 - Reimplementing queue suspend/resume — link to the platform tooling.
 - Row exit animations in a virtualized table.
 - A motion library or CSS-in-JS runtime in a CDN-served clientlib.
@@ -111,4 +87,4 @@ remaining backlog, grouped by theme, at one entry each.
 - Proxying writes across federated peers — it defeats each instance's CSRF, RBAC and audit trail.
 - AI with tool access or repository writes — read-only, cited and audited only.
 - In-JVM scheduling for customer-facing digests — author pods hibernate and recycle.
-- Chasing 100 % coverage — ratchet the risky packages and exclude DTOs/OSGi wiring.
+- Chasing 100% coverage — ratchet the risky packages and exclude DTOs/OSGi wiring.

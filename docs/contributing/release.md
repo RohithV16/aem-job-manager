@@ -1,3 +1,9 @@
+---
+title: "Release and distribution"
+description: "Versioning, release workflow, Maven Central, checksums and the release-readiness record."
+category: "Contributing"
+order: 3
+---
 # Release and distribution
 
 ## Coordinates
@@ -13,19 +19,20 @@
 
 The supported install artifact is the **`all` zip**, attached to the GitHub Release with the core
 jar and a single `SHA256SUMS` covering both. Maven Central carries the parent POM, the core bundle
-and the `all` package (`1.0.2` is published, verified 2026-12-17); `ui.apps` and `ui.config` ride
-inside the `all` zip and are not separate coordinates, and `ui.frontend` exists only to build the
-client library. Maven Central and GitHub Releases are the only consumption channels.
+and the `all` package (`1.0.2` is the latest published Central release, verified 2026-12-17);
+`ui.apps` and `ui.config` ride inside the `all` zip and are not separate coordinates, while
+`ui.frontend` exists only to build the client library. Maven Central and GitHub Releases are the
+only consumption channels.
 
 ## Versioning
 
-- `main` carries a `-SNAPSHOT` development version (currently `2.0.0-SNAPSHOT`) that is never
+- `main` carries a `-SNAPSHOT` development version (currently `1.1.1-SNAPSHOT`) that is never
   published by itself.
 - Release versions are immutable tags: `v1.0.0`, `v1.0.1`, `v1.1.0`.
 - The `bump` input moves the **last released tag**, not the POM: after `v1.0.0`, `patch` → `1.0.1`,
   `minor` → `1.1.0`, `major` → `2.0.0`, whatever development number `main` happens to carry. The
   first release has no tag to move and ships the POM's own base version (`1.0.0`).
-- After publishing, `main` is moved to the next `-SNAPSHOT` (`1.0.1` → `1.0.2-SNAPSHOT`).
+- After publishing, `main` moves to the next `-SNAPSHOT` (`1.0.1` → `1.0.2-SNAPSHOT`).
 
 Do not deploy a `-SNAPSHOT` to Maven Central. Staging repositories reject it.
 
@@ -43,59 +50,66 @@ Do not deploy a `-SNAPSHOT` to Maven Central. Staging repositories reject it.
 ## Releasing: one manual dispatch, selected channels
 
 Releases are **manual only** — no push and no tag starts one. `.github/workflows/release.yml` is a
-`workflow_dispatch` with three inputs: `bump` (`patch`, `minor` or `major`) and two publish targets,
-`github_release` and `maven_central` (both unchecked by default; at least one must be selected or the
-workflow fails before building). The version commit and tag are pushed to `main` either way. Start it
-from the repository's **Actions** tab; CI is the only supported release path.
+`workflow_dispatch` with four inputs: `bump` (`patch`, `minor` or `major`), an optional
+`release_tag` (an existing stable tag such as `v1.0.1` to rebuild and stage), and two publish
+targets, `github_release` and `maven_central` (both unchecked by default; at least one must be
+selected or the workflow fails before building). For a new release, the version commit and tag are
+pushed to `main` either way. With `release_tag`, the run checks out that tag and skips the version
+bump, docs update, commit/tag, GitHub Release and next-snapshot steps; its only possible publish
+action is staging on Maven Central when `maven_central` is selected. Start a release from the
+repository's **Actions** tab; CI is the only supported release path.
 
-What the run does, in order (and why in that order):
+What a new release run does, in order (and why in that order):
 
-1. **Gate** — frontend dependency install/audit, typecheck and coverage; backend Maven `verify` on
-   `main`.
-2. **Identify** — `scripts/next-version.py release <last-stable-tag> <pom> <bump>`; refuses a tag
-   that already exists, before anything is built. Beta tags (`vX.Y.Z-beta.N` from `beta.yml`) are
+1. **Gate** — frontend dependency install/audit, typecheck and coverage; backend Maven `verify`
+   (on `main`, or on the supplied `release_tag`).
+2. **Identify** — `scripts/next-version.py release <last-stable-tag> <pom> <bump>` computes the
+   version and refuses a tag that already exists before versioning or publishing; with `release_tag`
+   it validates the existing stable tag instead. Beta tags (`vX.Y.Z-beta.N` from `beta.yml`) are
    excluded from stable version discovery.
-3. **Version POMs** — `versions:set`, so every module and the parent reference move together.
-4. **Import the signing key** — when `maven_central` is selected and the credentials exist.
-5. **Build** — a release-signing deploy when Central is enabled (signs, then stages on the Portal);
-   otherwise a plain package, with a `::warning::` when Central was requested but
-   `MAVEN_CENTRAL_USERNAME` is unset. The tests already ran in the gate; this build only has to
-   produce the publishable set.
+3. **Version POMs** — `versions:set` moves every module and the parent reference together.
+4. **Import the signing key** — when `maven_central` is selected and both Central secrets exist.
+5. **Build** — when Central is enabled (`maven_central` selected and both `MAVEN_CENTRAL_*` secrets
+   set), a `release`-profile `deploy` signs the artifacts and stages them on the Portal; otherwise
+   a plain `package`. The tests already ran in the gate; this build only has to produce the
+   publishable set.
 6. **Inspect and checksum** — the `all` zip must contain the install containers, the vault filter,
    and the three deployables *embedded* (not merely referenced); the core jar is copied to
    `all/target/aem-job-manager.core-<version>.jar` and `SHA256SUMS` is written over both the zip
    and the jar.
 7. **Point docs at the release tag** — rewrites the Maven Central `<version>` snippets (`X.Y.Z`) in
-   `README.md` and `docs/reference/library-consumers.md` to the release version, so the docs always
-   name the latest release. The expected Central snippet must be present in both or the step fails
-   before committing.
-8. **Commit and tag** — `release: vX.Y.Z` + annotated tag, pushed to `main` and the tag pushed.
-9. **GitHub Release** — only when `github_release` is selected: the `all` zip, the core jar and
-   `SHA256SUMS` are attached (`--verify-tag`, `--generate-notes`).
-10. **Next snapshot** — `chore: begin X.Y.Z+1-SNAPSHOT` pushed to `main`.
+   `README.md` and `docs/reference/library-consumers.md` to the release version so the docs name
+   the newly cut release. If either expected snippet is missing, the step fails before committing.
+8. **Commit and tag** — a `release: vX.Y.Z` commit and annotated tag are pushed to `main`.
+9. **GitHub Release** — only when `github_release` is selected: attaches the `all` zip, core jar and
+   `SHA256SUMS` (`--verify-tag`, `--generate-notes`).
+10. **Next snapshot** — a `chore: begin X.Y.Z+1-SNAPSHOT` commit is pushed to `main`.
 
-A failure in steps 1–7 leaves `main`, the tags and GitHub untouched. A failed Central upload is
-recoverable: `autoPublish` is `false`, so nothing is public until someone presses Publish in the
-Portal.
+Nothing lands on `main`, a tag or GitHub before step 8, so a failure in steps 1–7 leaves all three
+untouched. A failed Central upload is recoverable: `autoPublish` is `false`, so nothing is public
+until someone presses Publish in the Portal. When `maven_central` is selected, the publish job
+first validates the token pair against the Portal and fails on missing or rejected credentials
+(`401`/`403`) before the release build.
 
 ### Beta prereleases
 
 `.github/workflows/beta.yml` is a separate manual `workflow_dispatch` for a testable pre-release from
 a feature branch. It takes `bump` (`patch`/`minor`/`major`, relative to the last **stable** tag),
-computes `<next>-beta.<n>`, runs the same frontend + Maven gate, builds a plain package (no signing,
-no Maven Central), verifies the `all` zip embedding, writes `SHA256SUMS`, pushes only an annotated
-tag `v<version>` at the branch HEAD (the branch itself is not pushed or version-bumped) and creates
-a GitHub prerelease with the zip, core jar and `SHA256SUMS`. Stable `release.yml` never reads beta
-tags when computing the next version or release notes.
+computes `<next>-beta.<n>`, runs the same frontend and Maven gate, and builds a plain package (no
+signing, no Maven Central). It verifies the `all` zip embedding, writes `SHA256SUMS`, pushes only an
+annotated tag `v<version>` at the branch HEAD, and creates a GitHub prerelease with the zip, core
+jar and `SHA256SUMS`. The branch itself is not pushed or version-bumped, and its POMs stay
+`-SNAPSHOT`: the runner-only POM bump gives the artifacts the beta version. Stable `release.yml`
+never reads beta tags when computing the next version or release notes.
 
 ### Required repository secrets
 
 | Secret | Used for |
 | --- | --- |
-| `MAVEN_CENTRAL_USERNAME` | Central Portal user token name — also the switch that enables the upload |
+| `MAVEN_CENTRAL_USERNAME` | Central Portal user token name; with the password, enables staging when `maven_central` is selected |
 | `MAVEN_CENTRAL_PASSWORD` | Central Portal user token |
 | `GPG_PRIVATE_KEY` | armoured private key that signs every artifact and POM |
-| `GPG_PASSPHRASE` | passphrase for that key (`MAVEN_GPG_PASSPHRASE` for the plugin) |
+| `GPG_PASSPHRASE` | passphrase for that key, passed to the plugin as `MAVEN_GPG_PASSPHRASE` |
 
 ## Maven Central
 
@@ -103,12 +117,13 @@ tags when computing the next version or release notes.
 
 1. Verify the `io.github.rohithv16` namespace in the Sonatype Central Portal.
 2. Create a GPG key and publish the public key to a keyserver.
-3. Add the four repository secrets above. The workflow writes `~/.m2/settings.xml` itself through
-   `actions/setup-java` (`server-id: central`), so no settings file or credential is committed.
-   That action writes `${env.MAVEN_CENTRAL_USERNAME}`/`${env.MAVEN_CENTRAL_PASSWORD}` rather than
-   the values, so both variables are passed to the publishing step as well as `Set up JDK 25`; if
-   they are missing there, Central rejects the literal placeholder with `401`.
-4. Put the GPG passphrase in `MAVEN_GPG_PASSPHRASE` (or configure `gpg.passphrase`).
+3. Add the four repository secrets above. `actions/setup-java` writes `~/.m2/settings.xml`
+   (`server-id: central`), so no settings file or credential is committed. It writes
+   `${env.MAVEN_CENTRAL_USERNAME}`/`${env.MAVEN_CENTRAL_PASSWORD}` placeholders rather than the
+   values, so both variables must also be set in the publishing step's environment; otherwise
+   Central rejects the literal placeholder with `401`.
+4. Add `GPG_PASSPHRASE` as a repository secret; the workflow passes it to the plugin as
+   `MAVEN_GPG_PASSPHRASE` (or configure `gpg.passphrase`).
 
 ### What gets published
 
@@ -119,11 +134,11 @@ the jar only has to exist).
 
 The workflow deploys the whole reactor so `aem-job-manager.all` can embed the other modules and
 stays resolvable as a Maven dependency; the Central plugin's `excludeArtifacts` cuts the deployment
-bundle to the parent POM, the core bundle (with sources/javadoc) and the `all` package zip.
-`ui.apps`/`ui.config` are `<optional>` dependencies of `all`, so consumers are not asked for
-coordinates that do not exist; the parent POM is not optional because the child POMs inherit from it.
-`autoPublish=false` uploads to the Central Portal for review and publish there — that extra click is
-deliberate.
+bundle to the parent POM, the core bundle (with sources/javadoc) and the `all` package zip
+(`ui.frontend`, `ui.apps` and `ui.config` are excluded). `ui.apps`/`ui.config` are `<optional>`
+dependencies of `all`, so consumers are not asked for coordinates that do not exist; the parent POM
+is not optional because the child POMs inherit from it. `autoPublish=false` uploads to the Central
+Portal for review and publish there — that extra click is deliberate.
 
 If the build fails with `401`, check the `central` server credentials. If it fails with
 `Invalid signature`, check that the public key was published and that `gpg` is the same binary
@@ -131,17 +146,16 @@ Maven uses.
 
 ### Publishing content packages
 
-Maven Central is a Java library repository; AEM content packages are not the primary artifact. The
-release workflow attaches `aem-job-manager.all-<version>.zip`, `aem-job-manager.core-<version>.jar`
-and `SHA256SUMS` to the GitHub Release and, when `maven_central` is selected and
-`MAVEN_CENTRAL_USERNAME` is configured, stages the parent POM, the core bundle and the `all` package
-on the Central Portal. If a team needs a content-package coordinate from another repository, deploy
-the `all` zip to an internal Nexus/Artifactory or GitHub Packages, with `<type>zip</type>` and
-`<classifier>package</classifier>` in the consuming POM.
+Maven Central is a Java library repository, not a content-package repository. The release workflow
+attaches `aem-job-manager.all-<version>.zip`, `aem-job-manager.core-<version>.jar` and `SHA256SUMS`
+to the GitHub Release and, when `maven_central` is selected and the Central credentials are
+configured, stages the parent POM, the core bundle and the `all` package on the Central Portal. If a
+team needs a content-package coordinate from another repository, deploy the `all` zip to an internal
+Nexus/Artifactory or GitHub Packages and consume it with `<type>zip</type>` in the POM.
 
 ## GitHub Actions
 
-Four workflows:
+Five workflows:
 
 - **`.github/workflows/sonarcloud.yml`** — the analysis gate. Runs the frontend dependency audit,
   then the Maven `verify` lifecycle with the Sonar plugin, so the full reactor (frontend build,
@@ -150,20 +164,24 @@ Four workflows:
   artifact. Runs on **pull requests** (`opened`, `synchronize`, `reopened`), **pushes to `main`** and
   manual **`workflow_dispatch`**; the `main` run keeps Sonar's default-branch quality gate current
   after a merge. Actions are pinned to full commit SHAs.
-- **`.github/workflows/release.yml`** — the stable release. Manual `workflow_dispatch` with `bump`
-  and the `github_release` / `maven_central` target checkboxes; gates, versions, builds, tags and
-  publishes the selected channels, then moves `main` to the next `-SNAPSHOT`.
+- **`.github/workflows/release.yml`** — the stable release. Manual `workflow_dispatch` with `bump`,
+  optional `release_tag` and the `github_release` / `maven_central` target checkboxes; gates,
+  versions, builds, tags and publishes the selected channels, then moves `main` to the next
+  `-SNAPSHOT`.
 - **`.github/workflows/beta.yml`** — manual beta prerelease from a branch (`vX.Y.Z-beta.N` tag and
   GitHub prerelease; no Maven Central).
 - **`.github/workflows/e2e-mock.yml`** — the hermetic Playwright gate. Runs the mock project with
   `@visual` excluded against Vite in mock mode on every pull request, push to `main` and manual
   dispatch; the `@visual` mock specs stay excluded until the `-mock-linux` baselines are committed.
+- **`.github/workflows/site.yml`** — builds the documentation site under `site/` on pull requests
+  touching `docs/**`, `site/**`, `CHANGELOG.md` or the workflow, and on pushes to `main` and manual
+  dispatch; non-pull-request runs deploy the Pages artifact.
 
 There is deliberately no separate plain full-build workflow: it re-ran the same reactor per commit
-and analysed nothing; a fresh runner needs no clean step. The release workflow requires the
+and analysed nothing, and a fresh runner needs no clean step. Maven Central publishing requires the
 `MAVEN_CENTRAL_*` credentials and GPG key as repository secrets; never publish from a pull request.
-If `maven_central` is selected without `MAVEN_CENTRAL_USERNAME`, it prints a `::warning::` and builds
-a plain package instead of staging to Central.
+When `maven_central` is selected, missing or rejected credentials fail the release job at the
+preflight validation step before the release build, instead of degrading to a plain package.
 
 ## Checksums
 
@@ -178,18 +196,14 @@ shasum -a 256 -c SHA256SUMS
 
 | AEM Job Manager | AEM SDK | Java | React |
 | --- | --- | --- | --- |
-| 1.0.x | 2026.10+ | 21 toolchain and bytecode (JDK 25 optional, Java 25 Maven profile) | 19 |
+| 1.x | 2026.10+ | 21 toolchain and bytecode (JDK 25 optional, Java 25 Maven profile) | 19 |
 
-The default build targets Java 21 on both sides. `.cloudmanager/java-version` is `21`, so installing
-the package does not opt the environment into the Java 25 runtime; use the Java 25 profile (and move
-that file to `25`) only when the environment has deliberately migrated. The 1.x line targets the
-2026.10+ SDK.
+The default build targets Java 21 for both toolchain and bytecode. `.cloudmanager/java-version` is
+`21`, so installing the package does not opt the environment into the Java 25 runtime; use the Java
+25 profile (and move that file to `25`) only when the environment has deliberately migrated. The 1.x
+line targets the 2026.10+ SDK.
 
 ## Three-stage release gate
-
-- **`.github/workflows/release.yml`** — the stable release. Manual `workflow_dispatch` with `bump`
-  and the `github_release` / `maven_central` target checkboxes; gates, versions, builds, tags and
-  publishes the selected channels, then moves `main` to the next `-SNAPSHOT`.
 
 `scripts/release-gate.sh` runs the release checks in three stages, each failing independently so a
 broken verify cannot publish and a broken publish does not hide a green build:
@@ -214,17 +228,19 @@ clientlib is not committed; the release build regenerates it from `ui.frontend/s
 
 ## Rollback
 
-A rollback restores the exact bundle and packages recorded in a drill. The recorded format is a
+A rollback restores the exact bundle and packages recorded in a drill. A drill record captures a
 version, a SHA-256 per artifact, and the instance state at drill time:
 
 - Drill record: `docs/release-drills/<run-id>.md`
-- Script: `scripts/rollback-drill.sh <run-id>` reinstalls the recorded artifacts and re-checks health.
-- Latest verified drill: **`20261211T121426Z-6354`** — bundle `1.0.0.SNAPSHOT`, health UP before and
-  after, both SHAs recorded in the drill file.
+- Script: `scripts/rollback-drill.sh` writes a new read-only drill record for the running instance
+  (it does not uninstall or restore anything); the record contains the restore procedure and
+  verification checks.
+- Latest recorded drill: **`20261211T121426Z-6354`** — bundle `1.0.0.SNAPSHOT`, Maven version
+  `1.0.0-SNAPSHOT`, health `UP / PASS` at drill start, both artifact SHAs in the drill file.
 
 A rollback is not a downgrade of the *repository*: content written by the newer version (audit rows,
-holds, receipts) stays. State that in the incident record, and prefer disabling a feature by config
-over rolling the bundle back when the data model changed.
+quarantine records, saved views) stays. State that in the incident record, and prefer disabling a
+feature by config over rolling the bundle back when the data model changed.
 
 ## Release readiness — what the gates claim and what they do not
 
@@ -245,8 +261,9 @@ Limits worth stating in a release note:
 - **The publish tier is detected, not shipped.** No `config.publish` is packaged: the console is an
   author tool. The tier probe and the `403 TIER_READ_ONLY` write gate are unit-tested and can be
   exercised with `topologyOverride=publish`, but no publish instance runs in this build.
-- **Playwright live flows, axe and visual regression run outside the main CI gate** — they need a
-  running instance and a browser. A green reactor does not prove the deployed UI rendered.
+- **Live Playwright flows, live axe scans and visual regression run outside the main CI gate** —
+  they need a running instance and a browser; the hermetic mock project runs separately in CI. A
+  green reactor does not prove the deployed UI rendered.
 - **Quarantine lives in its own tree** (`/var/aem-job-manager/quarantine/<fingerprint>/<jobId>`),
   created and granted to the write service user by repoinit.
 - **Impersonation claims are trusted from headers.** `x-ims-impersonator` is only sound when the edge strips

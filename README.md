@@ -58,12 +58,14 @@ Requires `bash`, `curl`, and `python3`.
    [GitHub Releases](https://github.com/RohithV16/aem-job-manager/releases) in **Package Manager**
    (or add the Maven dependency below to your Cloud Manager pipeline).
 2. Set `viewerGroups` (plus `operatorGroups` / `adminGroups`) to your AEM groups — the package
-   creates none, and until `viewerGroups` is set only `admin` can read data.
-3. Set `topicPrefixes` to your application namespace. The shipped `config.author` uses
-   `["com/rohithaem/"]`; replace it.
+   creates none, and until `viewerGroups` is set only `admin` and members of configured
+   `adminGroups` can read console data.
+3. Set `topicPrefixes` to your application namespace. No `JobManagerConfig` file ships, so keys
+   default to their annotation values (`topicPrefixes` defaults to `[]`); add a config under
+   `config.author` or set keys through the Cloud Manager config pipeline / Web Console.
 4. Add the dispatcher deny fragment (`docs/dispatcher/ajm_filters.any`) **before**
    `default_filters.any` in your dispatcher config.
-5. Open **Tools → Jobs** and check the readiness doctor on **About**.
+5. Open **Tools → General → Job Manager** and check the readiness doctor on **About**.
 
 Full checklist: [install.md](docs/getting-started/install.md). Every OSGi key, default and when to
 change it: [configuration.md](docs/getting-started/configuration.md).

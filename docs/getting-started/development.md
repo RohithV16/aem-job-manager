@@ -1,3 +1,9 @@
+---
+title: "Development"
+description: "Toolchain, modules, build and publish loop, frontend workflow and the gates a pull request must pass."
+category: "Getting Started"
+order: 3
+---
 # Development
 
 Toolchain, module layout, the React console and the gates a pull request has to pass. For what the
@@ -16,7 +22,7 @@ workflow files under `.github/workflows/`.
 | AEM SDK API (compile) | `2026.3.25194.20260330T181734Z-260300` | `aem.sdk.api` in the root `pom.xml` |
 | Node | 22.23.3 | `node.version` in the root `pom.xml` |
 | package manager (npm) | 10.9.0 | `npm.version` in the root `pom.xml` |
-| React / Vite / TypeScript | 19 / 6 / 5.7 | `ui.frontend/package.json` |
+| React / Vite / TypeScript | 19 / 7 / 5.7 | `ui.frontend/package.json` |
 
 Node is only needed if you work in `ui.frontend` directly. The Maven build downloads its own copy
 into `ui.frontend/node/` (gitignored) through `frontend-maven-plugin`.
@@ -63,15 +69,17 @@ Module responsibilities and what is deliberately outside the package are in
 
 ## Build and publish
 
-CI builds the project; there is no separate local deployment procedure. `.github/workflows/release.yml`
-is manual (`workflow_dispatch`) and publishes the `all` zip, core jar and `SHA256SUMS` to GitHub
-Releases and/or stages the parent POM, `core` and `all` on Maven Central. See
-[release.md](../contributing/release.md) for the release path and
-[install.md](./install.md) for consuming an installed package.
+CI builds and verifies the project. `.github/workflows/release.yml` is manual (`workflow_dispatch`)
+and publishes the `all` zip, core jar and `SHA256SUMS` to GitHub Releases and/or stages the parent
+POM, `core` and `all` on Maven Central. See [release.md](../contributing/release.md) for the release
+path and [install.md](./install.md) for consuming an installed package.
 
-The generated clientlib under `ui.apps/.../clientlibs/jobmanager-dashboard/` is not checked in: the
-Maven build runs the frontend build before packaging, so a frontend change never needs a separate copy
-step.
+For local work, `scripts/deploy-local.sh` builds the `all` package and installs the current tree on a
+local SDK; `scripts/install-job-manager-package.sh` installs a GitHub release.
+
+The generated clientlib assets under `ui.apps/.../clientlibs/jobmanager-dashboard/` are not checked
+in: the Maven build runs the frontend build before packaging, so a frontend change never needs a
+separate copy step.
 
 ## Frontend loop
 
@@ -83,8 +91,9 @@ clientlib is published, and [testing.md](../contributing/testing.md) lists what 
 Node is provisioned by the Maven build into `ui.frontend/node/`. For a standalone frontend workflow,
 use that Node on the path. In development, Vite proxies the console API and CSRF endpoint to
 `http://localhost:4502`, so a running SDK is the default target; adding `?mock` to the URL serves the
-in-memory fixtures from `src/api/mock.ts` with no instance at all. Mock mode is a query parameter, not
-an environment variable, and the console preserves `mock` across navigation.
+in-memory fixtures from `src/api/mock.ts` with no instance at all. Mock mode is development-only (the
+branch is compiled out of production builds), enabled by query parameter rather than environment
+variable, and the console preserves `mock` across navigation.
 
 The mock Playwright project is hermetic: it starts Vite and needs no AEM instance. The live projects
 need the `all` package installed and **throw instead of skipping** when the instance is unreachable
@@ -124,7 +133,7 @@ audit, build, typecheck, Vitest coverage thresholds and contract test.
 `main` and manual dispatches. `.github/workflows/release.yml` runs the same frontend gate and the
 Maven `verify` lifecycle before versioning and publishing.
 
-Floors are hardcoded in the two build files; `coverage-baseline.properties` records the measurement
+Floors are hardcoded in the two build configs; `coverage-baseline.properties` records the measurement
 they came from and changes nothing. Details are in [CONTRIBUTING.md](../../CONTRIBUTING.md) and
 [testing.md](../contributing/testing.md).
 
@@ -132,7 +141,8 @@ they came from and changes nothing. Details are in [CONTRIBUTING.md](../../CONTR
 `target/release-gate/<stage>.log` plus `target/release-gate/status.json`: `build` packages the
 reactor and fails on analyser warnings, `verify` checks the SPA typecheck/coverage, quarantine list
 and DTO fixture, and `publish` builds the SHA-256 manifest and uploads only with `AJM_PUBLISH=1`.
-Each stage fails independently; `--stage all` runs them in order.
+Each stage can run on its own and exits with its own status; `--stage all` runs them in order and
+stops at the first failure.
 
 ## Adding an endpoint
 

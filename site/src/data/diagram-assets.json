@@ -1,0 +1,32 @@
+{
+  "01-architecture": {
+    "file": "01-architecture.webp",
+    "width": 1400,
+    "height": 833,
+    "bytes": 88130
+  },
+  "02-notifications": {
+    "file": "02-notifications.webp",
+    "width": 1400,
+    "height": 1230,
+    "bytes": 78018
+  },
+  "03-authorization": {
+    "file": "03-authorization.webp",
+    "width": 1400,
+    "height": 1445,
+    "bytes": 100680
+  },
+  "04-elevation": {
+    "file": "04-elevation.webp",
+    "width": 1400,
+    "height": 1176,
+    "bytes": 65370
+  },
+  "05-audit-retention": {
+    "file": "05-audit-retention.webp",
+    "width": 1400,
+    "height": 1017,
+    "bytes": 54306
+  }
+}

@@ -1,3 +1,9 @@
+---
+title: "Phase log format"
+description: "The progress-log grammar the console renders as phase cards and other bundles can write and parse."
+category: "Architecture"
+order: 4
+---
 # Phase log format
 
 The contract between a job that reports stages and the console's **Phases** view.
@@ -13,7 +19,7 @@ implementation the console parses them with.
 | Parse a line | `PhaseLog.parse(String)` → `Optional<PhaseLog.Parsed>` |
 | Quick test | `PhaseLog.isPhaseLine(String)` |
 | Console-side parsing | `JobMapper.phases(...)` calls `PhaseLog.parse(...)` |
-| Cards as JSON | `GET …/api/detail.model.json?id=<job>&includeDetails=true` → `phases[]`, `progressLog[]` |
+| Cards as JSON | `GET …/api/detail.model.json?id=<job>` → `phases[]`, `progressLog[]` |
 
 ## Where the cards come from
 
@@ -23,11 +29,13 @@ There are two sources, and only one of them needs a log line.
    card's message and the text after the separator is its detail.
 2. **Synthesis from the step counter.** A job that calls `initProgress(steps, …)` and
    `incrementProgressCount(...)` but writes no lines still gets one card per step, with an empty
-   message and the detail `Step N of M`, capped at **40** cards.
+   message and the detail `Step N of M`, capped at **40** cards (the displayed total is clamped
+   to 40 as well).
 
 That is why a job can show 30 phases while its Logs tab is empty: 30 cards came from the step
-counter, not from 30 lines. If you want real text on the cards, write lines — a job doing both gets
-log-derived cards and the step counter only for status and progress percentage.
+counter, not from 30 lines. If you want real text on the cards, write lines. A job doing both gets
+log-derived cards for the stages it writes, plus synthesized `Step N of M` cards for any numbered
+steps left uncovered; the step counter also drives card status and the progress percentage.
 
 ## The format
 
@@ -71,13 +79,15 @@ Derived, never written by the producer:
 
 | Status | When |
 | --- | --- |
-| `COMPLETED` | the card's number is within the job's finished step count |
-| `IN_PROGRESS` | the first card beyond the finished steps while the job is still active |
+| `COMPLETED` | the job succeeded, or the card's number is within the finished step count |
+| `IN_PROGRESS` | the card number is the finished step count + 1 while the job is still active |
 | `PENDING` | every later card |
-| `FAILED` | the job ended in a failed state and this is the furthest step it reached |
+| `FAILED` | the card number is the finished step count + 1 when the job ended in a failed state |
 
-A job that writes lines but never calls `initProgress` gets `PENDING` cards and no percentage —
-call `initProgress(steps, 0)` and `incrementProgressCount(1)` per stage to get both.
+A job that writes lines but never calls `initProgress` has `progressSteps = 0`: no percentage is
+computed from steps (a succeeded job still reports 100%), and card statuses come only from the job
+state and finished step count. Call `initProgress(steps, 0)` and `incrementProgressCount(1)` per
+stage to get both.
 
 ## Writing a line from a consumer bundle
 
@@ -92,8 +102,9 @@ context.log(PhaseLog.line(1, "PREPROCESSING — reading 42 records"));
 context.incrementProgressCount(1);
 ```
 
-`PhaseLog.line` folds newlines into spaces, so a multi-line message stays one card, and refuses a
-number below 1 (a `Phase 0` would sort before every real stage).
+`PhaseLog.line` folds newlines into spaces, so a multi-line message stays one card, returns
+`Phase N` with no separator when the text is empty, and refuses a number below 1 (a `Phase 0` would
+sort before every real stage).
 
 ### Dependency
 
@@ -104,7 +115,7 @@ The class ships in the bundle's exported `api` package, so it is an ordinary com
 <dependency>
   <groupId>io.github.rohithv16</groupId>
   <artifactId>aem-job-manager.core</artifactId>
-  <version>1.0.2</version>
+  <version>1.1.0</version>
   <scope>provided</scope>
 </dependency>
 ```
@@ -142,7 +153,7 @@ Whichever route, keep the fallback: on an instance without the method the job mu
 
 ## Verifying
 
-Call `GET …/api/detail.model.json?id=<job>&includeDetails=true`:
+Call `GET …/api/detail.model.json?id=<job>`:
 
 ```json
 "progressLog": [
@@ -156,13 +167,15 @@ Call `GET …/api/detail.model.json?id=<job>&includeDetails=true`:
 ]
 ```
 
-`includeDetails=true` is required: without it both fields are omitted, which is easy to mistake for
-"the job wrote nothing".
+The detail exporter always includes details: it returns `phases` (possibly empty) and includes
+`progressLog` when the job has lines. The `includeDetails=true` query parameter belongs to the list
+exporter, where it adds phase, log and property details to each row; without it a list row omits
+`progressLog` and has an empty `phases` array.
 
 ## Compatibility
 
-- The format is additive: new accepted separators or stricter parsing will not invalidate lines that
-  already match, and a line that stops matching simply stops producing a card.
+- The format is additive: new accepted separators will not invalidate lines that already match. A
+  line that stops matching simply stops producing a card (it still appears in the Logs tab).
 - The parser is bounded on purpose (`\d{1,9}`, bounded whitespace, negative lookahead after the
   number) so a long non-matching log line cannot cause backtracking in a request.
 - Card numbers are not capped for log-derived cards; the 40-card cap applies only to the synthesised

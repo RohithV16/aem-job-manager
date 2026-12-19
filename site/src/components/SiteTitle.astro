@@ -1,0 +1,11 @@
+---
+import iconUrl from '../assets/icon.svg?url';
+
+const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+---
+
+<a href={base} class="site-title ajm-site-title sl-flex">
+  <img src={iconUrl} alt="" width="28" height="28" />
+  <span class="ajm-site-wordmark" translate="no">AEM Job Manager</span>
+  <span class="ajm-site-chip mono" aria-hidden="true">DEV DOCS</span>
+</a>

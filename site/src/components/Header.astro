@@ -1,0 +1,186 @@
+---
+import LanguageSelect from 'virtual:starlight/components/LanguageSelect';
+import Search from 'virtual:starlight/components/Search';
+import SiteTitle from 'virtual:starlight/components/SiteTitle';
+import SocialIcons from 'virtual:starlight/components/SocialIcons';
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
+
+const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+const href = (path: string) => `${base}${path.replace(/^\//, '')}`;
+const pathname = Astro.url.pathname;
+---
+
+<div class="header ajm-header">
+  <div class="title-wrapper sl-flex"><SiteTitle /></div>
+  <nav class="ajm-topnav" aria-label="Documentation sections">
+    <a href={base} class:list={{ 'is-current': pathname === base }}>Home</a>
+    <a href={href('docs/')} class:list={{ 'is-current': pathname.startsWith(href('docs/')) && !pathname.startsWith(href('docs/reference/api/')) && !pathname.startsWith(href('docs/changelog/')) }}>Docs</a>
+    <a href={href('docs/reference/api/')} class:list={{ 'is-current': pathname.startsWith(href('docs/reference/api/')) }}>API</a>
+    <a href={href('changelog/')} class:list={{ 'is-current': pathname.startsWith(href('changelog/')) || pathname.startsWith(href('docs/changelog/')) }}>Changelog</a>
+  </nav>
+  <div class="sl-flex print:hidden ajm-header-search"><Search /></div>
+  <div class="sl-hidden md:sl-flex print:hidden right-group ajm-header-right">
+    <div class="sl-flex social-icons"><SocialIcons /></div>
+    <ThemeSelect />
+    <LanguageSelect />
+  </div>
+</div>
+
+<script>
+  import mermaidAltData from '../data/mermaid-alt.json';
+
+  type DiagramAlt = { title: string; description: string };
+  const mermaidAlt = mermaidAltData as unknown as Record<string, DiagramAlt[]>;
+
+  // Keep the search button's accessible name equal to its visible label at this viewport.
+  const searchButton = document.querySelector('button[data-open-modal]');
+  if (searchButton) {
+    const visibleText = (searchButton as HTMLElement).innerText.replace(/\s+/g, ' ').trim();
+    if (visibleText) searchButton.setAttribute('aria-label', visibleText);
+  }
+
+  // Mirror the top-level section links inside the mobile sidebar drawer.
+  const sidebarContent = document.querySelector('#starlight__sidebar .sidebar-content');
+  if (sidebarContent && !sidebarContent.querySelector('.ajm-mobile-topnav')) {
+    const topnavLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('.ajm-topnav a'));
+    if (topnavLinks.length) {
+      const mobileNav = document.createElement('nav');
+      mobileNav.className = 'ajm-mobile-topnav';
+      mobileNav.setAttribute('aria-label', 'Documentation sections');
+      topnavLinks.forEach((link) => mobileNav.appendChild(link.cloneNode(true)));
+      sidebarContent.prepend(mobileNav);
+    }
+  }
+
+  // Wrap data tables in named, keyboard-focusable scroll regions.
+  const pageHeading = document.querySelector('h1')?.textContent?.replace(/\s+/g, ' ').trim() || 'Documentation';
+  const tables = Array.from(document.querySelectorAll<HTMLTableElement>('.sl-markdown-content table'));
+  tables.forEach((table, index) => {
+    if (table.parentElement?.classList.contains('table-scroll')) return;
+    let label = '';
+    const caption = table.querySelector('caption');
+    if (caption) label = caption.textContent?.trim() ?? '';
+    if (!label) {
+      let heading: Element | null = table.previousElementSibling;
+      while (heading && !/^H[1-6]$/.test(heading.tagName)) heading = heading.previousElementSibling;
+      label = heading?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    }
+    const wrapper = document.createElement('div');
+    wrapper.className = 'table-scroll';
+    wrapper.tabIndex = 0;
+    wrapper.setAttribute('role', 'region');
+    wrapper.setAttribute('aria-label', `${label || pageHeading} — table ${index + 1}`);
+    table.parentNode?.insertBefore(wrapper, table);
+    wrapper.appendChild(table);
+  });
+
+  // Give Expressive Code's focusable regions unique accessible names.
+  // Expressive Code enhances blocks after module scripts run, so re-apply on load and shortly after.
+  const labelCodeRegions = () => {
+    const codeRegions = Array.from(document.querySelectorAll<HTMLElement>('pre[role="region"]'));
+    codeRegions.forEach((pre, index) => {
+      const rawLang = (pre.getAttribute('data-language') || 'code').replace(/^language-/, '');
+      const language = rawLang === 'json' ? 'JSON' : rawLang === 'bash' || rawLang === 'sh' ? 'Shell' : rawLang === 'js' || rawLang === 'ts' ? rawLang.toUpperCase() : rawLang.charAt(0).toUpperCase() + rawLang.slice(1);
+      pre.setAttribute('aria-label', `${language} code example ${index + 1}`);
+    });
+  };
+  labelCodeRegions();
+  window.addEventListener('load', labelCodeRegions);
+  window.setTimeout(labelCodeRegions, 500);
+
+  // Mermaid diagrams: title + description per route, then render.
+  const mermaidBlocks = Array.from(document.querySelectorAll('.expressive-code')).filter((block) =>
+    block.querySelector('pre[data-language="mermaid"]')
+  );
+
+  if (mermaidBlocks.length) {
+    const routeKey = (() => {
+      const match = window.location.pathname.match(/\/docs\/(.+?)\/?$/);
+      return match ? match[1].replace(/\/index$/, '') : '';
+    })();
+    const altFor = (index: number): DiagramAlt => {
+      const list = mermaidAlt[routeKey] || [];
+      return list[index] || { title: `Diagram ${index + 1}`, description: 'Diagram illustrating the surrounding documentation section.' };
+    };
+
+    let mermaidLoader: Promise<any> | null = null;
+    let rendering = false;
+
+    const loadMermaid = () => {
+      if (!mermaidLoader) mermaidLoader = import('mermaid').then((mod) => mod.default);
+      return mermaidLoader;
+    };
+
+    const applyDiagramLabels = (holders: HTMLElement[]) => {
+      for (const holder of holders) {
+        const index = Number(holder.dataset.diagramIndex || '0');
+        const alt = altFor(index);
+        holder.setAttribute('role', 'group');
+        holder.setAttribute('aria-label', `Diagram: ${alt.title}`);
+        const svg = holder.querySelector('svg');
+        if (!svg) continue;
+        svg.setAttribute('role', 'img');
+        svg.setAttribute('aria-label', alt.description);
+        let title = svg.querySelector('title');
+        if (!title) {
+          title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+          svg.insertBefore(title, svg.firstChild);
+        }
+        title.textContent = alt.title;
+      }
+    };
+
+    const renderDiagrams = async () => {
+      if (rendering) return;
+      rendering = true;
+      try {
+        const mermaid = await loadMermaid();
+        const dark = document.documentElement.dataset.theme === 'dark';
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          theme: dark ? 'dark' : 'neutral',
+          themeVariables: { fontFamily: '"Public Sans", "Helvetica Neue", Arial, sans-serif' },
+        });
+        const holders: HTMLElement[] = [];
+        mermaidBlocks.forEach((block, index) => {
+          const pre = block.querySelector('pre[data-language="mermaid"]');
+          if (!pre) return;
+          const lines = Array.from(pre.querySelectorAll('.ec-line')).map((line) => line.textContent ?? '');
+          const source = lines.join('\n');
+          let holder = block.nextElementSibling as HTMLElement | null;
+          if (!holder || !holder.classList.contains('mermaid-diagram')) {
+            holder = document.createElement('div');
+            holder.className = 'mermaid-diagram';
+            block.insertAdjacentElement('afterend', holder);
+          }
+          holder.dataset.diagramIndex = String(index);
+          holder.textContent = source;
+          holder.removeAttribute('data-processed');
+          block.classList.add('mermaid-source-hidden');
+          holders.push(holder);
+        });
+        await mermaid.run({ nodes: holders });
+        applyDiagramLabels(holders);
+      } catch (error) {
+        for (const block of mermaidBlocks) {
+          block.classList.remove('mermaid-source-hidden');
+          const holder = block.nextElementSibling;
+          if (holder && holder.classList.contains('mermaid-diagram')) holder.remove();
+        }
+        console.warn('Mermaid rendering skipped:', error);
+      } finally {
+        rendering = false;
+      }
+    };
+
+    renderDiagrams();
+
+    let themeTimer: number | undefined;
+    const observer = new MutationObserver(() => {
+      window.clearTimeout(themeTimer);
+      themeTimer = window.setTimeout(() => renderDiagrams(), 120);
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+</script>
