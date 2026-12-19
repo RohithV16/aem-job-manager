@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fixed — Trigger job page hardening
+
+- Hardened the Trigger job form: blank numeric values are rejected instead of submitting `0`,
+  validation errors are attached to the right field with `aria-invalid`/`aria-describedby` and no
+  longer mark the pristine reason invalid, template loading locks parameter edits until it finishes,
+  the read-only refusal appears once, and cards now have consistent spacing, heading hierarchy,
+  wrap-safe long identifiers, focus restoration after Replace/Remove, and a mobile row layout with
+  44 px touch targets and 16 px controls on coarse pointers.
+- Refreshed the mock Jobs and Audit visual baselines to match the current console navigation and
+  table controls.
+
 ### Changed — event-driven quarantine, reliability and local tooling
 
 - Replaced the 60-second quarantine sampler task with an event-driven

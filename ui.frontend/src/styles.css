@@ -1004,7 +1004,12 @@ html:has(.ajm-shell--dark) .ajm-portal {
   padding: 0;
 }
 
-.ajm-icon-button:hover {
+.ajm-icon-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ajm-icon-button:hover:not(:disabled) {
   background: var(--ajm-surface-2);
   color: var(--ajm-text);
 }
@@ -5146,6 +5151,7 @@ html:has(.ajm-shell--dark) .ajm-portal select {
 
   .ajm-chip,
   .ajm-button,
+  .ajm-link,
   .ajm-field select,
   .ajm-field input,
   .ajm-field--button {
@@ -5369,38 +5375,145 @@ html:has(.ajm-shell--dark) .ajm-portal select {
   gap: 16px;
   min-width: 0;
 }
+/* Cards own one vertical rhythm: previously only headings carried a margin, so the select,
+   template prompt, Job id field and help text collapsed against each other. */
+.ajm-trigger .ajm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ajm-trigger .ajm-card > h2 {
+  margin-bottom: 0;
+}
+.ajm-trigger .ajm-card > button {
+  align-self: flex-start;
+}
+.ajm-trigger__template {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--ajm-border);
+}
+.ajm-trigger__template h3 {
+  margin: 0;
+  font-size: var(--ajm-fs-sm);
+  font-weight: 600;
+  line-height: 1.25;
+}
 .ajm-trigger__template-load {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px;
-  margin-bottom: 8px;
+  min-width: 0;
+}
+.ajm-trigger__template-load .ajm-field {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 360px;
+}
+.ajm-trigger__loaded {
+  min-width: 0;
+  padding-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+.ajm-trigger__prefill-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.ajm-trigger__prefill-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 .ajm-trigger__rows {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 0;
 }
 .ajm-trigger__row {
   display: grid;
   grid-template-columns: minmax(140px, 1fr) 130px minmax(180px, 2fr) auto;
+  grid-template-areas: "name type value remove";
   gap: 8px;
   align-items: end;
+  min-width: 0;
+}
+.ajm-trigger__name {
+  grid-area: name;
+  min-width: 0;
+}
+.ajm-trigger__type {
+  grid-area: type;
+  min-width: 0;
+}
+.ajm-trigger__value {
+  grid-area: value;
+  min-width: 0;
+}
+.ajm-trigger__remove {
+  grid-area: remove;
+}
+.ajm-trigger__protected {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--ajm-control-h);
+  min-width: 0;
+}
+.ajm-trigger__protected-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--ajm-fs-sm);
+  line-height: 1.3;
+}
+.ajm-trigger__protected .ajm-link {
+  flex: none;
 }
 .ajm-trigger__row-error {
   grid-column: 1 / -1;
+  margin: 0;
 }
-.ajm-trigger__prefill-prompt {
-  display: block;
-  margin-top: 4px;
+.ajm-trigger__reason-label {
+  font-size: var(--ajm-fs-xs);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.ajm-trigger input[aria-invalid='true'],
+.ajm-trigger select[aria-invalid='true'],
+.ajm-trigger textarea[aria-invalid='true'] {
+  border-color: var(--ajm-danger);
 }
 @media (max-width: 720px) {
   .ajm-trigger__row {
-    grid-template-columns: 1fr 110px auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name remove"
+      "type type"
+      "value value";
   }
-  .ajm-trigger__row .ajm-field:nth-child(3) {
-    grid-column: 1 / -1;
+  .ajm-trigger__type {
+    max-width: 160px;
+  }
+  .ajm-trigger__template-load .ajm-field {
+    max-width: none;
+  }
+}
+/* iOS Safari zooms any focused input below 16 px, which breaks the form layout; route touch
+   pointers to the platform's safe floor while keeping desktop density on the token ramp. */
+@media (pointer: coarse) {
+  .ajm-trigger input,
+  .ajm-trigger select,
+  .ajm-trigger textarea {
+    font-size: 16px;
   }
 }
 

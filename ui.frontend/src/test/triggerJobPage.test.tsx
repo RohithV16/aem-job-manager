@@ -106,13 +106,13 @@ describe('the Trigger job page (#13)', () => {
   it('says why a viewer or frozen console cannot trigger and disables the whole form', () => {
     const viewer = { ...adminCaps, role: 'viewer' as const };
     const { unmount } = renderPage({ capabilities: viewer });
-    expect(screen.getAllByText('Triggering a job requires the operator role.').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Triggering a job requires the operator role.')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Trigger job now' })).toBeDisabled();
     expect(document.querySelector('fieldset.ajm-trigger__body')).toBeDisabled();
     unmount();
 
     renderPage({ capabilities: { ...adminCaps, writable: false, readOnlyMode: true } });
-    expect(screen.getAllByText(/console is in read-only mode, so a job cannot be triggered/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/console is in read-only mode, so a job cannot be triggered/)).toHaveLength(1);
     expect(document.querySelector('fieldset.ajm-trigger__body')).toBeDisabled();
   });
 
@@ -142,7 +142,7 @@ describe('the Trigger job page (#13)', () => {
     expect(screen.getByLabelText('Parameter value delayMs')).toHaveValue('5000');
     expect((screen.getByLabelText('Parameter value enabled') as HTMLSelectElement).value).toBe('true');
     expect(screen.getByText('[REDACTED — kept from the template]')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Replace' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Replace parameter apiToken' })).toBeInTheDocument();
   });
 
   it('reports a template load failure without clearing the form', async () => {
@@ -266,18 +266,26 @@ describe('the Trigger job page (#13)', () => {
     fireEvent.change(topicSelect(), { target: { value: 'com/acme/import' } });
     await screen.findByText('No successful job on this topic yet — enter parameters manually.');
 
-    // Blank row -> name is required.
+    // Blank row -> name is required, and the error is attached to the Name input (not Value).
     fireEvent.click(screen.getByRole('button', { name: /Add parameter/ }));
     expect(screen.getByText('Give the parameter a name.')).toBeInTheDocument();
     expect(submitButton()).toBeDisabled();
+    const blankName = nameInputs()[0] as HTMLInputElement;
+    expect(blankName).toHaveAttribute('aria-invalid', 'true');
+    const nameErrorId = blankName.getAttribute('aria-describedby');
+    expect(nameErrorId).toBeTruthy();
+    expect(document.getElementById(nameErrorId as string)).toHaveTextContent('Give the parameter a name.');
+    expect(valueInputs()[0].getAttribute('aria-invalid')).toBeNull();
 
     // a.) a platform-owned key is refused
     fireEvent.change(nameInputs()[0], { target: { value: 'jcr:uuid' } });
     expect(screen.getByText('Platform-owned names cannot be set.')).toBeInTheDocument();
 
-    // d.) number type must accept a number
+    // d.) number type must accept a number, and an empty numeric value is not silently 0
     fireEvent.change(nameInputs()[0], { target: { value: 'retries' } });
     fireEvent.change(screen.getByLabelText(/Parameter type retries/), { target: { value: 'number' } });
+    expect(screen.getByText('Enter a number.')).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Parameter value retries'), { target: { value: 'many' } });
     expect(screen.getByText('Not a number.')).toBeInTheDocument();
     expect(submitButton()).toBeDisabled();
@@ -316,9 +324,11 @@ describe('the Trigger job page (#13)', () => {
     fireEvent.change(topicSelect(), { target: { value: 'com/acme/import' } });
     await screen.findByLabelText('Parameter value demo');
 
-    // Replace the redacted value with an explicit operator value.
-    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
-    fireEvent.change(screen.getByLabelText('Parameter value apiToken'), { target: { value: 'operator-new-token' } });
+    // Replace the redacted value with an explicit operator value, and focus the revealed input.
+    fireEvent.click(screen.getByRole('button', { name: 'Replace parameter apiToken' }));
+    const apiToken = screen.getByLabelText('Parameter value apiToken');
+    expect(apiToken).toHaveFocus();
+    fireEvent.change(apiToken, { target: { value: 'operator-new-token' } });
 
     // Remove the boolean template row: the removal travels as a removeKey.
     fireEvent.click(screen.getByRole('button', { name: 'Remove parameter enabled' }));
@@ -352,6 +362,7 @@ describe('the Trigger job page (#13)', () => {
     fireEvent.change(valueInputs()[0], { target: { value: '/content/x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Remove parameter path' }));
     expect(screen.getByText(/No parameters yet/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Add parameter/ })).toHaveFocus();
 
     fireEvent.click(screen.getByRole('button', { name: /Add parameter/ }));
     fireEvent.change(nameInputs()[0], { target: { value: 'path' } });
@@ -461,9 +472,11 @@ describe('the Trigger job page (#13)', () => {
     fireEvent.change(screen.getByLabelText(/Why is this job being triggered/), { target: { value: 'incident' } });
     expect(submitButton()).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Loading…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Add parameter/ })).toBeDisabled();
 
     resolveTemplate(template());
     expect(await screen.findByLabelText('Parameter value demo')).toHaveValue('real');
+    expect(screen.getByRole('button', { name: /Add parameter/ })).toBeEnabled();
     expect(submitButton()).toBeEnabled();
   });
 
@@ -561,7 +574,7 @@ describe('the Trigger job page (#13)', () => {
 
     // Replacing the truncated row makes it editable; untouched hidden/truncated rows stay out
     // of the submission entirely (merged server-side from the raw template payload).
-    fireEvent.click(screen.getAllByRole('button', { name: 'Replace' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /Replace parameter/ })[0]);
     const big = screen.getByLabelText('Parameter value big');
     expect(big).toBeEnabled();
     fireEvent.change(big, { target: { value: 'full-value' } });
@@ -583,6 +596,10 @@ describe('the Trigger job page (#13)', () => {
     await screen.findByText(/No successful job/);
 
     const reason = screen.getByLabelText(/Why is this job being triggered/) as HTMLTextAreaElement;
+    expect(reason).toHaveAttribute('aria-invalid', 'false');
+    expect(reason).toHaveAttribute('aria-describedby', 'ajm-trigger-reason-hint');
+    expect(document.getElementById('ajm-trigger-reason-hint'))
+      .toHaveTextContent('At least 3 characters. Recorded in the audit trail.');
     fireEvent.change(reason, { target: { value: 'ab' } });
     expect(reason).toHaveAttribute('aria-invalid', 'true');
     expect(submitButton()).toBeDisabled();
