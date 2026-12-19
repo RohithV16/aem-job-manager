@@ -88,7 +88,7 @@
         <maven.enforcer.version>3.7.0</maven.enforcer.version>
         <maven.release.version>3.3.1</maven.release.version>
         <maven.help.version>3.5.2</maven.help.version>
-        <versions.maven.version>2.25.2</versions.maven.version>
+        <versions.maven.version>2.26.0</versions.maven.version>
         <sonar.maven.version>5.7.0.6970</sonar.maven.version>
         <jacoco.version>0.8.16</jacoco.version>
         <bnd.version>7.5.0</bnd.version>
