@@ -37,7 +37,6 @@ class JobActionPolicyTest {
         when(settings.allowRetry()).thenReturn(true);
         when(settings.allowRemove()).thenReturn(true);
         when(settings.allowRequeue()).thenReturn(true);
-        when(settings.allowSchedule()).thenReturn(true);
         when(settings.allowOotbOperations()).thenReturn(true);
         return settings;
     }
@@ -75,7 +74,7 @@ class JobActionPolicyTest {
         Map<JobActionPolicy.Action, JobActionPolicy.Decision> decisions =
                 JobActionPolicy.decide(active, caps("admin", false), catalog(true), settings());
 
-        assertEquals(5, decisions.size(), "the matrix answers for every action, including SCHEDULE");
+        assertEquals(4, decisions.size(), "the matrix answers for every action");
         assertEquals(JobActionPolicy.OK, decisions.get(JobActionPolicy.Action.STOP).reason());
         assertTrue(decisions.get(JobActionPolicy.Action.STOP).allowed());
     }
@@ -208,7 +207,7 @@ class JobActionPolicyTest {
         assertEquals(JobActionPolicy.STATE_NOT_STOPPABLE, dto.blockedReasons().get("RETRY"));
         assertEquals(JobActionPolicy.TERMINAL, dto.blockedReasons().get("REMOVE"));
         assertEquals(JobActionPolicy.TERMINAL, dto.blockedReasons().get("REQUEUE"));
-        assertEquals(4, dto.blockedReasons().size(), "only blocked actions get a reason");
+        assertEquals(3, dto.blockedReasons().size(), "only blocked actions get a reason");
     }
 
     @Test
@@ -217,7 +216,7 @@ class JobActionPolicyTest {
         JobDtos.Job dto = JobMapper.toDto(stopped, catalog(true), false, caps("admin", true), settings());
 
         assertTrue(dto.allowedActions().isEmpty());
-        assertEquals(5, dto.blockedReasons().size());
+        assertEquals(4, dto.blockedReasons().size());
         assertTrue(dto.blockedReasons().values().stream()
                 .allMatch(JobActionPolicy.READ_ONLY::equals), "every write action reads READ_ONLY");
         assertFalse(dto.stoppable() || dto.retryable() || dto.removable() || dto.requeueable(),
@@ -312,6 +311,6 @@ class JobActionPolicyTest {
 
         assertTrue(dto.allowedActions().isEmpty());
         assertEquals(JobActionPolicy.TOPIC_NOT_PERMITTED, dto.blockedReasons().get("STOP"));
-        assertEquals(5, dto.blockedReasons().size());
+        assertEquals(4, dto.blockedReasons().size());
     }
 }

@@ -21,6 +21,37 @@ CSRF validation.
 React 19 + TypeScript bundled into one AEM client library, fronted by an OSGi bundle that talks to
 the Sling `JobManager`.
 
+## Quick Install Script
+
+For developers who want to quickly install the latest AEM Job Manager package from GitHub without
+using Maven, a bash script is provided.
+
+### Single-command install
+
+```bash
+curl -sSL https://raw.githubusercontent.com/rohithv16/aem-job-manager/main/scripts/install-job-manager-package.sh | bash
+```
+
+Or run it from a clone:
+
+```bash
+./scripts/install-job-manager-package.sh
+```
+
+The script resolves the latest GitHub release tag (or accepts `-v 1.1.0` / `-v v1.1.0` for a
+specific release), downloads `aem-job-manager.all-<version>.zip` into an OS temp directory
+(`TMPDIR` on macOS/Linux, or `TEMP`/`TMP` through `cygpath` on Windows Git Bash), installs it into
+the local AEM instance, and deletes the downloaded package when the script exits, whether
+installation succeeds or fails. It installs and verifies the new release first, then removes
+superseded package records and their installed core bundle jars and embedded UI packages —
+including older `SNAPSHOT` builds — so only the target release remains installed and a failed
+install leaves the old version in place. Running it again for an already-installed release only
+cleans up older versions; pass `-f` / `--force` to reinstall it. Defaults to
+`http://localhost:4502` with `admin:admin`.
+
+Options: `-p` / `--port PORT`, `-v` / `--version VERSION`, `-f` / `--force`, `-h` / `--help`.
+Requires `bash`, `curl`, and `python3`.
+
 ## Install and configure
 
 1. Upload `aem-job-manager.all-<version>.zip` from

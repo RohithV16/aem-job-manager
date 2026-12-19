@@ -9,7 +9,7 @@ final class ConsoleMetricsLabels {
 
     static final List<String> OPERATIONS = List.of(
             "meta", "health", "stats", "audit", "list", "detail", "action", "elevation",
-            "quarantine", "scheduled", "queue", "diagnostics", "metrics", "export", "other");
+            "quarantine", "queue", "diagnostics", "metrics", "export", "other");
     static final List<String> OUTCOMES = List.of(
             "success", "denied", "client_error", "error", ConsoleMetrics.UNKNOWN);
     static final List<String> TIERS = List.of("author", "publish", ConsoleMetrics.UNKNOWN);

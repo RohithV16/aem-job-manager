@@ -14,8 +14,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F2.1/F2.2/F2.6: re-running a succeeded job needs its own switch, a suspended queue blocks
- * requeue, and SCHEDULE follows the same state rules as a clone.
+ * F2.1/F2.2: re-running a succeeded job needs its own switch, and a suspended queue blocks
+ * requeue.
  */
 class JobActionPolicyPhase2Test {
 
@@ -32,7 +32,6 @@ class JobActionPolicyPhase2Test {
         when(settings.allowRetry()).thenReturn(true);
         when(settings.allowRemove()).thenReturn(true);
         when(settings.allowRequeue()).thenReturn(true);
-        when(settings.allowSchedule()).thenReturn(true);
         when(settings.allowOotbOperations()).thenReturn(true);
         return settings;
     }
@@ -79,34 +78,11 @@ class JobActionPolicyPhase2Test {
     }
 
     @Test
-    void aSuspendedQueueBlocksRequeueButNotSchedule() {
+    void aSuspendedQueueBlocksRequeue() {
         Job failed = job(Job.JobState.ERROR);
 
         assertEquals(JobActionPolicy.QUEUE_SUSPENDED, JobActionPolicy.decide(
                 JobActionPolicy.Action.REQUEUE, failed, operator(), catalog(), settings(), true).reason());
-        assertTrue(JobActionPolicy.decide(JobActionPolicy.Action.SCHEDULE, failed, operator(),
-                catalog(), settings(), true).allowed(),
-                "scheduling is a later announcement; it is not blocked by today's queue state");
     }
 
-    @Test
-    void scheduleNeedsAFinishedJobAndTheSameRoleAsRequeue() {
-        assertEquals(JobActionPolicy.TERMINAL, JobActionPolicy.decide(JobActionPolicy.Action.SCHEDULE,
-                job(Job.JobState.ACTIVE), operator(), catalog(), settings(), false).reason());
-        assertEquals(JobActionPolicy.ROLE_TOO_LOW, JobActionPolicy.decide(JobActionPolicy.Action.SCHEDULE,
-                job(Job.JobState.ERROR),
-                new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false,
-                        false, true),
-                catalog(), settings(), false).reason());
-    }
-
-    @Test
-    void scheduleIsDisabledByItsOwnSwitch() {
-        JobManagerSettings settings = settings();
-        when(settings.allowSchedule()).thenReturn(false);
-
-        assertEquals(JobActionPolicy.ACTION_DISABLED, JobActionPolicy.decide(
-                JobActionPolicy.Action.SCHEDULE, job(Job.JobState.ERROR), operator(), catalog(),
-                settings, false).reason());
-    }
 }

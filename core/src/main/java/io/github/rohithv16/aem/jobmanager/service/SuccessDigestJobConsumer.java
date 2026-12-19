@@ -77,7 +77,7 @@ public class SuccessDigestJobConsumer implements JobConsumer {
         }
         long queryStart = System.currentTimeMillis();
         long cursor = cursor(queryStart);
-        List<Job> fresh = freshJobs(querySuccessfulJobs(), cursor, queryStart);
+        List<Job> fresh = freshJobs(querySuccessfulJobs(cursor), cursor, queryStart);
         fresh.sort(Comparator.comparingLong(SuccessDigestJobConsumer::finishedMillis));
         if (capJobs(fresh)) {
             // The query returns newest first, so keep the newest ceiling jobs and advance the
@@ -102,19 +102,30 @@ public class SuccessDigestJobConsumer implements JobConsumer {
         return settings.relayEnabled() && settings.relayNotifySuccesses();
     }
 
-    private Collection<Job> querySuccessfulJobs() {
+    private Collection<Job> querySuccessfulJobs(long cursor) {
         int maxQuery = MAX_QUERY_LIMIT + 1;
         int limit = INITIAL_QUERY_LIMIT;
         Collection<Job> found;
         while (true) {
             found = jobManager.findJobs(JobManager.QueryType.SUCCEEDED, null,
                     limit, (Map<String, Object>[]) null);
-            if (found == null || found.size() < limit || limit >= maxQuery) {
+            if (found == null || found.size() < limit || limit >= maxQuery
+                    || reachesCursor(found, cursor)) {
                 break;
             }
             limit = Math.min(maxQuery, limit * 2);
         }
         return found;
+    }
+
+    /** The history is newest-first, so once any returned row is at/before the cursor no more is needed. */
+    private static boolean reachesCursor(Collection<Job> found, long cursor) {
+        for (Job job : found) {
+            if (job != null && finishedMillis(job) <= cursor) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private List<Job> freshJobs(Collection<Job> found, long cursor, long queryStart) {

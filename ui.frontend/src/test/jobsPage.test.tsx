@@ -250,7 +250,7 @@ describe('the confirm dialog', () => {
 
     const dialog = await screen.findByRole('dialog', { name: /^Retry “Payments Import 1” ·/ });
     await waitFor(() => expect(within(dialog).getByText(/1 job will be retried/)).toBeInTheDocument());
-    expect(planAction).toHaveBeenCalledWith('RETRY', ['job-1'], undefined);
+    expect(planAction).toHaveBeenCalledWith('RETRY', ['job-1']);
   });
 
   it('will not submit without a reason of the server’s minimum length', async () => {
@@ -276,7 +276,7 @@ describe('the confirm dialog', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }));
 
     await waitFor(() => expect(postAction).toHaveBeenCalledWith(
-      'RETRY', ['job-1'], 'vendor incident', undefined, { requestId: 'req-bulk' },
+      'RETRY', ['job-1'], 'vendor incident', { requestId: 'req-bulk' },
     ));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
@@ -436,11 +436,22 @@ describe('the list header', () => {
   it('prints how old the list is and counts down to the next refresh', async () => {
     // F21: "is this view live?" was only answerable from the refresh icon's tooltip.
     jobsMock.mockResolvedValue(listResponse({
+      summary: { ...summary, active: 0, queued: 0 },
       generatedAt: new Date(Date.now() - 10_000).toISOString(),
     }));
     renderPage({ autoRefresh: 30 });
     await ready();
     expect(await screen.findByText(/refresh in (19|20)s/)).toBeInTheDocument();
+  });
+
+  it('counts down on the faster cadence while work is in flight', async () => {
+    jobsMock.mockResolvedValue(listResponse({
+      summary: { ...summary, active: 1, queued: 0 },
+      generatedAt: new Date().toISOString(),
+    }));
+    renderPage({ autoRefresh: 30 });
+    await ready();
+    expect(await screen.findByText(/refresh in (4|5)s/)).toHaveAttribute('data-liveness', 'fresh');
   });
 
   it('keeps the line in place when auto-refresh is off, and says so', async () => {

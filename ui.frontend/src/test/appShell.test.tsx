@@ -19,7 +19,7 @@ vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClient
 
 import {
   ApiError, deleteSharedView, fetchAudit, fetchHealth, fetchJob, fetchJobs, fetchMeta, fetchQueue, fetchQuarantine,
-  fetchScheduled, fetchStats, fetchTriggerTemplate, grantElevation, listSharedViews, revokeElevation, saveSharedView,
+  fetchStats, fetchTriggerTemplate, grantElevation, listSharedViews, revokeElevation, saveSharedView,
 } from '../api/client';
 import { TIMEZONE_KEY } from '../lib/timezone';
 
@@ -102,7 +102,6 @@ beforeEach(() => {
   vi.mocked(fetchHealth).mockResolvedValue(health);
   vi.mocked(fetchAudit).mockResolvedValue({ records: [], total: 0, truncated: false });
   vi.mocked(fetchQueue).mockResolvedValue({ queues: [], sloState: 'NO_DATA' } as unknown as QueueBoard);
-  vi.mocked(fetchScheduled).mockResolvedValue({ items: [], total: 0, canCancel: true, note: '' } as never);
   vi.mocked(fetchQuarantine).mockResolvedValue({ records: [], total: 0, fingerprints: [] } as never);
   vi.mocked(grantElevation).mockResolvedValue({ changed: true, expiresAt: '2026-12-11T10:00:00Z' } as never);
   vi.mocked(revokeElevation).mockResolvedValue({ changed: true } as never);

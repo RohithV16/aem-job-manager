@@ -1,7 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InfiniteData } from '@tanstack/react-query';
 import {
-  cancelSchedule,
   fetchAudit,
   fetchDiagnostics,
   fetchHealth,
@@ -10,7 +9,6 @@ import {
   fetchMeta,
   fetchQuarantine,
   fetchQueue,
-  fetchScheduled,
   fetchStats,
   planAction,
   postAction,
@@ -18,7 +16,7 @@ import {
   redrive,
   resolveJobWindow,
   triggerJob,
-  REQUEST_TIMEOUT_MS,
+  withRequestTimeout,
   type AuditParams,
   type JobQueryParams,
 } from './api/client';
@@ -82,38 +80,8 @@ export function useDiagnostics(enabled: boolean) {
   });
 }
 
-/** Bound one poll request so a fetch that never settles cannot hold the poll lock forever. */
-function withPollTimeout<T>(
-  task: (signal: AbortSignal) => Promise<T>,
-  parentSignal?: AbortSignal,
-): Promise<T> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onParentAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    onParentAbort = () => {
-      controller.abort(parentSignal?.reason);
-      const error = new Error('The poll was aborted.');
-      error.name = 'AbortError';
-      reject(error);
-    };
-    if (parentSignal?.aborted) {
-      onParentAbort();
-    } else {
-      parentSignal?.addEventListener('abort', onParentAbort, { once: true });
-    }
-  });
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error('The poll timed out.'));
-    }, REQUEST_TIMEOUT_MS);
-  });
-  return Promise.race([task(controller.signal), timeout, aborted]).finally(() => {
-    if (timer !== undefined) clearTimeout(timer);
-    if (parentSignal && onParentAbort) parentSignal.removeEventListener('abort', onParentAbort);
-  });
-}
+/** Shares the API client's timeout/abort implementation so poll and request timers cannot drift. */
+const withPollTimeout = withRequestTimeout;
 
 export interface CursorReset {
   /** Which fetch the server refused: the head poll, or a page the operator had loaded. */
@@ -192,17 +160,40 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
   const pollRef = useRef<Promise<unknown> | null>(null);
   /** Rotates which deeper page is refreshed, so the cost per tick stays bounded. */
   const pollTick = useRef(0);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  /** Lets a busy/pages change adjust cadence without tearing down the loop or its backoff state. */
+  const rescheduleRef = useRef<() => void>(() => undefined);
   useEffect(() => {
-    if (autoRefresh <= 0 || pages.length === 0) return undefined;
-    const intervalMs = (busy > 0 ? Math.min(autoRefresh, 5) : autoRefresh) * 1000;
+    if (autoRefresh <= 0) return undefined;
+    const intervalMs = () => (busyRef.current > 0 ? Math.min(autoRefresh, 5) : autoRefresh) * 1000;
     let failures = 0;
     let nextAttempt = 0;
+    let timer: number | undefined;
+    let stopped = false;
     const lifetime = new AbortController();
+    const schedule = (delay: number) => {
+      if (stopped) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(tick, delay);
+    };
     const tick = () => {
-      if (document.hidden || pollRef.current !== null) return;
-      if (Date.now() < nextAttempt) return;
+      timer = undefined;
+      if (stopped) return;
+      const scheduleNext = () => schedule(intervalMs());
+      if (document.hidden || pollRef.current !== null) {
+        scheduleNext();
+        return;
+      }
+      if (Date.now() < nextAttempt) {
+        scheduleNext();
+        return;
+      }
       const old = queryClient.getQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey);
-      if (!old?.pages.length) return;
+      if (!old?.pages.length) {
+        scheduleNext();
+        return;
+      }
       const pageParams = old.pageParams;
       const pageCount = old.pages.length;
       // Page 0 every tick; one deeper page per tick, wrapping. With N pages open each tick is at
@@ -239,24 +230,36 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
           // A failed poll backs off (3 s, 6 s, 12 s … up to a minute) instead of retrying on the
           // next tick with the same broken connection.
           failures += 1;
-          nextAttempt = Date.now() + Math.min(60_000, 3 * 2 ** (failures - 1));
+          nextAttempt = Date.now() + Math.min(60_000, 3_000 * 2 ** (failures - 1));
         })
         .finally(() => {
           if (pollRef.current === request) pollRef.current = null;
         });
       pollRef.current = request;
+      scheduleNext();
     };
-    const timer = window.setInterval(tick, intervalMs);
+    rescheduleRef.current = () => {
+      if (timer !== undefined) schedule(intervalMs());
+    };
+    schedule(intervalMs());
     return () => {
-      window.clearInterval(timer);
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
       // An effect teardown (filter change, cadence change, unmount) must abort the in-flight poll
       // instead of leaving it to mutate a query (or React state) after its owner is gone.
       lifetime.abort();
       pollRef.current = null;
+      rescheduleRef.current = () => undefined;
     };
     // `params` is a memoised object in the caller; the key already tracks its contents.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoRefresh, busy, queryClient, queryKey, pages.length]);
+  }, [autoRefresh, queryClient, queryKey]);
+
+  // A busy flip or a newly loaded page changes the cadence, not the failure/backoff state or the
+  // in-flight request.
+  useEffect(() => {
+    rescheduleRef.current();
+  }, [busy, pages.length]);
 
   // M9: a next-page fetch that the server refused appended a head-anchored page after pages 1..n.
   // Reset to page 1 so the list matches the banner instead of half-doing it.
@@ -376,19 +379,24 @@ export interface PinnedJobView extends PinEntry {
 
 /**
  * Live state for every pin (#10), sharing the detail query key so a pin and its open detail
- * are the same cache entry. Polling mirrors `useJob` exactly (4s while non-terminal, off when
- * the tab is hidden or auto-refresh is off) — the cap in `lib/pins` bounds the fan-out.
+ * are the same cache entry. Polling mirrors `useJob` at a slower cadence (10s while non-terminal,
+ * off when the tab is hidden, auto-refresh is off, or the session has expired) — the cap in
+ * `lib/pins` bounds the fan-out.
  */
-export function usePinnedJobs(pins: readonly PinEntry[], autoRefresh = 0): PinnedJobView[] {
+export function usePinnedJobs(
+  pins: readonly PinEntry[],
+  autoRefresh = 0,
+  sessionExpired = false,
+): PinnedJobView[] {
   const results = useQueries({
     queries: pins.map((pin) => ({
       queryKey: ['job', pin.id],
       queryFn: () => fetchJob(pin.id),
       refetchInterval: (query: { state: { data?: Job } }) => {
-        if (autoRefresh <= 0 || document.hidden) return false;
+        if (sessionExpired || autoRefresh <= 0 || document.hidden) return false;
         const job = query.state.data;
         if (!job || job.terminal) return false;
-        return 4_000;
+        return 10_000;
       },
       refetchIntervalInBackground: false,
     })),
@@ -430,9 +438,9 @@ export function useAudit(params: AuditParams, enabled: boolean) {
 export function useJobAction() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ action, jobIds, reason, at, requestId }: {
-      action: string; jobIds: string[]; reason: string; at?: string; requestId?: string;
-    }) => postAction(action, jobIds, reason, at, { requestId }),
+    mutationFn: ({ action, jobIds, reason, requestId }: {
+      action: string; jobIds: string[]; reason: string; requestId?: string;
+    }) => postAction(action, jobIds, reason, { requestId }),
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: ['jobs'] });
       void queryClient.invalidateQueries({ queryKey: ['stats'] });
@@ -445,8 +453,8 @@ export function useJobAction() {
 /** F1.5: the dry-run plan for the dialog, evaluated by the server's policy matrix. */
 export function useJobPlan() {
   return useMutation({
-    mutationFn: ({ action, jobIds, at }: { action: string; jobIds: string[]; at?: string }) =>
-      planAction(action, jobIds, at),
+    mutationFn: ({ action, jobIds }: { action: string; jobIds: string[] }) =>
+      planAction(action, jobIds),
   });
 }
 
@@ -455,27 +463,6 @@ export function usePurgeAudit() {
   return useMutation({
     mutationFn: () => purgeAudit(),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['audit'] });
-    },
-  });
-}
-
-export function useScheduled(enabled: boolean) {
-  return useQuery({
-    queryKey: ['scheduled'],
-    queryFn: fetchScheduled,
-    enabled,
-    refetchInterval: enabled ? 30_000 : false,
-  });
-}
-
-export function useCancelSchedule() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, topic, reason }: { id?: string; topic?: string; reason: string }) =>
-      cancelSchedule(id, topic, reason),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['scheduled'] });
       void queryClient.invalidateQueries({ queryKey: ['audit'] });
     },
   });

@@ -73,11 +73,9 @@ class JobControlServiceImplErrorPathsTest {
         when(settings.allowRetry()).thenReturn(true);
         when(settings.allowRemove()).thenReturn(true);
         when(settings.allowRequeue()).thenReturn(true);
-        when(settings.allowSchedule()).thenReturn(true);
         when(settings.allowOotbOperations()).thenReturn(true);
         when(settings.requireReason()).thenReturn(false);
         when(settings.minReasonLength()).thenReturn(3);
-        when(settings.scheduleHorizonDays()).thenReturn(30);
         when(catalog.isHidden(any())).thenReturn(false);
         when(catalog.isCustom(anyString())).thenReturn(true);
         when(audit.append(any())).thenAnswer(invocation -> {
@@ -362,16 +360,6 @@ class JobControlServiceImplErrorPathsTest {
     // --- request validation ----------------------------------------------------------------------
 
     @Test
-    void aScheduleWithAWhitespaceOnlyTimestampIsABadRequest() {
-        ApiException failure = assertThrows(ApiException.class, () -> service.execute(
-                new JobDtos.ActionRequest("SCHEDULE", List.of(JOB_ID), "a reason", false, null, "   "),
-                admin(), context()));
-
-        assertEquals("BAD_REQUEST", failure.code());
-        assertTrue(failure.getMessage().contains("at"), failure.getMessage());
-    }
-
-    @Test
     void anItemAnEarlierAttemptAppliedIsReportedAsAppliedWithoutExecutingItAgain() {
         store.applied.add(JOB_ID);
         Job failed = job(JOB_ID, Job.JobState.ERROR);
@@ -402,7 +390,7 @@ class JobControlServiceImplErrorPathsTest {
         set("queueInspector", broken);
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
-        when(lineage.cloneOf(any())).thenReturn(null);
+        when(lineage.cloneOfFresh(any())).thenReturn(null);
     }
 
     @SuppressWarnings("unchecked")
@@ -413,11 +401,11 @@ class JobControlServiceImplErrorPathsTest {
     }
 
     private static JobDtos.ActionRequest request(String action, List<String> ids) {
-        return new JobDtos.ActionRequest(action, ids, "a reason", false, null, null);
+        return new JobDtos.ActionRequest(action, ids, "a reason", false, null);
     }
 
     private static JobDtos.ActionRequest request(String action, List<String> ids, String requestId) {
-        return new JobDtos.ActionRequest(action, ids, "a reason", false, requestId, null);
+        return new JobDtos.ActionRequest(action, ids, "a reason", false, requestId);
     }
 
     private static JobControlService.AuditContext context() {

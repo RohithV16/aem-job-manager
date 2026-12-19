@@ -458,8 +458,8 @@ public final class JobMapper {
     }
 
     /**
-     * The one allowlist shared by the detail DTO, the scheduled exporter and the quarantine
-     * snapshot: platform keys are dropped, values are formatted, sensitive values are replaced with
+     * The one allowlist shared by the detail DTO and the quarantine snapshot: platform keys are
+     * dropped, values are formatted, sensitive values are replaced with
      * {@link #REDACTED} (the name survives) and the whole map is capped. {@code omitted} says
      * whether the cap or the length limit dropped anything a caller might have expected, so a
      * snapshot never pretends to be complete.
@@ -531,7 +531,7 @@ public final class JobMapper {
     }
 
     /**
-     * The quarantine/schedule variant of {@link #sanitize(Map, int)} that keeps numbers, booleans,
+     * The quarantine variant of {@link #sanitize(Map, int)} that keeps numbers, booleans,
      * dates and arrays typed across the JSON round-trip instead of turning every value into text.
      * Credential-shaped names still lose their value and inline secrets are scrubbed from strings.
      */
@@ -730,9 +730,15 @@ public final class JobMapper {
             "(?i)(?<![\\w.-])(" + SENSITIVE_KEY + ")(\\s*[:=]\\s*|\\s+)"
                     + "(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\s,;]+)");
 
-    /** Scrubs credential-shaped values out of free text; public for the quarantine/schedule paths. */
+    /** Scrubs credential-shaped values out of free text; public for the quarantine path. */
     public static String redactText(String value) {
         if (value == null || value.isEmpty()) {
+            return value;
+        }
+        // Every rule needs one of these key words or an auth scheme word. Most result messages and
+        // property values hit none of them, so skip the three regex passes entirely.
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (!mayContainSecret(lower)) {
             return value;
         }
         // JSON/quoted keys first, so a quoted value with spaces is replaced as one credential.
@@ -743,6 +749,16 @@ public final class JobMapper {
         // Standalone Bearer tokens, regardless of their length.
         text = BEARER_IN_TEXT.matcher(text).replaceAll("$1 [redacted]");
         return replaceAssignments(text);
+    }
+
+    private static boolean mayContainSecret(String lower) {
+        return lower.contains("password") || lower.contains("passwd") || lower.contains("pwd")
+                || lower.contains("passphrase") || lower.contains("passcode")
+                || lower.contains("secret") || lower.contains("token") || lower.contains("key")
+                || lower.contains("auth") || lower.contains("credential")
+                || lower.contains("cookie") || lower.contains("session")
+                || lower.contains("dsn") || lower.contains("connection")
+                || lower.contains("bearer");
     }
 
     private static String replaceJsonSecrets(String input) {

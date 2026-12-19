@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Changed — event-driven quarantine, reliability and local tooling
+
+- Replaced the 60-second quarantine sampler task with an event-driven
+  `ResourceChangeListener` on Sling's JCR job persistence (`/var/eventing/jobs/cancelled`) plus
+  one-shot activation/overflow reconciliation, so failures are captured within seconds, manually
+  stopped jobs are never parked, and no quarantine Scheduler entry is registered.
+- Hardened quarantine capture for concurrent pods (single resolver per sweep, commit-time folder
+  race retry, metadata-first paged reads, batched eviction with empty-folder pruning).
+- Reduced list/queue/audit/metrics/diagnostics load: deduplicated statistics and topic-statistics
+  lookups, cached facet counts/metrics history/active instances, shared resolvers in diagnostics and
+  audit scans, skipped idle queue sampling, stopped success-digest doubling at the cursor, and
+  aligned CSV exports with `maxExportRows` (now also OSGi-configurable alongside `maxQueryLimit`,
+  `metricsIntervalSeconds` and `quarantineMaxMegabytes`).
+- Fixed frontend polling: failed-list backoff now uses seconds, pinned-job polling stops on session
+  expiry and runs at a slower cadence, and the jobs poll loop preserves backoff/in-flight requests
+  across busy/page changes; the liveness countdown reflects the effective interval.
+- Added local tooling: `scripts/install-job-manager-package.sh` for safe release installs and
+  `scripts/deploy-local.sh` for clean local working-tree deploys with existing bundle/config/content
+  removal; updated `AGENTS.md`, README and configuration/diagnostics documentation.
+
 ### Changed — internal quality remediation
 
 - Resolved the tracked SonarQube/IDE findings across the Java services, frontend components and
@@ -47,11 +67,12 @@
   remaining and last outcome/error timestamp from the relay's `status()` (no URLs/recipients);
   the card shows channels, switches, cron validity and the counters with a per-instance caveat.
 
-### Removed — console scheduling UI (#13)
+### Removed — scheduled jobs feature (#13)
 
-- Removed `SCHEDULE` from the console's job actions and the Scheduled segment from the sidebar and
-  jobs list. The backend `SCHEDULE` action, `scheduled.model.json` and `POST /api/scheduled` cancel
-  remain for API compatibility; trigger work now from the Trigger job page instead.
+- Removed console scheduling completely: `SCHEDULE` is no longer in job actions, the Scheduled
+  segment is gone from the sidebar and jobs list, and the backend `SCHEDULE` action,
+  `scheduled.model.json`, `POST /api/scheduled` cancel, scheduled-jobs service/DTO wiring and
+  related metrics label were removed. Trigger work now from the Trigger job page instead.
 
 ### Removed — vendor mapping
 

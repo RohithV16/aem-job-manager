@@ -85,7 +85,7 @@ reported as unsupported; use a trailing `*` or an exact topic.
 
 ## Scheduled components
 
-Seven scheduled tasks. Four are registered programmatically with
+Six scheduled tasks. Three are registered programmatically with
 `ScheduleOptions.canRunConcurrently(false)`; the two retention sweeps use the Sling Scheduler
 whiteboard with `runOn=SINGLE`; the success digest is a Sling JobManager scheduled job.
 
@@ -95,9 +95,22 @@ whiteboard with `runOn=SINGLE`; the success digest is a Sling JobManager schedul
 | `service.RequestRetentionTask` | Sling Scheduler whiteboard | `0 15 * * * ?`, `runOn=SINGLE` | Deletes action idempotency records older than `requestRetentionHours` (fixed default 24) |
 | `service.MetricsSamplerTask` | Programmatic | 60 s | Calls `MetricsService.recordIfDue` so snapshots land without console traffic |
 | `service.ElevationExpiryTask` | Programmatic (`NOW(300, 300)`, single instance) | 300 s | Clears lapsed per-user elevations and audits one `EXPIRED` row per holder |
-| `service.QuarantineSamplerTask` | Programmatic (`NOW(-1, 60)`) | 60 s | Captures terminal failures into quarantine and evicts expired / over-ceiling records |
 | `service.InstanceRegistration` | Programmatic (`NOW(5, 900)`) | 900 s | Writes bundle version and tier to `/var/aem-job-manager/instances/<slingId>` for version-skew detection |
 | `service.SuccessDigestScheduler` + `service.SuccessDigestJobConsumer` | Sling JobManager scheduled job (`createJob(topic).schedule().cron(relaySuccessCron)`) + `JobConsumer` | cron, only when configured | Sends the batched digest of newly succeeded jobs when `relayNotifySuccesses` is on and `relaySuccessCron` is configured |
+
+Quarantine capture is deliberately **not** on this list. `service.QuarantineJobChangeListener`
+observes `/var/eventing/jobs/cancelled` in Sling's JCR job persistence and captures the failed job
+on a single daemon worker within seconds, so no Sling Scheduler entry (and no
+`/var/eventing/scheduled-jobs` node) is created. Activation runs one bounded `sweep()` to reconcile
+failures committed while the bundle was stopped: at most 1000 jobs per failure state
+(`ERROR`/`GIVEN_UP`/`DROPPED`, because `JobManager.findJobs` has no offset query) and a warning when
+that cap is reached; there is no periodic sweep. An overflow, unparseable leaf, unresolved job or
+unexpected worker exception asks for one more bounded sweep; a sweep never asks for another. A
+manually stopped job is written to the same subtree as `STOPPED`, but stopping is an operator
+action, not a failure, so it is never parked or notified. TTL and size-ceiling eviction runs after
+sweeps and throttled capture batches, not on a timer, so on a quiet instance expired records stay
+until the next capture or restart. This requires JCR job persistence (the AEM default): with
+in-memory persistence there are no change events and only the activation sweep captures anything.
 
 The whiteboard path requires a typed property: `"scheduler.concurrent:Boolean=false"`. Without
 `:Boolean` DS publishes a `String`, the whiteboard logs `Property scheduler.concurrent is not of type
@@ -112,7 +125,8 @@ The trend charts read `/var/aem-job-manager/metrics`, written by `service.Metric
 than by a `/stats` request. Sampling is periodic and independent of console traffic: a flat section
 means the sampler is not running, not that the console was closed.
 
-- Interval is fixed at `metricsIntervalSeconds = 60` (`JobManagerSettings`, not OSGi);
+- Interval is `metricsIntervalSeconds` (OSGi-configurable, default 60 s; changes reschedule the
+  sampler);
   `MetricsSamplerTaskImpl` floors it at 1 s. Metrics are enabled by default (`metricsEnabled = true`,
   fixed); when false the sampler stops and charts keep existing history.
 - Every pod runs the sampler. The in-JVM interval compare-and-set in `MetricsServiceImpl.recordIfDue`
@@ -247,11 +261,7 @@ Stores under `/var/aem-job-manager`, written only by service users:
 | --- | --- |
 | `/var/aem-job-manager/requests/<requestId>` | Idempotency record for `POST …/api/action`. Claimed `IN_PROGRESS` before the call, completed with the serialised response; a replay returns the stored result, and a claim older than 120 s is abandoned. `RequestRetentionTask` deletes records older than `requestRetentionHours` (fixed 24). |
 | `/var/aem-job-manager/elevation/<sha256(userId)[0..40]>` | One break-glass record per user (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is a property compared on every read. `ElevationExpiryTask` clears lapsed properties and audits one `EXPIRED` row per holder; nodes are kept because deleting them needs `jcr:removeChildNodes`, which the service users do not hold. |
-| `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence. `QuarantineSamplerTask` captures terminal failures every 60 s; `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records. Granted to the write service user by repoinit. |
-
-Scheduled jobs have no store: `GET …/api/scheduled.model.json` reads
-`JobManager.getScheduledJobs()`, bounded by `scheduleHorizonDays` (fixed 30). A scheduled job is an
-announcement, not a guarantee — it has no job id until it fires.
+| `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence. `QuarantineJobChangeListener` captures a failure from Sling's `/var/eventing/jobs/cancelled` persistence within seconds, with one reconciliation `sweep()` at activation (and one-shot resyncs after overflow/unresolved events). `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records after sweeps and throttled capture batches, not on a timer (best effort on a quiet instance). Granted to the write service user by repoinit. |
 
 A reused request id for a different action or job is refused with `409 REQUEST_ID_REUSED`; a live
 concurrent claim is `409 REQUEST_IN_PROGRESS`; an unwritable store is `503 REQUEST_STORE_UNAVAILABLE`
@@ -276,6 +286,7 @@ The package logs under `io.github.rohithv16.aem.jobmanager`:
 | `...service.MetricsServiceImpl` | Metric snapshot failures |
 | `...service.MetricsSamplerTask` | Sampling scheduled / rejected / run failures |
 | `...service.ElevationExpiryTask` | Elevation expiry scheduled, and the `EXPIRED` transition |
+| `...service.QuarantineJobChangeListener` | Failure capture from job persistence, queue overflow/reconciliation, and worker failures |
 
 ### Known log messages
 
@@ -312,13 +323,13 @@ user to a configured `adminGroups` group, or use `admin`. The add-on creates no
 
 ## Performance
 
-Fixed bounds (see [configuration.md](../getting-started/configuration.md#fixed-defaults-not-osgi-settings)):
-`maxQueryLimit=1000` bounds jobs per topic query and `queryCacheSeconds=3` memoises identical list
-queries in-bundle; responses are never browser-cached (`Cache-Control: no-store, private`) and the UI
-virtualises the table. Auto-refresh (off / 5 / 10 / 30 / 60 s, default 30 s) shortens to at most 5 s
-while active or queued jobs exist, pauses while the tab is hidden, and stops all polling when off.
-Audit reads are capped at 90 days per query; CSV export is capped at `maxExportRows=5000` and reports
-truncation in `X-Audit-Truncated`.
+`maxQueryLimit` (OSGi-configurable, default 1000) bounds jobs per topic query,
+`maxExportRows` (default 5000) caps CSV/JSON exports and reports truncation in `X-Audit-Truncated`,
+`queryCacheSeconds=3` memoises identical list queries in-bundle, and responses are never
+browser-cached (`Cache-Control: no-store, private`); the UI virtualises the table. Auto-refresh
+(off / 5 / 10 / 30 / 60 s, default 30 s) shortens to at most 5 s while active or queued jobs exist,
+pauses while the tab is hidden, and stops all polling when off. Audit reads are capped at 90 days
+per query. See [configuration.md](../getting-started/configuration.md#tuning-and-storage-limits).
 
 ## Freeze procedure
 

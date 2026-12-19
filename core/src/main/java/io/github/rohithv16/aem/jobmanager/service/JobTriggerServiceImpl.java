@@ -36,7 +36,7 @@ public class JobTriggerServiceImpl implements JobTriggerService {
     private static final String JOB_TRIGGER = "JOB_TRIGGER";
     private static final String PARAMETER_PREFIX = "Parameter '";
 
-    /** Same display budget the scheduled exporter uses (32 KiB of sanitized property text). */
+    /** Same display budget the job detail uses (32 KiB of sanitized property text). */
     private static final int MAX_PROPERTY_BYTES = 32 * 1024;
 
     private static final Pattern REQUEST_ID = Pattern.compile(
@@ -82,8 +82,8 @@ public class JobTriggerServiceImpl implements JobTriggerService {
     private Template buildTemplate(Job job) {
         Map<String, Object> raw = payloadProperties(job);
         JobMapper.Sanitized display = JobMapper.sanitize(raw, MAX_PROPERTY_BYTES);
-        // The same configured patterns the detail view and scheduled exporter apply: the
-        // template is a display form and must not leak a value the detail view would mask.
+        // The same configured patterns the detail view applies: the template is a display form
+        // and must not leak a value the detail view would mask.
         Map<String, Object> shown = settings == null ? display.properties()
                 : JobMapper.redactProperties(display.properties(),
                         settings.redactPropertyPatterns());

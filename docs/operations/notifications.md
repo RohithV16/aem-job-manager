@@ -16,7 +16,7 @@ only: nothing reads a chat message, and there is no command vocabulary.
 | Class | Events | Delivery | Routing switch | What it carries |
 | --- | --- | --- | --- | --- |
 | **Failures** | Background job failures (`JOB_FAILED`, captured into quarantine), action batches with at least one failed item | **Immediate** | `relayNotifyFailures` (default `true`) | Job id, topic, queue, state, result message, quarantine id, stack/log excerpt; email attaches a redacted `.txt` log for **every** recipient |
-| **Write operations** | Applied/skipped actions (`STOP`, `RETRY`, …), schedule cancel, elevation grant/revoke, quarantine redrive/redact, audit purge | **Immediate** | `relayNotifyOperations` (default `true`) | Actor user id, role, reason, previous/observed state, job id, outcome details, console link |
+| **Write operations** | Applied/skipped actions (`STOP`, `RETRY`, …), elevation grant/revoke, quarantine redrive/redact, audit purge | **Immediate** | `relayNotifyOperations` (default `true`) | Actor user id, role, reason, previous/observed state, job id, outcome details, console link |
 | **Successes** | Newly succeeded jobs since the last cursor | **Batched cron digest** | `relayNotifySuccesses` (default `false`) | One grouped message per run with job id, topic, finished time, result message; counts as one notification |
 
 ```mermaid
@@ -86,7 +86,8 @@ Fixed defaults in `JobManagerSettings`, deliberately not customer configuration:
 
 ## Failure `.txt` attachments
 
-When a failure is captured into quarantine (`QuarantineSamplerTask` → `QuarantineService.capture`),
+When a failure is captured into quarantine (`QuarantineJobChangeListener` →
+`QuarantineService.capture`),
 the relay sends an immediate failure notification. `ChatOpsRelayImpl` builds a redacted
 `job-<id>.txt` containing:
 

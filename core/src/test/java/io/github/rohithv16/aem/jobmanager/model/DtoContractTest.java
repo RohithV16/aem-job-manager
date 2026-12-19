@@ -71,8 +71,6 @@ class DtoContractTest {
         JsonNode fixture = fixture();
         assertTrue(tsExtras(fixture, "Health").contains("monitor"),
                 "HealthModel emits monitor; the contract/TS must record it");
-        assertTrue(tsExtras(fixture, "ScheduledPage").contains("capabilities"),
-                "ScheduledModel emits capabilities; the contract/TS must record it");
     }
 
     @Test

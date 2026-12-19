@@ -29,7 +29,7 @@ All six are exported at `version="1.0.0"` with `uses:` constraints on `model` an
 | `…jobmanager.audit` | 10 | `AuditService`, its append-only JCR store, retention and `LoggerAuditSink` |
 | `…jobmanager.config` | 3 | `InstanceId`, `JobManagerConfig` (the OSGi configuration interface), `JobManagerSettings` |
 | `…jobmanager.security` | 4 | `Identity`, `Role`, `RoleResolver`, `ElevationService` |
-| `…jobmanager.service` | 53 | Service interfaces and implementations (job query, control, queue health, metrics, readiness, quarantine, scheduled jobs, ...) |
+| `…jobmanager.service` | 55 | Service interfaces and implementations (job query, control, queue health, metrics, readiness, quarantine, ...) |
 
 ## Supported API, and exported-but-not-supported
 
@@ -43,7 +43,7 @@ supported dependency.
   card-status derivation and consumer caveats are in
   [phase-log-format.md](../architecture/phase-log-format.md).
 * `io.github.rohithv16.aem.jobmanager.api.ApiResources` — `META`, `STATS`, `AUDIT`, `HEALTH`,
-  `ACTION`, `ELEVATION`, `QUARANTINE`, `SCHEDULED`, `METRICS`, `QUEUE`, `DIAGNOSTICS`, `EXPLAIN`,
+  `ACTION`, `ELEVATION`, `QUARANTINE`, `METRICS`, `QUEUE`, `DIAGNOSTICS`, `EXPLAIN`,
   `ATTESTATION`. Use these constants to address an endpoint by resource type.
 
 **Exported, but internal — no compatibility promise:**

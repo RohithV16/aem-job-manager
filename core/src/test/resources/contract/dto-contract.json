@@ -291,20 +291,6 @@
       ]
     },
     {
-      "dto": "ScheduledJob",
-      "ts": "ScheduledJob",
-      "fields": [
-        "id",
-        "topic",
-        "topicLabel",
-        "nextExecution",
-        "suspended",
-        "scheduleCount",
-        "properties",
-        "propertiesOmitted"
-      ]
-    },
-    {
       "dto": "QuarantineRecord",
       "ts": "QuarantineRecord",
       "fields": [
@@ -353,25 +339,6 @@
         "topic",
         "outcome",
         "message"
-      ]
-    },
-    {
-      "dto": "ScheduledPage",
-      "ts": "ScheduledResponse",
-      "fields": [
-        "items",
-        "filteredOut",
-        "scopedToConsole"
-      ],
-      "tsExtras": [
-        "total",
-        "generatedAt",
-        "readOnlyMode",
-        "writable",
-        "canCancel",
-        "horizonDays",
-        "note",
-        "capabilities"
       ]
     }
   ],

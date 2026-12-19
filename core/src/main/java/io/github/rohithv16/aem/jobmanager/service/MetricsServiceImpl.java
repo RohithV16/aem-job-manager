@@ -59,6 +59,9 @@ public class MetricsServiceImpl implements MetricsService {
 
     private final AtomicLong lastWrite = new AtomicLong();
     private final AtomicLong lastPurge = new AtomicLong();
+    private volatile List<Map<String, Object>> historyCache = List.of();
+    private volatile long historyCacheAt = Long.MIN_VALUE;
+    private volatile int historyCacheHours = -1;
 
     @Override
     public SnapshotOutcome recordIfDue(Statistics statistics, Iterable<TopicStatistics> topicStatistics,
@@ -109,6 +112,7 @@ public class MetricsServiceImpl implements MetricsService {
             // the resolver discards them and retention never runs.
             purgeIfDue(resolver, now);
             resolver.commit();
+            historyCacheAt = Long.MIN_VALUE;
             consoleMetrics.increment(ConsoleMetrics.Named.METRICS_WRITE_OK);
             consoleMetrics.snapshotWritten(true, now);
             return SnapshotOutcome.WRITTEN;
@@ -128,9 +132,15 @@ public class MetricsServiceImpl implements MetricsService {
     @Override
     public List<Map<String, Object>> history(int hours) {
         int bounded = Math.clamp(hours, 1, Math.max(1, settings.metricsRetentionHours()));
+        long cacheNow = now();
+        long ttl = Math.max(1_000L, Math.max(1, settings.metricsIntervalSeconds()) * 1000L);
+        if (historyCacheHours == bounded && historyCacheAt != Long.MIN_VALUE
+                && cacheNow >= historyCacheAt && cacheNow - historyCacheAt < ttl) {
+            return historyCache;
+        }
         // Use the same clock seam as the writer: a fixed test clock must not age out its own
         // buckets just because the wall clock moved past them.
-        long cutoff = now() - bounded * 3600_000L;
+        long cutoff = cacheNow - bounded * 3600_000L;
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return List.of();
@@ -168,7 +178,11 @@ public class MetricsServiceImpl implements MetricsService {
                 }
             }
             rows.sort(Comparator.comparingLong(row -> (Long) row.get("t")));
-            return rows;
+            List<Map<String, Object>> result = List.copyOf(rows);
+            historyCache = result;
+            historyCacheAt = cacheNow;
+            historyCacheHours = bounded;
+            return result;
         } catch (Exception exception) {
             LOG.debug("Unable to read metrics history", exception);
             return List.of();

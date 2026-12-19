@@ -20,8 +20,6 @@ public final class ApiResources {
     public static final String ELEVATION = BASE + "/elevation";
     /** F2.5: the Parked tab. GET lists/reads, POST redrives. */
     public static final String QUARANTINE = BASE + "/quarantine";
-    /** F2.6: scheduled jobs. GET (.model.json) lists, POST cancels. */
-    public static final String SCHEDULED = BASE + "/scheduled";
     /** F6.1: the console's own counters (JSON and `.prom`). */
     public static final String METRICS = BASE + "/metrics";
     /** F6.4: the queue health board and its wait SLO (JSON and `.csv`). */

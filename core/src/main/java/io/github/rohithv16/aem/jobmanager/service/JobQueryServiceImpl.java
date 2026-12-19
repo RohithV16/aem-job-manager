@@ -20,6 +20,7 @@ import java.lang.management.ManagementFactory;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -31,7 +32,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.concurrent.ConcurrentHashMap;
 import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 import org.apache.sling.settings.SlingSettingsService;
 import org.osgi.service.component.annotations.ReferenceCardinality;
@@ -48,6 +48,8 @@ public class JobQueryServiceImpl implements JobQueryService {
 
     private static final Logger LOG = LoggerFactory.getLogger(JobQueryServiceImpl.class);
     private static final int CACHE_MAX = 64;
+    /** Facet counts are reused for at least this long even when the page cache is shorter. */
+    private static final long FACET_CACHE_MIN_MS = 10_000L;
 
     /**
      * One unit of this scale is larger than any epoch-millis created value, so a composite
@@ -126,7 +128,27 @@ public class JobQueryServiceImpl implements JobQueryService {
     @Reference(cardinality = ReferenceCardinality.OPTIONAL)
     private ReadinessService readiness;
 
-    private final Map<String, Cached> cache = new ConcurrentHashMap<>();
+    private final Map<String, Cached> cache = Collections.synchronizedMap(
+            new LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Cached> eldest) {
+                    return size() > CACHE_MAX;
+                }
+            });
+
+    private final Map<String, FacetCached> facetCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, FacetCached> eldest) {
+                    return size() > CACHE_MAX;
+                }
+            });
+
+    private record Cached(long at, JobDtos.ListResponse response) {
+    }
+
+    private record FacetCached(long at, Map<String, Integer> counts) {
+    }
 
     @Override
     public JobDtos.ListResponse list(JobQuery input, JobDtos.Capabilities capabilities) {
@@ -147,11 +169,8 @@ public class JobQueryServiceImpl implements JobQueryService {
                 return cached.response;
             }
         }
-        JobDtos.ListResponse response = query(query, capabilities);
+        JobDtos.ListResponse response = query(query, capabilities, export);
         if (settings.queryCacheSeconds() > 0) {
-            if (cache.size() > CACHE_MAX) {
-                cache.clear();
-            }
             cache.put(key, new Cached(System.currentTimeMillis(), response));
         }
         return response;
@@ -208,7 +227,7 @@ public class JobQueryServiceImpl implements JobQueryService {
             overallMap = new LinkedHashMap<>();
         }
         Map<String, Object> health = new LinkedHashMap<>();
-        health.put("available", jobManager.getStatistics() != null);
+        health.put("available", overall != null);
         health.put("instanceId", instanceId);
         health.put("uptimeMs", ManagementFactory.getRuntimeMXBean().getUptime());
         // Snapshot history carries instance-wide counters only; it cannot be narrowed to a topic
@@ -361,7 +380,8 @@ public class JobQueryServiceImpl implements JobQueryService {
                 : new ArrayList<>(types);
     }
 
-    private JobDtos.ListResponse query(JobQuery query, JobDtos.Capabilities capabilities) {
+    private JobDtos.ListResponse query(JobQuery query, JobDtos.Capabilities capabilities,
+                                        boolean export) {
         String scope = normalizeScope(query.scope());
         List<String> scanTopics = catalog.resolveTopics(scope, query.topics());
         JobDtos.ListResponse empty = emptyScopeResponse(scope, scanTopics, capabilities);
@@ -369,7 +389,11 @@ public class JobQueryServiceImpl implements JobQueryService {
             return empty;
         }
         boolean scanAllTopics = scanTopics.isEmpty();
-        int perQuery = Math.clamp((long) query.limit() * 3, Math.min(250, settings.maxQueryLimit()), settings.maxQueryLimit());
+        int queryCeiling = export
+                ? Math.max(1, settings.maxExportRows())
+                : Math.max(1, settings.maxQueryLimit());
+        int perQuery = Math.clamp((long) query.limit() * 3, Math.min(250, queryCeiling), queryCeiling);
+        List<TopicStatistics> topicStats = topicStatisticsSnapshot();
         // Ask for one more than the window: `size() == perQuery` is a complete scan, and treating it
         // as truncation warned on every query that happened to land exactly on the limit (L3).
         int probe = perQuery + 1;
@@ -405,14 +429,14 @@ public class JobQueryServiceImpl implements JobQueryService {
         Map<String, Integer> countsByState =
                 query.states().isEmpty() && query.rawStates().isEmpty()
                         ? summary
-                        : facetCounts(query, scope, scanTopics, scanAllTopics, perQuery,
+                        : facetCountsCached(query, scope, scanTopics, scanAllTopics, perQuery,
                                 capabilities);
 
         if (query.grouping() && query.fingerprint() == null) {
             return groupedResponse(query, filtered, summary, countsByState,
-                    topicsToOffer(scope, query.topics(), observed, capabilities),
+                    topicsToOffer(scope, query.topics(), observed, capabilities, topicStats),
                     topicGroups(observed, capabilities), warnings, truncated, windowSize,
-                    capabilities, cursor, cursorExpired, failedQuery);
+                    capabilities, cursor, cursorExpired, failedQuery, topicStats);
         }
 
         List<Observed> sorted = sort(filtered, query);
@@ -443,8 +467,8 @@ public class JobQueryServiceImpl implements JobQueryService {
                 jobs,
                 toSummary(summary),
                 topicGroups,
-                topicsToOffer(scope, query.topics(), observed, capabilities),
-                topicStatistics(scope, query.topics(), capabilities),
+                topicsToOffer(scope, query.topics(), observed, capabilities, topicStats),
+                topicStatistics(scope, query.topics(), capabilities, topicStats),
                 pagination,
                 // The response contract is a list; the scan dedupes, so it builds a set first.
                 new ArrayList<>(warnings),
@@ -502,7 +526,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                                                  Set<String> warnings, boolean truncated, int windowSize,
                                                  JobDtos.Capabilities capabilities,
                                                  CursorCodec.Decoded cursor, boolean cursorExpired,
-                                                 boolean partial) {
+                                                 boolean partial, List<TopicStatistics> topicStats) {
         List<Observed> sorted = sort(filtered, query);
         List<JobDtos.Issue> issues = issuesFor(groupFailures(sorted), truncated);
         issues.sort(java.util.Comparator
@@ -527,7 +551,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                 toSummary(summary),
                 topicGroups,
                 topicsToOffer,
-                topicStatistics(query.scope(), query.topics(), capabilities),
+                topicStatistics(query.scope(), query.topics(), capabilities, topicStats),
                 pagination,
                 new ArrayList<>(warnings),
                 partial,
@@ -802,6 +826,9 @@ public class JobQueryServiceImpl implements JobQueryService {
                 .append(catalog.label(job.getTopic())).append(' ')
                 .append(job.getQueueName()).append(' ')
                 .append(JobMapper.redactText(job.getResultMessage()));
+        if (text.toString().toLowerCase(Locale.ROOT).contains(needle)) {
+            return true;
+        }
         Set<String> names = job.getPropertyNames();
         if (names != null) {
             Map<String, Object> properties = new LinkedHashMap<>();
@@ -956,11 +983,12 @@ public class JobQueryServiceImpl implements JobQueryService {
      */
     private List<JobDtos.Topic> topicsToOffer(String scope, Set<String> requestedTopics,
                                              List<Observed> observed,
-                                             JobDtos.Capabilities capabilities) {
+                                             JobDtos.Capabilities capabilities,
+                                             List<TopicStatistics> topicStats) {
         Map<String, JobDtos.Topic> byTopic = new LinkedHashMap<>();
         addConfiguredTopics(byTopic, scope, requestedTopics, capabilities);
         Set<String> extras = new TreeSet<>();
-        addStatisticTopics(extras, scope, requestedTopics, capabilities);
+        addStatisticTopics(extras, scope, requestedTopics, capabilities, topicStats);
         addObservedTopics(extras, observed, capabilities);
         for (String topic : extras) {
             byTopic.computeIfAbsent(topic,
@@ -982,10 +1010,9 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     private void addStatisticTopics(Set<String> extras, String scope, Set<String> requestedTopics,
-            JobDtos.Capabilities capabilities) {
+            JobDtos.Capabilities capabilities, List<TopicStatistics> statistics) {
         // Every topic the job manager knows about, narrowed to this scope: page-derived only would
         // hide a platform topic whose jobs happen to sit outside the current window.
-        Iterable<TopicStatistics> statistics = jobManager.getTopicStatistics();
         if (statistics == null) {
             return;
         }
@@ -996,6 +1023,20 @@ public class JobQueryServiceImpl implements JobQueryService {
                 extras.add(item.getTopic());
             }
         }
+    }
+
+    private List<TopicStatistics> topicStatisticsSnapshot() {
+        Iterable<TopicStatistics> statistics = jobManager.getTopicStatistics();
+        if (statistics == null) {
+            return List.of();
+        }
+        List<TopicStatistics> snapshot = new ArrayList<>();
+        for (TopicStatistics item : statistics) {
+            if (item != null) {
+                snapshot.add(item);
+            }
+        }
+        return snapshot;
     }
 
     private static void addObservedTopics(Set<String> extras, List<Observed> observed,
@@ -1046,9 +1087,9 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     private List<Map<String, Object>> topicStatistics(String scope, Set<String> topics,
-                                                      JobDtos.Capabilities capabilities) {
+                                                      JobDtos.Capabilities capabilities,
+                                                      List<TopicStatistics> statistics) {
         List<Map<String, Object>> rows = new ArrayList<>();
-        Iterable<TopicStatistics> statistics = jobManager.getTopicStatistics();
         if (statistics == null) {
             return rows;
         }
@@ -1245,6 +1286,41 @@ public class JobQueryServiceImpl implements JobQueryService {
      * and its row set can differ by jobs that arrived between the two scans. That is the same
      * eventual consistency the list itself has.</p>
      */
+    private Map<String, Integer> facetCountsCached(JobQuery query, String scope,
+                                                   List<String> scanTopics,
+                                                   boolean scanAllTopics, int perQuery,
+                                                   JobDtos.Capabilities capabilities) {
+        boolean cacheEnabled = settings.queryCacheSeconds() > 0;
+        String key = facetCacheKey(query, capabilities, perQuery);
+        long now = System.currentTimeMillis();
+        long ttl = Math.max(FACET_CACHE_MIN_MS, settings.queryCacheSeconds() * 1000L);
+        if (cacheEnabled) {
+            FacetCached cached = facetCache.get(key);
+            if (cached != null && now - cached.at() < ttl) {
+                return cached.counts();
+            }
+        }
+        Map<String, Integer> counts = facetCounts(query, scope, scanTopics, scanAllTopics,
+                perQuery, capabilities);
+        if (cacheEnabled) {
+            facetCache.put(key, new FacetCached(now, counts));
+        }
+        return counts;
+    }
+
+    private String facetCacheKey(JobQuery query, JobDtos.Capabilities capabilities, int perQuery) {
+        return String.join("|",
+                Long.toString(settings.revision()),
+                String.valueOf(capabilities == null ? null : capabilities.topicPrefixes()),
+                query.scope(),
+                String.join(",", new TreeMap<>(toMap(query.topics())).keySet()),
+                String.valueOf(query.queue()),
+                String.valueOf(query.search()),
+                String.valueOf(query.from()),
+                String.valueOf(query.to()),
+                Integer.toString(perQuery));
+    }
+
     private Map<String, Integer> facetCounts(JobQuery query, String scope, List<String> scanTopics,
                                              boolean scanAllTopics, int perQuery,
                                              JobDtos.Capabilities capabilities) {
@@ -1280,8 +1356,5 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     private record Observed(Job job, String state, Instant created) {
-    }
-
-    private record Cached(long at, JobDtos.ListResponse response) {
     }
 }

@@ -65,7 +65,7 @@ public interface ChatOpsRelay {
     /**
      * A transport-neutral write summary.
      *
-     * @param action      the core action name (STOP, RETRY, ELEVATION, SCHEDULE_CANCEL, JOB_FAILED, ...)
+     * @param action      the core action name (STOP, RETRY, ELEVATION, JOB_FAILED, ...)
      * @param actor       the authenticated principal, or "system" for background events
      * @param role        the resolved console role
      * @param reason      the operator reason (redacted before it leaves the instance)
@@ -114,7 +114,7 @@ public interface ChatOpsRelay {
     }
 
     /**
-     * Posts a summary of any other write (schedule cancel, elevation, purge, hold, redrive,
+     * Posts a summary of any other write (elevation, purge, hold, redrive,
      * attestation). Must never throw.
      */
     Delivery afterOperation(String action, String actor, String role, String reason,

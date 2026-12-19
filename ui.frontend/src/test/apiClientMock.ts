@@ -23,12 +23,12 @@ export interface ApiClientMockOptions {
 export function apiClientMock(options: ApiClientMockOptions = {}) {
   const apiBase = options.apiBase ?? '/apps/x/jcr:content/api';
   return {
+    withRequestTimeout: mockWithRequestTimeout,
     fetchMeta: vi.fn(),
     fetchJobs: vi.fn(),
     fetchJob: vi.fn(),
     fetchStats: vi.fn(),
     fetchAudit: vi.fn(),
-    fetchScheduled: vi.fn(),
     fetchQuarantine: vi.fn(),
     fetchQueue: vi.fn(),
     fetchDiagnostics: vi.fn(),
@@ -39,7 +39,6 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
     redrive: vi.fn(),
     /** Identity on a test's params: the window resolution is covered by the client's own tests. */
     resolveJobWindow: (params: Record<string, unknown>) => params,
-    cancelSchedule: vi.fn(),
     grantElevation: vi.fn(),
     revokeElevation: vi.fn(),
     // Gap #2: the shared views degrade to an empty team list by default, so a test that does not
@@ -85,4 +84,33 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
       }
     },
   };
+}
+
+function mockWithRequestTimeout<T>(
+  task: (signal: AbortSignal) => Promise<T>,
+  caller?: AbortSignal,
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      controller.abort(caller?.reason);
+      const error = new Error('The poll was aborted.');
+      error.name = 'AbortError';
+      reject(error);
+    };
+    if (caller?.aborted) onAbort();
+    else caller?.addEventListener('abort', onAbort, { once: true });
+  });
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error('The poll timed out.'));
+    }, 25_000);
+  });
+  return Promise.race([task(controller.signal), timeout, aborted]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+    if (caller && onAbort) caller.removeEventListener('abort', onAbort);
+  });
 }

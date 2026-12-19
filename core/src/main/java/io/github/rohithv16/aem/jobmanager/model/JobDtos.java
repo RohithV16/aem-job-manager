@@ -258,20 +258,11 @@ public final class JobDtos {
      *                  returns the first result instead of running the batch twice.
      */
     public record ActionRequest(String action, List<String> jobIds, String reason,
-                                Boolean dryRun, String requestId,
-                                // F2.6: ISO-8601 instant for SCHEDULE. Ignored by the four
-                                // immediate actions; a SCHEDULE without it is refused.
-                                String at) {
+                                Boolean dryRun, String requestId) {
 
-        /** Backwards-compatible shape for callers that predate dryRun/requestId/at. */
+        /** Backwards-compatible shape for callers that predate dryRun/requestId. */
         public ActionRequest(String action, List<String> jobIds, String reason) {
-            this(action, jobIds, reason, null, null, null);
-        }
-
-        /** Backwards-compatible shape for callers that predate the SCHEDULE timestamp. */
-        public ActionRequest(String action, List<String> jobIds, String reason, Boolean dryRun,
-                             String requestId) {
-            this(action, jobIds, reason, dryRun, requestId, null);
+            this(action, jobIds, reason, null, null);
         }
 
         public boolean dryRunRequested() {
@@ -333,17 +324,6 @@ public final class JobDtos {
                          long uptimeMs) {
     }
 
-    /** One entry of {@code api/scheduled.model.json} (F2.6). */
-    public record ScheduledJob(String id,
-                               String topic,
-                               String topicLabel,
-                               String nextExecution,
-                               boolean suspended,
-                               int scheduleCount,
-                               Map<String, Object> properties,
-                               boolean propertiesOmitted) {
-    }
-
     /**
      * A quarantined failure (F2.5). The payload is bounded at capture time, so what is here is what
      * was kept: {@code propertiesOmitted} and the truncated strings are the honest record.
@@ -369,13 +349,6 @@ public final class JobDtos {
                                    long sizeBytes,
                                    String redriveJobId,
                                    String redrivenAt) {
-    }
-
-    /**
-     * A page of schedules plus how many were withheld as outside this console's topics. A count that
-     * excludes rows must say so, or the tab looks like it lost work.
-     */
-    public record ScheduledPage(List<ScheduledJob> items, int filteredOut, boolean scopedToConsole) {
     }
 
     /**

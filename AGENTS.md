@@ -10,6 +10,23 @@ The project uses Maven as the build tool. The following commands are commonly us
 - full build: `mvn clean install`
 - build and deploy to local AEM SDK: `mvn clean install -PautoInstallSinglePackage`
 - build and deploy a single OSGi bundle: `mvn clean install -pl <module> -PautoInstallBundle`
+- clean local deployment of the current working tree: `./scripts/deploy-local.sh`
+
+## Local deploy script
+Use `./scripts/deploy-local.sh` when deploying local changes to a local AEM SDK instance
+(`http://localhost:4502`, `admin:admin` by default). Same-version `SNAPSHOT` builds are often skipped
+by Sling's installer when the old node already exists, so this script first removes the existing
+AEM Job Manager package records (`/etc/packages/io.github.rohithv16`), installed bundle jars,
+console content, OSGi configuration files and embedded UI packages under
+`/apps/aem-job-manager` and `/apps/aem-job-manager-packages`. It then builds the local `all`
+package, uploads and installs it, and verifies the matching core bundle is `Active` and the
+dashboard responds. Runtime data under `/var/aem-job-manager` and `/conf/aem-job-manager` is kept.
+
+Options: `-p` / `--port PORT`, `--skip-build` (reuse the existing `all/target` package),
+`--with-tests` (run Maven without `-DskipTests`), `--offline` (Maven `-o`), `-h` / `--help`.
+
+Prefer this script over `mvn ... -PautoInstallSinglePackage` while iterating locally on the same
+version; use the Maven `autoInstallSinglePackage` profile for the normal released-version flow.
 
 ## Workflow
 

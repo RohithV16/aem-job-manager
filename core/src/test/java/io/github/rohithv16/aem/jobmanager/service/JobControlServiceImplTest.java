@@ -58,7 +58,6 @@ class JobControlServiceImplTest {
         when(settings.allowRetry()).thenReturn(true);
         when(settings.allowRemove()).thenReturn(true);
         when(settings.allowRequeue()).thenReturn(true);
-        when(settings.allowSchedule()).thenReturn(true);
         when(settings.allowOotbOperations()).thenReturn(true);
         when(settings.requireReason()).thenReturn(false);
         when(settings.minReasonLength()).thenReturn(3);
@@ -156,7 +155,7 @@ class JobControlServiceImplTest {
     // --- fixtures -------------------------------------------------------------------------------
 
     private JobDtos.ActionRequest request(List<String> ids, String requestId) {
-        return new JobDtos.ActionRequest("STOP", ids, REASON, false, requestId, null);
+        return new JobDtos.ActionRequest("STOP", ids, REASON, false, requestId);
     }
 
     private static JobControlService.AuditContext context() {

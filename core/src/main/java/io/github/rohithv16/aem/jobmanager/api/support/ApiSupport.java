@@ -102,6 +102,9 @@ public final class ApiSupport {
         }
         long now = System.currentTimeMillis();
         synchronized (buckets) {
+            if (buckets.size() > 32) {
+                buckets.entrySet().removeIf(entry -> now - entry.getValue().startedAt >= RATE_WINDOW_MS);
+            }
             String key = userId.toLowerCase(Locale.ROOT) + "|" + category;
             Window window = buckets.get(key);
             if (window == null || now - window.startedAt >= RATE_WINDOW_MS) {
@@ -193,8 +196,8 @@ public final class ApiSupport {
 
     /**
      * The topic decision every write must make. {@code JobActionPolicy} makes it for job actions;
-     * redrive and schedule cancel reach Sling through their own paths and were the two gates that
-     * forgot, so an operator scoped to {@code com/payments} could act on {@code com/hr}.
+     * redrive reaches Sling through its own path and was the gate that forgot, so an operator
+     * scoped to {@code com/payments} could act on {@code com/hr}.
      */
     public static void requireTopic(JobDtos.Capabilities capabilities, String topic) {
         if (capabilities == null

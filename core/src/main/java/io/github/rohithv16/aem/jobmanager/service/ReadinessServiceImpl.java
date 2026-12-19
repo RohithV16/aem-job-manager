@@ -31,6 +31,13 @@ import java.util.Set;
 @Component(service = ReadinessService.class, immediate = true)
 public class ReadinessServiceImpl implements ReadinessService {
 
+    /** Heartbeat registry cache: active instances change on a minutes scale. */
+    private static final long ACTIVE_INSTANCES_CACHE_MS = 30_000L;
+
+    private volatile Set<String> activeInstancesCache;
+    private volatile long activeInstancesCacheAt;
+    private volatile long activeInstancesCacheWindow = Long.MIN_VALUE;
+
     private static final Logger LOG = LoggerFactory.getLogger(ReadinessServiceImpl.class);
     private static final String UNKNOWN = "unknown";
     private static final String GROUP_ID = "groups";
@@ -503,6 +510,14 @@ public class ReadinessServiceImpl implements ReadinessService {
     @SuppressWarnings("java:S1168")
     @Override
     public Set<String> activeInstances(long withinMillis) {
+        long requestNow = System.currentTimeMillis();
+        long window = Math.max(0L, withinMillis);
+        Set<String> cached = activeInstancesCache;
+        if (cached != null && activeInstancesCacheWindow == window
+                && requestNow >= activeInstancesCacheAt
+                && requestNow - activeInstancesCacheAt < ACTIVE_INSTANCES_CACHE_MS) {
+            return cached;
+        }
         Optional<ResourceResolver> opened =
                 ServiceResolvers.tryOpen(resolverFactory, settings.readSubservice());
         if (opened.isEmpty()) {
@@ -515,14 +530,17 @@ public class ReadinessServiceImpl implements ReadinessService {
                 return null;
             }
             long now = System.currentTimeMillis();
-            long window = Math.max(0L, withinMillis);
             Set<String> active = new LinkedHashSet<>();
             for (Resource child : root.getChildren()) {
                 if (seenWithin(child.getValueMap().get("lastSeen"), now, window)) {
                     active.add(child.getName());
                 }
             }
-            return active;
+            Set<String> result = Set.copyOf(active);
+            activeInstancesCache = result;
+            activeInstancesCacheAt = now;
+            activeInstancesCacheWindow = window;
+            return result;
         } catch (RuntimeException exception) {
             LOG.debug("Unable to read the instance registry", exception);
             return null;

@@ -4,14 +4,12 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Job, ListResponse, Meta, Summary } from '../api/types';
 import {
-  cancelSchedule,
   fetchAudit,
   fetchDiagnostics,
   fetchJob,
   fetchJobs,
   fetchMeta,
   fetchQuarantine,
-  fetchScheduled,
   fetchStats,
   planAction,
   postAction,
@@ -22,7 +20,6 @@ import {
 } from '../api/client';
 import {
   useAudit,
-  useCancelSchedule,
   useDiagnostics,
   useJob,
   useJobAction,
@@ -33,7 +30,6 @@ import {
   usePurgeAudit,
   useQuarantine,
   useRedrive,
-  useScheduled,
   useStats,
   useTriggerJob,
 } from '../hooks';
@@ -323,6 +319,24 @@ describe('useJobs — the page chain', () => {
     expect(jobsMock.mock.calls.length).toBeGreaterThan(2);
   });
 
+  it('backs off a failed poll by seconds, not milliseconds', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    jobsMock.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) return page({ ids: ['job-1'], token: undefined });
+      throw new Error('offline');
+    });
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 5), { wrapper });
+    await settle();
+    expect(result.current.loaded).toBe(1);
+
+    // Polls at 5 s and 10 s fail; the 6 s backoff after the second failure suppresses the 15 s
+    // tick (with the old millisecond bug every tick fired).
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_500); });
+    expect(calls).toBe(3);
+  });
+
   it('aborts an in-flight poll when the effect is torn down or the hook unmounts', async () => {
     vi.useFakeTimers();
     let pollSignal: AbortSignal | undefined;
@@ -415,13 +429,9 @@ describe('query gates', () => {
     await waitFor(() => expect(result.current.data?.id).toBe('job-9'));
   });
 
-  it('keeps diagnostics, audit, scheduled and quarantine quiet until asked for', async () => {
+  it('keeps diagnostics, audit and quarantine quiet until asked for', async () => {
     vi.mocked(fetchDiagnostics).mockResolvedValue({} as never);
     vi.mocked(fetchAudit).mockResolvedValue({ records: [], total: 0, truncated: false });
-    vi.mocked(fetchScheduled).mockResolvedValue({
-      items: [], total: 0, generatedAt: '', readOnlyMode: false, writable: true,
-      canCancel: false, horizonDays: 30, note: '',
-    });
     vi.mocked(fetchQuarantine).mockResolvedValue({
       records: [], total: 0, truncated: false, fingerprints: [], generatedAt: '',
     });
@@ -429,13 +439,11 @@ describe('query gates', () => {
     renderHook(() => {
       useDiagnostics(false);
       useAudit({ limit: 10 }, false);
-      useScheduled(false);
       useQuarantine(false);
     }, { wrapper });
     await flush();
     expect(fetchDiagnostics).not.toHaveBeenCalled();
     expect(fetchAudit).not.toHaveBeenCalled();
-    expect(fetchScheduled).not.toHaveBeenCalled();
     expect(fetchQuarantine).not.toHaveBeenCalled();
   });
 
@@ -478,10 +486,10 @@ describe('mutations invalidate what they changed', () => {
     ]) {
       expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true);
     }
-    expect(postAction).toHaveBeenCalledWith('STOP', ['job-1', 'job-2'], 'why', undefined, { requestId: undefined });
+    expect(postAction).toHaveBeenCalledWith('STOP', ['job-1', 'job-2'], 'why', { requestId: undefined });
   });
 
-  it('invalidates the audit trail after a purge and the scheduled list after a cancel', async () => {
+  it('invalidates the audit trail after a purge and the quarantine list after a redrive', async () => {
     vi.mocked(purgeAudit).mockResolvedValue({ removedBuckets: 2, olderThanDays: 90 });
     client.setQueryData(['audit', {}], {});
     const purge = renderHook(() => usePurgeAudit(), { wrapper });
@@ -505,22 +513,12 @@ describe('mutations invalidate what they changed', () => {
     vi.mocked(planAction).mockResolvedValue({ action: 'STOP', dryRun: true, items: [], allowed: 0, blocked: 0 });
     const { result } = renderHook(() => useJobPlan(), { wrapper });
     await act(async () => {
-      await result.current.mutateAsync({ action: 'STOP', jobIds: ['job-1'], at: '2026-12-12T10:00:00Z' });
+      await result.current.mutateAsync({ action: 'STOP', jobIds: ['job-1'] });
     });
-    expect(planAction).toHaveBeenCalledWith('STOP', ['job-1'], '2026-12-12T10:00:00Z');
+    expect(planAction).toHaveBeenCalledWith('STOP', ['job-1']);
   });
 
-  it('invalidates the scheduled list and audit after a cancel and the jobs/audit after a trigger (#13)', async () => {
-    vi.mocked(cancelSchedule).mockResolvedValue({ cancelled: 1, message: 'cancelled' });
-    client.setQueryData(['scheduled'], {});
-    client.setQueryData(['audit', { limit: 10 }], {});
-    const cancel = renderHook(() => useCancelSchedule(), { wrapper });
-    await act(async () => {
-      await cancel.result.current.mutateAsync({ id: 's-1', topic: 'com/acme/a', reason: 'done' });
-    });
-    expect(client.getQueryState(['scheduled'])?.isInvalidated).toBe(true);
-    expect(client.getQueryState(['audit', { limit: 10 }])?.isInvalidated).toBe(true);
-
+  it('invalidates the jobs and audit after a trigger (#13)', async () => {
     vi.mocked(triggerJob).mockResolvedValue({
       jobId: 'new-job', topic: 'com/acme/a', replayed: false, message: 'Triggered.',
     });
@@ -578,6 +576,36 @@ describe('useJob polling and pinned-job live state (#10)', () => {
     // A non-404 error keeps the pin's stored snapshot rather than blanking it.
     await waitFor(() => expect(result.current[2].liveState).toBe('FAILED'));
     expect(result.current[2].missing).toBe(false);
+  });
+
+  it('stops polling pinned jobs when the session has expired', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchJob).mockResolvedValue(job('pin-1', { state: 'ACTIVE', terminal: false }));
+    const pins = [{ id: 'pin-1', topicLabel: 'One', state: 'ACTIVE' }];
+    const { rerender } = renderHook(
+      ({ expired }: { expired: boolean }) => usePinnedJobs(pins, 30, expired),
+      { wrapper, initialProps: { expired: false } },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    const before = vi.mocked(fetchJob).mock.calls.length;
+    expect(before).toBeGreaterThanOrEqual(1);
+
+    rerender({ expired: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(vi.mocked(fetchJob).mock.calls.length).toBe(before);
+  });
+
+  it('polls a non-terminal pinned job at the slower 10 s cadence', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchJob).mockResolvedValue(job('pin-1', { state: 'ACTIVE', terminal: false }));
+    renderHook(() => usePinnedJobs([{ id: 'pin-1', topicLabel: 'One', state: 'ACTIVE' }], 30), { wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    const before = vi.mocked(fetchJob).mock.calls.length;
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(vi.mocked(fetchJob).mock.calls.length).toBe(before);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_500); });
+    expect(vi.mocked(fetchJob).mock.calls.length).toBeGreaterThan(before);
   });
 
   it('does not poll pinned jobs when auto-refresh is off or the tab is hidden', async () => {

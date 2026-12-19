@@ -21,7 +21,7 @@ vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClient
 
 import {
   ApiError, fetchAudit, fetchDiagnostics, fetchHealth, fetchJob, fetchJobs, fetchMeta,
-  fetchQueue, fetchQuarantine, fetchScheduled, fetchStats, purgeAudit,
+  fetchQueue, fetchQuarantine, fetchStats, purgeAudit,
 } from '../api/client';
 
 
@@ -147,11 +147,6 @@ const queueBoard: QueueBoard = {
   sampleDurationMs: 12,
 } as QueueBoard;
 
-const scheduled = {
-  items: [], total: 0, generatedAt: '2026-12-11T09:00:00Z', readOnlyMode: false, writable: true,
-  canCancel: true, horizonDays: 30, note: '',
-};
-
 const quarantine = {
   records: [], total: 0, truncated: false, fingerprints: [], generatedAt: '2026-12-11T09:00:00Z',
 };
@@ -197,7 +192,6 @@ beforeEach(() => {
   vi.mocked(fetchAudit).mockResolvedValue(auditPage);
   vi.mocked(fetchQueue).mockResolvedValue(queueBoard);
   vi.mocked(fetchDiagnostics).mockResolvedValue({} as never);
-  vi.mocked(fetchScheduled).mockResolvedValue(scheduled);
   vi.mocked(fetchQuarantine).mockResolvedValue(quarantine);
   vi.mocked(purgeAudit).mockResolvedValue({ removedBuckets: 1, olderThanDays: 90 });
 });

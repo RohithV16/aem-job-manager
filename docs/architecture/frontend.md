@@ -57,7 +57,7 @@ Five files, in order. The Java side is in
 Hooks live in `src/hooks.ts`, one per endpoint plus one per mutation.
 
 - **Query key = resource + parameters.** `['meta']`, `['health']`, `['queue']`, `['diagnostics']`,
-  `['scheduled']`, `['quarantine']` are singletons; `['jobs', params]`, `['stats', params]`,
+  `['quarantine']` are singletons; `['jobs', params]`, `['stats', params]`,
   `['audit', params]`, `['job', id]` carry parameters. Mutations invalidate by the first key element.
 - **`retry: 0` on reads.** A failed poll must not add latency to the next one; the UI shows the
   error.
@@ -328,9 +328,8 @@ schedules anything.
 
 Scheduling was removed from the console in the same change: `SCHEDULE` is not in `JOB_ACTIONS` and
 `JobsPage` no longer renders the Scheduled segment (the sidebar rail is Jobs / Trigger job /
-[Parked]). The backend `SCHEDULE` action, `scheduled.model.json` and `POST /api/scheduled` cancel
-remain for API compatibility; the console no longer surfaces them. `hooks.ts` still exports
-`useScheduled`/`useCancelSchedule` for that retained surface and tests.
+[Parked]). The backend `SCHEDULE` action and the `scheduled` endpoint were removed with it; the
+Trigger dashboard is the only way to start work from the console.
 
 ## Pins, time zone, sorting and other console affordances
 

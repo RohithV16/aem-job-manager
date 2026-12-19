@@ -189,27 +189,15 @@ describe('the commit going live', () => {
     expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('data-ready', 'true');
   });
 
-  it('is never "ready" while it is busy or still missing a time', () => {
-    const onAt = vi.fn();
-    const { rerender } = render(<ConfirmDialog {...base} open requireReason reason="vendor down" busy />);
+  it('is never "ready" while it is busy', () => {
+    render(<ConfirmDialog {...base} open requireReason reason="vendor down" busy />);
     // The label changes while it works, so the ready marker must be gone with it.
     expect(screen.getByRole('button', { name: 'Working…' })).not.toHaveAttribute('data-ready');
-
-    rerender(
-      <ConfirmDialog {...base} open confirmLabel="Schedule" at="" onAt={onAt} minAt="2026-12-12T00:00" />,
-    );
-    expect(screen.getByRole('button', { name: 'Schedule' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Schedule' })).not.toHaveAttribute('data-ready');
-
-    rerender(
-      <ConfirmDialog {...base} open confirmLabel="Schedule" at="2026-12-13T10:00" onAt={onAt} />,
-    );
-    expect(screen.getByRole('button', { name: 'Schedule' })).toHaveAttribute('data-ready', 'true');
   });
 
   it('is ready from the start when nothing gates the submit', () => {
     render(<ConfirmDialog {...base} open />);
-    // An action with no reason and no schedule is actionable immediately; the acknowledgement is
+    // An action with no reason is actionable immediately; the acknowledgement is
     // part of the dialog opening, not a second event.
     expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('data-ready', 'true');
   });
@@ -298,31 +286,6 @@ describe('which job the dialog is about', () => {
     render(<ConfirmDialog {...base} open />);
     expect(screen.getByRole('dialog', { name: 'Stop 3 jobs' })).toBeInTheDocument();
     expect(document.querySelector('[data-subject]')).toBeNull();
-  });
-});
-
-describe('the scheduled instant', () => {
-  it('will not submit a schedule without a time, and refuses one before the minimum', () => {
-    const onAt = vi.fn();
-    const { rerender } = render(
-      <ConfirmDialog {...base} open confirmLabel="Schedule" at="" onAt={onAt} minAt="2026-12-12T00:00" />,
-    );
-    const when = screen.getByLabelText(/Run at/);
-    expect(when).toHaveAttribute('min', '2026-12-12T00:00');
-    expect(screen.getByRole('button', { name: 'Schedule' })).toBeDisabled();
-
-    fireEvent.change(when, { target: { value: '2026-12-13T10:00' } });
-    expect(onAt).toHaveBeenCalledWith('2026-12-13T10:00');
-
-    rerender(<ConfirmDialog {...base} open confirmLabel="Schedule" at="2026-12-13T10:00" onAt={onAt} />);
-    expect(screen.getByRole('button', { name: 'Schedule' })).toBeEnabled();
-    // The dialog is explicit that a schedule is an announcement, not a reservation.
-    expect(screen.getByText(/announcement, not a guarantee/)).toBeInTheDocument();
-  });
-
-  it('offers no datetime field when the action is immediate', () => {
-    render(<ConfirmDialog {...base} open />);
-    expect(screen.queryByLabelText('Run at')).toBeNull();
   });
 });
 

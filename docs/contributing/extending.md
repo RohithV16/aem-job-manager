@@ -32,8 +32,8 @@ Add one child under `<api>` in `content/dashboard/.content.xml`:
 </api>
 ```
 
-A `cq:Component` under `components/api/` is not required for the resource type to resolve. Only six
-types have one as a plain marker (`detail`, `elevation`, `list`, `quarantine`, `scheduled`, `views`);
+A `cq:Component` under `components/api/` is not required for the resource type to resolve. Only five
+types have one as a plain marker (`detail`, `elevation`, `list`, `quarantine`, `views`);
 add one only if something in the SPA or policy layer references the component. No dialog or
 `cq:editConfig`. A missing node makes the resource resolver answer `404`, and **no test fails**,
 because endpoint tests create their own mock resource for the resource type.
@@ -462,11 +462,11 @@ parsing the Felix console.
 Two registration mechanisms. Choose the one that matches whether the period is a constant.
 
 **Programmatic, when the period comes from configuration** (`MetricsSamplerTaskImpl`,
-`QuarantineSamplerTaskImpl`, `ElevationExpiryTaskImpl`):
+`ElevationExpiryTaskImpl`):
 
 ```java
-@Component(service = QuarantineSamplerTask.class, immediate = true)
-public class QuarantineSamplerTaskImpl implements QuarantineSamplerTask {
+@Component(service = MetricsSamplerTask.class, immediate = true)
+public class MetricsSamplerTaskImpl implements MetricsSamplerTask {
     @Reference private Scheduler scheduler;
 
     @Activate
@@ -476,11 +476,23 @@ public class QuarantineSamplerTaskImpl implements QuarantineSamplerTask {
                     .name(JOB_NAME)
                     .canRunConcurrently(false));
         } catch (RuntimeException exception) {
-            LOG.warn("Quarantine sampler could not be scheduled", exception);
+            LOG.warn("Metrics sampler could not be scheduled", exception);
         }
     }
 }
 ```
+
+**Event-driven, when the trigger is repository state rather than a period**
+(`QuarantineJobChangeListener`): implement `ResourceChangeListener` and declare the
+`ResourceChangeListener.PATHS` (`resource.paths`) and `ResourceChangeListener.CHANGES`
+(`resource.change.types`) properties, e.g. `resource.paths=/var/eventing/jobs/cancelled` and
+`resource.change.types=ADDED`. Keep the observation callback to parsing and a bounded queue; do the
+repository work on a daemon worker started in `@Activate` and stopped in `@Deactivate`. If the
+listener can miss changes (bundle stopped, queue overflow, unresolved job, unexpected exception),
+run a one-shot reconciliation sweep at activation and on the missed event instead of adding a timer.
+Bound the sweep (the listener's is capped per failure state because `JobManager.findJobs` has no
+offset query) and check the `@Deactivate` cancellation flag between queue items and before the
+sweep/eviction.
 
 **Whiteboard, when the schedule is a cron expression** (`AuditRetentionTask`):
 
@@ -501,7 +513,8 @@ public class AuditRetentionTask implements Runnable {
 - There is no leader election. The task fires on every pod; correctness comes from making the write
   idempotent in the **service**, not from a lock in the task. `MetricsServiceImpl.recordIfDue` uses
   the interval bucket as both the in-JVM compare-and-set key and the repository node name;
-  `QuarantineService.sweep()` uses the job id as the node name so concurrent pods write one record.
+  `QuarantineService.capture()` names the record after the job id, so concurrent pods write one
+  record (and a duplicate create is treated as already captured).
 - The task interface carries the schedule constants and lifecycle so a test can assert both. A task
   reads settings from `JobManagerSettings` at run time; it does **not** get its own
   `@ObjectClassDefinition`. The `-Impl` split exists so the logic is constructible in a unit test

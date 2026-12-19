@@ -5,7 +5,7 @@ export type RawState = 'GIVEN_UP' | 'DROPPED';
 export type StateFilter = JobState | RawState;
 export type Role = 'none' | 'viewer' | 'operator' | 'admin';
 /** The write actions the endpoint accepts. */
-export type JobActionName = 'STOP' | 'RETRY' | 'REQUEUE' | 'REMOVE' | 'SCHEDULE';
+export type JobActionName = 'STOP' | 'RETRY' | 'REQUEUE' | 'REMOVE';
 /** Stable reason codes from the server's JobActionPolicy. */
 export type ActionReason =
   | 'OK'
@@ -201,33 +201,6 @@ export interface Issue {
   sampleJobId: string;
   sampleQueue?: string | null;
   sampleMessage?: string | null;
-}
-
-export interface ScheduledJob {
-  id: string;
-  topic: string;
-  topicLabel: string;
-  nextExecution?: string | null;
-  suspended: boolean;
-  scheduleCount: number;
-  properties: Record<string, string>;
-  propertiesOmitted: boolean;
-}
-
-export interface ScheduledResponse {
-  items: ScheduledJob[];
-  total: number;
-  generatedAt: string;
-  readOnlyMode: boolean;
-  writable: boolean;
-  canCancel: boolean;
-  horizonDays: number;
-  note: string;
-  /** Schedules on platform topics, withheld as outside this console's scope. */
-  filteredOut?: number;
-  scopedToConsole?: boolean;
-  /** The caller's capability matrix, so the view names the effective role and write mode. */
-  capabilities?: Capabilities;
 }
 
 export interface QuarantineRecord {

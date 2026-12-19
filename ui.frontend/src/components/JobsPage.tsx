@@ -71,7 +71,7 @@ interface PendingAction {
 /** Outcomes the server reports as applied. CANCELLED_OTHER is a success: the job finished. */
 const APPLIED_OUTCOMES = new Set([
   'STOPPED', 'STOP_REQUESTED', 'CANCELLED_OTHER', 'RETRIED', 'REMOVED', 'REQUEUED',
-  'ALREADY_REQUEUED', 'SCHEDULED', 'ALREADY_APPLIED',
+  'ALREADY_REQUEUED', 'ALREADY_APPLIED',
 ]);
 
 type Notify = (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
@@ -615,7 +615,7 @@ export function JobsPage({
   meta: Meta;
   filters: Filters;
   onFilters: (filters: Filters) => void;
-  /** The sidebar's selection: the list, the schedules or the parked failures. */
+  /** The sidebar's selection: the list or the parked failures. */
   segment?: Segment;
   /** The sidebar's counts, fed from the same facets the list renders. */
   onCounts?: (counts: { jobs: number; parked: number }) => void;
@@ -1227,7 +1227,7 @@ export function JobsPage({
             <div className="ajm-list-head">
               <div className="ajm-list-head__title">
                 <JobsHeading loaded={Boolean(data)} matching={matching} filters={filters} topics={meta.topics} />
-                <Liveness generatedAt={data?.generatedAt} autoRefresh={autoRefresh} />
+                <Liveness generatedAt={data?.generatedAt} autoRefresh={autoRefresh} busy={busy} />
               </div>
               {/* F16: the column set and the density are the operator's, per instance. */}
               <div className="ajm-table-tools">
@@ -1481,20 +1481,22 @@ function emptyStateCopy(filters: Filters, catalogue: Topic[]): { title: string; 
  * in the `Fetched …` title, where it can be read on demand without competing with the countdown.
  * With auto-refresh off the line says so.
  */
-function livenessText(generatedAt: string | undefined, autoRefresh: number): string {
+function livenessText(generatedAt: string | undefined, autoRefresh: number, busy = 0): string {
   if (!generatedAt) return '';
   const elapsed = Date.now() - Date.parse(generatedAt);
   if (!Number.isFinite(elapsed)) return '';
   if (autoRefresh <= 0) return 'auto-refresh off';
-  const remaining = Math.max(0, Math.ceil(autoRefresh - elapsed / 1000));
+  const effective = busy > 0 ? Math.min(autoRefresh, 5) : autoRefresh;
+  const remaining = Math.max(0, Math.ceil(effective - elapsed / 1000));
   return `refresh in ${remaining}s`;
 }
 
 /** Past two poll intervals the rows are older than the cadence the line advertises. */
-function isPastSlo(generatedAt: string | undefined, autoRefresh: number): boolean {
+function isPastSlo(generatedAt: string | undefined, autoRefresh: number, busy = 0): boolean {
   if (!generatedAt || autoRefresh <= 0) return false;
   const elapsed = Date.now() - Date.parse(generatedAt);
-  return Number.isFinite(elapsed) && elapsed > autoRefresh * 2500;
+  const effective = busy > 0 ? Math.min(autoRefresh, 5) : autoRefresh;
+  return Number.isFinite(elapsed) && elapsed > effective * 2500;
 }
 
 /**
@@ -1569,16 +1571,20 @@ function EmptyList({
  * later. Ticking here rather than in `JobsPage` keeps that cost to this one text node instead of
  * re-rendering the filters, the counts and the table every second.
  */
-function Liveness({ generatedAt, autoRefresh }: Readonly<{ generatedAt?: string; autoRefresh: number }>) {
+function Liveness({
+  generatedAt,
+  autoRefresh,
+  busy = 0,
+}: Readonly<{ generatedAt?: string; autoRefresh: number; busy?: number }>) {
   const [, tick] = useReducer((value: number) => value + 1, 0);
   useEffect(() => {
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  const text = livenessText(generatedAt, autoRefresh);
+  const text = livenessText(generatedAt, autoRefresh, busy);
   if (!text) return null;
-  const stale = isPastSlo(generatedAt, autoRefresh);
+  const stale = isPastSlo(generatedAt, autoRefresh, busy);
   return (
     <span
       className={`ajm-liveness${stale ? ' ajm-liveness--stale' : ''}`}
