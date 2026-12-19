@@ -9,7 +9,6 @@ import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobBuilder;
 import org.apache.sling.event.jobs.JobManager;
-import org.apache.sling.event.jobs.ScheduledJobInfo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -68,12 +67,10 @@ class JobControlServiceImplBranchesTest {
         when(settings.allowRetry()).thenReturn(true);
         when(settings.allowRemove()).thenReturn(true);
         when(settings.allowRequeue()).thenReturn(true);
-        when(settings.allowSchedule()).thenReturn(true);
         when(settings.allowOotbOperations()).thenReturn(true);
         when(settings.allowRerun()).thenReturn(true);
         when(settings.requireReason()).thenReturn(false);
         when(settings.minReasonLength()).thenReturn(3);
-        when(settings.scheduleHorizonDays()).thenReturn(30);
 
         when(catalog.isHidden(any())).thenReturn(false);
         when(catalog.isCustom(anyString())).thenReturn(true);
@@ -173,7 +170,7 @@ class JobControlServiceImplBranchesTest {
     @Test
     void aDryRunIsPlannedNotApplied() {
         ApiException failure = assertThrows(ApiException.class, () -> service.execute(
-                new JobDtos.ActionRequest("STOP", List.of(JOB_ID), "a reason", true, null, null),
+                new JobDtos.ActionRequest("STOP", List.of(JOB_ID), "a reason", true, null),
                 admin(), context()));
 
         assertEquals("BAD_REQUEST", failure.code());
@@ -197,7 +194,7 @@ class JobControlServiceImplBranchesTest {
         when(settings.requireReason()).thenReturn(true);
 
         ApiException failure = assertThrows(ApiException.class, () -> service.execute(
-                new JobDtos.ActionRequest("STOP", List.of(JOB_ID), "x", false, null, null),
+                new JobDtos.ActionRequest("STOP", List.of(JOB_ID), "x", false, null),
                 admin(), context()));
 
         assertEquals("BAD_REQUEST", failure.code());
@@ -211,7 +208,7 @@ class JobControlServiceImplBranchesTest {
 
         ApiException failure = assertThrows(ApiException.class, () -> service.execute(
                 new JobDtos.ActionRequest("RETRY", List.of(JOB_ID), "a reason", false,
-                        "../../etc/passwd", null), admin(), context()));
+                        "../../etc/passwd"), admin(), context()));
 
         assertEquals("BAD_REQUEST", failure.code());
         assertTrue(failure.getMessage().contains("UUID"), failure.getMessage());
@@ -375,7 +372,7 @@ class JobControlServiceImplBranchesTest {
 
         ApiException failure = assertThrows(ApiException.class, () -> service.execute(
                 new JobDtos.ActionRequest("REMOVE", List.of(JOB_ID), "a reason", false,
-                        "6f1e0c64-2f3e-4c62-9d6a-8a1f0f0e1234", null),
+                        "6f1e0c64-2f3e-4c62-9d6a-8a1f0f0e1234"),
                 admin(), context()));
 
         assertEquals("REQUEST_STORE_UNAVAILABLE", failure.code());
@@ -388,7 +385,7 @@ class JobControlServiceImplBranchesTest {
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         Job clone = job("clone-1", Job.JobState.QUEUED);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
-        when(lineage.cloneOf(failed)).thenReturn(clone);
+        when(lineage.cloneOfFresh(failed)).thenReturn(clone);
 
         JobDtos.ActionOutcome outcome = service.execute(
                 request("REQUEUE", List.of(JOB_ID), "a reason"), admin(), context()).results().get(0);
@@ -412,81 +409,6 @@ class JobControlServiceImplBranchesTest {
 
         assertEquals("ERROR", outcome.outcome());
         assertTrue(outcome.message().contains("did not create"), outcome.message());
-    }
-
-    @Test
-    void aScheduleWithoutAnAtTimestampIsRefusedBeforeAnyJobIsRead() {
-        ApiException failure = assertThrows(ApiException.class, () -> service.execute(
-                request("SCHEDULE", List.of(JOB_ID), "a reason"), admin(), context()));
-
-        assertEquals("BAD_REQUEST", failure.code());
-        assertTrue(failure.getMessage().contains("'at'"), failure.getMessage());
-    }
-
-    @Test
-    void aScheduleAtAPastOrTooDistantInstantIsRefused() {
-        String past = Instant.now().minusSeconds(60).toString();
-        ApiException pastFailure = assertThrows(ApiException.class, () -> service.execute(
-                new JobDtos.ActionRequest("SCHEDULE", List.of(JOB_ID), "a reason", false, null, past),
-                admin(), context()));
-        assertEquals("BAD_REQUEST", pastFailure.code());
-        assertTrue(pastFailure.getMessage().contains("future"), pastFailure.getMessage());
-
-        String far = Instant.now().plusSeconds(86_400L * 31).toString();
-        ApiException farFailure = assertThrows(ApiException.class, () -> service.execute(
-                new JobDtos.ActionRequest("SCHEDULE", List.of(JOB_ID), "a reason", false, null, far),
-                admin(), context()));
-        assertEquals("BAD_REQUEST", farFailure.code());
-        assertTrue(farFailure.getMessage().contains("30 days"), farFailure.getMessage());
-
-        ApiException garbage = assertThrows(ApiException.class, () -> service.execute(
-                new JobDtos.ActionRequest("SCHEDULE", List.of(JOB_ID), "a reason", false, null,
-                        "tomorrow"), admin(), context()));
-        assertEquals("BAD_REQUEST", garbage.code());
-        assertTrue(garbage.getMessage().contains("ISO-8601"), garbage.getMessage());
-    }
-
-    @Test
-    void aScheduleThatTheJobManagerRejectsIsReportedAsAnError() {
-        Job failed = job(JOB_ID, Job.JobState.ERROR);
-        when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
-        JobBuilder builder = mock(JobBuilder.class);
-        JobBuilder.ScheduleBuilder schedule = mock(JobBuilder.ScheduleBuilder.class);
-        when(jobManager.createJob(TOPIC)).thenReturn(builder);
-        when(builder.properties(any())).thenReturn(builder);
-        when(builder.schedule()).thenReturn(schedule);
-        when(schedule.at(any())).thenReturn(schedule);
-        when(schedule.add()).thenThrow(new IllegalStateException("scheduler down"));
-
-        JobDtos.ActionOutcome outcome = service.execute(
-                new JobDtos.ActionRequest("SCHEDULE", List.of(JOB_ID), "a reason", false, null,
-                        Instant.now().plusSeconds(3_600).toString()), admin(), context())
-                .results().get(0);
-
-        assertEquals("ERROR", outcome.outcome());
-        assertTrue(outcome.message().contains("did not accept the schedule"), outcome.message());
-    }
-
-    @Test
-    void aScheduleThatIsAcceptedIsAuditedWithItsTimestamp() {
-        Job failed = job(JOB_ID, Job.JobState.ERROR);
-        when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
-        JobBuilder builder = mock(JobBuilder.class);
-        JobBuilder.ScheduleBuilder schedule = mock(JobBuilder.ScheduleBuilder.class);
-        when(jobManager.createJob(TOPIC)).thenReturn(builder);
-        when(builder.properties(any())).thenReturn(builder);
-        when(builder.schedule()).thenReturn(schedule);
-        when(schedule.at(any())).thenReturn(schedule);
-        ScheduledJobInfo scheduled = mock(ScheduledJobInfo.class);
-        when(schedule.add()).thenReturn(scheduled);
-        String at = Instant.now().plusSeconds(3_600).toString();
-
-        JobDtos.ActionOutcome outcome = service.execute(
-                new JobDtos.ActionRequest("SCHEDULE", List.of(JOB_ID), "a reason", false, null, at),
-                admin(), context()).results().get(0);
-
-        assertEquals("SCHEDULED", outcome.outcome());
-        assertEquals(at, events.get(events.size() - 1).metadata().get("scheduledAt"));
     }
 
     @Test
@@ -592,12 +514,12 @@ class JobControlServiceImplBranchesTest {
     private static final String UUID = "8f14e45f-ea2f-4c1b-9c1a-2b3c4d5e6f70";
 
     private static JobDtos.ActionRequest request(String action, List<String> ids, String at) {
-        return new JobDtos.ActionRequest(action, ids, "a reason", false, null, at);
+        return new JobDtos.ActionRequest(action, ids, "a reason", false, null);
     }
 
     private static JobDtos.ActionRequest request(String action, List<String> ids, String reason,
                                                  String requestId) {
-        return new JobDtos.ActionRequest(action, ids, reason, false, requestId, null);
+        return new JobDtos.ActionRequest(action, ids, reason, false, requestId);
     }
 
     private static JobControlService.AuditContext context() {

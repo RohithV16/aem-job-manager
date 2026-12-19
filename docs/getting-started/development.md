@@ -139,8 +139,8 @@ Each stage fails independently; `--stage all` runs them in order.
 The API is a resource tree with no path-bound servlets: a new endpoint needs a resource node under
 `<api>` in `ui.apps/src/main/content/jcr_root/apps/aem-job-manager/content/dashboard/.content.xml`,
 a constant in `api/ApiResources.java`, and either a Sling Models exporter (read) or a
-resource-type servlet (write). Six resource types (`list`, `detail`, `elevation`, `quarantine`,
-`scheduled`, `views`) also carry an optional `cq:Component` node under `components/api/`.
+resource-type servlet (write). Five resource types (`list`, `detail`, `elevation`, `quarantine`,
+`views`) also carry an optional `cq:Component` node under `components/api/`.
 
 If the response shape changes, update
 `core/src/test/resources/contract/dto-contract.json`, `ui.frontend/src/api/types.ts`,

@@ -18,16 +18,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * The two periodic tasks that make an automatic decision visible in the audit trail: a lapsed
- * elevation writes an EXPIRED row, and the quarantine sampler captures failures while nobody is
- * watching. Both must survive a broken scheduler without taking the bundle down.
+ * The periodic tasks that make an automatic decision visible in the audit trail: a lapsed elevation
+ * writes an EXPIRED row, and the request retention sweep purges idempotency records. Both must
+ * survive a broken scheduler or store without taking the bundle down.
  */
 class PeriodicTasksTest {
 
@@ -113,107 +112,6 @@ class PeriodicTasksTest {
         when(broken.NOW(-1, 300)).thenThrow(new IllegalStateException("no scheduler"));
         inject(task, "scheduler", broken);
         task.activate();
-    }
-
-    @Test
-    void theQuarantineSamplerSweepsAndReportsTheCount() throws Exception {
-        QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
-        QuarantineService quarantine = mock(QuarantineService.class);
-        JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.quarantineRetentionDays()).thenReturn(14);
-        when(quarantine.sweep()).thenReturn(3);
-        inject(task, "quarantine", quarantine);
-        inject(task, "settings", settings);
-
-        task.run();
-
-        verify(quarantine).sweep();
-    }
-
-    @Test
-    void theSamplerDoesNothingWhenRetentionIsOffOrTheSettingsAreMissing() throws Exception {
-        QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
-        QuarantineService quarantine = mock(QuarantineService.class);
-        JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.quarantineRetentionDays()).thenReturn(0);
-        inject(task, "quarantine", quarantine);
-        inject(task, "settings", settings);
-
-        task.run();
-        verify(quarantine, never()).sweep();
-
-        inject(task, "settings", null);
-        task.run();
-        verify(quarantine, never()).sweep();
-    }
-
-    @Test
-    void aFailingSweepIsLoggedNotThrown() throws Exception {
-        QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
-        QuarantineService quarantine = mock(QuarantineService.class);
-        JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.quarantineRetentionDays()).thenReturn(14);
-        when(quarantine.sweep()).thenThrow(new IllegalStateException("job manager down"));
-        inject(task, "quarantine", quarantine);
-        inject(task, "settings", settings);
-
-        // An exception here would fail the Sling scheduler task and stop every later run, so the
-        // behaviour under test is "logged, not thrown".
-        assertDoesNotThrow(task::run);
-        verify(quarantine).sweep();
-    }
-
-    @Test
-    void theSamplerSchedulesMinutelyAndUnschedulesOnlyWhenScheduled() throws Exception {
-        QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
-        Scheduler scheduler = mock(Scheduler.class);
-        ScheduleOptions options = mock(ScheduleOptions.class);
-        when(options.name(QuarantineSamplerTask.JOB_NAME)).thenReturn(options);
-        when(options.canRunConcurrently(false)).thenReturn(options);
-        when(options.onSingleInstanceOnly(true)).thenReturn(options);
-        when(scheduler.NOW(-1, 60)).thenReturn(options);
-        when(scheduler.schedule(task, options)).thenReturn(true);
-        inject(task, "scheduler", scheduler);
-
-        task.activate();
-        task.deactivate();
-
-        verify(scheduler).schedule(task, options);
-        verify(scheduler).unschedule(QuarantineSamplerTask.JOB_NAME);
-    }
-
-    @Test
-    void aRejectedOrBrokenScheduleIsAWarnNotAFailure() throws Exception {
-        QuarantineSamplerTask task = new QuarantineSamplerTaskImpl();
-        Scheduler scheduler = mock(Scheduler.class);
-        ScheduleOptions options = mock(ScheduleOptions.class);
-        when(options.name(QuarantineSamplerTask.JOB_NAME)).thenReturn(options);
-        when(options.canRunConcurrently(false)).thenReturn(options);
-        when(options.onSingleInstanceOnly(true)).thenReturn(options);
-        when(scheduler.NOW(-1, 60)).thenReturn(options);
-        when(scheduler.schedule(task, options)).thenReturn(false);
-        inject(task, "scheduler", scheduler);
-
-        task.activate();
-        task.deactivate();
-        verify(scheduler, never()).unschedule(any());
-
-        Scheduler broken = mock(Scheduler.class);
-        when(broken.NOW(-1, 60)).thenThrow(new IllegalStateException("scheduler gone"));
-        inject(task, "scheduler", broken);
-        task.activate();
-
-        Scheduler unscheduleFails = mock(Scheduler.class);
-        ScheduleOptions ok = mock(ScheduleOptions.class);
-        when(ok.name(any())).thenReturn(ok);
-        when(ok.canRunConcurrently(false)).thenReturn(ok);
-        when(unscheduleFails.NOW(-1, 60)).thenReturn(ok);
-        when(unscheduleFails.schedule(task, ok)).thenReturn(true);
-        doThrow(new IllegalStateException("gone")).when(unscheduleFails)
-                .unschedule(QuarantineSamplerTask.JOB_NAME);
-        inject(task, "scheduler", unscheduleFails);
-        task.activate();
-        task.deactivate();
     }
 
     @Test

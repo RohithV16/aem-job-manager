@@ -17,7 +17,8 @@ public interface QuarantineService {
     boolean capture(Job job);
 
     /**
-     * Captures every recent failure it has not seen, then evicts expired and over-ceiling records.
+     * Captures every recent failure it has not seen, up to a fixed per-state read cap, then evicts
+     * expired and over-ceiling records. Only console-owned topics are captured.
      *
      * @return the number of records written by this pass
      */
@@ -45,4 +46,10 @@ public interface QuarantineService {
 
     /** Total bytes currently stored, for the ceiling warning. */
     long sizeBytes();
+
+    /**
+     * Applies the TTL and the total-size ceiling. Called after capture activity (a sweep and
+     * throttled listener batches), not on a timer, so it is best-effort on a quiet instance.
+     */
+    void evict();
 }

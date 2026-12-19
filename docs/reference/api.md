@@ -45,7 +45,6 @@ request. A request-scoped filter only owns cross-cutting correlation/access logg
 | `…/api/explain.model.json` | exporter (`ExplainModel`) |
 | `…/api/attestation.model.json` / `.csv` | resource-type servlet (`GET`, JSON or CSV) |
 | `…/api/quarantine` | resource-type servlet (`GET` / `POST`) |
-| `…/api/scheduled.model.json` / `scheduled` | exporter + cancel servlet |
 | `…/api/metrics.model.json` / `metrics.prom` | exporter + Prometheus servlet |
 | `…/api/queue.model.json` / `queue.csv` | exporter + CSV servlet |
 | `…/api/diagnostics.model.json` | exporter (`DiagnosticsModel`, administrator) |
@@ -54,7 +53,7 @@ request. A request-scoped filter only owns cross-cutting correlation/access logg
 | `POST …/api/action` | servlet, `resourceTypes=…/api/action`, `methods=POST` |
 | `…/api/elevation` | resource-type servlet (`POST` / `DELETE`) |
 
-The page declares 17 child resources under `jcr:content/api` (including `views` and `trigger`).
+The page declares 16 child resources under `jcr:content/api` (including `views` and `trigger`).
 
 Every endpoint requires an authenticated AEM session. Most require at least the viewer role; the
 audit, attestation, diagnostics and quarantine-read surfaces require the administrator role
@@ -201,11 +200,11 @@ The page resource `jcr:content/api/list` has resource type `aem-job-manager/comp
 
 Reads are topic-scoped when `topicOperatorGroups` is configured: the list, statistics, topic
 filter, `topicGroups` (custom and system), empty custom response `topics[]`, detail lookup,
-CSV/JSON exports, `meta.model.json` topic list and the scheduled list only include jobs/topics that
+CSV/JSON exports and `meta.model.json` topic list only include jobs/topics that
 match the caller's `Capabilities.topicPrefixes` (administrators are unrestricted; a scoped caller
 sees an empty scope as an empty result, never as "everything"). Out-of-scope detail and plan/explain
-lookups answer `404 NOT_FOUND` with null state, and out-of-scope schedules are omitted without a
-count in a filtered-out field. See [access-control.md — Topic-scoped permissions](../security/access-control.md#topic-scoped-permissions).
+lookups answer `404 NOT_FOUND` with null state. See
+[access-control.md — Topic-scoped permissions](../security/access-control.md#topic-scoped-permissions).
 
 | Parameter | Meaning |
 | --- | --- |
@@ -569,7 +568,7 @@ Answers "why was this refused" from the **real** gate: the verdict is produced b
 
 | Parameter | Meaning |
 | --- | --- |
-| `action` | `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE` |
+| `action` | `STOP`, `RETRY`, `REMOVE`, `REQUEUE` |
 | `jobId` | The job to judge. `id` is accepted as an alias, so a job id copied out of a URL works. |
 | `user` | Optional. Explain another principal; requires the administrator role |
 
@@ -625,7 +624,7 @@ body under 16 KB.
 }
 ```
 
-`action` is one of `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE`. `reason` is required when
+`action` is one of `STOP`, `RETRY`, `REMOVE`, `REQUEUE`. `reason` is required when
 `requireReason=true` and must meet `minReasonLength`. `jobIds` must contain exactly one job id;
 zero or more than one id, or a blank id, is refused with `400 BULK_NOT_SUPPORTED`.
 
@@ -649,7 +648,7 @@ Response:
 ```
 
 The response carries one result. It is `success: true` only when the result is in `STOPPED`,
-`STOP_REQUESTED`, `CANCELLED_OTHER`, `RETRIED`, `REMOVED`, `REQUEUED`, `SCHEDULED`,
+`STOP_REQUESTED`, `CANCELLED_OTHER`, `RETRIED`, `REMOVED`, `REQUEUED`,
 `ALREADY_REQUEUED` or `ALREADY_APPLIED`. `CANCELLED_OTHER` is a success: the job finished another
 way and is no longer running.
 
@@ -660,30 +659,6 @@ for `OOTB_PROTECTED`, `READ_ONLY`, `ROLE_TOO_LOW` and `ACTION_DISABLED`, and `CO
 `QUEUE_SUSPENDED`. A request-level refusal
 (write mode, role, per-action switch) is an HTTP `403` whose `error.code` is the reason code, and it
 is audited as `FORBIDDEN` before anything is written.
-
-### `SCHEDULE` (F2.6)
-
-```json
-{ "action": "SCHEDULE", "jobIds": ["..."], "reason": "Retry after the vendor window",
-  "at": "2026-12-12T02:00:00Z" }
-```
-
-**Console note (#13):** the console no longer offers `SCHEDULE` (neither on jobs nor as a Scheduled
-segment) and triggers work now from the Trigger dashboard instead. The action and the scheduled
-endpoints below remain for API compatibility — nothing in this release removed them.
-
-`at` is a required ISO-8601 instant in the future and inside `scheduleHorizonDays` (default 30).
-The job is created with `JobBuilder.schedule().at(...)`: a **one-shot** schedule, never a cron or a
-recurring one, and a clone's payload and lineage are attached exactly as `REQUEUE` does. The
-outcome is `SCHEDULED`; there is no new job id until it fires, because Sling does not create one.
-A scheduled job is an announcement, not a guarantee - it is not queued until its time comes.
-
-`POST …/api/scheduled` cancels one (`{"id":"..."}`) or every schedule for a topic
-(`{"topic":"..."}`) through `ScheduledJobInfo.unschedule()`; the answer carries `cancelled`.
-Both directions are audited (`SCHEDULE`, `SCHEDULE_CANCEL`), respect the effective write mode,
-require the operator role, enforce the caller's `topicOperatorGroups` scope (`403
-TOPIC_NOT_PERMITTED` when the schedule's topic is outside it), and return `503 AUDIT_UNAVAILABLE`
-(without cancelling) when the write-ahead INTENT row cannot be recorded.
 
 ### Dry run and idempotent submit
 
@@ -770,23 +745,17 @@ becomes writable. Every write made in the window carries the grant's `id` as `el
 holder as `elevationActor` in its audit metadata, so a break-glass write is attributable without
 correlating timestamps.
 
-## `GET …/api/scheduled.model.json` (F2.6)
-
-Lists `JobManager.getScheduledJobs()`: `items[]` with `id` (opaque: topic + next execution),
-`topic`, `topicLabel`, `nextExecution`, `suspended`, `scheduleCount` and the job properties
-redacted through the same allowlist as the detail DTO (`propertiesOmitted` when the cap cut
-anything). Also `readOnlyMode`, `writable`, `canCancel`, `horizonDays` and a `note` that a schedule
-is not yet queued. Readable by every console role; when topic scope rules are configured,
-schedules outside the caller's `topicPrefixes` are omitted from `items[]` (not returned and not
-counted in a filtered-out counter).
-
 ## `GET …/api/quarantine` and `POST …/api/quarantine` (F2.5)
 
-A terminal `FAILED` job is snapshotted into
-`/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` by the sampler (every 60 s) and by
-the platform's own retention only after the snapshot exists. The snapshot is bounded at capture
-time: result message 1 KB, allowlisted properties 32 KB (`propertiesOmitted` when cut), stack 16 KB,
-log tail 8 KB. TTL is 14 days, evicted oldest-first, with a total-size ceiling (default 64 MB).
+A terminal failure (`ERROR`, `GIVEN_UP` or `DROPPED` - not a manually `STOPPED` job and not an
+unreadable state) on a console-owned, non-hidden topic is snapshotted into
+`/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` by a resource-change listener on Sling's
+JCR job persistence (with one reconciliation sweep at bundle activation that is capped at 1000 jobs
+per failure state), and by the platform's own retention only after the snapshot exists. The
+snapshot is bounded at capture time: result message 1 KB, allowlisted properties 32 KB
+(`propertiesOmitted` when cut), stack 16 KB, log tail 8 KB. TTL is 14 days, evicted oldest-first,
+with a total-size ceiling (default 64 MB); eviction runs after sweeps and throttled capture
+batches, not on a timer, so expired records can remain until the next capture or restart.
 
 - `GET ?id=<fingerprint>/<jobId>` returns one record. **Administrator only**, and the read itself is
   audited as `QUARANTINE_READ`.
@@ -978,14 +947,19 @@ with `checks[]` rows (`PASS` / `WARN` / `FAIL` / `UNKNOWN`, each with a `fix`), 
 - `sinks[]` — per-sink health and last error (no secrets).
 - `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. Slack
   and Teams webhook URLs and notification recipient addresses are never emitted; the health rows
-  report presence only.
+  report presence only. `maxQueryLimit`, `maxExportRows`, `metricsIntervalSeconds` and
+  `quarantineMaxMegabytes` are OSGi-configurable; values such as `defaultLimit`, `maxLimit`,
+  `queryCacheSeconds`, `maxElevationMinutes`, `requireReason`, `queueWaitSloMs` and
+  `queueBoardStaleAfterSeconds` are fixed build defaults (see
+  [configuration.md](../getting-started/configuration.md#tuning-and-storage-limits)). `queryHints`
+  repeats that distinction inline.
 - `redaction` — every emitted string goes through the same `JobMapper.redactText` the job detail
   uses. OSGi configuration is not dumped.
 
 ## Request id `X-AJM-Request-Id` (F6.2)
 
 A request id is resolved for every write and stamped into the audit record's
-`metadata.requestId` — every action row (`STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `SCHEDULE`), the
+`metadata.requestId` — every action row (`STOP`, `RETRY`, `REMOVE`, `REQUEUE`), the
 `FORBIDDEN` refusal and the SIEM logger line — so one grep connects the console row to the audit
 trail. The value is either the client's `X-AJM-Request-Id` when it matches
 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`, or a fresh UUID; anything else is discarded and replaced. The

@@ -8,7 +8,6 @@ import type { ActionReason, Capabilities, Job, JobActionName } from '../api/type
  * console show a button the endpoint would refuse.
  */
 
-/** SCHEDULE is deliberately not offered (#13): the console triggers jobs now via the dashboard. */
 export const JOB_ACTIONS: JobActionName[] = ['STOP', 'RETRY', 'REQUEUE', 'REMOVE'];
 
 export const ACTION_LABEL: Record<JobActionName, string> = {
@@ -16,7 +15,6 @@ export const ACTION_LABEL: Record<JobActionName, string> = {
   RETRY: 'Retry',
   REQUEUE: 'Requeue',
   REMOVE: 'Remove',
-  SCHEDULE: 'Schedule',
 };
 
 /** Verb for "N of M selected can be <verb>". */
@@ -25,7 +23,6 @@ export const ACTION_VERB: Record<JobActionName, string> = {
   RETRY: 'retried',
   REQUEUE: 'requeued',
   REMOVE: 'removed',
-  SCHEDULE: 'scheduled',
 };
 
 export const REASON_LABEL: Record<ActionReason, string> = {
@@ -49,7 +46,6 @@ const CAPABILITY: Record<JobActionName, keyof Capabilities> = {
   RETRY: 'canRetry',
   REQUEUE: 'canRequeue',
   REMOVE: 'canRemove',
-  SCHEDULE: 'canRequeue',
 };
 
 const LEGACY_FLAG: Record<JobActionName, 'stoppable' | 'retryable' | 'requeueable' | 'removable'> = {
@@ -57,7 +53,6 @@ const LEGACY_FLAG: Record<JobActionName, 'stoppable' | 'retryable' | 'requeueabl
   RETRY: 'retryable',
   REQUEUE: 'requeueable',
   REMOVE: 'removable',
-  SCHEDULE: 'requeueable',
 };
 
 /** The request-level gate: what the role and the freeze allow. */

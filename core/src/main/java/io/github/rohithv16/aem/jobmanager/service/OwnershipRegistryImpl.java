@@ -42,12 +42,19 @@ public class OwnershipRegistryImpl implements OwnershipRegistry {
             return snapshot.get();
         }
         List<Rule> loaded = List.of();
+        boolean readOk = false;
         try (ResourceResolver resolver = ServiceResolvers.open(resolverFactory, settings.readSubservice())) {
             if (resolver != null) {
                 loaded = load(resolver);
+                readOk = true;
             }
         } catch (RuntimeException exception) {
             LOG.debug("Unable to read ownership rules", exception);
+        }
+        if (!readOk) {
+            // Keep a previously loaded snapshot on a transient failure instead of replacing it
+            // with "no rules" for the cache window; the next call retries immediately.
+            return snapshot.get();
         }
         snapshot.set(loaded);
         snapshotAt = now;

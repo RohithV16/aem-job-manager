@@ -420,7 +420,9 @@ export function Topbar({
         <Search size={16} />
       </button>
 
-      <span className="ajm-account ajm-account--static" title={meta.user.id} aria-label={`Signed in as ${meta.user.id}`}>
+      {/* No aria-label: a role-less span cannot carry one (axe aria-prohibited-attr), and the
+          visible user id below already names the account. */}
+      <span className="ajm-account ajm-account--static" title={meta.user.id}>
         <span className="ajm-who__avatar" aria-hidden="true">{initials}</span>
         <span className="ajm-account__name">{meta.user.id}</span>
       </span>

@@ -19,12 +19,14 @@ import org.mockito.AdditionalAnswers;
 
 import java.lang.reflect.Field;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
 
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -120,19 +122,32 @@ class QuarantineStoreTest {
     }
 
     @Test
-    void hiddenTopicsAndNonOperableTopicsDoNotTriggerFailureNotifications() {
+    void aTopicThatBecomesHiddenOrInoperableAfterCaptureStartedIsNotNotified() {
         io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay relay =
                 mock(io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay.class);
         inject("relay", relay);
 
-        when(catalog.isHidden("com/acme/import")).thenReturn(true);
-        assertTrue(service.capture(failedJob("job-hidden", "com/acme/import", "boom")));
-        verify(relay, never()).afterJobFailure(any(), any());
+        // The capture passed the scope check, then the configuration hid the topic before notify.
+        when(catalog.isHidden("com/acme/import")).thenReturn(false, true);
+        assertTrue(service.capture(failedJob("job-1", "com/acme/import", "boom")));
 
+        // Same race for a topic that stops being operable.
         when(catalog.isHidden("com/acme/import")).thenReturn(false);
-        when(catalog.isOperable("com/acme/import")).thenReturn(false);
-        assertTrue(service.capture(failedJob("job-platform", "com/acme/import", "boom")));
+        when(catalog.isOperable("com/acme/import")).thenReturn(true, false);
+        assertTrue(service.capture(failedJob("job-2", "com/acme/import", "boom")));
+
         verify(relay, never()).afterJobFailure(any(), any());
+    }
+
+    @Test
+    void hiddenAndNonOperableTopicsAreNeverCaptured() {
+        when(catalog.isHidden("com/acme/hidden")).thenReturn(true);
+        when(catalog.isOperable("com/acme/platform")).thenReturn(false);
+
+        assertFalse(service.capture(failedJob("job-hidden", "com/acme/hidden", "boom")));
+        assertFalse(service.capture(failedJob("job-platform", "com/acme/platform", "boom")));
+        assertEquals(0, service.list(null, 100).total(),
+                "the exported capture path must enforce the console topic scope itself");
     }
 
     @Test
@@ -152,6 +167,22 @@ class QuarantineStoreTest {
         when(job.getJobState()).thenReturn(Job.JobState.SUCCEEDED);
 
         assertFalse(service.capture(job), "the Parked tab is for failures, not history");
+    }
+
+    @Test
+    void aManuallyStoppedOrUnreadableStateJobIsNotAQuarantineFailure() {
+        // Sling writes STOPPED to /var/eventing/jobs/cancelled, but stopping is an operator
+        // action, not a failure: no record, no relay, no filteredOut count.
+        Job stopped = failedJob("job-1", "com/acme/import", "boom");
+        when(stopped.getJobState()).thenReturn(Job.JobState.STOPPED);
+
+        assertFalse(service.capture(stopped));
+        // An unreadable (null) state must not be folded into FAILED either.
+        Job unreadable = failedJob("job-2", "com/acme/import", "boom");
+        when(unreadable.getJobState()).thenReturn(null);
+
+        assertFalse(service.capture(unreadable));
+        assertEquals(0, service.list(null, 100).total());
     }
 
     @Test
@@ -186,7 +217,93 @@ class QuarantineStoreTest {
                 .when(resolver).commit();
 
         assertFalse(service.capture(failedJob("job-1", "com/acme/import", "boom")));
-        verify(resolver).revert();
+        assertEquals(0, service.list(null, 100).total());
+        // The folder creation is still in flight at commit, so a failed commit is retried once.
+        verify(resolver, times(2)).revert();
+    }
+
+    @Test
+    void aCommitTimeFingerprintFolderRaceIsRetriedOnceAndCaptured() throws Exception {
+        String fingerprint = io.github.rohithv16.aem.jobmanager.util.FailureFingerprint.of(
+                "com/acme/import", "default", "boom");
+        java.util.concurrent.atomic.AtomicBoolean raced =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        // Commit the fixture first so the simulated rollback below only discards this capture's
+        // transient folder and leaf, not the test setup.
+        context.resourceResolver().commit();
+        doAnswer(invocation -> {
+            if (raced.compareAndSet(false, true)) {
+                // Oak reports the parent-folder conflict at commit: this session rolls back while
+                // the other writer's folder is committed, then the retry sees it.
+                context.resourceResolver().revert();
+                context.resourceResolver().create(
+                        context.resourceResolver().getResource(BASE), fingerprint,
+                        Map.of(org.apache.jackrabbit.JcrConstants.JCR_PRIMARYTYPE, "nt:unstructured"));
+                context.resourceResolver().commit();
+                throw new org.apache.sling.api.resource.PersistenceException(
+                        "OakConstraintException: conflict on " + fingerprint);
+            }
+            context.resourceResolver().commit();
+            return null;
+        }).when(resolver).commit();
+
+        assertTrue(service.capture(failedJob("job-1", "com/acme/import", "boom")));
+        assertNotNull(resolver.getResource(BASE + "/" + fingerprint + "/job-1"),
+                "the retry captures the failure after a commit-time folder conflict");
+    }
+
+    @Test
+    void aConcurrentDuplicateCaptureIsTreatedAsAlreadyCaptured() throws Exception {
+        io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay relay =
+                mock(io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay.class);
+        inject("relay", relay);
+        String fingerprint = io.github.rohithv16.aem.jobmanager.util.FailureFingerprint.of(
+                "com/acme/import", "default", "boom");
+        String path = BASE + "/" + fingerprint + "/job-1";
+        // Simulate the other pod winning the race: the node exists, but this resolver's create
+        // still fails because it checked before the commit.
+        doAnswer(invocation -> {
+            Resource parent = invocation.getArgument(0);
+            String name = invocation.getArgument(1);
+            Map<String, Object> properties = invocation.getArgument(2);
+            context.resourceResolver().create(parent, name, properties);
+            context.resourceResolver().commit();
+            throw new org.apache.sling.api.resource.PersistenceException(
+                    "javax.jcr.ItemExistsException: " + path);
+        }).when(resolver).create(any(Resource.class), eq("job-1"), any());
+
+        assertFalse(service.capture(failedJob("job-1", "com/acme/import", "boom")));
+        assertNotNull(context.resourceResolver().getResource(path),
+                "the winner's record is still the one that is kept");
+        verify(relay, never()).afterJobFailure(any(), any());
+    }
+
+    @Test
+    void aConcurrentFingerprintFolderCreationIsRetriedOnceAndCaptured() throws Exception {
+        String fingerprint = io.github.rohithv16.aem.jobmanager.util.FailureFingerprint.of(
+                "com/acme/import", "default", "boom");
+        java.util.concurrent.atomic.AtomicBoolean raced =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        doAnswer(invocation -> {
+            Resource parent = invocation.getArgument(0);
+            String name = invocation.getArgument(1);
+            Map<String, Object> properties = invocation.getArgument(2);
+            if (fingerprint.equals(name) && raced.compareAndSet(false, true)) {
+                // Another pod created the fingerprint folder and committed it between our read
+                // and create; our create fails with an ItemExists conflict.
+                context.resourceResolver().create(
+                        context.resourceResolver().getResource(BASE), fingerprint, properties);
+                context.resourceResolver().commit();
+                throw new org.apache.sling.api.resource.PersistenceException(
+                        "javax.jcr.ItemExistsException: " + fingerprint);
+            }
+            return context.resourceResolver().create(parent, name, properties);
+        }).when(resolver).create(any(Resource.class), anyString(), any());
+
+        assertTrue(service.capture(failedJob("job-1", "com/acme/import", "boom")));
+        assertNotNull(resolver.getResource(BASE + "/" + fingerprint + "/job-1"),
+                "the retry captures the failure under the folder the other pod created");
+        verify(resolver, org.mockito.Mockito.atLeastOnce()).refresh();
     }
 
     @Test
@@ -212,6 +329,76 @@ class QuarantineStoreTest {
                 .thenThrow(new IllegalStateException("no job manager"));
 
         assertEquals(0, service.sweep());
+    }
+
+    @Test
+    void theSweepCapturesMoreThanTheOldHundredJobPage() {
+        List<Job> backlog = new ArrayList<>();
+        for (int index = 0; index < 150; index++) {
+            backlog.add(failedJob("job-" + index, "com/acme/import", "boom-" + index));
+        }
+        when(jobManager.findJobs(eq(JobManager.QueryType.ERROR), any(), anyLong(), any()))
+                .thenReturn(backlog);
+
+        assertEquals(150, service.sweep(),
+                "a one-shot reconciliation sweep must not stop at the old 100-job page");
+        assertEquals(150, service.list(null, 200).total());
+    }
+
+    @Test
+    void theSweepOpensOneServiceResolverForAllJobsAndEviction() throws Exception {
+        ResourceResolverFactory counting = mock(ResourceResolverFactory.class);
+        when(counting.getServiceResourceResolver(any())).thenReturn(resolver);
+        inject("resolverFactory", counting);
+        Job first = failedJob("job-1", "com/acme/import", "boom");
+        Job second = failedJob("job-2", "com/acme/other", "pow");
+        when(jobManager.findJobs(eq(JobManager.QueryType.ERROR), any(), anyLong(), any()))
+                .thenReturn(List.of(first, second));
+
+        assertEquals(2, service.sweep());
+        verify(counting, times(1)).getServiceResourceResolver(any());
+    }
+
+    @Test
+    void oneFailingCaptureDoesNotAbortTheRestOfTheSweep() throws Exception {
+        QuarantineServiceImpl flaky = new QuarantineServiceImpl() {
+            @Override
+            public Map<String, Object> snapshot(Job job, String fingerprint, String id) {
+                if ("job-1".equals(job.getId())) {
+                    throw new IllegalStateException("snapshot blew up");
+                }
+                return super.snapshot(job, fingerprint, id);
+            }
+        };
+        injectInto(flaky, "resolverFactory", factory());
+        injectInto(flaky, "settings", settings);
+        injectInto(flaky, "jobManager", jobManager);
+        injectInto(flaky, "catalog", catalog);
+        // Commit the fixture so the failed capture's revert does not scroll back the store root.
+        context.resourceResolver().commit();
+        Job first = failedJob("job-1", "com/acme/import", "boom");
+        Job second = failedJob("job-2", "com/acme/other", "pow");
+        when(jobManager.findJobs(eq(JobManager.QueryType.ERROR), any(), anyLong(), any()))
+                .thenReturn(List.of(first, second));
+
+        assertEquals(1, flaky.sweep());
+        String path = BASE + "/" + io.github.rohithv16.aem.jobmanager.util.FailureFingerprint.of(
+                "com/acme/other", "default", "pow") + "/job-2";
+        assertNotNull(resolver.getResource(path),
+                "the job after the one that threw is still captured");
+    }
+
+    @Test
+    void theSweepOnlyCapturesTopicsThisConsoleOwns() {
+        when(catalog.isOperable("com/acme/platform")).thenReturn(false);
+        when(catalog.isHidden("com/acme/hidden")).thenReturn(true);
+        Job platform = failedJob("job-platform", "com/acme/platform", "boom");
+        Job hidden = failedJob("job-hidden", "com/acme/hidden", "boom");
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(platform, hidden));
+
+        assertEquals(0, service.sweep());
+        assertEquals(0, service.list(null, 100).total(),
+                "a reconciliation pass must not resurrect platform records");
     }
 
     // --- read ----------------------------------------------------------------------------------
@@ -496,6 +683,22 @@ class QuarantineStoreTest {
     }
 
     @Test
+    void evictionPrunesTheEmptyFingerprintFolder() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        String fingerprint = id.substring(0, id.indexOf('/'));
+        Resource node = resolver.getResource(BASE + "/" + id);
+        node.adaptTo(ModifiableValueMap.class).put("captured",
+                Date.from(Instant.now().minusSeconds(20L * 24 * 3600)));
+
+        service.evict();
+
+        assertNull(resolver.getResource(BASE + "/" + id), "an expired record is gone");
+        assertNull(resolver.getResource(BASE + "/" + fingerprint),
+                "the fingerprint folder emptied by eviction is pruned too");
+    }
+
+    @Test
     void aCeilingBreachEvictsOldestFirstUntilItFits() {
         when(settings.quarantineMaxMegabytes()).thenReturn(1);
         service.capture(failedJob("instance_1", "com/acme/import", "boom"));
@@ -571,6 +774,63 @@ class QuarantineStoreTest {
         String cut = QuarantineServiceImpl.truncate("é".repeat(20), 20);
         assertTrue(cut.endsWith("…[truncated]"));
         assertFalse(cut.contains("\uFFFD"));
+    }
+
+    @Test
+    void aSweepAtTheReadCapWarnsAndStillReturns() {
+        List<Job> capped = new java.util.ArrayList<>();
+        for (int index = 0; index < QuarantineServiceImpl.SWEEP_LIMIT; index++) {
+            capped.add(null);
+        }
+        when(jobManager.findJobs(eq(JobManager.QueryType.ERROR), any(), anyLong(), any()))
+                .thenReturn(capped);
+
+        assertEquals(0, service.sweep());
+    }
+
+    @Test
+    void aLegacyRecordWithoutTheTopicPropertyIsStillListed() throws Exception {
+        service.capture(failedJob("job-1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        String payload = resolver.getResource(BASE + "/" + id)
+                .getValueMap().get("payload", String.class);
+        context.create().resource(BASE + "/legacyfingerprint/legacy_job",
+                "payload", payload);
+
+        JobDtos.QuarantinePage page = service.list(null, 100);
+
+        assertEquals(2, page.total(), "a legacy payload-only record remains readable");
+        assertTrue(page.records().stream().anyMatch(record -> "com/acme/import".equals(record.topic())));
+    }
+
+    @Test
+    void aResolverCloseFailureDoesNotLoseTheCapturedFailure() throws Exception {
+        org.mockito.Mockito.doThrow(new RuntimeException("close failed")).when(resolver).close();
+
+        assertTrue(service.capture(failedJob("instance_1", "com/acme/import", "boom")));
+    }
+
+    @Test
+    void aRevertFailureDuringCaptureFailureIsSwallowed() throws Exception {
+        doThrow(new org.apache.sling.api.resource.PersistenceException("no space"))
+                .when(resolver).commit();
+        org.mockito.Mockito.doThrow(new RuntimeException("revert failed")).when(resolver).revert();
+
+        assertFalse(service.capture(failedJob("instance_1", "com/acme/import", "boom")));
+    }
+
+    @Test
+    void evictionCommitsInBatchesAndPrunesTheEmptyFolder() throws Exception {
+        Date old = Date.from(Instant.now().minusSeconds(20L * 24 * 3600));
+        for (int index = 0; index < QuarantineServiceImpl.EVICT_BATCH_SIZE + 1; index++) {
+            context.create().resource(BASE + "/batch/job-" + index,
+                    "captured", old, "bytes", 1L, "topic", "com/acme/import");
+        }
+
+        service.evict();
+
+        assertNull(resolver.getResource(BASE + "/batch"),
+                "all expired records and the emptied fingerprint folder are deleted");
     }
 
     @Test
@@ -722,10 +982,14 @@ class QuarantineStoreTest {
     }
 
     private void inject(String field, Object value) {
+        injectInto(service, field, value);
+    }
+
+    private static void injectInto(Object target, String field, Object value) {
         try {
             Field declared = QuarantineServiceImpl.class.getDeclaredField(field);
             declared.setAccessible(true);
-            declared.set(service, value);
+            declared.set(target, value);
         } catch (Exception exception) {
             throw new IllegalStateException(exception);
         }

@@ -54,6 +54,31 @@ class JobManagerSettingsTest {
     }
 
     @Test
+    void tuningBoundsAreConfigurableAndFloorAtOne() {
+        JobManagerSettings defaults = settings(EXPLICIT);
+        assertEquals(1000, defaults.maxQueryLimit());
+        assertEquals(5000, defaults.maxExportRows());
+        assertEquals(60, defaults.metricsIntervalSeconds());
+        assertEquals(64, defaults.quarantineMaxMegabytes());
+
+        JobManagerSettings custom = settings(cfg(
+                "maxQueryLimit", 250, "maxExportRows", 750,
+                "metricsIntervalSeconds", 30, "quarantineMaxMegabytes", 128));
+        assertEquals(250, custom.maxQueryLimit());
+        assertEquals(750, custom.maxExportRows());
+        assertEquals(30, custom.metricsIntervalSeconds());
+        assertEquals(128, custom.quarantineMaxMegabytes());
+
+        JobManagerSettings floored = settings(cfg(
+                "maxQueryLimit", 0, "maxExportRows", -1,
+                "metricsIntervalSeconds", 0, "quarantineMaxMegabytes", 0));
+        assertEquals(1, floored.maxQueryLimit());
+        assertEquals(1, floored.maxExportRows());
+        assertEquals(1, floored.metricsIntervalSeconds());
+        assertEquals(1, floored.quarantineMaxMegabytes());
+    }
+
+    @Test
     void cronExpressionsAreValidatedAndFailClosed() {
         assertTrue(JobManagerSettings.validCron("0 0 8 * * ?"));
         assertTrue(JobManagerSettings.validCron("0 0 8 ? * MON-FRI *"));
@@ -165,8 +190,6 @@ class JobManagerSettingsTest {
         assertTrue(settings.allowRemove());
         assertTrue(settings.allowRequeue());
         assertFalse(settings.allowRerun());
-        assertTrue(settings.allowSchedule());
-        assertEquals(30, settings.scheduleHorizonDays());
         assertEquals(14, settings.quarantineRetentionDays());
         assertEquals(64, settings.quarantineMaxMegabytes());
         assertEquals(24, settings.requestRetentionHours());

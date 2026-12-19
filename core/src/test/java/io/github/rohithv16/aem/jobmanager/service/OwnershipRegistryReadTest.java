@@ -110,6 +110,25 @@ class OwnershipRegistryReadTest {
     }
 
     @Test
+    void aTransientReadFailureKeepsThePreviouslyLoadedRules() throws Exception {
+        Resource alpha = rule("alpha", new String[] {"com/acme/*"}, null, 0);
+        Resource root = mock(Resource.class);
+        when(resolver.getResource(OwnershipRegistry.ROOT)).thenReturn(root);
+        when(root.getChildren()).thenReturn(List.of(alpha));
+        assertEquals(1, registry.rules().size());
+
+        // Expire the cache window, then make the next repository read fail.
+        java.lang.reflect.Field at = OwnershipRegistryImpl.class.getDeclaredField("snapshotAt");
+        at.setAccessible(true);
+        at.setLong(registry, 0L);
+        when(resolver.getResource(OwnershipRegistry.ROOT))
+                .thenThrow(new IllegalStateException("repository down"));
+
+        assertEquals(1, registry.rules().size(),
+                "a transient failure must not wipe the loaded rules for the cache window");
+    }
+
+    @Test
     void anUnownedCustomTopicBelongsToNobodyButAnUnownedPlatformTopicBelongsToPlatform() {
         when(settings.readSubservice()).thenReturn("read");
 

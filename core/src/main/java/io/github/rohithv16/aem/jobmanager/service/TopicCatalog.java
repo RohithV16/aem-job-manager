@@ -27,7 +27,7 @@ public interface TopicCatalog {
 
     /**
      * Whether this console is responsible for the topic at all: one of its own topics, or any topic
-     * when OOTB operations are allowed. Scheduled jobs and quarantined failures for platform topics
+     * when OOTB operations are allowed. Quarantined failures for platform topics
      * belong to AEM, not to this console, and listing them made the console look like it owned
      * Sling's own housekeeping.
      */

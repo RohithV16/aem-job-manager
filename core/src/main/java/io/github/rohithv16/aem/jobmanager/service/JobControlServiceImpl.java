@@ -18,7 +18,6 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -62,7 +61,7 @@ public class JobControlServiceImpl implements JobControlService {
     /** Outcomes where our call took effect (or was accepted) and the job is accounted for. */
     private static final Set<String> APPLIED = Set.of(
             "STOPPED", "STOP_REQUESTED", "CANCELLED_OTHER", "RETRIED", "REMOVED", "REQUEUED",
-            "SCHEDULED", "ALREADY_REQUEUED",
+            "ALREADY_REQUEUED",
             // C1: an item that an interrupted earlier attempt of the same request already applied.
             // It is a success for the retry (nothing was executed twice), not a skip.
             "ALREADY_APPLIED");
@@ -175,7 +174,6 @@ public class JobControlServiceImpl implements JobControlService {
 
         String requestId = requestId(request.requestId());
         String fingerprint = fingerprint(action, jobIds, reason, context.actor(), capabilities);
-        Instant scheduledAt = scheduledAt(action, request.at());
         // Items an earlier, interrupted attempt of this same request already applied. A stale claim
         // is re-claimed in place and carries these markers, so a retry never re-executes a stop or
         // a requeue that already happened (C1).
@@ -199,7 +197,7 @@ public class JobControlServiceImpl implements JobControlService {
             }
         }
         JobDtos.ActionResponse response = apply(
-                new ApplySpec(action, jobIds, reason, scheduledAt, requestId, alreadyApplied),
+                new ApplySpec(action, jobIds, reason, requestId, alreadyApplied),
                 capabilities, context);
         if (requestId != null && !requestStore.complete(requestId, response)) {
             // The batch was applied but its result was not stored. Reporting success would leave an
@@ -237,7 +235,7 @@ public class JobControlServiceImpl implements JobControlService {
     }
 
     private record ApplySpec(JobActionPolicy.Action action, List<String> jobIds, String reason,
-                             Instant scheduledAt, String requestId, Set<String> alreadyApplied) {
+                             String requestId, Set<String> alreadyApplied) {
     }
 
     private JobDtos.ActionResponse apply(ApplySpec spec, JobDtos.Capabilities capabilities,
@@ -252,7 +250,7 @@ public class JobControlServiceImpl implements JobControlService {
             return summarize(List.of(alreadyAppliedOutcome(spec.action(), jobId, spec.reason(), context)));
         }
         JobDtos.ActionOutcome outcome = executeOne(spec.action(), jobId, spec.reason(), capabilities,
-                context, spec.scheduledAt());
+                context);
         if (spec.requestId() != null && APPLIED.contains(outcome.outcome())) {
             recordAppliedOrFail(spec.requestId(), jobId);
         }
@@ -341,8 +339,7 @@ public class JobControlServiceImpl implements JobControlService {
     }
 
     private JobDtos.ActionOutcome executeOne(JobActionPolicy.Action action, String jobId, String reason,
-                                             JobDtos.Capabilities capabilities, AuditContext context,
-                                             Instant scheduledAt) {
+                                             JobDtos.Capabilities capabilities, AuditContext context) {
         long started = System.currentTimeMillis();
         Job job = null;
         try {
@@ -356,7 +353,6 @@ public class JobControlServiceImpl implements JobControlService {
                 case RETRY -> retry(job, reason, context, started);
                 case REMOVE -> remove(job, reason, context, started);
                 case REQUEUE -> requeue(job, reason, context, started);
-                case SCHEDULE -> schedule(job, scheduledAt, reason, context, started);
             };
         } catch (ApiException exception) {
             throw exception;
@@ -656,7 +652,7 @@ public class JobControlServiceImpl implements JobControlService {
         // Check-then-create is a race: two concurrent requeues of the same job could both see no
         // clone and each create one. Serialize the whole guard + create per source job id.
         synchronized (requeueLock(job.getId())) {
-            Job existing = lineage == null ? null : lineage.cloneOf(job);
+            Job existing = lineage == null ? null : lineage.cloneOfFresh(job);
             if (existing != null) {
                 return finish(ACTION_REQUEUE, job.getId(), job, "ALREADY_REQUEUED",
                         "This job was already requeued as " + existing.getId()
@@ -680,46 +676,6 @@ public class JobControlServiceImpl implements JobControlService {
     private static Object requeueLock(String jobId) {
         int hash = jobId == null ? 0 : jobId.hashCode();
         return REQUEUE_LOCKS[Math.floorMod(hash, REQUEUE_LOCKS.length)];
-    }
-
-    /**
-     * F2.6: a one-shot scheduled clone. Recurring schedules are deliberately not exposed: the
-     * console schedules an announcement, and a cron would keep firing after the incident is over.
-     */
-    private JobDtos.ActionOutcome schedule(Job job, Instant at, String reason, AuditContext context,
-                                           long started) {
-        if (at == null) {
-            throw ApiException.badRequest("A SCHEDULE request needs an 'at' timestamp (ISO-8601).");
-        }
-        Map<String, Object> properties = payloadProperties(job);
-        String rootJobId = propertyText(job, JobLineage.ROOT_JOB_ID);
-        if (rootJobId == null) {
-            rootJobId = job.getId();
-        }
-        properties.put(JobLineage.REQUEUED_FROM, job.getId());
-        properties.put(JobLineage.REQUEUED_BY, context.actor());
-        properties.put(JobLineage.REQUEUED_AT, Instant.now().toString());
-        properties.put(JobLineage.ROOT_JOB_ID, rootJobId);
-        org.apache.sling.event.jobs.ScheduledJobInfo info;
-        try {
-            info = jobManager.createJob(job.getTopic()).properties(properties)
-                    .schedule().at(java.util.Date.from(at)).add();
-        } catch (RuntimeException exception) {
-            LOG.warn("Scheduling {} failed", job.getTopic(), exception);
-            info = null;
-        }
-        if (info == null) {
-            return finish("SCHEDULE", job.getId(), job, OUTCOME_ERROR,
-                    "The job manager did not accept the schedule.", null, false, reason, context,
-                    started);
-        }
-        Map<String, String> extra = new java.util.LinkedHashMap<>();
-        extra.put(KEY_ROOT_JOB_ID, rootJobId);
-        extra.put("scheduledAt", at.toString());
-        return finish("SCHEDULE", job.getId(), job, "SCHEDULED",
-                "Scheduled to run at " + at + ". A scheduled job is an announcement, not a guarantee: "
-                        + "it is not queued until it fires.", null, true, reason, context, started,
-                JobActionPolicy.OK, null, false, extra);
     }
 
     /**
@@ -762,34 +718,6 @@ public class JobControlServiceImpl implements JobControlService {
         } catch (RuntimeException exception) {
             return false;
         }
-    }
-
-    /**
-     * Validates {@code at} for SCHEDULE and returns null for every other action. The horizon is a
-     * guardrail against a fat-fingered year, not a scheduling feature.
-     */
-    private Instant scheduledAt(JobActionPolicy.Action action, String raw) {
-        if (action != JobActionPolicy.Action.SCHEDULE) {
-            return null;
-        }
-        if (raw == null || raw.isBlank()) {
-            throw ApiException.badRequest("A SCHEDULE request needs an 'at' timestamp (ISO-8601).");
-        }
-        Instant at;
-        try {
-            at = Instant.parse(raw.trim());
-        } catch (DateTimeParseException exception) {
-            throw ApiException.badRequest("The 'at' timestamp must be an ISO-8601 instant.");
-        }
-        Instant now = Instant.now();
-        if (!at.isAfter(now)) {
-            throw ApiException.badRequest("A scheduled retry must be in the future.");
-        }
-        if (at.isAfter(now.plus(java.time.Duration.ofDays(settings.scheduleHorizonDays())))) {
-            throw ApiException.badRequest("A scheduled retry may be at most "
-                    + settings.scheduleHorizonDays() + " days ahead.");
-        }
-        return at;
     }
 
     private JobDtos.ActionOutcome intent(String action, Job job, String reason,

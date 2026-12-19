@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -51,6 +53,7 @@ class QueueHealthServiceBranchesTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.queueWaitSloMs()).thenReturn(300_000L);
         when(settings.queueBoardStaleAfterSeconds()).thenReturn(180);
+        when(statistics.getNumberOfQueuedJobs()).thenReturn(1L);
         when(settings.metricsIntervalSeconds()).thenReturn(60);
 
         when(queue.getName()).thenReturn("default");
@@ -316,6 +319,17 @@ class QueueHealthServiceBranchesTest {
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(QueueHealthService.SAMPLE_PER_TOPIC * QueueHealthService.TOPICS_PER_QUEUE,
                 row.slo().samples(), "the sampling budget is the cap, not one query per topic forever");
+    }
+
+    @Test
+    void anIdleQueueSkipsWaitingJobQueriesDuringSampling() {
+        when(statistics.getNumberOfQueuedJobs()).thenReturn(0L);
+        when(statistics.getNumberOfActiveJobs()).thenReturn(0L);
+
+        service.sample();
+
+        verify(jobManager, never()).findJobs(any(), any(), anyLong(), any());
+        assertNull(service.board().queues().get(0).oldestWaitMs());
     }
 
     @Test

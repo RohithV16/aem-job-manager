@@ -52,8 +52,6 @@
                        sling:resourceType="aem-job-manager/components/api/elevation"/>
             <quarantine jcr:primaryType="nt:unstructured"
                         sling:resourceType="aem-job-manager/components/api/quarantine"/>
-            <scheduled jcr:primaryType="nt:unstructured"
-                       sling:resourceType="aem-job-manager/components/api/scheduled"/>
             <list jcr:primaryType="nt:unstructured"
                   sling:resourceType="aem-job-manager/components/api/list"/>
             <detail jcr:primaryType="nt:unstructured"

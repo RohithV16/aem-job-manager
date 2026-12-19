@@ -385,7 +385,7 @@ export async function mockQueue(): Promise<QueueBoard> {
         sampled: true,
       },
       {
-        name: 'aem-job-manager-scheduled', depth: 0, active: 0,
+        name: 'aem-job-manager-reports', depth: 0, active: 0,
         topics: ['com/acme/report'], suspended: false,
         arrivalPerMin: null, completionPerMin: null,
         waitP50Ms: null, waitP95Ms: null, oldestWaitMs: null,

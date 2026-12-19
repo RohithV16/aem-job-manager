@@ -27,15 +27,53 @@ public class JobLineageImpl implements JobLineage {
     private static final Logger LOG = LoggerFactory.getLogger(JobLineageImpl.class);
     /** Bounded: the guard only has to find a clone that was made from this exact job. */
     private static final int SCAN = 25;
+    /** Avoid repeating the six-type fallback on every detail poll for the same unchanged job. */
+    private static final long CACHE_MS = 2_000L;
+    private static final int CACHE_MAX = 128;
 
     @Reference
     private JobManager jobManager;
+
+    private final Map<String, CachedClone> cache = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedClone> eldest) {
+                    return size() > CACHE_MAX;
+                }
+            });
+
+    private record CachedClone(long at, long state, Job cloneJob) {
+    }
 
     @Override
     public Job cloneOf(Job job) {
         if (job == null || job.getId() == null || job.getTopic() == null) {
             return null;
         }
+        long now = System.currentTimeMillis();
+        long state = job.getJobState() == null ? -1L : job.getJobState().ordinal();
+        CachedClone cached = cache.get(job.getId());
+        if (cached != null && cached.state() == state && now - cached.at() >= 0
+                && now - cached.at() < CACHE_MS) {
+            return cached.cloneJob();
+        }
+        Job resolved = resolveClone(job);
+        cache.put(job.getId(), new CachedClone(now, state, resolved));
+        return resolved;
+    }
+
+    @Override
+    public Job cloneOfFresh(Job job) {
+        if (job == null || job.getId() == null || job.getTopic() == null) {
+            return null;
+        }
+        Job resolved = resolveClone(job);
+        long state = job.getJobState() == null ? -1L : job.getJobState().ordinal();
+        cache.put(job.getId(), new CachedClone(System.currentTimeMillis(), state, resolved));
+        return resolved;
+    }
+
+    private Job resolveClone(Job job) {
         try {
             Job direct = jobManager.getJob(job.getTopic(),
                     Map.of(REQUEUED_FROM, job.getId()));

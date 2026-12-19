@@ -775,6 +775,8 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* WCAG 2.5.8: a text button's box is its line-height (16px) unless it declares a minimum. */
+  min-height: 24px;
   border: 0;
   background: transparent;
   color: var(--ajm-accent);
@@ -813,7 +815,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border: 1px solid var(--ajm-border);
   border-radius: 8px;
   background: var(--ajm-surface);
-  box-shadow: 0 12px 32px rgb(16 24 40 / 14%);
+  box-shadow: var(--ajm-shadow-raised);
   overflow: hidden;
 }
 
@@ -2118,7 +2120,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-radius: 6px;
   background: var(--ajm-surface);
   color: var(--ajm-text);
-  box-shadow: 0 10px 28px rgb(16 24 40 / 14%);
+  box-shadow: var(--ajm-shadow-raised);
   font-size: var(--ajm-fs-xs);
 }
 
@@ -3711,8 +3713,9 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  /* WCAG 2.5.8 box minimum; the up/down pair sits 2px apart, so 24px boxes touch but never overlap. */
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 1px solid var(--ajm-border);
   border-radius: 4px;
@@ -3752,13 +3755,13 @@ html:has(.ajm-shell--dark) .ajm-portal {
    Line 2: the topic path, full width (breakable, never truncated).
    Line 3: state, queue, age, retries and progress.
    The column header row is hidden, but `role="grid"`/`role="row"`/`role="gridcell"` and a
-   per-cell `aria-label` remain, so a screen reader still hears "Status: FAILED".
+   per-cell `aria-label` remain, so a screen reader still hears "FAILED status".
    Flex-wrap plus a zero-height break is used instead of a named grid area: a hidden
    column then leaves no hole, which a fixed `grid-template-areas` cannot promise.
    Every row is measured by the virtualizer (`measureElement`), so a card that wraps taller
    pushes the next row down instead of overlapping it.
    Scoped to `.ajm-table--reflow` (the virtualized jobs table and its shape-matched skeleton):
-   the scheduled and parked tables share `ajm-table--jobs` for its grid plumbing, not its card
+   the parked table shares `ajm-table--jobs` for its grid plumbing, not its card
    reflow. */
 .ajm-table__row [data-col="break"] {
   display: none;
@@ -5164,15 +5167,8 @@ html:has(.ajm-shell--dark) .ajm-portal select {
 
 /* Secondary-table column tracks ------------------------------------------------ */
 
-/* The scheduled, parked and audit tables used to hard-code these three templates as inline styles in
+/* The parked and audit tables used to hard-code these templates as inline styles in
    JSX, which is why a column change meant editing a component to change a layout. */
-
-.ajm-table--scheduled .ajm-table__header,
-.ajm-table--scheduled .ajm-table__row {
-  /* The flexible origins let the four tracks compress inside a portrait-tablet table box (682 px)
-     instead of clipping the actions cell. Phones switch to a card at 620 px below. */
-  grid-template-columns: minmax(180px, 1fr) minmax(140px, 200px) minmax(110px, 140px) minmax(88px, 120px);
-}
 
 .ajm-table--parked .ajm-table__header,
 .ajm-table--parked .ajm-table__row {
@@ -5201,7 +5197,7 @@ html:has(.ajm-shell--dark) .ajm-portal select {
   font-weight: inherit;
 }
 
-/* The audit table has eight columns (min-content 884 px) and the scheduled/parked grids four.
+/* The audit table has eight columns (min-content 884 px) and the parked grid four.
    On tablet the jobs table has already become cards; the audit trail reflows too, so the Request
    column and the action pills are not clipped behind a header that cannot scroll with the rows.
    Line 1: time, action, outcome, duration.
@@ -5260,12 +5256,10 @@ html:has(.ajm-shell--dark) .ajm-portal select {
       "message message";
   }
 
-  .ajm-table--scheduled .ajm-table__header,
   .ajm-table--parked .ajm-table__header {
     display: none;
   }
 
-  .ajm-table--scheduled .ajm-table__row,
   .ajm-table--parked .ajm-table__row {
     display: flex;
     flex-wrap: wrap;
@@ -5275,25 +5269,21 @@ html:has(.ajm-shell--dark) .ajm-portal select {
     min-width: 0;
   }
 
-  .ajm-table--scheduled .ajm-table__row > [role="cell"],
   .ajm-table--parked .ajm-table__row > [role="cell"] {
     min-width: 0;
   }
 
-  .ajm-table--scheduled .ajm-table__row > [role="cell"]:nth-child(1),
   .ajm-table--parked .ajm-table__row > [role="cell"]:nth-child(1) {
     order: 1;
     flex: 1 1 auto;
   }
 
-  .ajm-table--scheduled .ajm-table__row > [role="cell"]:nth-child(4),
   .ajm-table--parked .ajm-table__row > [role="cell"]:nth-child(4) {
     order: 2;
     flex: 0 0 auto;
     margin-left: auto;
   }
 
-  .ajm-table--scheduled .ajm-table__row > [role="cell"]:nth-child(2),
   .ajm-table--parked .ajm-table__row > [role="cell"]:nth-child(2) {
     order: 3;
     flex: 0 0 auto;
@@ -5301,7 +5291,6 @@ html:has(.ajm-shell--dark) .ajm-portal select {
     font-size: var(--ajm-fs-xs);
   }
 
-  .ajm-table--scheduled .ajm-table__row > [role="cell"]:nth-child(3),
   .ajm-table--parked .ajm-table__row > [role="cell"]:nth-child(3) {
     order: 4;
     flex: 1 1 140px;
@@ -5313,6 +5302,8 @@ html:has(.ajm-shell--dark) .ajm-portal select {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* WCAG 2.5.8: the button box was its 16px line-height; the header row has room for 24px. */
+  min-height: 24px;
   font: inherit;
   color: inherit;
   background: none;

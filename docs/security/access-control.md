@@ -133,8 +133,6 @@ does not list it, and the resolver layer fails closed rather than falling back.
   Reading a stored payload is a disclosure and is audited as `QUARANTINE_READ`.
 - `POST …/api/quarantine` redrives a stored failure (`REDRIVE`); it requires operator role,
   `canRequeue`, effective write mode and a reason.
-- `GET …/api/scheduled.model.json` is readable by every console role; `POST …/api/scheduled`
-  cancels a schedule and requires operator role plus effective write mode.
 
 ## What the audit trail proves
 
@@ -259,7 +257,7 @@ gate (writable → role → action switch)
 `JobMapper` renders buttons, `JobControlServiceImpl` refuses the write, the console shows the
 reason and the explainer derives the same verdict because all four ask the same function. Reads use
 the same `TopicPolicy.allows(prefixes, topic)` predicate in `JobQueryServiceImpl` and in the
-quarantine/scheduled write guards.
+quarantine write guards.
 
 `Capabilities.topicPrefixes` carries the answer to the client: `null` means unrestricted (no rules
 or administrator), `[]` means scoped to nothing, and `["com/acme/sites"]` means those prefixes.

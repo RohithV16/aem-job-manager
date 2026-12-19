@@ -20,6 +20,14 @@ public interface JobLineage {
     String REQUEUED_AT = "ajm:requeuedAt";
     String ROOT_JOB_ID = "ajm:rootJobId";
 
-    /** The clone this job produced, or null. */
+    /** The clone this job produced, or null. Short-lived cached for display/reverse-link reads. */
     Job cloneOf(Job job);
+
+    /**
+     * Fresh lookup for write guards (requeue duplicate check): bypasses the display cache so a clone
+     * created a moment ago cannot be missed.
+     */
+    default Job cloneOfFresh(Job job) {
+        return cloneOf(job);
+    }
 }

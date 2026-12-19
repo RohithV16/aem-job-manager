@@ -87,7 +87,6 @@ class JobQueryServiceImplBehaviourTest {
         when(settings.allowRetry()).thenReturn(true);
         when(settings.allowRemove()).thenReturn(true);
         when(settings.allowRequeue()).thenReturn(true);
-        when(settings.allowSchedule()).thenReturn(true);
         when(settings.allowRerun()).thenReturn(true);
         when(settings.allowOotbOperations()).thenReturn(true);
 
@@ -674,6 +673,21 @@ class JobQueryServiceImplBehaviourTest {
 
         assertEquals(5, export.jobs().size(),
                 "an export is bounded by maxExportRows, so list.csv must not shrink to one page");
+    }
+
+    @Test
+    void anExportCanReadBeyondThePageQueryCap() {
+        when(settings.maxLimit()).thenReturn(100);
+        when(settings.maxQueryLimit()).thenReturn(100);
+        when(settings.maxExportRows()).thenReturn(500);
+        Job exportJob = job("job-1", TOPIC, Job.JobState.ERROR, null);
+        when(jobManager.findJobs(any(), any(), anyLong(), any()))
+                .thenReturn(List.of(exportJob));
+
+        service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null,
+                500, null, "created", "desc", false), admin(), true);
+
+        verify(jobManager).findJobs(eq(JobManager.QueryType.ALL), any(), eq(501L), any());
     }
 
     // --- fixtures -------------------------------------------------------------------------------

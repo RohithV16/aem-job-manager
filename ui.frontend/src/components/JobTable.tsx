@@ -346,7 +346,8 @@ function renderStatusCell(context: Readonly<CellRenderContext>): ReactNode {
     job.queueState?.noHandler ? 'no consumer' : null,
   ].filter(Boolean).join(' ');
   const annotationSuffix = annotations ? ` ${annotations}` : '';
-  const statusLabel = `Status: ${stateLabel(job.state)}${annotationSuffix}`;
+  // Visible text first (WCAG 2.5.3): the pill text leads the name, the word "status" follows it.
+  const statusLabel = `${stateLabel(job.state)}${annotationSuffix} status`;
 
   return (
     <div {...cellProps('status', index)} aria-label={statusLabel}>

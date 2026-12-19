@@ -7,9 +7,10 @@ import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 /**
  * Main OSGi configuration for the AEM Job Manager console.
  *
- * <p>Only enterprise-specific settings (RBAC groups, topic scope, environment identity,
- * compliance retention, impersonation, and outbound integrations) are exposed here; internal
- * plumbing, buffer sizes, and query guardrails use fixed defaults in {@link JobManagerSettings}.</p>
+ * <p>Enterprise-specific settings (RBAC groups, topic scope, environment identity,
+ * compliance retention, impersonation, outbound integrations and a small set of local tuning bounds)
+ * are exposed here; internal plumbing, buffer sizes, and the remaining query guardrails use fixed
+ * defaults in {@link JobManagerSettings}.</p>
  */
 @ObjectClassDefinition(
         name = "AEM Job Manager",
@@ -221,7 +222,7 @@ public @interface JobManagerConfig {
     @AttributeDefinition(
             name = "Notify about write operations",
             description = "Send immediate notifications for applied/skipped operator writes "
-                    + "(actions, schedule cancel, elevation, redrive, purge). Defaults to on.",
+                    + "(actions, elevation, redrive, purge). Defaults to on.",
             type = AttributeType.BOOLEAN
     )
     boolean relayNotifyOperations() default true;
@@ -244,4 +245,37 @@ public @interface JobManagerConfig {
             type = AttributeType.STRING
     )
     String relaySuccessCron() default "";
+
+    // --- Local tuning bounds --------------------------------------------------------------------
+
+    @AttributeDefinition(
+            name = "Max jobs per query type",
+            description = "Upper bound for one Sling findJobs scan per topic and failure state. "
+                    + "Defaults to 1000.",
+            type = AttributeType.INTEGER
+    )
+    int maxQueryLimit() default 1000;
+
+    @AttributeDefinition(
+            name = "Max export rows",
+            description = "Upper bound for CSV/JSON list exports. Defaults to 5000.",
+            type = AttributeType.INTEGER
+    )
+    int maxExportRows() default 5000;
+
+    @AttributeDefinition(
+            name = "Metrics interval (seconds)",
+            description = "How often the metrics sampler writes a snapshot and refreshes history. "
+                    + "Defaults to 60 seconds; changing it reschedules the sampler.",
+            type = AttributeType.INTEGER
+    )
+    int metricsIntervalSeconds() default 60;
+
+    @AttributeDefinition(
+            name = "Quarantine max megabytes",
+            description = "Total-size ceiling for the quarantine store; oldest records are evicted "
+                    + "once it is exceeded. Defaults to 64 MB.",
+            type = AttributeType.INTEGER
+    )
+    int quarantineMaxMegabytes() default 64;
 }

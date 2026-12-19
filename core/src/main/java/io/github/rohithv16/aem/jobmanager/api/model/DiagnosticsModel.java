@@ -130,6 +130,7 @@ public class DiagnosticsModel {
     @PostConstruct
     private void initialize() {
         ApiSupport.noStore(response);
+        Map<String, OpenedResolver> serviceResolvers = new LinkedHashMap<>();
         try {
             JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
             requireAdmin(capabilities);
@@ -140,12 +141,12 @@ public class DiagnosticsModel {
             body.put("instanceId", instanceId());
             body.put("version", version());
             body.put("user", user(capabilities, settings, checks));
-            body.put("serviceUser", serviceUser(settings, checks));
+            body.put("serviceUser", serviceUser(settings, checks, serviceResolvers));
             body.put("csrf", csrf(checks));
             body.put("jobManager", jobManager(settings, checks));
             body.put("topics", topics(checks));
             body.put(SNAPSHOT, snapshot(settings, checks));
-            body.put(AUDIT, audit(settings, checks));
+            body.put(AUDIT, audit(settings, checks, serviceResolvers.get(AUDIT)));
             body.put(SINKS_KEY, sinks == null ? List.of() : sinks.health());
             body.put("health", health.report());
             body.put("queue", queueSummary());
@@ -163,7 +164,21 @@ public class DiagnosticsModel {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
             fail(500, "INTERNAL_ERROR", "The diagnostics report could not be completed.");
+        } finally {
+            for (OpenedResolver opened : serviceResolvers.values()) {
+                if (opened != null && opened.resolver() != null) {
+                    try {
+                        opened.resolver().close();
+                    } catch (RuntimeException ignored) {
+                        // Closing a probe resolver must not fail the report.
+                    }
+                }
+            }
         }
+    }
+
+    /** A service resolver opened once for the split row, its probes and the audit check. */
+    private record OpenedResolver(ResourceResolver resolver, String error) {
     }
 
     @JsonAnyGetter
@@ -221,7 +236,8 @@ public class DiagnosticsModel {
     }
 
     private Map<String, Object> serviceUser(JobManagerSettings settings,
-                                            List<Map<String, Object>> checks) {
+                                            List<Map<String, Object>> checks,
+                                            Map<String, OpenedResolver> opened) {
         Map<String, Object> body = new LinkedHashMap<>();
         // F7.1: the split is what the console actually uses. Each resolver is opened for real and
         // reported with the user it resolved as; a failed mapping is a FAIL, not a silent fallback.
@@ -246,15 +262,14 @@ public class DiagnosticsModel {
                         Map.of(ResourceResolverFactory.SUBSERVICE, subservices[index]));
                 row.put(RESOLVED, true);
                 row.put("user", redact(service.getUserID()));
+                opened.put(roles[index], new OpenedResolver(service, null));
             } catch (Exception exception) {
                 allResolved = false;
                 row.put(RESOLVED, false);
                 row.put("user", null);
                 row.put(ERROR, exception.getClass().getSimpleName());
-            } finally {
-                if (service != null) {
-                    service.close();
-                }
+                opened.put(roles[index],
+                        new OpenedResolver(null, exception.getClass().getSimpleName()));
             }
             split.add(row);
         }
@@ -266,7 +281,7 @@ public class DiagnosticsModel {
                 "org.apache.sling.serviceusermapping.impl.ServiceUserMapperImpl.amended~aem-job-manager");
         body.put(RESOLVED, Boolean.TRUE.equals(split.get(2).get(RESOLVED)));
         body.put("resolvedUser", split.get(2).get("user"));
-        body.put("probes", probes(settings));
+        body.put("probes", probes(settings, opened));
         check(checks, "serviceUser", "Service user split", allResolved ? "PASS" : "FAIL",
                 allResolved
                         ? "All four subservices resolve: read, write, audit (append-only) and retention."
@@ -304,7 +319,6 @@ public class DiagnosticsModel {
         bounds.put("maxLimit", settings.maxLimit());
         bounds.put("defaultLimit", settings.defaultLimit());
         bounds.put("maxExportRows", settings.maxExportRows());
-        bounds.put("scheduleHorizonDays", settings.scheduleHorizonDays());
         bounds.put("maxElevationMinutes", settings.maxElevationMinutes());
         bounds.put(METRICS_INTERVAL_SECONDS, settings.metricsIntervalSeconds());
         bounds.put("queueWaitSloMs", settings.queueWaitSloMs());
@@ -385,67 +399,61 @@ public class DiagnosticsModel {
      * {@code hasPermission} for the paths that must be allowed and the paths that must be denied.
      * Reading the repoinit would only prove intent; this proves the effective rights.</p>
      */
-    private List<Map<String, Object>> probes(JobManagerSettings settings) {
+    private List<Map<String, Object>> probes(JobManagerSettings settings, Map<String, OpenedResolver> opened) {
         List<Map<String, Object>> rows = new ArrayList<>();
         // Oak evaluates add_node/remove against the parent, so the probe targets a concrete child
         // path: "can I append under this bucket" is hasPermission(bucket/child, add_node).
         String auditYear = ReadinessService.AUDIT_PATH + "/"
                 + java.time.LocalDate.now(java.time.ZoneId.systemDefault()).getYear();
-        probe(rows, "read", settings.readSubservice(), List.of(
+        probe(rows, "read", opened.get("read"), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, "deny" },
                 new String[] { "/conf/aem-job-manager", "read", ALLOW },
                 new String[] { "/var/aem-job-manager/instances", "read", ALLOW }));
-        probe(rows, "write", settings.writeSubservice(), List.of(
+        probe(rows, "write", opened.get("write"), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { auditYear, ADD_NODE, "deny" },
                 new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, ALLOW },
                 new String[] { "/var/aem-job-manager/elevation", SET_PROPERTY, ALLOW }));
-        probe(rows, AUDIT, settings.auditSubservice(), List.of(
+        probe(rows, AUDIT, opened.get(AUDIT), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", ALLOW },
                 new String[] { auditYear, ADD_NODE, ALLOW },
                 new String[] { ReadinessService.AUDIT_PATH, SET_PROPERTY, ALLOW },
                 new String[] { auditYear, REMOVE, "deny" }));
-        probe(rows, "retention", settings.retentionSubservice(), java.util.List.<String[]>of(
+        probe(rows, "retention", opened.get("retention"), java.util.List.<String[]>of(
                 new String[] { auditYear, REMOVE, ALLOW }));
         return rows;
     }
 
-    private void probe(List<Map<String, Object>> rows, String role, String subservice,
+    private void probe(List<Map<String, Object>> rows, String role, OpenedResolver opened,
                        List<String[]> checks) {
-        ResourceResolver resolver = null;
-        try {
-            resolver = resolverFactory.getServiceResourceResolver(
-                    Map.of(ResourceResolverFactory.SUBSERVICE, subservice));
-            javax.jcr.Session session = resolver.adaptTo(javax.jcr.Session.class);
-            for (String[] check : checks) {
-                String action = switch (check[1]) {
-                    case ADD_NODE -> javax.jcr.Session.ACTION_ADD_NODE;
-                    case SET_PROPERTY -> javax.jcr.Session.ACTION_SET_PROPERTY;
-                    case REMOVE -> javax.jcr.Session.ACTION_REMOVE;
-                    default -> javax.jcr.Session.ACTION_READ;
-                };
-                boolean actual = hasPermission(session, check[0], action);
-                boolean expected = ALLOW.equals(check[2]);
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("role", role);
-                row.put("path", check[0]);
-                row.put("action", check[1]);
-                row.put("expected", expected ? ALLOW : "deny");
-                row.put("actual", actual ? ALLOW : "deny");
-                row.put("ok", actual == expected);
-                rows.add(row);
-            }
-        } catch (Exception exception) {
+        if (opened == null || opened.resolver() == null) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("role", role);
-            row.put(ERROR, exception.getClass().getSimpleName());
+            row.put(ERROR, opened == null ? "Unavailable" : opened.error());
             row.put("ok", false);
             rows.add(row);
-        } finally {
-            if (resolver != null) {
-                resolver.close();
-            }
+            return;
+        }
+        ResourceResolver resolver = opened.resolver();
+        javax.jcr.Session session = resolver.adaptTo(javax.jcr.Session.class);
+        for (String[] check : checks) {
+            String action = switch (check[1]) {
+                case ADD_NODE -> javax.jcr.Session.ACTION_ADD_NODE;
+                case SET_PROPERTY -> javax.jcr.Session.ACTION_SET_PROPERTY;
+                case REMOVE -> javax.jcr.Session.ACTION_REMOVE;
+                default -> javax.jcr.Session.ACTION_READ;
+            };
+            boolean actual = hasPermission(session, check[0], action);
+            boolean expected = ALLOW.equals(check[2]);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("role", role);
+            row.put("path", check[0]);
+            row.put("action", check[1]);
+            row.put("expected", expected ? ALLOW : "deny");
+            row.put("actual", actual ? ALLOW : "deny");
+            row.put("ok", actual == expected);
+            rows.add(row);
         }
     }
 
@@ -467,39 +475,48 @@ public class DiagnosticsModel {
      * says.</p>
      */
     private Map<String, Object> audit(JobManagerSettings settings,
-                                      List<Map<String, Object>> checks) {
+                                      List<Map<String, Object>> checks,
+                                      OpenedResolver opened) {
+        return auditWithResolved(settings, checks, opened);
+    }
+
+    private Map<String, Object> auditWithResolved(JobManagerSettings settings,
+                                                   List<Map<String, Object>> checks,
+                                                   OpenedResolver opened) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("path", ReadinessService.AUDIT_PATH);
         String status;
         String detail;
-        ResourceResolver service = null;
-        try {
-            service = resolverFactory.getServiceResourceResolver(
-                    Map.of(ResourceResolverFactory.SUBSERVICE, settings.auditSubservice()));
-            javax.jcr.Session session = service.adaptTo(javax.jcr.Session.class);
-            // Oak evaluates add_node against the parent, so probe a child of the audit root:
-            // "append a record" is addChildNodes on /var/aem-job-manager/audit.
-            boolean canAdd = session != null
-                    && session.hasPermission(ReadinessService.AUDIT_PATH + "/probe",
-                            javax.jcr.Session.ACTION_ADD_NODE)
-                    && session.hasPermission(ReadinessService.AUDIT_PATH,
-                            javax.jcr.Session.ACTION_SET_PROPERTY);
-            status = canAdd ? "PASS" : "FAIL";
-            detail = canAdd
-                    ? "The service user holds jcr:addChildNodes and jcr:modifyProperties on "
-                            + ReadinessService.AUDIT_PATH + ". Nothing was written: this is a "
-                            + "permission probe, not a transient create+delete."
-                    : "The service user cannot add a child node and a property under "
-                            + ReadinessService.AUDIT_PATH + ", so no audit record can be committed.";
-            metrics.increment(canAdd ? ConsoleMetrics.Named.DIAGNOSTICS_PROBE_OK
-                    : ConsoleMetrics.Named.DIAGNOSTICS_PROBE_FAILED);
-        } catch (Exception exception) {
+        ResourceResolver service = opened == null ? null : opened.resolver();
+        if (service == null) {
             status = "FAIL";
-            detail = "The audit write probe failed: " + exception.getClass().getSimpleName();
+            detail = "The audit write probe failed: "
+                    + (opened == null ? "Unavailable" : opened.error());
             metrics.increment(ConsoleMetrics.Named.DIAGNOSTICS_PROBE_FAILED);
-        } finally {
-            if (service != null) {
-                service.close();
+        } else {
+            try {
+                javax.jcr.Session session = service.adaptTo(javax.jcr.Session.class);
+                // Oak evaluates add_node against the parent, so probe a child of the audit root:
+                // "append a record" is addChildNodes on /var/aem-job-manager/audit.
+                boolean canAdd = session != null
+                        && session.hasPermission(ReadinessService.AUDIT_PATH + "/probe",
+                                javax.jcr.Session.ACTION_ADD_NODE)
+                        && session.hasPermission(ReadinessService.AUDIT_PATH,
+                                javax.jcr.Session.ACTION_SET_PROPERTY);
+                status = canAdd ? "PASS" : "FAIL";
+                detail = canAdd
+                        ? "The service user holds jcr:addChildNodes and jcr:modifyProperties on "
+                                + ReadinessService.AUDIT_PATH + ". Nothing was written: this is a "
+                                + "permission probe, not a transient create+delete."
+                        : "The service user cannot add a child node and a property under "
+                                + ReadinessService.AUDIT_PATH + ", so no audit record can be "
+                                + "committed.";
+                metrics.increment(canAdd ? ConsoleMetrics.Named.DIAGNOSTICS_PROBE_OK
+                        : ConsoleMetrics.Named.DIAGNOSTICS_PROBE_FAILED);
+            } catch (Exception exception) {
+                status = "FAIL";
+                detail = "The audit write probe failed: " + exception.getClass().getSimpleName();
+                metrics.increment(ConsoleMetrics.Named.DIAGNOSTICS_PROBE_FAILED);
             }
         }
         Map<String, Object> probe = new LinkedHashMap<>();
@@ -578,8 +595,9 @@ public class DiagnosticsModel {
         List<String> hints = new ArrayList<>();
         hints.add("A list request scans at most " + settings.maxQueryLimit()
                 + " jobs per topic and query type; it is not a repository full-text search.");
-        hints.add("Each additional selected topic multiplies that scan. The status filter is applied "
-                + "in memory and does not re-query.");
+        hints.add("Each additional selected topic multiplies that scan. A state filter narrows the "
+                + "scan to the matching query types and adds a bounded facet pass for the KPI chips; "
+                + "the filter itself is applied in memory.");
         hints.add("Exports are capped at " + settings.maxExportRows() + " rows; a truncated export "
                 + "says so in its headers.");
         hints.add("The queue board samples at most 50 waiting jobs per topic and 16 topics per "
@@ -589,6 +607,11 @@ public class DiagnosticsModel {
                 + "never re-sampled on this request.");
         hints.add("Metrics history reads at most " + settings.metricsRetentionHours()
                 + " h of interval-bucket nodes under /var/aem-job-manager/metrics.");
+        hints.add("OSGi-configurable tuning keys include maxQueryLimit, maxExportRows, "
+                + "metricsIntervalSeconds and quarantineMaxMegabytes. Values such as defaultLimit, "
+                + "maxLimit, queryCacheSeconds, maxElevationMinutes, requireReason, " +
+                "queueWaitSloMs and queueBoardStaleAfterSeconds are fixed build defaults, not OSGi "
+                + "settings; see the configuration reference for the full list.");
         return hints;
     }
 

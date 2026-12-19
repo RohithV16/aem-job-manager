@@ -19,7 +19,6 @@ import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
 import io.github.rohithv16.aem.jobmanager.service.QuarantineService;
-import io.github.rohithv16.aem.jobmanager.service.ScheduledJobs;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 import io.github.rohithv16.aem.jobmanager.util.Json;
 import io.wcm.testing.mock.aem.junit5.AemContext;
@@ -76,7 +75,6 @@ class WriteServletsAemContextTest {
     private AuditService auditService;
     private QuarantineService quarantine;
     private ElevationService elevation;
-    private ScheduledJobs scheduledJobs;
     private JobQueryService queryService;
     private TopicCatalog catalog;
     private ChatOpsRelay relay;
@@ -130,9 +128,6 @@ class WriteServletsAemContextTest {
         when(elevation.active(any())).thenReturn(null);
         when(console.elevation()).thenReturn(elevation);
 
-        scheduledJobs = mock(ScheduledJobs.class);
-        when(scheduledJobs.cancel(any(), any())).thenReturn(2);
-
         relay = mock(ChatOpsRelay.class);
 
         queryService = mock(JobQueryService.class);
@@ -145,7 +140,6 @@ class WriteServletsAemContextTest {
         context.registerService(AuditService.class, auditService);
         context.registerService(QuarantineService.class, quarantine);
         context.registerService(ElevationService.class, elevation);
-        context.registerService(ScheduledJobs.class, scheduledJobs);
         context.registerService(JobQueryService.class, queryService);
         context.registerService(RoleResolver.class, roleResolver());
         catalog = catalog();
@@ -588,17 +582,6 @@ class WriteServletsAemContextTest {
     }
 
     @Test
-    void cancellingAScheduleWithoutAnIdOrTopicIsABadRequest() throws Exception {
-        ScheduledServlet servlet = inject(new ScheduledServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json", "{\"reason\":\"x\"}",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(400, response.getStatus());
-        assertEquals("BAD_REQUEST", errorCode(response));
-    }
-
-    @Test
     void listCsvRefusesANonIntegerLimitWith400() throws Exception {
         ListCsvServlet servlet = inject(new ListCsvServlet());
 
@@ -608,89 +591,6 @@ class WriteServletsAemContextTest {
         assertEquals("BAD_REQUEST", errorCode(response));
         verify(queryService, never()).list(any(), any(), eq(true));
     }
-
-    @Test
-    void aScopedOperatorCannotCancelAnotherTopicsSchedule() throws Exception {
-        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities(
-                "operator", true, true, true, false, true, false, false, false, true,
-                List.of("com/payments/")));
-        ScheduledServlet servlet = inject(new ScheduledServlet());
-
-        var byTopic = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"topic\":\"com/acme/import\",\"reason\":\"stale\"}",
-                Map.of("CSRF-Token", "token"));
-        assertEquals(403, byTopic.getStatus());
-        assertEquals("TOPIC_NOT_PERMITTED", errorCode(byTopic));
-
-        var byId = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"id\":\"" + ScheduledJobs.id("com/acme/import", new java.util.Date(1000L))
-                        + "\",\"reason\":\"stale\"}",
-                Map.of("CSRF-Token", "token"));
-        assertEquals(403, byId.getStatus());
-        assertEquals("TOPIC_NOT_PERMITTED", errorCode(byId));
-        verify(scheduledJobs, never()).cancel(any(), any());
-    }
-
-    @Test
-    void aScheduleCancelWithoutARequiredReasonIs400() throws Exception {
-        ScheduledServlet servlet = inject(new ScheduledServlet());
-
-        var missing = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"topic\":\"com/acme/import\"}", Map.of("CSRF-Token", "token"));
-        assertEquals(400, missing.getStatus());
-        assertTrue(message(missing).contains("reason"), message(missing));
-
-        var shortReason = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"topic\":\"com/acme/import\",\"reason\":\"ab\"}",
-                Map.of("CSRF-Token", "token"));
-        assertEquals(400, shortReason.getStatus());
-        assertTrue(message(shortReason).contains("reason"), message(shortReason));
-        verify(scheduledJobs, never()).cancel(any(), any());
-    }
-
-    @Test
-    void aScheduleCancelNeedsNoReasonWhenTheConsoleDoesNotRequireOne() throws Exception {
-        when(settings.requireReason()).thenReturn(false);
-        ScheduledServlet servlet = inject(new ScheduledServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"topic\":\"com/acme/import\"}", Map.of("CSRF-Token", "token"));
-
-        assertEquals(200, response.getStatus());
-    }
-
-    @Test
-    void aScheduleCancelWhoseIntentCannotBeAuditedIsRefusedWith503() throws Exception {
-        auditAccepted = false;
-        ScheduledServlet servlet = inject(new ScheduledServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"topic\":\"com/acme/import\",\"reason\":\"stale\"}",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(503, response.getStatus());
-        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
-        verify(scheduledJobs, never()).cancel(any(), any());
-    }
-
-    @Test
-    void cancellingAScheduleReportsHowManyFiredNothingWhenNoneMatched() throws Exception {
-        ScheduledServlet servlet = inject(new ScheduledServlet());
-
-        var ok = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"topic\":\"com/acme/import\",\"reason\":\"stale\"}", Map.of("CSRF-Token", "token"));
-        assertEquals(200, ok.getStatus());
-        assertEquals(2, body(ok).get("cancelled"));
-
-        when(scheduledJobs.cancel(any(), any())).thenReturn(0);
-        var none = invoke(servlet, "POST", Map.of(), "application/json",
-                "{\"id\":\"sched-1\",\"reason\":\"stale\"}", Map.of("CSRF-Token", "token"));
-        assertEquals(200, none.getStatus());
-        assertTrue(body(none).get("message").toString().contains("already fired"),
-                String.valueOf(body(none).get("message")));
-    }
-
-    // --- notification relay wiring -------------------------------------------------------------
 
     @Test
     void writeOperationsNotifyTheRelayWithTheirCorrelationId() throws Exception {
@@ -732,18 +632,6 @@ class WriteServletsAemContextTest {
                         && parameters.items() != null
                         && "trace-revoke".equals(parameters.requestId())));
 
-        var cancel = invoke(inject(new ScheduledServlet()), "POST", Map.of(), "application/json",
-                "{\"topic\":\"com/acme/import\",\"reason\":\"stale\"}",
-                Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-schedule"));
-        assertEquals(200, cancel.getStatus());
-        verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
-                "SCHEDULE_CANCEL".equals(parameters.action())
-                        && "admin".equals(parameters.actor())
-                        && "admin".equals(parameters.role())
-                        && "stale".equals(parameters.reason())
-                        && parameters.summary().contains("2 schedules cancelled")
-                        && parameters.items() != null
-                        && "trace-schedule".equals(parameters.requestId())));
     }
 
     @Test
@@ -853,7 +741,6 @@ class WriteServletsAemContextTest {
         set(servlet, "catalog", catalog);
         set(servlet, "roleResolver", roleResolver());
         set(servlet, "elevation", elevation);
-        set(servlet, "scheduledJobs", scheduledJobs);
         set(servlet, "queryService", queryService);
         set(servlet, "metrics", metrics());
         set(servlet, "deployment", deployment());

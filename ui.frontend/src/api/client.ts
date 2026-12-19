@@ -13,7 +13,6 @@ import type {
   QuarantineRecord,
   QueueBoard,
   RedriveResponse,
-  ScheduledResponse,
   SharedView,
   Stats,
 } from './types';
@@ -157,6 +156,20 @@ function timeoutContext(caller?: AbortSignal): TimeoutContext {
       if (caller && onAbort) caller.removeEventListener('abort', onAbort);
     },
   };
+}
+
+/**
+ * Bound one request: abort it and reject after REQUEST_TIMEOUT_MS, keeping a caller's own
+ * AbortSignal working. Shared by the low-level request wrapper and poll callers that wrap a
+ * higher-level fetch function.
+ */
+export function withRequestTimeout<T>(
+  task: (signal: AbortSignal) => Promise<T>,
+  caller?: AbortSignal,
+): Promise<T> {
+  const timeout = timeoutContext(caller);
+  return Promise.race([task(timeout.signal), timeout.timedOut, timeout.aborted])
+    .finally(timeout.cleanup);
 }
 
 const sessionExpiredListeners = new Set<() => void>();
@@ -405,14 +418,12 @@ export async function postAction(
   action: string,
   jobIds: string[],
   reason: string,
-  at?: string,
   options: { requestId?: string; dryRun?: boolean } = {},
 ): Promise<ActionResponse> {
   if (mockMode) {
     return (await import('./mock')).mockAction(action, jobIds, reason);
   }
   const body: Record<string, unknown> = { action, jobIds, reason };
-  if (at) body.at = at;
   if (options.requestId) body.requestId = options.requestId;
   if (options.dryRun) body.dryRun = true;
   return request<ActionResponse>('/action', { method: 'POST', body: JSON.stringify(body) });
@@ -422,7 +433,6 @@ export async function postAction(
 export async function planAction(
   action: string,
   jobIds: string[],
-  at?: string,
 ): Promise<ActionPlan> {
   if (mockMode) {
     const items = jobIds.map((jobId) => ({
@@ -432,24 +442,7 @@ export async function planAction(
     return { action, dryRun: true, items, allowed: items.length, blocked: 0 };
   }
   const body: Record<string, unknown> = { action, jobIds, reason: '', dryRun: true };
-  if (at) body.at = at;
   return request<ActionPlan>('/action', { method: 'POST', body: JSON.stringify(body) });
-}
-
-export async function fetchScheduled(): Promise<ScheduledResponse> {
-  if (mockMode) {
-    return { items: [], total: 0, generatedAt: new Date().toISOString(), readOnlyMode: true,
-      writable: false, canCancel: false, horizonDays: 30, note: 'Scheduled (mock)' };
-  }
-  return request<ScheduledResponse>('/scheduled.model.json');
-}
-
-export async function cancelSchedule(id: string | undefined, topic: string | undefined,
-  reason: string): Promise<{ cancelled: number; message: string }> {
-  if (mockMode) {
-    return { cancelled: 1, message: 'cancelled (mock)' };
-  }
-  return request('/scheduled', { method: 'POST', body: JSON.stringify({ id, topic, reason }) });
 }
 
 export async function fetchQuarantine(fingerprint?: string): Promise<QuarantinePage> {

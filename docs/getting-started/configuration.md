@@ -105,7 +105,7 @@ names the impersonator.
 | `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; a valid non-empty URL enables Teams. Supports `$[secret:NAME]`. |
 | `relayConsoleUrl` | `""` | Absolute console URL used in the notification "Open:" line; derived from the request when empty (readiness WARNs while blank). |
 | `relayNotifyFailures` | `true` | Immediate failure notifications: background job failures (from quarantine capture) and failed action batches. Failure emails always attach a redacted `.txt` log to **every** recipient; Slack/Teams receive a fixed 10-line redacted excerpt. |
-| `relayNotifyOperations` | `true` | Immediate write-operation notifications (actions, schedule cancel, elevation, redrive, redact, audit purge) including actor user id, role, state and job details. |
+| `relayNotifyOperations` | `true` | Immediate write-operation notifications (actions, elevation, redrive, redact, audit purge) including actor user id, role, state and job details. |
 | `relayNotifySuccesses` | `false` | Enables the batched cron digest of newly succeeded jobs. |
 | `relaySuccessCron` | `""` | Quartz/Sling 6 or 7 field cron for the success digest (instance timezone). Empty means the digest is not scheduled; it is only scheduled when both `relayNotifySuccesses` is on and this cron is present and valid. Invalid expressions fail closed and readiness reports `FAIL`. |
 
@@ -114,6 +114,15 @@ and empty configuration disables it. Only HTTPS URLs are delivered (localhost HT
 local testing); an unresolved placeholder counts as not configured. Caps, outcomes and failure
 modes: [notifications.md](../operations/notifications.md).
 
+## Tuning and storage limits
+
+| Key | Default | What it does / when to change |
+| --- | --- | --- |
+| `maxQueryLimit` | `1000` | Upper bound for one Sling query per topic and failure state. Minimum 1. |
+| `maxExportRows` | `5000` | Upper bound for CSV/JSON list exports (`X-Audit-Truncated` when hit). Minimum 1. |
+| `metricsIntervalSeconds` | `60` | Metrics snapshot/report interval in seconds; changing it reschedules the sampler. Minimum 1. |
+| `quarantineMaxMegabytes` | `64` | Quarantine store size ceiling in megabytes; oldest records are evicted first. Minimum 1. |
+
 ## Fixed defaults (not OSGi settings)
 
 These values live in `JobManagerSettings` in the bundle. Changing them requires a code change; they
@@ -121,18 +130,15 @@ are deliberately not customer configuration in this build.
 
 | Setting | Value | Meaning |
 | --- | --- | --- |
-| `defaultLimit` / `maxLimit` / `maxQueryLimit` | `100` / `500` / `1000` | Page size and query bounds |
+| `defaultLimit` / `maxLimit` | `100` / `500` | Page size bounds |
 | `queryCacheSeconds` | `3` | In-bundle list-query memoisation |
-| `maxExportRows` | `5000` | Audit/list export cap (`X-Audit-Truncated` when hit) |
 | `queueWaitSloMs` / `queueBoardStaleAfterSeconds` | `300000` / `180` | Queue wait SLO and sampler staleness |
-| `scheduleHorizonDays` | `30` | Scheduled-job lookahead |
 | `requestRetentionHours` | `24` | Idempotency record TTL |
-| `quarantineMaxMegabytes` | `64` | Quarantine store ceiling |
 | `maxElevationMinutes` | `120` | Elevation ceiling |
 | `requireReason` / `minReasonLength` | `true` / `3` | Every write needs a reason |
-| `allowStop` / `allowRetry` / `allowRemove` / `allowRequeue` / `allowSchedule` | `true` | Per-action switches (role and write-mode still apply) |
+| `allowStop` / `allowRetry` / `allowRemove` / `allowRequeue` | `true` | Per-action switches (role and write-mode still apply) |
 | `auditExports` | `true` | CSV/JSON exports are audited |
-| `metricsEnabled` / `metricsIntervalSeconds` / `metricsRetentionHours` | `true` / `60` / `168` | Metrics sampler |
+| `metricsEnabled` / `metricsRetentionHours` | `true` / `168` | Metrics sampler |
 | `auditSinkTimeoutMs` | `2000` | Per-sink delivery budget |
 | `relayMaxPerInterval` / `relayIntervalSeconds` | `30` / `3600` | Notification cap |
 | `relayQueueSize` / `relayTimeoutMs` | `100` / `3000` | Notification queue and HTTP timeout |

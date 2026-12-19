@@ -247,6 +247,10 @@ public class AuditServiceImpl implements AuditService {
         }
         for (Resource child : bucket.getChildren()) {
             if (!reserved(child)) {
+                if (normalized.requestId() == null
+                        && !matchesRaw(child.getValueMap(), normalized)) {
+                    continue;
+                }
                 JobDtos.AuditRecord entry = map(child);
                 if (entry != null && normalized.matches(entry)) {
                     found.add(entry);
@@ -254,6 +258,26 @@ public class AuditServiceImpl implements AuditService {
             }
         }
         return found;
+    }
+
+    /** Cheap property prefilter before parsing the metadata JSON blob for a record. */
+    private static boolean matchesRaw(ValueMap values, AuditQuery query) {
+        if (query.action() != null
+                && !query.action().equalsIgnoreCase(text(values, "action", "UNKNOWN"))) {
+            return false;
+        }
+        if (query.actor() != null) {
+            String actor = text(values, KEY_ACTOR, "unknown");
+            if (actor == null || !actor.toLowerCase(java.util.Locale.ROOT)
+                    .contains(query.actor().toLowerCase(java.util.Locale.ROOT))) {
+                return false;
+            }
+        }
+        if (query.jobId() != null && !query.jobId().equals(text(values, "jobId", null))) {
+            return false;
+        }
+        return query.outcome() == null
+                || query.outcome().equalsIgnoreCase(text(values, "outcome", "UNKNOWN"));
     }
 
     // --- purge -----------------------------------------------------------------------------------
@@ -374,27 +398,30 @@ public class AuditServiceImpl implements AuditService {
         Map<String, Long> found = new LinkedHashMap<>();
         int days = Math.clamp(maxDays, 1, 90);
         LocalDate day = AuditDates.today();
-        for (int index = 0; index < days && found.size() < userIds.size(); index++) {
-            ResourceResolver resolver = auditResolver();
-            if (resolver == null) {
-                throw new AuditUnavailableException(
-                        "The audit trail is unavailable, so last activity could not be read.");
-            }
-            try {
-                Resource bucket = activityBucket(resolver, day);
-                if (bucket != null) {
-                    collectActivity(bucket, userIds, found);
+        ResourceResolver resolver = auditResolver();
+        if (resolver == null) {
+            throw new AuditUnavailableException(
+                    "The audit trail is unavailable, so last activity could not be read.");
+        }
+        try {
+            for (int index = 0; index < days && found.size() < userIds.size(); index++) {
+                try {
+                    Resource bucket = activityBucket(resolver, day);
+                    if (bucket != null) {
+                        collectActivity(bucket, userIds, found);
+                    }
+                } catch (AuditUnavailableException exception) {
+                    throw exception;
+                } catch (RuntimeException exception) {
+                    LOG.warn("Unable to read audit last activity", exception);
+                    throw new AuditUnavailableException(
+                            "The audit trail could not be read, so last activity was refused.",
+                            exception);
                 }
-            } catch (AuditUnavailableException exception) {
-                throw exception;
-            } catch (RuntimeException exception) {
-                LOG.warn("Unable to read audit last activity", exception);
-                throw new AuditUnavailableException(
-                        "The audit trail could not be read, so last activity was refused.", exception);
-            } finally {
-                resolver.close();
+                day = day.minusDays(1);
             }
-            day = day.minusDays(1);
+        } finally {
+            resolver.close();
         }
         return found;
     }

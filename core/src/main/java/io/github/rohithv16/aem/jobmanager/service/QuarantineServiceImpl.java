@@ -44,7 +44,9 @@ import java.util.Optional;
  * <p><b>Caps.</b> Every capture is bounded before it is written: message 1 KB, allowlisted
  * properties 32 KB, stack 16 KB, log tail 8 KB. The node stores one JSON payload plus a few
  * indexable fields, so the total size is knowable without parsing. TTL and the total ceiling are
- * enforced oldest-first on every sweep.</p>
+ * enforced oldest-first whenever capture activity runs (after a sweep, and throttled after queued
+ * listener batches) rather than on a timer, so a quiet instance keeps expired records until the
+ * next capture or restart.</p>
  */
 @Component(service = QuarantineService.class, immediate = true)
 public class QuarantineServiceImpl implements QuarantineService {
@@ -76,6 +78,10 @@ public class QuarantineServiceImpl implements QuarantineService {
     static final int MAX_PROPERTY_BYTES = 32 * 1024;
     static final int MAX_STACK_BYTES = 16 * 1024;
     static final int MAX_LOG_BYTES = 8 * 1024;
+    /** JobManager has no offset query, so a one-shot sweep reads at most this many per state. */
+    static final int SWEEP_LIMIT = 1000;
+    /** Eviction commits in bounded batches instead of one transaction over the whole store. */
+    static final int EVICT_BATCH_SIZE = 200;
     private static final int MAX_LIST = 200;
 
     @Reference
@@ -96,23 +102,58 @@ public class QuarantineServiceImpl implements QuarantineService {
 
     // --- capture --------------------------------------------------------------------------------
 
-    @Override
-    public boolean capture(Job job) {
+    /** The validated capture inputs for one job, or null when this job is not in scope. */
+    private CaptureTarget target(Job job) {
         if (job == null || job.getId() == null || job.getTopic() == null) {
-            return false;
+            return null;
         }
-        if (!"FAILED".equals(JobMapper.state(job))) {
-            return false;
+        if (!failureState(job.getJobState())) {
+            return null;
+        }
+        // Scope is enforced here, not only by the listener and sweep, so every caller of the
+        // exported service obeys "console-owned topics only".
+        if (!inScope(job.getTopic())) {
+            return null;
         }
         String fingerprint = FailureFingerprint.of(job.getTopic(), job.getQueueName(),
                 JobMapper.redactText(job.getResultMessage()));
         // Sling job ids contain slashes (yyyy/MM/dd/hh/m/<instance>_<n>), which are not valid
         // node names. The record id keeps the job id readable but path-safe.
-        String id = fingerprint + "/" + safeName(job.getId());
+        return new CaptureTarget(fingerprint, fingerprint + "/" + safeName(job.getId()));
+    }
+
+    private record CaptureTarget(String fingerprint, String id) {
+    }
+
+    @Override
+    public boolean capture(Job job) {
+        CaptureTarget target = target(job);
+        if (target == null) {
+            return false;
+        }
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return false;
         }
+        try {
+            return captureWithResolver(job, target.fingerprint(), target.id(), resolver, true);
+        } finally {
+            closeQuietly(resolver);
+        }
+    }
+
+    /**
+     * Explicit failure states only. A manually stopped job is written to the same cancelled
+     * subtree as {@code STOPPED}, and an unreadable (null) state must not look like a failure.
+     */
+    private static boolean failureState(Job.JobState state) {
+        return state == Job.JobState.ERROR || state == Job.JobState.GIVEN_UP
+                || state == Job.JobState.DROPPED;
+    }
+
+    private boolean captureWithResolver(Job job, String fingerprint, String id,
+                                        ResourceResolver resolver, boolean mayRetry) {
+        boolean creating = false;
         try {
             if (resolver.getResource(quarantinePath() + "/" + id) != null) {
                 return false;
@@ -129,18 +170,57 @@ public class QuarantineServiceImpl implements QuarantineService {
             String json = Json.MAPPER.writeValueAsString(payload);
             stored.put(KEY_BYTES, (long) json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
             stored.put(KEY_PAYLOAD, json);
+            creating = true;
             Resource parent = ensurePath(resolver, quarantinePath() + "/" + fingerprint);
             Resource created = resolver.create(parent, safeName(job.getId()), stored);
             JobDtos.QuarantineRecord quarantineRecord = map(created);
+            // Keep creating true through commit: Oak can surface a concurrent parent-folder
+            // conflict during commit() rather than create(), and that race must also retry once.
             resolver.commit();
+            creating = false;
             notifyFailure(quarantineRecord);
             return true;
         } catch (Exception exception) {
+            revertQuietly(resolver);
+            // Two pods can observe the same terminal node and both pass the existence check before
+            // either commits. The loser's create fails; that is "already captured", not an error.
+            if (alreadyCaptured(resolver, quarantinePath() + "/" + id)) {
+                LOG.debug("Quarantine record {} was written concurrently by another instance", id);
+                return false;
+            }
+            if (creating && mayRetry) {
+                // Another instance created the fingerprint folder between our read and create.
+                // The refresh above made it visible; retry once against the same session.
+                LOG.debug("Quarantine folder raced for job {}; retrying once", job.getId());
+                return captureWithResolver(job, fingerprint, id, resolver, false);
+            }
             LOG.warn("Unable to quarantine job {}", job.getId(), exception);
-            resolver.revert();
             return false;
-        } finally {
+        }
+    }
+
+    private static boolean alreadyCaptured(ResourceResolver resolver, String path) {
+        try {
+            resolver.refresh();
+            return resolver.getResource(path) != null;
+        } catch (RuntimeException exception) {
+            return false;
+        }
+    }
+
+    private static void revertQuietly(ResourceResolver resolver) {
+        try {
+            resolver.revert();
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to revert the quarantine resolver", exception);
+        }
+    }
+
+    private static void closeQuietly(ResourceResolver resolver) {
+        try {
             resolver.close();
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to close the quarantine resolver", exception);
         }
     }
 
@@ -234,27 +314,51 @@ public class QuarantineServiceImpl implements QuarantineService {
         try {
             for (JobManager.QueryType type : List.of(JobManager.QueryType.ERROR,
                     JobManager.QueryType.GIVEN_UP, JobManager.QueryType.DROPPED)) {
-                java.util.Collection<Job> jobs = find(type);
+                java.util.Collection<Job> jobs;
+                try {
+                    jobs = find(type);
+                } catch (RuntimeException exception) {
+                    LOG.debug("Quarantine sweep failed to read {} failures", type, exception);
+                    continue;
+                }
                 if (jobs == null) {
                     continue;
                 }
+                if (jobs.size() >= SWEEP_LIMIT) {
+                    // JobManager cannot page, so a larger backlog needs another capture event/activation.
+                    LOG.warn("Quarantine sweep reached its {}-job read cap for {}; older failures stay "
+                            + "unquarantined", SWEEP_LIMIT, type);
+                }
                 for (Job job : jobs) {
-                    if (job != null && capture(job)) {
-                        written++;
+                    // target() enforces the topic scope and terminal-failure check before any parse.
+                    CaptureTarget target = target(job);
+                    if (target == null) {
+                        continue;
+                    }
+                    try {
+                        if (captureWithResolver(job, target.fingerprint(), target.id(), resolver,
+                                true)) {
+                            written++;
+                        }
+                    } catch (RuntimeException exception) {
+                        revertQuietly(resolver);
+                        LOG.warn("Quarantine sweep could not capture job {}", job.getId(), exception);
                     }
                 }
             }
-        } catch (RuntimeException exception) {
-            LOG.debug("Quarantine sweep failed to read failures", exception);
+            try {
+                evictOn(resolver);
+            } catch (RuntimeException exception) {
+                LOG.warn("Quarantine eviction after sweep failed", exception);
+            }
         } finally {
-            resolver.close();
+            closeQuietly(resolver);
         }
-        evict();
         return written;
     }
 
     private java.util.Collection<Job> find(JobManager.QueryType type) {
-        return jobManager.findJobs(type, null, 100, (Map<String, Object>[]) null);
+        return jobManager.findJobs(type, null, SWEEP_LIMIT, (Map<String, Object>[]) null);
     }
 
     // --- read -----------------------------------------------------------------------------------
@@ -267,31 +371,47 @@ public class QuarantineServiceImpl implements QuarantineService {
         }
         try {
             Resource base = resolver.getResource(quarantinePath());
-            List<JobDtos.QuarantineRecord> records = new ArrayList<>();
+            List<Candidate> candidates = new ArrayList<>();
             List<String> fingerprints = new ArrayList<>();
             int filteredOut = 0;
             if (base != null) {
                 for (Resource group : base.getChildren()) {
                     GroupScan scan = scanGroup(group, fingerprint);
-                    records.addAll(scan.records);
+                    candidates.addAll(scan.candidates);
                     filteredOut += scan.filteredOut;
                     if (scan.visible) {
                         fingerprints.add(group.getName());
                     }
                 }
             }
-            records.sort(Comparator.comparing(JobDtos.QuarantineRecord::capturedAt,
-                    Comparator.nullsLast(Comparator.reverseOrder())));
-            int total = records.size();
+            candidates.sort(Comparator
+                    .comparing(Candidate::capturedMillis,
+                            Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparing(candidate -> candidate.node().getPath()));
+            int total = candidates.size();
             int capped = Math.clamp(limit <= 0 ? MAX_LIST : limit, 1, MAX_LIST);
-            List<JobDtos.QuarantineRecord> page = records.size() > capped
-                    ? new ArrayList<>(records.subList(0, capped)) : records;
+            List<Candidate> selected = candidates.size() > capped
+                    ? candidates.subList(0, capped) : candidates;
+            // Payload JSON is parsed only for the returned page; metadata filtering/sorting above
+            // uses the indexable node properties.
+            List<JobDtos.QuarantineRecord> page = new ArrayList<>(selected.size());
+            for (Candidate candidate : selected) {
+                JobDtos.QuarantineRecord entry = candidate.preParsed() != null
+                        ? candidate.preParsed() : map(candidate.node());
+                if (entry != null) {
+                    page.add(entry);
+                }
+            }
             fingerprints.sort(String::compareTo);
             return new JobDtos.QuarantinePage(List.copyOf(page), total, total > page.size(),
                     List.copyOf(fingerprints), Instant.now().toString(), false, filteredOut);
         } finally {
-            resolver.close();
+            closeQuietly(resolver);
         }
+    }
+
+    private record Candidate(Resource node, Long capturedMillis,
+                             JobDtos.QuarantineRecord preParsed) {
     }
 
     private GroupScan scanGroup(Resource group, String fingerprint) {
@@ -299,20 +419,47 @@ public class QuarantineServiceImpl implements QuarantineService {
         boolean matchesFingerprint = fingerprint == null || fingerprint.isBlank()
                 || fingerprint.equals(group.getName());
         for (Resource child : group.getChildren()) {
-            JobDtos.QuarantineRecord entry = map(child);
-            if (entry == null) {
-                scan.visible = scan.visible || storedTopicVisible(child);
-            } else if (!isHidden(entry.topic())) {
-                scan.visible = true;
-                if (matchesFingerprint) {
-                    if (isOperable(entry.topic())) {
-                        scan.records.add(entry);
-                    } else {
-                        // A captured platform failure is not this console's work; count it so the
-                        // Parked badge cannot quietly disagree with the list it opens.
-                        scan.filteredOut++;
+            ValueMap stored = child.getValueMap();
+            String payload = stored.get(KEY_PAYLOAD, String.class);
+            String topic = stored.get(KEY_TOPIC, String.class);
+            if (topic == null) {
+                // Legacy/partial node without the indexable topic property: parse to preserve the
+                // old answer. Captured nodes always carry the property.
+                JobDtos.QuarantineRecord entry = map(child);
+                if (entry == null) {
+                    scan.visible = scan.visible || storedTopicVisible(child);
+                } else if (!isHidden(entry.topic())) {
+                    scan.visible = true;
+                    if (matchesFingerprint) {
+                        if (isOperable(entry.topic())) {
+                            scan.candidates.add(new Candidate(child,
+                                    capturedMillisOrNull(child), entry));
+                        } else {
+                            scan.filteredOut++;
+                        }
                     }
                 }
+                continue;
+            }
+            if (payload == null || payload.isBlank()) {
+                // A node without a payload is dropped from the list; its non-hidden topic still
+                // keeps the fingerprint group visible, matching the old map-null path.
+                scan.visible = scan.visible || !isHidden(topic);
+                continue;
+            }
+            if (isHidden(topic)) {
+                continue;
+            }
+            scan.visible = true;
+            if (!matchesFingerprint) {
+                continue;
+            }
+            if (isOperable(topic)) {
+                scan.candidates.add(new Candidate(child, capturedMillisOrNull(child), null));
+            } else {
+                // A captured platform failure is not this console's work; count it so the
+                // Parked badge cannot quietly disagree with the list it opens.
+                scan.filteredOut++;
             }
         }
         // A topic configured as hidden is "never listed or operated on", so a record captured for
@@ -322,9 +469,18 @@ public class QuarantineServiceImpl implements QuarantineService {
         return scan;
     }
 
+    private static Long capturedMillisOrNull(Resource node) {
+        java.util.Date captured = node.getValueMap().get(KEY_CAPTURED, java.util.Date.class);
+        return captured == null ? null : captured.getTime();
+    }
+
     private boolean storedTopicVisible(Resource child) {
         String storedTopic = child.getValueMap().get(KEY_TOPIC, String.class);
         return storedTopic != null && !isHidden(storedTopic);
+    }
+
+    private boolean inScope(String topic) {
+        return topic != null && !isHidden(topic) && isOperable(topic);
     }
 
     private boolean isHidden(String topic) {
@@ -336,7 +492,7 @@ public class QuarantineServiceImpl implements QuarantineService {
     }
 
     private static final class GroupScan {
-        private final List<JobDtos.QuarantineRecord> records = new ArrayList<>();
+        private final List<Candidate> candidates = new ArrayList<>();
         private boolean visible;
         private int filteredOut;
     }
@@ -720,11 +876,20 @@ public class QuarantineServiceImpl implements QuarantineService {
     // --- eviction -------------------------------------------------------------------------------
 
     /** TTL first, then oldest-first until the total is under the ceiling. */
+    @Override
     public void evict() {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return;
         }
+        try {
+            evictOn(resolver);
+        } finally {
+            closeQuietly(resolver);
+        }
+    }
+
+    private void evictOn(ResourceResolver resolver) {
         try {
             Resource base = resolver.getResource(quarantinePath());
             if (base == null) {
@@ -735,7 +900,6 @@ public class QuarantineServiceImpl implements QuarantineService {
             long ceiling = settings.quarantineMaxMegabytes() * 1024L * 1024L;
             List<Resource> all = new ArrayList<>();
             long total = 0;
-            boolean deleted = false;
             for (Resource group : base.getChildren()) {
                 for (Resource child : group.getChildren()) {
                     all.add(child);
@@ -743,23 +907,47 @@ public class QuarantineServiceImpl implements QuarantineService {
                 }
             }
             all.sort(Comparator.comparingLong(QuarantineServiceImpl::capturedMillis));
+            java.util.Set<String> touchedGroups = new java.util.LinkedHashSet<>();
+            int inBatch = 0;
             for (Resource child : all) {
                 long captured = capturedMillis(child);
                 boolean expired = captured > 0 && captured < cutoff;
                 if (expired || total > ceiling) {
                     total -= child.getValueMap().get(KEY_BYTES, 0L);
+                    Resource parent = child.getParent();
+                    if (parent != null) {
+                        touchedGroups.add(parent.getPath());
+                    }
                     resolver.delete(child);
-                    deleted = true;
+                    inBatch++;
+                    if (inBatch >= EVICT_BATCH_SIZE) {
+                        resolver.commit();
+                        inBatch = 0;
+                    }
                 }
             }
-            if (deleted) {
+            if (inBatch > 0) {
                 resolver.commit();
+            }
+            if (!touchedGroups.isEmpty()) {
+                // Prune fingerprint folders left empty by the deletions so the tree cannot grow
+                // empty parents indefinitely.
+                resolver.refresh();
+                boolean pruned = false;
+                for (String groupPath : touchedGroups) {
+                    Resource group = resolver.getResource(groupPath);
+                    if (group != null && !group.getChildren().iterator().hasNext()) {
+                        resolver.delete(group);
+                        pruned = true;
+                    }
+                }
+                if (pruned) {
+                    resolver.commit();
+                }
             }
         } catch (Exception exception) {
             LOG.warn("Quarantine eviction failed", exception);
-            resolver.revert();
-        } finally {
-            resolver.close();
+            revertQuietly(resolver);
         }
     }
 
@@ -1103,8 +1291,9 @@ public class QuarantineServiceImpl implements QuarantineService {
             return resolver.create(parent, name,
                     Map.of(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED));
         } catch (org.apache.sling.api.resource.PersistenceException exception) {
-            // Another writer created the same day bucket between our read and create: use it
-            // instead of failing the capture/redaction.
+            // Another writer created the same folder between our read and create: refresh so a
+            // committed sibling node is visible, then reuse it instead of failing the capture.
+            resolver.refresh();
             Resource created = resolver.getResource(path);
             if (created != null) {
                 return created;

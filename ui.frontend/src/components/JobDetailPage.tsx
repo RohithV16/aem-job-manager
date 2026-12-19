@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { AlertTriangle, ArrowLeft, CalendarClock, ChevronDown, Copy, Download, Pin, PinOff, Play, RefreshCcw, RotateCcw, Square, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronDown, Copy, Download, Pin, PinOff, Play, RefreshCcw, RotateCcw, Square, Trash2 } from 'lucide-react';
 import type { ActionReason, Capabilities, Job, JobActionName, Phase } from '../api/types';
 import { formatDate, formatDateZoned, formatDuration, shortId, stateLabel } from '../lib/format';
 import { JOB_LIST_TITLE, jobDocumentTitle } from '../lib/route';
@@ -26,7 +26,6 @@ const ACTION_ICON: Record<Action, typeof Square> = {
   RETRY: RotateCcw,
   REQUEUE: RotateCcw,
   REMOVE: Trash2,
-  SCHEDULE: CalendarClock,
 };
 
 const PHASE_TONE: Record<Phase['status'], string> = {

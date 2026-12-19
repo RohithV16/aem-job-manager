@@ -77,10 +77,9 @@ function characterHint(count: number, minimum: number): string {
 }
 
 /** Why the submit button cannot be pressed yet, in the operator's words. */
-function deadlineHint(confirmLabel: string, minimum: number, reasonTooShort: boolean, needsAt: boolean): string {
+function deadlineHint(confirmLabel: string, minimum: number, reasonTooShort: boolean): string {
   const blockers: string[] = [];
   if (reasonTooShort) blockers.push(`a reason of at least ${minimum} characters`);
-  if (needsAt) blockers.push('a time for it to run');
   return blockers.length ? `${confirmLabel} needs ${blockers.join(' and ')}.` : '';
 }
 
@@ -185,9 +184,6 @@ export function ConfirmDialog({
   planLoading,
   busy,
   error,
-  at,
-  onAt,
-  minAt,
   onCancel,
   onConfirm,
 }: {
@@ -212,10 +208,6 @@ export function ConfirmDialog({
   planLoading?: boolean;
   busy?: boolean;
   error?: string;
-  /** F2.6: when provided, the dialog asks for the scheduled instant. */
-  at?: string;
-  onAt?: (value: string) => void;
-  minAt?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -290,24 +282,18 @@ export function ConfirmDialog({
   const minimum = Math.max(1, minReasonLength);
   const trimmed = reason.trim();
   const reasonTooShort = requireReason && trimmed.length < minimum;
-  const minAtMs = minAt ? new Date(minAt).getTime() : Number.NaN;
-  const atMs = at ? new Date(at).getTime() : Number.NaN;
-  const atBeforeMin = onAt !== undefined && Boolean(at)
-    && Number.isFinite(minAtMs)
-    && (!Number.isFinite(atMs) || atMs < minAtMs);
-  const needsAt = onAt !== undefined && (!at || atBeforeMin);
   const heading = subject
     ? `${confirmLabel} “${subject.topicLabel || subject.topic}” · ${shortId(subject.id)}`
     : title;
   // F13: the submit button is dead until these are met, so it has to say why — in the body, as the
   // description of the button, and as its tooltip.
-  const deadline = deadlineHint(confirmLabel, minimum, reasonTooShort, needsAt);
+  const deadline = deadlineHint(confirmLabel, minimum, reasonTooShort);
   /**
    * Motion: the one predicate the commit is gated on, reused for `data-ready` so the acknowledgement
    * cannot drift from the disabled semantics. The CSS plays a one-shot scale + colour settle the
    * instant this flips, which is the moment the dry run becomes a live change.
    */
-  const blocked = Boolean(busy) || reasonTooShort || needsAt;
+  const blocked = Boolean(busy) || reasonTooShort;
 
   return createPortal(
     <div
@@ -333,21 +319,6 @@ export function ConfirmDialog({
           <h2 id="ajm-confirm-title">{heading}</h2>
           {subject ? <SubjectIdentity subject={subject} /> : null}
           <p>{description}</p>
-          {onAt ? (
-            <label className="ajm-field">
-              <span>Run at</span>
-              <input
-                type="datetime-local"
-                value={at ?? ''}
-                min={minAt}
-                onChange={(event) => onAt(event.target.value)}
-              />
-              <small className="ajm-muted">
-                A scheduled job is an announcement, not a guarantee: it is not queued until it
-                fires.
-              </small>
-            </label>
-          ) : null}
           {requireReason ? <ReasonField reason={reason} minimum={minimum} onReason={onReason} /> : null}
           {planLoading ? <p className="ajm-muted">Checking what this would change…</p> : null}
           {plan && !planLoading ? <DryRunPlan plan={plan} /> : null}

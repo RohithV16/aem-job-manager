@@ -13,7 +13,9 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.List;
@@ -82,7 +84,10 @@ public class QueueHealthServiceImpl implements QueueHealthService {
             return;
         }
         List<QueueRow> rows = new ArrayList<>();
-        boolean truncated = collectRows(queues, startedAt, sloMs, rows);
+        // One sample pass shares topic query results across queues: the same topic configured on two
+        // queues must not hit findJobs twice.
+        Map<String, Collection<Job>> sampleCache = new HashMap<>();
+        boolean truncated = collectRows(queues, startedAt, sloMs, rows, sampleCache);
         rows.sort(Comparator
                 .comparing((QueueRow row) -> !row.stalled())
                 .thenComparing(row -> row.drainEtaSeconds() == null ? Long.MAX_VALUE
@@ -99,7 +104,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     }
 
     private boolean collectRows(Iterable<Queue> queues, long startedAt, long sloMs,
-            List<QueueRow> rows) {
+            List<QueueRow> rows, Map<String, Collection<Job>> sampleCache) {
         boolean truncated = false;
         List<Queue> snapshot = new ArrayList<>();
         for (Queue queue : queues) {
@@ -121,7 +126,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
                 }
             }
             try {
-                rows.add(row(queue, state, startedAt, sloMs));
+                rows.add(row(queue, state, startedAt, sloMs, sampleCache));
             } catch (RuntimeException exception) {
                 LOG.debug("Unable to describe queue {}", queue.getName(), exception);
             }
@@ -172,7 +177,8 @@ public class QueueHealthServiceImpl implements QueueHealthService {
         }
     }
 
-    private QueueRow row(Queue queue, QueueState state, long now, long sloMs) {
+    private QueueRow row(Queue queue, QueueState state, long now, long sloMs,
+            Map<String, Collection<Job>> sampleCache) {
         QueueFacts facts = readFacts(queue);
         Rates rates = rates(state, facts, now);
         long previousTick = state.lastTick;
@@ -180,7 +186,10 @@ public class QueueHealthServiceImpl implements QueueHealthService {
 
         List<String> sampleTopics = new ArrayList<>(facts.topics);
         sampleTopics.remove("*");
-        long[] waits = sampleWaits(queue.getName(), facts.allTopics ? List.of() : sampleTopics, now);
+        boolean idle = facts.depth == 0 && facts.active == 0;
+        long[] waits = idle ? new long[0]
+                : sampleWaits(queue.getName(), facts.allTopics ? List.of() : sampleTopics, now,
+                        sampleCache);
         Long waitP50 = QueueHealthService.percentile(waits, 50);
         // P6-09: a "p95" computed from one observation is that observation, not a percentile.
         Long waitP95 = waits.length < MIN_SAMPLES ? null : QueueHealthService.percentile(waits, 95);
@@ -324,13 +333,14 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     }
 
     /** Samples waiting jobs. Only timestamps are read; no properties are touched. */
-    private long[] sampleWaits(String queueName, List<String> topics, long now) {
+    private long[] sampleWaits(String queueName, List<String> topics, long now,
+            Map<String, Collection<Job>> sampleCache) {
         List<Long> waits = new ArrayList<>();
         if (topics.isEmpty()) {
             // The default queue has no explicit topic list. Querying with a null topic is the
             // bounded "all topics" form; the results are then filtered to this queue by name.
             for (JobManager.QueryType type : SAMPLE_TYPES) {
-                sampleDefaultQueue(waits, type, now, queueName);
+                sampleDefaultQueue(waits, type, now, queueName, sampleCache);
             }
             return toArray(waits);
         }
@@ -339,43 +349,45 @@ public class QueueHealthServiceImpl implements QueueHealthService {
                 break;
             }
             for (JobManager.QueryType type : SAMPLE_TYPES) {
-                sampleTopic(waits, type, topic, now);
+                sampleTopic(waits, type, topic, now, sampleCache);
             }
         }
         return toArray(waits);
     }
 
-    private void sampleDefaultQueue(List<Long> waits, JobManager.QueryType type, long now,
-            String queueName) {
-        java.util.Collection<Job> jobs;
+    private Collection<Job> cachedJobs(Map<String, Collection<Job>> sampleCache,
+            JobManager.QueryType type, String topic) {
+        String key = type.name() + "|" + (topic == null ? "*" : topic);
+        Collection<Job> cached = sampleCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        Collection<Job> jobs;
         try {
-            jobs = jobManager.findJobs(type, null, SAMPLE_PER_TOPIC, (Map<String, Object>[]) null);
+            jobs = jobManager.findJobs(type, topic, SAMPLE_PER_TOPIC, (Map<String, Object>[]) null);
         } catch (RuntimeException exception) {
-            LOG.debug("Unable to sample {} jobs for queue {}", type, queueName, exception);
-            return;
+            LOG.debug("Unable to sample {} jobs for topic {}", type, topic, exception);
+            jobs = List.of();
         }
         if (jobs == null) {
-            return;
+            jobs = List.of();
         }
-        for (Job job : jobs) {
+        sampleCache.put(key, jobs);
+        return jobs;
+    }
+
+    private void sampleDefaultQueue(List<Long> waits, JobManager.QueryType type, long now,
+            String queueName, Map<String, Collection<Job>> sampleCache) {
+        for (Job job : cachedJobs(sampleCache, type, null)) {
             if (job != null && queueName.equals(job.getQueueName())) {
                 addWait(waits, job, now);
             }
         }
     }
 
-    private void sampleTopic(List<Long> waits, JobManager.QueryType type, String topic, long now) {
-        java.util.Collection<Job> jobs;
-        try {
-            jobs = jobManager.findJobs(type, topic, SAMPLE_PER_TOPIC, (Map<String, Object>[]) null);
-        } catch (RuntimeException exception) {
-            LOG.debug("Unable to sample {} jobs for topic {}", type, topic, exception);
-            return;
-        }
-        if (jobs == null) {
-            return;
-        }
-        for (Job job : jobs) {
+    private void sampleTopic(List<Long> waits, JobManager.QueryType type, String topic, long now,
+            Map<String, Collection<Job>> sampleCache) {
+        for (Job job : cachedJobs(sampleCache, type, topic)) {
             addWait(waits, job, now);
         }
     }

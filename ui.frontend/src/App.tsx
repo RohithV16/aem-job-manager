@@ -216,7 +216,7 @@ export default function App() {
    *  updater invocation cannot double-toast or double-persist. */
   const pinsRef = useRef<PinEntry[]>(pins);
   pinsRef.current = pins;
-  const pinnedJobs = usePinnedJobs(pins, autoRefresh);
+  const pinnedJobs = usePinnedJobs(pins, autoRefresh, sessionExpired);
   /** Template job handed to the Trigger dashboard from a job detail ("same params"). */
   const [triggerTemplateId, setTriggerTemplateId] = useState<string | null>(null);
   // The handoff is for one visit: leaving the Trigger tab drops it so a later visit from the
@@ -540,7 +540,7 @@ export default function App() {
   }, [announceChanges, instanceId, pinnedJobs, pins]);
 
   const changeSegment = useCallback((next: Segment) => {
-    // A rail item always lands on a list. Selecting Scheduled/Parked/Jobs while a job is open used
+    // A rail item always lands on a list. Selecting Parked/Jobs while a job is open used
     // to move the highlight and nothing else — the detail page kept rendering, so the whole rail
     // read as dead. Leaving the jobs tab already closes the job in the router; staying on it has to
     // do the same, or "Jobs" is the one nav item that cannot get you back to the list.

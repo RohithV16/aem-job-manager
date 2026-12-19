@@ -185,7 +185,6 @@ describe('read requests', () => {
   it('addresses each remaining model exporter by its own path', async () => {
     const api = await loadClient();
     const endpoints: Array<[string, () => Promise<unknown>]> = [
-      ['/scheduled.model.json', () => api.fetchScheduled()],
       ['/queue.model.json', () => api.fetchQueue()],
       ['/diagnostics.model.json', () => api.fetchDiagnostics()],
       ['/health.model.json', () => api.fetchHealth()],
@@ -213,7 +212,7 @@ describe('write requests', () => {
     stubWrite(() => json({ results: [], success: true, message: 'ok' }));
     const api = await loadClient();
     await api.postAction('STOP', ['job-1', 'job-2'], 'vendor incident',
-      '2026-12-12T10:00:00Z', { requestId: 'rid-1', dryRun: true });
+      { requestId: 'rid-1', dryRun: true });
 
     expect(jsonCalls()).toEqual([CSRF_URL, `${api.resolveApiBase()}/action`]);
     expect(callInit(1).method).toBe('POST');
@@ -221,7 +220,7 @@ describe('write requests', () => {
     expect(headerOf(1, 'content-type')).toBe('application/json');
     expect(bodyOf(1)).toEqual({
       action: 'STOP', jobIds: ['job-1', 'job-2'], reason: 'vendor incident',
-      at: '2026-12-12T10:00:00Z', requestId: 'rid-1', dryRun: true,
+      requestId: 'rid-1', dryRun: true,
     });
   });
 
@@ -275,18 +274,16 @@ describe('write requests', () => {
   it('sends a dry-run plan with an empty reason and the dryRun flag', async () => {
     stubWrite(() => json({ action: 'RETRY', dryRun: true, items: [], allowed: 0, blocked: 0 }));
     const api = await loadClient();
-    await api.planAction('RETRY', ['job-1'], '2026-12-12T11:00:00Z');
+    await api.planAction('RETRY', ['job-1']);
 
     expect(jsonCalls()[1]).toBe(`${api.resolveApiBase()}/action`);
-    expect(bodyOf(1)).toEqual({ action: 'RETRY', jobIds: ['job-1'], reason: '', dryRun: true, at: '2026-12-12T11:00:00Z' });
+    expect(bodyOf(1)).toEqual({ action: 'RETRY', jobIds: ['job-1'], reason: '', dryRun: true });
   });
 
   it('posts each remaining write to its own resource with its own method', async () => {
     stubWrite(() => json({}));
     const api = await loadClient();
     const writes: Array<[() => Promise<unknown>, string, string, unknown]> = [
-      [() => api.cancelSchedule('sched-1', 'com/acme/a', 'no longer needed'), '/scheduled', 'POST',
-        { id: 'sched-1', topic: 'com/acme/a', reason: 'no longer needed' }],
       [() => api.redrive('q-1', 'replay'), '/quarantine', 'POST', { id: 'q-1', reason: 'replay' }],
       [() => api.purgeAudit(), '/audit', 'POST', {}],
       [() => api.grantElevation(30, 'incident', 'INC-1'), '/elevation', 'POST',
@@ -631,7 +628,6 @@ describe('mock mode', () => {
     expect((await api.fetchJob(page.jobs[0].id)).id).toBe(page.jobs[0].id);
     expect((await api.fetchStats({ scope: 'custom' })).history).toHaveLength(24);
     expect((await api.fetchAudit({ limit: 1 })).records).toHaveLength(1);
-    expect((await api.fetchScheduled()).readOnlyMode).toBe(true);
     expect((await api.fetchQuarantine()).records).toEqual([]);
     expect((await api.fetchQueue()).queues.length).toBeGreaterThan(0);
     expect((await api.fetchDiagnostics()).instanceId).toBe('mock-instance');
@@ -648,7 +644,6 @@ describe('mock mode', () => {
     expect(action.success).toBe(true);
     expect(action.results[0].outcome).toBe('STOPPED');
     expect((await api.planAction('RETRY', ['job-1'])).dryRun).toBe(true);
-    expect((await api.cancelSchedule('s1', undefined, 'why')).cancelled).toBe(1);
     expect(await api.purgeAudit()).toEqual({ removedBuckets: 0, olderThanDays: 0 });
     expect(await api.revokeElevation()).toEqual({ changed: true });
     expect((await api.grantElevation(10, 'why', 'T-1')).changed).toBe(true);

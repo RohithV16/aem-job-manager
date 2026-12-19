@@ -42,9 +42,7 @@ public final class JobActionPolicy {
         STOP,
         RETRY,
         REQUEUE,
-        REMOVE,
-        /** F2.6: create a one-shot scheduled clone instead of an immediate one. */
-        SCHEDULE;
+        REMOVE;
 
         /** Parses a request value, returning {@code null} for anything unsupported. */
         public static Action parse(String value) {
@@ -201,7 +199,7 @@ public final class JobActionPolicy {
             case STOP -> decideStop(action, rawState);
             case RETRY -> decideRetry(action, job, rawState);
             case REMOVE -> decideRemove(action, job);
-            case REQUEUE, SCHEDULE -> decideRequeue(action, job, settings, queueSuspended);
+            case REQUEUE -> decideRequeue(action, job, settings, queueSuspended);
         };
     }
 
@@ -240,7 +238,7 @@ public final class JobActionPolicy {
                 && "SUCCEEDED".equals(JobMapper.state(job))) {
             return Decision.deny(action, RERUN_NOT_ALLOWED);
         }
-        if (action == Action.REQUEUE && queueSuspended) {
+        if (queueSuspended) {
             return Decision.deny(action, QUEUE_SUSPENDED);
         }
         return Decision.allow(action);
@@ -296,7 +294,6 @@ public final class JobActionPolicy {
             case RETRY -> settings.allowRetry();
             case REMOVE -> settings.allowRemove();
             case REQUEUE -> settings.allowRequeue();
-            case SCHEDULE -> settings.allowSchedule();
         };
     }
 }

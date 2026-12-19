@@ -66,8 +66,6 @@ public class JobManagerSettings {
     private volatile boolean allowRemove = true;
     private volatile boolean allowRequeue = true;
     private volatile boolean allowRerun;
-    private volatile boolean allowSchedule = true;
-    private volatile int scheduleHorizonDays = 30;
     private volatile int quarantineRetentionDays = 14;
     private volatile int quarantineMaxMegabytes = 64;
     private volatile int requestRetentionHours = 24;
@@ -138,6 +136,10 @@ public class JobManagerSettings {
         readOnlyMode = config.readOnlyMode();
         allowRerun = config.allowRerun();
         quarantineRetentionDays = Math.max(1, config.quarantineRetentionDays());
+        quarantineMaxMegabytes = Math.max(1, config.quarantineMaxMegabytes());
+        maxQueryLimit = Math.max(1, config.maxQueryLimit());
+        maxExportRows = Math.max(1, config.maxExportRows());
+        metricsIntervalSeconds = Math.max(1, config.metricsIntervalSeconds());
         allowOotbOperations = config.allowOotbOperations();
         auditRetentionDays = Math.max(MIN_AUDIT_RETENTION_DAYS, config.auditRetentionDays());
         auditReadOperations = config.auditReadOperations();
@@ -515,8 +517,6 @@ public class JobManagerSettings {
     public boolean allowRemove() { return allowRemove; }
     public boolean allowRequeue() { return allowRequeue; }
     public boolean allowRerun() { return allowRerun; }
-    public boolean allowSchedule() { return allowSchedule; }
-    public int scheduleHorizonDays() { return scheduleHorizonDays; }
     public int quarantineRetentionDays() { return quarantineRetentionDays; }
     public int quarantineMaxMegabytes() { return quarantineMaxMegabytes; }
     public int requestRetentionHours() { return requestRetentionHours; }

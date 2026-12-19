@@ -232,9 +232,8 @@ Shape of the fixture:
   "measuredOn": "2026-12-12",
   "dtos": [
     { "dto": "Topic", "ts": "Topic", "fields": ["topic", "label"] },
-    { "dto": "ScheduledPage", "ts": "ScheduledResponse",
-      "fields": ["items", "filteredOut", "scopedToConsole"],
-      "tsExtras": ["total", "generatedAt", "readOnlyMode", "writable", "canCancel", "horizonDays", "note"] }
+    { "dto": "AuditPage", "ts": "AuditPage", "fields": ["records", "total", "truncated"],
+      "tsExtras": ["generatedAt"] }
   ],
   "excluded": [
     { "dto": "ActionRequest", "reason": "request/API-only shape not consumed by the SPA; add a TS interface and move it into dtos when consumed" }
@@ -243,7 +242,8 @@ Shape of the fixture:
 ```
 
 * `dto` is the nested record name in `JobDtos`; `ts` is the interface name in `types.ts` (they differ
-  when the model composes extra fields, e.g. `ScheduledPage` → `ScheduledResponse`).
+  when the model composes extra fields, e.g. `AuditPage` → `AuditPage` with `generatedAt` added by
+  the model).
 * `fields` must equal the record components **in declaration order** — `DtoContractTest` compares the
   two lists with `assertEquals`.
 * `tsExtras` are fields the Sling model adds on top of the DTO; the TS side compares the union of

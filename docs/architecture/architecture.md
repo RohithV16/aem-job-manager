@@ -29,8 +29,7 @@ flowchart TB
     Relay --> Chat["Slack · Teams · email"]
 ```
 
-Supporting services sit behind the same bundle boundary: `ScheduledJobs` reads
-`JobManager.getScheduledJobs`, `QueueHealthService` samples queue depth, wait SLO and drain ETA,
+Supporting services sit behind the same bundle boundary: `QueueHealthService` samples queue depth, wait SLO and drain ETA,
 `TopicCatalog` merges configured and discovered topics, `MetricsService` writes
 `/var/aem-job-manager/metrics` from a scheduled sampler, `SharedViewStore` reads/writes
 `/conf/aem-job-manager/views`, `QuarantineService` owns `/var/aem-job-manager/quarantine`,
@@ -72,7 +71,7 @@ model exporters together, services and their implementations together.
 | `…api.model` | every Sling Models exporter (`MetaModel`, `JobApiExportModel`, …) — reads |
 | `…api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy` — plumbing and pure statics |
 | `…api.service` | `ConsoleContext` and `ConsoleContextImpl` — the servlet layer's dependency holder |
-| `…service` | every service interface and its implementation side by side (`JobQueryService` + `JobQueryServiceImpl`, `ScheduledJobs` + `ScheduledJobsImpl`, …), plus value types |
+| `…service` | every service interface and its implementation side by side (`JobQueryService` + `JobQueryServiceImpl`, …), plus value types |
 | `…audit` | the append-only store, retention and the sinks (`LoggerAuditSink` NDJSON) |
 | `…config` | `JobManagerConfig` (the OSGi component) and `JobManagerSettings` (the resolved snapshot) |
 | `…model` | `JobDtos` — the JSON DTOs, one nested record per response block |
@@ -117,14 +116,10 @@ All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound
 | `explain` | GET | Sling Models exporter |
 | `attestation` | GET | resource-type servlet (JSON / CSV) |
 | `quarantine` | GET / POST | resource-type servlet: Parked list/detail, redrive and redact |
-| `scheduled` | GET / POST | exporter + resource-type servlet (list / cancel a schedule) |
 | `action` | POST | resource-type servlet |
 | `elevation` | POST / DELETE | resource-type servlet (per-user grant / revoke) |
 | `views` | GET / POST / DELETE | resource-type servlet (shared saved views; `.json` extension; changes admin-only) |
 | `trigger` | GET / POST | resource-type servlet (template prefill by job id/topic; trigger a job now; `.json` extension) |
-
-The console no longer surfaces scheduling (the Scheduled segment and `SCHEDULE` action were removed
-from the UI, #13) but the `scheduled` endpoint and `SCHEDULE` action remain for API compatibility.
 
 The full parameter and payload contract is in [api.md](../reference/api.md).
 

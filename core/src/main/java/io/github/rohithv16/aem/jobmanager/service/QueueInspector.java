@@ -28,6 +28,6 @@ public interface QueueInspector {
     /** True when the job's queue is suspended; the policy refuses a clone into such a queue. */
     boolean isSuspended(Job job);
 
-    /** Every queue the job manager knows, for the "Scheduled"/health surfaces. */
+    /** Every queue the job manager knows, for the queue board and health surfaces. */
     List<JobDtos.QueueState> all();
 }

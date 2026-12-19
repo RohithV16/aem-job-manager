@@ -20,7 +20,6 @@ import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
 import io.github.rohithv16.aem.jobmanager.service.ReadinessService;
-import io.github.rohithv16.aem.jobmanager.service.ScheduledJobs;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
@@ -70,7 +69,6 @@ class ReadModelsAemContextTest {
     private ConsoleHealthService health;
     private QueueHealthService queues;
     private ReadinessService readiness;
-    private ScheduledJobs scheduled;
     private JobQueryService queryService;
     private TopicCatalog catalog;
     private DeploymentProfileService deployment;
@@ -87,7 +85,6 @@ class ReadModelsAemContextTest {
         when(settings.minReasonLength()).thenReturn(3);
         when(settings.auditRetentionDays()).thenReturn(90);
         when(settings.maxElevationMinutes()).thenReturn(120);
-        when(settings.scheduleHorizonDays()).thenReturn(30);
         when(settings.auditSinks()).thenReturn(Set.of("jcr"));
 
         roleResolver = mock(RoleResolver.class);
@@ -118,8 +115,6 @@ class ReadModelsAemContextTest {
         when(queues.board()).thenReturn(board("PASS", false));
 
         readiness = mock(ReadinessService.class);
-        scheduled = mock(ScheduledJobs.class);
-        when(scheduled.listPage(any())).thenReturn(new JobDtos.ScheduledPage(List.of(), 0, true));
 
         queryService = mock(JobQueryService.class);
         when(queryService.statistics(any(), any(), any())).thenReturn(
@@ -157,7 +152,6 @@ class ReadModelsAemContextTest {
         context.registerService(ConsoleHealthService.class, health);
         context.registerService(QueueHealthService.class, queues);
         context.registerService(ReadinessService.class, readiness);
-        context.registerService(ScheduledJobs.class, scheduled);
         context.registerService(JobQueryService.class, queryService);
         context.registerService(TopicCatalog.class, catalog);
         context.registerService(DeploymentProfileService.class, deployment);
@@ -166,7 +160,7 @@ class ReadModelsAemContextTest {
         context.registerService(ElevationService.class, mock(ElevationService.class));
 
         context.addModelsForClasses(QueueModel.class, MetricsModel.class, StatsModel.class,
-                ScheduledModel.class, AuditModel.class, HealthModel.class, MetaModel.class);
+                AuditModel.class, HealthModel.class, MetaModel.class);
     }
 
     // --- queue board ---------------------------------------------------------------------------
@@ -299,59 +293,6 @@ class ReadModelsAemContextTest {
 
         assertEquals(500, context.response().getStatus());
         assertEquals("INTERNAL_ERROR", errorCode(model.getData()));
-    }
-
-    // --- scheduled jobs ------------------------------------------------------------------------
-
-    @Test
-    void theScheduledModelStatesWhetherCancelIsAvailableAndWhyRowsWereFiltered() {
-        when(scheduled.listPage(any())).thenReturn(new JobDtos.ScheduledPage(List.of(), 4, true));
-        when(roleResolver.capabilities(any())).thenReturn(operator());
-        MockSlingHttpServletRequest request = request(ApiResources.SCHEDULED, Map.of());
-
-        ScheduledModel model = request.adaptTo(ScheduledModel.class);
-
-        assertEquals(200, context.response().getStatus());
-        assertEquals(0, model.getData().get("total"));
-        assertEquals(4, model.getData().get("filteredOut"));
-        assertEquals(Boolean.TRUE, model.getData().get("scopedToConsole"));
-        assertEquals(Boolean.TRUE, model.getData().get("canCancel"));
-        assertTrue(model.getData().get("note").toString().contains("filteredOut"));
-        assertEquals(30, model.getData().get("horizonDays"));
-    }
-
-    @Test
-    void theScheduledModelPassesTheCallersTopicPrefixesToTheList() {
-        when(console.capabilities(any())).thenReturn(scopedViewer(List.of("com/payments/")));
-        when(scheduled.listPage(any())).thenReturn(new JobDtos.ScheduledPage(List.of(), 0, true));
-        MockSlingHttpServletRequest request = request(ApiResources.SCHEDULED, Map.of());
-
-        request.adaptTo(ScheduledModel.class);
-
-        assertEquals(200, context.response().getStatus());
-        verify(scheduled).listPage(List.of("com/payments/"));
-    }
-
-    @Test
-    void theScheduledModelAnswers503WhenTheStoreIsUnavailable() {
-        when(scheduled.listPage(any())).thenThrow(new IllegalStateException("job manager down"));
-        MockSlingHttpServletRequest request = request(ApiResources.SCHEDULED, Map.of());
-
-        ScheduledModel model = request.adaptTo(ScheduledModel.class);
-
-        assertEquals(503, context.response().getStatus());
-        assertEquals("SCHEDULE_STORE_UNAVAILABLE", errorCode(model.getData()));
-    }
-
-    @Test
-    void aCallerOutsideEveryConsoleGroupGetsA403FromTheScheduledModel() {
-        when(console.capabilities(any())).thenReturn(JobDtos.Capabilities.none());
-        MockSlingHttpServletRequest request = request(ApiResources.SCHEDULED, Map.of());
-
-        ScheduledModel model = request.adaptTo(ScheduledModel.class);
-
-        assertEquals(403, context.response().getStatus());
-        assertEquals("FORBIDDEN", errorCode(model.getData()));
     }
 
     // --- audit trail ---------------------------------------------------------------------------
