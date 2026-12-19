@@ -424,6 +424,65 @@ class QuarantineJobChangeListenerTest {
         }
     }
 
+    @Test
+    void workerProcessesQueuedLeafAndInterruptsCleanly() throws Exception {
+        Job job = job("2026/12/13/11/57/node_1", "com/rohithaem/demo/hang");
+        when(jobManager.getJobById(job.getId())).thenReturn(job);
+
+        listener.activate();
+        verify(quarantine, timeout(2000)).sweep();
+        listener.onChange(List.of(added(ROOT
+                + "/com.rohithaem.demo.hang/2026/12/13/11/57/node_1")));
+        verify(quarantine, timeout(2000)).capture(job);
+        listener.deactivate();
+    }
+
+    @Test
+    void aReconciliationSweepThatCapturesFailuresStillSucceeds() {
+        when(quarantine.sweep()).thenReturn(3);
+
+        listener.onChange(List.of(added(ROOT + "/com.acme/2026/12/13/11/xx/node")));
+        listener.drain();
+
+        verify(quarantine, times(1)).sweep();
+    }
+
+    @Test
+    void aJobWithNoTopicIsIgnored() {
+        Job noTopic = mock(Job.class);
+        String id = "2026/12/13/11/57/node_1";
+        when(noTopic.getId()).thenReturn(id);
+        when(jobManager.getJobById(id)).thenReturn(noTopic);
+
+        listener.onChange(List.of(added(ROOT
+                + "/com.rohithaem.demo.hang/2026/12/13/11/57/node_1")));
+        listener.drain();
+
+        verify(quarantine, never()).capture(any());
+    }
+
+    @Test
+    void aMissingCatalogTreatsTheResolvedJobAsInScope() throws Exception {
+        inject("catalog", null);
+        Job job = job("2026/12/13/11/57/node_1", "com/rohithaem/demo/hang");
+        when(jobManager.getJobById(job.getId())).thenReturn(job);
+
+        listener.onChange(List.of(added(ROOT
+                + "/com.rohithaem.demo.hang/2026/12/13/11/57/node_1")));
+        listener.drain();
+
+        verify(quarantine).capture(job);
+    }
+
+    @Test
+    void aForeignChangePathIsNotTreatedAsAJobLeaf() {
+        listener.onChange(List.of(added("/var/eventing/jobs/finished/com.acme/2026/12/13/11/57/x")));
+        listener.drain();
+
+        verify(quarantine, never()).sweep();
+        verify(quarantine, never()).capture(any());
+    }
+
     // --- harness --------------------------------------------------------------------------------
 
     private static ResourceChange added(String path) {

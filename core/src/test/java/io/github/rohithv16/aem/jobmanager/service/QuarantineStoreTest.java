@@ -777,6 +777,63 @@ class QuarantineStoreTest {
     }
 
     @Test
+    void aSweepAtTheReadCapWarnsAndStillReturns() {
+        List<Job> capped = new java.util.ArrayList<>();
+        for (int index = 0; index < QuarantineServiceImpl.SWEEP_LIMIT; index++) {
+            capped.add(null);
+        }
+        when(jobManager.findJobs(eq(JobManager.QueryType.ERROR), any(), anyLong(), any()))
+                .thenReturn(capped);
+
+        assertEquals(0, service.sweep());
+    }
+
+    @Test
+    void aLegacyRecordWithoutTheTopicPropertyIsStillListed() throws Exception {
+        service.capture(failedJob("job-1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        String payload = resolver.getResource(BASE + "/" + id)
+                .getValueMap().get("payload", String.class);
+        context.create().resource(BASE + "/legacyfingerprint/legacy_job",
+                "payload", payload);
+
+        JobDtos.QuarantinePage page = service.list(null, 100);
+
+        assertEquals(2, page.total(), "a legacy payload-only record remains readable");
+        assertTrue(page.records().stream().anyMatch(record -> "com/acme/import".equals(record.topic())));
+    }
+
+    @Test
+    void aResolverCloseFailureDoesNotLoseTheCapturedFailure() throws Exception {
+        org.mockito.Mockito.doThrow(new RuntimeException("close failed")).when(resolver).close();
+
+        assertTrue(service.capture(failedJob("instance_1", "com/acme/import", "boom")));
+    }
+
+    @Test
+    void aRevertFailureDuringCaptureFailureIsSwallowed() throws Exception {
+        doThrow(new org.apache.sling.api.resource.PersistenceException("no space"))
+                .when(resolver).commit();
+        org.mockito.Mockito.doThrow(new RuntimeException("revert failed")).when(resolver).revert();
+
+        assertFalse(service.capture(failedJob("instance_1", "com/acme/import", "boom")));
+    }
+
+    @Test
+    void evictionCommitsInBatchesAndPrunesTheEmptyFolder() throws Exception {
+        Date old = Date.from(Instant.now().minusSeconds(20L * 24 * 3600));
+        for (int index = 0; index < QuarantineServiceImpl.EVICT_BATCH_SIZE + 1; index++) {
+            context.create().resource(BASE + "/batch/job-" + index,
+                    "captured", old, "bytes", 1L, "topic", "com/acme/import");
+        }
+
+        service.evict();
+
+        assertNull(resolver.getResource(BASE + "/batch"),
+                "all expired records and the emptied fingerprint folder are deleted");
+    }
+
+    @Test
     void aSweepWithANullQueryResultStillEvictsAndReportsZero() {
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(null);
         assertEquals(0, service.sweep());

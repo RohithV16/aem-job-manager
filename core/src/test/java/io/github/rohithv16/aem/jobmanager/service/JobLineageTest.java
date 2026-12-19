@@ -127,6 +127,24 @@ class JobLineageTest {
                 "a clone can be in any terminal state, and the scan must stay bounded");
     }
 
+    @Test
+    void aDisplayLookupIsCachedAndTheFreshGuardLookupBypassesTheCache() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        Job clone = job("clone-1", "com/acme/x");
+        when(jobManager.getJob("com/acme/x", Map.of(JobLineage.REQUEUED_FROM, "job-1")))
+                .thenReturn(clone);
+        JobLineage lineage = lineage(jobManager);
+
+        assertSame(clone, lineage.cloneOf(original));
+        assertSame(clone, lineage.cloneOf(original));
+        assertSame(clone, lineage.cloneOfFresh(original));
+        assertNull(lineage.cloneOfFresh(null));
+        assertNull(lineage.cloneOfFresh(job("job-2", null)));
+        assertEquals(2, org.mockito.Mockito.mockingDetails(jobManager).getInvocations().size(),
+                "cached display lookup does not repeat the template query; fresh lookup does");
+    }
+
     private static Job job(String id, String topic) {
         Job job = mock(Job.class);
         when(job.getId()).thenReturn(id);
