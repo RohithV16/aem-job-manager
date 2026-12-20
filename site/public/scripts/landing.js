@@ -54,18 +54,121 @@
     if (saved !== 'light' && saved !== 'dark') applyTheme(preferredTheme(), false);
   });
 
-  // Search shortcut: mirror the docs search affordance and send the shortcut to the docs search UI.
-  const searchLink = document.querySelector('.landing-search');
-  if (searchLink) {
-    const shortcut = searchLink.querySelector('[data-search-kbd]');
+  // In-page search modal backed by Pagefind (no redirect to /docs/).
+  const searchTrigger = document.querySelector('[data-open-search]');
+  const searchDialog = document.getElementById('ajm-landing-search');
+  if (searchTrigger && searchDialog) {
+    const shortcut = searchTrigger.querySelector('[data-search-kbd]');
     if (shortcut && !/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)) {
       shortcut.textContent = 'Ctrl K';
     }
+
+    const searchInput = searchDialog.querySelector('[data-search-input]');
+    const searchStatus = searchDialog.querySelector('[data-search-status]');
+    const searchResults = searchDialog.querySelector('[data-search-results]');
+    const closeBtn = searchDialog.querySelector('[data-close-search]');
+    const pagefindUrl = searchDialog.getAttribute('data-pagefind-url') || '/pagefind/pagefind.js';
+    const docsUrl = searchDialog.getAttribute('data-docs-url') || '/docs/';
+    let pagefindPromise = null;
+    let searchSeq = 0;
+    let debounceTimer = null;
+
+    const loadPagefind = () => {
+      if (!pagefindPromise) {
+        pagefindPromise = import(pagefindUrl)
+          .then(async (mod) => {
+            if (typeof mod.init === 'function') await mod.init();
+            return mod;
+          })
+          .catch(() => null);
+      }
+      return pagefindPromise;
+    };
+
+    const openSearch = () => {
+      if (typeof searchDialog.showModal === 'function') {
+        if (!searchDialog.open) searchDialog.showModal();
+      } else {
+        searchDialog.setAttribute('open', '');
+      }
+      loadPagefind();
+      if (searchInput) {
+        searchInput.focus();
+        searchInput.select();
+      }
+    };
+
+    const closeSearch = () => {
+      if (typeof searchDialog.close === 'function' && searchDialog.open) {
+        searchDialog.close();
+      } else {
+        searchDialog.removeAttribute('open');
+      }
+    };
+
+    const runSearch = async (query) => {
+      const seq = ++searchSeq;
+      const trimmed = query.trim();
+      if (!searchResults || !searchStatus) return;
+      if (!trimmed) {
+        searchResults.innerHTML = '';
+        searchStatus.textContent = 'Type to search all documentation pages.';
+        return;
+      }
+      searchStatus.textContent = 'Searching…';
+      const pf = await loadPagefind();
+      if (seq !== searchSeq) return;
+      if (!pf) {
+        searchResults.innerHTML = '';
+        searchStatus.innerHTML = `Search index is built with <code>npm run build</code>. <a href="${docsUrl}">Browse docs</a>.`;
+        return;
+      }
+      const response = await pf.search(trimmed);
+      if (seq !== searchSeq) return;
+      const items = await Promise.all(response.results.slice(0, 12).map((item) => item.data()));
+      if (seq !== searchSeq) return;
+      if (!items.length) {
+        searchResults.innerHTML = '';
+        searchStatus.textContent = `No results for "${trimmed}".`;
+        return;
+      }
+      searchStatus.textContent = `${response.results.length} result${response.results.length === 1 ? '' : 's'}${response.results.length > 12 ? ' (showing top 12)' : ''}`;
+      searchResults.innerHTML = '';
+      for (const item of items) {
+        const li = document.createElement('li');
+        const link = document.createElement('a');
+        link.href = item.url;
+        const title = document.createElement('strong');
+        title.textContent = (item.meta && item.meta.title) || item.url;
+        const excerpt = document.createElement('span');
+        excerpt.innerHTML = item.excerpt || '';
+        link.append(title, excerpt);
+        link.addEventListener('click', () => closeSearch());
+        li.appendChild(link);
+        searchResults.appendChild(li);
+      }
+    };
+
+    searchTrigger.addEventListener('click', openSearch);
+    if (closeBtn) closeBtn.addEventListener('click', closeSearch);
+    searchDialog.addEventListener('click', (event) => {
+      if (event.target === searchDialog) closeSearch();
+    });
+    if (searchInput) {
+      searchInput.addEventListener('input', () => {
+        window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(() => runSearch(searchInput.value), 120);
+      });
+    }
+
     document.addEventListener('keydown', (event) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        const target = searchLink.getAttribute('href');
-        if (target) window.location.assign(target);
+        if (searchDialog.open) {
+          closeSearch();
+        } else {
+          openSearch();
+        }
       }
     });
   }

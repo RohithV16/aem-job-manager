@@ -1,7 +1,7 @@
 ---
 title: "Operations"
-description: "Post-install checks, topology, scheduling, metrics, health, logs, freeze and uninstall."
-category: "Operations"
+description: "Verify the install, monitor health and metrics, operate safely, deploy or remove, and reference runtime stores."
+category: "Configuration and operations"
 order: 1
 landing:
   - group: inspect
@@ -11,38 +11,37 @@ landing:
 ---
 # Operations
 
-Runtime behaviour after install: checks, scheduled work, metrics, health, logs, freeze and uninstall.
-Configuration keys and defaults live in
+Runtime behavior after install, organized by task. Configuration keys and defaults live in
 [configuration.md](../getting-started/configuration.md).
 
-## Post-install checks
+- **Verify** — [Check the install](#check-the-install-in-the-console), [Environment identity](#environment-identity)
+- **Monitor** — [Metrics sampling](#metrics-sampling), [Observability](#observability), [Logs](#logs)
+- **Operate** — [Performance](#performance), [Freeze procedure](#freeze-procedure)
+- **Deploy and remove** — [Cloud Manager](#cloud-manager), [Dispatcher protection](#dispatcher-protection), [Uninstall](#uninstall)
+- **Reference** — [Topic scope and redaction](#topic-scope-and-redaction), [Deployment topology and the publish tier](#deployment-topology-and-the-publish-tier), [Ownership profiles](#ownership-profiles), [Scheduled components](#scheduled-components), [Request, elevation and quarantine stores](#request-elevation-and-quarantine-stores), [Outbound notifications](#outbound-notifications), [Orphaned jobs](#orphaned-jobs)
 
-The console exposes its health and metadata as Sling Models exporters. With an authenticated session:
+## Check the install in the console
+
+Open **Tools → General → Job Manager** and choose **About**. The readiness doctor is the first
+check: a `PASS` row confirms the configured groups, service users and write paths resolve; a `FAIL`
+row names the broken thing and its fix. The same rows back the `AEM Job Manager readiness` Sling
+health check. The Tools entry is at `/apps/cq/core/content/nav/tools/general/aem-job-manager` and
+the console page is at `/apps/aem-job-manager/content/dashboard.html`.
+
+The add-on creates **no groups**. With all three group lists empty, only `admin` can read data;
+everyone else gets a `403` naming the three keys, and the readiness doctor FAILs with the same
+keys — that is the shipped default, not a defect.
+
+If the console will not load, use the exporter fallback with an authenticated session:
 
 ```text
 /apps/aem-job-manager/content/dashboard/jcr:content/api/health.model.json
 /apps/aem-job-manager/content/dashboard/jcr:content/api/meta.model.json
-/apps/aem-job-manager/content/dashboard.html
 ```
 
 Expected: `health.model.json` returns `status: UP` (or `DEGRADED`) with a real `instanceId` and
 `jobManagerAvailable: true`; `meta.model.json` returns your role, topics and capabilities; the page
-returns `200` and loads the `aem.jobmanager.dashboard` clientlib; the Tools entry is at
-`/apps/cq/core/content/nav/tools/general/aem-job-manager`.
-
-The add-on creates **no groups**. With all three group lists empty, only `admin` can read data;
-everyone else gets a `403` naming the three keys, and the readiness doctor FAILs with the same
-keys — that is the shipped default, not a defect. `health.model.json` also carries the
-readiness doctor (`readiness.checks[]`); a `FAIL` row names the broken thing and its fix. The same
-rows back the `AEM Job Manager readiness` Sling health check.
-
-## Topic scope and redaction
-
-`topicPrefixes`, `topicMappings`, `hiddenTopics`, `topicOperatorGroups` and the `TOPIC_NOT_PERMITTED`
-refusal are documented in
-[access-control.md — Topic-scoped permissions](../security/access-control.md#topic-scoped-permissions).
-`redactPropertyPatterns` and the built-in credential floor are documented in
-[audit-trail.md — Property redaction](../security/audit-trail.md#property-redaction).
+returns `200` and loads the `aem.jobmanager.dashboard` clientlib.
 
 ## Environment identity
 
@@ -54,83 +53,6 @@ shows a banner, and readiness reports a FAIL. It is reported as an error, never 
 environment name; audit rows and export file names use the `unresolved` stamp, and non-placeholder
 file names are limited to `[A-Za-z0-9._-]`. The stamp is injected in `AuditServiceImpl.append()`, so
 every audit row carries it.
-
-## Deployment topology and the publish tier
-
-`/meta` returns a `topology` descriptor: `profile` (`aemaacs`, `sdk`, `ams`, `unknown`), `tier`
-(`author`/`publish`/`unknown`), `mutableApps`, `selfServiceConfig` and a `links` map. The probe upgrades the
-profile only on positive evidence; an exception degrades to `unknown`. Instance facts use the
-**service** resolver and are cached; permission-derived `links[*].enabled` flags are rebuilt from the
-caller's resolver per request, with a `reason` when disabled. The SPA renders OSGi console, config
-manager, CRX/DE and package manager links from those flags.
-
-**What ships is author-only.** `ui.config` carries `config.author` and the shared `config` tree
-(repoinit, service-user mapping); there is no `config.publish`, and the container is built with
-`cloudManagerTarget=author`. The tier is a runtime fact: `DeploymentProfileService` classifies a
-publish instance from the JVM run modes, and every write endpoint refuses with `403 TIER_READ_ONLY`
-before resolving a job — including elevation revoke. On publish, readiness skips empty group lists
-rather than warning; a manual publish install still needs its own `viewerGroups` to read anything.
-
-`topologyOverride` is diagnostics only (`aemaacs`, `sdk`, `ams`, `unknown`, or `publish`); it is not
-an OSGi key.
-
-## Ownership profiles
-
-Create an ownership rule:
-
-```text
-/conf/aem-job-manager/ownership/<site>
-  topicPatterns   = ["com/acme/payroll/*"]
-  owner           = "Payroll platform"
-  supportContact  = "payroll@example.com"
-  businessUnit    = "Finance"
-  costCenter      = "CC-1042"
-  slaMinutes      = 30
-```
-
-Jobs are annotated with `site`, `owner` and `slaBreached`; `list.csv` includes them, `scope=site:<id>`
-filters by site, and an unowned out-of-the-box topic is owned by `Platform` (an unowned application
-topic has no owner). The registry is annotation only and never gates an action. Nested prefixes
-coexist (`com/acme/*` vs `com/acme/payroll/*`) and the longest prefix wins; two rules claiming a
-topic at the same specificity are reported as a conflict by readiness. A pattern whose `*` is not
-last (`com/acme/*/job`) is reported as unsupported; use a trailing `*` or an exact topic.
-
-## Scheduled components
-
-Six scheduled tasks. Three are registered programmatically with
-`ScheduleOptions.canRunConcurrently(false)`; the two retention sweeps use the Sling Scheduler
-whiteboard with `runOn=SINGLE`; the success digest is a Sling JobManager scheduled job.
-
-| Task | Registration | Period | What it does |
-| --- | --- | --- | --- |
-| `audit.AuditRetentionTask` | Sling Scheduler whiteboard | `0 30 3 * * ?`, `runOn=SINGLE` | Purges audit day buckets older than `auditRetentionDays` |
-| `service.RequestRetentionTask` | Sling Scheduler whiteboard | `0 15 * * * ?`, `runOn=SINGLE` | Deletes action idempotency records older than `requestRetentionHours` (fixed default 24) |
-| `service.MetricsSamplerTaskImpl` | Programmatic | 60 s | Calls `MetricsService.recordIfDue` so snapshots land without console traffic |
-| `service.ElevationExpiryTaskImpl` | Programmatic (`NOW(-1, 300)`, single instance) | 300 s | Clears lapsed per-user elevations and audits one `EXPIRED` row per holder |
-| `service.InstanceRegistrationImpl` | Programmatic (`NOW(-1, 900)`) | 900 s | Writes bundle version and tier to `/var/aem-job-manager/instances/<slingId>` for version-skew and orphan detection |
-| `service.SuccessDigestScheduler` + `service.SuccessDigestJobConsumer` | Sling JobManager scheduled job (`createJob(topic).schedule().cron(relaySuccessCron)`) + `JobConsumer` | cron, only when configured | Sends the batched digest of newly succeeded jobs when `relayEnabled` and `relayNotifySuccesses` are on and `relaySuccessCron` is non-blank and valid |
-
-Quarantine capture is deliberately **not** on this list. `service.QuarantineJobChangeListener`
-observes `/var/eventing/jobs/cancelled` in Sling's JCR job persistence and captures the failed job
-on a single daemon worker within seconds, so no Sling Scheduler entry (and no
-`/var/eventing/scheduled-jobs` node) is created. Activation runs one bounded `sweep()` to reconcile
-failures committed while the bundle was stopped: at most 1000 jobs per failure state
-(`ERROR`/`GIVEN_UP`/`DROPPED`, because `JobManager.findJobs` has no offset query) and a warning when
-that cap is reached; there is no periodic sweep. An overflow, unparseable leaf, unresolved job or
-unexpected worker exception asks for one more bounded sweep; a sweep never asks for another. A
-manually stopped job is written to the same subtree as `STOPPED`, but stopping is an operator
-action, not a failure, so it is never parked or notified. TTL and size-ceiling eviction runs after
-sweeps and throttled capture batches, not on a timer, so on a quiet instance expired records stay
-until the next capture or restart. This requires JCR job persistence (the AEM default): with
-in-memory persistence there are no change events and only the activation sweep captures anything.
-
-The whiteboard path requires a typed property: `"scheduler.concurrent:Boolean=false"`. Without
-`:Boolean` DS publishes a `String`, the whiteboard logs `Property scheduler.concurrent is not of type
-Boolean`, and the task is silently never scheduled; new tasks should schedule themselves
-programmatically. `ElevationExpiryTaskImpl` runs on a single instance
-(`onSingleInstanceOnly(true)`) so a lapse is audited once. The metrics sampler and instance
-registration run on every pod; their single-writer guarantees live in the services (the interval
-bucket for metrics; one node per `slingId` for instance registration).
 
 ## Metrics sampling
 
@@ -231,15 +153,15 @@ renders `> 30 d`). `/api/queue.csv` exports the same rows and flag.
 
 `auditSinks` selects sinks; `jcr` is the durable default and the only one that gates a write.
 
-| Sink | Behaviour |
+| Sink | Behavior |
 | --- | --- |
 | `jcr` | `/var/aem-job-manager/audit`, one commit per record |
 | `logger` | one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink` |
 
 Write-ahead semantics: **the durable JCR commit is the record of truth.** When `jcr` is enabled, an
-action is refused if the `INTENT` row cannot be committed, whatever side sinks said. Sinks fan out
-strictly after a successful commit; their failures are counted per sink and surface as health WARN
-but cannot change an action's outcome. Removing `jcr` is an explicit sink-only deployment; the
+action is refused if the `INTENT` row cannot be committed, regardless of what the side sinks
+reported. Sinks fan out strictly after a successful commit; their failures are counted per sink
+and surface as health WARN but cannot change an action's outcome. Removing `jcr` is an explicit sink-only deployment; the
 surviving sinks become the only acknowledgement and console health reports the durable store as FAIL.
 
 SIEM forwarding is the `logger` sink plus the platform log forwarder; keep `jcr` on for the durable
@@ -261,29 +183,12 @@ is versionable and that earlier backups still hold the value.
 `/api/diagnostics.model.json` is administrator-only and read-only. It reports role derivation,
 service-user resolution, CSRF enforcement (SKIP: enforced by the platform), JobManager bounds, catalog
 size, snapshot freshness, an audit write probe, query-cost hints and the allowlisted effective
-settings (`settingsKeys`); credential-bearing settings are excluded by construction and every string
-is redacted with the job-detail redactor. It also carries `serviceUser.split[]` (resolved user per
+settings (`settingsKeys`); credential-bearing settings are excluded by construction and the
+user/group/service-user identifiers plus check detail and fix strings are redacted with the
+job-detail redactor. It also carries `serviceUser.split[]` (resolved user per
 subservice) and `serviceUser.probes[]` (13 `hasPermission` checks run as the resolved service users).
 All 13 should be `ok:true`; a `false` means repoinit did not apply or the mapping is stale, and a
 missing subservice is a FAIL, never a silent fallback.
-
-## Request, elevation and quarantine stores
-
-Stores under `/var/aem-job-manager`, written only by service users:
-
-| Path | Purpose |
-| --- | --- |
-| `/var/aem-job-manager/requests/<requestId>` | Idempotency records for `POST …/api/action` and `POST …/api/trigger` (redrive `requestId` records share this tree). Claimed `IN_PROGRESS` before the call, completed with the serialised response; a replay returns the stored result, and a claim older than 120 s is abandoned. `RequestRetentionTask` deletes records older than `requestRetentionHours` (fixed 24). |
-| `/var/aem-job-manager/elevation/<first 40 hex chars of sha256(userId)>` | One break-glass record per user (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is a property compared on every read. `ElevationExpiryTask` clears lapsed properties and audits one `EXPIRED` row per holder; nodes are kept because deleting them needs `jcr:removeChildNodes`, which the service users do not hold. |
-| `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence. `QuarantineJobChangeListener` captures a failure from Sling's `/var/eventing/jobs/cancelled` persistence within seconds, with one reconciliation `sweep()` at activation (and one-shot resyncs after overflow/unresolved events). `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records after sweeps and throttled capture batches, not on a timer (best effort on a quiet instance). Granted to the write service user by repoinit. |
-
-A reused request id for a different action or job is refused with `409 REQUEST_ID_REUSED`; a live
-concurrent claim is `409 REQUEST_IN_PROGRESS`; an unwritable store is `503 REQUEST_STORE_UNAVAILABLE`
-and nothing runs.
-
-## Outbound notifications
-
-See [notifications.md](./notifications.md).
 
 ## Logs
 
@@ -342,8 +247,8 @@ user to a configured `adminGroups` group, or use `admin`. The add-on creates no
 `maxQueryLimit` (OSGi-configurable, default 1000) bounds jobs per topic query;
 `maxExportRows` (default 5000) caps `list.csv` and `audit.csv`. `audit.csv` reports partial results
 in `X-Audit-Truncated` plus total/returned headers, and `list.csv` in `X-Jobs-Returned`/
-`X-Jobs-Available`. `queryCacheSeconds=3` memoises identical list queries in-bundle, and responses
-are never browser-cached (`Cache-Control: no-store, private`); the UI virtualises the table.
+`X-Jobs-Available`. `queryCacheSeconds=3` memoizes identical list queries in-bundle, and responses
+are never browser-cached (`Cache-Control: no-store, private`); the UI virtualizes the table.
 Auto-refresh (off / 5 / 10 / 30 / 60 s, default 30 s) applies to the job list, stats, detail and
 pinned jobs; list polling shortens to at most 5 s while active or queued jobs exist, and those
 queries pause while the tab is hidden and stop when auto-refresh is off. The queue board polls
@@ -369,14 +274,7 @@ separately every 30 s. Audit reads are capped at 90 days per query. See
 - repoinit creates the service users on install but **no groups**: put your own group names into
   `viewerGroups`/`operatorGroups`/`adminGroups` and manage membership in your own config/repoinit.
 
-## Uninstall
-
-Removing the package removes the bundle, the dashboard page and the OSGi configs. It does **not**
-remove repository state under `/var/aem-job-manager` (see the stores above), the created service users
-under `/home/users/system/aem-job-manager`, or groups you created and configured. Remove those
-manually if required. Audit records are evidence; archive them before deleting the store.
-
-## Edge protection
+## Dispatcher protection
 
 The API is ordinary `.model.json` under the console page, and the stock AEMaaCS filter set allows that
 shape:
@@ -394,6 +292,116 @@ and `X-Content-Type-Options: nosniff`; headers are not a substitute for the deny
 Verify anonymity from outside AEM (CI or a synthetic check against the Dispatcher URL without a
 session): a login redirect or `401`/`403` is protected; a `2xx` means the API is exposed. The console
 does not probe its own public URL because an Author JVM behind IMS/VPN cannot reach it.
+
+## Uninstall
+
+Removing the package removes the bundle, the dashboard page and the OSGi configs. It does **not**
+remove repository state under `/var/aem-job-manager` (see the stores above), the created service users
+under `/home/users/system/aem-job-manager`, or groups you created and configured. Remove those
+manually if required. Audit records are evidence; archive them before deleting the store.
+
+## Topic scope and redaction
+
+`topicPrefixes`, `topicMappings`, `hiddenTopics`, `topicOperatorGroups` and the `TOPIC_NOT_PERMITTED`
+refusal are documented in
+[topic-scoped-permissions.md — Topic-scoped permissions](../security/topic-scoped-permissions.md).
+`redactPropertyPatterns` and the built-in credential floor are documented in
+[property-redaction.md — Property redaction](../security/property-redaction.md).
+
+## Deployment topology and the publish tier
+
+`/meta` returns a `topology` descriptor: `profile` (`aemaacs`, `sdk`, `ams`, `unknown`), `tier`
+(`author`/`publish`/`unknown`), `mutableApps`, `selfServiceConfig` and a `links` map. The probe upgrades the
+profile only on positive evidence; an exception degrades to `unknown`. Instance facts use the
+**service** resolver and are cached; permission-derived `links[*].enabled` flags are rebuilt from the
+caller's resolver per request, with a `reason` when disabled. The SPA renders OSGi console, config
+manager, CRX/DE and package manager links from those flags.
+
+**What ships is author-only.** `ui.config` carries `config.author` and the shared `config` tree
+(repoinit, service-user mapping); there is no `config.publish`, and the container is built with
+`cloudManagerTarget=author`. The tier is a runtime fact: `DeploymentProfileService` classifies a
+publish instance from the JVM run modes, and every write endpoint refuses with `403 TIER_READ_ONLY`
+before resolving a job — including elevation revoke. On publish, readiness skips empty group lists
+rather than warning; a manual publish install still needs its own `viewerGroups` to read anything.
+
+`topologyOverride` is diagnostics only (`aemaacs`, `sdk`, `ams`, `unknown`, or `publish`); it is not
+an OSGi key.
+
+## Ownership profiles
+
+Create an ownership rule:
+
+```text
+/conf/aem-job-manager/ownership/<site>
+  topicPatterns   = ["com/acme/payroll/*"]
+  owner           = "Payroll platform"
+  supportContact  = "payroll@example.com"
+  businessUnit    = "Finance"
+  costCenter      = "CC-1042"
+  slaMinutes      = 30
+```
+
+Jobs are annotated with `site`, `owner` and `slaBreached`; `list.csv` includes them, `scope=site:<id>`
+filters by site, and an unowned out-of-the-box topic is owned by `Platform` (an unowned application
+topic has no owner). The registry is annotation only and never gates an action. Nested prefixes
+coexist (`com/acme/*` vs `com/acme/payroll/*`) and the longest prefix wins; two rules claiming a
+topic at the same specificity are reported as a conflict by readiness. A pattern whose `*` is not
+last (`com/acme/*/job`) is reported as unsupported; use a trailing `*` or an exact topic.
+
+## Scheduled components
+
+Six scheduled tasks. Three are registered programmatically with
+`ScheduleOptions.canRunConcurrently(false)`; the two retention sweeps use the Sling Scheduler
+whiteboard with `runOn=SINGLE`; the success digest is a Sling JobManager scheduled job.
+
+| Task | Registration | Period | What it does |
+| --- | --- | --- | --- |
+| `audit.AuditRetentionTask` | Sling Scheduler whiteboard | `0 30 3 * * ?`, `runOn=SINGLE` | Purges audit day buckets older than `auditRetentionDays` |
+| `service.RequestRetentionTask` | Sling Scheduler whiteboard | `0 15 * * * ?`, `runOn=SINGLE` | Deletes action idempotency records older than `requestRetentionHours` (fixed default 24) |
+| `service.MetricsSamplerTaskImpl` | Programmatic | 60 s | Calls `MetricsService.recordIfDue` so snapshots land without console traffic |
+| `service.ElevationExpiryTaskImpl` | Programmatic (`NOW(-1, 300)`, single instance) | 300 s | Clears lapsed per-user elevations and audits one `EXPIRED` row per holder |
+| `service.InstanceRegistrationImpl` | Programmatic (`NOW(-1, 900)`) | 900 s | Writes bundle version and tier to `/var/aem-job-manager/instances/<slingId>` for version-skew and orphan detection |
+| `service.SuccessDigestScheduler` + `service.SuccessDigestJobConsumer` | Sling JobManager scheduled job (`createJob(topic).schedule().cron(relaySuccessCron)`) + `JobConsumer` | cron, only when configured | Sends the batched digest of newly succeeded jobs when `relayEnabled` and `relayNotifySuccesses` are on and `relaySuccessCron` is non-blank and valid |
+
+Quarantine capture is deliberately **not** on this list. `service.QuarantineJobChangeListener`
+observes `/var/eventing/jobs/cancelled` in Sling's JCR job persistence and captures the failed job
+on a single daemon worker within seconds, so no Sling Scheduler entry (and no
+`/var/eventing/scheduled-jobs` node) is created. Activation runs one bounded `sweep()` to reconcile
+failures committed while the bundle was stopped: at most 1000 jobs per failure state
+(`ERROR`/`GIVEN_UP`/`DROPPED`, because `JobManager.findJobs` has no offset query) and a warning when
+that cap is reached; there is no periodic sweep. An overflow, unparseable leaf, unresolved job or
+unexpected worker exception asks for one more bounded sweep; a sweep never asks for another. A
+manually stopped job is written to the same subtree as `STOPPED`, but stopping is an operator
+action, not a failure, so it is never parked or notified. TTL and size-ceiling eviction runs after
+sweeps and throttled capture batches, not on a timer, so on a quiet instance expired records stay
+until the next capture or restart. This requires JCR job persistence (the AEM default): with
+in-memory persistence there are no change events and only the activation sweep captures anything.
+
+The whiteboard path requires a typed property: `"scheduler.concurrent:Boolean=false"`. Without
+`:Boolean` DS publishes a `String`, the whiteboard logs `Property scheduler.concurrent is not of type
+Boolean`, and the task is silently never scheduled; new tasks should schedule themselves
+programmatically. `ElevationExpiryTaskImpl` runs on a single instance
+(`onSingleInstanceOnly(true)`) so a lapse is audited once. The metrics sampler and instance
+registration run on every pod; their single-writer guarantees live in the services (the interval
+bucket for metrics; one node per `slingId` for instance registration).
+
+## Request, elevation and quarantine stores
+
+Stores under `/var/aem-job-manager`, written only by service users:
+
+| Path | Purpose |
+| --- | --- |
+| `/var/aem-job-manager/requests/<requestId>` | Idempotency records for `POST …/api/action` and `POST …/api/trigger` (redrive `requestId` records share this tree). Claimed `IN_PROGRESS` before the call, completed with the serialized response; a replay returns the stored result, and a claim older than 120 s is abandoned. `RequestRetentionTask` deletes records older than `requestRetentionHours` (fixed 24). |
+| `/var/aem-job-manager/elevation/<first 40 hex chars of sha256(userId)>` | One break-glass record per user (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is a property compared on every read. `ElevationExpiryTask` clears lapsed properties and audits one `EXPIRED` row per holder; nodes are kept because deleting them needs `jcr:removeChildNodes`, which the service users do not hold. |
+| `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence. `QuarantineJobChangeListener` captures a failure from Sling's `/var/eventing/jobs/cancelled` persistence within seconds, with one reconciliation `sweep()` at activation (and one-shot resyncs after overflow/unresolved events). `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records after sweeps and throttled capture batches, not on a timer (best effort on a quiet instance). Granted to the write service user by repoinit. |
+
+A reused request id for a different action or job is refused with `409 REQUEST_ID_REUSED`; a live
+concurrent claim is `409 REQUEST_IN_PROGRESS`; an unwritable store is `503 REQUEST_STORE_UNAVAILABLE`
+and nothing runs.
+
+## Outbound notifications
+
+See [notifications.md](./notifications.md).
 
 ## Orphaned jobs
 

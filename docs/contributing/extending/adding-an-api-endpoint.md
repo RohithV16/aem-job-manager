@@ -1,0 +1,176 @@
+---
+title: "Add an API endpoint"
+description: "Add a read Sling Models exporter or a write resource-type servlet, plus its DTO, tests and documentation."
+category: "Contributing"
+order: 3
+---
+# Add an API endpoint
+
+Add a JCR resource type and either a read-only Sling Models exporter or a resource-type servlet for
+writes. The shared authorization order, error envelope and test harnesses live in the
+[extending reference](./reference.md).
+
+## Declare the resource type
+
+Append one constant to `api/ApiResources.java`:
+
+```java
+public static final String METRICS = BASE + "/metrics";
+```
+
+`BASE` (`aem-job-manager/components/api`) never changes. The last segment must be **exactly** the
+name of the `<api>` child node you add in step 2, because the node name is the URL segment. The
+constant is a resource type, not a path — never prefix it with `/apps/` or append `.model.json`. Add
+the `/** ... */` line stating the verbs; the endpoint table in `docs/reference/api.md` mirrors this
+list by hand.
+
+## Add the content node
+
+Add one child under `<api>` in `content/dashboard/.content.xml`:
+
+```xml
+<api jcr:primaryType="nt:unstructured">
+    <metrics jcr:primaryType="nt:unstructured"
+             sling:resourceType="aem-job-manager/components/api/metrics"/>
+</api>
+```
+
+A `cq:Component` under `components/api/` is not required for the resource type to resolve. Only five
+types have one as a plain marker (`detail`, `elevation`, `list`, `quarantine`, `views`);
+add one only if something in the SPA or policy layer references the component. No dialog or
+`cq:editConfig`. A missing node makes the resource resolver answer `404`, and **no test fails**,
+because endpoint tests create their own mock resource for the resource type.
+
+## Read endpoint: a Sling Models exporter
+
+A read is a request-scoped Jackson exporter; the `jackson` exporter serves
+`…/api/<name>.model.json`.
+
+```java
+@Model(adaptables = SlingHttpServletRequest.class, resourceType = ApiResources.METRICS)
+@Exporter(name = "jackson", extensions = "json")
+@JsonAutoDetect(
+        fieldVisibility = JsonAutoDetect.Visibility.NONE,
+        getterVisibility = JsonAutoDetect.Visibility.NONE,
+        isGetterVisibility = JsonAutoDetect.Visibility.NONE)
+public class MetricsModel {
+
+    @Self private SlingHttpServletRequest request;
+    @ScriptVariable private SlingHttpServletResponse response;
+    @OSGiService private ConsoleContext context;
+    private Map<String, Object> data = Map.of();
+
+    @PostConstruct
+    private void initialize() {
+        ApiSupport.noStore(response);
+        try {
+            ApiSupport.requireView(request, context);
+            Map<String, Object> body = new LinkedHashMap<>();
+            ...
+            response.setStatus(200);
+            data = body;
+        } catch (ApiException exception) {
+            fail(exception.status(), exception.code(), exception.getMessage());
+        } catch (Exception exception) {
+            fail(500, "INTERNAL_ERROR", "The console metrics could not be read.");
+        }
+    }
+
+    @JsonAnyGetter
+    public Map<String, Object> getData() {
+        return data;
+    }
+}
+```
+
+What each part is for:
+
+- `@Model(adaptables = SlingHttpServletRequest.class, resourceType = ApiResources.X)` — the adaption
+  target is the request because the model needs the request resolver's user. A wrong constant makes
+  `adaptTo` return `null` and the model test fail with "the model must be registered for its resource
+  type".
+- `@Exporter(name = "jackson", extensions = "json")` — without it `.model.json` returns nothing.
+  The exporter comes from the SDK's provided dependencies; no new artifact is needed.
+- `@JsonAutoDetect(... NONE ...)` on all three visibilities plus a single `@JsonAnyGetter` on
+  `getData()` — the response body is exactly the map the model built.
+- `@PostConstruct private void initialize()` runs the model's whole body once per request.
+- `ApiSupport.noStore(response)` is the **first** statement: it sets
+  `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff` on every response,
+  including errors.
+- `ApiSupport.requireView(request, context)` — never call `context.capabilities(...)` or
+  `RoleResolver` directly. `requireView` enforces the impersonation and role gate in one place.
+- Set the HTTP status yourself and use a local `fail(...)` builder for errors: `ApiSupport.writeError`
+  is package-private in `api.support`.
+- All `@OSGiService` fields must exist as services. Mark one optional only when a missing service
+  must still render a degraded answer (`HealthModel` does this for `JobManager`), and handle `null`.
+
+Two resource types on one class is allowed (`JobApiExportModel` declares list and detail and branches
+on `request.getResource().getResourceType()`). A non-JSON read (CSV, Prometheus, attestation) is a
+servlet on the same resource type with an extension (`csv`, `prom`).
+
+## Write endpoint: a resource-type servlet
+
+```java
+@Component(service = Servlet.class, property = {
+        "sling.servlet.resourceTypes=" + ApiResources.ACTION,
+        "sling.servlet.methods=POST",
+        "sling.servlet.description=AEM Job Manager - job actions"
+})
+public class JobActionServlet extends ApiServlet {
+    @Reference private JobControlService controlService;
+    @Reference private ConsoleContext context;
+```
+
+- `service = Servlet.class`, not the concrete class: Sling resolves by
+  `sling.servlet.resourceTypes`, and `ServletHarness` queries the registry with that filter.
+- One `sling.servlet.methods` entry per verb. The key must be **repeated** — `GET`, `POST`,
+  `DELETE` as separate entries. A comma-joined value does not work: Sling reads the property as a
+  `String[]` and never splits it, so the servlet registers for none of the verbs.
+  `ArchitectureRulesTest.servlet_methods_are_one_property_per_verb` fails the build on the comma
+  form.
+- `sling.servlet.description` is the Felix console label; keep the `AEM Job Manager - ` prefix.
+- Extend `ApiServlet`. Its `doGet`/`doPost` answer `405`, so a POST-only endpoint returns `405` for
+  a GET instead of falling through.
+- Never register `sling.servlet.paths`.
+- `@Reference private ConsoleContext context;` is mandatory on every servlet. OSGi DS does not inject
+  references declared on a non-component superclass, which is why `ApiServlet` declares none;
+  `ConsoleContext` carries settings, capabilities, audit sink, tier gate and elevation.
+- A CSV export adds an extension (`sling.servlet.extensions=csv`) instead of a second resource type,
+  sets content type/encoding/`Content-Disposition` itself, and says in a header when the file is
+  partial (`X-Audit-Truncated`, `X-Audit-Returned-Records`).
+
+## Adding a DTO
+
+A new response shape is three file edits, checked by two existing tests. Public nested records
+live in `model/JobDtos.java`:
+
+1. `JobDtos.java` — the record.
+2. `ui.frontend/src/api/types.ts` — the matching interface with the same field names.
+3. `core/src/test/resources/contract/dto-contract.json` — an entry in `dtos` with the field list
+   **in declaration order**, or in `excluded` with a `reason`.
+
+`DtoContractTest` reflects the records and fails on a mismatch or an unclassified public record;
+`dtoContract.test.ts` parses `types.ts` and compares members against the same fixture. Fields a
+Sling model adds on top of the record go in `tsExtras`. Full loop:
+[testing.md — The DTO contract loop](../testing.md#the-dto-contract-loop).
+
+## Tests
+
+Use the read-model and servlet test harnesses described in
+[Test harnesses](./reference.md#test-harnesses). At minimum, assert the HTTP status, the error code
+and one value that would be wrong if the endpoint mis-derived it.
+
+## Documentation to update
+
+- `docs/reference/api.md` — add the endpoint to the table under "Base path", then a section with the
+  gate, parameters, response shape, failure codes and the closing `Cache-Control: no-store, private`
+  line.
+- `docs/getting-started/configuration.md` — if the endpoint reads a new configuration key.
+- `CHANGELOG.md` — one `## Unreleased` entry.
+
+## Guardrails
+
+The enforced rules for endpoints are listed under
+[Guardrails the build enforces](./reference.md#guardrails-the-build-enforces). Not enforced, so do
+by hand: the `<api>` content node, the constant's last segment matching the node name,
+`ApiSupport.noStore(...)` first, and the docs.

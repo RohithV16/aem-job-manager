@@ -114,11 +114,6 @@ public class JobActionServlet extends ApiServlet {
         }
     }
 
-    /**
-     * 202 when the single stop is only <em>requested</em> (the client must keep polling), 200
-     * otherwise — including when nothing could be applied: the per-item reason and
-     * {@code success:false} are the answer.
-     */
     private static JobDtos.ActionRequest parseActionRequest(String body) {
         try {
             return Json.MAPPER.readValue(body, JobDtos.ActionRequest.class);
@@ -127,6 +122,11 @@ public class JobActionServlet extends ApiServlet {
         }
     }
 
+    /**
+     * 202 when the single stop is only <em>requested</em> (the client must keep polling), 200
+     * otherwise — including when nothing could be applied: the per-item reason and
+     * {@code success:false} are the answer.
+     */
     static int status(JobDtos.ActionResponse response) {
         boolean pending = response.results() != null
                 && response.results().stream().anyMatch(JobDtos.ActionOutcome::pending);

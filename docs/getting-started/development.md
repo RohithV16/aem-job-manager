@@ -1,14 +1,14 @@
 ---
 title: "Development"
 description: "Toolchain, modules, build and publish loop, frontend workflow and the gates a pull request must pass."
-category: "Getting Started"
-order: 4
+category: "Contributing"
+order: 1
 ---
 # Development
 
 Toolchain, module layout, the React console and the gates a pull request has to pass. For what the
 system does, read [architecture.md](../architecture/architecture.md); for deployment and runtime
-behaviour, [operations.md](../operations/operations.md); for the commands themselves, read the
+behavior, [operations.md](../operations/operations.md); for the commands themselves, read the
 workflow files under `.github/workflows/`.
 
 ## Toolchain
@@ -99,7 +99,7 @@ The mock Playwright project is hermetic: it starts Vite and needs no AEM instanc
 need the `all` package installed and **throw instead of skipping** when the instance is unreachable
 or has no jobs. They remain outside the Maven build; a green reactor does not prove the deployed UI
 rendered. `.github/workflows/e2e-mock.yml` runs the hermetic suite on every pull request and push to
-`main` (the `@visual` specs run locally until the linux mock baselines are committed).
+`main` (the `@visual` specs run locally until the Linux mock baselines are committed).
 
 ## Tests
 
@@ -137,9 +137,9 @@ Floors are hardcoded in the two build configs; `coverage-baseline.properties` re
 they came from and changes nothing. Details are in [CONTRIBUTING.md](../../CONTRIBUTING.md) and
 [testing.md](../contributing/testing.md).
 
-`scripts/release-gate.sh` bundles the same checks with the analyser treated as strict and writes
+`scripts/release-gate.sh` bundles the same checks with the analyzer treated as strict and writes
 `target/release-gate/<stage>.log` plus `target/release-gate/status.json`: `build` packages the
-reactor and fails on analyser warnings, `verify` checks the SPA typecheck/coverage, quarantine list
+reactor and fails on analyzer warnings, `verify` checks the SPA typecheck/coverage, quarantine list
 and DTO fixture, and `publish` builds the SHA-256 manifest and uploads only with `AJM_PUBLISH=1`.
 Each stage can run on its own and exits with its own status; `--stage all` runs them in order and
 stops at the first failure.

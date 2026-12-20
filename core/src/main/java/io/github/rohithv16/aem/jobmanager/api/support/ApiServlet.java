@@ -11,17 +11,16 @@ import javax.servlet.ServletException;
 import java.io.IOException;
 
 /**
- * Shared base for the remaining write endpoints, which are bound to a resource type rather than a
- * path.
+ * Shared base for the resource-type-bound API servlets, covering writes and the non-JSON exports.
  *
- * <p>Read endpoints are Sling Models exporters (see
+ * <p>JSON read endpoints are Sling Models exporters (see
  * {@link io.github.rohithv16.aem.jobmanager.api.model.JobApiExportModel},
  * {@link io.github.rohithv16.aem.jobmanager.api.model.MetaModel},
  * {@link io.github.rohithv16.aem.jobmanager.api.model.StatsModel},
  * {@link io.github.rohithv16.aem.jobmanager.api.model.AuditModel},
- * {@link io.github.rohithv16.aem.jobmanager.api.model.HealthModel}). Only requests that mutate state
- * need a servlet, and those are bound with {@code sling.servlet.resourceTypes} so no path-based
- * servlet remains in the bundle.</p>
+ * {@link io.github.rohithv16.aem.jobmanager.api.model.HealthModel}). Write endpoints and the CSV,
+ * Prometheus, attestation, quarantine, views and trigger servlets are bound with
+ * {@code sling.servlet.resourceTypes} so no path-based servlet remains in the bundle.</p>
  *
  * <p>Dependencies arrive through {@link ConsoleContext}; OSGi DS does not inject references declared
  * on a non-component superclass.</p>

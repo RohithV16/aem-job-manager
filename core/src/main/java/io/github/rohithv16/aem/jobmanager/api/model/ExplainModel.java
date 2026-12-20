@@ -28,14 +28,14 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * F7.4: {@code GET …/api/explain.model.json?action=STOP&jobId=…[&user=…]} — why was this refused?
+ * {@code GET …/api/explain.model.json?action=STOP&jobId=…[&user=…]} — why was this refused?
  *
  * <p><b>Derived, not guessed.</b> The verdict is produced by {@link JobControlService#plan}, which
  * is the same method a {@code dryRun:true} request runs and therefore the same gate the apply path
  * applies: capability matrix, then per-action switch, then the job's own state. The explainer does
  * not re-implement the policy, so it cannot drift from it. When the gate cannot be run at all (no
- * action, no job id, an unparseable action) the response carries the facts and {@code verdict:null}
- * with {@code factsOnly:true} - it never invents a reason.</p>
+ * action, no job id, an unparseable action) the response carries the facts in a verdict block with
+ * {@code factsOnly:true} and {@code allowed}/{@code reason} null - it never invents a reason.</p>
  *
  * <p><b>Whose permissions.</b> Without {@code user} the caller's own capabilities are used (any
  * console user may ask why they were refused). Naming another user requires the administrator role

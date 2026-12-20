@@ -20,8 +20,9 @@ import java.util.Map;
  *       enqueue the summary on a small bounded executor and catch their own failures. The write's
  *       own audit record is already written before the summary is attempted.</li>
  *   <li><b>Redacted and capped.</b> Every string in a summary passes the same redactor job detail
- *       uses, the Slack and Teams URLs come from deployment variables (never OSGi config), and a
- *       hard per-interval cap refuses - and audits - any excess summary.</li>
+ *       uses, the Slack and Teams webhook URLs are OSGi properties (which may hold AEM
+ *       {@code $[secret:...]} placeholders, never hardcoded here), and a hard per-interval cap
+ *       refuses - and audits - any excess summary.</li>
  * </ul>
  */
 public interface ChatOpsRelay {

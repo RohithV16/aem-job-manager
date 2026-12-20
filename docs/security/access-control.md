@@ -1,17 +1,8 @@
 ---
 title: "Access control"
-description: "Roles, configured group lists, service-user split, repoinit ACLs, read-only mode, topic scope and break-glass elevation."
-category: "Security"
-order: 1
-landing:
-  - group: safety
-    order: 2
-    title: "Break-glass elevation"
-    blurb: "Time-boxed, per-user write windows with a reason and optional ticket pattern."
-  - group: safety
-    order: 3
-    title: "Scoped operators"
-    blurb: "Restrict operators, and reads, to topic prefixes through topicOperatorGroups."
+description: "Roles, configured group lists, service-user split, repoinit ACLs, read-only mode and impersonation."
+category: "Architecture and security"
+order: 5
 ---
 # Access control
 
@@ -58,7 +49,9 @@ flowchart TD
 ```
 
 Topic scope is checked after the role and before the job-state rule, so UI buttons, the write
-endpoint and the explainer reach the same verdict.
+endpoint and the explainer reach the same verdict. See
+[Topic-scoped permissions](./topic-scoped-permissions.md) and
+[Break-glass elevation](./break-glass-elevation.md) for those two mechanisms.
 
 ## Groups come from your configuration
 
@@ -84,8 +77,8 @@ The `admin` AEM user is always an administrator, with no configuration. Membersh
 - Every other principal gets `403 FORBIDDEN` naming `viewerGroups`, `operatorGroups` and
   `adminGroups`.
 - The readiness doctor on **About** (and the `AEM Job Manager readiness` health check) **FAILs**
-  while `viewerGroups` is empty on author, even when higher-role groups are configured; on publish
-  an empty list is SKIPped.
+  only when `viewerGroups`, `operatorGroups` and `adminGroups` are all empty; an empty single role
+  list is a warning. On publish empty lists are SKIPped.
 - A configured group that does not exist is a FAIL naming the group and its role (`viewer`,
   `operator` or `admin`); the fix names the three keys.
 
@@ -162,7 +155,7 @@ does not list it, and the resolver layer fails closed rather than falling back.
   It is audited as `JOB_TRIGGER` (`INTENT` then `OK`/`ERROR`). `GET …/api/trigger.json` is open to
   any console role, enforces topic scope, and redacts template properties like the detail view.
 
-## What the audit trail proves
+## What the audit record proves
 
 The `audit` service user has no remove permission on the `/var/aem-job-manager/audit` store, and
 only `retention` deletes whole expired day buckets. **JCR is not WORM**: a principal with write or
@@ -175,7 +168,7 @@ An administrator can clear free-text fields and properties in the stored quarant
 **for the live repository only**: a repository backup taken before the redaction can still hold
 the original, and the response reports `versioned` and `versioningDetail` (both describe whether
 an earlier JCR version can still hold the original). Property redaction is covered in
-[audit-trail.md — Property redaction](./audit-trail.md#property-redaction).
+[property-redaction.md](./property-redaction.md).
 
 ## Impersonation
 
@@ -218,9 +211,9 @@ then pattern string; the doctor reports a tie as a conflict. See
 ## Threat model notes
 
 - A viewer can read job payloads through the detail exporter. Do not put secrets in job properties;
-  see [audit-trail.md](./audit-trail.md#property-redaction).
+  see [property-redaction.md](./property-redaction.md).
 - The audit trail records `actor`, `role`, `remoteIp` and `userAgent`; it is not a substitute for
-  SIEM retention. CSV exports neutralise spreadsheet formulas and line breaks; they are evidence
+  SIEM retention. CSV exports neutralize spreadsheet formulas and line breaks; they are evidence
   files, not a signed ledger.
 - Purging is floored at `auditRetentionDays` (minimum 7 days); an administrator cannot erase the
   recent window.
@@ -229,183 +222,3 @@ then pattern string; the doctor reports a tie as a conflict. See
 - `CSRF-Token` is required for every POST, including audit purge. Granite's CSRF filter is the
   enforcing control; `RequestGuard` adds content-type, origin and body-size checks. Do not exclude
   `/apps/aem-job-manager/content/dashboard` from the CSRF filter.
-
----
-
-## Topic-scoped permissions
-
-`viewerGroups` / `operatorGroups` / `adminGroups` grant a role **across the whole instance**. On a
-platform where Sites, Assets, Commerce and Forms share one author tier, any operator may stop,
-retry or requeue any custom-topic job. `topicOperatorGroups` scopes the **operator** role (and
-reads) by topic prefix.
-
-![Write authorization](../diagrams/03-authorization.png)
-
-*Editable source: [diagrams/03-authorization.drawio](../diagrams/03-authorization.drawio) — the PNG
-and SVG beside it are exports of that file.*
-
-### Configuration
-
-```json
-"topicOperatorGroups": [
-  "com/acme/sites|acme-sites-operators",
-  "com/acme/assets|acme-dam-operators,acme-dam-leads",
-  "com/acme/commerce|acme-commerce-operators"
-]
-```
-
-- `prefix|group1,group2` — pipe separates topic prefix from a comma-separated group list. A
-  malformed entry (no pipe, empty prefix, empty group list) is ignored; the rest still apply.
-- **When at least one entry parses, operators are scoped.** An operator whose groups match no rule
-  gets an empty prefix list, which denies every topic; a typo restricts work rather than widening
-  it. **Administrators are unrestricted.**
-- **Reads are scoped too.** When at least one rule parses, list, statistics, topic filter, detail
-  lookup, CSV/JSON exports and `explain` are limited to the caller's prefixes; out-of-scope
-  detail/explain lookups report the job as not found. A user with only `viewerGroups` (no matching
-  prefix group) sees no jobs — add them to the prefix group (or an admin group) or leave
-  `topicOperatorGroups` empty for global reads.
-
-Prefix matching uses an explicit boundary:
-
-| Prefix | Topic | Allowed |
-| --- | --- | --- |
-| `com/acme` | `com/acme` | yes |
-| `com/acme` | `com/acme/import` | yes |
-| `com/acme` | `com/acmex/import` | **no** |
-| `com/acme/` | `com/acme/import` | yes (trailing slash normalised) |
-
-### Where it is enforced
-
-Inside the existing decision, not beside it. `JobActionPolicy.decide(...)` checks topic scope after
-the job's state is known to be readable and before the out-of-the-box check:
-
-```
-gate (writable → role → action switch)
-  → UNKNOWN_STATE
-  → TOPIC_NOT_PERMITTED      ← this phase
-  → OOTB_PROTECTED
-  → the job's own state (ACTIVE/QUEUED, FAILED/STOPPED, terminal…)
-```
-
-`JobMapper` renders buttons, `JobControlServiceImpl` refuses the write, and the console shows the
-reason; the explainer derives the same verdict through `JobControlService.plan`. All of them call
-the same policy. Reads use the same `TopicPolicy.allows(prefixes, topic)` predicate in
-`JobQueryServiceImpl`; redrive and trigger write guards use it through `ApiSupport.requireTopic`.
-
-`Capabilities.topicPrefixes` carries the answer to the client: `null` means unrestricted (no rules
-or administrator), `[]` means scoped to nothing, and `["com/acme/sites"]` means those prefixes.
-On the write path, an out-of-scope job is reported as `NOT_FOUND` (no `previousState`), exactly
-like a missing job, so a scoped caller cannot use the action endpoint as an existence or state
-oracle. `TOPIC_NOT_PERMITTED` stays the per-job reason in `blockedReasons` and the explainer.
-
-| Switch | Effect on scope |
-| --- | --- |
-| `readOnlyMode` | Still the ceiling unless the caller holds a live elevation: scope cannot make a frozen console writable |
-| Per-user elevation | Lifts read-only for that user; does not change their prefixes |
-| `allowOotbOperations` | Applies after scope — a platform topic is `OOTB_PROTECTED` whether or not it matches |
-| `hiddenTopics` | Neither listed nor operable, independent of scope |
-
-Failure modes:
-
-| Symptom | Cause |
-| --- | --- |
-| Every operator is denied after a config change | The rules parsed but none of the groups match — check spelling against `/home/groups` ids, not display names |
-| An operator still acts on another team's topic | They are in a group listed for that prefix, or they are an admin |
-| `topicPrefixes` is `null` for an operator | No rule parsed: check the pipe and group list in the OSGi config |
-| A non-admin viewer sees no jobs | Rules are configured and the user matches no prefix group; add them or clear `topicOperatorGroups` for global reads |
-
----
-
-## Break-glass elevation
-
-![Per-user elevation lifecycle](../diagrams/04-elevation.png)
-
-*Editable source: [diagrams/04-elevation.drawio](../diagrams/04-elevation.drawio) — the PNG and SVG
-beside it are exports of that file.*
-
-### Why elevation is per user
-
-`readOnlyMode` ships as `true` and is meant to be changed deliberately. A config change is not
-attributable, time-boxed or tied to a change window, so elevation makes the highest-risk transition
-(writes becoming possible) an auditable, expiring act instead. Grants are keyed by user id:
-enabling writes for an incident never enables writes for every operator.
-
-| Action | Endpoint | Who |
-| --- | --- | --- |
-| Enable writes for yourself | `POST …/api/elevation` with `{reason, ticket, minutes}` (`ticket` optional; `minutes` defaults to `30`) | Administrator |
-| Disable your own grant early | `DELETE …/api/elevation` | Administrator |
-| Disable another user's grant | `DELETE …/api/elevation?user=<id>` | Administrator |
-
-Both `POST` and `DELETE` require the administrator role; `DELETE` defaults to the caller's own
-grant and accepts `?user=<id>` to end another user's. Elevation is the one write path allowed
-**while read-only mode is on**, so these endpoints are gated by role, CSRF, the write tier and
-`allowElevation`, not by `writable`. `allowElevation=false` is a hard ceiling: the endpoints answer
-`403 ELEVATION_DISABLED` and `capabilities.writable` stays false.
-
-### The record
-
-One node per user:
-
-```
-/var/aem-job-manager/elevation/<first 40 hex chars of sha256(userId)>
-    userId     alice               (the real id; the node name is hashed)
-    id         1765670400000       (epoch millis of the grant)
-    reason     INC-1234 draining…
-    ticket     INC-1234
-    grantedAt  2026-12-13T18:00:00Z
-    expiresAt  2026-12-13T18:30:00Z
-    minutes    30
-```
-
-The node name is hashed because a user id may contain `/`, `@` or spaces. `readState` compares the
-stored `userId` with the requested one, so a collision cannot hand one user another's grant. The
-node is **never deleted**: the write service user has no `jcr:removeChildNodes` on
-`/var/aem-job-manager` (that would allow deleting the audit tree too). Expiry clears the record's
-properties; revoke marks `revokedAt`, and the next expiry sweep clears them. A record with no
-`expiresAt` or a different `userId` is no grant. `ElevationService` caches each user's snapshot for
-2 seconds (grant and revoke update the cache).
-
-### Bounds and the ticket pattern
-
-- `MIN_MINUTES` is 5 and `MAX_MINUTES` 240; this build's ceiling is `maxElevationMinutes` = 120
-  minutes in `JobManagerSettings` (not an OSGi setting). Requests are clamped to 5–120 minutes, not
-  rejected.
-- `elevationTicketPattern` (optional regex, for example `^(INC|CHG)-[0-9]+$`); empty disables the
-  check. A non-matching ticket is `400 TICKET_INVALID` before the elevation record is written. An
-  invalid regex fails closed (matches nothing). `/meta` reports the effective pattern as
-  `elevation.ticketPattern`; the server remains authoritative.
-- `requireReason` / `minReasonLength` apply to a grant request, as to other operator writes.
-
-### What it does not do
-
-| Expectation | Reality |
-| --- | --- |
-| "Elevation makes me an operator" | No. It only lifts the read-only switch; a viewer remains a viewer |
-| "Elevation lets me act outside my topic scope" | No. `TopicPolicy` still applies |
-| "Elevation survives a restart as a flag" | The record is in the repository, so it survives pod restarts and all pods agree |
-| "Elevation is permanent until revoked" | It expires on its own; `ElevationExpiryTask` sweeps lapsed records every 5 minutes |
-
-### Expiry, revocation and auditing
-
-`expireIfDue()` iterates the elevation folder, clears every record past `expiresAt` or carrying
-`revokedAt`, and returns the lapsed (not revoked) states so the single-instance scheduled task
-audits each expiry once. Revoking early writes `revokedAt` (the revoking principal is named in the
-audit row), clears the cache, and the next sweep removes the properties.
-
-| Code | When |
-| --- | --- |
-| `ELEVATION` / `INTENT` | Before a grant or early revoke; a grant carries requested `minutes` and, when supplied, `ticket` in metadata |
-| `ELEVATION` / `OK` | After the grant record is written (naming expiry) or after an early revoke (naming target user) |
-| `ELEVATION` / `EXPIRED` | The scheduled sweep cleared a lapsed record |
-
-There is no separate `ELEVATION_REVOKE` audit action: the revoke row is `ELEVATION` with outcome
-`OK`. `ELEVATION_REVOKE` is only the notification-relay event name. The grant id is stamped as
-`metadata.elevation` (with `metadata.elevationActor`) on every write made while it was live.
-
-| Symptom | Cause |
-| --- | --- |
-| `403 ELEVATION_DISABLED` | `allowElevation=false` |
-| `403` "Enabling writes requires the administrator role" | Caller lacks the administrator role (`admin` or a configured admin group) |
-| `503 ELEVATION_UNAVAILABLE` | The record could not be written — writes stay disabled (fail closed) |
-| Writes still refused after a grant | The action needs a higher role, is disabled in config, or is outside topic scope — check `blockedReasons` |
-| Another operator is not elevated | The grant belongs to the user who requested it; grants are not shared |

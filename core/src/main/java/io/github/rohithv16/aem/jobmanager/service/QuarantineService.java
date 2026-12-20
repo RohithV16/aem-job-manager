@@ -27,14 +27,23 @@ public interface QuarantineService {
     /** The Parked list, newest first. {@code fingerprint} narrows it to one issue. */
     JobDtos.QuarantinePage list(String fingerprint, int limit);
 
-    /** One stored record, or null. The caller audits the read. */
+    /**
+     * One stored record. The caller audits the read.
+     *
+     * @throws io.github.rohithv16.aem.jobmanager.api.support.ApiException when the id is invalid,
+     *                                                              the record is missing or hidden,
+     *                                                              or the store is unavailable
+     */
     JobDtos.QuarantineRecord read(String id);
 
     /**
      * Creates a new job from the stored payload and records the new id on the quarantine node.
      *
-     * @throws io.github.rohithv16.aem.jobmanager.api.support.ApiException when the record is missing or the
-     *                                                              payload cannot be replayed
+     * @throws io.github.rohithv16.aem.jobmanager.api.support.ApiException when the id is invalid,
+     *                                                              the record is missing or hidden,
+     *                                                              or the store is unavailable; a payload
+     *                                                              with redacted or omitted properties is
+     *                                                              refused in the returned response
      */
     JobDtos.RedriveResponse redrive(String id, String actor);
 

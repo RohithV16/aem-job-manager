@@ -1,7 +1,7 @@
 ---
 title: "Install and first-run setup"
 description: "Install the all package on AEM as a Cloud Service or SDK, configure groups and topics, and run the readiness checklist."
-category: "Getting Started"
+category: "Start here"
 order: 1
 ---
 # Install and first-run setup
@@ -22,6 +22,10 @@ flowchart LR
 
 - AEM as a Cloud Service, or AEM SDK 2026.10+ for local development.
 - Dispatcher configuration is pipeline code on AEMaaCS; you add the deny fragment there (below).
+
+> **Author-only console.** AEM Job Manager is not a publish-tier or CDN-facing tool. Install it on
+> the author tier only, and add the dispatcher deny fragment so its API is never served through the
+> CDN. Publish instances refuse every write with `403 TIER_READ_ONLY`.
 
 ## Install
 
@@ -47,13 +51,14 @@ stores. It creates **no groups**.
    everything. See [Scope and topics](./configuration.md#scope-and-topics).
 3. **Decide write access.** `readOnlyMode` defaults to `true` and `allowOotbOperations` to `false`,
    so writes stay off and, once enabled, are limited to custom topics. Keep the defaults and let
-   administrators use [break-glass elevation](../security/access-control.md#break-glass-elevation),
+   administrators use [break-glass elevation](../security/break-glass-elevation.md),
    or turn read-only off deliberately for a change window. See
    [Safety and write policy](./configuration.md#safety-and-write-policy).
 4. **Check readiness.** The About tab runs the readiness doctor (also exposed as the `AEM Job
    Manager readiness` Sling health check and in `/api/health.model.json`). A FAIL row names the broken
    thing and its fix — most commonly an empty `viewerGroups` or a configured group that does not
    exist.
+
 5. **Add the dispatcher deny fragment.** The API is ordinary `.model.json` under the page and the
    stock AEMaaCS filters allow that shape. Copy
    [`docs/dispatcher/ajm_filters.any`](../dispatcher/ajm_filters.any) into your dispatcher
@@ -67,9 +72,23 @@ Next, take the console tour in [Using the console](./console.md) for keyboard sh
 popup and full page, safe write confirmations, requeue and **Trigger new job with same params**, and
 how to make your own job details richer with `JobExecutor` progress and `PhaseLog` lines.
 
+### Readiness walkthrough
+
+<video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-audit-about-admin-poster.webp" aria-label="Audit, About and Admin demo: open the Audit trail table, hover Export CSV, Purge retention and a job link, then the About page with healthy PASS readiness and console health cards, then the Admin page with instance, access, notifications and saved views cards">
+     <source src="../website-assets/console/console-audit-about-admin.mp4" type="video/mp4" />
+   </video>
+
 ## If the table is empty
 
-The list endpoint is the page's Sling Models exporter; there is no `/jobs` or `/bin` servlet:
+If the console loads with zero rows, verify that there are `ACTIVE`/`QUEUED` jobs or retained
+history in your selected scope, and that `topicPrefixes` matches your bundle topics. Installing
+only the `core` bundle leaves the UI without its `jcr:content/api` resources (16 of them); always
+install `all`.
+
+<details>
+<summary>Advanced: inspect the raw API response</summary>
+
+The list endpoint is the page's Sling Models exporter (there is no `/jobs` or `/bin` servlet):
 
 ```text
 /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json?scope=all&limit=10
@@ -82,8 +101,9 @@ scope to open. Fetch a job detail from:
 /apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=<job-id>
 ```
 
-The full endpoint list is in [api.md](../reference/api.md). Installing only the `core` bundle leaves
-the UI without its `jcr:content/api` resources (16 of them); always install `all`.
+The full endpoint list is in [api.md](../reference/api.md).
+
+</details>
 
 ## Troubleshooting
 

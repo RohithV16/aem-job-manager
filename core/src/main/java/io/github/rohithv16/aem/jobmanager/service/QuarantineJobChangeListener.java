@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p><b>Not every cancelled node is a failure.</b> A manually stopped job is written to the same
  * subtree with {@code slingevent:finishedState=STOPPED}. The worker resolves the job and
- * {@link QuarantineService#capture} rejects anything that is not {@code FAILED}
+ * {@link QuarantineService#capture} rejects anything that is not a terminal failure
  * ({@code ERROR}, {@code GIVEN_UP} or {@code DROPPED}), so an operator's stop is neither parked nor
  * notified. Only topics this console owns are captured; platform failures belong to AEM.</p>
  *

@@ -12,7 +12,10 @@ import java.util.Map;
  */
 public interface AuditSink {
 
-    /** Stable id, one of {@code jcr} or {@code logger} for the shipped sinks. */
+    /**
+     * Stable id, {@code logger} for the shipped sink. {@code jcr} is reserved for the durable
+     * store, which is not an {@link AuditSink}.
+     */
     String id();
 
     /** False when configuration excludes this sink; disabled sinks are not called. */

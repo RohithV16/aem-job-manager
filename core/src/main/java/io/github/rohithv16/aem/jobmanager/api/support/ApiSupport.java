@@ -311,7 +311,10 @@ public final class ApiSupport {
         }
     }
 
-    /** M1: null when the caller did not send the parameter, so the server default can apply. */
+    /**
+     * M1: null when the caller omitted the parameter or sent a non-integer, so the server default
+     * can apply.
+     */
     public static Integer optionalIntParam(SlingHttpServletRequest request, String name) {
         String value = request.getParameter(name);
         if (value == null || value.isBlank()) {

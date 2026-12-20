@@ -1,7 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
 /**
- * The audit store could not be read.
+ * The audit store could not be read or updated.
  *
  * <p>Layer-neutral on purpose: the audit layer does not know HTTP status codes or response
  * envelopes. The API layer maps this to {@code 503 AUDIT_UNAVAILABLE}, and keeping the exception

@@ -30,11 +30,13 @@ import java.util.Map;
  *
  * <ul>
  *   <li>{@code GET} (administrator only): {@code ?id=<fingerprint>/<jobId>} returns one record,
- *       otherwise the list, optionally narrowed by {@code ?fingerprint=}. Reading a stored payload
- *       is audited as {@code QUARANTINE_READ}: it contains a job's properties, so a read is a
- *       disclosure, not a page view.</li>
+ *       otherwise the list, optionally narrowed by {@code ?fingerprint=}. Both reads are audited
+ *       as {@code QUARANTINE_READ}: a record contains a job's properties, so disclosure is not a
+ *       page view.</li>
  *   <li>{@code POST} {@code {"id":"…","reason":"…"}}: redrives as a new job under {@code REDRIVE},
- *       obeying the role, CSRF, effective write mode and the same requeue switch a clone uses.</li>
+ *       obeying the role, CSRF, effective write mode and the same requeue switch a clone uses.
+ *       A body with {@code "action":"redact"} instead blanks the record's free text
+ *       (administrator only, audited {@code REDACT}/{@code REDACTED}).</li>
  * </ul>
  */
 @Component(service = Servlet.class, property = {
@@ -267,7 +269,8 @@ public class QuarantineServlet extends ApiServlet {
      *
      * <p>Administrator only. The INTENT row is written before the payload is touched, so a redaction
      * that cannot be audited does not happen; the outcome row names the fields that were cleared and
-     * carries the irreversibility caveat, never the cleared values.</p>
+     * records the versioning detail, never the cleared values. The response carries the
+     * irreversibility caveat.</p>
      */
     private void redact(SlingHttpServletRequest request, SlingHttpServletResponse response,
                         JobDtos.Capabilities capabilities, String id, String reason, long started)

@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.time.Instant;
 
 /**
- * F8.11: the reference relay. Outbound only - this class registers no servlet, reads no request
+ * The reference relay. Outbound only - this class registers no servlet, reads no request
  * and has no command parser, which is why "no inbound endpoint is added to AEM" is a property of
  * the wiring rather than a promise.
  *

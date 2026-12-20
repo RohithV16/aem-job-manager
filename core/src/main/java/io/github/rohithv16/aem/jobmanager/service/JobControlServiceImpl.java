@@ -202,10 +202,9 @@ public class JobControlServiceImpl implements JobControlService {
         if (requestId != null && !requestStore.complete(requestId, response)) {
             // The batch was applied but its result was not stored. Reporting success would leave an
             // IN_PROGRESS claim that is later reclaimed and replayed as if nothing had run, so the
-            // claim is abandoned (the client may retry) and the caller is told to retry. The audit
-            // records above already describe what happened.
-            // Keep the claim and its per-job markers: a retry of the same id must skip the jobs
-            // that already ran. Abandoning it deleted the markers and let the retry repeat them.
+            // claim is marked incomplete and the caller is told to retry. The claim and its per-job
+            // markers are kept: a retry of the same id must skip the jobs that already ran instead of
+            // repeating them. The audit records above already describe what happened.
             requestStore.markIncomplete(requestId);
             throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
                     "The action was applied but its result could not be recorded. Retry with the "

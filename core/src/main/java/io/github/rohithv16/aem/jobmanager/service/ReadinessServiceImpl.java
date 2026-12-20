@@ -118,10 +118,11 @@ public class ReadinessServiceImpl implements ReadinessService {
      *
      * <p>The add-on ships no principals: permissions come only from the three configured lists.
      * On the read-only publish tier an empty role set is the documented value, so it is SKIPped.
-     * On author, an empty {@code viewerGroups} is a FAIL, not a WARN: nobody but the {@code admin}
+     * On author, when all three lists are empty the check is a FAIL: nobody but the {@code admin}
      * user can read any data, and the row names all three keys so the fix is unambiguous. An empty
-     * operator/admin list while viewers are configured is a WARN (a read-only console is a valid
-     * choice). A group is only a FAIL when it is configured non-empty and absent.
+     * list for one role while others are configured is a WARN (a read-only console or a partly
+     * populated setup is a valid choice). A group is only a FAIL when it is configured non-empty and
+     * absent.
      * </p>
      */
     private Check groups(ResourceResolver service) {

@@ -52,13 +52,13 @@ public class JobManagerSettings {
     private final AtomicReference<Set<String>> viewerGroups = new AtomicReference<>(Set.of());
     private final AtomicReference<Set<String>> operatorGroups = new AtomicReference<>(Set.of());
     private final AtomicReference<Set<String>> adminGroups = new AtomicReference<>(Set.of());
-    // Phase 7: prefix -> the groups allowed to operate on it. Empty keeps the global behaviour.
+    // Prefix -> the groups allowed to operate on it. Empty keeps the global behaviour.
     private final AtomicReference<Map<String, Set<String>>> topicOperatorGroups = new AtomicReference<>(Map.of());
     /** Raw non-blank topicOperatorGroups entries that did not parse; readiness reports them as FAIL. */
     private final AtomicReference<List<String>> invalidTopicOperatorGroups = new AtomicReference<>(List.of());
     /** True when at least one non-blank topicOperatorGroups entry was configured (valid or not). */
     private volatile boolean topicOperatorGroupsConfigured;
-    // Phase 9: compiled glob patterns for sensitive property names, applied before the DTO exists.
+    // Compiled glob patterns for sensitive property names, applied before the DTO exists.
     private final AtomicReference<List<java.util.regex.Pattern>> redactPropertyPatterns = new AtomicReference<>(List.of());
     private volatile boolean managedGroups;
     private volatile boolean topicPrefixesAbsent;
@@ -87,7 +87,10 @@ public class JobManagerSettings {
     private volatile int metricsRetentionHours = 168;
     private volatile boolean allowElevation = true;
     private volatile int maxElevationMinutes = 120;
-    /** Null when no pattern is configured (or the configured one does not compile). */
+    /**
+     * Null when no pattern is configured. A configured pattern that does not compile is replaced by
+     * a never-matching pattern so ticket validation fails closed.
+     */
     private final AtomicReference<java.util.regex.Pattern> elevationTicketPattern = new AtomicReference<>();
     /** The raw configured ticket pattern, kept so readiness can WARN about an invalid regex. */
     private volatile String elevationTicketPatternRaw = "";
@@ -101,7 +104,7 @@ public class JobManagerSettings {
     private volatile String auditSubservice = "aem-job-manager-audit";
     private volatile String retentionSubservice = "aem-job-manager-retention";
     private volatile String impersonatorHeader = "x-ims-impersonator";
-    // F8.11: outbound notifications. On by default; email is the default channel, and the Slack
+    // Outbound notifications. On by default; email is the default channel, and the Slack
     // and Teams URLs are opt-in OSGi properties. Recipients and URLs are never echoed by status().
     private volatile boolean relayEnabled = true;
     private volatile String relaySlackWebhookUrl = "";
@@ -140,7 +143,7 @@ public class JobManagerSettings {
                     invalid);
         }
         redactPropertyPatterns.set(parseRedactPatterns(config.redactPropertyPatterns()));
-        // H3: absent key != annotation default that changes behaviour. Record which of the two
+        // Absent key != annotation default that changes behaviour. Record which of the two
         // upgrade-sensitive keys the PID did not set so the doctor can name them instead of
         // silently changing which jobs are in scope or operable.
         topicPrefixesAbsent = properties != null && !properties.containsKey("topicPrefixes");
@@ -181,8 +184,8 @@ public class JobManagerSettings {
     }
 
     /**
-     * F5.3: a literal {@code $[env:...]} at runtime means the deployment variable was never
-     * substituted. Say so once, at activation, instead of printing the placeholder as a label.
+     * A literal {@code $[env:...]} at runtime means the deployment variable was never substituted.
+     * Say so once, at activation, instead of printing the placeholder as a label.
      */
     private void warnOnPlaceholders() {
         if (io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.isPlaceholder(environmentLabel)) {
@@ -193,7 +196,7 @@ public class JobManagerSettings {
     }
 
     /**
-     * H3: an upgrade must not change behaviour silently. When the PID is missing one of the two
+     * An upgrade must not change behaviour silently. When the PID is missing one of the two
      * keys whose carried-over default changes what the console lists or can operate, say so once
      * at activation (the readiness doctor carries the same WARN row with the key name).
      */
@@ -538,7 +541,7 @@ public class JobManagerSettings {
     public Set<String> viewerGroups() { return viewerGroups.get(); }
     public Set<String> operatorGroups() { return operatorGroups.get(); }
     public Set<String> adminGroups() { return adminGroups.get(); }
-    /** Phase 7: prefix → the groups allowed to operate on it. Empty means no topic scope. */
+    /** Prefix → the groups allowed to operate on it. Empty means no topic scope. */
     public Map<String, Set<String>> topicOperatorGroups() { return topicOperatorGroups.get(); }
     /** Malformed non-blank topicOperatorGroups entries, for readiness reporting. */
     public List<String> invalidTopicOperatorGroups() { return invalidTopicOperatorGroups.get(); }
@@ -547,12 +550,12 @@ public class JobManagerSettings {
      * is empty while this is true, every entry was malformed and topic scope must fail closed.
      */
     public boolean topicOperatorGroupsConfigured() { return topicOperatorGroupsConfigured; }
-    /** Phase 9: compiled, case-insensitive glob patterns for sensitive property names. */
+    /** Compiled, case-insensitive glob patterns for sensitive property names. */
     public List<java.util.regex.Pattern> redactPropertyPatterns() { return redactPropertyPatterns.get(); }
     public boolean managedGroups() { return managedGroups; }
-    /** H3: true when the PID did not set {@code topicPrefixes}; empty then means "no custom topics". */
+    /** True when the PID did not set {@code topicPrefixes}; empty then means "no custom topics". */
     public boolean topicPrefixesAbsent() { return topicPrefixesAbsent; }
-    /** H3: true when the PID did not set {@code allowOotbOperations}; the historical default stays. */
+    /** True when the PID did not set {@code allowOotbOperations}; the historical default stays. */
     public boolean ootbOperationsAbsent() { return ootbOperationsAbsent; }
     public String environmentLabel() { return environmentLabel; }
     public String topologyOverride() { return topologyOverride; }
