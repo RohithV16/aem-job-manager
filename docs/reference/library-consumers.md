@@ -73,7 +73,7 @@ Maven Central carries the artifact. Add the core module to your `pom.xml` with `
 <dependency>
   <groupId>io.github.rohithv16</groupId>
   <artifactId>aem-job-manager.core</artifactId>
-  <version>1.1.0</version>
+  <version>1.1.1</version>
   <scope>provided</scope>
 </dependency>
 ```

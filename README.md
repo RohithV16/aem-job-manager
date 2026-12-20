@@ -91,7 +91,7 @@ configuration). Depend on it with `<type>zip</type>`:
 <dependency>
   <groupId>io.github.rohithv16</groupId>
   <artifactId>aem-job-manager.all</artifactId>
-  <version>1.1.0</version>
+  <version>1.1.1</version>
   <type>zip</type>
 </dependency>
 ```
