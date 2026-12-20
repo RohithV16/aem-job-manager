@@ -359,7 +359,8 @@ export async function mockDetail(id: string): Promise<Job> {
   }
   const job = jobs.find((candidate) => candidate.id === id);
   if (!job) {
-    throw new Error('Job not found');
+    // Coded like the server's 404 JSON so the client can surface ApiError(404, NOT_FOUND).
+    throw Object.assign(new Error('Job not found'), { status: 404, code: 'NOT_FOUND' });
   }
   return applyVariantPolicy(job);
 }

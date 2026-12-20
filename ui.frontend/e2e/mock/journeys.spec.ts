@@ -25,19 +25,26 @@ test.describe('mock role variants', () => {
     await expect(page.getByRole('button', { name: 'Audit', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Admin', exact: true })).toHaveCount(0);
 
+    // View management lives on Admin only; a viewer has no Admin tab and the
+    // topbar Views menu offers no Save affordance at all.
     await page.locator('summary[aria-label="Views"]').click();
-    await expect(page.getByRole('button', { name: /Save view/ })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /Save view/ })).toHaveCount(0);
   });
 
-  test('an operator cannot delete another user\'s shared view and gets no Audit tab', async ({ page }) => {
+  test('an operator can apply a shared view but has no view-management surface and no Audit tab', async ({ page }) => {
     await openMockConsole(page, '&role=operator');
     await expect(page.getByRole('button', { name: 'Audit', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Admin', exact: true })).toHaveCount(0);
 
     await page.locator('summary[aria-label="Views"]').click();
     const views = page.locator('section[aria-label="Views"]');
-    // The fixture shared view belongs to `operator`; this caller is `operator2`.
+    // Applying is offered; Delete/Save are not (management is Admin-only now,
+    // and this caller cannot open Admin). The fixture view belongs to
+    // `operator`; this caller is `operator2`.
     await expect(views.locator('[data-view="commerce-failures"]')).toBeVisible();
     await expect(views.getByRole('button', { name: 'Delete view Commerce failures' })).toHaveCount(0);
+    await views.locator('[data-view="commerce-failures"]').click();
+    await expect(page.locator('h2[data-list-heading]')).toContainText('3 failed jobs');
   });
 
   test('elevation: read-only admin grants writes, acts, then revokes back to read-only', async ({ page }) => {

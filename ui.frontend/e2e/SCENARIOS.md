@@ -22,8 +22,12 @@ baselines). Live projects against a local SDK: `api` → **24 passed**
 (including the mutating trigger→stop→remove lifecycle), `normal` →
 **9 passed**, `firefox` → **9 passed**, `webkit` → **9 passed**,
 `visual` → **4 passed** (darwin baselines regenerated against the current
-build). Vitest → **846 passed**. Re-run `npm run build` after touching
+build). Vitest → **865 passed**. Re-run `npm run build` after touching
 `src/api/mock.ts`/`client.ts` — the Maven frontend build type-checks them.
+Rebased onto `origin/main` 2026-12-20 (PR #84 backward-compat removal,
+PR #87 goldfish defect fixes, PR #88 console UI audit fixes); specs were
+adapted to the merged detail action bar, Admin-only view management,
+humanized audit vocabulary, and plain-language action toasts.
 
 ## Scenario matrix
 
@@ -46,8 +50,8 @@ or blocked by a fixture gap named in the row.
 | Failure clustering (`group=fingerprint`) | Remaining | No UI control drives it in mock specs; clustering render is Unit-only |
 | Keyset pagination / infinite scroll | Unit-only | Mock honours cursor-as-offset (`mock.ts`), but no spec scrolls to load page 2 |
 | Column show/hide and density | Unit-only | `columns.test.ts`; no browser spec |
-| Saved/shared views: apply preset, save new, delete own | Covered | `mock/flows.spec.ts` shared view… (bar lives in the topbar Views menu) |
-| Shared view created by another operator is not deletable by a plain operator | Unit-only | `views.test.ts`; mock user is admin, so the refusal branch needs a role fixture (see Roles) |
+| Saved/shared views: apply preset (topbar), save new + delete own (Admin) | Covered | `mock/flows.spec.ts` shared view… (management moved to Admin; topbar menu applies only and offers no Save) |
+| Shared view created by another operator is not deletable by a plain operator | Covered (surface) / Unit-only (rule) | Operator has no management surface at all (`mock/journeys.spec.ts`); the delete-refusal rule itself stays in `views.test.ts`/`viewBar.test.tsx` |
 | Pins: pin from detail, rail entry, unpin | Covered | `mock/flows.spec.ts` pinning from detail… |
 | Pin limit (20) refusal toast | Unit-only | `appShell.test.ts` |
 
@@ -61,7 +65,7 @@ or blocked by a fixture gap named in the row.
 | Copy job id (title attribute + clipboard) | Covered (title) / Unit-only (clipboard write) | deep-link tests assert `title="Copy job id …"` |
 | Refresh button reloads the job | Remaining | trivial, add with next detail touch |
 | Unknown job id → “This job is no longer available” + history message | Covered | `mock/flows.spec.ts` unknown job id… |
-| Blocked actions named with reasons in the More menu | Covered | `mock/flows.spec.ts` blocked actions… |
+| Refused actions are not offered at all (no overflow menu; notice only when nothing applies) | Covered | `mock/flows.spec.ts` refused actions are not offered… |
 | Orphaned-job pill/banner (pod recycled mid-job) | Covered | `mock/journeys.spec.ts` orphaned fixture… (`[data-orphaned]` on job-0002-sync detail) |
 | Redacted property values (`[REDACTED]`) in Properties tab | Unit-only | Java mapper tests; mock properties carry no credential-shaped key |
 
@@ -69,10 +73,10 @@ or blocked by a fixture gap named in the row.
 
 | Scenario | Status | Where |
 | --- | --- | --- |
-| STOP from row: dry-run plan → reason → applied toast | Covered | `mock/console.spec.ts` stopping a queued job… |
-| RETRY from row on a FAILED job | Covered | `mock/flows.spec.ts` retrying a failed job… |
-| REQUEUE from detail on a terminal job | Covered | `mock/flows.spec.ts` requeueing a succeeded job… |
-| REMOVE via the More overflow menu | Covered | `mock/flows.spec.ts` removing a succeeded job… |
+| STOP from row: dry-run plan → reason → “Job stopped” toast | Covered | `mock/console.spec.ts` stopping a queued job… |
+| RETRY from row on a FAILED job → “Job retried” toast | Covered | `mock/flows.spec.ts` retrying a failed job… |
+| REQUEUE from detail on a terminal job → “Job requeued” toast | Covered | `mock/flows.spec.ts` requeueing a succeeded job… |
+| REMOVE inline on detail (all applicable actions inline, Remove last) → “Job removed” toast, detail closes | Covered | `mock/flows.spec.ts` removing a succeeded job… |
 | Cancel confirmation (Escape) applies nothing, no toast | Covered | `mock/flows.spec.ts` cancelling a stop… |
 | Reason below `minReasonLength` refuses | Unit-only | `confirmDialog.test.tsx`; mock `minReasonLength` is 3 |
 | One-job-at-a-time rule (`BULK_NOT_SUPPORTED`), idempotent `requestId` replay | Remaining (API) | Documented in `api.md`; live spec would need a real write — see Remaining work |
@@ -112,7 +116,7 @@ or blocked by a fixture gap named in the row.
 | Scenario | Status | Where |
 | --- | --- | --- |
 | Audit tab renders records table | Covered | `mock/console.spec.ts` Audit and About tabs… |
-| Audit filters: action / outcome / actor narrow records | Covered | `mock/flows.spec.ts` audit filters… |
+| Audit filters: action / outcome / actor narrow records (human labels: Stopped, Retried) | Covered | `mock/flows.spec.ts` audit filters… (select values stay wire enums) |
 | Audit presets (My actions), job-id and request-id filters | Covered | `mock/journeys.spec.ts` audit My actions preset… (mock honours `jobId`/`requestId`; Today/24h/7d presets set dates the mock ignores — client wiring is Unit-only) |
 | Export CSV button points at `audit.csv` with current filters | Covered (href) | `mock/flows.spec.ts` audit filters… (live download asserted in `api.spec.ts`) |
 | Purge retention confirm dialog | Unit-only | Mock `purgeAudit` is a stub; the server window must match `auditRetentionDays` |
@@ -128,7 +132,7 @@ or blocked by a fixture gap named in the row.
 | Grant elevation (reason/ticket/minutes) → writes on; revoke → writes off | Covered | `mock/journeys.spec.ts` elevation… (`&readonly=1` mock variant; grant state is module-level in `mock.ts`) |
 | Read-only instance: no write actions offered, banner states why | Covered (mock + live branch) | `mock/journeys.spec.ts` viewer…; live `console.spec.ts` stoppable job row… branches on `meta.capabilities.writable` (seeds its own job when writable — pre-seeded ACTIVE rows drain too fast to anchor on) |
 | Viewer role: no Audit/Admin tabs, reads still work, writes refused, cannot save views | Covered (mock) | `mock/journeys.spec.ts` a viewer reads jobs… (`&role=viewer`) |
-| Operator: no Audit tab; another user's shared view offers no Delete | Covered (mock) | `mock/journeys.spec.ts` an operator cannot delete… (`&role=operator`, user `operator2` vs fixture creator `operator`) |
+| Operator: no Audit/Admin tab; applies shared views but has no management surface | Covered (mock) | `mock/journeys.spec.ts` an operator can apply… (`&role=operator`, user `operator2` vs fixture creator `operator`) |
 | Operator topic-scoping: lists/details scoped, out-of-scope job 404/hidden | Remaining (live) | Mock operator is unscoped; needs a topic-scoped live user/fixture. Java-side covered |
 | Impersonated session is always read-only | Remaining | Needs an impersonation-capable instance config |
 | Break-glass expiry (window lapses → writes off again) | Remaining | Time-based; would need clock control or a short-window fixture |
@@ -254,9 +258,19 @@ lifecycle (trigger→stop→remove/quarantine), Firefox project. What is left:
 - **REMOVE keeps the retained detail**: after a successful REMOVE the
   detail endpoint still answers (retained history) — assert the `REMOVED`
   outcome + audit record, not a 404.
-- **Live seed states are transient**: consumers drain QUEUED in seconds;
-  the live row spec anchors on ACTIVE instead. Seed fresh (trigger a job)
-  and run the single spec immediately.
+- **Live seed states are transient**: consumers drain QUEUED in seconds,
+  and ACTIVE jobs finish within a minute — the live row spec therefore
+  seeds its own job via template replay and asserts immediately (and
+  needs no seed at all on a read-only instance).
+- **Missing-vs-load-failed detail states**: the page distinguishes a 404
+  (`ApiError` status 404 → “no longer available”) from a generic load
+  failure. Mock detail errors are wrapped into `ApiError` in
+  `client.fetchJob` (`mockCall`) so mock mode hits the same branch.
+- **Live instance degradation**: after sustained live runs the SDK can
+  start answering exporter 500s (“Could not yet find an adapter factory
+  for …MetaModel”) while the bundle still reports Active. A clean
+  `./scripts/deploy-local.sh` reinstall restores 200s — check this
+  before debugging specs against a 500ing `meta`.
 - **Docker baseline runs**: delete macOS `._*` AppleDouble files from any
   tarball fed to a Linux container — Playwright discovery matches
   `._visual.spec.ts` and fails parsing it.

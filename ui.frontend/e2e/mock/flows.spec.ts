@@ -10,37 +10,40 @@ import { openMockConsole, openTab, scanA11y, test } from '../support';
  * 2 ACTIVE, 1 QUEUED, 3 FAILED, 1 STOPPED, 5 SUCCEEDED; created 7 minutes
  * apart, newest first; 3 parked records from the FAILED jobs).
  */
-async function confirmAction(page: Page, confirmName: string, reason = 'e2e: flow check'): Promise<void> {
+async function confirmAction(page: Page, confirmName: string, expectedToast: string, reason = 'e2e: flow check'): Promise<void> {
   const dialog = page.getByRole('dialog').last();
   await expect(dialog).toBeVisible();
   await dialog.getByPlaceholder('Why is this change being made?').fill(reason);
   await dialog.getByRole('button', { name: confirmName, exact: true }).click();
-  await expect(page.locator('.ajm-toast')).toContainText('1 applied');
+  // Plain-language outcome toast ("Job retried", …), not a result region.
+  await expect(page.locator('.ajm-toast').filter({ hasText: expectedToast })).toBeVisible();
 }
 
 test.describe('mock write actions beyond STOP', () => {
-  test('retrying a failed job from its row confirms and reports the applied count', async ({ page }) => {
+  test('retrying a failed job from its row confirms and reports the outcome', async ({ page }) => {
     await openMockConsole(page);
     await page.locator('.ajm-chipset').getByRole('button', { name: 'Failed', exact: true }).click();
     const row = page.locator('#ajm-jobs-table [role="row"][data-job-id][data-state="FAILED"]').first();
     await row.locator('[data-action="RETRY"]').click();
     await expect(page.getByRole('dialog').last().getByRole('heading')).toContainText('Retry');
-    await confirmAction(page, 'Retry');
+    await confirmAction(page, 'Retry', 'Job retried');
   });
 
   test('requeueing a succeeded job from its detail page confirms and reports', async ({ page }) => {
     await openMockConsole(page, '&job=job-0005-sync');
     await page.locator('.ajm-jobdetail [data-action="REQUEUE"]').click();
     await expect(page.getByRole('dialog').last().getByRole('heading')).toContainText('Requeue');
-    await confirmAction(page, 'Requeue');
+    await confirmAction(page, 'Requeue', 'Job requeued');
   });
 
-  test('removing a succeeded job goes through the More overflow menu', async ({ page }) => {
+  test('removing a succeeded job from its inline detail actions confirms and reports', async ({ page }) => {
+    // Every applicable action is inline now (no More overflow menu); Remove is last.
     await openMockConsole(page, '&job=job-0005-sync');
-    await page.locator('.ajm-jobdetail__more summary').click();
-    await page.locator('.ajm-jobdetail__more [data-action="REMOVE"]').click();
+    await page.locator('.ajm-jobdetail [data-action="REMOVE"]').click();
     await expect(page.getByRole('dialog').last().getByRole('heading')).toContainText('Remove');
-    await confirmAction(page, 'Remove');
+    await confirmAction(page, 'Remove', 'Job removed');
+    // A removed open job closes back to the list.
+    await expect(page.getByRole('heading', { level: 1, name: 'Jobs', exact: true })).toBeVisible();
   });
 
   test('cancelling a stop confirmation with Escape applies nothing', async ({ page }) => {
@@ -76,11 +79,15 @@ test.describe('mock job popup, tabs and pins', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Jobs', exact: true })).toBeVisible();
   });
 
-  test('blocked actions are named in the More menu refusals', async ({ page }) => {
-    // job-0001-import is ACTIVE: STOP is allowed, RETRY is refused by policy.
+  test('refused actions are not offered: no Retry on an ACTIVE job, STOP stays inline', async ({ page }) => {
+    // job-0001-import is ACTIVE: STOP applies, RETRY is refused by policy and
+    // therefore not rendered at all (there is no overflow menu any more).
     await openMockConsole(page, '&job=job-0001-import');
-    await page.locator('.ajm-jobdetail__more summary').click();
-    await expect(page.locator('[data-blocked-action="RETRY"]')).toBeVisible();
+    const detail = page.locator('.ajm-jobdetail');
+    await expect(detail.locator('[data-action="STOP"]')).toBeVisible();
+    await expect(detail.locator('[data-action="RETRY"]')).toHaveCount(0);
+    await expect(detail.locator('[data-action="REMOVE"]')).toHaveCount(0);
+    await expect(page.locator('.ajm-jobdetail__more')).toHaveCount(0);
   });
 
   test('pinning from detail adds a rail pin and unpinning removes it', async ({ page }) => {
@@ -144,8 +151,7 @@ test.describe('mock trigger dashboard', () => {
 
   test('Trigger new job with same params from detail lands on the Trigger page', async ({ page }) => {
     await openMockConsole(page, '&job=job-0004-import');
-    await page.locator('.ajm-jobdetail__more summary').click();
-    await page.locator('[data-action="TRIGGER_SIMILAR"]').click();
+    await page.locator('.ajm-jobdetail [data-action="TRIGGER_SIMILAR"]').click();
     await expect(page.getByRole('heading', { level: 1, name: 'Trigger job' })).toBeVisible();
   });
 });
@@ -189,26 +195,25 @@ test.describe('mock filters, sorting and shared views', () => {
       .toHaveAttribute('data-job-id', 'job-0012-ingest');
   });
 
-  test('a shared view applies its filters; a saved view can be created and deleted', async ({ page }) => {
+  test('a shared view applies its filters; saving/deleting lives on Admin', async ({ page }) => {
     await openMockConsole(page);
     const views = page.locator('section[aria-label="Views"]');
-    // The view bar lives in the topbar Views menu (and on Admin), not inline on Jobs.
+    // The topbar Views menu applies views only — management moved to Admin.
     await page.locator('summary[aria-label="Views"]').click();
+    await expect(views.getByRole('button', { name: /Save view/ })).toHaveCount(0);
 
     await views.locator('[data-view="commerce-failures"]').click();
     await expect(page.locator('h2[data-list-heading]')).toContainText('3 failed jobs');
 
-    if (!(await views.locator('[data-view="commerce-failures"]').isVisible())) {
-      await page.locator('summary[aria-label="Views"]').click();
-    }
+    await openTab(page, 'Admin');
+    const savedViews = page.locator('section[aria-label="Saved views"]');
+    await savedViews.getByRole('button', { name: /Save view/ }).click();
+    await savedViews.getByPlaceholder('Name this view').fill('E2E failures');
+    await savedViews.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(savedViews.locator('[data-view-kind="shared"]').filter({ hasText: 'E2E failures' })).toBeVisible();
 
-    await views.getByRole('button', { name: /Save view/ }).click();
-    await views.getByPlaceholder('Name this view').fill('E2E failures');
-    await views.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(views.locator('[data-view-kind="shared"]').filter({ hasText: 'E2E failures' })).toBeVisible();
-
-    await views.getByRole('button', { name: 'Delete view E2E failures' }).click();
-    await expect(views.locator('[data-view-kind="shared"]').filter({ hasText: 'E2E failures' })).toBeHidden();
+    await savedViews.getByRole('button', { name: 'Delete view E2E failures' }).click();
+    await expect(savedViews.locator('[data-view-kind="shared"]').filter({ hasText: 'E2E failures' })).toBeHidden();
   });
 });
 
@@ -255,13 +260,15 @@ test.describe('mock audit filters', () => {
     await expect(rows).toHaveCount(3);
 
     const filters = page.locator('section[aria-label="Audit filters"]');
+    // Select values stay the wire enums; row rendering uses the human vocabulary.
     await filters.getByLabel(/Action/).selectOption('STOP');
     await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText('STOPPED');
+    await expect(rows.first()).toContainText('Stopped');
 
     await filters.getByLabel(/Action/).selectOption('ALL');
     await filters.getByLabel(/Outcome/).selectOption('RETRIED');
     await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Retried');
 
     await filters.getByLabel(/Outcome/).selectOption('ALL');
     await filters.getByPlaceholder('user id').fill('operator');

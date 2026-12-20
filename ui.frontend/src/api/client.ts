@@ -372,7 +372,7 @@ export async function fetchJobs(params: JobQueryParams, signal?: AbortSignal): P
 
 export async function fetchJob(id: string, signal?: AbortSignal): Promise<Job> {
   if (mockMode) {
-    return (await import('./mock')).mockDetail(id);
+    return mockCall(async () => (await import('./mock')).mockDetail(id), 'Job not found');
   }
   return request<Job>(`/detail.model.json?id=${encodeURIComponent(id)}`, { signal }, true, resolveApiBase());
 }
@@ -620,19 +620,24 @@ export interface TriggerResult {
   message: string;
 }
 
-/** The display payload of a job, for Trigger-dashboard template prefill. */
-async function mockTemplateCall<T>(call: () => Promise<T>): Promise<T> {
+/**
+ * Runs a mock fixture call and rethrows coded fixture errors as `ApiError`, so
+ * mock mode exercises the same `instanceof ApiError` + status handling as live
+ * mode (the detail page's missing-vs-load-failed distinction depends on it).
+ */
+async function mockCall<T>(call: () => Promise<T>, fallbackMessage: string): Promise<T> {
   try {
     return await call();
   } catch (error) {
     const coded = error as { code?: string; status?: number; message?: string };
-    throw new ApiError(coded.status ?? 404, coded.code ?? 'NOT_FOUND', coded.message ?? 'Template unavailable in mock mode.');
+    throw new ApiError(coded.status ?? 404, coded.code ?? 'NOT_FOUND', coded.message ?? fallbackMessage);
   }
 }
 
+/** The display payload of a job, for Trigger-dashboard template prefill. */
 export async function fetchTriggerTemplate(jobId: string): Promise<TriggerTemplate> {
   if (mockMode) {
-    return mockTemplateCall(async () => (await import('./mock')).mockTriggerTemplate(jobId));
+    return mockCall(async () => (await import('./mock')).mockTriggerTemplate(jobId), 'Template unavailable in mock mode.');
   }
   return request<TriggerTemplate>(`/trigger.json?jobId=${encodeURIComponent(jobId)}`);
 }
@@ -640,7 +645,7 @@ export async function fetchTriggerTemplate(jobId: string): Promise<TriggerTempla
 /** The display payload of the last successful job on a topic (404 NO_SUCCESSFUL_JOB when none). */
 export async function fetchTriggerTemplateByTopic(topic: string): Promise<TriggerTemplate> {
   if (mockMode) {
-    return mockTemplateCall(async () => (await import('./mock')).mockTriggerTemplateByTopic(topic));
+    return mockCall(async () => (await import('./mock')).mockTriggerTemplateByTopic(topic), 'Template unavailable in mock mode.');
   }
   return request<TriggerTemplate>(`/trigger.json?topic=${encodeURIComponent(topic)}`);
 }
