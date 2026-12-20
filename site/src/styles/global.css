@@ -1941,6 +1941,36 @@ html[data-theme='dark'] .landing-theme .theme-icon--sun {
   color: #f2f6f1;
 }
 
+/* The install cards on the landing page use the light proof-frame surface in both themes. */
+.proof-frame .install-card-code {
+  background: var(--paper-2);
+  border-left-color: var(--blue-ink);
+}
+
+.proof-frame .install-card-code code {
+  color: var(--ink);
+}
+
+.proof-frame .install-card-code .install-prompt {
+  color: var(--blue-ink);
+}
+
+.proof-frame .install-card-code .copy-btn {
+  color: var(--ink);
+}
+
+.proof-frame .install-card-code .copy-btn:hover {
+  background: var(--hover-tint);
+}
+
+.embed-grid {
+  margin-top: 30px;
+}
+
+.install-section > .section-side-note {
+  margin-top: 22px;
+}
+
 .install-card p {
   margin: 0;
   padding: 15px 16px 0;
