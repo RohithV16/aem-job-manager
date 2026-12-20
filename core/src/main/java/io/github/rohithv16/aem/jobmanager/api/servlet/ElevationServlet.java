@@ -24,7 +24,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * {@code POST …/api/elevation} grants, {@code DELETE …/api/elevation} revokes — administrator only.
+ * {@code POST …/api/elevation} grants (administrator only), {@code DELETE …/api/elevation} revokes
+ * the caller's own grant or, for an administrator, another user's — bound to the {@code elevation}
+ * resource type.
  *
  * <p>This is the one write endpoint that must work <em>while read-only mode is on</em>, because
  * turning read-only mode off is exactly what it replaces. It is therefore gated by role, CSRF and

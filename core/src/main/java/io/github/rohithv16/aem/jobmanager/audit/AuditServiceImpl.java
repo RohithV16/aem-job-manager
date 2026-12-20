@@ -85,8 +85,8 @@ public class AuditServiceImpl implements AuditService {
      *
      * <p>Removing {@code jcr} from {@code auditSinks} is an explicit, supported choice: the
      * deployment then has no durable store and the surviving sinks are the only acknowledgement
-     * left. That is a deliberate configuration, documented in {@code docs/security/access-control.md}, not a
-     * side effect of adding a sink.</p>
+     * left. That is a deliberate configuration, documented in {@code docs/operations/operations.md},
+     * not a side effect of adding a sink.</p>
      */
     @Override
     public boolean append(AuditEvent event) {

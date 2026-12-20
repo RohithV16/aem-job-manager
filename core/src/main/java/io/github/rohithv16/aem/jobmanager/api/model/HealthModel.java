@@ -69,7 +69,7 @@ public class HealthModel {
     @OSGiService
     private DeploymentProfileService deployment;
 
-    /** F6.3: the console's own checks, the same report the two Sling health checks emit. */
+    /** The console's own checks, the same report the two Sling health checks emit. */
     @OSGiService
     private io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService consoleHealth;
 
@@ -81,7 +81,7 @@ public class HealthModel {
         try {
             ApiSupport.requireView(request, context);
             boolean available = jobManager != null;
-            // F6.3/P6-06: the console block below can say FAIL while this endpoint stayed UP/200,
+            // The console block below can say FAIL while this endpoint stayed UP/200,
             // so an uptime probe stayed green through a total write-path failure. The top-level
             // status now reflects the console verdict: FAIL -> 503 DEGRADED, WARN -> 200 DEGRADED.
             io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService.Report report =
@@ -89,7 +89,7 @@ public class HealthModel {
             String consoleStatus = report.status();
             boolean consoleFailed = "FAIL".equals(consoleStatus);
             boolean consoleWarned = "WARN".equals(consoleStatus);
-            // Step-0(a): an all-UNKNOWN console cannot decide, so it must not report UP. UNKNOWN is
+            // An all-UNKNOWN console cannot decide, so it must not report UP. UNKNOWN is
             // named in `monitor.reason` below; `status` is DEGRADED for anything that is not PASS.
             boolean consoleUnknown = !consoleFailed && !consoleWarned && !"PASS".equals(consoleStatus);
             String status = statusFor(available, consoleStatus);
@@ -120,9 +120,9 @@ public class HealthModel {
             DeploymentProfileService.Topology topology = deployment.topology(request.getResourceResolver());
             body.put("topology", topology);
             body.put("tier", topology.tier());
-            // F5.1: the doctor's rows, in the same shape the About panel renders.
+            // The doctor's rows, in the same shape the About panel renders.
             body.put("readiness", readiness.report(request.getResourceResolver()));
-            // F6.3: the console's own health, tagged so it can be told apart from the platform's.
+            // The console's own health, tagged so it can be told apart from the platform's.
             Map<String, Object> console = new LinkedHashMap<>();
             console.put(STATUS_KEY, report.status());
             console.put("fail", report.fail());
@@ -148,11 +148,11 @@ public class HealthModel {
     }
 
     /**
-     * P6-06 + Step-0(a): one mapping, testable without a Sling model. A missing JobManager or a
-     * console FAIL is 503 DEGRADED; a console WARN is 200 DEGRADED. An UNKNOWN console - every
-     * check could not decide - is also DEGRADED: "cannot tell" is never "well". An uptime probe
-     * keyed on the HTTP code still sees 200 (the endpoint is serviceable), but a probe keyed on
-     * {@code status} - which the response advertises via {@code monitor.key} - turns red.
+     * One mapping, testable without a Sling model. A missing JobManager or a console FAIL maps to
+     * status DEGRADED and HTTP 503; a console WARN or UNKNOWN maps to DEGRADED with HTTP 200 -
+     * "cannot tell" is never "well". An uptime probe keyed on the HTTP code still sees 200 for
+     * WARN/UNKNOWN (the endpoint is serviceable), but a probe keyed on {@code status} - which the
+     * response advertises via {@code monitor.key} - turns red.
      */
     static String statusFor(boolean jobManagerAvailable, String consoleStatus) {
         if (!jobManagerAvailable || "FAIL".equals(consoleStatus)) {

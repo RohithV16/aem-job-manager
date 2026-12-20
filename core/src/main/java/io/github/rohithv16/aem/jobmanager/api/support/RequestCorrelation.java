@@ -123,9 +123,8 @@ public final class RequestCorrelation {
         int status = response == null ? 0 : response.getStatus();
         String outcome = outcome(status);
         try {
-            // P6-14: the actor is resolved after the chain, when authentication has run. Setting
-            // it at filter entry (order -700, the same rank as Sling's auth filter) captured
-            // "unknown"/"anonymous" on application log lines.
+            // P6-14: the actor is resolved after the chain, when authentication has run. Capturing
+            // it at filter entry produced "unknown"/"anonymous" on application log lines.
             String actor = actor(request);
             MDC.put(MDC_ACTOR, actor);
             MDC.put(MDC_OUTCOME, outcome);
@@ -217,7 +216,7 @@ public final class RequestCorrelation {
     }
 
     /**
-     * One access-log line, as a value. Nine positional strings on a call site invite the actor and
+     * One access-log line, as a value. Nine positional fields on a call site invite the actor and
      * the tier to be swapped without a compile error; a record cannot be read in the wrong order.
      */
     record Access(String requestId, String actor, String operation, String outcome, int status,

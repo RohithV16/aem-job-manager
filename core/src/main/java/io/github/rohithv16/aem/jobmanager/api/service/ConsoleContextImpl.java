@@ -50,7 +50,7 @@ public class ConsoleContextImpl implements ConsoleContext {
     }
 
     /**
-     * M5: whatever the derivation said, a read-only tier narrows it. The capability matrix (and every
+     * Whatever the derivation said, a read-only tier narrows it. The capability matrix (and every
      * job's allowedActions, which derive from it) must agree with the write gate, otherwise the
      * descriptor advertises STOP and the endpoint answers 403 TIER_READ_ONLY.
      */

@@ -23,7 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * F6.4: {@code GET …/api/queue.model.json} — the queue health board.
+ * {@code GET …/api/queue.model.json} — the queue health board.
  *
  * <p>Sorted worst-first (stalled, then the longest drain ETA). Every row states what its SLO
  * measures and whether it had data: {@code NO_DATA} is a distinct state, not a pass.</p>
@@ -69,7 +69,7 @@ public class QueueModel {
             body.put("truncated", board.truncated());
             body.put("queues", board.queues());
             body.put("notes", board.notes());
-            // P6-03: the board is a sampler snapshot, never a request-thread sample. Say how old
+            // The board is a sampler snapshot, never a request-thread sample. Say how old
             // it is so a stale answer cannot be mistaken for a live one.
             body.put("stale", board.stale());
             body.put("ageMs", board.ageMs() < 0 ? null : board.ageMs());

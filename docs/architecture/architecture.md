@@ -1,7 +1,7 @@
 ---
 title: "Architecture"
 description: "How the React console, Sling Models exporters, write servlets and split service users fit together."
-category: "Architecture"
+category: "Architecture and security"
 order: 1
 landing:
   - group: inspect
@@ -78,7 +78,7 @@ model exporters together, services and their implementations together.
 
 | Package | Holds |
 | --- | --- |
-| `…jobmanager.api` | `ApiResources` — the endpoint catalogue, one constant per resource type — and `PhaseLog`, the **published** phase-line writer/parser other bundles compile against |
+| `…jobmanager.api` | `ApiResources` — shared endpoint resource-type constants (list/detail constants live in `JobApiExportModel`) — and `PhaseLog`, the **published** phase-line writer/parser other bundles compile against |
 | `…api.servlet` | every servlet: write endpoints, non-exporter read endpoints (quarantine, views, trigger) and the CSV, Prometheus and attestation exports — bound with `sling.servlet.resourceTypes` |
 | `…api.model` | every Sling Models exporter (`MetaModel`, `JobApiExportModel`, …) — reads |
 | `…api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`, `RequestCorrelationFilter`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy`, `Csv` — shared plumbing and pure statics |
@@ -151,16 +151,17 @@ The full parameter and payload contract is in [api.md](../reference/api.md).
    would refuse; the write path re-evaluates the same policy.
 5. A write sends `POST …/api/action` as `application/json` with a Granite `CSRF-Token` header and a
    body of at most 16 KiB; `RequestGuard` also checks same-origin.
-6. `JobControlServiceImpl` receives the caller's capabilities (effective `writable` is read-only off
-   or a live elevation) and applies `JobActionPolicy.gate` then `decide` per job. With `dryRun` it
-   returns the plan and writes nothing. Otherwise it claims a supplied `requestId` in
-   `ActionRequestStore`, writes an `INTENT` audit record once the policy allows the action, performs
-   the Sling operation, re-reads the job for stop outcomes, writes the outcome row (`STOPPED`,
-   `RETRIED`, `FORBIDDEN`, `ERROR`, ...), and completes the request store with the serialised
-   response. Per-job policy refusals are audited with their outcome and mutate nothing.
+6. `JobControlServiceImpl` receives the caller's capabilities (effective `writable` is true when
+   read-only mode is off or a live elevation is held) and applies `JobActionPolicy.gate` then
+   `decide` per job. With `dryRun` it returns the plan and writes nothing. Otherwise it claims a
+   supplied `requestId` in `ActionRequestStore`, writes an `INTENT` audit record once the policy
+   allows the action, performs the Sling operation, re-reads the job for stop outcomes, writes the
+   outcome row (`STOPPED`, `RETRIED`, `FORBIDDEN`, `ERROR`, ...), and completes the request store
+   with the serialized response. Per-job policy refusals are audited with their outcome and mutate
+   nothing.
 7. A pending stop answers `202`; a replayed `requestId` returns the stored response with `replayed:
    true`.
-8. Every API response is `Cache-Control: no-store, private`; identical list queries are memoised
+8. Every API response is `Cache-Control: no-store, private`; identical list queries are memoized
    in-bundle for `queryCacheSeconds`.
 
 ## Elevation
@@ -171,7 +172,7 @@ CSRF, reason required, optional ticket pattern) records `userId`, `reason`, `tic
 sha256(userId)>`; `userId` is compared on every read, and `DELETE` revokes early (an administrator
 can also target `?user=<id>`). `ElevationExpiryTask` clears lapsed and revoked records on one
 cluster member every five minutes and audits one `EXPIRED` row per lapsed holder. Full detail:
-[access-control.md — Break-glass elevation](../security/access-control.md#break-glass-elevation).
+[break-glass-elevation.md — Break-glass elevation](../security/break-glass-elevation.md).
 
 ## Why reads and writes use different resolvers
 
@@ -253,18 +254,3 @@ buckets older than `auditRetentionDays`, counting any bucket Oak refuses to dele
 can trigger the same purge on demand from the Audit view; the window is floored at
 `auditRetentionDays`.
 
-## Frontend design system
-
-The console is scoped under `.ajm-shell` so it cannot restyle Granite or Coral host pages. The
-tokens are deliberately small: one neutral surface scale, one blue accent, semantic success /
-warning / danger colours, 8 px base radii, 1 px rules, tabular numerals. The table is the primary
-surface; KPI values are segments in one bordered band, not separate floating cards. There are no
-gradients, illustrations or decorative shadows.
-
-Themes are light and dark. Motion follows the OS `prefers-reduced-motion` setting. Routes are
-deep-linkable: `?job=<id>` opens a job, and Back restores the list with its filters and scroll
-position; an unknown id degrades to a recoverable panel. Every surface has an empty state.
-
-The UI mounts on `DOMContentLoaded` (or immediately when the document is already ready) because the
-client library is included in the page `<head>`. `ui.frontend/src/main.tsx` handles that explicitly;
-do not remove the guard.

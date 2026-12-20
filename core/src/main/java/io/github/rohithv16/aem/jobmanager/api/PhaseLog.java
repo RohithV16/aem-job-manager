@@ -46,10 +46,11 @@ import java.util.regex.Pattern;
  * project.</p>
  *
  * <h2>Reading the cards</h2>
- * <p>The console orders cards by number, marks each one COMPLETED / IN_PROGRESS / PENDING from the
- * job's finished step count, and falls back to synthesising {@code Step N of M} cards when a job
- * reports steps but writes no lines. Line length is not capped here, but a progress entry is a
- * single line: newlines are folded into spaces by {@link #line(int, String)}.</p>
+ * <p>The console orders cards by number, marks each one COMPLETED / IN_PROGRESS / PENDING / FAILED
+ * from the job's finished step count and state, and fills uncovered steps up to the clamped step
+ * count with synthesised {@code Step N of M} cards (the step count is clamped to 40; log-derived
+ * cards are not capped). Line length is not capped here, but a progress entry is a single line:
+ * newlines are folded into spaces by {@link #line(int, String)}.</p>
  *
  * @since 1.0.0
  */
@@ -106,7 +107,8 @@ public final class PhaseLog {
         try {
             number = Integer.parseInt(matcher.group(1));
         } catch (NumberFormatException exception) {
-            // Ten digits or more: not a phase number, not an error.
+            // Defensive: the bounded pattern caps the number at 9 digits, so this is unreachable
+            // for a valid match and never surfaces as an error.
             return Optional.empty();
         }
         if (number < 1) {

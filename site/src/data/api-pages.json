@@ -73,7 +73,7 @@
       "relatedConfigKeys": []
     },
     {
-      "sourceHeading": "`GET …/api/explain.model.json` (F7.4)",
+      "sourceHeading": "`GET …/api/explain.model.json`",
       "slug": "explain",
       "title": "Explain a job",
       "sidebarLabel": "Explain",
@@ -125,7 +125,7 @@
       "relatedConfigKeys": ["maxExportRows", "auditRetentionDays"]
     },
     {
-      "sourceHeading": "`GET …/api/attestation.model.json` and `….csv` (F7.4)",
+      "sourceHeading": "`GET …/api/attestation.model.json` and `….csv`",
       "slug": "attestation",
       "title": "Attestation",
       "sidebarLabel": "Attestation",
@@ -164,7 +164,7 @@
       "relatedConfigKeys": ["readOnlyMode", "allowElevation", "elevationTicketPattern"]
     },
     {
-      "sourceHeading": "`GET …/api/quarantine` and `POST …/api/quarantine` (F2.5)",
+      "sourceHeading": "`GET …/api/quarantine` and `POST …/api/quarantine`",
       "slug": "quarantine",
       "title": "Quarantine",
       "sidebarLabel": "Quarantine",
@@ -190,7 +190,7 @@
       "relatedConfigKeys": ["auditRetentionDays", "readOnlyMode"]
     },
     {
-      "sourceHeading": "`…/api/views.json` (Gap #2)",
+      "sourceHeading": "`…/api/views.json`",
       "slug": "views",
       "title": "Saved views",
       "sidebarLabel": "Saved views",
@@ -203,7 +203,7 @@
       "relatedConfigKeys": ["readOnlyMode"]
     },
     {
-      "sourceHeading": "`…/api/trigger.json` (#13)",
+      "sourceHeading": "`…/api/trigger.json`",
       "slug": "trigger",
       "title": "Trigger a job",
       "sidebarLabel": "Trigger a job",
@@ -216,7 +216,7 @@
       "relatedConfigKeys": ["readOnlyMode", "topicPrefixes", "topicMappings"]
     },
     {
-      "sourceHeading": "`GET …/api/metrics.model.json` and `…/api/metrics.prom` (F6.1)",
+      "sourceHeading": "`GET …/api/metrics.model.json` and `…/api/metrics.prom`",
       "slug": "metrics",
       "title": "Metrics",
       "sidebarLabel": "Metrics",
@@ -229,7 +229,7 @@
       "relatedConfigKeys": ["metricsIntervalSeconds"]
     },
     {
-      "sourceHeading": "`GET …/api/queue.model.json` and `…/api/queue.csv` (F6.4)",
+      "sourceHeading": "`GET …/api/queue.model.json` and `…/api/queue.csv`",
       "slug": "queue",
       "title": "Queue health",
       "sidebarLabel": "Queue health",
@@ -242,7 +242,7 @@
       "relatedConfigKeys": ["topicPrefixes", "enableDynamicDiscovery"]
     },
     {
-      "sourceHeading": "`GET …/api/diagnostics.model.json` (F6.5)",
+      "sourceHeading": "`GET …/api/diagnostics.model.json`",
       "slug": "diagnostics",
       "title": "Diagnostics",
       "sidebarLabel": "Diagnostics",
@@ -255,7 +255,7 @@
       "relatedConfigKeys": ["auditSinks", "relayEnabled"]
     },
     {
-      "sourceHeading": "Request id `X-AJM-Request-Id` (F6.2)",
+      "sourceHeading": "Request id `X-AJM-Request-Id`",
       "slug": "request-id",
       "title": "Request ID",
       "sidebarLabel": "Request ID",
@@ -290,7 +290,7 @@
       "methods": [],
       "paths": [],
       "formats": [],
-      "summary": "No-store responses, memoised list queries, auto-refresh rules and stale-row conflicts.",
+      "summary": "No-store responses, memoized list queries, auto-refresh rules and stale-row conflicts.",
       "relatedConfigKeys": ["maxQueryLimit", "enableDynamicDiscovery"]
     }
   ]

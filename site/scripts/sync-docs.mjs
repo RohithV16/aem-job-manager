@@ -19,12 +19,11 @@ const BLOB_BASE = `${REPO_URL}/blob/main`;
 const EDIT_BASE = `${REPO_URL}/edit/main`;
 const SITE_BASE = normalizeBase(process.env.SITE_BASE || '/');
 
-const CATEGORY_ORDER = ['Getting Started', 'Architecture', 'Security', 'Operations', 'Reference', 'Contributing'];
+const CATEGORY_ORDER = ['Start here', 'Configuration and operations', 'Architecture and security', 'Reference', 'Contributing'];
 const CATEGORY_SLUGS = {
-  'Getting Started': 'getting-started',
-  Architecture: 'architecture',
-  Security: 'security',
-  Operations: 'operations',
+  'Start here': 'start-here',
+  'Configuration and operations': 'configuration-and-operations',
+  'Architecture and security': 'architecture-and-security',
   Reference: 'reference',
   Contributing: 'contributing',
 };
@@ -32,7 +31,6 @@ const LANDING_GROUPS = [
   { id: 'inspect', label: 'Inspect', blurb: 'See what is running and why it is stuck.' },
   { id: 'safety', label: 'Act safely', blurb: 'Gated writes, scoped roles, and a read-only default.' },
   { id: 'prove', label: 'Prove what happened', blurb: 'Write-ahead audit and actionable failure notifications.' },
-  { id: 'build', label: 'Build on it', blurb: 'A real HTTP API and an exported Java API.' },
 ];
 
 function normalizeBase(value) {
@@ -484,7 +482,7 @@ for (const page of apiManifest.pages) {
     rawUrl: rawUrl(route),
     title: page.title,
     description: page.summary || '',
-    category: 'API reference',
+    category: 'HTTP API',
     categorySlug: 'reference',
     order: page.order,
     kind: 'api',
@@ -828,7 +826,7 @@ const sidebar = [
     items: normalEntries.filter((e) => e.category === 'Reference').sort((a, b) => a.order - b.order).map((e) => ({ label: e.title, slug: e.id })),
   },
   {
-    label: 'API reference',
+    label: 'HTTP API',
     collapsed: true,
     items: apiGroupsSorted.map((group) => ({
       label: group.label,
@@ -910,12 +908,14 @@ fs.writeFileSync(path.join(publicRoot, 'scripts/api-legacy-redirect.js'), `/* Ge
 })();
 `);
 
-// Raw markdown for every docs route already written above. Add llms.txt / llms-full.txt.
-function rawLinkFor(entry) { return entry.rawUrl; }
+// Raw markdown for every docs route already written above. Add llms.txt / llms-full.txt / robots.txt.
+const siteOrigin = (process.env.SITE_URL || '').trim().replace(/\/+$/, '');
+const absUrl = (p) => (siteOrigin ? `${siteOrigin}${p}` : p);
+function rawLinkFor(entry) { return absUrl(entry.rawUrl); }
 const llmsLines = ['# AEM Job Manager', '', '> An operations console for Apache Sling jobs on AEM as a Cloud Service: inspect, stop, retry, requeue and audit without SSH, JMX or the Felix console.', '', 'Every link below points to clean Markdown generated from the canonical repository docs.', ''];
-const categoryForLlms = [...CATEGORY_ORDER, 'API reference', 'Changelog'];
+const categoryForLlms = [...CATEGORY_ORDER, 'HTTP API', 'Changelog'];
 for (const category of categoryForLlms) {
-  const entries = category === 'API reference'
+  const entries = category === 'HTTP API'
     ? [apiOverviewEntry, ...apiEntries]
     : category === 'Changelog'
       ? [changelogEntry]
@@ -925,8 +925,11 @@ for (const category of categoryForLlms) {
   for (const e of entries) llmsLines.push(`- [${e.title}](${rawLinkFor(e)}): ${e.description}`);
   llmsLines.push('');
 }
-llmsLines.push('## Optional', '', `- [Full documentation corpus](${withBase('llms-full.txt')}): every public guide and split API page in one plain-text file.`, '');
+llmsLines.push('## Optional', '', `- [Full documentation corpus](${absUrl(withBase('llms-full.txt'))}): every public guide and split API page in one plain-text file.`, '');
 fs.writeFileSync(path.join(publicRoot, 'llms.txt'), llmsLines.join('\n'));
+
+const sitemapUrl = `${siteOrigin || 'http://localhost:4321'}${withBase('sitemap-index.xml')}`;
+fs.writeFileSync(path.join(publicRoot, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${sitemapUrl}\n`);
 
 const fullParts = ['# AEM Job Manager — full documentation corpus', '', 'Generated from the canonical repository docs and CHANGELOG. API pages are split per resource.', ''];
 const fullOrder = ['index', ...normalEntries.map((e) => e.route), 'reference/api', ...apiEntries.map((e) => e.route), 'changelog'];

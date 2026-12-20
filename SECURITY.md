@@ -89,7 +89,7 @@ the stock AEMaaCS filter set allows exactly that shape
 (`/0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }`). A dispatcher
 that is not told otherwise will serve job data, topic names, KPI counters and the audit trail
 through the CDN. Copy `docs/dispatcher/ajm_filters.any` into your dispatcher configuration and
-include it **before** `default_filters.any`; the fragment denies `/apps/aem-job-manager/**`, the
+include it **after** `default_filters.any` (Dispatcher uses last-match-wins); the fragment denies `/apps/aem-job-manager/**`, the
 `/apps/**/jcr:content/api/**` JSON-export shape and the legacy `/content` paths. It is not part of
 the AEM content package and is not a Maven module: customers copy the fragment into their own
 dispatcher configuration. See [docs/dispatcher/README.md](docs/dispatcher/README.md).

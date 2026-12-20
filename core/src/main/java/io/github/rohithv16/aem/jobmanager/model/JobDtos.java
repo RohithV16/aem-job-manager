@@ -48,24 +48,24 @@ public final class JobDtos {
                       // reason codes instead of inferring intent from a boolean.
                       List<String> allowedActions,
                       Map<String, String> blockedReasons,
-                      // F2.1 requeue lineage. All four are absent unless this job is a clone.
+                      // Requeue lineage. All four are absent unless this job is a clone.
                       String requeuedFrom,
                       String requeuedAt,
                       String requeuedBy,
                       String rootJobId,
-                      // F2.2 why-not-running. createdInstance/targetInstance are Sling's own
+                      // Why-not-running. createdInstance/targetInstance are Sling's own
                       // placement facts; queueState explains what the queue is doing.
                       String createdInstance,
                       String targetInstance,
                       QueueState queueState,
-                      // F2.1 reverse link: the clone this job produced, when one exists.
+                      // Reverse link: the clone this job produced, when one exists.
                       String requeuedAs,
-                      // F5.6 ownership annotation (never a gate): the site that owns the topic, the
+                      // Ownership annotation (never a gate): the site that owns the topic, the
                       // owner, and whether the job has outlived that owner's SLA.
                       String site,
                       String owner,
                       boolean slaBreached,
-                      // T8.2: the executing instance is no longer in the heartbeat registry. An
+                      // The executing instance is no longer in the heartbeat registry. An
                       // observation, never an action - Sling reassigns the job, the console says so.
                       boolean orphaned) {
     }
@@ -98,7 +98,7 @@ public final class JobDtos {
     /**
      * @param nextCursor      deprecated integer offset, always null now. Kept because removing a
      *                        field would break an old client; new clients use {@code nextCursorToken}.
-     * @param nextCursorToken F2.3 opaque keyset cursor (base64 of sort key + job id + asOf).
+     * @param nextCursorToken opaque keyset cursor (base64 of sort key + job id + asOf).
      * @param cursorExpired   the supplied cursor was minted for a different filter/sort (or its
      *                        sort key is no longer in the scan), so this page starts at the top.
      * @param windowSize      the number of jobs actually pulled from Sling before in-memory filters,
@@ -116,7 +116,7 @@ public final class JobDtos {
                                // elevation makes writes possible, so the flags above and this value
                                // are what every write path must consult - never readOnlyMode alone.
                                boolean writable,
-                               // Phase 7 (Gap #3): the topic prefixes this caller may act on.
+                               // The topic prefixes this caller may act on.
                                // null = unrestricted (nothing configured, or an administrator);
                                // an empty list = scoped to nothing, which denies rather than widens.
                                List<String> topicPrefixes) {
@@ -147,7 +147,7 @@ public final class JobDtos {
                                List<String> validStates,
                                Capabilities capabilities,
                                String generatedAt,
-                               // F2.4: when group=fingerprint, one row per distinct failure and
+                               // When group=fingerprint, one row per distinct failure and
                                // jobs[] holds only the sample job of each issue.
                                List<Issue> issues,
                                String group,
@@ -221,10 +221,10 @@ public final class JobDtos {
     /**
      * One audit row.
      *
-     * @param authenticatedAs F7.5: the principal the credential belongs to. Equal to
+     * @param authenticatedAs the principal the credential belongs to. Equal to
      *                        {@code effectiveUser} for an ordinary request; different when a
-     *                        principal is impersonating.
-     * @param effectiveUser   F7.5: the repository user the resolver ran as (the identity whose
+     *                        named impersonator claim identifies another principal.
+     * @param effectiveUser   the repository user the resolver ran as (the identity whose
      *                        permissions applied).
      */
     public record AuditRecord(String id, long created, String action, String actor, String role,
@@ -286,7 +286,7 @@ public final class JobDtos {
                                 // say "stop requested" and not "stopped".
                                 boolean pending) {
 
-        /** Backwards-compatible shape for the pre-F1.3 eight-field outcome. */
+        /** Backwards-compatible shape for the earlier eight-field outcome. */
         public ActionOutcome(String jobId, String action, String outcome, String message,
                              String newJobId, boolean verified, boolean auditRecorded, String reason) {
             this(jobId, action, outcome, message, newJobId, verified, auditRecorded, reason,
@@ -314,7 +314,7 @@ public final class JobDtos {
     public record ActionResponse(List<ActionOutcome> results, boolean success, String message,
                                  ActionSummary summary, boolean replayed) {
 
-        /** Backwards-compatible shape for the pre-F1.5 envelope. */
+        /** Backwards-compatible shape for the earlier envelope. */
         public ActionResponse(List<ActionOutcome> results, boolean success, String message) {
             this(results, success, message, null, false);
         }
@@ -325,7 +325,7 @@ public final class JobDtos {
     }
 
     /**
-     * A quarantined failure (F2.5). The payload is bounded at capture time, so what is here is what
+     * A quarantined failure. The payload is bounded at capture time, so what is here is what
      * was kept: {@code propertiesOmitted} and the truncated strings are the honest record.
      */
     public record QuarantineRecord(String id,
@@ -388,14 +388,14 @@ public final class JobDtos {
         }
     }
 
-    /** What a redaction changed, and what it could not reach (F7.3). */
+    /** What a redaction changed, and what it could not reach. */
     public record RedactionResult(String id, String actor, String reason,
                                   List<String> clearedFields, boolean alreadyRedacted,
                                   boolean versioned, String versioningDetail,
                                   String irreversibilityCaveat, String redactedAt) {
     }
 
-    /** What a redrive produced, so the caller can link to the new job (F2.5). */
+    /** What a redrive produced, so the caller can link to the new job. */
     public record RedriveResponse(String quarantineId, String jobId, String topic, String outcome,
                                   String message) {
     }

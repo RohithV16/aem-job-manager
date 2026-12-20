@@ -1,7 +1,7 @@
 ---
 title: "Modules and deployment"
 description: "Which modules ship inside the all package and which are build-time only."
-category: "Architecture"
+category: "Architecture and security"
 order: 2
 ---
 # Modules and deployment

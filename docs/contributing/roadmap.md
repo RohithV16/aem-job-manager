@@ -1,12 +1,12 @@
 ---
 title: "Roadmap ideas"
-description: "Idea catalogue and remaining backlog; nothing here is a commitment."
+description: "Idea catalog and remaining backlog; nothing here is a commitment."
 category: "Contributing"
-order: 4
+order: 6
 ---
 # Roadmap ideas
 
-An idea catalogue, not a commitment. Shipped work is recorded in `CHANGELOG.md` and the guides;
+An idea catalog, not a commitment. Shipped work is recorded in `CHANGELOG.md` and the guides;
 everything below is unimplemented backlog, grouped by theme, one entry each.
 
 ## Job control
@@ -52,7 +52,7 @@ everything below is unimplemented backlog, grouped by theme, one entry each.
 
 - **Triage lane** — a default "what is broken now" surface (failed, retries exhausted, stalled,
   queued past a threshold) above the full table.
-- **i18n and white-labelling** — externalised strings and configurable product naming.
+- **i18n and white-labeling** — externalized strings and configurable product naming.
 
 ## Business value and operational scale
 
@@ -60,7 +60,7 @@ everything below is unimplemented backlog, grouped by theme, one entry each.
 - **Incident packet and digest** — one-click evidence bundle for an incident and a scheduled
   incident summary delivered through the existing notification relay.
 - **Load and soak profile** — a seeded large-job fixture and a repeatable performance baseline.
-- **Containerised SDK end-to-end suite** — Playwright against a real AEM SDK in CI, complementing
+- **Containerized SDK end-to-end suite** — Playwright against a real AEM SDK in CI, complementing
   the hermetic mock suite.
 
 ## Rules every idea must respect

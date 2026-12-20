@@ -23,7 +23,7 @@ public interface ConsoleContext {
     JobDtos.Capabilities capabilities(ResourceResolver resolver);
 
     /**
-     * F7.4: the matrix for a <em>named</em> user, through the same tier clamp a live request runs.
+     * The matrix for a <em>named</em> user, through the same tier clamp a live request runs.
      *
      * <p>The explainer derives another operator's answer from {@code RoleResolver} rather than from
      * their request, so it must not reach past this holder: the write gate
@@ -36,11 +36,11 @@ public interface ConsoleContext {
 
     JobManagerSettings settings();
 
-    /** The live break-glass grant, if any, so audit metadata can name it (H3). */
+    /** The live break-glass grant, if any, so audit metadata can name it. */
     ElevationService elevation();
 
     /**
-     * F5.4: the tier gate every write runs before it resolves a job. A publish instance (or the
+     * The tier gate every write runs before it resolves a job. A publish instance (or the
      * diagnostic publish override) is read-only regardless of what the OSGi configuration says,
      * so no write can be attempted on an instance that must not perform it.
      */
@@ -49,6 +49,6 @@ public interface ConsoleContext {
     /** The tier name the console is actually running as, for the descriptor and audit rows. */
     String tierName();
 
-    /** F5.3: the environment stamp every audit row carries. */
+    /** The environment stamp every audit row carries. */
     EnvironmentIdentity.Identity environment();
 }

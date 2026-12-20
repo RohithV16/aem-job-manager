@@ -3,11 +3,6 @@ title: "Library consumers"
 description: "How another bundle depends on aem-job-manager.core from Maven Central and uses the exported PhaseLog API."
 category: "Reference"
 order: 2
-landing:
-  - group: build
-    order: 2
-    title: "Exported for other bundles"
-    blurb: "Depend on aem-job-manager.core from Maven Central and compile against the published PhaseLog API."
 ---
 # Library consumers
 
@@ -36,7 +31,7 @@ constraints (on `model` and `org.osgi.framework` where applicable).
 | Package | Classes | What it holds |
 | --- | --- | --- |
 | `…jobmanager.api` | 2 | `PhaseLog` (the progress-log contract) and `ApiResources` (the resource-type constants) |
-| `…jobmanager.model` | 1 | `JobDtos` — every nested record the API serialises |
+| `…jobmanager.model` | 1 | `JobDtos` — every nested record the API serializes |
 | `…jobmanager.audit` | 11 | `AuditService`, its append-only JCR store, retention, sinks and supporting records |
 | `…jobmanager.config` | 4 | `InstanceId`, `JobManagerConfig` (the OSGi configuration interface), `JobManagerSettings`, `AemRepositoryPaths` |
 | `…jobmanager.security` | 5 | `Identity`, `Role`, `RoleResolver`, `ElevationService`, `TopicPolicy` |
@@ -67,7 +62,7 @@ it here and in `CHANGELOG.md` first.
 
 **Not exported — invisible at compile time:** `…jobmanager.util`,
 `…jobmanager.relay`, `…jobmanager.api.model`, `…jobmanager.api.servlet`,
-`…jobmanager.api.support`, `…jobmanager.api.service`. Reach behaviour through the HTTP API
+`…jobmanager.api.support`, `…jobmanager.api.service`. Reach behavior through the HTTP API
 ([api.md](./api.md)) or the exported service interfaces registered in OSGi.
 
 ## Depending on it
@@ -93,16 +88,18 @@ resolver wires your class against your copy while AEM wires its servlets against
 `PhaseLog` classes, one of which never sees the other's changes. `provided` also keeps the jar out of
 your content package.
 
-bnd generates the import from the package version (no `Import-Package` is written by hand): a
-1.0.x package yields `io.github.rohithv16.aem.jobmanager.api;version="[1.0,2)"`, and a 1.1.x
-package yields `[1.1,2)`. Either range accepts later 1.x releases but not 2.0. If you override the
-default consumer policy, keep the range explicit.
+bnd generates the import from the package version (no `Import-Package` is written by hand in your
+bundle): a 1.0.x package yields `io.github.rohithv16.aem.jobmanager.api;version="[1.0,2)"`, and a
+1.1.x package yields `[1.1,2)`. Either range accepts later 1.x releases but not 2.0. If you override
+the default consumer policy for your own bundle, keep an explicit compatible range instead of an
+unbounded import.
 
 ## Worked example: a JobExecutor with phase lines
 
 New job code should implement Sling's `JobExecutor`: its `process(Job, JobExecutionContext)` receives
 the execution context that owns progress and log calls. `PhaseLog.line` produces the string
-`JobExecutionContext.log` must receive; `PhaseLog.parse` applies the console's own rules.
+`JobExecutionContext.log` must receive. A producer does not need to parse its own line — write it and
+let the console parse it:
 
 ```java
 import io.github.rohithv16.aem.jobmanager.api.PhaseLog;
@@ -119,33 +116,58 @@ public final class ImportExecutor implements JobExecutor {
 
     @Override
     public JobExecutionResult process(Job job, JobExecutionContext context) {
-        context.initProgress(4, 0);
-        String line = PhaseLog.line(2, "PROCESSING — loading 42 records\r\ninto the delta");
-        context.log(line);                       // the only writer; see phase-log-format.md
+        context.initProgress(2, 0);
+        context.log(PhaseLog.line(1, "PROCESSING — loading 42 records\r\ninto the delta"));
         context.incrementProgressCount(1);
-
-        // The console parses the same line with PhaseLog.parse:
-        PhaseLog.Parsed parsed = PhaseLog.parse(line).orElseThrow();
-        if (parsed.text().isBlank()) {
-            return context.result().message("Import stage needs a detail").failed();
-        }
+        context.log(PhaseLog.line(2, "FINALIZING — refreshing indexes"));
+        context.incrementProgressCount(1);
         return context.result().message("Imported 42 records").succeeded();
     }
 }
 ```
 
+A consumer that already has a raw progress log line (for example, when rendering a log export) can
+parse it with the same implementation the console uses:
+
+```java
+String rawLine = "Phase 2 - loading the delta";
+PhaseLog.parse(rawLine).ifPresent(parsed ->
+        System.out.println(parsed.number() + ": " + parsed.text()));
+```
+
 Facts that code depends on, verified in `PhaseLogTest`:
 
-* `line(number, text)` throws `IllegalArgumentException` for `number < 1`, folds `\r\n`, `\r` and `\n`
-  into single spaces, and returns `Phase <n>` with no separator when the text is empty.
+* `line(number, text)` throws `IllegalArgumentException` for `number < 1`, folds `\r\n`, `\r` and
+  `\n` into single spaces, and returns `Phase <n>` with no separator when the text is empty.
 * `parse` returns `Optional.empty()` for a non-matching line, a `Phase 0` line and a ten-digit number
   — not an exception.
-* `Parsed.line()` is the trimmed input; unlike `line(number, text)`, `parse` does not fold internal
-  newlines.
+* `Parsed.line()` is the trimmed input; `Parsed.text()` is the detail after the separator. Unlike
+  `line(number, text)`, `parse` does not fold internal newlines.
 
-`JobExecutionContext.log(String, Object...)` is present in Sling Event 4.x and absent from the AEM 6.5
-uber-jar. If your bundle must compile against both, reach it reflectively —
-[phase-log-format.md](../architecture/phase-log-format.md) has the bridge.
+## AEM 6.5 uber-jar compatibility
+
+`JobExecutionContext.log(String, Object...)` is present in **Sling Event 4.x** but absent from the
+**AEM 6.5 uber-jar** (`com.adobe.aem:uber-jar:6.5.x`), which only exposes `initProgress`,
+`incrementProgressCount`, `isStopped` and `result`. A bundle that compiles against the uber-jar can
+either compile against the Sling Event API (`org.apache.sling:org.apache.sling.event`, `provided`)
+or reach the method reflectively:
+
+```java
+private static final Method LOG = findLog();   // JobExecutionContext.class.getMethod("log", String.class, Object[].class)
+
+static void write(JobExecutionContext context, String line) {
+    if (LOG == null) {
+        return;                       // an older job API: the job still runs, without a job log
+    }
+    try {
+        LOG.invoke(context, line, new Object[0]);
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+        // a job log is diagnostic; never fail the job it describes
+    }
+}
+```
+
+Whichever route you take, keep the fallback: on an instance without the method the job must still run.
 
 ## OSGi facts
 
@@ -154,16 +176,14 @@ What `core/pom.xml` configures:
 | Setting | Value | Effect |
 | --- | --- | --- |
 | `Bundle-SymbolicName` | `io.github.rohithv16.aem-job-manager.core` | BSN differs from the Maven artifactId (`aem-job-manager.core`) — match on the BSN in the Felix console |
-| `-noextraheaders: true` | — | Omits informational headers for byte-stable rebuilds |
-| `-snapshot: SNAPSHOT` | — | A `-SNAPSHOT` build carries the qualifier in `Bundle-Version` |
-| `ModelsScannerPlugin` | `org.apache.sling.bnd.models:1.0.0` | Emits `Sling-Model-Classes` from `@Model` annotations |
 | `Export-Package` | the six packages above | No wildcard: a new package is unexported until listed |
-| `Import-Package` | computed by bnd | Do not add ranges by hand |
-| `maven-source-plugin` / `maven-javadoc-plugin` | declared in `core/pom.xml`; `-Prelease` binds both to `package` | Central requires both next to the jar |
+| `Import-Package` | computed by bnd from package versions | Do not hand-edit `core/pom.xml` to add it; your own bundle's policy is separate |
 | `aem-sdk-api` | `2026.3.25194.20260330T181734Z-260300`, `provided` | Your bundle needs the same SDK on its classpath |
 
 The manifest also declares OSGi service capabilities (`Provide-Capability`, `Require-Capability`) for
-the SCR-registered services and their collaborators.
+the SCR-registered services and their collaborators. Build-time details (`-noextraheaders`,
+`-snapshot`, the model scanner plugin and source/javadoc plugins) live in `core/pom.xml` and the
+[extending reference](../contributing/extending/reference.md).
 
 ## Compatibility matrix
 
@@ -185,5 +205,6 @@ the SCR-registered services and their collaborators.
 * **Address endpoints by `ApiResources` constants, not string literals.**
 * **Reach services through OSGi, not through implementation classes.**
 * **Do not read the audit or job DTOs as a stability contract.** Parse defensively if you must.
-* **Keep your own bundle's `Import-Package` policy.** Pin `io.github.rohithv16.aem.jobmanager.api` to
-  `[1.0,2)` so a 2.0 fails at resolve time.
+* **Keep your own bundle's `Import-Package` policy explicit.** Let bnd derive the range from the
+  package version, or pin a compatible range such as `[1.1,2)` so a 2.0 fails at resolve time
+  instead of being silently accepted.

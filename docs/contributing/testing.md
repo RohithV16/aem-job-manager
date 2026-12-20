@@ -2,7 +2,7 @@
 title: "Testing"
 description: "Which test layer proves what and how the Java, frontend and Playwright harnesses are wired."
 category: "Contributing"
-order: 2
+order: 9
 ---
 # Testing
 
@@ -12,9 +12,9 @@ the Maven and frontend builds locally.
 
 | Layer | Lives in | Proves |
 | --- | --- | --- |
-| Plain JUnit 5 | `core/src/test/java` (82 classes) | Pure logic: parsing, mapping, policy decisions, cursors, formatting |
-| JUnit + wcm.io AEM Mocks | `core/src/test/java` (17 classes) | Sling Models exporters and servlets resolve by **resource type**, and the response envelope/status is what the browser keys on |
-| Vitest + Testing Library | `ui.frontend/src/test` (52 test files) | Component rendering, hooks, and every `src/lib/*` module |
+| Plain JUnit 5 | `core/src/test/java` | Pure logic: parsing, mapping, policy decisions, cursors, formatting |
+| JUnit + wcm.io AEM Mocks | `core/src/test/java` | Sling Models exporters and servlets resolve by **resource type**, and the response envelope/status is what the browser keys on |
+| Vitest + Testing Library | `ui.frontend/src/test` | Component rendering, hooks, and every `src/lib/*` module |
 | Playwright `mock` (hermetic) | `ui.frontend/e2e/mock` | Console flows, axe, responsive and visual specs against `src/api/mock.ts` through Vite with `?mock=1` — runs in CI |
 | Playwright `normal`/`visual`/`api`/`webkit` (live) | `ui.frontend/e2e` | Console flows, axe scans, request specs, WebKit, committed screenshot baselines against a real AEM instance (local SDK) |
 
@@ -122,41 +122,6 @@ an expiry in the javadoc above the class — `QuarantineMechanismTest` is the re
 release gate prints the quarantined tests (`scripts/quarantine-list.sh`); the listing is not a gate.
 Promotion rule: green in the quarantine run for 10 consecutive days, then drop the tag.
 
-## Coverage
-
-Two ratchets; both floors are measured values rounded down and fail on regression, not aspiration.
-
-### Java — JaCoCo, bound to `package`
-
-`core/pom.xml`, execution `coverage-ratchet`, scoped to `service/**` and `util/**` only:
-
-| Counter | Floor |
-| --- | --- |
-| `INSTRUCTION` | `0.95` |
-| `BRANCH` | `0.84` |
-
-The whole-bundle instruction ratio is lower because the exporters, servlets and models are not in the
-gate's `includes`. It is bound to `package`, not `verify`, because Cloud Manager runs `package`.
-
-### Frontend — Vitest thresholds
-
-`ui.frontend/vitest.config.ts`, provider `v8`, `reportsDirectory: 'coverage'`, excluding
-`src/test/**`, `*.test.*`, `src/main.tsx` and `src/api/mock.ts`:
-
-```ts
-thresholds: { lines: 98, branches: 90, functions: 96, statements: 96 }
-```
-
-The branches figure is the tight one: cover the false arm of a guard and the `catch` of a `try`
-before chasing uncovered lines.
-
-### Why `lcov` must stay in the reporter list
-
-`vitest.config.ts` emits `['text', 'json-summary', 'html', 'lcov']`. `lcov` is what the Sonar scripts
-feed to the server; `scripts/sonar.sh` refuses to run without `ui.frontend/coverage/lcov.info` (and
-`core/target/site/jacoco/jacoco.xml`), and passes both as absolute paths because Sonar treats this
-repository as multi-module and would otherwise resolve them relative to each module.
-
 ## The frontend suite
 
 `ui.frontend/src/test/setup.ts` is one line: `import '@testing-library/jest-dom/vitest';`.
@@ -173,8 +138,8 @@ exists because four suites used to carry four copies of `capabilities` and two c
 `src/test/apiClientMock.ts` exports `apiClientMock(options)` with every client function stubbed by
 `vi.fn()`. `vi.mock` factories are **hoisted above the imports**, so the factory has to
 `await import(...)` the shared module itself; writing the factory synchronously fails with an
-uninitialised binding. Mock at the client boundary, never at the hook boundary: `hooks.test.tsx` and
-the page suites keep the real TanStack Query cache, so what the test proves is the query behaviour
+uninitialized binding. Mock at the client boundary, never at the hook boundary: `hooks.test.tsx` and
+the page suites keep the real TanStack Query cache, so what the test proves is the query behavior
 (polling, invalidation, cursor reset) and not a stub of it.
 
 ### Rendering pattern
@@ -215,13 +180,40 @@ green test that ran nothing. Visual snapshots use `maxDiffPixelRatio: 0.002` and
 freeze animations/caret, and are OS-suffixed (`-visual-darwin.png` / `-linux.png`) — regenerate on
 each platform.
 
-### Clientlib freshness
+## Coverage
 
-The generated clientlib (`js/`, `css/`, `js.txt`, `css.txt` under
-`ui.apps/.../clientlibs/jobmanager-dashboard`) is gitignored and rebuilt on every Maven build:
-`ui.frontend` runs the frontend build, which writes the bundle through
-`ui.frontend/scripts/publish-clientlib.mjs` before `ui.apps` is packaged. Only the hand-written
-`.content.xml` is tracked, so there is no committed copy that can go stale.
+Two ratchets; both floors are measured values rounded down and fail on regression, not aspiration.
+
+### Java — JaCoCo, bound to `package`
+
+`core/pom.xml`, execution `coverage-ratchet`, scoped to `service/**` and `util/**` only:
+
+| Counter | Floor |
+| --- | --- |
+| `INSTRUCTION` | `0.95` |
+| `BRANCH` | `0.84` |
+
+The whole-bundle instruction ratio is lower because the exporters, servlets and models are not in the
+gate's `includes`. It is bound to `package`, not `verify`, because Cloud Manager runs `package`.
+
+### Frontend — Vitest thresholds
+
+`ui.frontend/vitest.config.ts`, provider `v8`, `reportsDirectory: 'coverage'`, excluding
+`src/test/**`, `*.test.*`, `src/main.tsx` and `src/api/mock.ts`:
+
+```ts
+thresholds: { lines: 98, branches: 90, functions: 96, statements: 96 }
+```
+
+The branches figure is the tight one: cover the false arm of a guard and the `catch` of a `try`
+before chasing uncovered lines.
+
+### Why `lcov` must stay in the reporter list
+
+`vitest.config.ts` emits `['text', 'json-summary', 'html', 'lcov']`. `lcov` is what the Sonar scripts
+feed to the server; `scripts/sonar.sh` refuses to run without `ui.frontend/coverage/lcov.info` (and
+`core/target/site/jacoco/jacoco.xml`), and passes both as absolute paths because Sonar treats this
+repository as multi-module and would otherwise resolve them relative to each module.
 
 ## The DTO contract loop
 

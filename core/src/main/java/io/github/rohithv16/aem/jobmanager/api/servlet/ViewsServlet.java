@@ -33,10 +33,10 @@ import java.util.Map;
  * </pre>
  *
  * <p>Shared views are curated by administrators: any viewer may use one, but only an
- * administrator (the {@code canViewAudit} signal, or the admin role) may create, replace or
- * remove one, and every write is audited INTENT-first through the one
- * {@link ApiSupport#recordAudit} path. {@code filters} is the serialised filter object the address bar
- * uses, capped at {@link SharedViewStore#MAX_FILTERS_LENGTH} characters.
+ * administrator ({@link ApiSupport#isAdmin}) may create, replace or remove one, and every write is
+ * audited INTENT-first through the one {@link ApiSupport#recordAudit} path. {@code filters} is the
+ * serialised filter object the address bar uses, capped at
+ * {@link SharedViewStore#MAX_FILTERS_LENGTH} characters.
  * </p>
  */
 @Component(service = Servlet.class, property = {
@@ -188,11 +188,11 @@ public class ViewsServlet extends ApiServlet {
     }
 
     /**
-     * Creating, replacing or removing a shared view is an administrator action — the same signal
-     * the console uses everywhere else (`canViewAudit`, or the admin role), never an action flag
-     * such as `canStop`, which is false whenever that unrelated action is switched off. Everyone
-     * may still read and apply shared views (doGet), so the triage presets stay available to the
-     * whole team while the set itself is curated in one place.
+     * Creating, replacing or removing a shared view is an administrator action — the admin role
+     * ({@link ApiSupport#isAdmin}), never an action flag such as `canStop`, which is false whenever
+     * that unrelated action is switched off. Everyone may still read and apply shared views
+     * (doGet), so the triage presets stay available to the whole team while the set itself is
+     * curated in one place.
      */
     private static void requireAdmin(JobDtos.Capabilities capabilities) {
         if (!io.github.rohithv16.aem.jobmanager.api.support.ApiSupport.isAdmin(capabilities)) {

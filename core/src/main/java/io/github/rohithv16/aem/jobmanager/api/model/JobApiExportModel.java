@@ -34,9 +34,10 @@ import java.util.Set;
  * </pre>
  *
  * <p>This is the same pattern as the M&amp;G jobs dashboard: the read model is a request-scoped
- * Jackson exporter, not a path-bound servlet. Every read endpoint is an exporter on the same
- * {@code jcr:content/api} tree; only the three write endpoints and the CSV export are servlets, and
- * those are bound to the resource type rather than to a path.</p>
+ * Jackson exporter, not a path-bound servlet. Every {@code .model.json} read endpoint is an
+ * exporter on the same {@code jcr:content/api} tree; the remaining endpoints (writes, exports and
+ * the quarantine, views, trigger and attestation resources) are servlets bound to the resource type
+ * rather than to a path.</p>
  */
 @Model(
         adaptables = SlingHttpServletRequest.class,
@@ -78,9 +79,9 @@ public class JobApiExportModel {
         // One helper, one directive: the list/detail exporter and the servlets must not disagree.
         ApiSupport.noStore(response);
         try {
-            // requireView, not capabilities(): it enforces the IMS org binding and the role gate in
-            // one place. Calling the role resolver directly here silently skipped the IMS binding,
-            // so a denied IMS org still received the full job list from this endpoint.
+            // requireView, not context.capabilities(): it enforces the authenticated session, the
+            // console role gate (canView), the rate limit and the impersonation write guard in one
+            // place. Reading capabilities directly would skip those request-level guards.
             JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
             long started = System.currentTimeMillis();
             boolean detail = RESOURCE_TYPE_DETAIL.equals(request.getResource().getResourceType())
@@ -166,7 +167,7 @@ public class JobApiExportModel {
                 effectiveLimit, cursor, sort, order, includeDetails, group, fingerprint);
     }
 
-    /** M1: null when the caller did not send the parameter, so the server default can apply. */
+    /** Null when the caller did not send the parameter, so the server default can apply. */
     private Integer optionalInt(String name) {
         String value = request.getParameter(name);
         if (value == null || value.isBlank()) {

@@ -27,9 +27,9 @@ import java.util.Set;
  * <p>Role checks run on the request resolver, never on the service resolver, so an operator
  * cannot inherit the bundle's service-user privileges.</p>
  *
- * <p>F7.4 adds two read-only forms: {@link #capabilitiesFor} (what a <em>named</em> user would get,
- * used by the explainer and the attestation export) and {@link #groupPaths} (the membership path that
- * grants a role, so the explainer can name it instead of guessing).</p>
+ * <p>Two read-only forms support the explainer and attestation export: {@link #capabilitiesFor}
+ * (what a <em>named</em> user would get) and {@link #groupPaths} (the membership path that grants a
+ * role, so the explainer can name it instead of guessing).</p>
  */
 @Component(service = RoleResolver.class, immediate = true)
 public class RoleResolver {
@@ -43,13 +43,13 @@ public class RoleResolver {
     @Reference
     private ElevationService elevation;
 
-    /** Phase 7 (Gap #3): turns the configured prefix → groups rules into this caller's scope. */
+    /** Turns the configured prefix → groups rules into this caller's scope. */
     @Reference
     private TopicPolicy topicPolicy;
 
     /**
-     * Optional so a harness (and an instance whose service mapping is broken) still resolves the
-     * roles a user's own session can see. Only used for membership lookups.
+     * Used only for membership lookups; a harness may leave it unset. The caller's own session
+     * remains the primary resolver.
      */
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -61,7 +61,7 @@ public class RoleResolver {
         return roleOf(resolver, resolver.getUserID());
     }
 
-    /** F7.4: the role a specific user would resolve to, read through {@code resolver}. */
+    /** The role a specific user would resolve to, read through {@code resolver}. */
     public Role roleOf(ResourceResolver resolver, String userId) {
         if (resolver == null || userId == null || userId.isBlank() || ANONYMOUS.equals(userId)) {
             return Role.NONE;
@@ -159,7 +159,7 @@ public class RoleResolver {
         return capabilitiesFor(resolver, resolver == null ? null : resolver.getUserID());
     }
 
-    /** F7.4: the capability matrix for a named user. Same derivation as the live request path. */
+    /** The capability matrix for a named user. Same derivation as the live request path. */
     public JobDtos.Capabilities capabilitiesFor(ResourceResolver resolver, String userId) {
         Role role = roleOf(resolver, userId);
         if (role == Role.NONE) {
@@ -189,7 +189,7 @@ public class RoleResolver {
     }
 
     /**
-     * Phase 7 (Gap #3): the topic scope this caller carries, or null when unrestricted.
+     * The topic scope this caller carries, or null when unrestricted.
      *
      * <p>The group lookup is skipped entirely when no rules are configured or the caller is an
      * administrator - the two cases that keep the global behaviour. When rules <em>are</em>
@@ -284,7 +284,7 @@ public class RoleResolver {
     }
 
     /**
-     * F7.4: the membership paths that lead from {@code userId} to each configured group.
+     * The membership paths that lead from {@code userId} to each configured group.
      *
      * <p>Breadth-first from the user's direct groups, so the reported path is the shortest one and
      * every intermediate group is named. An empty map means no configured group is reachable - the

@@ -43,17 +43,18 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * F6.5: {@code GET …/api/diagnostics.model.json} — the console explaining itself.
+ * {@code GET …/api/diagnostics.model.json} — the console explaining itself.
  *
- * <p>Administrator only. Every value is passed through the same redactor the job detail uses
- * ({@link JobMapper#redactText}) and the OSGi configuration is never dumped: only an explicit,
- * non-secret allowlist of effective settings is emitted, and the list of emitted keys is part of the
- * response so an operator can see exactly what was disclosed. Credential-bearing settings (Slack and
- * Teams webhook URLs, notification recipient addresses) are not in the allowlist at all - the health
- * rows report presence only.</p>
+ * <p>Administrator only. User identifiers, group identifiers and check detail/fix text are passed
+ * through the same redactor the job detail uses ({@link JobMapper#redactText}) and the OSGi
+ * configuration is never dumped: only an explicit, non-secret allowlist of effective settings is
+ * emitted, and the list of emitted keys is part of the response so an operator can see exactly
+ * what was disclosed. Credential-bearing settings (Slack and Teams webhook URLs, notification
+ * recipient addresses) are not in the allowlist at all - the health rows report presence only.</p>
  *
- * <p>The audit write probe creates one transient node under the audit root, deletes it in the same
- * session, commits, and verifies it is gone. A failure reverts, so a probe never leaves residue.</p>
+ * <p>The audit write probe checks the resolved audit service user's JCR permissions with
+ * {@code session.hasPermission} ({@code ADD_NODE} on a child of the audit root, {@code SET_PROPERTY}
+ * on the root); it writes nothing and reports {@code residue: null}.</p>
  */
 @Model(adaptables = SlingHttpServletRequest.class, resourceType = ApiResources.DIAGNOSTICS)
 @Exporter(name = "jackson", extensions = "json")
@@ -240,7 +241,7 @@ public class DiagnosticsModel {
                                             List<Map<String, Object>> checks,
                                             Map<String, OpenedResolver> opened) {
         Map<String, Object> body = new LinkedHashMap<>();
-        // F7.1: the split is what the console actually uses. Each resolver is opened for real and
+        // The split is what the console actually uses. Each resolver is opened for real and
         // reported with the user it resolved as; a failed mapping is a FAIL, not a silent fallback.
         List<Map<String, Object>> split = new ArrayList<>();
         String[] roles = { "read", "write", AUDIT, "retention" };
@@ -300,7 +301,7 @@ public class DiagnosticsModel {
                 + "non-GET console endpoint");
         // A read must not consume a CSRF token; the enforcement itself is platform code.
         body.put("probe", "not exercised (GET must not request or consume a token)");
-        // P6-17: the console endpoints are resource-type servlets, not the Sling POST servlet, and
+        // The console endpoints are resource-type servlets, not the Sling POST servlet, and
         // RequestGuard only checks that a token header is present. A hardcoded PASS here was a
         // check that could not fail, so it says what it actually verified: nothing.
         check(checks, "csrf", "CSRF protection", "SKIP",
@@ -394,7 +395,7 @@ public class DiagnosticsModel {
     }
 
     /**
-     * F7.1: the split proven the only way it can be - as the service user itself.
+     * The split proven the only way it can be - as the service user itself.
      *
      * <p>Each resolver is opened for its subservice and its own JCR session is asked
      * {@code hasPermission} for the paths that must be allowed and the paths that must be denied.
@@ -402,8 +403,8 @@ public class DiagnosticsModel {
      */
     private List<Map<String, Object>> probes(JobManagerSettings settings, Map<String, OpenedResolver> opened) {
         List<Map<String, Object>> rows = new ArrayList<>();
-        // Oak evaluates add_node/remove against the parent, so the probe targets a concrete child
-        // path: "can I append under this bucket" is hasPermission(bucket/child, add_node).
+        // Oak evaluates add_node/remove against the parent, so an add_node probe on a concrete
+        // path tests appending under that path's parent.
         String auditYear = ReadinessService.AUDIT_PATH + "/"
                 + java.time.LocalDate.now(java.time.ZoneId.systemDefault()).getYear();
         probe(rows, "read", opened.get("read"), List.of(
@@ -467,7 +468,7 @@ public class DiagnosticsModel {
     }
 
     /**
-     * P6-04: the probe is the same {@code hasPermission} check the readiness doctor uses.
+     * The probe is the same {@code hasPermission} check the readiness doctor uses.
      *
      * <p>The previous create+delete+commit was a net-zero transient change: Oak commits an empty
      * diff, checks no permission, and persists nothing, so {@code residue} was false by
@@ -541,7 +542,7 @@ public class DiagnosticsModel {
             body.put("sloMs", board.sloMs());
             body.put("queues", board.queues().size());
             body.put("stalled", queues.stalledAny());
-            // P6-03: report the snapshot's age rather than hiding it behind a fresh sample.
+            // Report the snapshot's age rather than hiding it behind a fresh sample.
             body.put("stale", board.stale());
             body.put("ageMs", board.ageMs() < 0 ? null : board.ageMs());
             body.put("staleAfterMs", board.staleAfterMs());
@@ -619,7 +620,7 @@ public class DiagnosticsModel {
     // --- helpers --------------------------------------------------------------------------------
 
     /**
-     * F6.5: the admin gate, extracted so it can be asserted directly. Viewers and operators are
+     * The admin gate, extracted so it can be asserted directly. Viewers and operators are
      * refused: the report names the service user, the audit path and effective settings.
      */
     public static void requireAdmin(JobDtos.Capabilities capabilities) {

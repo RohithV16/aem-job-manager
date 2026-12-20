@@ -1,7 +1,7 @@
 ---
 title: "Configuration"
 description: "Every AEM Job Manager OSGi key, its shipped default, and when to change it."
-category: "Getting Started"
+category: "Start here"
 order: 2
 landing:
   - group: safety
@@ -20,6 +20,20 @@ or by adding `io.github.rohithv16.aem.jobmanager.config.JobManagerConfig.cfg.jso
 `ui.config/src/main/content/jcr_root/apps/aem-job-manager/osgiconfig/config.author/`. The repository
 ships no `JobManagerConfig` PID file, so every key starts at the annotation default below.
 
+## Minimal setup
+
+Set at least `viewerGroups` and `topicPrefixes` for a usable non-admin console:
+
+```json
+{
+  "viewerGroups": ["acme-jobs-viewers"],
+  "topicPrefixes": ["com/acme/"]
+}
+```
+
+Without `viewerGroups`, only the `admin` user and configured admin-group members can read data; see
+[Groups](#groups-start-here) and [Scope and topics](#scope-and-topics) below.
+
 > The package creates **no groups** and ships **no principals**. Roles come only from the group lists
 > below; the console shell is readable by everyone, the API is not. See
 > [access-control.md](../security/access-control.md) for the full model.
@@ -31,9 +45,9 @@ ships no `JobManagerConfig` PID file, so every key starts at the annotation defa
 | `viewerGroups` | `[]` | Grants console access, job listing and job details. **Required for any read.** While empty, only `admin` and members of configured `adminGroups` can read; everyone else gets `403 FORBIDDEN`, and the readiness doctor FAILs naming the key. |
 | `operatorGroups` | `[]` | Viewer access plus stop, retry and requeue. |
 | `adminGroups` | `[]` | Operator access plus remove history, read/export/purge audit, manage shared views and open/close break-glass elevation. |
-| `topicOperatorGroups` | `[]` | Scopes operators by topic prefix: one entry per prefix, `prefix\|group1,group2`. Once at least one entry parses, operators may act only on matching topics, and reads (lists, details, exports) are scoped to the caller's prefixes for non-admins. Administrators are unrestricted. Empty keeps global behaviour. Malformed entries are ignored; a typo fails closed (the caller sees nothing). |
+| `topicOperatorGroups` | `[]` | Scopes operators by topic prefix: one entry per prefix, `prefix\|group1,group2`. Once at least one entry parses, operators may act only on matching topics, and reads (lists, details, exports) are scoped to the caller's prefixes for non-admins. Administrators are unrestricted. Empty keeps global behavior. Malformed entries are ignored at runtime and reported as a readiness FAIL; if no valid rule remains, every non-admin topic is denied. |
 
-Group names are whatever your organisation already uses; membership is resolved recursively.
+Group names are whatever your organization already uses; membership is resolved recursively.
 Platform `administrators` membership does not grant a console role.
 
 ```json
@@ -68,7 +82,7 @@ key. A missing `allowOotbOperations` logs INFO and keeps the `false` default.
 
 Elevation grants are per user, bounded (5 minutes minimum, 120-minute ceiling in this build) and
 audited. Grant, revoke and expiry are recorded; the grant id is stamped on every write made while it
-is live. See [access-control.md](../security/access-control.md#break-glass-elevation).
+is live. See [break-glass-elevation.md](../security/break-glass-elevation.md).
 
 ## Environment identity
 
@@ -86,7 +100,7 @@ never printed as a name and never used as a download file name.
 | --- | --- | --- |
 | `auditRetentionDays` | `90` | Nightly retention deletes audit day buckets older than this. Minimum 7; lower values are clamped to 7. |
 | `auditReadOperations` | `false` | Records a `LIST`/`VIEW` audit event for every successful read. Leave off: successful reads appear in `metrics.prom` without one JCR write per view. |
-| `auditSinks` | `["jcr"]` | Audit sinks: `jcr` (durable store; omitting it leaves no durable store and audited writes are refused) and `logger` (one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink`, for SIEM forwarding). Set `["jcr","logger"]` to forward to your log platform. |
+| `auditSinks` | `["jcr"]` | Audit sinks: `jcr` (durable store) and `logger` (one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink`, for SIEM forwarding). Omitting `jcr` leaves no durable store; sink-only writes are accepted only while at least one configured sink acknowledges. Set `["jcr","logger"]` to forward to your log platform. |
 | `redactPropertyPatterns` | `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]` | Case-insensitive globs (`*` only) matched against top-level property names; matching values are replaced with `[REDACTED]` in detail, JSON and CSV exports, and in quarantine captures. Setting this key **replaces** the list; the built-in credential floor always applies and cannot be disabled. |
 | `quarantineRetentionDays` | `14` | Captured terminal failures older than this are evicted (oldest first). Minimum 1. |
 
@@ -141,7 +155,7 @@ are deliberately not customer configuration in this build.
 | Setting | Value | Meaning |
 | --- | --- | --- |
 | `defaultLimit` / `maxLimit` | `100` / `500` | Page size bounds |
-| `queryCacheSeconds` | `3` | In-bundle list-query memoisation |
+| `queryCacheSeconds` | `3` | In-bundle list-query memoization |
 | `queueWaitSloMs` / `queueBoardStaleAfterSeconds` | `300000` / `180` | Queue wait SLO and sampler staleness |
 | `requestRetentionHours` | `24` | Idempotency record TTL |
 | `maxElevationMinutes` | `120` | Elevation ceiling |
@@ -159,7 +173,10 @@ are deliberately not customer configuration in this build.
 ## Related
 
 - [install.md](./install.md) — install and first-run checklist
-- [access-control.md](../security/access-control.md) — roles, topic scope, elevation
-- [audit-trail.md](../security/audit-trail.md) — audit store, sinks, retention, redaction
+- [access-control.md](../security/access-control.md) — roles, groups, impersonation
+- [topic-scoped-permissions.md](../security/topic-scoped-permissions.md) — topic prefixes and scope
+- [break-glass-elevation.md](../security/break-glass-elevation.md) — per-user write windows
+- [audit-trail.md](../security/audit-trail.md) — audit store, sinks and retention
+- [property-redaction.md](../security/property-redaction.md) — property redaction rules and limits
 - [notifications.md](../operations/notifications.md) — outbound transports
 - [operations.md](../operations/operations.md) — logs, metrics, health, freeze procedure

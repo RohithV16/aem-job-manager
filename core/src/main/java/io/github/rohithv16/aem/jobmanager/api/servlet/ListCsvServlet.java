@@ -118,7 +118,7 @@ public class ListCsvServlet extends ApiServlet {
 
     private static String escape(String value) {
         // One escaped-cell implementation for every export: this one carries job ids, topics, queue
-        // names and messages, all of which can start with a spreadsheet formula character.
+        // names, owners and the environment stamp, all of which can start with a formula character.
         return Csv.cell(value);
     }
 

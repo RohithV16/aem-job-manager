@@ -7,12 +7,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * F7.5: who the request is <em>authenticated</em> as, and who it is <em>effective</em> as.
+ * Who the request is <em>authenticated</em> as, and who it is <em>effective</em> as.
  *
- * <p>The two are the same for an ordinary request. They differ when a principal impersonates
- * another: the repository resolver then runs as the impersonated user (that is the identity whose
- * permissions apply), while the credential belongs to the impersonator. An audit row that names
- * only the effective user is therefore a false attribution, so every row records both.</p>
+ * <p>The two are the same for an ordinary request. They differ when a named impersonator claim
+ * identifies another principal: the repository resolver then runs as the impersonated user (that
+ * is the identity whose permissions apply), while the credential belongs to the impersonator. An
+ * audit row that names only the effective user is therefore a false attribution, so every row
+ * records both.</p>
  *
  * <p><b>Claim source.</b> AEM's IMS handler forwards the impersonator claim to the servlet
  * container as a request header ({@code x-ims-impersonator} by default). The system trusts it only
@@ -20,7 +21,7 @@ import java.util.Map;
  * that trust boundary is documented in {@code docs/security/access-control.md}. A present
  * {@code sling.sudo} cookie marks the session as impersonating even without a header claim; the
  * header still names the impersonator when available. When neither is present the console
- * degrades to the pre-F7.5 behaviour: the resolver user is both identities.</p>
+ * degrades to the previous behaviour: the resolver user is both identities.</p>
  */
 public final class Identity {
 
@@ -191,9 +192,9 @@ public final class Identity {
     }
 
     /**
-     * SEC-03: header values are attacker-influenced when the edge does not strip them. Control
-     * characters are removed (so a header cannot forge a newline in an audit row or log line) and
-     * the value is capped before it is stored or stamped.
+     * Header values are attacker-influenced when the edge does not strip them. Control characters
+     * are removed (so a header cannot forge a newline in an audit row or log line) and the value is
+     * capped before it is stored or stamped.
      */
     static String sanitizeClaim(String value) {
         if (value == null) {

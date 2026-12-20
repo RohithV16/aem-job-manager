@@ -1,7 +1,7 @@
 ---
 title: "Using the console"
 description: "Tour the Jobs, Trigger job and Parked views, job popup and full page, keyboard shortcuts, requeue and retrigger flows, saved views, pins, exports and audit trail."
-category: "Getting Started"
+category: "Start here"
 order: 3
 landing:
   - group: inspect
@@ -16,7 +16,7 @@ the Jobs and Trigger job views, the job popup and full page, safe write flows, r
 saved views, pins, exports, Parked failures and the Audit, About and Admin pages. Each section links
 to the reference page that owns the full contract.
 
-## Console tour
+## Tour
 
 <figure class="ajm-demo">
   <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-tour-poster.webp" data-ajm-demo aria-label="Chaptered console tour: find and filter jobs, inspect and share a job, enable writes and preferences, trigger a job, retrigger with the same params, stop and requeue safely, Parked failures and redrive, and Audit, About and Admin">
@@ -55,7 +55,7 @@ The console is usable without a pointer. These are the shortcuts wired in the cu
 | `Enter` | Command palette | Run the selected view, command or job. |
 | `Esc` | Command palette | Close the palette and return focus. `Tab` also dismisses the palette. |
 | `/` | Jobs view, when not typing in a field and no dialog is open | Focus the job search box. |
-| `↑` / `↓`, `Home` / `End`, `PageUp` / `PageDown` | A focused job row in the table | Move row focus, scrolling the virtualised table as needed. |
+| `↑` / `↓`, `Home` / `End`, `PageUp` / `PageDown` | A focused job row in the table | Move row focus, scrolling the virtualized table as needed. |
 | `Enter` | A focused job row | Open the job popup. |
 | `←` / `→` or `Home` / `End` | Job detail **Phases / Logs / Properties** tabs | Switch detail tabs. |
 | `Esc` | Popup, open menu or full-page detail | Close the innermost surface: an open disclosure first, then a dialog or popup, then the full page back to Jobs. |
@@ -67,12 +67,6 @@ behavior; dialog focus returns to the control that opened it.
 
 ## Navigation and the shell
 
-<figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-writes-preferences-poster.webp" aria-label="Enable writes and preferences demo: request time-boxed write access with a reason and ticket, show the amber writes-on status and its Disable control, switch to dark theme, UTC time zone and 10-second auto-refresh, and apply the shared Commerce failures view">
-    <source src="../website-assets/console/console-writes-preferences.mp4" type="video/mp4" />
-  </video>
-  <figcaption><b>Enabling writes, preferences and shared views (25s).</b> Request time-boxed write access with a reason, ticket and window, confirm the amber status and its <b>Disable</b> control, switch theme, time zone and auto-refresh, then apply the shared <b>Commerce failures</b> view.</figcaption>
-</figure>
 
 - **Views (left rail):** **Jobs**, **Trigger job** pinned directly under it, and **Parked** when the
   current identity can read audit data. **System** holds **Audit**, **About** and **Admin** when the
@@ -82,7 +76,7 @@ behavior; dialog focus returns to the control that opened it.
 - **Writes status:** the topbar shows whether writes are off (read-only mode), live for the current
   user, or available through **Enable writes** / **Disable**. An administrator eligible for
   break-glass can open the elevation dialog; the countdown and ticket appear in the status while the
-  window is live. See [Access control](../security/access-control.md#break-glass-elevation).
+  window is live. See [Break-glass elevation](../security/break-glass-elevation.md).
 - **Role and impersonation:** the role chip names the effective role. When an administrator is
   impersonating another user, a banner names both identities; every audit row keeps both.
 - **Views, Preferences and Refresh:** **Views** applies built-in or shared filter presets. **Preferences**
@@ -97,6 +91,15 @@ behavior; dialog focus returns to the control that opened it.
   Commands, Appearance, Jobs). **Copy link to this job** copies the current URL, including `?job=` when
   a job is open; if clipboard access is unavailable, the link appears in a selectable shell banner
   below the topbar, with a toast pointing to it.
+
+## Enabling writes, preferences, and shared views
+
+<figure class="ajm-demo">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-writes-preferences-poster.webp" aria-label="Enable writes and preferences demo: request time-boxed write access with a reason and ticket, show the amber writes-on status and its Disable control, switch to dark theme, UTC time zone and 10-second auto-refresh, and apply the shared Commerce failures view">
+    <source src="../website-assets/console/console-writes-preferences.mp4" type="video/mp4" />
+  </video>
+  <figcaption><b>Enabling writes, preferences and shared views (25s).</b> Request time-boxed write access with a reason, ticket and window, confirm the amber status and its <b>Disable</b> control, switch theme, time zone and auto-refresh, then apply the shared <b>Commerce failures</b> view.</figcaption>
+</figure>
 
 ## Jobs view
 
@@ -120,7 +123,7 @@ behavior; dialog focus returns to the control that opened it.
   filters are stored per browser and are not in the URL.
 - **Liveness:** the heading names what is filtered and the liveness line shows the refresh
   countdown. Polling pauses while the tab is hidden and stops when auto-refresh is Off. While active
-  or queued work exists, list polling shortens to at most 5 seconds. A **N new since you started**
+  or queued work exists, list polling shortens to at most 5 seconds. An **N new since you started**
   pill jumps to the top and acknowledges arrivals once.
 - **Table:** columns can be shown, hidden or moved up/down under **Columns & density**, and column
   headers can be dragged to reorder them; rows switch between **Compact** and **Comfortable** density.
@@ -199,7 +202,7 @@ the list with its scroll position and row focus restored.
 - **Missing job:** a job that fell out of retention or was removed shows a clear empty state with
   **Back to jobs** and **Retry**, not a blank panel.
 
-## Stop, retry, requeue and remove
+## Job actions
 
 The action bar is built from the server's per-job capability matrix: a **FAILED** job leads with
 **Retry**, a live job leads with **Stop**, other eligible verbs stay inline next to it, and **Remove**
@@ -285,65 +288,12 @@ schedules future work.
   source job ages out of history. The full endpoint contract, including template topic mismatch and
   preserved raw values, is in the [HTTP API reference](../reference/api.md).
 
-## Make job details richer with a JobExecutor
+## Richer job details with PhaseLog
 
-The console renders whatever your job reports. If you own a custom job topic and want useful
-**Phases**, **Logs**, progress and **Result** in the detail view, notifications and exports,
-implement Sling's `JobExecutor` and write progress plus `PhaseLog` lines through its
-`JobExecutionContext`:
-
-```java
-import io.github.rohithv16.aem.jobmanager.api.PhaseLog;
-import org.apache.sling.event.jobs.Job;
-import org.apache.sling.event.jobs.consumer.JobExecutionResult;
-import org.apache.sling.event.jobs.consumer.JobExecutionContext;
-import org.apache.sling.event.jobs.consumer.JobExecutor;
-import org.osgi.service.component.annotations.Component;
-
-@Component(
-    service = JobExecutor.class,
-    property = JobExecutor.PROPERTY_TOPICS + "=com/acme/import")
-public class ImportExecutor implements JobExecutor {
-
-    @Override
-    public JobExecutionResult process(Job job, JobExecutionContext context) {
-        context.initProgress(3, 0);
-
-        context.log(PhaseLog.line(1, "PREPROCESSING — reading source records"));
-        context.incrementProgressCount(1);
-        if (context.isStopped()) {
-            return context.result().cancelled();
-        }
-
-        context.log(PhaseLog.line(2, "IMPORTING — 250 records"));
-        context.incrementProgressCount(1);
-
-        context.log(PhaseLog.line(3, "FINALIZING — refreshing indexes"));
-        context.incrementProgressCount(1);
-        return context.result().message("Imported 250 records").succeeded();
-    }
-}
-```
-
-- **Why JobExecutor:** `JobExecutor.process(Job, JobExecutionContext)` receives the execution context
-  directly, so one component can report initial progress, increment steps, write progress log lines,
-  check cooperative stop requests and return a success/failure/cancel result with a message.
-  `JobConsumer` remains supported for existing jobs and is still discovered, but its `process(Job)`
-  does not receive an execution context; new job code gets the richer surface from `JobExecutor`.
-- **What lights up in the console:** `context.initProgress(...)` and `incrementProgressCount(...)`
-  drive the progress bar, step count, ETA and phase card statuses; `PhaseLog.line(...)` lines become
-  **Phases** cards and remain in the **Logs** tab, where they can be copied or downloaded. The result
-  message from `context.result().message(...)` appears under **Result**; failed jobs can be captured
-  into **Parked** failures and failure notifications include a redacted log excerpt or `.txt`
-  attachment. The same `phases[]` / `progressLog[]` data is returned by the detail endpoint and
-  list `includeDetails=true`, and the `PhaseLog` helpers are available to any bundle from the
-  exported `api` package. See [Phase log format](../architecture/phase-log-format.md) and
-  [Library consumers](../reference/library-consumers.md).
-- **Keep logs useful:** log phase boundaries and meaningful progress rather than every record; scrub
-  secrets before logging; call `context.isStopped()` between batches so Stop remains responsive; and
-  return `context.result().failed(...)` (optionally with a retry delay) on failure so the Result
-  message explains what went wrong. Progress logs are not name-redacted by the property rules, so
-  treat them as visible to viewers and the notification relay.
+To drive the **Phases** cards, progress bar and **Result** in this view, implement Sling's
+`JobExecutor` and write `PhaseLog` lines. Producer details, the grammar and a worked example live in
+[Phase log format](../architecture/phase-log-format.md) and
+[Library consumers](../reference/library-consumers.md#worked-example-a-jobexecutor-with-phase-lines).
 
 ## Parked failures and redrive
 
@@ -373,7 +323,7 @@ topic, short job id, fingerprint, captured time and a result snippet, with **Ref
   and are bounded by `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64). Lists and
   record reads are administrator-only and both are audited as `QUARANTINE_READ`; detailed payload
   limits, redaction/redact actions and API shapes are in
-  [HTTP API](../reference/api.md#get-apiquarantine-and-post-apiquarantine-f25) and
+  [HTTP API](../reference/api.md#get-apiquarantine-and-post-apiquarantine) and
   [Access control](../security/access-control.md#triage-and-scheduling-endpoints).
 
 ## Audit, About and Admin pages

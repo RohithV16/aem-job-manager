@@ -16,9 +16,10 @@ import java.util.Map;
  * {@code ams} when packages can be installed, otherwise {@code unknown}. An exception while
  * probing degrades to {@code unknown} and never fails the request that asked.</p>
  *
- * <p><strong>Nothing permission-derived is cached.</strong> The 60 s snapshot holds only facts
- * about the instance (run modes, package-manager registration, whether the <em>service user</em>
- * may install packages). The {@code links} map is rebuilt for every request from the caller's own
+ * <p><strong>Nothing permission-derived is cached.</strong> The cached snapshot holds only facts
+ * about the instance (run modes, package-manager registration, and the profile classified from the
+ * <em>service user</em>'s package-install permission) and is refreshed when the configuration
+ * revision changes. The {@code links} map is rebuilt for every request from the caller's own
  * resolver, so two people looking at the same instance can never receive each other's permission
  * profile. A viewer gets {@code enabled:false} with a reason that names the blocker: the platform
  * ("not available on AEM as a Cloud Service") or the caller ("needs console admin").</p>
@@ -58,8 +59,7 @@ public interface DeploymentProfileService {
 
     /**
      * Instance-wide facts only. This is the record that may be cached across callers; it holds no
-     * permission of the person asking. {@code serviceInstallPermitted} is the service user's
-     * ability to install packages, used to classify the platform and never shown as the caller's.
+     * permission of the person asking.
      */
     record Probe(String profile, String tier, boolean mutableApps, boolean packageManagerPresent,
                  boolean cloud, boolean sdk, boolean author, boolean publish, boolean probeFailed,
@@ -77,7 +77,7 @@ public interface DeploymentProfileService {
         }
     }
 
-    /** Scheduler lifecycle: the probe runs on a timer, and the tests drive it directly. */
+    /** OSGi lifecycle hook: clears the cached probe; the tests drive it directly. */
     void activate();
 
     void deactivate();

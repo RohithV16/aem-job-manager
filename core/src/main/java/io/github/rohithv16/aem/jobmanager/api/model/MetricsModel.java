@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * F6.1: {@code GET …/api/metrics.model.json} — the console's own counters as JSON.
+ * {@code GET …/api/metrics.model.json} — the console's own counters as JSON.
  *
  * <p>Read access requires the viewer role: the numbers describe the console, not job payloads,
  * but they do reveal traffic volume, so they are not public. The Prometheus rendering of the same

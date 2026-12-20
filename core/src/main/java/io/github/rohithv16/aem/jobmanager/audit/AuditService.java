@@ -16,8 +16,9 @@ public interface AuditService {
     String BASE_PATH = String.join("/", "", "var", "aem-job-manager", "audit");
 
     /**
-     * Persists an event. Returns false when the service resolver or repository write fails;
-     * callers must not fail the underlying operation because auditing failed.
+     * Persists an event. Returns false when the service resolver, repository write, or (in a
+     * sink-only deployment) sink delivery fails. Write paths must refuse to mutate when this
+     * returns false.
      */
     boolean append(AuditEvent event);
 

@@ -331,9 +331,10 @@ jobs:
           echo "Maven Central publish set includes core JAR: $JAR"
           echo "Maven Central publish set includes all package: $ZIP"
 
-      # Keep the Maven Central dependency snippets in the docs pointed at the release that just
-      # shipped, so the README always shows the latest version for the all package and core module.
-      - name: Point docs at the release tag
+      # Keep the Maven Central dependency snippets in the docs and on the landing page pointed at
+      # the release that just shipped, so they always show the latest version for the all package
+      # and core module.
+      - name: Point docs and homepage at the release tag
         if: steps.release.outputs.mode == 'new'
         env:
           VERSION: ${{ steps.release.outputs.version }}
@@ -347,7 +348,8 @@ jobs:
           central = re.compile(
               r"(<groupId>io\.github\.rohithv16</groupId>\s*<artifactId>aem-job-manager\.(?:all|core)</artifactId>\s*<version>)[^<]+(</version>)"
           )
-          for name in ("README.md", "docs/reference/library-consumers.md"):
+          for name in ("README.md", "docs/reference/library-consumers.md",
+                       "site/src/pages/index.astro"):
               path = Path(name)
               text = path.read_text()
               text, central_count = central.subn(rf"\g<1>{version}\g<2>", text)

@@ -79,7 +79,7 @@ public class MetaModel {
     @OSGiService
     private DeploymentProfileService deployment;
 
-    /** F8.11: optional so the console still starts when the relay bundle is absent. */
+    /** Optional so the console still starts when the relay bundle is absent. */
     @OSGiService(injectionStrategy = InjectionStrategy.OPTIONAL)
     private ChatOpsRelay relay;
 
@@ -107,16 +107,16 @@ public class MetaModel {
             body.put("defaults", Map.of("scope", settings.defaultScope(), "limit", defaultLimit));
             body.put("limits", Map.of("maxLimit", maxLimit,
                     "maxExportRows", settings.maxExportRows(),
-                    // The two numbers the dialogs used to hardcode (M9, H7). One rule, one source.
+                    // The two numbers the dialogs used to hardcode. One rule, one source.
                     "minReasonLength", settings.minReasonLength(),
                     "auditRetentionDays", settings.auditRetentionDays()));
-            // H5: derived from the same matrix every job row uses. A viewer must not be told it may
+            // Derived from the same matrix every job row uses. A viewer must not be told it may
             // stop, retry or remove a job while the matrix (and every job's allowedActions) says
             // ROLE_TOO_LOW - recomputing the conjunction here was that exact bug.
             body.put("features", featureMap(settings, capabilities));
             body.put("readOnlyMode", settings.readOnlyMode());
             body.put("elevation", elevationMap(settings, capabilities));
-            // F7.5: the console can render the impersonation banner for the whole session from this
+            // The console can render the impersonation banner for the whole session from this
             // block.
             io.github.rohithv16.aem.jobmanager.security.Identity requestIdentity =
                     io.github.rohithv16.aem.jobmanager.security.Identity.resolve(request, settings);
@@ -216,7 +216,7 @@ public class MetaModel {
 
     /**
      * The account block for the signed-in user. Identity fields come from the user's Authorizable
-     * profile and the configured-group membership is read through the RoleResolver fallback, so
+     * profile and the caller's group memberships are read through the RoleResolver fallback, so
      * the shell can show a name, an email and the caller's groups without a separate repository
      * read from the browser.
      */
