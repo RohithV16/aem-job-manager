@@ -89,7 +89,7 @@
         <maven.release.version>3.3.1</maven.release.version>
         <maven.help.version>3.6.0</maven.help.version>
         <versions.maven.version>2.25.2</versions.maven.version>
-        <sonar.maven.version>5.7.0.6970</sonar.maven.version>
+        <sonar.maven.version>5.9.0.7382</sonar.maven.version>
         <jacoco.version>0.8.16</jacoco.version>
         <bnd.version>7.5.0</bnd.version>
         <htl.version>2.0.4-1.4.0</htl.version>
