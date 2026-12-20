@@ -24,16 +24,16 @@ secrets setup, the release gate and readiness limits are in
 1. Make sure `CHANGELOG.md` has the intended `Unreleased` entries and the release gate is green.
 2. Open **Actions → release → Run workflow** and choose `bump`, `github_release` and/or
    `maven_central`.
-3. Let the workflow version the POMs, verify the `all` zip/core jar, commit and tag, publish, and
-   move `main` to the next `-SNAPSHOT`.
+3. Let the workflow version the POMs, verify the `all` zip/core jar, cut the changelog and docs,
+   commit and tag, publish, refresh the docs website, and move `main` to the next `-SNAPSHOT`.
 4. Verify the GitHub Release assets and checksums, and complete the Maven Central Portal publish
    step when Central was staged.
 
 ## Versioning
 
-- `main` carries a `-SNAPSHOT` development version (currently `1.1.1-SNAPSHOT`) that is never
-  published by itself.
-- Release versions are immutable tags: `v1.0.0`, `v1.0.1`, `v1.1.0`.
+- `main` carries a `-SNAPSHOT` development version (for example `1.1.2-SNAPSHOT` after `v1.1.1`)
+  that is never published by itself.
+- Release versions are immutable tags: `v1.0.0`, `v1.0.1`, `v1.1.0`, `v1.1.1`.
 - The `bump` input moves the **last released tag**, not the POM: after `v1.0.0`, `patch` → `1.0.1`,
   `minor` → `1.1.0`, `major` → `2.0.0`, whatever development number `main` happens to carry. The
   first release has no tag to move and ships the POM's own base version (`1.0.0`).

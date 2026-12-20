@@ -38,7 +38,7 @@ Or run it from a clone:
 ./scripts/install-job-manager-package.sh
 ```
 
-The script resolves the latest GitHub release tag (or accepts `-v 1.1.0` / `-v v1.1.0` for a
+The script resolves the latest GitHub release tag (or accepts `-v 1.1.1` / `-v v1.1.1` for a
 specific release), downloads `aem-job-manager.all-<version>.zip` into an OS temp directory
 (`TMPDIR` on macOS/Linux, or `TEMP`/`TMP` through `cygpath` on Windows Git Bash), installs it into
 the local AEM instance, and deletes the downloaded package when the script exits, whether

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## 1.1.1 — 2026-12-20
+
 ### Changed — job detail actions inline
 
 - The job detail action bar now spreads every applicable action across the bar instead of hiding

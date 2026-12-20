@@ -111,6 +111,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
+      actions: write
     env:
       # `secrets` may not appear in a step-level `if:` — GitHub rejects the whole workflow file as
       # unparseable. Resolved once here instead: Central is staged only when the operator asked
@@ -331,9 +332,8 @@ jobs:
           echo "Maven Central publish set includes core JAR: $JAR"
           echo "Maven Central publish set includes all package: $ZIP"
 
-      # Keep the Maven Central dependency snippets in the docs and on the landing page pointed at
-      # the release that just shipped, so they always show the latest version for the all package
-      # and core module.
+      # Keep the changelog, docs and landing page pointed at the release that just shipped, so
+      # the website and Maven snippets always show the newly cut release and its notes.
       - name: Point docs and homepage at the release tag
         if: steps.release.outputs.mode == 'new'
         env:
@@ -341,10 +341,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 - "$VERSION" <<'PY'
+          import datetime
           import re
           import sys
           from pathlib import Path
           version = sys.argv[1].lstrip("v")
+          today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
           central = re.compile(
               r"(<groupId>io\.github\.rohithv16</groupId>\s*<artifactId>aem-job-manager\.(?:all|core)</artifactId>\s*<version>)[^<]+(</version>)"
           )
@@ -359,6 +361,48 @@ jobs:
                       f"(central={central_count})"
                   )
               path.write_text(text)
+
+          # Cut the current release notes under the new version heading and leave a fresh
+          # Unreleased section for subsequent work.
+          changelog = Path("CHANGELOG.md")
+          text = changelog.read_text()
+          heading = f"## {version} — {today}"
+          if not re.search(r"^## Unreleased\s*$", text, flags=re.MULTILINE):
+              raise SystemExit("CHANGELOG.md has no ## Unreleased heading to cut")
+          text = re.sub(
+              r"^## Unreleased\s*$",
+              f"## Unreleased\n\n_No unreleased changes yet._\n\n{heading}",
+              text, count=1, flags=re.MULTILINE,
+          )
+          changelog.write_text(text)
+
+          # Keep the human-readable release pointers in the docs current.
+          release_docs = re.compile(
+              r"`\d+\.\d+\.\d+` is (?:the current tagged release(?: \(\d{4}-\d{2}-\d{2}\))?|tagged)"
+          )
+          for name in ("docs/architecture/modules.md", "docs/reference/library-consumers.md"):
+              path = Path(name)
+              text = path.read_text()
+              replacement = (
+                  f"`{version}` is the current tagged release ({today})"
+                  if name.endswith("modules.md")
+                  else f"`{version}` is the current tagged release"
+              )
+              text, count = release_docs.subn(replacement, text)
+              if count == 0:
+                  raise SystemExit(f"missing current tagged release reference in {name}")
+              path.write_text(text)
+
+          readme = Path("README.md")
+          text = readme.read_text()
+          text, count = re.subn(
+              r"`-v \d+\.\d+\.\d+` / `-v v\d+\.\d+\.\d+`",
+              f"`-v {version}` / `-v v{version}`",
+              text,
+          )
+          if count == 0:
+              raise SystemExit("missing install-script version example in README.md")
+          readme.write_text(text)
           PY
 
       - name: Commit and tag the release
@@ -404,6 +448,16 @@ jobs:
             --generate-notes \
             "${NOTES_START[@]}" \
             --notes "$NOTES"
+
+      # A push made with the workflow token does not start push-triggered workflows such as
+      # site.yml, so dispatch the Pages build explicitly after the release commit lands.
+      - name: Refresh the docs website
+        if: steps.release.outputs.mode == 'new'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
 
       - name: Begin the next development version
         if: steps.release.outputs.mode == 'new'
