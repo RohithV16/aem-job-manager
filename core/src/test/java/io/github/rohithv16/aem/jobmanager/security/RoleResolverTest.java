@@ -205,7 +205,22 @@ class RoleResolverTest {
     }
 
     @Test
-    void aLiveElevationLiftsTheReadOnlySwitch() {
+    void aLiveElevationLiftsTheReadOnlySwitchForAnAdministrator() {
+        when(settings.readOnlyMode()).thenReturn(true);
+        when(elevation.active(any())).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
+                null, Instant.now(), Instant.now().plusSeconds(600)));
+
+        JobDtos.Capabilities capabilities =
+                resolver.capabilitiesFor(sessionFor("alice", UserManager("jm-admins")), "alice");
+
+        assertTrue(capabilities.writable());
+        assertTrue(capabilities.canStop());
+        assertTrue(capabilities.canRemove());
+        assertTrue(capabilities.readOnlyMode(), "the configured switch is still reported as it is");
+    }
+
+    @Test
+    void aDemotedAdministratorsStaleGrantDoesNotLiftTheReadOnlySwitch() {
         when(settings.readOnlyMode()).thenReturn(true);
         when(elevation.active(any())).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
                 null, Instant.now(), Instant.now().plusSeconds(600)));
@@ -213,10 +228,8 @@ class RoleResolverTest {
         JobDtos.Capabilities capabilities =
                 resolver.capabilitiesFor(sessionFor("alice", UserManager("jm-operators")), "alice");
 
-        assertTrue(capabilities.writable());
-        assertTrue(capabilities.canStop());
-        assertFalse(capabilities.canRemove(), "remove edits history, so it stays administrator-only");
-        assertTrue(capabilities.readOnlyMode(), "the configured switch is still reported as it is");
+        assertFalse(capabilities.writable());
+        assertFalse(capabilities.canStop());
     }
 
     @Test
@@ -227,9 +240,9 @@ class RoleResolverTest {
         when(elevation.active("bob")).thenReturn(null);
 
         JobDtos.Capabilities alice = resolver.capabilitiesFor(
-                sessionFor("alice", UserManager("jm-operators", "alice")), "alice");
+                sessionFor("alice", UserManager("jm-admins", "alice")), "alice");
         JobDtos.Capabilities bob = resolver.capabilitiesFor(
-                sessionFor("bob", UserManager("jm-operators", "bob")), "bob");
+                sessionFor("bob", UserManager("jm-admins", "bob")), "bob");
 
         assertTrue(alice.writable(), "the grant holder is writable");
         assertTrue(alice.canStop());

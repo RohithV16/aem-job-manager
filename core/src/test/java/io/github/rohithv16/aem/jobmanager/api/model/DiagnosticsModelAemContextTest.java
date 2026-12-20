@@ -105,6 +105,7 @@ class DiagnosticsModelAemContextTest {
 
         roleResolver = mock(RoleResolver.class);
         when(roleResolver.capabilities(any())).thenReturn(admin());
+        when(roleResolver.groupsOf(any(), any())).thenReturn(Set.of());
 
         console = mock(ConsoleContext.class);
         when(console.settings()).thenReturn(settings);
@@ -164,6 +165,7 @@ class DiagnosticsModelAemContextTest {
 
     @Test
     void theReportNamesEverySectionAndTheRoleDerivation() throws Exception {
+        when(roleResolver.groupsOf(any(), any())).thenReturn(Set.of("jm-admins"));
         MockSlingHttpServletRequest request = request();
 
         DiagnosticsModel model = request.adaptTo(DiagnosticsModel.class);
@@ -462,6 +464,7 @@ class DiagnosticsModelAemContextTest {
     @Test
     void membershipIsAlsoFoundThroughAParentGroup() throws Exception {
         when(settings.operatorGroups()).thenReturn(Set.of("jm-operators"));
+        when(roleResolver.groupsOf(any(), any())).thenReturn(Set.of("jm-operators"));
         Authorizable bob = mock(Authorizable.class);
         when(userManager.getAuthorizable("bob")).thenReturn(bob);
         Group operators = mock(Group.class);

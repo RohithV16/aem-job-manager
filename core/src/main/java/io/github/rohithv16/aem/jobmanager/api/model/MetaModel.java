@@ -115,7 +115,7 @@ public class MetaModel {
             // ROLE_TOO_LOW - recomputing the conjunction here was that exact bug.
             body.put("features", featureMap(settings, capabilities));
             body.put("readOnlyMode", settings.readOnlyMode());
-            body.put("elevation", elevationMap(settings));
+            body.put("elevation", elevationMap(settings, capabilities));
             // F7.5: the console can render the impersonation banner for the whole session from this
             // block.
             io.github.rohithv16.aem.jobmanager.security.Identity requestIdentity =
@@ -149,17 +149,19 @@ public class MetaModel {
                     JobActionPolicy.gate(action, capabilities, settings).allowed());
         }
         features.put("rerun", settings.allowRerun());
-        features.put("quarantine", capabilities.canViewAudit());
+        features.put("quarantine", "admin".equals(capabilities.role()));
         features.put("audit", capabilities.canViewAudit());
         features.put("metrics", settings.metricsEnabled());
         features.put("requireReason", settings.requireReason());
         return features;
     }
 
-    private Map<String, Object> elevationMap(JobManagerSettings settings) {
+    private Map<String, Object> elevationMap(JobManagerSettings settings,
+                                             JobDtos.Capabilities capabilities) {
         String caller = request.getResourceResolver() == null
                 ? null : request.getResourceResolver().getUserID();
-        ElevationService.State elevationState = elevation == null || caller == null
+        boolean admin = capabilities != null && "admin".equals(capabilities.role());
+        ElevationService.State elevationState = elevation == null || caller == null || !admin
                 ? null : elevation.active(caller);
         Map<String, Object> elevationBody = new LinkedHashMap<>();
         elevationBody.put("allowElevation", settings.allowElevation());

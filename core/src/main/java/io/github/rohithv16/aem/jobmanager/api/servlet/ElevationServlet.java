@@ -65,7 +65,7 @@ public class ElevationServlet extends ApiServlet {
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
             context.requireWriteTier();
-            if (!capabilities.canViewAudit()) {
+            if (!ApiSupport.isAdmin(capabilities)) {
                 // Only an administrator may change the write mode of a production console.
                 throw ApiException.forbidden("Enabling writes requires the administrator role.");
             }
@@ -178,26 +178,21 @@ public class ElevationServlet extends ApiServlet {
         long started = System.currentTimeMillis();
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
-            if (!capabilities.canViewAudit()) {
-                throw ApiException.forbidden("Disabling writes requires the administrator role.");
+            // M4: the tier gate is an invariant for every write endpoint, including one whose
+            // direction is benign (it ends a write window). Match doPost: tier before role checks.
+            context.requireWriteTier();
+            String actor = ApiSupport.userId(request);
+            String target = ApiSupport.param(request, "user", actor);
+            // A user may always end their own grant, even if they were demoted after it was issued;
+            // revoking another user's grant remains an administrator operation.
+            if (!target.equals(actor) && !ApiSupport.isAdmin(capabilities)) {
+                throw ApiException.forbidden("Only an administrator may revoke another user's elevation.");
             }
             if (!settings(context).allowElevation()) {
                 throw new ApiException(403, "ELEVATION_DISABLED",
                         "Break-glass elevation is disabled in the AEM Job Manager configuration.");
             }
-            // M4: the tier gate is an invariant for every write endpoint, including one whose
-            // direction is benign (it ends a write window).
-            context.requireWriteTier();
             RequestGuard.requireWrite(request);
-            String actor = ApiSupport.userId(request);
-            // The window belongs to one user: DELETE ends *your* grant. Acting on someone else's is
-            // an administrator operation. Today the whole endpoint is administrator-only, so the
-            // second check is redundant - it is kept so a future self-service gate cannot silently
-            // let one user revoke another's window.
-            String target = ApiSupport.param(request, "user", actor);
-            if (!target.equals(actor) && !capabilities.canViewAudit()) {
-                throw ApiException.forbidden("Only an administrator may revoke another user's elevation.");
-            }
             boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "INTENT",
                     target.equals(actor) ? "Write mode disable requested."

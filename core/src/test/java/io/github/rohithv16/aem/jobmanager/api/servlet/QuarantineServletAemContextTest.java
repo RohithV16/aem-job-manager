@@ -185,7 +185,7 @@ class QuarantineServletAemContextTest {
         MockSlingHttpServletResponse response = post("{\"id\":\"" + VALID_ID + "\"}", false);
 
         assertEquals(403, response.getStatus());
-        assertEquals("FORBIDDEN", errorCode(response));
+        assertEquals("CSRF_INVALID", errorCode(response));
         verify(quarantine, never()).redrive(anyString(), anyString());
     }
 

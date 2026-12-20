@@ -1,6 +1,6 @@
 ---
 title: "Dispatcher protection for AEM Job Manager"
-description: "The deny fragment to include before the stock AEMaaCS filters, and how to verify the CDN no longer serves the API."
+description: "The deny fragment to include after the stock AEMaaCS filters, and how to verify the CDN no longer serves the API."
 category: "Operations"
 order: 3
 ---
@@ -33,18 +33,19 @@ own ACLs do not help there, because the request never reaches the publish instan
 ## How to install it
 
 1. Copy `ajm_filters.any` (beside this README) into your dispatcher configuration.
-2. Include it **first** in `filters.any`, before the existing `$include "./default_filters.any"`:
+2. Include it **after** the existing `$include "./default_filters.any"`:
 
 ```apache
-$include "./ajm_filters.any"
 $include "./default_filters.any"
+$include "./ajm_filters.any"
 ```
 
-Rules are evaluated in order and the first match wins, so a deny that appears after the allow is
-dead configuration. Including this file first is the whole point.
+Dispatcher evaluates rules top-to-bottom and the **last matching rule wins**. That is why the
+include must come after the stock allow rules: a deny placed before an allow is overridden by that
+later allow.
 
-3. If your console is mounted at another path, adjust rule `/0001` to cover it. The other rules are
-   path-independent safety nets covering `/apps/*/aem-job-manager/**`, the API paths under both
+3. If your console is mounted at another path, adjust rule `/9001` to cover it. The other rules are
+   path-independent safety nets covering `/apps/*/aem-job-manager*`, the API paths under both
    `jcr:content` and `_jcr_content`, the legacy `/content` tree, `/conf/aem-job-manager*`,
    `/var/aem-job-manager*` and `/bin/aem-job-manager/*`.
 

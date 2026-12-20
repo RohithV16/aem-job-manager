@@ -257,7 +257,7 @@ describe('write requests', () => {
     expect(headerOf(3, 'csrf-token')).toBe('tok-2');
   });
 
-  it('gives up after one retry when the write is refused again', async () => {
+  it('does not replay a JSON authorization refusal', async () => {
     let writes = 0;
     stubWrite(() => {
       writes += 1;
@@ -268,7 +268,7 @@ describe('write requests', () => {
     await expect(api.postAction('REMOVE', ['job-1'], 'cleanup')).rejects.toMatchObject({
       name: 'Error', status: 403, code: 'FORBIDDEN', message: 'That write is not allowed.',
     });
-    expect(writes).toBe(2);
+    expect(writes).toBe(1);
   });
 
   it('sends a dry-run plan with an empty reason and the dryRun flag', async () => {

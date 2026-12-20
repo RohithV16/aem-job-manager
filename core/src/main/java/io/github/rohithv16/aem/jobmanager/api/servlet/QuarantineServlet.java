@@ -68,21 +68,25 @@ public class QuarantineServlet extends ApiServlet {
         long started = System.currentTimeMillis();
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
-            if (!capabilities.canViewAudit()) {
+            if (!ApiSupport.isAdmin(capabilities)) {
                 // Parked payloads are operator evidence, not a general read surface.
                 throw ApiException.forbidden("Reading the quarantine requires the administrator role.");
             }
             noStore(response);
             String id = param(request, "id", null);
             if (id != null) {
-                if (!id.matches("^[0-9a-f]{12}/[A-Za-z0-9_.-]+$")) {
+                if (!id.matches("^[0-9a-f]{12}/(?!\\.{1,2}$)[A-Za-z0-9_.-]+$")) {
                     throw ApiException.badRequest("The quarantine id is not valid.");
                 }
                 JobDtos.QuarantineRecord entry = quarantine.read(id);
-                audit(new ApiSupport.AuditParameters(request, context, capabilities,
-                        "QUARANTINE_READ", entry.jobId(), entry.topic(), "OK",
+                boolean audited = audit(new ApiSupport.AuditParameters(request, context,
+                        capabilities, "QUARANTINE_READ", entry.jobId(), entry.topic(), "OK",
                         "Read a quarantined failure.", started,
                         Map.of(KEY_QUARANTINE_ID, entry.id())));
+                if (!audited) {
+                    throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                            "The audit trail is unavailable, so the quarantined payload was not disclosed.");
+                }
                 writeJson(response, 200, entry);
                 return;
             }
@@ -91,10 +95,14 @@ public class QuarantineServlet extends ApiServlet {
             // C1: emit the live write verdict. The Parked tab renders Redrive from this field, so
             // the control can never promise a write the POST below refuses.
             page = page.withCanRedrive(canRedrive(capabilities));
-            audit(new ApiSupport.AuditParameters(request, context, capabilities,
+            boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     "QUARANTINE_READ", null, null, "OK", "Listed quarantined failures.", started,
                     Map.of("returned", Integer.toString(page.records().size()),
                             "total", Integer.toString(page.total()))));
+            if (!audited) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so the quarantined list was not disclosed.");
+            }
             writeJson(response, 200, page);
         } catch (ApiException exception) {
             writeError(response, exception);
@@ -148,7 +156,7 @@ public class QuarantineServlet extends ApiServlet {
         if (id == null) {
             throw ApiException.badRequest("A quarantine id is required.");
         }
-        if (!id.matches("^[0-9a-f]{12}/[A-Za-z0-9_.-]+$")) {
+        if (!id.matches("^[0-9a-f]{12}/(?!\\.{1,2}$)[A-Za-z0-9_.-]+$")) {
             throw ApiException.badRequest("The quarantine id is not valid.");
         }
     }
@@ -264,7 +272,7 @@ public class QuarantineServlet extends ApiServlet {
     private void redact(SlingHttpServletRequest request, SlingHttpServletResponse response,
                         JobDtos.Capabilities capabilities, String id, String reason, long started)
             throws IOException {
-        if (!capabilities.canViewAudit()) {
+        if (!ApiSupport.isAdmin(capabilities)) {
             throw new ApiException(403, "ROLE_TOO_LOW",
                     "Redacting a quarantined failure requires the administrator role.");
         }

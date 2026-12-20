@@ -1,5 +1,6 @@
 import { AlertTriangle, BookOpen, ExternalLink, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
+import { resolveApiBase } from '../api/client';
 import type { Health, Meta, QueueBoard } from '../api/types';
 import { useDiagnostics, useHealth, useQueue } from '../hooks';
 import { environmentBanner, isMutable, linkEnabled, linkHref, linkReason, probeUnknown, profileLabel, readinessTone } from '../lib/topology';
@@ -148,7 +149,7 @@ function QueueSection({ board }: Readonly<{ board: QueueBoard | undefined }>) {
       <p className="ajm-muted">
         Wait is measured from job creation to processing start for the jobs waiting now: exact for
         queued jobs, the served wait for active ones. Service time is the queue&apos;s average, not a
-        percentile. Download the same board as <a href={`${window.location.pathname.split('/jcr:content')[0]}/jcr:content/api/queue.csv`}>CSV</a>.
+        percentile. Download the same board as <a href={`${resolveApiBase()}/queue.csv`}>CSV</a>.
       </p>
     </section>
   );

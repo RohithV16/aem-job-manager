@@ -257,34 +257,45 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true, ba
       timeout.timedOut,
       timeout.aborted,
     ]);
-    if (response.status === 403 && method !== 'GET' && retry) {
-      csrf = null;
-      return request<T>(path, init, false, base);
-    }
     // The body read is covered by the same timeout/abort context as the headers. Reading it after
     // cleanup let a stalled response hold a caller (and its poll lock) forever.
     const text = await Promise.race([response.text(), timeout.timedOut, timeout.aborted]);
     const type = response.headers.get('content-type') ?? '';
+    let payload: unknown;
+    let parseFailed = false;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        parseFailed = true;
+      }
+    }
+    const error = (payload as { error?: { code?: string; message?: string } } | undefined)?.error;
+    const errorMessage = error?.message ?? '';
+    // Retry only a CSRF rejection. A JSON 403 for ROLE_TOO_LOW/READ_ONLY/TOPIC_NOT_PERMITTED is
+    // an authorization decision and must not be replayed.
+    const csrfRejected = response.status === 403 && method !== 'GET'
+      && (error?.code === 'CSRF_INVALID' || error?.code === 'CSRF_UNAVAILABLE'
+        || /csrf/i.test(errorMessage) || payload == null
+        || parseFailed || !type.includes('json'));
+    if (csrfRejected && retry) {
+      csrf = null;
+      return request<T>(path, init, false, base);
+    }
     // An expired AEM session is a 200 HTML login page, not a JSON error: the console used to accept it
     // as an empty body and simply stop updating. One login URL is the only thing that means "sign in".
     if (response.status === 401 || response.redirected || (response.ok && !type.includes('json'))) {
       throw sessionExpiredError();
     }
-    let payload: unknown;
-    if (text) {
-      try {
-        payload = JSON.parse(text);
-      } catch {
-        if (!response.ok) {
-          throw new ApiError(response.status, `HTTP_${response.status}`,
-            response.statusText || 'The request failed.');
-        }
-        throw new ApiError(response.status, 'MALFORMED_RESPONSE',
-          'The server answered with something that is not JSON.');
+    if (parseFailed) {
+      if (!response.ok) {
+        throw new ApiError(response.status, `HTTP_${response.status}`,
+          response.statusText || 'The request failed.');
       }
+      throw new ApiError(response.status, 'MALFORMED_RESPONSE',
+        'The server answered with something that is not JSON.');
     }
     if (!response.ok) {
-      const error = (payload as { error?: { code?: string; message?: string } } | undefined)?.error;
       throw new ApiError(response.status, error?.code ?? `HTTP_${response.status}`,
         error?.message ?? (response.statusText || 'The request failed.'));
     }

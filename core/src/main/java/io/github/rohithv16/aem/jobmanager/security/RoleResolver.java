@@ -66,13 +66,6 @@ public class RoleResolver {
         if (resolver == null || userId == null || userId.isBlank() || ANONYMOUS.equals(userId)) {
             return Role.NONE;
         }
-        UserManager userManager = resolver.adaptTo(UserManager.class);
-        if (userManager == null) {
-            if (LOG.isWarnEnabled()) {
-                LOG.warn("UserManager is unavailable for {}", loggable(userId));
-            }
-            return Role.NONE;
-        }
         // The built-in `admin` is the one principal that is always ADMIN. It is not a bypass of the
         // configured groups: the id comes from the request's own resolver (never from a header or a
         // parameter), `admin` is a superuser of the repository anyway, and refusing it would leave a
@@ -81,8 +74,17 @@ public class RoleResolver {
         if ("admin".equals(userId)) {
             return Role.ADMIN;
         }
+        UserManager userManager = resolver.adaptTo(UserManager.class);
+        if (userManager == null) {
+            if (LOG.isWarnEnabled()) {
+                LOG.warn("UserManager is unavailable for {}", loggable(userId));
+            }
+            // The request session cannot adapt, but the read-only service user may still name
+            // membership; never skip that fallback.
+            return roleViaServiceUser(userId);
+        }
         Role direct = roleWith(userManager, userId);
-        if (direct != Role.NONE) {
+        if (direct == Role.ADMIN) {
             return direct;
         }
         // BYO groups: a member's own session is not necessarily allowed to read the group node it
@@ -90,9 +92,10 @@ public class RoleResolver {
         // so a configured group can be invisible through the request resolver even for its members.
         // Role resolution only *names* the caller's role - it grants no content permission, and the
         // userId always comes from the request resolver - so membership may be read as the
-        // read-only service user. Without this, every customer-named group would need a repoinit
-        // ACE on /home/groups, which is exactly the coupling this console refuses.
-        return roleViaServiceUser(userId);
+        // read-only service user. A visible lower role must not hide a higher role granted through
+        // an unreadable group, so both answers are compared and the highest role wins.
+        Role viaService = roleViaServiceUser(userId);
+        return viaService.atLeast(direct) ? viaService : direct;
     }
 
     /** The role a membership lookup run as the read service user reports, or NONE. */
@@ -166,7 +169,9 @@ public class RoleResolver {
         // inside the console; a config-level lock (allowElevation=false) makes it impossible.
         // The grant is read for *this* user: a colleague's elevation must not make this session
         // writable.
-        boolean elevated = settings.allowElevation() && userId != null
+        // Elevation is an administrator-only break-glass action. A grant left behind after the
+        // holder is demoted must not keep lifting read-only mode for a lower role.
+        boolean elevated = settings.allowElevation() && role.atLeast(Role.ADMIN) && userId != null
                 && elevation.active(userId) != null;
         boolean writable = !settings.readOnlyMode() || elevated;
         return new JobDtos.Capabilities(
@@ -194,8 +199,13 @@ public class RoleResolver {
     @SuppressWarnings("java:S1168")
     private List<String> topicPrefixesFor(Role role, ResourceResolver resolver, String userId) {
         Map<String, Set<String>> rules = settings.topicOperatorGroups();
-        if (rules == null || rules.isEmpty() || role.atLeast(Role.ADMIN)) {
+        if (role.atLeast(Role.ADMIN)) {
             return null;
+        }
+        if (rules == null || rules.isEmpty()) {
+            // Non-blank rules were configured but none parsed: fail closed rather than widening
+            // every operator to all topics.
+            return settings.topicOperatorGroupsConfigured() ? List.of() : null;
         }
         if (topicPolicy == null) {
             // The policy component is absent (a harness, or a broken wiring): with rules configured
@@ -220,19 +230,20 @@ public class RoleResolver {
         if (resolver == null || userId == null || userId.isBlank() || ANONYMOUS.equals(userId)) {
             return Set.of();
         }
-        Set<String> direct = groupsWith(resolver.adaptTo(UserManager.class), userId);
-        if (!direct.isEmpty()) {
-            return direct;
-        }
+        Set<String> groups = new LinkedHashSet<>(
+                groupsWith(resolver.adaptTo(UserManager.class), userId));
+        // Always merge the service-user view: the request session can see some groups (for
+        // example built-in ones) while ACL-hidden customer groups are missing from its answer.
         ResourceResolver service = openReadResolver();
         if (service == null) {
-            return Set.of();
+            return groups;
         }
         try {
-            return groupsWith(service.adaptTo(UserManager.class), userId);
+            groups.addAll(groupsWith(service.adaptTo(UserManager.class), userId));
         } finally {
             service.close();
         }
+        return groups;
     }
 
     /** Direct groups plus their ancestors, breadth-first, with a visited set against cycles. */
@@ -281,25 +292,58 @@ public class RoleResolver {
      */
     public List<MembershipPath> groupPaths(ResourceResolver resolver, String userId) {
         List<MembershipPath> paths = membershipPaths(resolver, userId);
-        if (!paths.isEmpty()) {
-            return paths;
-        }
         if (resolver == null || userId == null || userId.isBlank()) {
             // A missing input is not a visibility problem; there is nothing to look up again.
             return paths;
         }
         // Mirrors roleOf: a customer-named group can be unreadable through the request session while
         // still granting the role (AEM's /home/groups ACLs are per group). Reading membership as the
-        // read-only service user only names the path; it grants nothing.
+        // read-only service user only names the path; it grants nothing. Merge rather than
+        // short-circuit so a visible lower-role grant cannot hide a higher-role group.
         ResourceResolver service = openReadResolver();
         if (service == null) {
             return paths;
         }
         try {
-            return membershipPaths(service, userId);
+            return mergePaths(paths, membershipPaths(service, userId));
         } finally {
             service.close();
         }
+    }
+
+    private static List<MembershipPath> mergePaths(List<MembershipPath> primary,
+                                                   List<MembershipPath> fallback) {
+        java.util.LinkedHashMap<String, MembershipPath> byGroup = new java.util.LinkedHashMap<>();
+        for (MembershipPath path : primary) {
+            if (path != null && path.group() != null) {
+                byGroup.putIfAbsent(path.group(), path);
+            }
+        }
+        for (MembershipPath path : fallback) {
+            if (path != null && path.group() != null) {
+                byGroup.putIfAbsent(path.group(), path);
+            }
+        }
+        // Highest role first so callers that pick the first path (explainer, attestation) name the
+        // group that actually grants the resolved role, even when the request resolver could only
+        // see a lower-role group and the read service supplied the higher one.
+        List<MembershipPath> ordered = new ArrayList<>(byGroup.values());
+        ordered.sort(java.util.Comparator
+                .comparingInt((MembershipPath path) -> roleRank(path.role())).reversed()
+                .thenComparing(path -> path.group() == null ? "" : path.group()));
+        return ordered;
+    }
+
+    private static int roleRank(String role) {
+        if (role == null) {
+            return 0;
+        }
+        return switch (role) {
+            case "viewer" -> 1;
+            case "operator" -> 2;
+            case "admin" -> 3;
+            default -> 0;
+        };
     }
 
     private List<MembershipPath> membershipPaths(ResourceResolver resolver, String userId) {
@@ -347,7 +391,7 @@ public class RoleResolver {
 
     private List<String> pathTo(UserManager userManager, List<String> direct, String target) {
         for (String groupId : direct) {
-            if (groupId != null && groupId.equalsIgnoreCase(target)) {
+            if (groupId != null && groupId.equals(target)) {
                 return List.of(groupId);
             }
         }
@@ -355,7 +399,7 @@ public class RoleResolver {
         java.util.ArrayDeque<List<String>> queue = new java.util.ArrayDeque<>();
         Set<String> seen = new HashSet<>();
         for (String groupId : direct) {
-            if (groupId != null && seen.add(lower(groupId))) {
+            if (groupId != null && seen.add(groupId)) {
                 queue.add(List.of(groupId));
             }
         }
@@ -392,10 +436,10 @@ public class RoleResolver {
                 }
                 List<String> next = new ArrayList<>(path);
                 next.add(parent);
-                if (parent.equalsIgnoreCase(target)) {
+                if (parent.equals(target)) {
                     return List.copyOf(next);
                 }
-                if (seen.add(lower(parent))) {
+                if (seen.add(parent)) {
                     queue.add(next);
                 }
             }
@@ -405,20 +449,15 @@ public class RoleResolver {
         return List.of();
     }
 
-    private static String lower(String value) {
-        return value.toLowerCase(java.util.Locale.ROOT);
-    }
-
     private Set<String> configuredGroups() {
         Set<String> groups = new LinkedHashSet<>();
-        Set<String> seen = new HashSet<>();
         for (Set<String> configured : List.of(settings.adminGroups(), settings.operatorGroups(),
                 settings.viewerGroups())) {
             if (configured == null) {
                 continue;
             }
             for (String groupId : configured) {
-                if (groupId != null && seen.add(groupId.toLowerCase(java.util.Locale.ROOT))) {
+                if (groupId != null) {
                     groups.add(groupId);
                 }
             }
@@ -427,28 +466,20 @@ public class RoleResolver {
     }
 
     private String roleForGroup(String groupId) {
-        if (containsIgnoreCase(settings.adminGroups(), groupId)) {
+        if (containsExact(settings.adminGroups(), groupId)) {
             return "admin";
         }
-        if (containsIgnoreCase(settings.operatorGroups(), groupId)) {
+        if (containsExact(settings.operatorGroups(), groupId)) {
             return "operator";
         }
-        if (containsIgnoreCase(settings.viewerGroups(), groupId)) {
+        if (containsExact(settings.viewerGroups(), groupId)) {
             return "viewer";
         }
         return "none";
     }
 
-    private static boolean containsIgnoreCase(Set<String> groups, String groupId) {
-        if (groups == null || groupId == null) {
-            return false;
-        }
-        for (String group : groups) {
-            if (group != null && group.equalsIgnoreCase(groupId)) {
-                return true;
-            }
-        }
-        return false;
+    private static boolean containsExact(Set<String> groups, String groupId) {
+        return groups != null && groupId != null && groups.contains(groupId);
     }
 
     private boolean isMember(Authorizable authorizable, Group group, Set<String> visited)
@@ -470,38 +501,18 @@ public class RoleResolver {
         if (groups == null || groups.isEmpty()) {
             return false;
         }
-        Set<String> normalized = normalize(groups);
-        if (normalized.isEmpty()) {
-            return false;
-        }
         try {
             Authorizable authorizable = userManager.getAuthorizable(userId);
             if (authorizable == null) {
                 return false;
             }
-            if (matchesExact(userManager, authorizable, groups)) {
-                return true;
-            }
-            // AEM principal ids are compared case-insensitively for configuration convenience:
-            // inspect the user's actual groups (direct and inherited) when the exact path lookup
-            // above could not resolve the configured spelling.
-            return memberOfAny(authorizable, normalized, new HashSet<>());
+            return matchesExact(userManager, authorizable, groups);
         } catch (RepositoryException exception) {
             if (LOG.isWarnEnabled()) {
                 LOG.warn("Unable to resolve group membership for {}", loggable(userId), exception);
             }
         }
         return false;
-    }
-
-    private static Set<String> normalize(Set<String> groups) {
-        Set<String> normalized = new HashSet<>();
-        for (String groupId : groups) {
-            if (groupId != null) {
-                normalized.add(lower(groupId));
-            }
-        }
-        return normalized;
     }
 
     private boolean matchesExact(UserManager userManager, Authorizable authorizable,
@@ -518,27 +529,6 @@ public class RoleResolver {
         return false;
     }
 
-    /** Whether the authorizable is a direct or inherited member of a group whose id matches
-     *  one of the normalised configured ids, ignoring case. */
-    private boolean memberOfAny(Authorizable authorizable, Set<String> normalized, Set<String> visited)
-            throws RepositoryException {
-        Iterator<Group> parents = authorizable.memberOf();
-        while (parents != null && parents.hasNext()) {
-            Group parent = parents.next();
-            if (parent == null) {
-                continue;
-            }
-            String id = parent.getID();
-            String key = id == null ? null : id.toLowerCase(java.util.Locale.ROOT);
-            if (key != null && normalized.contains(key)) {
-                return true;
-            }
-            if (key != null && visited.add(key) && memberOfAny(parent, normalized, visited)) {
-                return true;
-            }
-        }
-        return false;
-    }
     /**
      * A user id safe to put in a log line.
      *
