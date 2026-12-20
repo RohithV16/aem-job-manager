@@ -11,6 +11,9 @@ name: E2E (mock)
 
 on:
   pull_request:
+  # Also gate main after merge, so the README E2E badge tracks the default branch.
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

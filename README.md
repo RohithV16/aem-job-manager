@@ -9,8 +9,12 @@
 [![Vulnerabilities](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=vulnerabilities)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
 [![Code Smells](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=code_smells)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
 [![Lines of Code](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=ncloc)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
+[![E2E (mock)](https://img.shields.io/github/actions/workflow/status/RohithV16/aem-job-manager/e2e-mock.yml?branch=main&label=E2E%20(mock))](https://github.com/RohithV16/aem-job-manager/actions/workflows/e2e-mock.yml)
+[![Docs site](https://img.shields.io/github/actions/workflow/status/RohithV16/aem-job-manager/site.yml?branch=main&label=docs%20site)](https://github.com/RohithV16/aem-job-manager/actions/workflows/site.yml)
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.rohithv16/aem-job-manager.core)](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all)
+[![Release](https://img.shields.io/github/v/release/RohithV16/aem-job-manager)](https://github.com/RohithV16/aem-job-manager/releases)
+[![Java](https://img.shields.io/badge/Java-21-ED8B00)](pom.xml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![AEM as a Cloud Service](https://img.shields.io/badge/AEM-as%20a%20Cloud%20Service-red)](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service)
 
