@@ -160,11 +160,11 @@ class JobControlServiceImplTest {
 
     private static JobControlService.AuditContext context() {
         return new JobControlService.AuditContext("admin", "admin", "127.0.0.1", "junit", "corr-junit",
-                "8f14e45f-ea2f-4c1b-9c1a-2b3c4d5e6f70");
+                "8f14e45f-ea2f-4c1b-9c1a-2b3c4d5e6f70", java.util.Map.of());
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static Job job(String id, Job.JobState state) {

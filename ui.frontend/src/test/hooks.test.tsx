@@ -56,10 +56,8 @@ const job = (id: string, over: Partial<Job> = {}): Job => ({
   retryCount: 0,
   numberOfRetries: 3,
   terminal: true,
-  stoppable: false,
-  retryable: true,
-  removable: true,
-  requeueable: true,
+  allowedActions: [],
+  blockedReasons: {},
   phases: [],
   ...over,
 });

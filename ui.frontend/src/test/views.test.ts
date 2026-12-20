@@ -1,26 +1,19 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { defaultFilters, filtersFromQuery, filtersToQuery, type Filters } from '../lib/urlState';
 import { jobQueryFor } from '../lib/query';
 import { jobQueryString } from '../api/client';
 import {
   BUILTIN_VIEWS,
-  MAX_SAVED_VIEWS,
   allViews,
   applyViewFilters,
   canDeleteView,
   findView,
   normalizeViewName,
-  parseSavedViews,
-  readSavedViews,
-  removeSavedView,
-  saveView,
-  serializeSavedViews,
+  parseSharedFilters,
   sharedViewDefs,
   slugViewId,
   uniqueViewName,
   viewIsActive,
-  viewsStorageKey,
-  writeSavedViews,
 } from '../lib/views';
 
 describe('built-in views', () => {
@@ -69,80 +62,49 @@ describe('view ids and names', () => {
     expect(normalizeViewName('  a   b  ')).toBe('a b');
     expect(normalizeViewName('x'.repeat(80))).toHaveLength(40);
   });
-});
 
-describe('saved views', () => {
-  const filters = { ...defaultFilters, states: ['FAILED' as const], range: '7d' as const };
-
-  it('round-trips through the stored representation', () => {
-    const { views } = saveView([], 'Retry queue', filters, 1_700_000_000_000);
-    expect(views).toHaveLength(1);
-    expect(parseSavedViews(serializeSavedViews(views))).toEqual(views);
-  });
-
-  it('updates a view when the same name is saved again', () => {
-    const first = saveView([], 'Mine', filters, 1).views;
-    const second = saveView(first, 'mine', { ...filters, q: 'replication' }, 2);
-    expect(second.views).toHaveLength(1);
-    expect(second.views[0].filters.q).toBe('replication');
-    expect(second.views[0].savedAt).toBe(2);
-  });
-
-  it('refuses an empty name and the thirteenth view', () => {
-    expect(saveView([], '   ', filters).error).toMatch(/name/i);
-    const many = Array.from({ length: MAX_SAVED_VIEWS }, (_, index) => ({
-      id: `view-${index}`,
-      name: `View ${index}`,
-      filters,
-      savedAt: 0,
-    }));
-    expect(saveView(many, 'One more', filters).error).toMatch(/Delete a view/);
-  });
-
-  it('drops corrupt entries instead of crashing', () => {
-    expect(parseSavedViews('not json')).toEqual([]);
-    expect(parseSavedViews('{"a":1}')).toEqual([]);
-    expect(parseSavedViews('[{"id":"BAD ID","name":"x"},{"id":"ok","name":"Fine","filters":{"states":["NOPE"]}}]'))
-      .toEqual([{
-        id: 'ok',
-        name: 'Fine',
-        filters: { ...defaultFilters, states: [] },
-        savedAt: 0,
-      }]);
-  });
-
-  it('removes one view and leaves the rest alone', () => {
-    const views = saveView(saveView([], 'One', filters).views, 'Two', filters).views;
-    const left = removeSavedView(views, views[0].id);
-    expect(left.map((view) => view.name)).toEqual(['Two']);
-  });
-
-  it('persists per instance and reads back', () => {
-    const { views } = saveView([], 'Local', filters, 5);
-    writeSavedViews('inst-a', views);
-    expect(readSavedViews('inst-a')).toHaveLength(1);
-    expect(readSavedViews('inst-b')).toHaveLength(0);
-    expect(viewsStorageKey('inst-a')).toBe('ajm.inst-a.views');
+  it('never duplicates a built-in name', () => {
+    expect(uniqueViewName('Needs triage', ['Needs triage'])).toBe('Needs triage (2)');
+    expect(uniqueViewName('Needs triage', ['Needs triage', 'Needs triage (2)'])).toBe('Needs triage (3)');
   });
 });
 
-describe('view identity in the route', () => {
-  it('finds built-ins and saved views by id', () => {
-    const saved = saveView([], 'Sweep', { ...defaultFilters, q: 'sweep' }).views;
-    expect(findView('needs-triage', saved)?.name).toBe('Needs triage');
-    expect(findView('sweep', saved)?.name).toBe('Sweep');
-    expect(findView('nope', saved)).toBeUndefined();
-    expect(allViews(saved)).toHaveLength(BUILTIN_VIEWS.length + 1);
+describe('shared views', () => {
+  const shared = [
+    {
+      id: 'commerce-failures', name: 'Commerce failures',
+      filters: JSON.stringify(defaultFilters), createdBy: 'alice', savedAt: 1,
+    },
+  ];
+
+  it('turns shared records into bar entries and finds them by id', () => {
+    const team = sharedViewDefs(shared);
+    const view = findView('commerce-failures', team);
+    expect(view?.name).toBe('Commerce failures');
+    expect(view?.kind).toBe('shared');
+    expect(findView('needs-triage', team)?.name).toBe('Needs triage');
+    expect(findView('nope', team)).toBeUndefined();
+    expect(allViews(team)).toHaveLength(BUILTIN_VIEWS.length + 1);
   });
 
-  it('drops the view name as soon as the filters no longer match it', () => {
-    const applied = applyViewFilters(BUILTIN_VIEWS[0], defaultFilters);
-    expect(viewIsActive(BUILTIN_VIEWS[0], applied)).toBe(true);
-    expect(viewIsActive(BUILTIN_VIEWS[0], { ...applied, q: 'x' })).toBe(false);
+  it('falls back to pristine filters for an unreadable shared payload', () => {
+    expect(parseSharedFilters('{not json')).toEqual(defaultFilters);
+    expect(parseSharedFilters(null)).toEqual(defaultFilters);
+    expect(parseSharedFilters('{"range":"decade","q":"kept"}').range).toBe(defaultFilters.range);
+    expect(parseSharedFilters('{"range":"decade","q":"kept"}').q).toBe('kept');
+  });
+
+  it('drops a record whose id the route could not carry', () => {
+    const defs = sharedViewDefs([
+      { id: 'Not An Id', name: 'Bad', filters: '{}' },
+      { id: 'fine-id', name: 'Fine', filters: '{}' },
+    ]);
+
+    expect(defs.map((def) => def.id)).toEqual(['fine-id']);
   });
 });
 
-describe('saved views restore every filter they stored (M3)', () => {
+describe('shared views restore every filter they stored (M3)', () => {
   const scoped = {
     ...defaultFilters,
     scope: 'ootb',
@@ -154,9 +116,11 @@ describe('saved views restore every filter they stored (M3)', () => {
     order: 'asc' as const,
   };
 
-  it('a saved view round-trips scope and topics, not just the preset fields', () => {
-    const saved = saveView([], 'Vendor X failures', scoped, 7).views[0];
-    const asView = findView(saved.id, [saved]);
+  it('a shared view round-trips scope and topics, not just the preset fields', () => {
+    const team = sharedViewDefs([
+      { id: 'vendor-x-failures', name: 'Vendor X failures', filters: JSON.stringify(scoped), createdBy: 'alice' },
+    ]);
+    const asView = findView('vendor-x-failures', team);
     expect(asView).toBeDefined();
 
     // Applied from a *different* list state: the view's own scope and topics must win.
@@ -171,8 +135,10 @@ describe('saved views restore every filter they stored (M3)', () => {
   });
 
   it('stays active only while the filters still equal the stored ones', () => {
-    const saved = saveView([], 'Scoped', scoped, 8).views[0];
-    const asView = findView(saved.id, [saved])!;
+    const team = sharedViewDefs([
+      { id: 'scoped', name: 'Scoped', filters: JSON.stringify(scoped), createdBy: 'alice' },
+    ]);
+    const asView = findView('scoped', team)!;
     expect(viewIsActive(asView, scoped)).toBe(true);
     expect(viewIsActive(asView, { ...scoped, scope: 'all' })).toBe(false);
     expect(viewIsActive(asView, { ...scoped, topics: [] })).toBe(false);
@@ -186,48 +152,7 @@ describe('saved views restore every filter they stored (M3)', () => {
   });
 });
 
-describe('saved view names are unique (L3)', () => {
-  it('never duplicates a built-in name', () => {
-    expect(uniqueViewName('Needs triage', ['Needs triage'])).toBe('Needs triage (2)');
-    expect(uniqueViewName('Needs triage', ['Needs triage', 'Needs triage (2)'])).toBe('Needs triage (3)');
-  });
-
-  it('renames a save that would shadow a built-in', () => {
-    const result = saveView([], 'Needs triage', { ...defaultFilters, q: 'x' }, 1);
-    expect(result.view?.name).toBe('Needs triage (2)');
-    const bar = allViews(result.views).map((view) => view.name);
-    expect(bar.filter((name) => name.toLowerCase() === 'needs triage')).toHaveLength(1);
-  });
-
-  it('keeps the update-in-place path for an existing name (saving twice is not a duplicate)', () => {
-    const first = saveView([], 'Mine', defaultFilters, 1).views;
-    const second = saveView(first, 'mine', { ...defaultFilters, q: 'x' }, 2);
-    expect(second.views).toHaveLength(1);
-    expect(second.view?.name).toBe('mine');
-  });
-});
-
-describe('saved view storage safety', () => {
-  beforeEach(() => {
-    window.localStorage.clear();
-  });
-
-  it('survives storage being unavailable', () => {
-    const original = window.localStorage.getItem;
-    const spy = () => {
-      throw new Error('denied');
-    };
-    window.localStorage.getItem = spy as typeof window.localStorage.getItem;
-    expect(readSavedViews('inst')).toEqual([]);
-    window.localStorage.getItem = original;
-  });
-});
-
-describe('saved view round trip', () => {
-  /**
-   * Every dimension the list can carry. The point of the test is that this object - not a
-   * hand-picked subset of it - is what a save → clear → restore returns.
-   */
+describe('shared view round trip', () => {
   const everyDimension: Filters = {
     scope: 'ootb',
     topics: ['com/acme/import', 'com/acme/export'],
@@ -247,38 +172,26 @@ describe('saved view round trip', () => {
     triage: 'no-progress',
   };
 
-  it('stores and restores every filter dimension', () => {
-    const saved = saveView([], 'Everything', everyDimension);
-    expect(saved.view).toBeDefined();
-
-    // The stored form is what this browser would read back tomorrow.
-    const reopened = parseSavedViews(serializeSavedViews(saved.views));
-    expect(reopened).toHaveLength(1);
-    const restored = reopened[0].filters;
-
-    expect(restored).toEqual(everyDimension);
-  });
-
   it('gives the restored view the same URL as the saved one', () => {
-    const saved = saveView([], 'Everything', everyDimension);
-    const reopened = parseSavedViews(serializeSavedViews(saved.views));
-    const applied = applyViewFilters(allViews(reopened)[3], defaultFilters);
+    const team = sharedViewDefs([
+      { id: 'everything', name: 'Everything', filters: JSON.stringify(everyDimension), createdBy: 'alice' },
+    ]);
+    const applied = applyViewFilters(allViews(team)[3], defaultFilters);
 
     expect(filtersToQuery(applied)).toBe(filtersToQuery(everyDimension));
-    // And the address bar parses back to the same object.
     expect(filtersFromQuery(filtersToQuery(applied))).toEqual(everyDimension);
   });
 
   it('gives the restored view the same request as the saved one', () => {
-    const saved = saveView([], 'Everything', everyDimension);
-    const reopened = parseSavedViews(serializeSavedViews(saved.views));
-    const applied = applyViewFilters(allViews(reopened)[3], defaultFilters);
+    const team = sharedViewDefs([
+      { id: 'everything', name: 'Everything', filters: JSON.stringify(everyDimension), createdBy: 'alice' },
+    ]);
+    const applied = applyViewFilters(allViews(team)[3], defaultFilters);
 
     const original = jobQueryString(jobQueryFor(everyDimension, 500));
     const roundTripped = jobQueryString(jobQueryFor(applied, 500));
     expect(roundTripped).toBe(original);
 
-    // Every dimension the endpoint accepts is actually in the request.
     const params = new URLSearchParams(roundTripped);
     expect(params.get('scope')).toBe('ootb');
     expect(params.get('vendor')).toBeNull();
@@ -293,67 +206,21 @@ describe('saved view round trip', () => {
     expect(params.get('limit')).toBe('200');
   });
 
-  it('survives clear → restore, not just serialize → parse', () => {
-    const saved = saveView([], 'Everything', everyDimension);
-    // "Clear filters" is the reset the console offers; it replaces the whole object.
-    const cleared = { ...defaultFilters };
-
-    const restored = applyViewFilters(allViews(saved.views)[3], cleared);
-    expect(restored).toEqual(everyDimension);
-    expect(restored).not.toEqual(cleared);
-  });
-
-  it('loads an old view that predates the extra dimensions', () => {
-    const legacy = JSON.stringify([
-      {
-        id: 'legacy',
-        name: 'Legacy',
-        savedAt: 1,
-        filters: {
-          scope: 'custom',
-          topics: ['com/acme/import'],
-          states: ['FAILED'],
-          q: 'import',
-          range: '7d',
-          sort: 'created',
-          order: 'desc',
-        },
-      },
-    ]);
-    const views = parseSavedViews(legacy);
-    expect(views).toHaveLength(1);
-    expect(views[0].filters.topics).toEqual(['com/acme/import']);
-    // Missing fields are unset, never a crash and never a silently different filter.
-    expect(views[0].filters.rawStates).toEqual([]);
-    expect(views[0].filters.pageSize).toBe(0);
-    expect(views[0].filters.triage).toBe('');
-    expect(views[0].filters.slaOnly).toBe(false);
-  });
-
-  it('drops a value the URL cannot express rather than keeping a dead field', () => {
-    const views = parseSavedViews(JSON.stringify([
-      { id: 'x', name: 'X', savedAt: 1, filters: { ...everyDimension, range: 'since-forever', pageSize: -4 } },
-    ]));
-    expect(views[0].filters.range).toBe(defaultFilters.range);
-    expect(views[0].filters.pageSize).toBe(0);
+  it('drops a value the server cannot interpret rather than keeping a dead field', () => {
+    expect(parseSharedFilters(JSON.stringify({ ...everyDimension, range: 'since-forever', pageSize: -4 })).range)
+      .toBe(defaultFilters.range);
+    expect(parseSharedFilters(JSON.stringify({ ...everyDimension, range: 'since-forever', pageSize: -4 })).pageSize)
+      .toBe(0);
   });
 });
 
-/**
- * Gap #2: a shared view belongs to the operator who saved it, and `ViewsServlet` refuses a replace
- * by anyone else but an administrator. The bar used to offer Delete on every non-built-in view —
- * including to a viewer, and including another operator's record — so the button was an invitation
- * to a 403.
- */
 describe('who may delete a view', () => {
   const shared = [{
     id: 'commerce-failures', name: 'Commerce failures', filters: JSON.stringify(defaultFilters),
     createdBy: 'alice', savedAt: 1,
   }];
   const team = sharedViewDefs(shared);
-  const mine = allViews([], team).find((view) => view.id === 'commerce-failures')!;
-  const personal = allViews([{ id: 'my-desk', name: 'My desk', filters: defaultFilters, savedAt: 1 }], team)
-    .find((view) => view.id === 'my-desk')!;
+  const mine = allViews(team).find((view) => view.id === 'commerce-failures')!;
   const builtin = BUILTIN_VIEWS[0];
 
   it('remembers who saved a shared view, so the bar can compare it with the caller', () => {
@@ -374,14 +241,12 @@ describe('who may delete a view', () => {
 
   it('offers nothing to a caller who may not save at all, and never to a built-in', () => {
     expect(canDeleteView(mine, { canSave: false, currentUserId: 'alice' })).toBe(false);
-    expect(canDeleteView(personal, { canSave: false, currentUserId: 'alice' })).toBe(false);
-    expect(canDeleteView(personal, { canSave: true, currentUserId: 'alice' })).toBe(true);
     expect(canDeleteView(builtin, { canSave: true, currentUserId: 'alice', isAdmin: true })).toBe(false);
   });
 
   it('treats a shared record with no recorded author as the administrator’s', () => {
-    const legacy = sharedViewDefs([{ id: 'legacy', name: 'Legacy', filters: '{}' }])[0];
-    expect(canDeleteView(legacy, { canSave: true, currentUserId: 'alice' })).toBe(false);
-    expect(canDeleteView(legacy, { canSave: true, currentUserId: 'alice', isAdmin: true })).toBe(true);
+    const unowned = sharedViewDefs([{ id: 'unowned', name: 'Unowned', filters: '{}' }])[0];
+    expect(canDeleteView(unowned, { canSave: true, currentUserId: 'alice' })).toBe(false);
+    expect(canDeleteView(unowned, { canSave: true, currentUserId: 'alice', isAdmin: true })).toBe(true);
   });
 });

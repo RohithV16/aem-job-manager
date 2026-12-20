@@ -263,18 +263,18 @@ class JobControlServiceImplBranchesTest {
 
         service.execute(request("RETRY", List.of(JOB_ID), "a reason", UUID), admin(),
                 new JobControlService.AuditContext("alice", "admin", "127.0.0.1", "junit",
-                        "corr-1", UUID));
+                        "corr-1", UUID, java.util.Map.of()));
         String aliceAdmin = store.lastFingerprint;
 
         service.execute(request("RETRY", List.of(JOB_ID), "a reason", UUID), admin(),
                 new JobControlService.AuditContext("bob", "admin", "127.0.0.1", "junit",
-                        "corr-1", UUID));
+                        "corr-1", UUID, java.util.Map.of()));
         String bobAdmin = store.lastFingerprint;
         assertNotEquals(aliceAdmin, bobAdmin, "a different actor must not replay the same requestId");
 
         service.execute(request("RETRY", List.of(JOB_ID), "a reason", UUID), payments,
                 new JobControlService.AuditContext("alice", "operator", "127.0.0.1", "junit",
-                        "corr-1", UUID));
+                        "corr-1", UUID, java.util.Map.of()));
         String alicePayments = store.lastFingerprint;
         assertNotEquals(aliceAdmin, alicePayments,
                 "a differently scoped caller must not replay the same requestId");
@@ -284,7 +284,7 @@ class JobControlServiceImplBranchesTest {
         ApiException reused = assertThrows(ApiException.class, () -> service.execute(
                 request("RETRY", List.of(JOB_ID), "a reason", UUID), admin(),
                 new JobControlService.AuditContext("bob", "admin", "127.0.0.1", "junit",
-                        "corr-1", UUID)));
+                        "corr-1", UUID, java.util.Map.of())));
         assertEquals("REQUEST_ID_REUSED", reused.code(),
                 "another operator's requestId must be refused rather than replayed");
     }
@@ -524,16 +524,16 @@ class JobControlServiceImplBranchesTest {
 
     private static JobControlService.AuditContext context() {
         return new JobControlService.AuditContext("admin", "admin", "127.0.0.1", "junit",
-                "corr-1", UUID);
+                "corr-1", UUID, java.util.Map.of());
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities frozen() {
         return new JobDtos.Capabilities("admin", true, false, false, false, false, true, false,
-                true, false);
+                true, false, null);
     }
 
     private static Job job(String id, Job.JobState state) {

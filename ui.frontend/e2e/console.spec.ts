@@ -62,7 +62,7 @@ test.describe('AEM Job Manager console @smoke', () => {
    */
   test('a queued job row offers only what the instance allows', async ({ page }) => {
     await gotoConsole(page);
-    // The status chip is the console's own filter control; use it rather than a legacy URL param.
+    // The status chip is the console's own filter control; use it rather than a URL parameter.
     await page.locator('.ajm-chipset').getByRole('button', { name: 'Queued', exact: true }).click();
 
     const row = page.locator('#ajm-jobs-table [role="row"][data-job-id][data-state="QUEUED"]').first();

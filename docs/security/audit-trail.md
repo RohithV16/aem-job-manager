@@ -69,8 +69,6 @@ Append-only, one child node per record:
   delete one.
 - The record is written in **one commit**. There is no chain head to advance, so two cluster nodes
   appending in the same millisecond cannot conflict.
-- Rows written by this build carry `schemaVersion` 3. Earlier rows keep their existing properties,
-  including `prevHash`/`recordHash`, which readers ignore.
 
 ## Forwarding to a SIEM
 
@@ -91,9 +89,7 @@ retries and queue.
 `AuditRetentionTask` runs nightly and calls `purge(auditRetentionDays, actor)`:
 
 - Deletes every day bucket older than the cutoff, oldest first.
-- Day buckets are **UTC** (`AuditDates.zone()`), independent of the pod's local timezone. Buckets
-  written under an older local-zone configuration remain readable by their existing paths; no
-  migration rewrites them.
+- Day buckets are **UTC** (`AuditDates.zone()`), independent of the pod's local timezone.
 - Uses the **retention** subservice, because the audit writer cannot remove.
 - Returns `PurgeOutcome(buckets, records, failed)`; a bucket that could not be deleted is counted, not
   thrown, so one bad node does not stop the sweep.

@@ -158,12 +158,14 @@ public class TopicCatalogImpl implements TopicCatalog {
             return;
         }
         String[] parts = mapping.split("\\|", -1);
+        if (parts.length > 2) {
+            return;
+        }
         String topic = parts[0].trim();
         if (topic.isBlank() || settings.hiddenTopics().contains(topic)) {
             return;
         }
         String label = parts.length > 1 && !parts[1].isBlank() ? parts[1].trim() : TopicLabels.format(topic);
-        // Any extra `|` segments (such as the retired optional vendorId) are ignored.
         target.put(topic, new TopicEntry(topic, label, true));
     }
 

@@ -41,9 +41,7 @@ import java.util.regex.Pattern;
  * </pre>
  * <p>{@code JobExecutionContext.log(String, Object...)} is the only writer: lines written with a
  * logging framework (SLF4J) go to the instance log, not to the job, and never reach the console.
- * The method is present in Sling Event 4.x but absent from the AEM 6.5 uber-jar, so a bundle that
- * must compile against both reaches it reflectively; see the demo bridge in the portfolio
- * project.</p>
+ * The method is part of the Sling Event 4.x API provided by AEM as a Cloud Service.</p>
  *
  * <h2>Reading the cards</h2>
  * <p>The console orders cards by number, marks each one COMPLETED / IN_PROGRESS / PENDING / FAILED

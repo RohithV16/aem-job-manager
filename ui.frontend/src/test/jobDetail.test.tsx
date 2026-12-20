@@ -27,10 +27,6 @@ function job(over: Partial<Job> = {}): Job {
     retryCount: 1,
     numberOfRetries: 3,
     terminal: true,
-    stoppable: false,
-    retryable: true,
-    removable: true,
-    requeueable: true,
     allowedActions: ['RETRY', 'REQUEUE', 'REMOVE'],
     blockedReasons: { STOP: 'STATE_NOT_STOPPABLE' },
     phases: [
@@ -163,20 +159,13 @@ describe('the job header', () => {
     vi.unstubAllGlobals();
   });
 
-  it('uses the execCommand fallback when navigator.clipboard is undefined on plain HTTP', async () => {
+  it('reports a copy that the browser cannot perform when navigator.clipboard is undefined', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
-    const execCommand = vi.fn(() => true);
-    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
     const onNotify = vi.fn();
-    try {
-      renderDetail({ onNotify });
-      fireEvent.click(screen.getByTitle(/^Copy job id/));
-      await waitFor(() => expect(onNotify).toHaveBeenCalledWith('success', 'Job id copied'));
-      expect(execCommand).toHaveBeenCalledWith('copy');
-    } finally {
-      delete (document as unknown as Record<string, unknown>).execCommand;
-      vi.unstubAllGlobals();
-    }
+    renderDetail({ onNotify });
+    fireEvent.click(screen.getByTitle(/^Copy job id/));
+    await waitFor(() => expect(onNotify).toHaveBeenCalledWith('error', 'Could not copy job id'));
+    vi.unstubAllGlobals();
   });
 
   it('explains why a queue is not processing, with its numbers', () => {
@@ -185,7 +174,6 @@ describe('the job header', () => {
         state: 'QUEUED',
         slingState: 'QUEUED',
         terminal: false,
-        stoppable: true,
         queueState: {
           name: 'payments', suspended: true, topics: ['com/acme/payments/import'], pending: 4,
           active: 0, noHandler: false, maxParallel: 2, maxRetries: 3, retryDelayMs: 1000,
@@ -438,7 +426,6 @@ describe('the actions the server allows', () => {
         state: 'ACTIVE',
         slingState: 'ACTIVE',
         terminal: false,
-        stoppable: true,
         allowedActions: ['STOP'],
         blockedReasons: { RETRY: 'STATE_NOT_STOPPABLE', REQUEUE: 'TERMINAL', REMOVE: 'TERMINAL' },
       }),
@@ -531,7 +518,7 @@ describe('the actions the server allows', () => {
   it('says a non-terminal job is not running right now when Stop is refused by its state', () => {
     renderDetail({
       job: job({
-        state: 'QUEUED', terminal: false, stoppable: false,
+        state: 'QUEUED', terminal: false,
         allowedActions: ['RETRY'], blockedReasons: { STOP: 'STATE_NOT_STOPPABLE' },
       }),
     });

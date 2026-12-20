@@ -44,7 +44,7 @@ class JobMapperRedactionTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static Job job(Map<String, Object> properties) {
@@ -215,7 +215,7 @@ class JobMapperRedactionTest {
     }
 
     @Test
-    void theLegacyToDtoOverloadsCarryTheSameCapabilities() {
+    void theToDtoOverloadsCarryTheSameCapabilities() {
         Job job = job(Map.of("orderId", "42"));
         JobDtos.QueueState queueState = new JobDtos.QueueState("queue", false,
                 List.of("com/acme/import"), 0, 1, false, null, null, 1, 0, 0, "running");

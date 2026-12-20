@@ -53,7 +53,7 @@ describe('ranking the palette', () => {
     entry('Motion · off', { keywords: 'motion animation' }),
   ];
   const jobs = [
-    { id: '2026/12/11/job-a', topic: 'com/acme/replication', topicLabel: 'Replication', state: 'FAILED', queue: 'main', progressStep: 0, progressSteps: 0, retryCount: 0, numberOfRetries: 0, terminal: true, stoppable: false, retryable: false, removable: false, requeueable: false, phases: [], slingState: 'ERROR' } as Job,
+    { id: '2026/12/11/job-a', topic: 'com/acme/replication', topicLabel: 'Replication', state: 'FAILED', queue: 'main', progressStep: 0, progressSteps: 0, retryCount: 0, numberOfRetries: 0, terminal: true, allowedActions: [], blockedReasons: {}, phases: [], slingState: 'ERROR' } as Job,
   ];
 
   it('keeps the caller order for an empty query', () => {

@@ -17,7 +17,7 @@ import static org.mockito.Mockito.when;
 class JobMapperSlingStateTest {
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static Job job(Job.JobState state) {
@@ -64,8 +64,8 @@ class JobMapperSlingStateTest {
         assertEquals("UNKNOWN", dto.slingState());
         assertFalse(JobMapper.terminal(unreadable), "an unreadable state must not be terminal");
         assertFalse(dto.terminal(), "an unreadable state must not be terminal");
-        assertFalse(dto.removable(), "Remove must not be offered for an unreadable state");
-        assertFalse(dto.requeueable(), "Requeue must not be offered for an unreadable state");
+        assertFalse(dto.allowedActions().contains("REMOVE"), "Remove must not be offered for an unreadable state");
+        assertFalse(dto.allowedActions().contains("REQUEUE"), "Requeue must not be offered for an unreadable state");
     }
 
     @Test

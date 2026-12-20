@@ -132,12 +132,6 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
 
     @Override
     public Delivery afterAction(String action, String actor, String role, String reason,
-                                JobDtos.ActionResponse response, String consoleUrl) {
-        return afterAction(action, actor, role, reason, response, consoleUrl, null);
-    }
-
-    @Override
-    public Delivery afterAction(String action, String actor, String role, String reason,
                                 JobDtos.ActionResponse response, String consoleUrl,
                                 String requestId) {
         try {
@@ -145,13 +139,6 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         } catch (RuntimeException exception) {
             return failure("The notification could not be built.", exception);
         }
-    }
-
-    @Override
-    public Delivery afterOperation(String action, String actor, String role, String reason,
-                                   String summary, List<Item> items, String consoleUrl) {
-        return afterOperation(new OperationParameters(action, actor, role, reason, summary,
-                items, consoleUrl, null));
     }
 
     @Override

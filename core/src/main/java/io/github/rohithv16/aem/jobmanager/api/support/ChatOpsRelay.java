@@ -88,13 +88,6 @@ public interface ChatOpsRelay {
                     : Collections.unmodifiableMap(new LinkedHashMap<>(details));
             attachments = attachments == null ? List.of() : List.copyOf(attachments);
         }
-
-        /** Backwards-compatible shape for callers that predate categories and attachments. */
-        public Notification(String action, String actor, String role, String reason, String summary,
-                            List<Item> items, String consoleUrl) {
-            this(action, actor, role, reason, summary, items, consoleUrl, Category.OPERATION,
-                    Map.of(), List.of());
-        }
     }
 
     record Delivery(Outcome outcome, String detail, int remaining) {
@@ -104,37 +97,20 @@ public interface ChatOpsRelay {
      * Posts a summary of an applied action batch. Must never throw.
      */
     Delivery afterAction(String action, String actor, String role, String reason,
-                         JobDtos.ActionResponse response, String consoleUrl);
-
-    /** Same as {@link #afterAction(String, String, String, String, JobDtos.ActionResponse, String)}
-     * with the request correlation id included in the redacted details. */
-    default Delivery afterAction(String action, String actor, String role, String reason,
-                                 JobDtos.ActionResponse response, String consoleUrl,
-                                 String requestId) {
-        return afterAction(action, actor, role, reason, response, consoleUrl);
-    }
+                         JobDtos.ActionResponse response, String consoleUrl, String requestId);
 
     /**
      * Posts a summary of any other write (elevation, purge, hold, redrive,
      * attestation). Must never throw.
      */
-    Delivery afterOperation(String action, String actor, String role, String reason,
-                             String summary, List<Item> items, String consoleUrl);
+    Delivery afterOperation(OperationParameters parameters);
 
     /**
      * Parameters for an operation summary that includes its request correlation id.
-     * This avoids a parameter-heavy overload while preserving request correlation details.
      */
     record OperationParameters(String action, String actor, String role, String reason,
                                String summary, List<Item> items, String consoleUrl,
                                String requestId) {
-    }
-
-    /** Posts an operation summary with correlation details supplied as a single parameter record. */
-    default Delivery afterOperation(OperationParameters parameters) {
-        java.util.Objects.requireNonNull(parameters, "parameters");
-        return afterOperation(parameters.action(), parameters.actor(), parameters.role(),
-                parameters.reason(), parameters.summary(), parameters.items(), parameters.consoleUrl());
     }
 
     /**

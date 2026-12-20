@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 class JobMapperOrphanTest {
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static Job job(Job.JobState state, String created, String target) {

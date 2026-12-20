@@ -110,10 +110,6 @@ function job(index: number, over: Partial<Job> = {}): Job {
     retryCount: 1,
     numberOfRetries: 3,
     terminal: true,
-    stoppable: false,
-    retryable: true,
-    removable: true,
-    requeueable: true,
     allowedActions: ['RETRY', 'REQUEUE', 'REMOVE'],
     blockedReasons: { STOP: 'STATE_NOT_STOPPABLE' },
     phases: [],
@@ -259,7 +255,7 @@ describe('actions come from the server’s matrix', () => {
   });
 
   it('offers Stop only while the job can be stopped', () => {
-    renderTable({ jobs: [job(1, { state: 'ACTIVE', terminal: false, stoppable: true, allowedActions: ['STOP'], blockedReasons: {} })] });
+    renderTable({ jobs: [job(1, { state: 'ACTIVE', terminal: false, allowedActions: ['STOP'], blockedReasons: {} })] });
     fireEvent.click(screen.getByRole('button', { name: /^Stop / }));
     expect(screen.getAllByRole('button', { name: /^Stop / })).toHaveLength(1);
   });
@@ -618,9 +614,9 @@ describe('the orphan pill (T8.4)', () => {
       createdInstance: 'author-1', targetInstance: 'author-1',
     });
     // An older server sends no flag at all: absent is not orphaned.
-    const legacy = job(3, { state: 'ACTIVE', terminal: false });
+    const plain = job(3, { state: 'ACTIVE', terminal: false });
 
-    const { container } = renderTable({ jobs: [orphaned, healthy, legacy], available: 3 });
+    const { container } = renderTable({ jobs: [orphaned, healthy, plain], available: 3 });
 
     const pills = screen.getAllByText('ORPHAN');
     expect(pills).toHaveLength(1);

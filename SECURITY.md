@@ -51,9 +51,9 @@ something is a vulnerability.
   `/conf/aem-job-manager/views`; `aem-job-manager-audit` is append-only on
   `/var/aem-job-manager/audit` and is denied `jcr:removeNode` and `jcr:removeChildNodes`;
   `aem-job-manager-retention` owns the deletion paths the nightly retention task needs (expired
-  buckets) and is not reachable from any record-writing code path. There is no legacy `-service`
-  mapping: a blank or unknown subservice fails closed rather than falling back. The write user can
-  neither read nor write the audit tree, and the read user is denied every write.
+  buckets) and is not reachable from any record-writing code path. A blank or unknown subservice
+  fails closed rather than falling back. The write user can neither read nor write the audit tree,
+  and the read user is denied every write.
 - **Impersonation is recorded, not hidden.** AEM's IMS handler may forward an impersonator claim
   (`x-ims-impersonator`); every audit row then records `authenticatedAs`, `effectiveUser` and an
   `actor` of `<impersonator> as <effectiveUser>`. A present `sling.sudo` cookie (or the
@@ -89,10 +89,11 @@ the stock AEMaaCS filter set allows exactly that shape
 (`/0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }`). A dispatcher
 that is not told otherwise will serve job data, topic names, KPI counters and the audit trail
 through the CDN. Copy `docs/dispatcher/ajm_filters.any` into your dispatcher configuration and
-include it **after** `default_filters.any` (Dispatcher uses last-match-wins); the fragment denies `/apps/aem-job-manager/**`, the
-`/apps/**/jcr:content/api/**` JSON-export shape and the legacy `/content` paths. It is not part of
-the AEM content package and is not a Maven module: customers copy the fragment into their own
-dispatcher configuration. See [docs/dispatcher/README.md](docs/dispatcher/README.md).
+include it **after** `default_filters.any` (Dispatcher uses last-match-wins); the fragment denies
+`/apps/aem-job-manager*`, the `/apps/*/jcr:content/api*` and `/apps/*/_jcr_content/api*` JSON-export
+shapes, and the `/conf/aem-job-manager*` and `/var/aem-job-manager*` roots. It is not part of the AEM
+content package and is not a Maven module: customers copy the fragment into their own dispatcher
+configuration. See [docs/dispatcher/README.md](docs/dispatcher/README.md).
 
 Verify anonymity from outside AEM — a CI job or a synthetic check against the Dispatcher URL, not
 this bundle probing its own public URL. Request

@@ -21,7 +21,7 @@ import static org.mockito.Mockito.when;
 class JobMapperAnnotationsTest {
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static Job job(String topic, Calendar created) {

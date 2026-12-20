@@ -36,16 +36,11 @@ public final class JobDtos {
                       int retryCount,
                       int numberOfRetries,
                       boolean terminal,
-                      boolean stoppable,
-                      boolean retryable,
-                      boolean removable,
-                      boolean requeueable,
                       List<Phase> phases,
                       List<String> progressLog,
                       Map<String, Object> properties,
-                      // Derived from JobActionPolicy. The four legacy booleans above equal
-                      // allowedActions so an old client keeps working; a new client reads the
-                      // reason codes instead of inferring intent from a boolean.
+                      // Derived from JobActionPolicy: the same decisions as the booleans above,
+                      // with stable reason codes in blockedReasons.
                       List<String> allowedActions,
                       Map<String, String> blockedReasons,
                       // Requeue lineage. All four are absent unless this job is a clone.
@@ -96,15 +91,13 @@ public final class JobDtos {
     }
 
     /**
-     * @param nextCursor      deprecated integer offset, always null now. Kept because removing a
-     *                        field would break an old client; new clients use {@code nextCursorToken}.
      * @param nextCursorToken opaque keyset cursor (base64 of sort key + job id + asOf).
      * @param cursorExpired   the supplied cursor was minted for a different filter/sort (or its
      *                        sort key is no longer in the scan), so this page starts at the top.
      * @param windowSize      the number of jobs actually pulled from Sling before in-memory filters,
      *                        kept separate from {@code available} (the number that matched).
      */
-    public record Pagination(int returned, int available, boolean hasMore, Integer nextCursor,
+    public record Pagination(int returned, int available, boolean hasMore,
                              boolean truncated, String generatedAt, String nextCursorToken,
                              boolean cursorExpired, int windowSize) {
     }
@@ -121,13 +114,6 @@ public final class JobDtos {
                                // an empty list = scoped to nothing, which denies rather than widens.
                                List<String> topicPrefixes) {
 
-        /** The pre-scope shape: no topic rules configured means unrestricted, which is null. */
-        public Capabilities(String role, boolean canView, boolean canStop, boolean canRetry,
-                            boolean canRemove, boolean canRequeue, boolean canViewAudit,
-                            boolean canPurgeAudit, boolean readOnlyMode, boolean writable) {
-            this(role, canView, canStop, canRetry, canRemove, canRequeue, canViewAudit,
-                    canPurgeAudit, readOnlyMode, writable, null);
-        }
 
         public static Capabilities none() {
             // Nobody: the scope is closed as well, so a caller that ignores the role cannot widen it.
@@ -159,29 +145,6 @@ public final class JobDtos {
                                // `summary` stays the counts of the rows actually returned.
                                Summary stateCounts) {
 
-        /** Additive-compatible form: a response written before notices existed. */
-        public ListResponse(List<Job> jobs, Summary summary,
-                            Map<String, Map<String, String>> topicGroups, List<Topic> topics,
-                            List<Map<String, Object>> topicStatistics,
-                            Pagination pagination, List<String> warnings, boolean partial,
-                            List<String> validStates, Capabilities capabilities, String generatedAt,
-                            List<Issue> issues, String group) {
-            this(jobs, summary, topicGroups, topics, topicStatistics, pagination, warnings,
-                    partial, validStates, capabilities, generatedAt, issues, group, null,
-                    Summary.empty());
-        }
-
-        /** Form used before per-state counts existed. */
-        public ListResponse(List<Job> jobs, Summary summary,
-                            Map<String, Map<String, String>> topicGroups, List<Topic> topics,
-                            List<Map<String, Object>> topicStatistics,
-                            Pagination pagination, List<String> warnings, boolean partial,
-                            List<String> validStates, Capabilities capabilities, String generatedAt,
-                            List<Issue> issues, String group, Notice notice) {
-            this(jobs, summary, topicGroups, topics, topicStatistics, pagination, warnings,
-                    partial, validStates, capabilities, generatedAt, issues, group, notice,
-                    Summary.empty());
-        }
     }
 
     /**
@@ -233,14 +196,6 @@ public final class JobDtos {
                               Map<String, String> metadata,
                               String authenticatedAs, String effectiveUser) {
 
-        /** Backwards-compatible shape without the identity columns. */
-        public AuditRecord(String id, long created, String action, String actor, String role,
-                           String jobId, String topic, String outcome, String message,
-                           String remoteIp, String userAgent, long durationMs,
-                           Map<String, String> metadata) {
-            this(id, created, action, actor, role, jobId, topic, outcome, message, remoteIp,
-                    userAgent, durationMs, metadata, actor, actor);
-        }
     }
 
     public record AuditPage(List<AuditRecord> records, int total, boolean truncated) {
@@ -260,10 +215,6 @@ public final class JobDtos {
     public record ActionRequest(String action, List<String> jobIds, String reason,
                                 Boolean dryRun, String requestId) {
 
-        /** Backwards-compatible shape for callers that predate dryRun/requestId. */
-        public ActionRequest(String action, List<String> jobIds, String reason) {
-            this(action, jobIds, reason, null, null);
-        }
 
         public boolean dryRunRequested() {
             return Boolean.TRUE.equals(dryRun);
@@ -286,12 +237,6 @@ public final class JobDtos {
                                 // say "stop requested" and not "stopped".
                                 boolean pending) {
 
-        /** Backwards-compatible shape for the earlier eight-field outcome. */
-        public ActionOutcome(String jobId, String action, String outcome, String message,
-                             String newJobId, boolean verified, boolean auditRecorded, String reason) {
-            this(jobId, action, outcome, message, newJobId, verified, auditRecorded, reason,
-                    null, null, false);
-        }
     }
 
     /** One line of a dry-run plan. */
@@ -314,10 +259,6 @@ public final class JobDtos {
     public record ActionResponse(List<ActionOutcome> results, boolean success, String message,
                                  ActionSummary summary, boolean replayed) {
 
-        /** Backwards-compatible shape for the earlier envelope. */
-        public ActionResponse(List<ActionOutcome> results, boolean success, String message) {
-            this(results, success, message, null, false);
-        }
     }
 
     public record Health(String status, String version, String instanceId, boolean jobManagerAvailable,
@@ -364,17 +305,6 @@ public final class JobDtos {
                                  List<String> fingerprints, String generatedAt, boolean canRedrive,
                                  int filteredOut) {
 
-        /** Additive-compatible form: a page built before filteredOut was counted. */
-        public QuarantinePage(List<QuarantineRecord> records, int total, boolean truncated,
-                              List<String> fingerprints, String generatedAt, boolean canRedrive) {
-            this(records, total, truncated, fingerprints, generatedAt, canRedrive, 0);
-        }
-
-        /** Additive-compatible form: a page built before the write verdict was known. */
-        public QuarantinePage(List<QuarantineRecord> records, int total, boolean truncated,
-                              List<String> fingerprints, String generatedAt) {
-            this(records, total, truncated, fingerprints, generatedAt, false, 0);
-        }
 
         public QuarantinePage withFilteredOut(int filteredOut) {
             return new QuarantinePage(records, total, truncated, fingerprints, generatedAt,

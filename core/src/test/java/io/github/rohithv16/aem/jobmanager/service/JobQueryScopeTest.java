@@ -55,7 +55,7 @@ class JobQueryScopeTest {
 
     private static JobDtos.Capabilities capabilities() {
         return new JobDtos.Capabilities("admin", true, false, false, false, false, true, false,
-                true, false);
+                true, false, null);
     }
 
     private static JobQuery query(String scope) {

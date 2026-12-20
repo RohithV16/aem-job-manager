@@ -114,8 +114,8 @@ class JobTriggerServiceImplTest {
     void aTopicWithNoSuccessfulJobAnswers404() {
         when(queryService.list(any(), any())).thenReturn(new JobDtos.ListResponse(List.of(),
                 new JobDtos.Summary(0, 0, 0, 0, 0, 0), Map.of(), List.of(), List.of(),
-                new JobDtos.Pagination(1, 0, false, null, false, "2026-12-11T00:00:00Z", null, false, 1),
-                List.of(), false, List.of(), unrestricted(), "2026-12-11T00:00:00Z", List.of(), null));
+                new JobDtos.Pagination(1, 0, false, false, "2026-12-11T00:00:00Z", null, false, 1),
+                List.of(), false, List.of(), unrestricted(), "2026-12-11T00:00:00Z", List.of(), null, null, JobDtos.Summary.empty()));
 
         JobDtos.Capabilities capabilities = unrestricted();
         ApiException error = assertThrows(ApiException.class,
@@ -301,7 +301,7 @@ class JobTriggerServiceImplTest {
                 ActionRequestStore.STATUS_COMPLETED, fingerprint, 1L,
                 new JobDtos.ActionResponse(
                         List.of(new JobDtos.ActionOutcome(null, "JOB_TRIGGER", "CREATED",
-                                "exists", "job-once", true, true, "OK")),
+                                "exists", "job-once", true, true, "OK", null, null, false)),
                         true, "ok", new JobDtos.ActionSummary(1, 0, 0), false)));
 
         JobTriggerService.TriggerResult replay = service.trigger(command("com/acme/import",
@@ -382,8 +382,8 @@ class JobTriggerServiceImplTest {
     void templateByTopicTreatsNullJobsAsNoSuccessfulJob() {
         when(queryService.list(any(), any())).thenReturn(new JobDtos.ListResponse(null,
                 new JobDtos.Summary(0, 0, 0, 0, 0, 0), Map.of(), List.of(), List.of(),
-                new JobDtos.Pagination(1, 0, false, null, false, "2026-12-11T00:00:00Z", null, false, 1),
-                List.of(), false, List.of(), unrestricted(), "2026-12-11T00:00:00Z", List.of(), null));
+                new JobDtos.Pagination(1, 0, false, false, "2026-12-11T00:00:00Z", null, false, 1),
+                List.of(), false, List.of(), unrestricted(), "2026-12-11T00:00:00Z", List.of(), null, null, JobDtos.Summary.empty()));
 
         JobDtos.Capabilities capabilities = unrestricted();
         ApiException error = assertThrows(ApiException.class,
@@ -735,16 +735,6 @@ class JobTriggerServiceImplTest {
                 new JobDtos.ActionResponse(List.of(), true, "ok", new JobDtos.ActionSummary(0, 0, 0), false)));
         assertEquals("REQUEST_IN_PROGRESS",
                 assertThrows(ApiException.class, () -> service.trigger(command)).code());
-
-        // A legacy record with no fingerprint still replays its stored job id.
-        when(requestStore.find(requestId)).thenReturn(new ActionRequestStore.Entry(
-                ActionRequestStore.STATUS_COMPLETED, null, 1L,
-                new JobDtos.ActionResponse(List.of(new JobDtos.ActionOutcome(null, "JOB_TRIGGER",
-                        "CREATED", "exists", "legacy-job", true, true, "OK")),
-                        true, "ok", new JobDtos.ActionSummary(1, 0, 0), false)));
-        JobTriggerService.TriggerResult legacy = service.trigger(command);
-        assertEquals("legacy-job", legacy.jobId());
-        assertTrue(legacy.replayed());
     }
 
     // --- harness ---------------------------------------------------------------------------------
@@ -759,7 +749,7 @@ class JobTriggerServiceImplTest {
 
     private static JobDtos.Capabilities unrestricted() {
         return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                false, true);
+                false, true, null);
     }
 
     private static Job job(String id, String topic, Map<String, Object> properties) {
@@ -776,13 +766,13 @@ class JobTriggerServiceImplTest {
         JobDtos.Job job = new JobDtos.Job(jobId, "com/acme/import", "Import", "SUCCEEDED",
                 "SUCCEEDED", "2026-12-11T00:00:00Z", "2026-12-11T00:00:01Z",
                 "2026-12-11T00:01:00Z", 12L, "12 ms", 0, 0, null, null, "default", null, 0, 0,
-                true, false, false, true, false, List.of(), List.of(), Map.of(), List.of(),
+                true, List.of(), List.of(), Map.of(), List.of(),
                 Map.of(), null, null, null, null, null, null, null, null, null, null, false, false);
         return new JobDtos.ListResponse(List.of(job), new JobDtos.Summary(1, 0, 0, 1, 0, 0),
                 Map.of(), List.of(), List.of(),
-                new JobDtos.Pagination(1, 1, false, null, false, "2026-12-11T00:00:00Z", null, false, 1),
+                new JobDtos.Pagination(1, 1, false, false, "2026-12-11T00:00:00Z", null, false, 1),
                 List.of(), false, List.of("SUCCEEDED"), unrestricted(), "2026-12-11T00:00:00Z",
-                List.of(), null);
+                List.of(), null, null, JobDtos.Summary.empty());
     }
 
     private void set(String field, Object value) throws Exception {

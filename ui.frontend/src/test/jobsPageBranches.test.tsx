@@ -378,7 +378,7 @@ describe('a single job outcome', () => {
 describe('the confirm dialog’s copy for each action', () => {
   it('names the job for a stop and a requeue, and offers no schedule action (#13)', async () => {
     const runningJob = job(1, {
-      state: 'ACTIVE', terminal: false, stoppable: true,
+      state: 'ACTIVE', terminal: false,
       allowedActions: ['STOP', 'REQUEUE'], blockedReasons: {},
     });
     jobsMock.mockResolvedValue(listResponse({ jobs: [runningJob] }));

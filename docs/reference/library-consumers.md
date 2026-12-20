@@ -144,31 +144,6 @@ Facts that code depends on, verified in `PhaseLogTest`:
 * `Parsed.line()` is the trimmed input; `Parsed.text()` is the detail after the separator. Unlike
   `line(number, text)`, `parse` does not fold internal newlines.
 
-## AEM 6.5 uber-jar compatibility
-
-`JobExecutionContext.log(String, Object...)` is present in **Sling Event 4.x** but absent from the
-**AEM 6.5 uber-jar** (`com.adobe.aem:uber-jar:6.5.x`), which only exposes `initProgress`,
-`incrementProgressCount`, `isStopped` and `result`. A bundle that compiles against the uber-jar can
-either compile against the Sling Event API (`org.apache.sling:org.apache.sling.event`, `provided`)
-or reach the method reflectively:
-
-```java
-private static final Method LOG = findLog();   // JobExecutionContext.class.getMethod("log", String.class, Object[].class)
-
-static void write(JobExecutionContext context, String line) {
-    if (LOG == null) {
-        return;                       // an older job API: the job still runs, without a job log
-    }
-    try {
-        LOG.invoke(context, line, new Object[0]);
-    } catch (ReflectiveOperationException | RuntimeException ignored) {
-        // a job log is diagnostic; never fail the job it describes
-    }
-}
-```
-
-Whichever route you take, keep the fallback: on an instance without the method the job must still run.
-
 ## OSGi facts
 
 What `core/pom.xml` configures:
@@ -194,7 +169,6 @@ the SCR-registered services and their collaborators. Build-time details (`-noext
 | Java | Build toolchain 21+ (25 accepted), bytecode 21 | `maven.compiler.release` is 21 |
 | OSGi | R7 bundle (`Bundle-ManifestVersion: 2`) | Installed by the `all` package, not by Maven |
 | Maven Central | `1.x` published | `core`, `all` and the parent POM; `1.0.2` is the latest verified Central release and `1.1.0` is tagged — see [release.md](../contributing/release.md) |
-| AEM 6.5 / AMS | not a target | Only the phase-log class has an explicit 6.5 story |
 
 ## Rules for a consumer
 

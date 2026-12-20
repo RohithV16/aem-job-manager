@@ -514,7 +514,7 @@ export async function revokeElevation(): Promise<{ changed: boolean }> {
  *
  * <p>`.json` is explicit because the servlet is registered with `sling.servlet.extensions=json`;
  * the response is the whole list, so a caller never has to merge pages. A failure is a failure —
- * the console degrades to this browser's personal views and says so, rather than pretending the
+ * the console keeps the built-in views available and says so, rather than pretending the
  * instance has none.</p>
  */
 export async function listSharedViews(): Promise<SharedView[]> {
@@ -635,7 +635,7 @@ export async function fetchHealth(): Promise<Health> {
       readiness: {
         status: 'PASS', fail: 0, warn: 0, generatedAt: new Date().toISOString(),
         checks: [
-          { id: 'groups', label: 'Console groups', status: 'PASS', detail: '3 configured group(s) resolve; managedGroups=false' },
+          { id: 'groups', label: 'Console groups', status: 'PASS', detail: '3 configured group(s) resolve' },
           { id: 'serviceUser', label: 'Service user', status: 'PASS', detail: 'Service resolver opened.' },
           { id: 'audit', label: 'Audit write path', status: 'PASS', detail: '/var/aem-job-manager/audit is writable.' },
         ],

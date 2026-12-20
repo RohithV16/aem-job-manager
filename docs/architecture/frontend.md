@@ -92,20 +92,18 @@ in `App.tsx`).
 
 **Filter dimension** (`lib/urlState.ts` owns `Filters`, `defaultFilters`, `FILTER_KEYS`;
 `lib/query.ts` owns the request mapping): add it to `Filters`/`defaultFilters`, round-trip it in
-`applyFilters`/`parseFilters` (and the explicit field lists in `coerceFilters` and
-`sanitizeFilters` in `lib/views.ts`), add it to `FILTER_KEYS`, map it in `jobQueryFor` only if the
+`applyFilters`/`parseFilters` (and the explicit field list in `coerceFilters`), add it to
+`FILTER_KEYS`, map it in `jobQueryFor` only if the
 endpoint accepts it (dimensions the endpoint cannot filter on — `owner`, `slaOnly`, `site` — stay
 client-side refinements), and add a control in `Filters.tsx`. `sameFilters` compares the serialized
 query, so a new dimension counts as a change automatically.
 
 **View**: built-in presets live in `BUILTIN_VIEWS` (`lib/views.ts`), ids matching the route's
-`VIEW_PATTERN`; `applyViewFilters` keeps the current scope and topics. Personal views are **retired
-legacy** data under `ajm.<instanceId>.views` (cap 12, name cap 40): they are no longer offered in
-the Views bar (which shows built-ins + shared views only) and remain reachable from the command
-palette for one transition release. Saved view id and filters live in `aem.jobmanager.view` /
-`aem.jobmanager.filters`, never in the URL. The command palette reads `allViews(saved, shared)`;
-`ViewBar` (mounted in the topbar **Views** dropdown beside Preferences on every tab, and in the
-Admin card) receives the same list minus personal views. Shared views are under
+`VIEW_PATTERN`; `applyViewFilters` keeps the current scope and topics. Team views live in the
+repository store; there are no browser-local saved views. The selected view id and filters live in
+`aem.jobmanager.view` / `aem.jobmanager.filters`, never in the URL. The command palette reads
+`allViews(shared)`; `ViewBar` (mounted in the topbar **Views** dropdown beside Preferences on every
+tab, and in the Admin card) receives the same list. Shared views are under
 [Shared views and job links](#shared-views-and-job-links).
 
 **Tab**: add the id to `TABS` in `lib/route.ts`, the `readTab()` whitelist in `lib/urlState.ts`,
@@ -126,8 +124,7 @@ command palette iterates `TABS` automatically, subject to its Audit/Admin guard.
 | `aem.jobmanager.timezone` | `{ v: 1, value: "local" \| "utc" }` — display-only preference | `lib/timezone.ts` via `lib/storage.ts` |
 | `spectrumTheme` | Spectrum's own JSON, e.g. `{"3782162603":"darkest"}` | AEM / Spectrum (read-only), `lib/theme.ts` |
 | `aem.jobmanager.refresh` | `{ v: 1, value: <seconds> }` | `App.tsx` via `lib/storage.ts` `readStored`/`writeStored` |
-| `aem.jobmanager.sort-default` | `"1"` one-time migration marker | `lib/urlState.ts` via `readRaw`/`writeRaw` |
-| `ajm.<instanceId>.views` / `.columns` / `.density` / `.announce` / `.pins` | JSON array / JSON array / `comfortable`\|`compact` / `on`\|`off` / JSON array (cap 20) | `lib/views.ts` (legacy), `lib/columns.ts`, `lib/announce.ts`, `lib/pins.ts` |
+| `ajm.<instanceId>.columns` / `.density` / `.announce` / `.pins` | JSON array / `comfortable`\|`compact` / `on`\|`off` / JSON array (cap 20) | `lib/columns.ts`, `lib/announce.ts`, `lib/pins.ts` |
 
 - **The `{v, value}` envelope belongs to `lib/storage.ts`** (`STORAGE_VERSION = 1`); a different
   version is ignored, not half-read.
@@ -249,13 +246,12 @@ The generated clientlib (`js/`, `css/`, `js.txt`, `css.txt` under
 | --- | --- |
 | `job=<job id>` — the open job, and **the only thing in the URL** | filter state (`aem.jobmanager.filters`) — filters are console state, never a link |
 | `mock` — development-only (`import.meta.env.DEV`, compiled out of production) | tab last open (`aem.jobmanager.tab`), last applied view id (`aem.jobmanager.view`) |
-| — | personal view list (legacy, `ajm.<instanceId>.views`), theme, time zone, refresh cadence, columns, density, announcer, pins |
+| — | theme, time zone, refresh cadence, columns, density, announcer, pins |
 
 **A URL is a link to one job; everything else belongs to the console.** Filters change constantly
 and a shared URL would silently re-filter the recipient; shared triage screens are a *view* (see
 [Shared views and job links](#shared-views-and-job-links)). Motion is neither stored nor in the URL:
-the console follows the OS `prefers-reduced-motion` query and strips the legacy `?motion=`
-parameter on load.
+the console follows the OS `prefers-reduced-motion` query.
 
 `Filters` covers `scope`, `topics`, `states`, `rawStates`, `q`, `range`, `from`, `to`,
 `site`, `owner`, `slaOnly`, `group`, `sort`, `order`, `pageSize`, `triage`. It is stored as one
@@ -266,11 +262,8 @@ strings (view filters, `sameFilters`), not as the storage format.
 - **First visit is pristine.** No stored filters → `defaultFilters`: no state filter, `range=24h`,
   `sort=state asc`, empty query string.
 - **A returning visit lands where it left off.**
-- **The URL is never console state.** `serializeRoute` writes `job` and nothing else; legacy
-  `scope`/`state`/`q`/`view`/`motion` parameters or a `#/audit` fragment are stripped once and
-  migrated (`adoptStoredState`: legacy filters into `aem.jobmanager.filters`, `#/audit` into
-  `aem.jobmanager.tab`; `view`/`motion` dropped). A hand-edited `#/tab` after load is honoured via
-  `hashchange`.
+- **The URL is never console state.** `serializeRoute` writes `job` and nothing else; other
+  query parameters do not affect the filters, tab or view.
 - **Only the open job touches the URL.** Filters, tab and view update state and storage only;
   opening pushes a history entry, closing replaces it. Back never steps through filter keystrokes.
 - **A history step keeps console state.** `popstate` re-reads the job id (forcing the Jobs tab when
@@ -295,8 +288,7 @@ everything the console remembers, remove every `localStorage` key starting with 
 `writeFilters()` persists filters; `serializeRoute` manages only the job parameter (preserving
 other parameters such as `mock`). `route.ts` persists tab, filters and view on every state commit
 and rewrites the URL only when the job id changes, so screen, storage and address bar cannot
-diverge. Personal views still serialize filters internally (not the URL contract), so older saved
-views still load.
+diverge.
 
 ## Shared views and job links
 
@@ -312,15 +304,12 @@ paths), so a shared screen means the same rows and a shared link means exactly o
 | --- | --- | --- | --- |
 | Built-in (`needs-triage`, `running-now`, `todays-failures`) | Code (`ui.frontend/src/lib/views.ts`) | Everyone | No |
 | Shared | `/conf/aem-job-manager/views/<id>` | Everyone on the instance | **Admin only** (create/replace/remove) |
-| Personal (retired legacy) | `localStorage` under `ajm.<instanceId>.views` | That browser; palette only for one transition release | None (no bar entry) |
 
-`ViewBar` marks shared entries "shared" (personal entries, if rendered, are "this browser");
-`allViews` drops a personal view whose id or name collides with a built-in or shared view, so the
-built-in or shared record wins and appears once. `ViewBar` mounts in the topbar Views dropdown
-(every role; Save is disabled and Delete hidden unless the caller is an administrator with effective
-write mode) and in Admin settings (`AdminView`). Non-admins never see save/delete as usable; the
-servlet refuses `ROLE_TOO_LOW` regardless. Built-in presets keep the current scope and topics;
-saved views restore every dimension they were saved with.
+`ViewBar` marks saved entries "shared". `ViewBar` mounts in the topbar Views dropdown (every role;
+Save is disabled and Delete hidden unless the caller is an administrator with effective write mode)
+and in Admin settings (`AdminView`). Non-admins never see save/delete as usable; the servlet refuses
+`ROLE_TOO_LOW` regardless. Built-in presets keep the current scope and topics; saved views restore
+every dimension they were saved with.
 
 A shared record stores `name`, `filters` (JSON string, max 4096 chars), `createdBy` and `savedAt`;
 `id` is a slug (`^[a-z0-9][a-z0-9-]{0,31}$`). The console keeps ids unique against built-ins and
@@ -340,7 +329,7 @@ audited `VIEW_SAVE` / `VIEW_DELETE` INTENT-first; ids that fail the slug rule on
 `503 VIEW_STORE_UNAVAILABLE`. An administrator may replace any view and the original `createdBy` is
 preserved.
 
-If the endpoint fails, the console keeps the built-in and local views and shows a toast; it does not
+If the endpoint fails, the console keeps the built-in views available and shows a toast; it does not
 block the jobs list or pretend shared views are empty, and a failed save is not queued. A shared view
 is per-instance and respects each recipient's role/topic scope; filters are shared, permissions are
 not. Covered by `route.test.ts`, `views.test.ts`, `viewBar.test.tsx`, `SharedViewStoreImplTest` and
@@ -389,5 +378,5 @@ Trigger dashboard is the only way to start work from the console.
   Request id inputs and Today / Last 24 hours / Last 7 days / My actions presets set the existing
   filters; the CSV URL carries the same params.
 - **Notifications.** the Admin Notifications card renders `meta.relay` (channels configured,
-  switches, cron validity, per-instance counters and last outcome; absent on older servers →
+  switches, cron validity, per-instance counters and last outcome; optional when not reported →
   "not reported"); no URLs or recipients are ever shown.

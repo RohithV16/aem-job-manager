@@ -447,10 +447,6 @@ describe('dispatcher filters', () => {
     '/apps/*/aem-job-manager*',
     '/apps/*/jcr:content/api*',
     '/apps/*/_jcr_content/api*',
-    '/content/aem-job-manager*',
-    '/content/*/aem-job-manager*',
-    '/content/*/jcr:content/api*',
-    '/content/*/_jcr_content/api*',
     '/conf/aem-job-manager*',
     '/var/aem-job-manager*',
   ])('denies %s', (path) => {
@@ -460,10 +456,15 @@ describe('dispatcher filters', () => {
     ).toBe(true);
   });
 
-  it('denies the legacy /bin servlet endpoint', () => {
-    expect(
-      filterRules.some((rule) => rule.url === '/bin/aem-job-manager/*' && rule.type === 'deny'),
-      'ajm_filters.any has no `/type "deny" /url "/bin/aem-job-manager/*"` rule',
-    ).toBe(true);
+  it('contains only the supported path rules', () => {
+    const supported = new Set([
+      '/apps/aem-job-manager*',
+      '/apps/*/aem-job-manager*',
+      '/apps/*/jcr:content/api*',
+      '/apps/*/_jcr_content/api*',
+      '/conf/aem-job-manager*',
+      '/var/aem-job-manager*',
+    ]);
+    expect(filterRules.every((rule) => rule.path !== undefined && supported.has(rule.path))).toBe(true);
   });
 });

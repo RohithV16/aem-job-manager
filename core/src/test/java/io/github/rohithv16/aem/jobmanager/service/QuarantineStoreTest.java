@@ -886,21 +886,6 @@ class QuarantineStoreTest {
     }
 
     @Test
-    void aLegacyRecordWithoutTheTopicPropertyIsStillListed() throws Exception {
-        service.capture(failedJob("job-1", "com/acme/import", "boom"));
-        String id = recordId(records());
-        String payload = resolver.getResource(BASE + "/" + id)
-                .getValueMap().get("payload", String.class);
-        context.create().resource(BASE + "/legacyfingerprint/legacy_job",
-                "payload", payload);
-
-        JobDtos.QuarantinePage page = service.list(null, 100);
-
-        assertEquals(2, page.total(), "a legacy payload-only record remains readable");
-        assertTrue(page.records().stream().anyMatch(record -> "com/acme/import".equals(record.topic())));
-    }
-
-    @Test
     void aResolverCloseFailureDoesNotLoseTheCapturedFailure() throws Exception {
         org.mockito.Mockito.doThrow(new RuntimeException("close failed")).when(resolver).close();
 

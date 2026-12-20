@@ -9,7 +9,7 @@ import { readTab } from '../lib/urlState';
 import { useDismissDetails } from '../lib/useDismissDetails';
 import { useMenuPlacement } from '../lib/useMenuPlacement';
 import { useStatus } from '../lib/statusStore';
-import { findView, readSavedViews } from '../lib/views';
+import { findView } from '../lib/views';
 import type { TimeZonePref } from '../lib/timezone';
 
 /**
@@ -96,14 +96,13 @@ function tabOnScreen(tab: string | undefined): string {
  * The applied view, resolved from storage for the same reason.
  *
  * `aem.jobmanager.view` holds the id of the preset last applied; the name is resolved against the
- * built-in presets and this browser's saved views. A *team* view's name is not in storage (its
- * record lives in the repository), so the shell passes `activeView` from the list it already has
- * for those.
+ * built-in presets. A *team* view's name is not in storage (its record lives in the repository),
+ * so the shell passes `activeView` from the list it already has for those.
  */
-function storedActiveView(instanceId: string): ActiveView | null {
+function storedActiveView(): ActiveView | null {
   const id = readStoredView();
   if (!id) return null;
-  const view = findView(id, readSavedViews(instanceId));
+  const view = findView(id);
   return view ? { id: view.id, name: view.name } : null;
 }
 
@@ -272,7 +271,7 @@ export function Topbar({
   onAutoRefresh: (seconds: number) => void;
   theme: 'light' | 'dark';
   onTheme: () => void;
-  /** Display zone for absolute times (#5). Optional so older callers/tests render unchanged. */
+  /** Display zone for absolute times (#5). Defaults to local when omitted. */
   timezone?: TimeZonePref;
   onTimezone?: (pref: TimeZonePref) => void;
   /** Triage views beside Preferences (#1 refinement): offered on every tab; absent = no menu. */
@@ -295,7 +294,7 @@ export function Topbar({
   tab?: string;
   /**
    * The view the list is filtered by, or null. Falls back to the stored view id
-   * (`aem.jobmanager.view`) resolved against the built-in and personal views.
+   * (`aem.jobmanager.view`) resolved against the built-in views.
    */
   activeView?: ActiveView | null;
   /** Clear the applied view. Without it the chip is read-only: it has no × to offer. */
@@ -308,7 +307,7 @@ export function Topbar({
   const initials = meta.user.id.slice(0, 2).toUpperCase();
   const effectiveUser = meta.impersonation?.effectiveUser ?? meta.user.id;
   const currentTab = tabOnScreen(tab);
-  const applied = activeView === undefined ? storedActiveView(meta.instanceId) : activeView;
+  const applied = activeView === undefined ? storedActiveView() : activeView;
 
   return (
     <header className="ajm-topbar">

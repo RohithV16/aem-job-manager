@@ -14,22 +14,14 @@ import {
   stateLabel,
   stateRank,
 } from '../lib/format';
-import {
-  parseSavedViews,
-  readSavedViews,
-  saveView,
-  slugViewId,
-  uniqueViewName,
-  viewsStorageKey,
-  type SavedView,
-} from '../lib/views';
+import { slugViewId, uniqueViewName } from '../lib/views';
 import {
   announceStorageKey,
   readAnnounceEnabled,
   summarizeChanges,
   writeAnnounceEnabled,
 } from '../lib/announce';
-import { capabilityAllows, reasonFor, reasonLabel } from '../lib/actions';
+import { reasonLabel } from '../lib/actions';
 import { copyText } from '../lib/clipboard';
 import {
   assertMotionBudget,
@@ -67,11 +59,6 @@ import { defaultFilters, type Filters } from '../lib/urlState';
  * rendered text, never on the implementation.
  */
 
-const capabilities = {
-  role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
-  canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
-};
-
 function job(over: Partial<Job> = {}): Job {
   return {
     id: 'job-1',
@@ -85,10 +72,6 @@ function job(over: Partial<Job> = {}): Job {
     retryCount: 0,
     numberOfRetries: 3,
     terminal: true,
-    stoppable: false,
-    retryable: false,
-    removable: true,
-    requeueable: true,
     allowedActions: ['REMOVE'],
     phases: [],
     ...over,
@@ -139,14 +122,7 @@ describe('format: values a payload may be missing', () => {
   });
 });
 
-describe('views: stored payloads that predate the current shape', () => {
-  beforeEach(() => window.localStorage.clear());
-
-  it('scopes storage to a named instance and falls back to "unknown"', () => {
-    expect(viewsStorageKey(undefined)).toBe('ajm.unknown.views');
-    expect(viewsStorageKey('  ')).toBe('ajm.unknown.views');
-  });
-
+describe('views: edge names and ids', () => {
   it('refuses an empty name and finds a slug for punctuation only', () => {
     expect(uniqueViewName('   ', [])).toBe('');
     expect(slugViewId('!!!')).toBe('view');
@@ -155,38 +131,6 @@ describe('views: stored payloads that predate the current shape', () => {
   it('keeps counting suffixes until it finds a free id', () => {
     const taken = ['needs-triage', 'needs-triage-2', 'needs-triage-3'];
     expect(slugViewId('needs triage', taken)).toBe('needs-triage-4');
-  });
-
-  it('drops entries that are not objects and entries with no filters', () => {
-    const stored = JSON.stringify([
-      null,
-      'a string',
-      { id: 'no-filters', name: 'No filters' },
-      { id: 'ok', name: 'Broken now', filters: defaultFilters, savedAt: 1 },
-    ]);
-    const parsed = parseSavedViews(stored);
-    expect(parsed.map((view) => view.id)).toEqual(['ok']);
-    expect(parseSavedViews('not json')).toEqual([]);
-    expect(parseSavedViews('{}')).toEqual([]);
-  });
-
-  it('updates the second of two saved views in place', () => {
-    const existing: SavedView[] = [
-      { id: 'first', name: 'First', filters: defaultFilters, savedAt: 1 },
-      { id: 'second', name: 'Second', filters: defaultFilters, savedAt: 2 },
-    ];
-    const result = saveView(existing, 'second', { ...defaultFilters, q: 'x' }, 9);
-    expect(result.view?.id).toBe('second');
-    expect(result.views[1].filters.q).toBe('x');
-    expect(result.views[0].name).toBe('First');
-  });
-
-  it('reads no views when storage itself throws', () => {
-    const spy = vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
-      throw new Error('storage disabled');
-    });
-    expect(readSavedViews('instance-1')).toEqual([]);
-    spy.mockRestore();
   });
 });
 
@@ -219,51 +163,16 @@ describe('announce: unknown states and an unavailable store', () => {
   });
 });
 
-describe('actions: a payload without the effective write mode', () => {
-  it('falls back to the raw read-only switch for the reason', () => {
-    const legacy = { ...capabilities, canRemove: false, writable: undefined } as unknown as typeof capabilities;
-    expect(reasonFor(job(), 'REMOVE', legacy)).toBe('ROLE_TOO_LOW');
-    const readOnly = { ...legacy, readOnlyMode: true };
-    expect(reasonFor(job(), 'REMOVE', readOnly)).toBe('READ_ONLY');
-    expect(capabilityAllows('REMOVE', readOnly)).toBe(false);
-  });
-
+describe('actions: unknown and absent reason labels', () => {
   it('prints a reason it has no label for instead of dropping it', () => {
     expect(reasonLabel('SOMETHING_ELSE' as never)).toBe('SOMETHING_ELSE');
     expect(reasonLabel(undefined)).toBe('Not available');
   });
 });
 
-describe('clipboard: environments that only have one of the two paths', () => {
-  afterEach(() => {
-    document.body.innerHTML = '';
-  });
-
-  it('reads the Clipboard API out of the environment when one is supplied', async () => {
-    let written = '';
-    const ok = await copyText('text', { clipboard: { writeText: async (value) => { written = value; } } });
-    expect(ok).toBe(true);
-    expect(written).toBe('text');
-  });
-
-  it('accepts an explicitly undefined Clipboard API and uses the document it was given', async () => {
-    const ok = await copyText('text', { clipboard: undefined, document });
-    // jsdom does not implement execCommand, so the legacy path reports failure rather than throwing.
-    expect(ok).toBe(false);
-  });
-
-  it('returns false when there is no document to copy from', async () => {
-    await expect(copyText('text', { clipboard: undefined, document: undefined })).resolves.toBe(false);
-  });
-
-  it('returns false when the selection call itself throws', async () => {
-    const spy = vi.spyOn(HTMLTextAreaElement.prototype, 'select').mockImplementation(() => {
-      throw new Error('selection refused');
-    });
-    await expect(copyText('text', { clipboard: undefined, document, execCommand: () => true })).resolves.toBe(false);
-    spy.mockRestore();
-    // The temporary node is removed in `finally` even when the copy threw.
-    expect(document.querySelector('textarea')).toBeNull();
+describe('clipboard: absent Clipboard API', () => {
+  it('returns false when the Clipboard API is explicitly undefined', async () => {
+    await expect(copyText('text', { clipboard: undefined })).resolves.toBe(false);
   });
 });
 
@@ -475,7 +384,7 @@ describe('route: the controller’s no-op and history paths', () => {
 
   it('normalises an absent tab, a bad view and an empty title', () => {
     expect(normalizeTab(null)).toBe('jobs');
-    expect(normalizeTab('#/audit')).toBe('audit');
+    expect(normalizeTab('#/audit')).toBe('jobs');
     expect(normalizeView('  Needs Triage!  ')).toBeNull();
     expect(normalizeView('needs-triage')).toBe('needs-triage');
     expect(jobDocumentTitle('')).toBe('Jobs · AEM Job Manager');

@@ -28,7 +28,7 @@ class JobActionPolicyTest {
     // --- fixtures -------------------------------------------------------------------------------
 
     private static JobDtos.Capabilities caps(String role, boolean readOnly) {
-        return new JobDtos.Capabilities(role, true, true, true, true, true, true, true, readOnly, !readOnly);
+        return new JobDtos.Capabilities(role, true, true, true, true, true, true, true, readOnly, !readOnly, null);
     }
 
     private static JobManagerSettings settings() {
@@ -195,14 +195,10 @@ class JobActionPolicyTest {
     // --- DTO derivation -------------------------------------------------------------------------
 
     @Test
-    void dtoDerivesTheLegacyBooleansFromTheMatrix() {
+    void dtoDerivesAllowedActionsFromTheMatrix() {
         Job active = job(Job.JobState.ACTIVE);
         JobDtos.Job dto = JobMapper.toDto(active, catalog(true), false, caps("admin", false), settings());
 
-        assertTrue(dto.stoppable(), "stoppable mirrors the STOP decision");
-        assertFalse(dto.retryable());
-        assertFalse(dto.removable());
-        assertFalse(dto.requeueable());
         assertEquals(java.util.List.of("STOP"), dto.allowedActions());
         assertEquals(JobActionPolicy.STATE_NOT_STOPPABLE, dto.blockedReasons().get("RETRY"));
         assertEquals(JobActionPolicy.TERMINAL, dto.blockedReasons().get("REMOVE"));
@@ -219,8 +215,6 @@ class JobActionPolicyTest {
         assertEquals(4, dto.blockedReasons().size());
         assertTrue(dto.blockedReasons().values().stream()
                 .allMatch(JobActionPolicy.READ_ONLY::equals), "every write action reads READ_ONLY");
-        assertFalse(dto.stoppable() || dto.retryable() || dto.removable() || dto.requeueable(),
-                "the legacy booleans must agree with the blocked matrix");
     }
 
     @Test

@@ -56,7 +56,7 @@ class QueueCsvServletHarnessTest {
         console = mock(ConsoleContext.class);
         when(console.settings()).thenReturn(settings);
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("viewer", true,
-                false, false, false, false, false, false, true, false));
+                false, false, false, false, false, false, true, false, null));
         context.registerService(ConsoleContext.class, console);
 
         queues = mock(QueueHealthService.class);
@@ -84,7 +84,7 @@ class QueueCsvServletHarnessTest {
         when(queues.board()).thenReturn(board);
 
         Resource resource = context.create().resource(
-                "/content/aem-job-manager/dashboard/jcr:content/api/queue-scoped",
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/queue-scoped",
                 "sling:resourceType", ApiResources.QUEUE);
 
         var response = ServletHarness.invoke(context, resource, "GET", "csv");
@@ -99,7 +99,7 @@ class QueueCsvServletHarnessTest {
     @Test
     void theCsvServletResolvesByResourceTypeAndWritesTheGoldenBody() throws Exception {
         Resource resource = context.create().resource(
-                "/content/aem-job-manager/dashboard/jcr:content/api/queue",
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/queue",
                 "sling:resourceType", ApiResources.QUEUE);
 
         var response = ServletHarness.invoke(context, resource, "GET", "csv");
@@ -120,7 +120,7 @@ class QueueCsvServletHarnessTest {
     void aRefusedReadProducesTheGoldenErrorEnvelope() throws Exception {
         when(console.capabilities(any())).thenReturn(JobDtos.Capabilities.none());
         Resource resource = context.create().resource(
-                "/content/aem-job-manager/dashboard/jcr:content/api/queue-denied",
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/queue-denied",
                 "sling:resourceType", ApiResources.QUEUE);
 
         var response = ServletHarness.invoke(context, resource, "GET", "csv");

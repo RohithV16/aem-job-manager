@@ -7,9 +7,8 @@ import { MOTION_MS } from '../lib/motion';
 const NO_FRESH: ReadonlySet<string> = new Set<string>();
 
 /**
- * The view bar (F3.2, Gap #2): the three built-in presets, the views the team saved, and whatever
- * this browser still holds. A saved view is a filter preset, not a private object — the bar says
- * where each one lives, because "where did my view go" is a different question on another machine.
+ * The view bar (F3.2, Gap #2): the three built-in presets and the views the team saved.
+ * A saved view is a filter preset shared with everyone on the instance.
  */
 export function ViewBar({
   views,
@@ -132,7 +131,7 @@ export function ViewBar({
       setDeleting(null);
     };
     const result = onDelete(id);
-    // A personal view is removed from this browser synchronously; a shared one answers from the server.
+    // A saved view is removed on the server, so the bar stays busy until it settles.
     if (result && typeof (result as Promise<void>).then === 'function') {
       void (result as Promise<void>).then(done, done);
       return;
@@ -158,22 +157,15 @@ export function ViewBar({
               aria-current={activeId === view.id ? 'page' : undefined}
               title={view.description}
               data-view={view.id}
-              data-view-kind={view.builtin ? 'builtin' : view.kind}
+              data-view-kind={view.builtin ? 'builtin' : 'shared'}
               onClick={() => onApply(view)}
             >
               {activeId === view.id ? <Check size={13} aria-hidden="true" /> : null}
               {view.name}
             </button>
-            {/* Where the view lives, in the operator's words: a personal view is this browser only,
-                a shared one is the whole instance. Screened from the button's accessible name so the
-                control is still "Save view" / the view's name. */}
-            {!view.builtin ? (
-              // Not aria-hidden: whether a view is shared or local decides whether a colleague can
-              // see it and whether deleting it affects anyone else.
-              <span className="ajm-muted ajm-views__where">
-                {view.kind === 'shared' ? 'shared' : 'this browser'}
-              </span>
-            ) : null}
+            {/* Saved views live on the server and are shared with the whole instance. Screened
+                from the button's accessible name so the control is still the view's name. */}
+            {!view.builtin ? <span className="ajm-muted ajm-views__where">shared</span> : null}
             {canDeleteView(view, { canSave, currentUserId, isAdmin }) ? (
               <button
                 type="button"

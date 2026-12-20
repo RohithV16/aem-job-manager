@@ -62,7 +62,7 @@ class JobQueryTest {
 
     @Test
     void backwardCompatibleConstructorLeavesGroupingUnset() {
-        JobQuery query = new JobQuery("site:abc", Set.of(), Set.of(), Set.of(), null, "", null, null, 10, null, "created", "desc", false);
+        JobQuery query = new JobQuery("site:abc", Set.of(), Set.of(), Set.of(), null, "", null, null, 10, null, "created", "desc", false, null, null);
 
         assertNull(query.group());
         assertNull(query.fingerprint());

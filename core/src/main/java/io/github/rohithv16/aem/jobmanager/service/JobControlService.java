@@ -30,11 +30,5 @@ public interface JobControlService {
      */
     record AuditContext(String actor, String role, String remoteIp, String userAgent,
                         String requestId, String idempotencyKey, Map<String, String> identity) {
-
-        /** Backwards-compatible shape for callers that predate the identity stamp. */
-        AuditContext(String actor, String role, String remoteIp, String userAgent,
-                     String requestId, String idempotencyKey) {
-            this(actor, role, remoteIp, userAgent, requestId, idempotencyKey, Map.of());
-        }
     }
 }

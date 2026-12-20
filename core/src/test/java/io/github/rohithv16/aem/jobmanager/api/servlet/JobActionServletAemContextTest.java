@@ -237,10 +237,10 @@ class JobActionServletAemContextTest {
 
     @Test
     void theStatusRuleFallsBackToSuccessWhenNoSummaryIsCarried() {
-        assertEquals(200, JobActionServlet.status(new JobDtos.ActionResponse(null, true, "ok")));
-        assertEquals(200, JobActionServlet.status(new JobDtos.ActionResponse(null, false, "no")));
+        assertEquals(200, JobActionServlet.status(new JobDtos.ActionResponse(null, true, "ok", new JobDtos.ActionSummary(0, 0, 0), false)));
+        assertEquals(200, JobActionServlet.status(new JobDtos.ActionResponse(null, false, "no", new JobDtos.ActionSummary(0, 0, 0), false)));
         assertEquals(200, JobActionServlet.status(new JobDtos.ActionResponse(
-                List.of(outcome("job-1", "STOPPED", false)), true, "ok")));
+                List.of(outcome("job-1", "STOPPED", false)), true, "ok", new JobDtos.ActionSummary(0, 0, 0), false)));
     }
 
     // --- harness -------------------------------------------------------------------------------
@@ -316,7 +316,7 @@ class JobActionServletAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private void set(String field, Object value) throws Exception {

@@ -58,13 +58,8 @@ public class AuditPurgeServlet extends ApiServlet {
                 throw ApiException.forbidden("Purging the audit trail requires the administrator role.");
             }
             RequestGuard.requirePost(request);
-            Map<String, Object> payload = ApiSupport.readPayload(request);
+            ApiSupport.readPayload(request);
             int days = settings(context).auditRetentionDays();
-            Object requested = payload.get("days");
-            if (requested instanceof Number number) {
-                days = number.intValue();
-            }
-            days = Math.max(settings(context).auditRetentionDays(), days);
             // Write-ahead: if the intent cannot be recorded, do not destroy evidence. This matches
             // the rule job actions already follow.
             boolean intentRecorded = audit(new ApiSupport.AuditParameters(request, context, capabilities,

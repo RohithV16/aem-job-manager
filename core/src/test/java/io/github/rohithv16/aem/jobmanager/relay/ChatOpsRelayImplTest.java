@@ -136,9 +136,9 @@ class ChatOpsRelayImplTest {
     @Test
     void postsToEveryConfiguredTransportThenRefusesOverTheCap() {
         ChatOpsRelay.Delivery first = relay.afterAction("STOP", "ana", "operator",
-                "incident-42 secret=topsecret", batch(), "https://console.example/dashboard.html");
+                "incident-42 secret=topsecret", batch(), "https://console.example/dashboard.html", null);
         ChatOpsRelay.Delivery second = relay.afterAction("STOP", "ana", "operator",
-                "incident-42", batch(), "https://console.example/dashboard.html");
+                "incident-42", batch(), "https://console.example/dashboard.html", null);
 
         assertEquals(ChatOpsRelay.Outcome.QUEUED, first.outcome());
         assertEquals(2, bodies.size(), "one Slack and one Teams payload reached the webhooks");
@@ -159,7 +159,7 @@ class ChatOpsRelayImplTest {
     @Test
     void thePayloadIsRedactedWithTheJobDetailRedactor() {
         relay.afterAction("STOP", "ana", "operator", "incident-42 secret=topsecret", batch(),
-                "https://console.example/dashboard.html");
+                "https://console.example/dashboard.html", null);
 
         for (String body : bodies) {
             assertFalse(body.contains("topsecret"), "the reason must be redacted: " + body);
@@ -174,7 +174,7 @@ class ChatOpsRelayImplTest {
     @Test
     void slackGetsPlainTextAndTeamsGetsAnAdaptiveCard() {
         relay.afterAction("STOP", "ana", "operator", "incident-42", batch(),
-                "https://console.example/dashboard.html");
+                "https://console.example/dashboard.html", null);
 
         assertTrue(bodies.get(0).contains("\"text\""), "Slack uses the text envelope");
         assertTrue(bodies.get(0).contains("AEM Job Manager"));
@@ -190,7 +190,7 @@ class ChatOpsRelayImplTest {
         when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com", "dev@example.com"));
 
         ChatOpsRelay.Delivery delivery = relay.afterAction("STOP", "ana", "operator", "r", batch(),
-                "https://console.example/dashboard.html");
+                "https://console.example/dashboard.html", null);
 
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
         assertEquals(1, emails.size());
@@ -204,7 +204,7 @@ class ChatOpsRelayImplTest {
         when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com"));
 
         ChatOpsRelay.Delivery delivery = relay.afterAction("STOP", "ana", "operator", "r", batch(),
-                "https://console.example/dashboard.html");
+                "https://console.example/dashboard.html", null);
 
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
         assertEquals(2, bodies.size(), "Slack and Teams still delivered");
@@ -218,7 +218,7 @@ class ChatOpsRelayImplTest {
         when(settings.relayEnabled()).thenReturn(false);
 
         ChatOpsRelay.Delivery delivery = relay.afterAction("STOP", "ana", "operator", "r", batch(),
-                "https://console.example/dashboard.html");
+                "https://console.example/dashboard.html", null);
 
         assertEquals(ChatOpsRelay.Outcome.DISABLED, delivery.outcome());
         assertTrue(bodies.isEmpty());
@@ -229,8 +229,8 @@ class ChatOpsRelayImplTest {
     void anUnresolvedWebhookLeavesTheOtherTransportWorking() {
         when(settings.relayTeamsWebhookUrl()).thenReturn("$[secret:JM_TEAMS_WEBHOOK]");
 
-        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
-                "One job stopped.", List.of(), "https://console.example/dashboard.html");
+        ChatOpsRelay.Delivery delivery = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), "https://console.example/dashboard.html", null));
 
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
         assertEquals(1, bodies.size(), "only Slack is configured");
@@ -243,8 +243,8 @@ class ChatOpsRelayImplTest {
         when(settings.relaySlackWebhookUrl()).thenReturn("");
         when(settings.relayTeamsWebhookUrl()).thenReturn("");
 
-        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
-                "One job stopped.", List.of(), null);
+        ChatOpsRelay.Delivery delivery = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null, null));
 
         assertEquals(ChatOpsRelay.Outcome.NOT_CONFIGURED, delivery.outcome());
         assertTrue(bodies.isEmpty());
@@ -260,8 +260,8 @@ class ChatOpsRelayImplTest {
             assertEquals(Boolean.FALSE, relay.status().get("slackConfigured"), host);
         }
         when(settings.relaySlackWebhookUrl()).thenReturn("https://127.0.0.1/hook");
-        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
-                "One job stopped.", List.of(), null);
+        ChatOpsRelay.Delivery delivery = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null, null));
         assertEquals(ChatOpsRelay.Outcome.NOT_CONFIGURED, delivery.outcome());
         assertTrue(bodies.isEmpty());
     }
@@ -285,8 +285,8 @@ class ChatOpsRelayImplTest {
             when(settings.relayMaxPerInterval()).thenReturn(5);
             bodies.clear();
 
-            relay.afterOperation("STOP", "ana", "operator", "r", "One job stopped.", List.of(),
-                    null);
+            relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r", "One job stopped.", List.of(),
+                    null, null));
 
             assertEquals(1, hits.get());
             assertTrue(bodies.isEmpty(), "the redirect target must not be followed");
@@ -302,12 +302,12 @@ class ChatOpsRelayImplTest {
         when(settings.relayTeamsWebhookUrl()).thenReturn("");
         when(settings.relayMaxPerInterval()).thenReturn(5);
 
-        relay.afterOperation("STOP", "ana", "operator", "r", "One job stopped.", List.of(),
-                "javascript:alert(1)");
+        relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r", "One job stopped.", List.of(),
+                "javascript:alert(1)", null));
         assertFalse(bodies.get(0).contains("javascript"), bodies.get(0));
 
-        relay.afterOperation("STOP", "ana", "operator", "r", "One job stopped.", List.of(),
-                "https://console.example/dashboard?token=topsecret123");
+        relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r", "One job stopped.", List.of(),
+                "https://console.example/dashboard?token=topsecret123", null));
         String body = bodies.get(1);
         assertFalse(body.contains("topsecret123"), body);
         assertTrue(body.contains("token=[redacted]"), body);
@@ -319,8 +319,8 @@ class ChatOpsRelayImplTest {
         when(settings.relayTeamsWebhookUrl()).thenReturn("");
         when(settings.relayMaxPerInterval()).thenReturn(5);
 
-        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
-                "One job stopped.", List.of(), null);
+        ChatOpsRelay.Delivery delivery = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null, null));
 
         assertEquals(ChatOpsRelay.Outcome.NOT_CONFIGURED, delivery.outcome(),
                 "a non-loopback HTTP webhook must never be used");
@@ -334,8 +334,8 @@ class ChatOpsRelayImplTest {
         when(settings.relayTeamsWebhookUrl()).thenReturn("");
         when(settings.relayEmailRecipients()).thenReturn(List.of());
 
-        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "alice", "operator", "INC-1",
-                "1 applied.", List.of(), null);
+        ChatOpsRelay.Delivery delivery = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "alice", "operator", "INC-1",
+                "1 applied.", List.of(), null, null));
 
         assertEquals(ChatOpsRelay.Outcome.NOT_CONFIGURED, delivery.outcome());
         assertTrue(delivery.detail().contains("email recipients"),
@@ -355,7 +355,7 @@ class ChatOpsRelayImplTest {
     @Test
     void theStatusNeverEchoesTheWebhookUrl() {
         relay.afterAction("STOP", "ana", "operator", "r", batch(),
-                "https://console.example/dashboard.html");
+                "https://console.example/dashboard.html", null);
 
         String rendered = String.valueOf(relay.status());
         assertFalse(rendered.contains("/hook"),
@@ -369,7 +369,7 @@ class ChatOpsRelayImplTest {
     void categorySwitchesFilterWithoutAuditingOrPosting() {
         when(settings.relayNotifyOperations()).thenReturn(false);
         ChatOpsRelay.Delivery delivery = relay.afterAction("STOP", "ana", "operator", "r", batch(),
-                null);
+                null, null);
         assertEquals(ChatOpsRelay.Outcome.FILTERED, delivery.outcome());
         assertTrue(bodies.isEmpty());
         assertTrue(audited.isEmpty(), "a filtered event must not add audit noise");
@@ -387,7 +387,7 @@ class ChatOpsRelayImplTest {
         when(settings.relayEmailRecipients()).thenReturn(List.of());
 
         ChatOpsRelay.Delivery delivery = relay.afterAction("STOP", "ana", "operator", "r", batch(),
-                null);
+                null, null);
 
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
         assertEquals(1, bodies.size(), "only Teams has a configured URL");
@@ -466,7 +466,7 @@ class ChatOpsRelayImplTest {
         when(settings.relayMaxPerInterval()).thenReturn(5);
         when(settings.relayEmailRecipients()).thenReturn(List.of("ops@example.com"));
 
-        relay.afterAction("STOP", "ana", "operator", "r", batch(), null);
+        relay.afterAction("STOP", "ana", "operator", "r", batch(), null, null);
         relay.afterSuccessDigest(List.of(
                 new ChatOpsRelay.Item("job-1", "com/acme/import", "SUCCEEDED", "ok")), null);
 
@@ -479,7 +479,7 @@ class ChatOpsRelayImplTest {
 
     @Test
     void failureBudgetIsIndependentFromOperationBudget() {
-        ChatOpsRelay.Delivery operation = relay.afterAction("STOP", "ana", "operator", "r", batch(), null);
+        ChatOpsRelay.Delivery operation = relay.afterAction("STOP", "ana", "operator", "r", batch(), null, null);
         assertEquals(ChatOpsRelay.Outcome.QUEUED, operation.outcome());
         // cap is 1 in this test; the operation has spent its own allowance, not the failure one.
         ChatOpsRelay.Delivery failure = relay.afterJobFailure(failureRecord(), null);
@@ -687,11 +687,11 @@ class ChatOpsRelayImplTest {
                 Collections.singletonList(null), true, "x", new JobDtos.ActionSummary(0, 0, 0),
                 false);
         ChatOpsRelay.Delivery action = relay.afterAction("STOP", "ana", "operator", "r",
-                response, null);
+                response, null, null);
         assertEquals(ChatOpsRelay.Outcome.FAILED, action.outcome());
 
-        ChatOpsRelay.Delivery operation = relay.afterOperation("STOP", "ana", "operator", "r",
-                "summary", Collections.singletonList(null), null);
+        ChatOpsRelay.Delivery operation = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r",
+                "summary", Collections.singletonList(null), null, null));
         assertEquals(ChatOpsRelay.Outcome.FAILED, operation.outcome());
         assertTrue(bodies.isEmpty());
     }
@@ -735,7 +735,7 @@ class ChatOpsRelayImplTest {
     @Test
     void actionWithoutResponseOrSummaryUsesFallbackSummaries() {
         when(settings.relayMaxPerInterval()).thenReturn(5);
-        relay.afterAction("STOP", "ana", "operator", "r", null, null);
+        relay.afterAction("STOP", "ana", "operator", "r", null, null, null);
         assertTrue(bodies.stream().anyMatch(body -> body.contains("No result was returned.")),
                 String.valueOf(bodies));
 
@@ -743,7 +743,7 @@ class ChatOpsRelayImplTest {
                 null, true, true, "OK", "ACTIVE", "STOPPED", false);
         JobDtos.ActionResponse response = new JobDtos.ActionResponse(List.of(outcome), true,
                 "plain message", null, false);
-        relay.afterAction("STOP", "ana", "operator", "r", response, null);
+        relay.afterAction("STOP", "ana", "operator", "r", response, null, null);
         assertTrue(bodies.stream().anyMatch(body -> body.contains("Result: plain message")),
                 String.valueOf(bodies));
     }
@@ -789,8 +789,8 @@ class ChatOpsRelayImplTest {
         ChatOpsRelay.Item brokenItem = mock(ChatOpsRelay.Item.class);
         when(brokenItem.outcome()).thenThrow(new IllegalStateException("item boom"));
 
-        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
-                "One job stopped.", List.of(brokenItem), null);
+        ChatOpsRelay.Delivery delivery = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(brokenItem), null, null));
 
         assertEquals(ChatOpsRelay.Outcome.FAILED, delivery.outcome());
         assertTrue(delivery.detail().contains("payload could not be built"), delivery.detail());
@@ -805,8 +805,8 @@ class ChatOpsRelayImplTest {
         when(noGatewayService.getGateway(MultiPartEmail.class)).thenReturn(null);
         set("mailer", noGatewayService);
 
-        ChatOpsRelay.Delivery missing = relay.afterOperation("STOP", "ana", "operator", "r",
-                "One job stopped.", List.of(), null);
+        ChatOpsRelay.Delivery missing = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null, null));
         assertEquals(ChatOpsRelay.Outcome.QUEUED, missing.outcome());
         assertEquals(2, bodies.size(), "Slack and Teams still delivered");
         assertTrue(audited.stream().anyMatch(event -> "RELAY_FAILED".equals(event.outcome())
@@ -821,8 +821,8 @@ class ChatOpsRelayImplTest {
         when(settings.relaySlackWebhookUrl()).thenReturn("");
         when(settings.relayTeamsWebhookUrl()).thenReturn("");
 
-        ChatOpsRelay.Delivery failedEmail = relay.afterOperation("STOP", "ana", "operator", "r",
-                "One job stopped.", List.of(), null);
+        ChatOpsRelay.Delivery failedEmail = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null, null));
         assertEquals(ChatOpsRelay.Outcome.QUEUED, failedEmail.outcome());
         assertEquals("FAILED", relay.status().get("lastOutcome"));
         assertTrue(String.valueOf(relay.status().get("lastError")).contains("email call failed"));
@@ -835,8 +835,8 @@ class ChatOpsRelayImplTest {
         when(settings.relayTeamsWebhookUrl()).thenReturn("");
         when(settings.relayMaxPerInterval()).thenReturn(5);
 
-        ChatOpsRelay.Delivery delivery = relay.afterOperation("STOP", "ana", "operator", "r",
-                "One job stopped.", List.of(), null);
+        ChatOpsRelay.Delivery delivery = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null, null));
 
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
         assertEquals("FAILED", relay.status().get("lastOutcome"));
@@ -853,8 +853,8 @@ class ChatOpsRelayImplTest {
         assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
 
         when(audit.append(any())).thenThrow(new IllegalStateException("audit down"));
-        ChatOpsRelay.Delivery auditedFailure = relay.afterOperation("STOP", "ana", "operator", "r",
-                "One job stopped.", List.of(), null);
+        ChatOpsRelay.Delivery auditedFailure = relay.afterOperation(new ChatOpsRelay.OperationParameters("STOP", "ana", "operator", "r",
+                "One job stopped.", List.of(), null, null));
         assertEquals(ChatOpsRelay.Outcome.QUEUED, auditedFailure.outcome());
     }
 

@@ -89,8 +89,6 @@ class AuditStoreBehaviourTest {
         assertEquals(1L, service.count(), "exactly one record node, no housekeeping node beside it");
         Resource stored = firstRecord(LocalDate.now());
         assertNotNull(stored);
-        assertEquals(3L, stored.getValueMap().get("schemaVersion", 0L),
-                "the schema version marks rows written after the chain was removed");
         assertEquals("STOP", stored.getValueMap().get("action", String.class));
     }
 
@@ -175,18 +173,6 @@ class AuditStoreBehaviourTest {
                 new AuditQuery(today.minusDays(1), today, "STOP", null, null, null, null, 500));
         assertEquals(3, stops.total());
         assertTrue(stops.records().stream().allMatch(row -> "STOP".equals(row.action())));
-    }
-
-    @Test
-    void housekeepingNodesAreNotAuditRows() {
-        service.append(event("STOP"));
-        Resource bucket = resolver.getResource(bucketPath(LocalDate.now()));
-        context.create().resource(bucket.getPath() + "/_deleted");
-        context.create().resource(bucket.getPath() + "/sealed",
-                "hmac", "unused-without-a-key");
-
-        assertEquals(1L, service.count(), "legacy _chain/sealed and _* nodes are not records");
-        assertEquals(1, service.query(AuditQuery.defaults()).total());
     }
 
     @Test
@@ -304,8 +290,7 @@ class AuditStoreBehaviourTest {
                     + index;
             context.create().resource(bucketPath(day) + "/" + String.format("%013d", created) + "-r" + index,
                     "created", java.util.Date.from(Instant.ofEpochMilli(created)),
-                    "action", "STOP", "actor", "admin", "outcome", "OK",
-                    "recordHash", "hash-" + index);
+                    "action", "STOP", "actor", "admin", "outcome", "OK");
         }
     }
 
@@ -314,21 +299,15 @@ class AuditStoreBehaviourTest {
         if (bucket == null) {
             return null;
         }
-        for (Resource child : bucket.getChildren()) {
-            if (!child.getName().startsWith("_") && !"sealed".equals(child.getName())) {
-                return child;
-            }
-        }
-        return null;
+        java.util.Iterator<Resource> children = bucket.getChildren().iterator();
+        return children.hasNext() ? children.next() : null;
     }
 
     private Resource lastRecord() {
         Resource bucket = resolver.getResource(bucketPath(LocalDate.now()));
         Resource last = null;
         for (Resource child : bucket.getChildren()) {
-            if (!child.getName().startsWith("_") && !"sealed".equals(child.getName())) {
-                last = child;
-            }
+            last = child;
         }
         return last;
     }

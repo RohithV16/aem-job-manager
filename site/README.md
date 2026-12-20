@@ -36,5 +36,4 @@ SITE_BASE=/aem-job-manager/ SITE_URL=https://rohithv16.github.io npm run build
 - `/docs/` hub, guides, API pages, changelog and changelog archive
 - `/raw/docs/<route>.md` for Copy page / View as Markdown
 - `/llms.txt` and `/llms-full.txt`
-- `/scripts/api-legacy-redirect.js` for old single-page API hash anchors
 - `/docs-assets/` for the `.svg` diagrams, screenshots and `ajm_filters.any`

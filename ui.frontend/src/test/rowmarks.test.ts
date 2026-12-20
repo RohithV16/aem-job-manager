@@ -14,10 +14,8 @@ function job(id: string, state: JobState): Job {
     retryCount: 0,
     numberOfRetries: 3,
     terminal: state === 'FAILED' || state === 'SUCCEEDED' || state === 'STOPPED',
-    stoppable: false,
-    retryable: false,
-    removable: false,
-    requeueable: false,
+    allowedActions: [],
+    blockedReasons: {},
     phases: [],
   } as Job;
 }

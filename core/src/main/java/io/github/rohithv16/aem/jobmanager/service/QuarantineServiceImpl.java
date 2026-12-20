@@ -426,22 +426,6 @@ public class QuarantineServiceImpl implements QuarantineService {
             String payload = stored.get(KEY_PAYLOAD, String.class);
             String topic = stored.get(KEY_TOPIC, String.class);
             if (topic == null) {
-                // Legacy/partial node without the indexable topic property: parse to preserve the
-                // old answer. Captured nodes always carry the property.
-                JobDtos.QuarantineRecord entry = map(child);
-                if (entry == null) {
-                    scan.visible = scan.visible || storedTopicVisible(child);
-                } else if (!isHidden(entry.topic())) {
-                    scan.visible = true;
-                    if (matchesFingerprint) {
-                        if (isOperable(entry.topic())) {
-                            scan.candidates.add(new Candidate(child,
-                                    capturedMillisOrNull(child), entry));
-                        } else {
-                            scan.filteredOut++;
-                        }
-                    }
-                }
                 continue;
             }
             if (payload == null || payload.isBlank()) {
@@ -477,10 +461,6 @@ public class QuarantineServiceImpl implements QuarantineService {
         return captured == null ? null : captured.getTime();
     }
 
-    private boolean storedTopicVisible(Resource child) {
-        String storedTopic = child.getValueMap().get(KEY_TOPIC, String.class);
-        return storedTopic != null && !isHidden(storedTopic);
-    }
 
     private boolean inScope(String topic) {
         return topic != null && !isHidden(topic) && isOperable(topic);

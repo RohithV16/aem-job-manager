@@ -459,8 +459,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                         String.valueOf(sorted.get(to - 1).job.getId()))
                 : null;
         JobDtos.Pagination pagination = new JobDtos.Pagination(jobs.size(), sorted.size(), hasMore,
-                null, truncated, Instant.now().toString(), nextToken, cursorExpired,
-                windowSize);
+                truncated, Instant.now().toString(), nextToken, cursorExpired, windowSize);
 
         Map<String, Map<String, String>> topicGroups = topicGroups(filtered, capabilities);
         return new JobDtos.ListResponse(
@@ -544,7 +543,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                 ? CursorCodec.encode(query, String.valueOf(to), "issue-" + to)
                 : null;
         JobDtos.Pagination pagination = new JobDtos.Pagination(samples.size(), available, to < available,
-                null, truncated || to < available, Instant.now().toString(), nextToken, cursorExpired,
+                truncated || to < available, Instant.now().toString(), nextToken, cursorExpired,
                 windowSize);
         return new JobDtos.ListResponse(
                 samples,
@@ -720,7 +719,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         String message = "This console has no topic prefixes or topic mappings configured, so the "
                 + "application-jobs scope is empty. Configure topicPrefixes or topicMappings, or "
                 + "switch to All topics.";
-        JobDtos.Pagination pagination = new JobDtos.Pagination(0, 0, false, null, false,
+        JobDtos.Pagination pagination = new JobDtos.Pagination(0, 0, false, false,
                 Instant.now().toString(), null, false, 0);
         return new JobDtos.ListResponse(
                 List.of(),
@@ -736,7 +735,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                 Instant.now().toString(),
                 List.of(),
                 null,
-                new JobDtos.Notice("NO_TOPICS_CONFIGURED", message));
+                new JobDtos.Notice("NO_TOPICS_CONFIGURED", message), JobDtos.Summary.empty());
     }
 
     private Collection<Job> find(JobManager.QueryType type, String topic, int limit) {

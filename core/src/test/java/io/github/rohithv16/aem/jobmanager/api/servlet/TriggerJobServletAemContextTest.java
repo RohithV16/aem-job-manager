@@ -317,7 +317,7 @@ class TriggerJobServletAemContextTest {
     @Test
     void aTemplateIdIsCarriedIntoAuditMetaAndASuccessfulOperatorTriggerWorks() throws Exception {
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("operator", true,
-                true, true, false, true, false, false, false, true));
+                true, true, false, true, false, false, false, true, null));
         when(triggerService.trigger(any())).thenReturn(
                 new JobTriggerService.TriggerResult("new-job-2", "com/acme/import", false));
 
@@ -399,14 +399,14 @@ class TriggerJobServletAemContextTest {
     @Test
     void anUnknownOrNullRoleIsRefusedByTheRoleGate() throws Exception {
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("ghost", true,
-                true, true, false, true, false, false, false, true));
+                true, true, false, true, false, false, false, true, null));
         MockSlingHttpServletResponse unknown = invoke("POST", "ghost", Map.of(),
                 triggerBody("com/acme/import", Map.of(), "incident"), true);
         assertEquals(403, unknown.getStatus());
         assertEquals("ROLE_TOO_LOW", errorCode(unknown));
 
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities(null, true,
-                true, true, false, true, false, false, false, true));
+                true, true, false, true, false, false, false, true, null));
         MockSlingHttpServletResponse noRole = invoke("POST", "nobody", Map.of(),
                 triggerBody("com/acme/import", Map.of(), "incident"), true);
         assertEquals(403, noRole.getStatus());
@@ -463,15 +463,15 @@ class TriggerJobServletAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities readOnlyAdmin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, true, false);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, true, false, null);
     }
 
     private static JobDtos.Capabilities viewer() {
         // Writable (read-only mode is off) so the refusal is the role, not the freeze.
-        return new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false, false, true);
+        return new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false, false, true, null);
     }
 }

@@ -19,8 +19,7 @@ const jobs: Job[] = [
   {
     id: '2026/12/11/job-import', topic: 'com/acme/payments/import', topicLabel: 'Payments Import',
     state: 'FAILED', slingState: 'ERROR', progressStep: 0, progressSteps: 0, retryCount: 0,
-    numberOfRetries: 3, terminal: true, stoppable: false, retryable: false, removable: false,
-    requeueable: false, phases: [],
+    numberOfRetries: 3, terminal: true, allowedActions: [], blockedReasons: {}, phases: [],
   },
 ];
 
@@ -247,8 +246,7 @@ describe('searching', () => {
     const remote: Job = {
       id: '2026/12/12/job-nightly', topic: 'com/acme/reports/nightly', topicLabel: 'Nightly Reports',
       state: 'FAILED', slingState: 'ERROR', progressStep: 0, progressSteps: 0, retryCount: 0,
-      numberOfRetries: 3, terminal: true, stoppable: false, retryable: false, removable: false,
-      requeueable: false, phases: [],
+      numberOfRetries: 3, terminal: true, allowedActions: [], blockedReasons: {}, phases: [],
     };
     const onSearchJobs = vi.fn().mockResolvedValue([remote]);
     renderPalette({ onSearchJobs });
@@ -294,8 +292,7 @@ describe('searching', () => {
     const second: Job = {
       id: '2026/12/12/job-newer', topic: 'com/acme/catalog/sync', topicLabel: 'Catalog Sync',
       state: 'FAILED', slingState: 'ERROR', progressStep: 0, progressSteps: 0, retryCount: 0,
-      numberOfRetries: 3, terminal: true, stoppable: false, retryable: false, removable: false,
-      requeueable: false, phases: [],
+      numberOfRetries: 3, terminal: true, allowedActions: [], blockedReasons: {}, phases: [],
     };
     const onSearchJobs = vi
       .fn()

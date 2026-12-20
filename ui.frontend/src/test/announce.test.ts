@@ -22,10 +22,8 @@ function job(id: string, state: Job['state'], label = id): Job {
     retryCount: 0,
     numberOfRetries: 0,
     terminal: state !== 'ACTIVE' && state !== 'QUEUED',
-    stoppable: false,
-    retryable: false,
-    removable: false,
-    requeueable: false,
+    allowedActions: [],
+    blockedReasons: {},
     phases: [],
   } as Job;
 }

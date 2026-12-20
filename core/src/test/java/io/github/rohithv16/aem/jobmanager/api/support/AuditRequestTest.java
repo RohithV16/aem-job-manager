@@ -55,9 +55,9 @@ class AuditRequestTest {
         StringWriter body = new StringWriter();
         when(response.getWriter()).thenReturn(new PrintWriter(body));
         JobDtos.AuditRecord tab = new JobDtos.AuditRecord("r1", 1000L, "STOP", "admin", "admin",
-                "job-1", "com/acme/x", "OK", "\t=cmd", "127.0.0.1", "junit", 5L, Map.of());
+                "job-1", "com/acme/x", "OK", "\t=cmd", "127.0.0.1", "junit", 5L, Map.of(), "admin", "admin");
         JobDtos.AuditRecord cr = new JobDtos.AuditRecord("r2", 1001L, "STOP", "admin", "admin",
-                "job-2", "com/acme/x", "OK", "\r=1+1", "127.0.0.1", "junit", 5L, Map.of());
+                "job-2", "com/acme/x", "OK", "\r=1+1", "127.0.0.1", "junit", 5L, Map.of(), "admin", "admin");
 
         AuditRequest.writeCsv(response, new JobDtos.AuditPage(List.of(tab, cr), 2, false), "prod");
 
@@ -72,7 +72,7 @@ class AuditRequestTest {
         StringWriter body = new StringWriter();
         when(response.getWriter()).thenReturn(new PrintWriter(body));
         JobDtos.AuditRecord record = new JobDtos.AuditRecord("r1", 1000L, "STOP", "admin", "admin",
-                "job-1", "com/acme/x", "OK", "stopped", "127.0.0.1", "junit", 5L, Map.of());
+                "job-1", "com/acme/x", "OK", "stopped", "127.0.0.1", "junit", 5L, Map.of(), "admin", "admin");
         JobDtos.AuditPage page = new JobDtos.AuditPage(List.of(record), 1, false);
 
         AuditRequest.writeCsv(response, page, "Prod EU");

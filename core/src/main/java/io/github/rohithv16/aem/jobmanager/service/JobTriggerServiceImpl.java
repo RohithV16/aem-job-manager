@@ -74,7 +74,7 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         }
         requireScope(capabilities, wanted);
         JobQuery query = new JobQuery("all", java.util.Set.of(wanted), java.util.Set.of("SUCCEEDED"),
-                java.util.Set.of(), null, "", null, null, 1, null, "created", "desc", false);
+                java.util.Set.of(), null, "", null, null, 1, null, "created", "desc", false, null, null);
         JobDtos.ListResponse page = queryService.list(query, capabilities);
         if (page.jobs() == null || page.jobs().isEmpty()) {
             throw new ApiException(404, "NO_SUCCESSFUL_JOB",
@@ -206,7 +206,8 @@ public class JobTriggerServiceImpl implements JobTriggerService {
     /** Stores the synthetic action response the replay path reads the created id back from. */
     private void completeOrFail(String requestId, String topic, String createdJobId) {
         JobDtos.ActionOutcome outcome = new JobDtos.ActionOutcome(null, JOB_TRIGGER, "CREATED",
-                "Triggered job " + createdJobId + " on topic " + topic, createdJobId, true, true, "OK");
+                "Triggered job " + createdJobId + " on topic " + topic, createdJobId, true, true,
+                "OK", null, null, false);
         JobDtos.ActionResponse response = new JobDtos.ActionResponse(List.of(outcome), true,
                 "Job triggered.", new JobDtos.ActionSummary(1, 0, 0), false);
         if (!requestStore.complete(requestId, response)) {
@@ -219,7 +220,7 @@ public class JobTriggerServiceImpl implements JobTriggerService {
 
     private TriggerResult replayOrRefuse(String requestId, String fingerprint, String topic) {
         ActionRequestStore.Entry entry = requestStore.find(requestId);
-        if (entry != null && entry.fingerprint() != null && !entry.fingerprint().equals(fingerprint)) {
+        if (entry != null && !fingerprint.equals(entry.fingerprint())) {
             throw new ApiException(409, "REQUEST_ID_REUSED",
                     "This requestId was already used for a different trigger.");
         }

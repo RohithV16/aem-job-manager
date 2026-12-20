@@ -410,11 +410,11 @@ class JobControlServiceImplErrorPathsTest {
 
     private static JobControlService.AuditContext context() {
         return new JobControlService.AuditContext("admin", "admin", "127.0.0.1", "junit",
-                "corr-1", null);
+                "corr-1", null, java.util.Map.of());
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static Job job(String id, Job.JobState state) {

@@ -21,7 +21,7 @@ class QuarantineServletCapabilityTest {
     private static JobDtos.Capabilities caps(String role, boolean writable, boolean canRequeue) {
         return new JobDtos.Capabilities(role, true,
                 canRequeue, canRequeue, true, canRequeue, true, true,
-                !writable, writable);
+                !writable, writable, null);
     }
 
     @Test
@@ -49,7 +49,7 @@ class QuarantineServletCapabilityTest {
     @Test
     void thePageCarriesTheVerdictWithoutLosingTheRecords() {
         JobDtos.QuarantinePage page = new JobDtos.QuarantinePage(List.of(), 0, false,
-                List.of(), "2026-12-11T10:00:00Z");
+                List.of(), "2026-12-11T10:00:00Z", false, 0);
         assertFalse(page.canRedrive(), "a page built without a verdict defaults to no write");
 
         JobDtos.QuarantinePage allowed = page.withCanRedrive(true);

@@ -66,7 +66,7 @@ everything below is unimplemented backlog, grouped by theme, one entry each.
 ## Rules every idea must respect
 
 1. **No `sling.servlet.paths`.** Everything binds to a resource type under the existing API tree.
-2. **Additive JSON only.** New fields appear; renames keep a compatibility window.
+2. **One JSON contract.** Rename fields in place and update the console in the same change; there is no compatibility window.
 3. **Writes stay gated four ways** — role, CSRF, effective write mode and action policy — and write
    an `INTENT` audit row first.
 4. **No secrets in packages.** Cloud Manager `$[secret:…]` or repoignored config only.

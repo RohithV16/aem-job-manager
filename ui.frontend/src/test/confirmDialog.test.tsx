@@ -17,10 +17,8 @@ function job(over: Partial<Job> = {}): Job {
     retryCount: 1,
     numberOfRetries: 3,
     terminal: true,
-    stoppable: false,
-    retryable: true,
-    removable: true,
-    requeueable: true,
+    allowedActions: [],
+    blockedReasons: {},
     phases: [],
     ...over,
   };
