@@ -8,7 +8,9 @@ order: 3
 
 The React console: how it is organised, where data comes from, where state lives, and where a new
 field, hook, view or tab belongs. **The address bar names one job; `localStorage` holds how you are
-looking at the queue** (the split is under [Console state](#console-state)).
+looking at the queue** (the split is under [Console state](#console-state)). For the operator-facing
+feature tour, keyboard shortcuts and requeue/retrigger workflows, see
+[Using the console](../getting-started/console.md).
 
 React 19 + TypeScript, TanStack Query for server state, TanStack Virtual for the job table, no
 router library (routing is `lib/route.ts` over `history`), no CSS framework. The build is a single

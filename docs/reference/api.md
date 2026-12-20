@@ -788,11 +788,13 @@ batches, not on a timer, so expired records can remain until the next capture or
 - `GET ?id=<fingerprint>/<jobId>` returns one record. **Administrator only**, and the read itself is
   audited as `QUARANTINE_READ`.
 - `GET` with no `id` lists records (newest first), optionally `?fingerprint=`; also administrator
-  only. The list carries `canRedrive`: true only when the caller's role may requeue **and** the
-  console is writable (read-only mode off, or a live elevation). It is the same pair of checks the
-  `POST` applies, so a client must render the Redrive control from this field rather than infer it.
+  only, and the list fetch is audited as `QUARANTINE_READ` too. The list carries `canRedrive`: true
+  only when the caller's role may requeue **and** the console is writable (read-only mode off, or a
+  live elevation). It is the same pair of checks the `POST` applies, so a client must render the
+  Redrive control from this field rather than infer it.
 - `POST {"id":"...","reason":"..."}` redrives: a **new** job from the stored properties with
-  `ajm:requeuedFrom` lineage, audited `REDRIVE` (INTENT then OK); `reason` is required when
+  `ajm:requeuedFrom` lineage, audited `REDRIVE` as `INTENT` then `REDRIVEN` on success (`ERROR` if
+  creation fails; a refused record is audited only as `REFUSED` with no `INTENT` row). `reason` is required when
   `requireReason` is true, and the call is refused in read-only mode, for a
   viewer, for an out-of-the-box topic when `allowOotbOperations=false`, for a topic outside the
   caller's `topicOperatorGroups` scope (`403 TOPIC_NOT_PERMITTED`), and when the action policy does

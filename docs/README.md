@@ -13,6 +13,7 @@ flowchart TD
     R --> CO[contributing/]
     GS --> configuration.md
     GS --> install.md
+    GS --> console.md
     GS --> development.md
     AR --> architecture.md
     AR --> modules.md
@@ -37,6 +38,8 @@ flowchart TD
   when to change it: groups, topic scope, write policy, environment identity, retention,
   impersonation, notifications, plus the fixed internal defaults.
 - [install.md](./getting-started/install.md) — install the `all` package and the first-run checklist.
+- [console.md](./getting-started/console.md) — console tour, keyboard shortcuts, job popup and full
+  page, requeue and retrigger flows, saved views, pins, exports, Parked redrive and richer job logs.
 - [development.md](./getting-started/development.md) — toolchain, architecture, test layers and the
   gates a pull request must pass.
 

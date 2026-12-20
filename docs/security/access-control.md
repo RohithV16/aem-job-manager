@@ -151,9 +151,12 @@ does not list it, and the resolver layer fails closed rather than falling back.
 ## Triage and scheduling endpoints
 
 - `GET …/api/quarantine` and `GET …/api/quarantine?id=…` require `canViewAudit` (administrator).
-  Reading a stored payload is a disclosure and is audited as `QUARANTINE_READ`.
+  Both the list fetch and a stored-payload read are disclosures and are audited as
+  `QUARANTINE_READ`.
 - `POST …/api/quarantine` redrives a stored failure (`REDRIVE`); it requires operator role,
-  `canRequeue`, effective write mode and a reason.
+  `canRequeue`, effective write mode and a reason when `requireReason` is enabled. A successful
+  redrive is audited as `INTENT` then `REDRIVEN` (`ERROR` if creation fails), and a record with
+  redacted or omitted properties is audited only as `REFUSED`.
 - `POST …/api/trigger.json` creates a job immediately from a template: it requires operator role
   or higher, effective write mode, a topic in the catalog and caller's topic scope, and a reason.
   It is audited as `JOB_TRIGGER` (`INTENT` then `OK`/`ERROR`). `GET …/api/trigger.json` is open to

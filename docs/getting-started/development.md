@@ -2,7 +2,7 @@
 title: "Development"
 description: "Toolchain, modules, build and publish loop, frontend workflow and the gates a pull request must pass."
 category: "Getting Started"
-order: 3
+order: 4
 ---
 # Development
 
@@ -168,6 +168,7 @@ If the response shape changes, update
 | The checklist for a new endpoint or service | [extending.md](../contributing/extending.md) |
 | Logs, metrics, health, readiness, freeze | [operations.md](../operations/operations.md) |
 | Roles, groups, elevation, topic scope | [access-control.md](../security/access-control.md) |
+| Console features, shortcuts and workflows | [console.md](./console.md) |
 | Console URL and storage state | [frontend.md — Console state](../architecture/frontend.md#console-state) |
-| Phase log grammar | [phase-log-format.md](../architecture/phase-log-format.md) |
+| Phase log grammar and JobExecutor guidance | [phase-log-format.md](../architecture/phase-log-format.md) |
 | Release, CI, Maven Central, rollback | [release.md](../contributing/release.md) |

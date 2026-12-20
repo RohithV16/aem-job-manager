@@ -106,7 +106,7 @@ The full index lives in [docs/README.md](docs/README.md).
 
 | Folder | What it covers |
 | --- | --- |
-| [getting-started](docs/getting-started/) | [Install and first-run setup](docs/getting-started/install.md), [configuration reference](docs/getting-started/configuration.md), [development](docs/getting-started/development.md) |
+| [getting-started](docs/getting-started/) | [Install and first-run setup](docs/getting-started/install.md), [configuration reference](docs/getting-started/configuration.md), [using the console](docs/getting-started/console.md), [development](docs/getting-started/development.md) |
 | [architecture](docs/architecture/) | [System design](docs/architecture/architecture.md), [modules](docs/architecture/modules.md), [frontend and console state](docs/architecture/frontend.md), [phase log format](docs/architecture/phase-log-format.md) |
 | [security](docs/security/) | [Access control: roles, groups, elevation, topic scope](docs/security/access-control.md), [audit trail and property redaction](docs/security/audit-trail.md) |
 | [operations](docs/operations/) | [Observability, retention, logs and freeze](docs/operations/operations.md), [notifications](docs/operations/notifications.md), [dispatcher fragment](docs/dispatcher/README.md) |
