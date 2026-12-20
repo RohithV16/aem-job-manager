@@ -210,8 +210,10 @@ returns to the list the same way.
 The action bar is built from the server's per-job capability matrix and renders every applicable
 action inline: a **FAILED** job leads with **Retry**, a live job leads with **Stop**, other eligible
 verbs follow, **Trigger new job with same params** appears inline when available, and **Remove**
-stays last. Refused verbs are not rendered. A job with no available actions says **Read-only mode —
-actions unavailable** or **No actions available for this job**; it never renders a dead button.
+stays last. The job's status pill, raw-state chip and copy-id control sit on the left of that same
+line, opposite the write operations on the right, in both the popup and full page. Refused verbs are
+not rendered. A job with no available actions says **Read-only mode — actions unavailable** or
+**No actions available for this job**; it never renders a dead button.
 
 <figure class="ajm-demo">
   <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-stop-requeue-poster.webp" aria-label="Stop and requeue demo: stop an active Payments Import job from its row with a reason, show the row and counts change to STOPPED, then open a failed Payments Import job, requeue it with a reason in the confirmation dialog, and click the Requeued as job-0014-import lineage link to open the new job detail">

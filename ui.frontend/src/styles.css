@@ -2498,6 +2498,16 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   border-bottom: 1px solid var(--ajm-border);
 }
 
+/* One line in both surfaces: detail (and Back on the full page) on the left, write operations on
+   the right. */
+.ajm-jobdetail__bar-detail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
 .ajm-jobdetail__bar-actions {
   display: flex;
   gap: 6px;

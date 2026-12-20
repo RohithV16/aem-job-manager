@@ -7,7 +7,8 @@
 - The job detail action bar now spreads every applicable action across the bar instead of hiding
   Remove and Trigger new job with same params behind a More menu. Primary action leads, Remove stays
   last, and refused verbs are not rendered; when no action applies the bar keeps its read-only or
-  no-actions-available notice.
+  no-actions-available notice. The job's status, raw-state chip and copy-id control share that
+  single line on the left, with write operations on the right, in both the popup and full page.
 
 ### Fixed — console UI audit remediation (P1–P3)
 

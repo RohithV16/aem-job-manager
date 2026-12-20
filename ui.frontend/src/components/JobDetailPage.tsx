@@ -210,6 +210,34 @@ function JobInlineActions({
   );
 }
 
+function JobEyebrow({
+  job,
+  copy,
+}: Readonly<{
+  job: Job;
+  copy: (value: string, what: string) => Promise<void>;
+}>) {
+  return (
+    <div className="ajm-jobdetail__eyebrow">
+      <StatusPill state={job.state} />
+      {job.slingState && job.slingState !== job.state ? (
+        <span className="ajm-chip ajm-chip--rawstate" title={`Raw Sling state ${job.slingState}`}>
+          Sling · {stateLabel(job.slingState)}
+        </span>
+      ) : null}
+      <button
+        type="button"
+        className="ajm-jobdetail__id"
+        aria-label={`Copy job id ${shortId(job.id)}`}
+        title={`Copy job id ${job.id}`}
+        onClick={() => copy(job.id, 'Job id')}
+      >
+        {shortId(job.id)} <Copy size={12} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
 function JobActionBar({
   job,
   loading,
@@ -223,6 +251,7 @@ function JobActionBar({
   onRefresh,
   onAction,
   onTriggerSimilar,
+  copy,
   embedded,
 }: Readonly<{
   job: Job | undefined;
@@ -237,17 +266,21 @@ function JobActionBar({
   onRefresh: () => void;
   onAction: (job: Job, action: Action) => void;
   onTriggerSimilar?: (jobId: string) => void;
+  copy: (value: string, what: string) => Promise<void>;
   embedded?: boolean;
 }>) {
   const nonRemove = actions.filter((next) => next !== 'REMOVE');
   const remove = actions.filter((next) => next === 'REMOVE');
   return (
     <div className="ajm-jobdetail__bar">
-      {!embedded ? (
-        <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack} data-autofocus>
-          <ArrowLeft size={15} aria-hidden="true" /> Back to jobs
-        </button>
-      ) : null}
+      <div className="ajm-jobdetail__bar-detail">
+        {!embedded ? (
+          <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack} data-autofocus>
+            <ArrowLeft size={15} aria-hidden="true" /> Back to jobs
+          </button>
+        ) : null}
+        {job ? <JobEyebrow job={job} copy={copy} /> : null}
+      </div>
       <div className="ajm-jobdetail__bar-actions">
         {job && !hasActions ? (
           <span
@@ -290,33 +323,14 @@ function JobDetailHeader({
   job,
   embedded,
   onOpenJob,
-  copy,
 }: Readonly<{
   job: Job;
   embedded: boolean;
   onOpenJob: (jobId: string) => void;
-  copy: (value: string, what: string) => Promise<void>;
 }>) {
   const Head = embedded ? 'div' : 'header';
   return (
     <Head className="ajm-jobdetail__head">
-        <div className="ajm-jobdetail__eyebrow">
-          <StatusPill state={job.state} />
-          {job.slingState && job.slingState !== job.state ? (
-            <span className="ajm-chip ajm-chip--rawstate" title={`Raw Sling state ${job.slingState}`}>
-              Sling · {stateLabel(job.slingState)}
-            </span>
-          ) : null}
-          <button
-            type="button"
-            className="ajm-jobdetail__id"
-            aria-label={`Copy job id ${shortId(job.id)}`}
-            title={`Copy job id ${job.id}`}
-            onClick={() => copy(job.id, 'Job id')}
-          >
-            {shortId(job.id)} <Copy size={12} aria-hidden />
-          </button>
-        </div>
         <h1>{job.topicLabel || job.topic}</h1>
         <p className="ajm-jobdetail__topic ajm-mono">{job.topic}</p>
         <p className="ajm-jobdetail__instances ajm-mono ajm-muted" data-instances="">
@@ -774,6 +788,7 @@ export function JobDetailPage({
         onRefresh={onRefresh}
         onAction={onAction}
         onTriggerSimilar={onTriggerSimilar}
+        copy={copy}
         embedded={embedded}
       />
       {error && job ? (
@@ -799,7 +814,6 @@ export function JobDetailPage({
             job={job}
             embedded={embedded}
             onOpenJob={onOpenJob}
-            copy={copy}
           />
 
 
