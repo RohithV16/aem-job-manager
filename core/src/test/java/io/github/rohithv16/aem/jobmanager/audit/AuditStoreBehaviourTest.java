@@ -299,10 +299,8 @@ class AuditStoreBehaviourTest {
         if (bucket == null) {
             return null;
         }
-        for (Resource child : bucket.getChildren()) {
-            return child;
-        }
-        return null;
+        java.util.Iterator<Resource> children = bucket.getChildren().iterator();
+        return children.hasNext() ? children.next() : null;
     }
 
     private Resource lastRecord() {
