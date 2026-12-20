@@ -21,7 +21,7 @@ import static org.mockito.Mockito.when;
 class JobMapperAnnotationsTest {
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 
     private static Job job(String topic, Calendar created) {
@@ -39,7 +39,7 @@ class JobMapperAnnotationsTest {
         created.add(Calendar.HOUR_OF_DAY, -2);
         JobMapper.Annotations notes = new JobMapper.Annotations("payroll", "Payroll team", 30);
         JobDtos.Job dto = JobMapper.toDtoWithDetails(job("com/acme/payroll/run", created), null, false,
-                admin(), null, new JobMapper.Details(null, false, null, notes, null));
+                admin(), null, new JobMapper.Details(null, false, null, notes));
 
         assertEquals("payroll", dto.site());
         assertEquals("Payroll team", dto.owner());
@@ -50,7 +50,7 @@ class JobMapperAnnotationsTest {
     @Test
     void noAnnotationsLeaveTheJobExactlyAsBefore() {
         JobDtos.Job dto = JobMapper.toDtoWithDetails(job("com/acme/payroll/run", null), null, false,
-                admin(), null, new JobMapper.Details(null, false, null, JobMapper.Annotations.NONE, null));
+                admin(), null, new JobMapper.Details(null, false, null, JobMapper.Annotations.NONE));
 
         assertNull(dto.site());
         assertNull(dto.owner());
@@ -62,7 +62,7 @@ class JobMapperAnnotationsTest {
         Calendar created = Calendar.getInstance();
         created.add(Calendar.DAY_OF_MONTH, -5);
         JobDtos.Job dto = JobMapper.toDtoWithDetails(job("com/acme/x", created), null, false, admin(), null,
-                new JobMapper.Details(null, false, null, new JobMapper.Annotations("acme", "Acme", 0), null));
+                new JobMapper.Details(null, false, null, new JobMapper.Annotations("acme", "Acme", 0)));
         assertFalse(dto.slaBreached(), "0 disables SLA highlighting");
     }
 

@@ -210,26 +210,42 @@ function ImpersonationNotice({ meta, effectiveUser }: Readonly<{ meta: Meta; eff
   );
 }
 
-function ViewsMenu({ onApplyView, views, activeViewId, canSaveView, currentUserId, isAdmin }: Readonly<{
+function ViewsMenu({ onApplyView, views, activeViewId, canSaveView, currentUserId, isAdmin,
+  onSaveView, onEditView, onDeleteView }: Readonly<{
   onApplyView?: (view: ViewDef) => void;
   views?: ViewDef[];
   activeViewId?: string | null;
   canSaveView?: boolean;
   currentUserId?: string;
   isAdmin?: boolean;
+  onSaveView?: (name: string) => string | undefined | Promise<string | undefined>;
+  onEditView?: (
+    id: string,
+    name: string,
+    replaceFilters: boolean,
+  ) => string | undefined | Promise<string | undefined>;
+  onDeleteView?: (id: string) => void | Promise<void>;
 }>) {
   if (!onApplyView) return null;
+  // When the shell wires management callbacks, administrators also get the controls here while
+  // writes are off, disabled with the reason, so the management path is discoverable everywhere.
+  const canManageViews = Boolean(isAdmin && onSaveView);
   return (
     <Menu label="Views" ariaLabel="Views" icon={<Bookmark size={15} aria-hidden="true" />}>
-      {/* Apply-only summary: Admin is the single place saved views are created or removed. */}
+      {/* Read-only viewers get the apply-only summary; an administrator with effective writes can
+          create, edit and remove saved views right here as well as in Admin. */}
       <ViewBar
         views={views ?? []}
         activeId={activeViewId ?? null}
         canSave={canSaveView ?? false}
         currentUserId={currentUserId}
         isAdmin={isAdmin ?? false}
-        manage={false}
+        manage={canManageViews}
+        variant="menu"
         onApply={onApplyView}
+        onSave={onSaveView}
+        onEdit={onEditView}
+        onDelete={onDeleteView}
       />
     </Menu>
   );
@@ -254,6 +270,9 @@ export const Topbar = memo(function Topbar({
   currentUserId,
   isAdmin,
   onApplyView,
+  onSaveView,
+  onEditView,
+  onDeleteView,
   announceChanges,
   onAnnounceChanges,
   onRefresh,
@@ -280,6 +299,13 @@ export const Topbar = memo(function Topbar({
   currentUserId?: string;
   isAdmin?: boolean;
   onApplyView?: (view: ViewDef) => void;
+  onSaveView?: (name: string) => string | undefined | Promise<string | undefined>;
+  onEditView?: (
+    id: string,
+    name: string,
+    replaceFilters: boolean,
+  ) => string | undefined | Promise<string | undefined>;
+  onDeleteView?: (id: string) => void | Promise<void>;
   announceChanges: boolean;
   onAnnounceChanges: (enabled: boolean) => void;
   onRefresh: () => void;
@@ -337,6 +363,9 @@ export const Topbar = memo(function Topbar({
         canSaveView={canSaveView}
         currentUserId={currentUserId}
         isAdmin={isAdmin}
+        onSaveView={onSaveView}
+        onEditView={onEditView}
+        onDeleteView={onDeleteView}
       />
 
       <Menu label="Preferences" icon={<SlidersHorizontal size={15} aria-hidden="true" />}>

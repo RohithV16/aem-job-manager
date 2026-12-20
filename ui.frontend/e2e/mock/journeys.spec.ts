@@ -109,11 +109,6 @@ test.describe('mock trigger templates', () => {
 });
 
 test.describe('mock remaining edges', () => {
-  test('the orphaned fixture job carries the orphan warning on its detail page', async ({ page }) => {
-    await openMockConsole(page, '&job=job-0002-sync');
-    await expect(page.locator('[data-orphaned="true"]')).toBeVisible();
-  });
-
   test('an open confirm dialog passes axe (portalled overlay scan)', async ({ page }) => {
     await openMockConsole(page);
     await page.locator('.ajm-chipset').getByRole('button', { name: 'Queued', exact: true }).click();

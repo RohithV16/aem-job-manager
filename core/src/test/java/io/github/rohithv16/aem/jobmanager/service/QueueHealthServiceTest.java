@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.QueueHealthServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobManager;
@@ -48,7 +49,6 @@ class QueueHealthServiceTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.queueWaitSloMs()).thenReturn(300_000L);
         when(settings.queueBoardStaleAfterSeconds()).thenReturn(180);
-        when(settings.metricsIntervalSeconds()).thenReturn(60);
 
         when(queue.getName()).thenReturn("default");
         when(queue.isSuspended()).thenReturn(false);
@@ -67,7 +67,6 @@ class QueueHealthServiceTest {
         };
         inject(service, "jobManager", jobManager);
         inject(service, "settings", settings);
-        inject(service, "metrics", new ConsoleMetricsImpl());
     }
 
     @Test
@@ -85,7 +84,7 @@ class QueueHealthServiceTest {
         when(statistics.getNumberOfActiveJobs()).thenReturn(0L);
         stubNone();
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals("NO_DATA", row.slo().state());
@@ -106,7 +105,7 @@ class QueueHealthServiceTest {
         when(jobManager.findJobs(eq(JobManager.QueryType.ACTIVE), eq(null), anyLong(), any()))
                 .thenAnswer(invocation -> java.util.Collections.<Job>emptyList());
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(120_000L, row.oldestWaitMs());
@@ -123,7 +122,7 @@ class QueueHealthServiceTest {
         Job job = waiting(10 * 60_000L);
         stubQueued(job);
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(3L, row.depth());
@@ -144,9 +143,9 @@ class QueueHealthServiceTest {
         Job job = waiting(10 * 60_000L);
         stubQueued(job);
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
         clock.addAndGet(60_000L);
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertTrue(row.stalled(), "depth > 0 and zero completions since the previous sample");
@@ -163,10 +162,10 @@ class QueueHealthServiceTest {
         Job job = waiting(1_000L);
         stubQueued(job);
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
         clock.addAndGet(60_000L);
         when(statistics.getNumberOfFinishedJobs()).thenReturn(70L);
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(60.0d, row.completionPerMin(), 0.0001d);
@@ -190,37 +189,33 @@ class QueueHealthServiceTest {
         when(jobManager.getQueues()).thenReturn(many);
         stubNone();
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         assertEquals(QueueHealthService.MAX_QUEUES, service.board().queues().size());
         assertTrue(service.board().truncated());
     }
 
     @Test
-    void readingTheBoardNeverSamplesOnTheCallersThread() {
-        // P6-03: with the sampler stopped, a Queue/About poll must not run findJobs. The board is
-        // empty, stale and bounded; the call returns immediately.
-        long started = System.nanoTime();
-        QueueHealthService.Board board = service.board();
-        long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+    void readingTheBoardTakesADemandSampleWhenTheCacheIsMissing() {
+        stubNone();
 
-        assertTrue(board.stale(), "no snapshot has been taken");
-        assertEquals(-1L, board.ageMs());
-        assertTrue(elapsedMs < 1_000L, "board() must not sample: " + elapsedMs + " ms");
-        verify(jobManager, never())
-                .findJobs(any(), anyString(), anyLong(), any());
+        QueueHealthService.Board board = service.board();
+
+        assertFalse(board.stale(), "the on-demand sample produced a fresh board");
+        assertEquals(0L, board.ageMs());
+        verify(jobManager).getQueues();
     }
 
     @Test
-    void aSnapshotOlderThanTheBoundIsStaleWithItsAge() {
+    void aBoardOlderThanTheBoundIsSampledAgainBeforeItIsReturned() {
         stubNone();
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
         clock.addAndGet(181_000L);
 
         QueueHealthService.Board board = service.board();
 
-        assertTrue(board.stale());
-        assertTrue(board.ageMs() >= 181_000L);
+        assertFalse(board.stale());
+        assertEquals(0L, board.ageMs());
         assertEquals(180_000L, board.staleAfterMs());
         assertFalse(board.queues().isEmpty());
     }
@@ -237,7 +232,7 @@ class QueueHealthServiceTest {
         when(jobManager.findJobs(eq(JobManager.QueryType.ACTIVE), anyString(), anyLong(), any()))
                 .thenAnswer(invocation -> java.util.Collections.<Job>emptyList());
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(600_000L, row.waitP95Ms());
@@ -251,10 +246,10 @@ class QueueHealthServiceTest {
         when(statistics.getNumberOfQueuedJobs()).thenReturn(100_000L);
         when(statistics.getNumberOfFinishedJobs()).thenReturn(0L);
         stubNone();
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
         clock.addAndGet(60 * 60_000L); // one completion in an hour on a 100k-deep queue
         when(statistics.getNumberOfFinishedJobs()).thenReturn(1L);
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(QueueHealthService.MAX_DRAIN_ETA_SECONDS, row.drainEtaSeconds());

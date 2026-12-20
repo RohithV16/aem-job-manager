@@ -21,8 +21,8 @@ safety in [configuration](./getting-started/configuration.md).
 
 ## Configuration and operations
 
-- [operations.md](./operations/operations.md) — post-install checks, topology, scheduling, metrics,
-  health checks, logs, performance, freeze and uninstall.
+- [operations.md](./operations/operations.md) — post-install checks, topology, scheduling, health,
+  logs, performance, freeze, upgrade cleanup and uninstall.
 - [notifications.md](./operations/notifications.md) — outbound failure, operation and success-digest
   notifications across email, Slack and Teams.
 - [dispatcher/README.md](./dispatcher/README.md) — the deny fragment to include after the stock

@@ -59,10 +59,13 @@ One node per user:
 The node name is hashed because a user id may contain `/`, `@` or spaces. `readState` compares the
 stored `userId` with the requested one, so a collision cannot hand one user another's grant. The
 node is **never deleted**: the write service user has no `jcr:removeChildNodes` on
-`/var/aem-job-manager` (that would allow deleting the audit tree too). Expiry clears the record's
-properties; revoke marks `revokedAt`, and the next expiry sweep clears them. A record with no
-`expiresAt` or a different `userId` is no grant. `ElevationService` caches each user's snapshot for
-2 seconds (grant and revoke update the cache).
+`/var/aem-job-manager` (that would allow deleting the audit tree too). Lapsed and revoked records
+are refused on read immediately; the nightly `AuditRetentionJobExecutor` calls `ElevationService.expireIfDue()`
+to clear their properties, and a later grant for the same user reuses the slot and clears
+`revokedAt`. A record with no `expiresAt` or a different `userId` is no grant. A record written
+before the `id` property existed is still read as active, but its id is empty and a write under it
+carries no `metadata.elevation` attribution; re-grant the user to restore attribution.
+`ElevationService` caches each user's snapshot for 2 seconds (grant and revoke update the cache).
 
 ## Bounds and the ticket pattern
 
@@ -82,20 +85,23 @@ properties; revoke marks `revokedAt`, and the next expiry sweep clears them. A r
 | "Elevation makes me an operator" | No. It only lifts the read-only switch; a viewer remains a viewer |
 | "Elevation lets me act outside my topic scope" | No. `TopicPolicy` still applies |
 | "Elevation survives a restart as a flag" | The record is in the repository, so it survives pod restarts and all pods agree |
-| "Elevation is permanent until revoked" | It expires on its own; `ElevationExpiryTask` sweeps lapsed records every 5 minutes |
+| "Elevation is permanent until revoked" | It expires on its own; every read refuses a lapsed or revoked record, and the nightly `AuditRetentionJobExecutor` clears it and audits one `EXPIRED` row per holder |
 
 ## Expiry, revocation and auditing
 
-`expireIfDue()` iterates the elevation folder, clears every record past `expiresAt` or carrying
-`revokedAt`, and returns the lapsed (not revoked) states so the single-instance scheduled task
-audits each expiry once. Revoking early writes `revokedAt` (the revoking principal is named in the
-audit row), clears the cache, and the next sweep removes the properties.
+Expiry is time-boxed: `active(userId)` returns the stored grant only while `expiresAt` is in the
+future and `revokedAt` is absent, so the write gate refuses a lapsed or revoked record immediately.
+The nightly `AuditRetentionJobExecutor` (scheduled by `AuditRetentionScheduler` at `0 30 3 * * ?`) calls `ElevationService.expireIfDue()`,
+which clears the properties of every lapsed or revoked record (keeping the node) and audits one
+`ELEVATION` / `EXPIRED` row per lapsed holder; active elevations are untouched. Revoking early
+writes `revokedAt` (the revoking principal is named in the audit row) and invalidates the cache; the
+record is cleared on the next nightly retention run and is not reported as an `EXPIRED` lapse.
 
 | Code | When |
 | --- | --- |
 | `ELEVATION` / `INTENT` | Before a grant or early revoke; a grant carries requested `minutes` and, when supplied, `ticket` in metadata |
 | `ELEVATION` / `OK` | After the grant record is written (naming expiry) or after an early revoke (naming target user) |
-| `ELEVATION` / `EXPIRED` | The scheduled sweep cleared a lapsed record |
+| `ELEVATION` / `EXPIRED` | The nightly retention task cleared a lapsed record and recorded one row per holder |
 
 There is no separate `ELEVATION_REVOKE` audit action: the revoke row is `ELEVATION` with outcome
 `OK`. `ELEVATION_REVOKE` is only the notification-relay event name. The grant id is stamped as

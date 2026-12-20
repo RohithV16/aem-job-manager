@@ -201,7 +201,6 @@ class RoleResolverTest {
         assertFalse(capabilities.canRemove());
         assertFalse(capabilities.canRequeue());
         assertTrue(capabilities.canViewAudit(), "reading the audit trail is not a write");
-        assertFalse(capabilities.canPurgeAudit());
     }
 
     @Test
@@ -277,7 +276,6 @@ class RoleResolverTest {
         assertEquals("viewer", capabilities.role());
         assertFalse(capabilities.canStop(), "a viewer may read, never act");
         assertFalse(capabilities.canRemove());
-        assertFalse(capabilities.canPurgeAudit());
     }
 
     @Test

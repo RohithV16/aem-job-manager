@@ -54,7 +54,7 @@ function page(jobs: Job[], pagination: Partial<Pagination> = {}): ListResponse {
     validStates: ['ACTIVE', 'QUEUED', 'FAILED', 'STOPPED', 'SUCCEEDED'],
     capabilities: {
       role: 'admin', canView: true, canStop: false, canRetry: false, canRemove: false,
-      canRequeue: false, canViewAudit: true, canPurgeAudit: false, readOnlyMode: true, writable: false,
+      canRequeue: false, canViewAudit: true, readOnlyMode: true, writable: false,
     },
     generatedAt: '2026-12-11T10:00:00Z',
   };

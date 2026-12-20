@@ -111,7 +111,7 @@ class QuarantineServletAemContextTest {
     @Test
     void aReadOnlyConsoleTellsTheParkedTabThatRedriveIsUnavailable() throws Exception {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, true, false, null));
+                new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, null));
 
         MockSlingHttpServletResponse response = get(Map.of());
 
@@ -123,7 +123,7 @@ class QuarantineServletAemContextTest {
     @Test
     void aReaderWithoutTheAuditCapabilityIsRefusedTheList() throws Exception {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("operator", true, true, true, false, true, false, false, false, true, null));
+                new JobDtos.Capabilities("operator", true, true, true, false, true, false, false, true, null));
 
         MockSlingHttpServletResponse response = get(Map.of());
 
@@ -212,7 +212,7 @@ class QuarantineServletAemContextTest {
     @Test
     void aReadOnlyConsoleRefusesRedriveWithTheReadOnlyCode() throws Exception {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, true, false, null));
+                new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, null));
 
         MockSlingHttpServletResponse response = post("{\"id\":\"" + VALID_ID + "\"}", true);
 
@@ -223,7 +223,7 @@ class QuarantineServletAemContextTest {
     @Test
     void aViewerWhoCanReadTheParkedListStillCannotRedrive() throws Exception {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("viewer", true, false, false, false, false, true, false,
+                new JobDtos.Capabilities("viewer", true, false, false, false, false, true,
                         false, true, null));
 
         MockSlingHttpServletResponse response = post("{\"id\":\"" + VALID_ID + "\"}", true);
@@ -300,7 +300,7 @@ class QuarantineServletAemContextTest {
     @Test
     void anOperatorScopedToAnotherTopicCannotRedrive() throws Exception {
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities(
-                "operator", true, true, true, false, true, false, false, false, true,
+                "operator", true, true, true, false, true, false, false, true,
                 List.of("com/payments/")));
 
         MockSlingHttpServletResponse response = post(
@@ -382,7 +382,7 @@ class QuarantineServletAemContextTest {
     @Test
     void redactionRequiresTheAdministratorRole() throws Exception {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+                new JobDtos.Capabilities("operator", true, true, true, false, true, false,
                         false, true, null));
 
         MockSlingHttpServletResponse response = post(
@@ -519,6 +519,6 @@ class QuarantineServletAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 }

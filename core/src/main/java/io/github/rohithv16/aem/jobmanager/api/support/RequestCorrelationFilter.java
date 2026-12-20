@@ -2,12 +2,13 @@ package io.github.rohithv16.aem.jobmanager.api.support;
 
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.config.InstanceId;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.settings.SlingSettingsService;
+import org.apache.sling.servlets.annotations.SlingServletFilter;
+import org.apache.sling.servlets.annotations.SlingServletFilterScope;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
@@ -30,18 +31,19 @@ import java.util.concurrent.atomic.AtomicReference;
  * a model has no exit hook after its exporter rendered, and the servlet base class has no response
  * for the access-log line. A request-scoped filter is the one place that sees both the start and
  * the end of every API request, so it establishes the id (and response header) before any guard can
- * refuse the request and emits the one access-log line, increments the API counter and clears the
- * MDC in its {@code finally}.</p>
+ * refuse the request and emits the one access-log line and clears the MDC in its {@code finally}.</p>
  *
  * <p>{@link RequestCorrelation#begin} stays idempotent: the servlet base class and
  * {@code ApiSupport.requireView} still call it as a fallback for direct dispatches (and tests), and
  * they reuse the id this filter already attached without rewriting the header.</p>
  */
 @Component(service = Filter.class, property = {
-        "sling.filter.scope=REQUEST",
         "service.ranking=1000",
         "sling.filter.description=AEM Job Manager - request correlation and access log"
 })
+@SlingServletFilter(
+        scope = SlingServletFilterScope.REQUEST,
+        pattern = "/apps/aem-job-manager/content/dashboard/(jcr:content|_jcr_content)/api(/.*)?")
 public class RequestCorrelationFilter implements Filter {
 
     /** The endpoint resource tree under the console page. */
@@ -51,7 +53,6 @@ public class RequestCorrelationFilter implements Filter {
 
     private final AtomicReference<ConsoleContext> context = new AtomicReference<>();
     private final AtomicReference<SlingSettingsService> slingSettings = new AtomicReference<>();
-    private final AtomicReference<ConsoleMetrics> metrics = new AtomicReference<>();
 
     // DS can bind a replacement before unbinding the previous service.
     @Reference(name = "context", cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
@@ -70,15 +71,6 @@ public class RequestCorrelationFilter implements Filter {
 
     void unbindSlingSettings(SlingSettingsService service) {
         slingSettings.compareAndSet(service, null);
-    }
-
-    @Reference(name = "metrics", cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
-    void bindMetrics(ConsoleMetrics service) {
-        metrics.set(service);
-    }
-
-    void unbindMetrics(ConsoleMetrics service) {
-        metrics.compareAndSet(service, null);
     }
 
     @Override
@@ -130,16 +122,6 @@ public class RequestCorrelationFilter implements Filter {
             // Logging must never fail a request; the MDC still must not leak.
             MDC.clear();
         }
-        ConsoleMetrics currentMetrics = metrics.get();
-        if (currentMetrics != null) {
-            try {
-                currentMetrics.api(operation, tier == null ? "unknown" : tier,
-                        RequestCorrelation.outcome(status(response)),
-                        Math.max(0L, System.currentTimeMillis() - started));
-            } catch (RuntimeException exception) {
-                // Metrics are best effort and must never fail a request.
-            }
-        }
     }
 
     private static long retryAfterSeconds(ApiException exception) {
@@ -168,14 +150,6 @@ public class RequestCorrelationFilter implements Filter {
             return current.tierName();
         } catch (RuntimeException exception) {
             return null;
-        }
-    }
-
-    private static int status(SlingHttpServletResponse response) {
-        try {
-            return response.getStatus();
-        } catch (RuntimeException exception) {
-            return 0;
         }
     }
 

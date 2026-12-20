@@ -27,7 +27,7 @@ class QueueBoardScopingTest {
     }
 
     private static JobDtos.Capabilities caps(List<String> prefixes) {
-        return new JobDtos.Capabilities("operator", true, true, true, true, true, false, false,
+        return new JobDtos.Capabilities("operator", true, true, true, true, true, false,
                 false, true, prefixes);
     }
 

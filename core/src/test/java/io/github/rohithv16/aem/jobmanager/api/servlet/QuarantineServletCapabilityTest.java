@@ -20,7 +20,7 @@ class QuarantineServletCapabilityTest {
     /** role, writable, canRequeue — the three inputs the verdict actually reads. */
     private static JobDtos.Capabilities caps(String role, boolean writable, boolean canRequeue) {
         return new JobDtos.Capabilities(role, true,
-                canRequeue, canRequeue, true, canRequeue, true, true,
+                canRequeue, canRequeue, true, canRequeue, true,
                 !writable, writable, null);
     }
 

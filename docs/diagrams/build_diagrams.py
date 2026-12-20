@@ -150,7 +150,7 @@ def architecture():
                   "/apps/aem-job-manager/content/dashboard.html", 24, 96, 736, 58, INGRESS)
     read = g.v("Read endpoints — Sling Models exporters\n"
                "meta · list · detail · stats · audit · health\n"
-               "metrics · queue · diagnostics · explain", 24, 190, 356, 62, BOX)
+               "queue · diagnostics · explain", 24, 190, 356, 62, BOX)
     write = g.v("Write endpoints — resource-type servlets\naction · elevation · quarantine · "
                 "views · trigger", 404, 190, 356, 62, BOX)
 
@@ -173,8 +173,6 @@ def architecture():
     g.v("REPOSITORY  (service users only)", 24, store_y, 736, 128, BAND_BOTTOM)
     var_store = g.v("/var/aem-job-manager\naudit · requests · elevation\nquarantine · notify",
                     col_x[0], 546, 200, 66, STORE)
-    inst_store = g.v("/var/aem-job-manager\ninstances · metrics",
-                     col_x[1], 546, 200, 66, STORE)
     conf_store = g.v("/conf/aem-job-manager\nownership · views",
                      col_x[2], 546, 200, 66, STORE)
 
@@ -216,12 +214,6 @@ def architecture():
     g.e(svc["QuarantineService"], var_store, "", EDGE,
         exit_at=(0.32, 1.0), entry_at=(0.21, 0.0),
         points=[(600, 506), (90, 506)])
-    g.e(svc["QuarantineService"], inst_store, "", EDGE,
-        exit_at=(0.72, 1.0), entry_at=(0.69, 0.0),
-        points=[(680, 522), (430, 522)])
-    g.e(svc["JobQueryService"], inst_store, "", EDGE,
-        exit_at=(1.0, 0.5), entry_at=(1.0, 0.5),
-        points=[(506, 360), (506, 579)])
     g.e(svc["SharedViewStore"], conf_store, "", EDGE,
         exit_at=(1.0, 0.5), entry_at=(0.42, 0.0),
         points=[(270, 432), (270, 532), (620, 532)])
@@ -404,8 +396,8 @@ def elevation():
     active = step("active(userId) — this user's grant is live", OK, 54)
     uses = step("capabilitiesFor(userId): writable =\n!readOnlyMode OR active(userId) != null",
                 SERVICE, 60)
-    lapse = step("Expiry sweep clears; DELETE marks revokedAt\nfor the next sweep — node kept", BOX, 60)
-    cleared = step("Record cleared — audit records the lapse or the early revoke", STORE, 54)
+    lapse = step("Nightly retention clears lapsed and revoked records\nDELETE marks revokedAt for the next run — node kept", BOX, 60)
+    cleared = step("Record cleared — one EXPIRED row per lapse\n(revoke row is the DELETE outcome)", STORE, 54)
 
     g.e(idle, post)
     g.e(post, reason)
@@ -435,7 +427,7 @@ def audit():
     g = Graph()
     width = 1180
     header(g, "Audit trail — append, forward, purge",
-           "AuditServiceImpl + LoggerAuditSink + AuditRetentionTask. Chain, seals, holds and "
+           "AuditServiceImpl + LoggerAuditSink + AuditRetentionJobExecutor. Chain, seals, holds and "
            "purge receipts were removed deliberately.", width)
 
     x, w = 330, 470
@@ -458,7 +450,7 @@ def audit():
     logger = step("LoggerAuditSink — NDJSON\none line per record, no request state", SERVICE, 58)
     forwarder = step("Platform log forwarder\n(Splunk · Datadog · Sentinel — outside this repo)",
                      EXTERNAL, 58)
-    retention = step("AuditRetentionTask — nightly\npurge older than auditRetentionDays (90)",
+    retention = step("AuditRetentionJobExecutor — nightly\npurge older than auditRetentionDays (90)",
                      SERVICE, 58)
     purge = step("retention subservice deletes expired day buckets\n(the audit writer cannot remove)",
                  STORE, 58)

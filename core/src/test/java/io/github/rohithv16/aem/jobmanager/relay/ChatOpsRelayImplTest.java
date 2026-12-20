@@ -630,7 +630,7 @@ class ChatOpsRelayImplTest {
     @Test
     void operationWithRequestIdOverloadCarriesDetails() {
         relay.afterOperation(new ChatOpsRelay.OperationParameters(
-                "AUDIT_PURGE", "ana", "admin", "r", "Purged.",
+                "ELEVATION_GRANT", "ana", "admin", "r", "Elevation granted.",
                 List.of(), null, "req-op-1"));
         assertTrue(bodies.get(0).contains("User id: ana"), bodies.get(0));
         assertTrue(bodies.get(0).contains("Request id: req-op-1"), bodies.get(0));
@@ -771,8 +771,8 @@ class ChatOpsRelayImplTest {
         relay.activate();
         try {
             ChatOpsRelay.Delivery delivery = relay.afterOperation(
-                    new ChatOpsRelay.OperationParameters("AUDIT_PURGE", "ana", "admin",
-                            "r", "Purged.", List.of(), null, "req-q"));
+                    new ChatOpsRelay.OperationParameters("ELEVATION_GRANT", "ana", "admin",
+                            "r", "Elevation granted.", List.of(), null, "req-q"));
             assertEquals(ChatOpsRelay.Outcome.QUEUED, delivery.outcome());
             assertTrue(delivery.detail().startsWith("Queued for"), delivery.detail());
             assertTrue(webhookDeliveries.await(3, TimeUnit.SECONDS), "Both webhooks must receive the operation");

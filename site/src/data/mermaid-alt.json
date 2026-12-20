@@ -32,7 +32,7 @@
   "security/audit-trail": [
     {
       "title": "Audit write path, store, forwarding and retention",
-      "description": "Flowchart of the audit trail: a write endpoint records an INTENT before the Sling job mutation and the outcome after it; AuditService writes to the append-only JCR store and LoggerAuditSink forwards NDJSON lines to the platform log forwarder; administrators read or purge the store through the audit exporter, while AuditRetentionTask purges expired day buckets nightly."
+      "description": "Flowchart of the audit trail: a write endpoint records an INTENT before the Sling job mutation and the outcome after it; AuditService writes to the append-only JCR store and LoggerAuditSink forwards NDJSON lines to the platform log forwarder; administrators read the store through the audit exporter and CSV export, while AuditRetentionJobExecutor is the only scheduled job that purges expired day buckets, sweeps expired requests and clears lapsed elevations nightly."
     }
   ]
 }

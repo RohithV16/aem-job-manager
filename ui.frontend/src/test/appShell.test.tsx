@@ -98,7 +98,7 @@ beforeEach(() => {
     if (!found) throw new Error('Job not found');
     return found;
   });
-  vi.mocked(fetchStats).mockResolvedValue({ overall: {}, topics: [], history: [], health: {}, capabilities, generatedAt: '2026-12-11T09:00:00Z' } as never);
+  vi.mocked(fetchStats).mockResolvedValue({ overall: {}, topics: [], health: {}, capabilities, generatedAt: '2026-12-11T09:00:00Z' } as never);
   vi.mocked(fetchHealth).mockResolvedValue(health);
   vi.mocked(fetchAudit).mockResolvedValue({ records: [], total: 0, truncated: false });
   vi.mocked(fetchQueue).mockResolvedValue({ queues: [], sloState: 'NO_DATA' } as unknown as QueueBoard);
@@ -458,6 +458,111 @@ describe('shared view deletion and save failures', () => {
 
     expect(await screen.findByText(/That filter set is too large to share/)).toBeInTheDocument();
     expect(vi.mocked(saveSharedView)).not.toHaveBeenCalled();
+  });
+});
+
+describe('editing a shared view through the shell', () => {
+  const sharedView = {
+    id: 'team-view', name: 'Team view', filters: JSON.stringify({ ...defaultFilters, q: 'team' }),
+    createdBy: 'admin', savedAt: 3,
+  };
+  const otherView = {
+    id: 'vendor-view', name: 'Vendor view', filters: JSON.stringify(defaultFilters),
+    createdBy: 'admin', savedAt: 4,
+  };
+
+  async function openEdit(views = [sharedView]) {
+    vi.mocked(listSharedViews).mockResolvedValue(views);
+    renderShell();
+    await jobsReady();
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
+    const admin = screen.getByRole('main');
+    fireEvent.click(await within(admin).findByRole('button', { name: 'Edit view Team view' }));
+    return admin;
+  }
+
+  it('renames a view and replaces its stored filters when asked', async () => {
+    vi.mocked(saveSharedView).mockResolvedValue({ ...sharedView, name: 'Renamed view' });
+    const admin = await openEdit();
+
+    fireEvent.change(within(admin).getByLabelText('Edit view name'), { target: { value: 'Renamed view' } });
+    fireEvent.click(within(admin).getByRole('checkbox', { name: /Replace filters with the current filters/ }));
+    fireEvent.click(within(admin).getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(vi.mocked(saveSharedView)).toHaveBeenCalledWith({
+      id: 'team-view', name: 'Renamed view', filters: JSON.stringify(defaultFilters),
+    }));
+    expect(await screen.findByText('View updated')).toBeInTheDocument();
+    expect(screen.getByText(/"Renamed view" is updated for everyone/)).toBeInTheDocument();
+  });
+
+  it('keeps the stored filters when the replace checkbox is left off', async () => {
+    vi.mocked(saveSharedView).mockResolvedValue({ ...sharedView, name: 'Renamed view' });
+    const admin = await openEdit();
+
+    fireEvent.change(within(admin).getByLabelText('Edit view name'), { target: { value: 'Renamed view' } });
+    fireEvent.click(within(admin).getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(vi.mocked(saveSharedView)).toHaveBeenCalledWith({
+      id: 'team-view', name: 'Renamed view', filters: sharedView.filters,
+    }));
+  });
+
+  it('refuses a blank or clashing name before saving', async () => {
+    const admin = await openEdit([sharedView, otherView]);
+    const form = within(admin).getByLabelText('Edit view name').closest('form')!;
+
+    fireEvent.change(within(admin).getByLabelText('Edit view name'), { target: { value: '   ' } });
+    fireEvent.submit(form);
+    expect(await within(admin).findByText('Give the view a name.')).toBeInTheDocument();
+
+    fireEvent.change(within(admin).getByLabelText('Edit view name'), { target: { value: 'Vendor view' } });
+    fireEvent.click(within(admin).getByRole('button', { name: 'Save changes' }));
+    expect(await within(admin).findByText('Another view is already named "Vendor view".')).toBeInTheDocument();
+    expect(vi.mocked(saveSharedView)).not.toHaveBeenCalled();
+  });
+
+  it('refuses replacing filters with a too-large current filter set', async () => {
+    vi.mocked(listSharedViews).mockResolvedValue([sharedView]);
+    renderShell();
+    await jobsReady();
+    // The current filters are too large once a long search term lands in console state.
+    const search = screen.getByPlaceholderText(/Search id, topic, queue or result/);
+    fireEvent.change(search, { target: { value: 'y'.repeat(5000) } });
+    await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.filters')).toContain('yyyy'));
+
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
+    const admin = screen.getByRole('main');
+    fireEvent.click(await within(admin).findByRole('button', { name: 'Edit view Team view' }));
+    fireEvent.click(within(admin).getByRole('checkbox', { name: /Replace filters with the current filters/ }));
+    fireEvent.click(within(admin).getByRole('button', { name: 'Save changes' }));
+    expect(await within(admin).findByText(/That filter set is too large to share/)).toBeInTheDocument();
+    expect(vi.mocked(saveSharedView)).not.toHaveBeenCalled();
+  });
+
+  it('reports a refused update from the server and keeps the edit form open', async () => {
+    vi.mocked(saveSharedView).mockRejectedValue(new ApiError(403, 'FORBIDDEN', 'Only the creator may edit it.'));
+    const admin = await openEdit();
+
+    fireEvent.change(within(admin).getByLabelText('Edit view name'), { target: { value: 'Renamed view' } });
+    fireEvent.click(within(admin).getByRole('button', { name: 'Save changes' }));
+
+    expect(await screen.findByText('The view was not updated')).toBeInTheDocument();
+    expect(screen.getByText('Only the creator may edit it.')).toBeInTheDocument();
+    expect(within(admin).getByText('The shared view could not be saved.')).toBeInTheDocument();
+    expect(within(admin).getByLabelText('Edit view name')).toHaveValue('Renamed view');
+  });
+
+  it('reports a non-API update failure with the generic endpoint detail', async () => {
+    vi.mocked(saveSharedView).mockRejectedValue(new Error('socket closed'));
+    const admin = await openEdit();
+
+    fireEvent.change(within(admin).getByLabelText('Edit view name'), { target: { value: 'Renamed view' } });
+    fireEvent.click(within(admin).getByRole('button', { name: 'Save changes' }));
+
+    expect(await screen.findByText('The views endpoint did not answer.')).toBeInTheDocument();
   });
 });
 

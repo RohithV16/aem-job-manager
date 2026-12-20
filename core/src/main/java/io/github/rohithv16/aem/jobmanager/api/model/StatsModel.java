@@ -24,7 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * {@code GET …/api/stats.model.json} — overall, per-topic and trend statistics.
+ * {@code GET …/api/stats.model.json} — overall and per-topic statistics.
  */
 @Model(adaptables = SlingHttpServletRequest.class, resourceType = ApiResources.STATS)
 @Exporter(name = "jackson", extensions = "json")

@@ -359,18 +359,6 @@ function JobDetailHeader({
             ? ` · assigned to ${job.targetInstance}`
             : ' · not pinned to an instance'}
         </p>
-        {job.orphaned ? (
-          <div className="ajm-banner ajm-banner--warning" role="status" aria-live="polite" data-orphaned="true">
-            <AlertTriangle size={16} />
-            <div>
-              <strong>This job&apos;s instance is no longer registered</strong>
-              <span>
-                {job.targetInstance ?? job.createdInstance} has not written a heartbeat in the last
-                30 minutes. Sling will reassign the job; this flag is an observation, not an action.
-              </span>
-            </div>
-          </div>
-        ) : null}
         {job.requeuedFrom ? (
           <p className="ajm-jobdetail__lineage">
             Requeued from{' '}

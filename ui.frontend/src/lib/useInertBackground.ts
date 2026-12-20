@@ -6,8 +6,8 @@ import { useEffect, useRef } from 'react';
  * `aria-modal` says "content outside is inert", but browsers do not act on it: without this the
  * rail, the topbar and the whole table stayed in the AX tree behind an open dialog, so a screen
  * reader could tab into controls the scrim was covering. The dialogs are portalled to `<body>`, so
- * the inert shell never contains the dialog itself — except a dialog rendered in-tree (the audit
- * purge confirm), which is why the active dialog (and its ancestor path) is deliberately left out.
+ * the inert shell never contains the dialog itself — except a dialog rendered in-tree, which is why
+ * the active dialog (and its ancestor path) is deliberately left out.
  *
  * Modals stack (a confirm or the command palette over a job popup): every open dialog is tracked,
  * and only the topmost one stays interactive while the shell and earlier portal dialogs become
@@ -83,8 +83,8 @@ function syncInert(): void {
   }
 
   if (shell?.contains(active)) {
-    // The active dialog lives inside the shell (AuditView's purge confirm). Inerting the whole
-    // shell would inert the dialog itself, so mark only the sibling subtrees along the path.
+    // The active dialog lives inside the shell. Inerting the whole shell would inert the dialog
+    // itself, so mark only the sibling subtrees along the path.
     inertInShellPath(active, shell);
     return;
   }

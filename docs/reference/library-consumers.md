@@ -32,10 +32,10 @@ constraints (on `model` and `org.osgi.framework` where applicable).
 | --- | --- | --- |
 | `…jobmanager.api` | 2 | `PhaseLog` (the progress-log contract) and `ApiResources` (the resource-type constants) |
 | `…jobmanager.model` | 1 | `JobDtos` — every nested record the API serializes |
-| `…jobmanager.audit` | 11 | `AuditService`, its append-only JCR store, retention, sinks and supporting records |
+| `…jobmanager.audit` | 10 | Audit service contracts, retention scheduler/executor, sink service and supporting records |
 | `…jobmanager.config` | 4 | `InstanceId`, `JobManagerConfig` (the OSGi configuration interface), `JobManagerSettings`, `AemRepositoryPaths` |
 | `…jobmanager.security` | 5 | `Identity`, `Role`, `RoleResolver`, `ElevationService`, `TopicPolicy` |
-| `…jobmanager.service` | 55 | Service interfaces and implementations (job query, control, queue health, metrics, readiness, quarantine, ...) |
+| `…jobmanager.service` | 20 | Service interfaces and shared value types (job query, control, queue health, readiness, quarantine, ...) |
 
 ## Supported API, and exported-but-not-supported
 
@@ -49,8 +49,8 @@ supported dependency.
   card-status derivation and consumer caveats are in
   [phase-log-format.md](../architecture/phase-log-format.md).
 * `io.github.rohithv16.aem.jobmanager.api.ApiResources` — `META`, `STATS`, `AUDIT`, `HEALTH`,
-  `ACTION`, `ELEVATION`, `QUARANTINE`, `METRICS`, `QUEUE`, `DIAGNOSTICS`, `EXPLAIN`,
-  `ATTESTATION`, `VIEWS`, `TRIGGER`. Use these constants to address an endpoint by resource type.
+  `ACTION`, `ELEVATION`, `QUARANTINE`, `QUEUE`, `DIAGNOSTICS`, `EXPLAIN`, `ATTESTATION`, `VIEWS`,
+  `TRIGGER`. Use these constants to address an endpoint by resource type.
 
 **Exported, but internal — no compatibility promise:**
 
@@ -62,7 +62,8 @@ it here and in `CHANGELOG.md` first.
 
 **Not exported — invisible at compile time:** `…jobmanager.util`,
 `…jobmanager.relay`, `…jobmanager.api.model`, `…jobmanager.api.servlet`,
-`…jobmanager.api.support`, `…jobmanager.api.service`. Reach behavior through the HTTP API
+`…jobmanager.api.support`, `…jobmanager.api.service`, `…jobmanager.api.service.impl`,
+`…jobmanager.audit.impl` and `…jobmanager.service.impl`. Reach behavior through the HTTP API
 ([api.md](./api.md)) or the exported service interfaces registered in OSGi.
 
 ## Depending on it

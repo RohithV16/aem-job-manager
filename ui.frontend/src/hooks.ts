@@ -11,7 +11,6 @@ import {
   fetchQueue,
   planAction,
   postAction,
-  purgeAudit,
   redrive,
   resolveJobWindow,
   triggerJob,
@@ -462,16 +461,6 @@ export function useJobPlan() {
   return useMutation({
     mutationFn: ({ action, jobIds }: { action: string; jobIds: string[] }) =>
       planAction(action, jobIds),
-  });
-}
-
-export function usePurgeAudit() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: () => purgeAudit(),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['audit'] });
-    },
   });
 }
 

@@ -14,6 +14,7 @@ import io.github.rohithv16.aem.jobmanager.security.Role;
 import io.github.rohithv16.aem.jobmanager.service.JobTriggerService;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
@@ -42,13 +43,12 @@ import java.util.TreeSet;
  * only: values are operator-supplied payload and are never written to the trail or a chat
  * channel by this endpoint. Nothing here schedules; creation is immediate or not at all.</p>
  */
-@Component(service = Servlet.class, property = {
-        "sling.servlet.resourceTypes=" + ApiResources.TRIGGER,
-        "sling.servlet.methods=GET",
-        "sling.servlet.methods=POST",
-        "sling.servlet.extensions=json",
-        "sling.servlet.description=AEM Job Manager - trigger a job from the dashboard"
-})
+@Component(service = Servlet.class,
+        property = "sling.servlet.description=AEM Job Manager - trigger a job from the dashboard")
+@SlingServletResourceTypes(
+        resourceTypes = ApiResources.TRIGGER,
+        methods = {"GET", "POST"},
+        extensions = "json")
 public class TriggerJobServlet extends ApiServlet {
 
     private static final String ACTION_TRIGGER = "JOB_TRIGGER";

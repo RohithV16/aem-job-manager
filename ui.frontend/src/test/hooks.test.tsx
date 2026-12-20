@@ -12,7 +12,6 @@ import {
   fetchQuarantine,
   planAction,
   postAction,
-  purgeAudit,
   redrive,
   triggerJob,
   REQUEST_TIMEOUT_MS,
@@ -26,7 +25,6 @@ import {
   useJobs,
   useMeta,
   usePinnedJobs,
-  usePurgeAudit,
   useQuarantine,
   useRedrive,
   useTriggerJob,
@@ -84,7 +82,7 @@ function page(options: {
     validStates: ['ACTIVE', 'QUEUED', 'FAILED', 'STOPPED', 'SUCCEEDED'],
     capabilities: {
       role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true,
-      canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+      canRequeue: true, canViewAudit: true, readOnlyMode: false, writable: true,
     },
     generatedAt: '2026-12-11T09:00:00Z',
   };
@@ -99,7 +97,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   user: { id: 'admin', role: 'admin' },
   capabilities: {
     role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true,
-    canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+    canRequeue: true, canViewAudit: true, readOnlyMode: false, writable: true,
   },
   topics: [],
   defaults: { scope: 'custom', limit: 100 },
@@ -471,15 +469,7 @@ describe('mutations invalidate what they changed', () => {
     expect(postAction).toHaveBeenCalledWith('STOP', ['job-1', 'job-2'], 'why', { requestId: undefined });
   });
 
-  it('invalidates the audit trail after a purge and the quarantine list after a redrive', async () => {
-    vi.mocked(purgeAudit).mockResolvedValue({ removedBuckets: 2, olderThanDays: 90 });
-    client.setQueryData(['audit', {}], {});
-    const purge = renderHook(() => usePurgeAudit(), { wrapper });
-    await act(async () => {
-      await purge.result.current.mutateAsync();
-    });
-    expect(client.getQueryState(['audit', {}])?.isInvalidated).toBe(true);
-
+  it('invalidates the quarantine list after a redrive', async () => {
     vi.mocked(redrive).mockResolvedValue({
       quarantineId: 'q1', topic: 'com/acme/a', outcome: 'REQUEUED', message: 'ok',
     });

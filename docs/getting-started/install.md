@@ -56,10 +56,9 @@ stores. It creates **no groups**.
    administrators use [break-glass elevation](../security/break-glass-elevation.md),
    or turn read-only off deliberately for a change window. See
    [Safety and write policy](./configuration.md#safety-and-write-policy).
-4. **Check readiness.** The About tab runs the readiness doctor (also exposed as the `AEM Job
-   Manager readiness` Sling health check and in `/api/health.model.json`). A FAIL row names the broken
-   thing and its fix — most commonly an empty `viewerGroups` or a configured group that does not
-   exist.
+4. **Check readiness.** The About tab runs the readiness doctor and `/api/health.model.json` carries
+   the same report and console health rows. A FAIL row names the broken thing and its fix — most
+   commonly an empty `viewerGroups` or a configured group that does not exist.
 
 5. **Add the dispatcher deny fragment.** The API is ordinary `.model.json` under the page and the
    stock AEMaaCS filters allow that shape. Copy
@@ -76,7 +75,7 @@ how to make your own job details richer with `JobExecutor` progress and `PhaseLo
 
 ### Readiness walkthrough
 
-<video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-audit-about-admin-poster.webp" aria-label="Audit, About and Admin demo: open the Audit trail table, hover Export CSV, Purge retention and a job link, then the About page with healthy PASS readiness and console health cards, then the Admin page with instance, access, notifications and saved views cards">
+<video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-audit-about-admin-poster.webp" aria-label="Audit, About and Admin demo: open the Audit trail table, hover Export CSV and a job link, then the About page with healthy PASS readiness and console health cards, then the Admin page with instance, access, notifications and saved views cards">
      <source src="../website-assets/console/console-audit-about-admin.mp4" type="video/mp4" />
    </video>
 
@@ -84,7 +83,7 @@ how to make your own job details richer with `JobExecutor` progress and `PhaseLo
 
 If the console loads with zero rows, verify that there are `ACTIVE`/`QUEUED` jobs or retained
 history in your selected scope, and that `topicPrefixes` matches your bundle topics. Installing
-only the `core` bundle leaves the UI without its `jcr:content/api` resources (16 of them); always
+only the `core` bundle leaves the UI without its `jcr:content/api` resources (15 of them); always
 install `all`.
 
 <details>
@@ -112,9 +111,9 @@ The full endpoint list is in [api.md](../reference/api.md).
 The console logs under `io.github.rohithv16.aem.jobmanager` on the AEM error log:
 
 - `...api` — servlet errors and request failures
-- `...service.JobControlServiceImpl` — job action failures
-- `...audit.AuditServiceImpl` — audit store and service-resolver failures
+- `...service.impl.JobControlServiceImpl` — job action failures
+- `...audit.impl.AuditServiceImpl` — audit store and service-resolver failures
 
 A `JSC_PARSE_ERROR` for `jobmanager-dashboard/js/app.js` means AEM's GCC minifier cannot parse the
-bundle; the client library sets `jsProcessor="[min:none]"` — keep it. Logs, metrics, health checks
-and known messages are in [operations.md](../operations/operations.md#logs).
+bundle; the client library sets `jsProcessor="[min:none]"` — keep it. Logs, health and known
+messages are in [operations.md](../operations/operations.md#logs).

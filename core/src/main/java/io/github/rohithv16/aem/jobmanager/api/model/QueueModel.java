@@ -76,8 +76,8 @@ public class QueueModel {
             body.put("truncated", board.truncated());
             body.put("queues", board.queues());
             body.put("notes", board.notes());
-            // The board is a sampler snapshot, never a request-thread sample. Say how old
-            // it is so a stale answer cannot be mistaken for a live one.
+            // The board reuses a cached bounded sample for queueBoardStaleAfterSeconds and
+            // refreshes it when stale, so report its age and whether it is unfresh.
             body.put("stale", board.stale());
             body.put("ageMs", board.ageMs() < 0 ? null : board.ageMs());
             body.put("staleAfterMs", board.staleAfterMs());

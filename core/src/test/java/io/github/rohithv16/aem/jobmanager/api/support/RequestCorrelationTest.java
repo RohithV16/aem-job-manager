@@ -136,7 +136,7 @@ class RequestCorrelationTest {
             String role) {
         boolean admin = "admin".equals(role);
         return new io.github.rohithv16.aem.jobmanager.model.JobDtos.Capabilities(role, true,
-                admin, admin, admin, admin, admin, admin, true, false, null);
+                admin, admin, admin, admin, admin, true, false, null);
     }
 
     @Test

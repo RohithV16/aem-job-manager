@@ -39,15 +39,16 @@ something is a vulnerability.
 
 - **Roles come from your groups, never from the package.** Three configuration arrays decide who can
   do what: `viewerGroups` (open the console, list and read jobs), `operatorGroups` (adds stop, retry,
-  requeue) and `adminGroups` (adds remove history, read and purge the audit trail). All three ship
+  requeue) and `adminGroups` (adds remove history and read the audit trail; purging runs only via
+  the nightly `AuditRetentionJobExecutor`). All three ship
   empty and the package creates no principals, so a freshly installed console has no group-based
   reader — only the AEM `admin` user can read — and no group-based writer.
 - **Writes are off until you turn them on.** `readOnlyMode` defaults to `true` and every write path
   consults the effective write mode, not the role alone. The shipped state cannot stop, retry,
   remove or requeue anything.
-- **Four service users, split by capability.** `aem-job-manager-read` reads ownership, profiles,
-  readiness and the instance registry (and group membership for role resolution); `aem-job-manager-write`
-  reads and writes `requests`, `elevation`, `quarantine`, `metrics`, `instances` and
+- **Four service users, split by capability.** `aem-job-manager-read` reads ownership, profiles and
+  readiness (and group membership for role resolution); `aem-job-manager-write`
+  reads and writes `requests`, `elevation`, `quarantine` and
   `/conf/aem-job-manager/views`; `aem-job-manager-audit` is append-only on
   `/var/aem-job-manager/audit` and is denied `jcr:removeNode` and `jcr:removeChildNodes`;
   `aem-job-manager-retention` owns the deletion paths the nightly retention task needs (expired

@@ -53,10 +53,14 @@ class ArchitectureRulesTest {
      * <p>{@code util -> api} (JobMapper reads JobActionPolicy.Decision) is the one worth breaking:
      * moving that value type into {@code model} would drop {@code util -> api} and
      * {@code service -> util} from the cycle set.</p>
+     *
+     * <p>{@code audit -> security} is the nightly {@code AuditRetentionJobExecutor} orchestrating
+     * {@code ElevationService.expireIfDue()} beside the audit and request retention sweeps. The
+     * task owns the schedule and the audit rows; it does not write elevation records directly.</p>
      */
     private static final Set<String> ALLOWED_LAYER_DEPENDENCIES = Set.of(
             "api->audit", "api->config", "api->security", "api->service", "api->util",
-            "audit->config", "audit->service", "audit->util",
+            "audit->config", "audit->security", "audit->service", "audit->util",
             "security->config",
             "service->api", "service->audit", "service->config", "service->security", "service->util",
             "util->api", "util->config", "util->service");
@@ -79,51 +83,101 @@ class ArchitectureRulesTest {
                 "Path-bound servlets are not allowed:\n  " + String.join("\n  ", offences));
     }
 
-    /** Every concrete servlet must declare the resource type it answers for. */
+    /** Raw registration properties are replaced by Apache Sling's R6 annotations. */
+    private static final Set<String> RAW_REGISTRATION_PROPERTIES = Set.of(
+            "sling.servlet.resourceTypes", "sling.servlet.resourceSuperType",
+            "sling.servlet.methods", "sling.servlet.extensions", "sling.servlet.selectors",
+            "sling.filter.scope", "sling.filter.pattern", "sling.filter.resource_pattern",
+            "sling.filter.request_pattern", "sling.filter.suffix_pattern",
+            "sling.filter.resourceTypes", "sling.filter.methods",
+            "sling.filter.extensions", "sling.filter.selectors");
+
+    /** Every concrete servlet/filter uses the Sling R6 annotations and declares its binding. */
     @Test
     void servlets_have_a_resource_type() {
         List<String> offences = new ArrayList<>();
         for (SourceFile file : sourceFiles()) {
+            for (String key : file.propertyBindings) {
+                if (RAW_REGISTRATION_PROPERTIES.contains(key)) {
+                    offences.add(file.relative() + " — uses raw " + key
+                            + " property; use @SlingServletResourceTypes/@SlingServletFilter");
+                }
+            }
             boolean servlet = file.text().contains("implements Servlet")
                     || file.text().contains("extends SlingSafeMethodsServlet")
-                    || file.text().contains("extends SlingAllMethodsServlet");
-            if (!servlet || file.text().contains("abstract class")) {
-                continue;
+                    || file.text().contains("extends SlingAllMethodsServlet")
+                    || file.text().contains("extends ApiServlet");
+            if (servlet && !file.text().contains("abstract class")
+                    && !file.text().contains("@SlingServletResourceTypes")) {
+                offences.add(file.relative() + " — a servlet with no @SlingServletResourceTypes");
             }
-            boolean declared = file.text().contains("sling.servlet.resourceTypes")
-                    || file.text().contains("SlingServletResourceTypes");
-            if (!declared) {
-                offences.add(file.relative() + " — a servlet with no sling.servlet.resourceTypes");
+            if (file.text().contains("implements Filter")
+                    && !file.text().contains("@SlingServletFilter")) {
+                offences.add(file.relative() + " — a filter with no @SlingServletFilter");
             }
         }
         assertTrue(offences.isEmpty(),
-                "Servlets must declare a resource type:\n  " + String.join("\n  ", offences));
+                "Servlets and filters must use Sling R6 annotations:\n  "
+                        + String.join("\n  ", offences));
     }
 
     /**
-     * One `sling.servlet.methods` entry per verb.
+     * One `methods` array entry per verb in `@SlingServletResourceTypes`.
      *
-     * <p>Sling reads the property as a {@code String[]} and never splits a value. A comma-joined
-     * {@code "sling.servlet.methods=POST,DELETE"} is one verb literally named {@code POST,DELETE},
-     * so the servlet is registered for neither and every request falls through to Sling's default
-     * servlet. That is how the elevation endpoint shipped unreachable while its tests passed — the
-     * test resolver split on commas.</p>
+     * <p>Sling reads the generated property as a {@code String[]} and never splits a value. A
+     * comma-joined method string is one verb literally named {@code POST,DELETE}, so the servlet is
+     * registered for neither and every request falls through to Sling's default servlet. That is
+     * how the elevation endpoint shipped unreachable while its tests passed — the test resolver
+     * split on commas.</p>
      */
     @Test
-    void servlet_methods_are_one_property_per_verb() {
-        Pattern pattern = Pattern.compile("\"sling\\.servlet\\.methods=([^\"]*)\"");
+    void servlet_methods_are_one_array_entry_per_verb() {
+        Pattern annotation = Pattern.compile("@SlingServletResourceTypes\\s*\\(([^)]*)\\)");
+        Pattern methods = Pattern.compile("methods\\s*=\\s*(\\{[^}]*\\}|\"[^\"]*\")");
+        Pattern literal = Pattern.compile("\"([^\"]*)\"");
         List<String> offences = new ArrayList<>();
         for (SourceFile file : sourceFiles()) {
-            Matcher matcher = pattern.matcher(file.text());
-            while (matcher.find()) {
-                if (matcher.group(1).contains(",")) {
-                    offences.add(file.relative() + " — " + matcher.group(0)
-                            + " is one string; Sling matches neither verb");
+            Matcher annotationMatcher = annotation.matcher(file.text());
+            while (annotationMatcher.find()) {
+                Matcher methodsMatcher = methods.matcher(annotationMatcher.group(1));
+                while (methodsMatcher.find()) {
+                    Matcher literalMatcher = literal.matcher(methodsMatcher.group(1));
+                    while (literalMatcher.find()) {
+                        String value = literalMatcher.group(1);
+                        if (value.contains(",")) {
+                            offences.add(file.relative() + " — methods entry \"" + value
+                                    + "\" is one string; Sling matches neither verb");
+                        }
+                    }
                 }
             }
         }
         assertTrue(offences.isEmpty(),
-                "Declare sling.servlet.methods once per verb:\n  " + String.join("\n  ", offences));
+                "Declare each method as its own array entry:\n  " + String.join("\n  ", offences));
+    }
+
+    /**
+     * Sling job topics become OSGi EventAdmin topics, which are slash-separated segments whose
+     * names allow letters, digits, underscores and hyphens. A dotted topic is rejected at runtime.
+     */
+    @Test
+    void job_topics_are_legal_event_topics() {
+        Pattern jobTopic = Pattern.compile("\\bJOB_TOPIC\\s*=\\s*\"([^\"]*)\"");
+        Pattern legal = Pattern.compile("[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*");
+        List<String> offences = new ArrayList<>();
+        for (SourceFile file : sourceFiles()) {
+            Matcher matcher = jobTopic.matcher(file.text());
+            while (matcher.find()) {
+                String topic = matcher.group(1);
+                if (!legal.matcher(topic).matches()) {
+                    offences.add(file.relative() + " — illegal job topic \"" + topic
+                            + "\"; use slash-separated OSGi EventAdmin segments");
+                }
+            }
+        }
+        assertTrue(offences.isEmpty(),
+                "Job topics must be legal OSGi EventAdmin topics:\n  "
+                        + String.join("\n  ", offences));
     }
 
     /** Repository access stays in the tiers that own a resolver; shape code stays resolver-free. */

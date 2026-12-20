@@ -15,7 +15,7 @@ writes. The shared authorization order, error envelope and test harnesses live i
 Append one constant to `api/ApiResources.java`:
 
 ```java
-public static final String METRICS = BASE + "/metrics";
+public static final String STATS = BASE + "/stats";
 ```
 
 `BASE` (`aem-job-manager/components/api`) never changes. The last segment must be **exactly** the
@@ -30,8 +30,8 @@ Add one child under `<api>` in `content/dashboard/.content.xml`:
 
 ```xml
 <api jcr:primaryType="nt:unstructured">
-    <metrics jcr:primaryType="nt:unstructured"
-             sling:resourceType="aem-job-manager/components/api/metrics"/>
+    <stats jcr:primaryType="nt:unstructured"
+           sling:resourceType="aem-job-manager/components/api/stats"/>
 </api>
 ```
 
@@ -47,13 +47,13 @@ A read is a request-scoped Jackson exporter; the `jackson` exporter serves
 `…/api/<name>.model.json`.
 
 ```java
-@Model(adaptables = SlingHttpServletRequest.class, resourceType = ApiResources.METRICS)
+@Model(adaptables = SlingHttpServletRequest.class, resourceType = ApiResources.STATS)
 @Exporter(name = "jackson", extensions = "json")
 @JsonAutoDetect(
         fieldVisibility = JsonAutoDetect.Visibility.NONE,
         getterVisibility = JsonAutoDetect.Visibility.NONE,
         isGetterVisibility = JsonAutoDetect.Visibility.NONE)
-public class MetricsModel {
+public class StatsModel {
 
     @Self private SlingHttpServletRequest request;
     @ScriptVariable private SlingHttpServletResponse response;
@@ -72,7 +72,7 @@ public class MetricsModel {
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
-            fail(500, "INTERNAL_ERROR", "The console metrics could not be read.");
+            fail(500, "INTERNAL_ERROR", "The statistics could not be read.");
         }
     }
 
@@ -105,39 +105,43 @@ What each part is for:
   must still render a degraded answer (`HealthModel` does this for `JobManager`), and handle `null`.
 
 Two resource types on one class is allowed (`JobApiExportModel` declares list and detail and branches
-on `request.getResource().getResourceType()`). A non-JSON read (CSV, Prometheus, attestation) is a
-servlet on the same resource type with an extension (`csv`, `prom`).
+on `request.getResource().getResourceType()`). A non-JSON read (CSV or attestation) is a servlet on
+the same resource type with an extension (`csv`).
 
 ## Write endpoint: a resource-type servlet
 
 ```java
-@Component(service = Servlet.class, property = {
-        "sling.servlet.resourceTypes=" + ApiResources.ACTION,
-        "sling.servlet.methods=POST",
-        "sling.servlet.description=AEM Job Manager - job actions"
-})
+@Component(service = Servlet.class,
+        property = "sling.servlet.description=AEM Job Manager - job actions")
+@SlingServletResourceTypes(
+        resourceTypes = ApiResources.ACTION,
+        methods = "POST")
 public class JobActionServlet extends ApiServlet {
     @Reference private JobControlService controlService;
     @Reference private ConsoleContext context;
 ```
 
-- `service = Servlet.class`, not the concrete class: Sling resolves by
-  `sling.servlet.resourceTypes`, and `ServletHarness` queries the registry with that filter.
-- One `sling.servlet.methods` entry per verb. The key must be **repeated** — `GET`, `POST`,
-  `DELETE` as separate entries. A comma-joined value does not work: Sling reads the property as a
-  `String[]` and never splits it, so the servlet registers for none of the verbs.
-  `ArchitectureRulesTest.servlet_methods_are_one_property_per_verb` fails the build on the comma
-  form.
-- `sling.servlet.description` is the Felix console label; keep the `AEM Job Manager - ` prefix.
+- `service = Servlet.class`, not the concrete class: Sling resolves by the generated
+  `sling.servlet.resourceTypes` property from `@SlingServletResourceTypes`, and `ServletHarness`
+  queries the registry with that filter.
+- One `methods` array entry per verb. Declare `methods = {"POST", "DELETE"}` as separate entries;
+  a comma-joined `methods = "POST,DELETE"` is one verb literal that Sling never splits, so the
+  servlet registers for none of the verbs.
+  `ArchitectureRulesTest.servlet_methods_are_one_array_entry_per_verb` fails the build on the comma
+  form. The same rule rejects raw `sling.servlet.*`/`sling.filter.*` registration properties.
+- `sling.servlet.description` stays in `@Component(property = ...)` because the Sling annotation has
+  no description attribute; it is the Felix console label, so keep the `AEM Job Manager - ` prefix.
 - Extend `ApiServlet`. Its `doGet`/`doPost` answer `405`, so a POST-only endpoint returns `405` for
   a GET instead of falling through.
-- Never register `sling.servlet.paths`.
+- Never register `@SlingServletPaths` / `sling.servlet.paths`.
 - `@Reference private ConsoleContext context;` is mandatory on every servlet. OSGi DS does not inject
   references declared on a non-component superclass, which is why `ApiServlet` declares none;
   `ConsoleContext` carries settings, capabilities, audit sink, tier gate and elevation.
-- A CSV export adds an extension (`sling.servlet.extensions=csv`) instead of a second resource type,
-  sets content type/encoding/`Content-Disposition` itself, and says in a header when the file is
-  partial (`X-Audit-Truncated`, `X-Audit-Returned-Records`).
+- A CSV export adds `extensions = "csv"` to `@SlingServletResourceTypes` instead of a second
+  resource type, sets content type/encoding/`Content-Disposition` itself, and says in a header when
+  the file is partial (`X-Audit-Truncated`, `X-Audit-Returned-Records`).
+- Filters use `@SlingServletFilter` from the same Apache Sling annotations package; keep
+  `service.ranking` and description in `@Component(property = ...)`.
 
 ## Adding a DTO
 

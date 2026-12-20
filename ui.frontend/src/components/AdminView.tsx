@@ -96,6 +96,11 @@ export interface AdminSavedViews {
   currentUserId?: string | null;
   onApply: (view: ViewDef) => void;
   onSave: (name: string) => string | undefined | Promise<string | undefined>;
+  onEdit: (
+    id: string,
+    name: string,
+    replaceFilters: boolean,
+  ) => string | undefined | Promise<string | undefined>;
   onDelete: (id: string) => void | Promise<void>;
 }
 
@@ -253,10 +258,7 @@ function AccessFacts({ meta }: Readonly<{ meta: Meta }>) {
         <dt>Topic scope</dt>
         <dd className="ajm-mono">{topicScopeText(meta)}</dd>
         <dt>Audit</dt>
-        <dd>
-          {meta.capabilities.canViewAudit ? 'read' : 'no read'}
-          {meta.capabilities.canPurgeAudit ? ' · purge' : ''}
-        </dd>
+        <dd>{meta.capabilities.canViewAudit ? 'read' : 'no read'}</dd>
       </dl>
       <p className="ajm-muted">{elevationText(meta)}</p>
     </article>
@@ -453,8 +455,10 @@ export function AdminView({ meta, savedViews }: Readonly<{ meta: Meta; savedView
         <section className="ajm-panel" aria-label="Saved views">
           <h2>Saved views</h2>
           <p className="ajm-hint">
-            Create, apply or remove filter views for the jobs list. Views saved here are shared with
-            everyone who can use this console.
+            {savedViews.canSave
+              ? 'Create, apply, edit or remove filter views for the jobs list.'
+              : 'Apply any saved view; creating, editing or removing one needs an administrator with writes enabled.'}{' '}
+            Views saved here are shared with everyone who can use this console.
           </p>
           <div className="ajm-admin__views">
             <ViewBar
@@ -463,8 +467,10 @@ export function AdminView({ meta, savedViews }: Readonly<{ meta: Meta; savedView
               canSave={savedViews.canSave}
               currentUserId={savedViews.currentUserId}
               isAdmin
+              variant="panel"
               onApply={savedViews.onApply}
               onSave={savedViews.onSave}
+              onEdit={savedViews.onEdit}
               onDelete={savedViews.onDelete}
             />
           </div>

@@ -182,7 +182,6 @@ public class RoleResolver {
                 role.atLeast(Role.ADMIN) && writable && settings.allowRemove(),
                 role.atLeast(Role.OPERATOR) && writable && settings.allowRequeue(),
                 role.atLeast(Role.ADMIN),
-                role.atLeast(Role.ADMIN) && writable,
                 settings.readOnlyMode(),
                 writable,
                 topicPrefixesFor(role, resolver, userId));

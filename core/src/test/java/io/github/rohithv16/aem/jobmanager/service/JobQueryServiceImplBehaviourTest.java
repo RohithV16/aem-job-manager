@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.JobQueryServiceImpl;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
@@ -51,7 +52,6 @@ class JobQueryServiceImplBehaviourTest {
     private TopicCatalog catalog;
 
     private JobManagerSettings settings;
-    private MetricsService metrics;
     private QueueInspector queues;
     private JobLineage lineage;
     private OwnershipRegistry ownership;
@@ -64,7 +64,6 @@ class JobQueryServiceImplBehaviourTest {
         jobManager = mock(JobManager.class);
         catalog = mock(TopicCatalog.class);
         settings = mock(JobManagerSettings.class);
-        metrics = mock(MetricsService.class);
         queues = mock(QueueInspector.class);
         lineage = mock(JobLineage.class);
         ownership = mock(OwnershipRegistry.class);
@@ -72,7 +71,6 @@ class JobQueryServiceImplBehaviourTest {
         inject("jobManager", jobManager);
         inject("catalog", catalog);
         inject("settings", settings);
-        inject("metrics", metrics);
         inject("queueInspector", queues);
         inject("lineage", lineage);
         inject("ownership", ownership);
@@ -95,7 +93,6 @@ class JobQueryServiceImplBehaviourTest {
         when(catalog.isHidden(any())).thenReturn(false);
         when(catalog.topics()).thenReturn(List.of());
         when(catalog.customTopicMap()).thenReturn(Map.of());
-        when(metrics.history(24)).thenReturn(List.of());
         when(jobManager.getTopicStatistics()).thenReturn(null);
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of());
     }
@@ -699,11 +696,11 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities operator(List<String> prefixes) {
-        return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+        return new JobDtos.Capabilities("operator", true, true, true, false, true, false,
                 false, true, prefixes);
     }
 
@@ -965,7 +962,7 @@ class JobQueryServiceImplBehaviourTest {
         when(hr.getNumberOfProcessedJobs()).thenReturn(50L);
         when(jobManager.getTopicStatistics()).thenReturn(List.of(payments, hr));
         JobDtos.Capabilities scoped = new JobDtos.Capabilities("viewer", true, false, false,
-                false, false, false, false, false, false, List.of("com/payments/"));
+                false, false, false, false, false, List.of("com/payments/"));
 
         JobDtos.Stats stats = service.statistics("all", Set.of(), scoped);
 
@@ -982,19 +979,6 @@ class JobQueryServiceImplBehaviourTest {
         assertTrue(String.valueOf(overall.get("note")).contains("scoped"), overall.toString());
         assertEquals(1, stats.topics().size());
         assertEquals("com/payments/import", stats.topics().get(0).get("topic"));
-    }
-
-    @Test
-    void aScopedViewerNeverSeesInstanceWideMetricsHistory() {
-        when(metrics.history(24)).thenReturn(List.of(Map.of("t", 1L, "active", 99L)));
-
-        JobDtos.Stats scopedStats = service.statistics("all", Set.of(), scoped());
-        assertTrue(scopedStats.history().isEmpty(),
-                "instance-wide snapshot history cannot be narrowed to the caller's topic scope");
-
-        JobDtos.Stats adminStats = service.statistics("all", Set.of(), admin());
-        assertEquals(1, adminStats.history().size(),
-                "an unrestricted caller keeps the unfiltered history");
     }
 
     @Test
@@ -1046,7 +1030,7 @@ class JobQueryServiceImplBehaviourTest {
         when(hrStats.getTopic()).thenReturn("com/hr/import");
         when(jobManager.getTopicStatistics()).thenReturn(List.of(paymentsStats, hrStats));
         JobDtos.Capabilities scoped = new JobDtos.Capabilities("viewer", true, false, false, false,
-                false, false, false, true, false, List.of("com/payments/"));
+                false, false, true, false, List.of("com/payments/"));
 
         when(jobManager.getJobById("payments-1")).thenReturn(payments);
         JobDtos.ListResponse response = service.list(query("all"), scoped);

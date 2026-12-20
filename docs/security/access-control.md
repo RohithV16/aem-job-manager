@@ -18,11 +18,11 @@ claim, is always read-only: writes answer `403 IMPERSONATED_WRITE_BLOCKED` with 
 | Open console, read `/meta`, list/detail exporters, `/stats` | yes | yes | yes |
 | Stop / retry / requeue a job | no | yes | yes |
 | Remove a history entry | no | no | yes |
-| Read / export / purge the audit trail | no | no | yes |
+| Read / export the audit trail | no | no | yes |
 | Open or close a break-glass write window (`/elevation`) | no | no | yes |
 
 `/meta` returns `readOnlyMode` and a `capabilities` object carrying `canStop`, `canRetry`,
-`canRemove`, `canRequeue`, `canViewAudit`, `canPurgeAudit`, `readOnlyMode` and `writable`.
+`canRemove`, `canRequeue`, `canViewAudit`, `readOnlyMode` and `writable`.
 `writable` is the effective write mode: true when read-only is off **or** a live elevation is
 active for that user, and every write path consults it rather than `readOnlyMode` alone. `/meta`
 also returns an `elevation` block for the caller's **own** state (plus `allowElevation`,
@@ -64,7 +64,7 @@ any ACE. Permissions come only from these keys (full reference:
 | --- | --- | --- |
 | `viewerGroups` | Viewer | Open the console, list jobs, read details |
 | `operatorGroups` | Operator | Viewer plus stop, retry and requeue |
-| `adminGroups` | Administrator | Operator plus remove history, read/purge audit, manage shared views, elevation |
+| `adminGroups` | Administrator | Operator plus remove history, read/export audit, manage shared views, elevation |
 | `topicOperatorGroups` | Scoped Operator | Restricts the operator role (and reads) by topic prefix |
 
 The `admin` AEM user is always an administrator, with no configuration. Membership of the platform
@@ -76,8 +76,8 @@ The `admin` AEM user is always an administrator, with no configuration. Membersh
   `operatorGroups` or `adminGroups`; only the `admin` user can read when all three lists are empty.
 - Every other principal gets `403 FORBIDDEN` naming `viewerGroups`, `operatorGroups` and
   `adminGroups`.
-- The readiness doctor on **About** (and the `AEM Job Manager readiness` health check) **FAILs**
-  only when `viewerGroups`, `operatorGroups` and `adminGroups` are all empty; an empty single role
+- The readiness doctor on **About** (and `/api/health.model.json`) **FAILs** only when
+  `viewerGroups`, `operatorGroups` and `adminGroups` are all empty; an empty single role
   list is a warning. On publish empty lists are SKIPped.
 - A configured group that does not exist is a FAIL naming the group and its role (`viewer`,
   `operator` or `admin`); the fix names the three keys.
@@ -97,14 +97,20 @@ only.
 publish) that:
 
 - creates four service users under `/home/users/system/aem-job-manager/<name>`;
-- creates the stores under `/var/aem-job-manager` (`/audit`, `/metrics`, `/requests`, `/elevation`,
-  `/quarantine`, `/instances`, `/notify`), plus `/conf/aem-job-manager` with `views` and
+- creates the stores under `/var/aem-job-manager` (`/audit`, `/requests`, `/redrive-requests`,
+  `/elevation`, `/quarantine`, `/notify`), plus `/conf/aem-job-manager` with `views` and
   `ownership`;
 - sets `deny jcr:read` for `everyone` on `/apps/aem-job-manager`, then `allow jcr:read` on
   `clientlibs`, `components` and `content/dashboard`;
 - grants per-principal ACEs for the four service users (no broad single-user fallback; a blank
   subservice name fails closed);
 - creates **no groups** — the shell's `everyone` allows are the only non-service ACL.
+
+Earlier releases also created `/var/aem-job-manager/metrics` and
+`/var/aem-job-manager/instances` for the removed metrics sampler and instance registry. Repoinit
+does not create or grant either path in this build; existing repository nodes are left untouched on
+upgrade and can be removed manually if you no longer need them. See
+[operations.md — Upgrading and manual cleanup](../operations/operations.md#upgrading-and-manual-cleanup).
 
 The script is idempotent and does not grant `jcr:read` on the repository root or `/apps/cq`.
 `RoleResolver` first tries the request resolver and, only when it cannot name a role, reads
@@ -127,10 +133,10 @@ Four mappings ship in `ServiceUserMapperImpl.amended~aem-job-manager`:
 
 | Subservice | Used by | Can | Cannot |
 | --- | --- | --- | --- |
-| `aem-job-manager-read` | ownership, deployment profiles, readiness, instance view, group-membership fallback | read `/conf/aem-job-manager/ownership`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances`, `/libs/settings/cloudconfigs` | read audit, requests, elevation, metrics, quarantine, notify or views; write anything |
-| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration, shared views, notification digest cursor | read/write `requests`, `elevation`, `quarantine`, `metrics`, `instances`, `notify`, `/conf/aem-job-manager/views` with `jcr:nodeTypeManagement` | read or write the audit tree |
+| `aem-job-manager-read` | ownership, deployment profiles, readiness, group-membership fallback | read `/conf/aem-job-manager/ownership`, `/home/groups`, `/home/users`, `/libs/settings/cloudconfigs` | read audit, requests, redrive-requests, elevation, quarantine, notify or views; write anything |
+| `aem-job-manager-write` | quarantine, request store (including redrive requests), elevation record, shared views, notification digest cursor | read/write `requests`, `redrive-requests`, `elevation`, `quarantine`, `notify`, `/conf/aem-job-manager/views` with `jcr:nodeTypeManagement` | read or write the audit tree |
 | `aem-job-manager-audit` | appending an audit record | read, add child nodes, manage node types and modify properties on `/var/aem-job-manager/audit` | delete a node (`jcr:removeNode`/`jcr:removeChildNodes` denied), or reach other paths |
-| `aem-job-manager-retention` | nightly retention task and manual purge | `jcr:read`, `jcr:removeNode` and `jcr:removeChildNodes` on the audit tree | append or modify an audit record |
+| `aem-job-manager-retention` | nightly `AuditRetentionJobExecutor` | `jcr:read`, `jcr:removeNode` and `jcr:removeChildNodes` on the audit tree | append or modify an audit record |
 
 The fourth user exists because ACLs cannot express "append a record but delete a whole expired
 day": the append-only user must not hold `jcr:removeNode`, and retention must. `GET
@@ -215,10 +221,10 @@ then pattern string; the doctor reports a tie as a conflict. See
 - The audit trail records `actor`, `role`, `remoteIp` and `userAgent`; it is not a substitute for
   SIEM retention. CSV exports neutralize spreadsheet formulas and line breaks; they are evidence
   files, not a signed ledger.
-- Purging is floored at `auditRetentionDays` (minimum 7 days); an administrator cannot erase the
-  recent window.
+- Audit retention runs only in the nightly scheduled `AuditRetentionJobExecutor` and deletes buckets older
+  than `auditRetentionDays` (minimum 7 days). No HTTP or console path can purge on demand.
 - Rows from an impersonated session name both principals in `actor` and record `authenticatedAs` /
   `effectiveUser`.
-- `CSRF-Token` is required for every POST, including audit purge. Granite's CSRF filter is the
-  enforcing control; `RequestGuard` adds content-type, origin and body-size checks. Do not exclude
+- `CSRF-Token` is required for every POST. Granite's CSRF filter is the enforcing control;
+  `RequestGuard` adds content-type, origin and body-size checks. Do not exclude
   `/apps/aem-job-manager/content/dashboard` from the CSRF filter.

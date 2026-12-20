@@ -12,6 +12,7 @@ import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
@@ -35,19 +36,18 @@ import java.util.Map;
  * {@code allowElevation}, and it is audited before and after like every other write.</p>
  *
  * <p>Grant and revoke are registered as <em>one</em> component on the {@code elevation} resource type
- * with one {@code sling.servlet.methods} entry per verb: one class per resource type is the
- * deliberate form, and a single registration cannot drift from the pair of methods it answers.
- * The entries are repeated rather than comma-joined because Sling reads the property as a
- * {@code String[]} and never splits a value — {@code "POST,DELETE"} is one verb named
+ * with one {@code @SlingServletResourceTypes} method entry per verb: one class per resource type is
+ * the deliberate form, and a single registration cannot drift from the pair of methods it answers.
+ * The methods are separate array entries rather than one comma-joined string because Sling reads
+ * them as a {@code String[]} and never splits a value — {@code "POST,DELETE"} is one verb named
  * "POST,DELETE", which matches neither POST nor DELETE, so the request fell through to Sling's
  * default POST servlet and the grant never ran.</p>
  */
-@Component(service = Servlet.class, property = {
-        "sling.servlet.resourceTypes=" + ApiResources.ELEVATION,
-        "sling.servlet.methods=POST",
-        "sling.servlet.methods=DELETE",
-        "sling.servlet.description=AEM Job Manager - break-glass elevation grant and revoke"
-})
+@Component(service = Servlet.class,
+        property = "sling.servlet.description=AEM Job Manager - break-glass elevation grant and revoke")
+@SlingServletResourceTypes(
+        resourceTypes = ApiResources.ELEVATION,
+        methods = {"POST", "DELETE"})
 public class ElevationServlet extends ApiServlet {
 
     private static final Logger LOG = LoggerFactory.getLogger(ElevationServlet.class);

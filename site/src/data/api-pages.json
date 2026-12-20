@@ -30,7 +30,7 @@
       "methods": ["GET"],
       "paths": ["…/api/health.model.json"],
       "formats": ["JSON"],
-      "summary": "Readiness doctor and tagged Sling health output.",
+      "summary": "Readiness doctor and console health report.",
       "relatedConfigKeys": ["viewerGroups", "environmentLabel", "auditSinks"]
     },
     {
@@ -95,7 +95,7 @@
       "methods": ["GET"],
       "paths": ["…/api/audit.model.json"],
       "formats": ["JSON"],
-      "summary": "Administrator-only, filtered read of append-only audit records.",
+      "summary": "Administrator-only, filtered read of append-only audit records; retention is nightly and scheduled-only.",
       "relatedConfigKeys": ["auditRetentionDays", "auditReadOperations", "auditSinks", "redactPropertyPatterns"]
     },
     {
@@ -177,25 +177,12 @@
       "relatedConfigKeys": ["quarantineRetentionDays", "quarantineMaxMegabytes", "readOnlyMode", "redactPropertyPatterns"]
     },
     {
-      "sourceHeading": "`POST …/api/audit`",
-      "slug": "audit-purge",
-      "title": "Audit purge",
-      "sidebarLabel": "Audit purge",
-      "group": "writes",
-      "order": 4,
-      "methods": ["POST"],
-      "paths": ["…/api/audit"],
-      "formats": ["JSON"],
-      "summary": "Administrator purge of expired audit day buckets, floored at the retention window.",
-      "relatedConfigKeys": ["auditRetentionDays", "readOnlyMode"]
-    },
-    {
       "sourceHeading": "`…/api/views.json`",
       "slug": "views",
       "title": "Saved views",
       "sidebarLabel": "Saved views",
       "group": "writes",
-      "order": 5,
+      "order": 4,
       "methods": ["GET", "POST", "DELETE"],
       "paths": ["…/api/views.json"],
       "formats": ["JSON"],
@@ -208,7 +195,7 @@
       "title": "Trigger a job",
       "sidebarLabel": "Trigger a job",
       "group": "writes",
-      "order": 6,
+      "order": 5,
       "methods": ["GET", "POST"],
       "paths": ["…/api/trigger.json"],
       "formats": ["JSON"],
@@ -216,25 +203,12 @@
       "relatedConfigKeys": ["readOnlyMode", "topicPrefixes", "topicMappings"]
     },
     {
-      "sourceHeading": "`GET …/api/metrics.model.json` and `…/api/metrics.prom`",
-      "slug": "metrics",
-      "title": "Metrics",
-      "sidebarLabel": "Metrics",
-      "group": "observability",
-      "order": 1,
-      "methods": ["GET"],
-      "paths": ["…/api/metrics.model.json", "…/api/metrics.prom"],
-      "formats": ["JSON", "Prometheus"],
-      "summary": "Console counters in JSON or Prometheus text format with fixed cardinality.",
-      "relatedConfigKeys": ["metricsIntervalSeconds"]
-    },
-    {
       "sourceHeading": "`GET …/api/queue.model.json` and `…/api/queue.csv`",
       "slug": "queue",
       "title": "Queue health",
       "sidebarLabel": "Queue health",
       "group": "observability",
-      "order": 2,
+      "order": 1,
       "methods": ["GET"],
       "paths": ["…/api/queue.model.json", "…/api/queue.csv"],
       "formats": ["JSON", "CSV"],
@@ -247,7 +221,7 @@
       "title": "Diagnostics",
       "sidebarLabel": "Diagnostics",
       "group": "observability",
-      "order": 3,
+      "order": 2,
       "methods": ["GET"],
       "paths": ["…/api/diagnostics.model.json"],
       "formats": ["JSON"],

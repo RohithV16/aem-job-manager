@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.JobControlServiceImpl;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
@@ -131,7 +132,7 @@ class JobControlServiceImplErrorPathsTest {
         Job job = job(JOB_ID, Job.JobState.ERROR);
         when(jobManager.getJobById(JOB_ID)).thenReturn(job);
         JobDtos.Capabilities scoped = new JobDtos.Capabilities("operator", true, true, true, false,
-                true, false, false, false, true, List.of("com/payments/"));
+                true, false, false, true, List.of("com/payments/"));
 
         JobDtos.ActionOutcome outcome = service.execute(
                 request("RETRY", List.of(JOB_ID)), scoped, context()).results().get(0);
@@ -414,7 +415,7 @@ class JobControlServiceImplErrorPathsTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 
     private static Job job(String id, Job.JobState state) {

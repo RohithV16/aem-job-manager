@@ -18,6 +18,7 @@ import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
+import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
@@ -53,13 +54,12 @@ import java.util.TreeSet;
  * "signed-ready" in the sense that it is deterministic and hashed - the console holds no signing key,
  * and it says so rather than pretending to sign.</p>
  */
-@Component(service = Servlet.class, property = {
-        "sling.servlet.resourceTypes=" + ApiResources.ATTESTATION,
-        "sling.servlet.methods=GET",
-        "sling.servlet.extensions=json",
-        "sling.servlet.extensions=csv",
-        "sling.servlet.description=AEM Job Manager - access attestation"
-})
+@Component(service = Servlet.class,
+        property = "sling.servlet.description=AEM Job Manager - access attestation")
+@SlingServletResourceTypes(
+        resourceTypes = ApiResources.ATTESTATION,
+        methods = "GET",
+        extensions = {"json", "csv"})
 public class AttestationServlet extends ApiServlet {
 
     private static final Logger LOG = LoggerFactory.getLogger(AttestationServlet.class);

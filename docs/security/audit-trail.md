@@ -26,8 +26,7 @@ flowchart LR
     Audit --> Sink["LoggerAuditSink<br/>(NDJSON logger)"]
     Sink --> SIEM["Platform log forwarder<br/>Splunk · Sentinel · CloudWatch"]
     Store --> Read["Audit exporter / CSV<br/>(administrator)"]
-    Store --> Retention["AuditRetentionTask<br/>nightly purge as retention user"]
-    Store --> Purge["Manual purge<br/>(administrator)"]
+    Store --> Retention["AuditRetentionJobExecutor<br/>nightly audit, request and elevation retention"]
 ```
 
 ## What is recorded
@@ -86,18 +85,30 @@ retries and queue.
 
 ## Retention
 
-`AuditRetentionTask` runs nightly and calls `purge(auditRetentionDays, actor)`:
+`AuditRetentionJobExecutor` is the **only** caller of `AuditService.purge(int)`. It runs nightly through a
+Sling JobManager scheduled job (`AuditRetentionScheduler`, cron `0 30 3 * * ?`) and:
 
+- Writes a fail-closed `PURGE` `INTENT` row before touching any bucket; if that row cannot be
+  written it skips the audit purge (request cleanup still runs).
 - Deletes every day bucket older than the cutoff, oldest first.
 - Day buckets are **UTC** (`AuditDates.zone()`), independent of the pod's local timezone.
 - Uses the **retention** subservice, because the audit writer cannot remove.
-- Returns `PurgeOutcome(buckets, records, failed)`; a bucket that could not be deleted is counted, not
-  thrown, so one bad node does not stop the sweep.
-- The purge itself is audited (`PURGE`), and `auditRetentionDays` (default `90`, minimum `7` —
-  lower values clamp to `7`) is customer configuration.
+- Receives `PurgeOutcome(buckets, records, failed)`; a bucket that could not be deleted is counted,
+  not thrown, so one bad node does not stop the sweep.
+- Records the outcome as `PURGE` with `OK`, `PARTIAL` or `ERROR`; `auditRetentionDays` (default
+  `90`, minimum `7` — lower values clamp to `7`) is customer configuration.
+- Also deletes console idempotency request records older than `requestRetentionHours` (fixed `24`)
+  and calls `ElevationService.expireIfDue()` in the same run. Request cleanup is recorded separately
+  as `RETENTION`; lapsed elevation records are cleared and audited as one `ELEVATION` / `EXPIRED`
+  row per holder (active elevations are untouched, revoked records are cleared without an `EXPIRED`
+  row). The three sweeps are isolated: a failure in audit, request cleanup or elevation expiry never
+  skips the others.
 
-There is no `GET` purge preview: the console's audit tab shows the range and the retention setting, and
-the CSV export is the way to take a copy before a purge.
+There is no HTTP or console purge path, no `POST …/api/audit` endpoint, and no GET preview: the
+console's audit and admin views only display the configured retention window, and the CSV export is
+the way to take a copy before a purge. Pre-existing `/var/aem-job-manager/metrics` and
+`/var/aem-job-manager/instances` nodes from older releases are no longer created or granted by
+repoinit; remove them manually if desired (see [operations.md](../operations/operations.md#upgrading-and-manual-cleanup)).
 
 
 ## Querying

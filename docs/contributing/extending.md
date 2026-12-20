@@ -18,7 +18,7 @@ documentation updates it requires, and all of them rely on the shared contracts 
 | Add an interface + `*Impl` service | [Add an OSGi service](./extending/adding-an-osgi-service.md) |
 | Add a new repository store and its ACLs | [Add a store path](./extending/adding-a-store-path.md) |
 | Add an OSGi configuration key | [Add a configuration key](./extending/adding-a-configuration-key.md) |
-| Add a scheduler task, whiteboard job or listener | [Add scheduled work](./extending/scheduled-work.md) |
+| Add a scheduled Sling job or listener | [Add scheduled work](./extending/scheduled-work.md) |
 | Check authorization order, error codes, test harnesses and architecture rules | [Extending reference](./extending/reference.md) |
 
 ## Before you start

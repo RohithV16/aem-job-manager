@@ -23,18 +23,20 @@ Code layout by class type:
 | --- | --- |
 | `…jobmanager.api` | `ApiResources` (shared endpoint resource-type constants) and `PhaseLog` — the **published** classes other bundles compile against |
 | `…jobmanager.api.model` | every Sling Models exporter — reads |
-| `…jobmanager.api.servlet` | every servlet — the write endpoints and the CSV/Prometheus/attestation exports |
+| `…jobmanager.api.servlet` | every servlet — the write endpoints and the CSV/attestation exports |
 | `…jobmanager.api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`, `RequestCorrelationFilter`, `AuditRequest`, `Csv`, `ChatOpsRelay`, `JobActionPolicy` |
-| `…jobmanager.api.service` | `ConsoleContext` and `ConsoleContextImpl` |
-| `…jobmanager.service` | every service interface and its implementation, side by side |
+| `…jobmanager.api.service` | `ConsoleContext` interface |
+| `…jobmanager.api.service.impl` | `ConsoleContextImpl` implementation |
+| `…jobmanager.service` | service interfaces and shared value types |
+| `…jobmanager.service.impl` | service `*Impl` implementations and `ServiceResolvers` |
 
 The `api` package plus `model`, `audit`, `config`, `security` and `service` are what the bundle
 exports (`core/pom.xml`); `api` is the only package documented as supported API for other bundles —
 see [library-consumers.md](./library-consumers.md).
 
 Each endpoint's resource-type registration selects its servlet or exporter; there is no
-filter-based routing. A request-scoped filter only handles cross-cutting correlation, rate limiting,
-access logging and API metrics for this tree (see [Request id](#request-id-x-ajm-request-id) and
+filter-based routing. A request-scoped filter only handles cross-cutting correlation, rate limiting
+and access logging for this tree (see [Request id](#request-id-x-ajm-request-id) and
 [Caching and concurrency](#caching-and-concurrency)).
 
 | Endpoint | Kind | Role | Mutating |
@@ -47,7 +49,6 @@ access logging and API metrics for this tree (see [Request id](#request-id-x-ajm
 | [`GET …/api/detail.model.json?id=…`](#get-apidetailmodeljsonidjobid) | exporter (`JobApiExportModel`) | Viewer+ | No |
 | [`GET …/api/audit.model.json`](#get-apiauditmodeljson) | exporter (`AuditModel`) | Administrator | No |
 | [`GET …/api/audit.csv`](#get-apiauditcsv) | servlet extension `csv` | Administrator | No |
-| [`POST …/api/audit`](#post-apiaudit) | servlet, purge | Administrator | Yes — CSRF |
 | [`GET …/api/explain.model.json`](#get-apiexplainmodeljson) | exporter (`ExplainModel`) | Viewer+ (Administrator for `?user=`) | No |
 | [`GET …/api/attestation.model.json` / `.csv`](#get-apiattestationmodeljson-and-csv) | resource-type servlet | Administrator | No |
 | [`POST …/api/action`](#post-apiaction) | servlet | Operator+ (Administrator for remove) | Yes — CSRF, reason |
@@ -55,14 +56,13 @@ access logging and API metrics for this tree (see [Request id](#request-id-x-ajm
 | [`GET`/`POST …/api/quarantine`](#get-apiquarantine-and-post-apiquarantine) | resource-type servlet | GET Administrator; POST Operator+ redrive / Administrator redact | POST — CSRF |
 | [`…/api/views.json`](#apiviewsjson) | resource-type servlet (`GET`/`POST`/`DELETE`) | GET any console role; POST/DELETE Administrator | POST/DELETE — CSRF |
 | [`…/api/trigger.json`](#apitriggerjson) | resource-type servlet (`GET`/`POST`) | GET any console role; POST Operator+ | POST — CSRF |
-| [`GET …/api/metrics.model.json` / `.prom`](#get-apimetricsmodeljson-and-apimetricsprom) | exporter + Prometheus servlet | Viewer+ | No |
 | [`GET …/api/queue.model.json` / `.csv`](#get-apiqueuemodeljson-and-apiqueuecsv) | exporter + CSV servlet | Viewer+ | No |
 | [`GET …/api/diagnostics.model.json`](#get-apidiagnosticsmodeljson) | exporter (`DiagnosticsModel`) | Administrator | No |
 
 Cross-cutting conventions: [Request id](#request-id-x-ajm-request-id) ·
 [CSRF](#csrf) · [Caching and concurrency](#caching-and-concurrency).
 
-The page declares 16 child resources under `jcr:content/api` (including `views` and `trigger`).
+The page declares 15 child resources under `jcr:content/api` (including `views` and `trigger`).
 
 Every endpoint requires an authenticated AEM session. Most require at least the viewer role; the
 audit, attestation, diagnostics and quarantine-read surfaces require the administrator role
@@ -96,7 +96,7 @@ Returns everything the shell needs before its first query:
   "defaults": { "scope": "custom", "limit": 100 },
   "limits": { "maxLimit": 500, "maxExportRows": 5000,
               "minReasonLength": 3, "auditRetentionDays": 90 },
-  "features": { "stop": true, "retry": true, "remove": false, "audit": false, "metrics": true },
+  "features": { "stop": true, "retry": true, "remove": false, "audit": false },
   "readOnlyMode": false,
   "runModes": "author,dev",
   "environment": {
@@ -135,8 +135,8 @@ every request (only instance facts are cached), so a viewer sees `enabled: false
 with the platform named as the reason.
 
 `limits.minReasonLength` is the rule the confirm and elevation dialogs enforce, and
-`limits.auditRetentionDays` is the window the purge applies, so neither number is hardcoded in the
-UI.
+`limits.auditRetentionDays` is the nightly retention window shown on the Audit and Admin views, so
+neither number is hardcoded in the UI.
 
 The action flags in `features` (`stop`, `retry`, `remove`, `requeue`) come from
 `JobActionPolicy.gate(...)` — the same matrix behind every job's `allowedActions` and every write.
@@ -196,14 +196,14 @@ console `PASS`; a console `WARN` or `UNKNOWN` (no check could decide) yields `20
 `/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic), `ownership`
 (two rules claim the topic), `environment` (an unresolved placeholder), `ticketPattern` (an invalid
 elevation ticket regex), `relayLinks` (a blank `relayConsoleUrl` while notifications are enabled),
-`relaySuccessCron` (the success digest is enabled with a blank or invalid cron), `topology` (the
-probe could not prove the platform) and `versions` (registered instances report different bundle
-versions). Each row is `PASS`, `WARN`, `FAIL` or `SKIP`, with a fix for anything that is not `PASS`.
-The same rows are exposed as the `AEM Job Manager readiness` Sling health check.
+`relaySuccessCron` (the success digest is enabled with a blank or invalid cron) and `topology` (the
+probe could not prove the platform). Each row is `PASS`, `WARN`, `FAIL` or `SKIP`, with a fix for
+anything that is not `PASS`. The same rows are exposed by `/api/health.model.json`.
 
-The response also carries `console`: the tagged health report (`status`, `fail`, `warn`, `unknown`,
-`rows[]` with `scope: console|platform`, `tags`). `UNKNOWN` rows are reported to the platform as
-WARN; the `console` check can be CRITICAL, the `platform` check cannot.
+The response also carries `console`: the console health report (`status`, `fail`, `warn`, `unknown`,
+`generatedAt`, `rows[]` with `scope: console|platform`). There are no Sling `HealthCheck` services or
+health tags; `console` rows describe this bundle and its audit sinks, while `platform` rows describe
+readiness and queue wait SLO facts as `WARN`.
 
 `edge` is **not reported**. Anonymous reachability is verified from outside AEM — a CI job or a
 synthetic check curls the Dispatcher URL without a session — because an Author JVM behind IMS, a VPN
@@ -485,8 +485,8 @@ path can return the value. See [operations.md](../operations/operations.md) for 
 
 ## `GET …/api/stats.model.json`
 
-Returns `overall` counters, `topics`, `history` snapshots, a small `health` block, `capabilities`
-and `generatedAt`. Used by the KPI band and the 24-hour trend strip.
+Returns `overall` counters, `topics`, a small `health` block, `capabilities` and `generatedAt`.
+Used by the KPI band.
 
 For an unrestricted caller (no topic-scope rules configured, or an administrator), `overall` is
 `JobManager`'s instance-wide statistics — it carries `{"scope": "instance", …, "note": "…"}` because
@@ -494,9 +494,8 @@ scope and topic filters **do not** apply to it. For a topic-scoped caller (`topi
 non-null), `overall` is `{"scope": "filtered", "note": "…"}` plus only the counters derivable from
 the caller's visible topics (`finished`, `failed`, `cancelled`, `processed`, `averageWaitingTime`,
 `averageProcessingTime`, `lastActivated`, `lastFinished`); `active`, `queued`, `jobs` and `startTime`
-are omitted because Sling's instance-wide snapshot cannot be split by topic, and `history` is empty
-because snapshots are instance-wide. The list response's `summary`/`stateCounts` are the filtered
-view.
+are omitted because Sling's instance-wide snapshot cannot be split by topic. The list response's
+`summary`/`stateCounts` are the filtered view.
 
 ## `GET …/api/audit.model.json`
 
@@ -542,32 +541,17 @@ If the audit store cannot be read, `audit.model.json` and `audit.csv` answer
 
 Successful reads are **not** audited by default. Opening a job detail writes a `VIEW` event and
 listing jobs writes a `LIST` event only when `auditReadOperations` is `true`; with the shipped
-default (`false`) both are counted in `metrics.prom` and no JCR row is written, because with many
-operators the read rows bury the writes. Writes, refusals, elevation, purge, redrive, job triggers,
-shared-view changes and quarantine reads are always recorded.
+default (`false`) no JCR row is written, because with many operators the read rows bury the writes.
+Writes, refusals, elevation, nightly retention purge, redrive, job triggers, shared-view changes and
+quarantine reads are always recorded.
 
-## `POST …/api/audit`
-
-Administrator only. Purges audit day buckets older than the configured `auditRetentionDays`; the
-window is never shorter than that. The body is optional:
-
-```json
-{}
-```
-
-The server always uses the configured `auditRetentionDays` window. **The console states
-`limits.auditRetentionDays` in the confirmation**, so the dialog and the deletion always describe
-the same window. The response reports the window and any bucket Oak refused to delete:
-
-```json
-{
-  "removedBuckets": 3, "removedRecords": 41,
-  "failedBuckets": 0,
-  "olderThanDays": 90, "auditRecorded": true
-}
-```
-
-Requires `Content-Type: application/json` and `CSRF-Token`.
+Audit purging is **scheduled-only**: `AuditRetentionJobExecutor` is the sole caller of
+`AuditService.purge(int)`, and there is no `POST …/api/audit` endpoint, manual purge control or relay
+path. The nightly run writes a `PURGE` `INTENT` row, deletes day buckets older than
+`auditRetentionDays` (default `90`, minimum `7`), records `OK`/`PARTIAL`/`ERROR`, independently sweeps
+request idempotency records older than `requestRetentionHours` with a separate `RETENTION` row, and
+clears lapsed elevation records with one `ELEVATION` / `EXPIRED` row per lapsed holder. See
+[operations.md](../operations/operations.md#scheduled-components).
 
 ## `GET …/api/explain.model.json`
 
@@ -871,39 +855,6 @@ reused with a different payload is `409 REQUEST_ID_REUSED`; an identical in-flig
 not notify the relay again. Unknown/out-of-catalog topics are `400 UNKNOWN_TOPIC`. The response is
 `{"jobId","topic","replayed","message"}`.
 
-## `GET …/api/metrics.model.json` and `…/api/metrics.prom`
-
-The console's own counters. The store records per-request API calls and durations
-(`RequestCorrelationFilter` feeds `ConsoleMetrics.api(...)` in its `finally`, including error
-responses), audit store writes, audit sink deliveries (`aem_jobmanager_sink_events_total`), and
-sampler/snapshot freshness; the JSON snapshot also exposes fixed non-request counters (such as
-`metrics_write_ok` and `queue_sample_jobs`) as they become non-zero — each incremented where the
-work happens. The label allowlists and cardinality limits are in place; see
-[operations.md](../operations/operations.md#observability).
-
-- `metrics.model.json` — JSON, viewer role. `series[]` carries one row per non-zero API cell
-  (`operation`, `outcome`, `tier`, `calls`, `totalMs`, `maxMs`), per non-zero sink cell (`sink`,
-  `result`, `count`) and per non-zero fixed counter (`counter`, `count`). The payload also reports
-  `apiCardinality`, `sinkCardinality`, `sampler`, `topicScoped`, `info` and `generatedAt`.
-- `metrics.prom` — the same store in Prometheus text format
-  (`text/plain; version=0.0.4; charset=utf-8`). `aem_jobmanager_api_calls_total{operation,outcome,tier}`, the
-  `aem_jobmanager_api_duration_seconds_{sum,count,max}` summary, `aem_jobmanager_audit_writes_total`,
-  `aem_jobmanager_sink_events_total{sink,result}`, the sampler/snapshot freshness gauges and
-  `aem_jobmanager_info{version,tier,instance}`.
-
-A topic-scoped caller gets an empty `series` and `sampler` with `topicScoped: true` from
-`metrics.model.json`; `metrics.prom` returns only a `# topic-scoped view: ...` comment instead of
-instance-wide series.
-
-Cardinality is fixed in code: the operation, outcome and tier labels are resolved through
-allowlists (`14 x 5 x 3 = 210` API series; `4 x 4 = 16` sink series), and an unknown value folds
-into `operation="other"` / `outcome="unknown"` rather than creating a series. There is no label
-derived from a job id, topic or path.
-
-```bash
-curl -u admin:admin -s http://localhost:4502/apps/aem-job-manager/content/dashboard/jcr:content/api/metrics.prom
-```
-
 ## `GET …/api/queue.model.json` and `…/api/queue.csv`
 
 The queue health board, viewer role, topic-scoped when topic rules are configured and sorted
@@ -931,11 +882,13 @@ queue's average, never a fabricated percentile. `slo.state` is `NO_DATA` when no
 that is a fact, not a pass, and it is never rendered green. `queue.csv` has one row per queue and
 sets `X-Queue-Slo-State`, `X-Queue-Board-Stale` and `X-Queue-Board-Age-Ms`.
 
-The board is a **sampler snapshot**, never re-sampled on this request (P6-03). `stale: true` with
-`ageMs` means the snapshot is older than `staleAfterMs`; the health checks report it UNKNOWN rather
-than re-sampling. `waitP95Ms` is `null` below 20 observations, and `burnRate5m`/`burnRate60m` are
-`null` below 20 samples in their window — they are breach *shares*, not error-budget burn rates.
-`drainEtaCapped: true` means the ETA hit the 30-day clamp; render it as "> 30 d".
+The board reuses its cached sample while younger than `staleAfterMs` (`queueBoardStaleAfterSeconds`,
+fixed `180` s) and takes one fresh bounded synchronous sample when the cache is missing or older than
+that bound. `stale: true` with `ageMs` means the sample could not be refreshed, and console health
+rows report that queue board as UNKNOWN. `waitP95Ms` is `null` below 20 observations, and
+`burnRate5m`/`burnRate60m` are `null` below 20 samples in their window — they are breach *shares*,
+not error-budget burn rates. `drainEtaCapped: true` means the ETA hit the 30-day clamp; render it as
+"> 30 d".
 
 Rates need two samples, so the first sample of a queue reports `arrivalPerMin`/`completionPerMin`
 as `null` and `drainEtaSeconds` as `null` rather than inventing a zero. A queue is `stalled` when
@@ -954,8 +907,7 @@ Administrator only (`403 FORBIDDEN` for every other role). Returns `generatedAt`
   `RequestGuard`.
 - `jobManager.bounds` — the effective query/action ceilings.
 - `topics` — catalog size and whether dynamic handler discovery completed.
-- `snapshot` — metrics sampler/snapshot freshness.
-- `health` and `queue` — the tagged console health report and a queue summary.
+- `health` and `queue` — the console health report and a queue summary.
 - `audit.probe` — a permission probe identical to the readiness doctor's: `ADD_NODE` on a child
   under `/var/aem-job-manager/audit` plus `SET_PROPERTY` on the root via `session.hasPermission`.
   It writes nothing, so it reports `residue: null` (and `sandboxed: false`) instead of claiming a
@@ -963,8 +915,8 @@ Administrator only (`403 FORBIDDEN` for every other role). Returns `generatedAt`
 - `sinks[]` — per-sink health and last error (no secrets).
 - `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. Slack
   and Teams webhook URLs and notification recipient addresses are never emitted; the health rows
-  report presence only. `maxQueryLimit`, `maxExportRows`, `metricsIntervalSeconds` and
-  `quarantineMaxMegabytes` are OSGi-configurable; values such as `defaultLimit`, `maxLimit`,
+  report presence only. `maxQueryLimit`, `maxExportRows` and `quarantineMaxMegabytes` are
+  OSGi-configurable; values such as `defaultLimit`, `maxLimit`,
   `queryCacheSeconds`, `maxElevationMinutes`, `requireReason`, `queueWaitSloMs` and
   `queueBoardStaleAfterSeconds` are fixed build defaults (see
   [configuration.md](../getting-started/configuration.md#tuning-and-storage-limits)). `queryHints`
@@ -989,8 +941,8 @@ including `400`/`401`/`403`/`500` — carries the id in `X-AJM-Request-Id`. The 
 the request MDC (`ajmRequestId`, `ajmOperation`, with actor/outcome/duration/tier/instance stamped at
 completion), to audit metadata, and to one JSON access-log line (`msg=api.request`, logged at
 DEBUG) on `io.github.rohithv16.aem.jobmanager.access` with `requestId`, `actor`, `operation`, `outcome`,
-`status`, `durationMs`, `tier`, `instanceId` and `path`. The filter clears the MDC in `finally` and
-feeds `ConsoleMetrics.api(...)`. `ApiServlet.service` and `ApiSupport.requireView` keep idempotent
+`status`, `durationMs`, `tier`, `instanceId` and `path`. The filter clears the MDC in `finally`.
+`ApiServlet.service` and `ApiSupport.requireView` keep idempotent
 `begin` calls as fallbacks for direct (non-filter) dispatches, so no request gets a second header or
 line. A caller that sends an unsafe `X-AJM-Request-Id` gets a fresh UUID instead.
 

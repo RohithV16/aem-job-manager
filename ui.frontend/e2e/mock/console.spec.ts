@@ -5,7 +5,7 @@ import { openMockConsole, openTab, test } from '../support';
  * Hermetic console specs: the Vite dev server with `?mock=1`, so `src/api/mock.ts` answers every
  * call and the suite needs no AEM instance. This is the project CI runs (`npm run e2e:mock`).
  *
- * Fixtures (12 jobs across ACTIVE/QUEUED/FAILED/SUCCEEDED/STOPPED, one orphan, one audit trail,
+ * Fixtures (12 jobs across ACTIVE/QUEUED/FAILED/SUCCEEDED/STOPPED, one audit trail,
  * writable admin) come from `src/api/mock.ts`; the numbers below are that fixture's facts.
  */
 const MOCK_JOBS = 12;

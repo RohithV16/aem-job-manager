@@ -6,19 +6,28 @@ order: 4
 ---
 # Add an OSGi service
 
-A backend service is an interface plus an `*Impl` in the **same** package,
-`io.github.rohithv16.aem.jobmanager.service`. The `api` layer depends on the interface; the
-implementation is where a `ResourceResolver` for the console's own stores is opened. Add a store
-path, configuration key or schedule in the linked recipe when the service needs one.
+A backend service is an interface in `io.github.rohithv16.aem.jobmanager.service` plus an `*Impl`
+in its `impl` subpackage, `io.github.rohithv16.aem.jobmanager.service.impl`. The `api` layer depends
+on the interface; the implementation is where a `ResourceResolver` for the console's own stores is
+opened. Add a store path, configuration key or schedule in the linked recipe when the service needs
+one.
 
-## Shape: interface and Impl, side by side
+## Shape: interface in the service package, Impl in its impl subpackage
 
 ```java
+package io.github.rohithv16.aem.jobmanager.service;
+
 public interface QuarantineService {
     boolean capture(Job job);
     JobDtos.QuarantinePage list(String fingerprint, int limit);
     JobDtos.QuarantineRecord read(String id);
 }
+```
+
+```java
+package io.github.rohithv16.aem.jobmanager.service.impl;
+
+import io.github.rohithv16.aem.jobmanager.service.QuarantineService;
 
 @Component(service = QuarantineService.class, immediate = true)
 public class QuarantineServiceImpl implements QuarantineService {
@@ -31,11 +40,9 @@ public class QuarantineServiceImpl implements QuarantineService {
 }
 ```
 
-- Interface and `*Impl` in the same package, `@Component(service = X.class, immediate = true)`.
-  Service components set `immediate = true`; the whiteboard `Runnable` task (`RequestRetentionTask`)
-  omits it, and the three `HealthCheck` registrations (`ConsoleHealthCheckImpl`,
-  `PlatformHealthCheckImpl`, `ReadinessHealthCheckImpl`) register under `service` **and**
-  `HealthCheck` with `hc.*` properties.
+- Interface in the parent package; `*Impl` in its `impl` subpackage with
+  `@Component(service = X.class, immediate = true)`. Service components set `immediate = true`.
+  The bundle registers no Sling `HealthCheck` services.
 - Return `JobDtos.*` records or plain values (`boolean`, `int`, `List<…>`). Never return a `Resource`,
   `Node`, `Session`, `ValueMap` or `ResourceResolver`: a resolver escaping the service tier is closed
   underneath its caller, and `ArchitectureRulesTest` forbids `model`/`config`/`util` from touching
@@ -55,10 +62,10 @@ public class QuarantineServiceImpl implements QuarantineService {
 
 | Subservice | Use it for | Grant / deny |
 | --- | --- | --- |
-| `aem-job-manager-read` | ownership, deployment profile, readiness, instance view, role membership | read `/conf/aem-job-manager/ownership`, `/home/groups`, `/home/users`, `/var/aem-job-manager/instances`, `/libs/settings/cloudconfigs`; **deny** `quarantine`, `audit`, `requests`, `elevation`, `metrics`, `notify` |
-| `aem-job-manager-write` | quarantine, request store, elevation record, metrics, instance registration, shared views, outbound notifications | read/write those subtrees with `jcr:nodeTypeManagement`; **deny** the audit tree |
+| `aem-job-manager-read` | ownership, deployment profile, readiness, role membership | read `/conf/aem-job-manager/ownership`, `/home/groups`, `/home/users`, `/libs/settings/cloudconfigs`; **deny** `quarantine`, `audit`, `requests`, `redrive-requests`, `elevation`, `notify`, `views` |
+| `aem-job-manager-write` | quarantine, request store, elevation record, shared views, outbound notifications and digest cursor | read/write those subtrees with `jcr:nodeTypeManagement`; **deny** the audit tree |
 | `aem-job-manager-audit` | appending and reading audit records | `jcr:read`, `jcr:addChildNodes`, `jcr:modifyProperties` and `jcr:nodeTypeManagement` on `/var/aem-job-manager/audit`; **deny** `jcr:removeNode`/`jcr:removeChildNodes` |
-| `aem-job-manager-retention` | nightly retention and manual purge | `jcr:read`, `jcr:removeNode`, `jcr:removeChildNodes` on `audit` |
+| `aem-job-manager-retention` | nightly retention task only | `jcr:read`, `jcr:removeNode`, `jcr:removeChildNodes` on `audit` |
 
 Open it through `ServiceResolvers`, never directly:
 
@@ -81,10 +88,9 @@ static ResourceResolver open(ResourceResolverFactory factory, String subservice)
 `open(...)` returns `null` for try-with-resources callers; `tryOpen(...)` returns an `Optional` for
 callers that branch and report. The failure mode is fixed: **degrade, never fall back to the system
 user.** There is no `getAdministrativeResourceResolver` anywhere in the bundle, and no code path
-opens a store resolver as the request's user. Degradation: a sampler/sweep returns `0`/`false` and
-logs WARN; an operator read throws `ApiException.unavailable(...)` → `503 UNAVAILABLE`; a role lookup
-returns `Role.NONE` at DEBUG; a metrics snapshot returns `SnapshotOutcome.FAILED`; readiness and
-diagnostics show a named `FAIL` row with the fix.
+opens a store resolver as the request's user. Degradation: a sweep returns `0`/`false` and logs
+WARN; an operator read throws `ApiException.unavailable(...)` → `503 UNAVAILABLE`; a role lookup
+returns `Role.NONE` at DEBUG; readiness and diagnostics show a named `FAIL` row with the fix.
 
 ## Tests
 

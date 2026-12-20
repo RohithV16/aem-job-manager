@@ -16,7 +16,7 @@ import java.util.Map;
 
 /**
  * Schedules the success digest as a Sling JobManager scheduled job, following the AEM archetype
- * pattern: a dedicated scheduler component (never Runnable) plus a JobConsumer handling the job.
+ * pattern: a dedicated scheduler component (never Runnable) plus a JobExecutor handling the job.
  * The schedule exists only when the digest is enabled and a cron expression is configured.
  */
 @Component(immediate = true,
@@ -84,7 +84,7 @@ public class SuccessDigestScheduler {
         }
         String scheduledCron = cron.trim();
         try {
-            ScheduledJobInfo added = jobManager.createJob(SuccessDigestJobConsumer.JOB_TOPIC)
+            ScheduledJobInfo added = jobManager.createJob(SuccessDigestJobExecutor.JOB_TOPIC)
                     .schedule()
                     .cron(scheduledCron)
                     .add();
@@ -93,7 +93,7 @@ public class SuccessDigestScheduler {
                 return;
             }
             LOG.info("Success digest scheduled with cron '{}' as Sling job topic {}",
-                    scheduledCron, SuccessDigestJobConsumer.JOB_TOPIC);
+                    scheduledCron, SuccessDigestJobExecutor.JOB_TOPIC);
         } catch (RuntimeException exception) {
             LOG.warn("Success digest failed to schedule for cron '{}'", cron, exception);
         }
@@ -105,7 +105,7 @@ public class SuccessDigestScheduler {
         }
         try {
             Collection<ScheduledJobInfo> scheduledJobs = jobManager.getScheduledJobs(
-                    SuccessDigestJobConsumer.JOB_TOPIC, 10, (Map<String, Object>[]) null);
+                    SuccessDigestJobExecutor.JOB_TOPIC, 10, (Map<String, Object>[]) null);
             if (scheduledJobs != null) {
                 for (ScheduledJobInfo jobInfo : scheduledJobs) {
                     if (jobInfo != null) {

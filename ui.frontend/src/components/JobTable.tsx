@@ -77,13 +77,6 @@ function progressNote(job: Job): ProgressNote | null {
 
 const SUSPENDED_COPY = 'Not processing now: the queue is suspended';
 const NO_CONSUMER_COPY = 'Not processing now: no registered consumer handles this topic';
-const UNKNOWN_INSTANCE = 'unknown';
-
-/** T8.4: names the instance, and claims only what was observed — not that the pod is dead. */
-function orphanExplanation(job: Job): string {
-  const instance = job.targetInstance ?? job.createdInstance ?? UNKNOWN_INSTANCE;
-  return `Assigned instance ${instance} is no longer registered`;
-}
 
 /**
  * Every observation the status cell is making, one sentence per fact.
@@ -95,7 +88,6 @@ function orphanExplanation(job: Job): string {
 function statusExplanations(job: Job): string[] {
   const queue = job.queueState;
   const explanations: string[] = [];
-  if (job.orphaned) explanations.push(orphanExplanation(job));
   if (queue?.suspended) explanations.push(queue.explanation ?? SUSPENDED_COPY);
   if (queue?.noHandler) explanations.push(queue.explanation ?? NO_CONSUMER_COPY);
   return explanations;
@@ -344,16 +336,6 @@ function renderStatusCell(context: Readonly<CellRenderContext>): ReactNode {
   return (
     <div {...cellProps('status', index)}>
       <StatusPill state={job.state} />
-      {job.orphaned ? (
-        <span
-          className="ajm-table__note"
-          tabIndex={noteTabIndex}
-          aria-describedby={noteId}
-          data-note="orphan"
-        >
-          <StatusPill state="ORPHAN" compact title={orphanExplanation(job)} />
-        </span>
-      ) : null}
       {job.queueState?.suspended ? (
         <span
           className="ajm-chip ajm-chip--warn ajm-table__note"

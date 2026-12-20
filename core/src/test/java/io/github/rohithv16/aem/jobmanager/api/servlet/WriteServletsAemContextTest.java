@@ -15,7 +15,6 @@ import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.security.Role;
 import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
 import io.github.rohithv16.aem.jobmanager.service.QuarantineService;
@@ -112,8 +111,6 @@ class WriteServletsAemContextTest {
                 io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity.of("Production"));
 
         auditService = mock(AuditService.class);
-        when(auditService.purge(any(Integer.class).intValue(), any()))
-                .thenReturn(new JobDtos.PurgeOutcome(2, 40, 1));
 
         quarantine = mock(QuarantineService.class);
         when(quarantine.list(any(), any(Integer.class).intValue())).thenReturn(page());
@@ -147,7 +144,6 @@ class WriteServletsAemContextTest {
         context.registerService(RoleResolver.class, roleResolver());
         catalog = catalog();
         context.registerService(TopicCatalog.class, catalog);
-        context.registerService(ConsoleMetrics.class, metrics());
         context.registerService(DeploymentProfileService.class, deployment());
         context.registerService(SlingSettingsService.class, slingSettings());
     }
@@ -479,70 +475,6 @@ class WriteServletsAemContextTest {
         assertFalse(groups.contains(null));
     }
 
-    // --- audit purge ---------------------------------------------------------------------------
-
-    @Test
-    void aPurgeRefusesToRunWhenTheIntentCannotBeAudited() throws Exception {
-        auditAccepted = false;
-        AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json", "{}",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(503, response.getStatus());
-        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
-    }
-
-    @Test
-    void aPurgeUsesTheConfiguredRetention() throws Exception {
-        AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json", "{}",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(200, response.getStatus());
-        assertEquals(90, body(response).get("olderThanDays"),
-                "the purge always uses the configured retention window");
-        assertEquals(2, body(response).get("removedBuckets"));
-        assertEquals(1, body(response).get("failedBuckets"));
-    }
-
-    @Test
-    void aPurgeWhoseRetentionStoreIsUnavailableAnswers503() throws Exception {
-        when(auditService.purge(anyInt(), any()))
-                .thenThrow(new AuditUnavailableException("retention store down"));
-        AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json", "{}",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(503, response.getStatus());
-        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
-    }
-
-    @Test
-    void aPurgeByAnOperatorIsForbidden() throws Exception {
-        when(console.capabilities(any())).thenReturn(operator());
-        AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json", "{}",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(403, response.getStatus());
-    }
-
-    @Test
-    void aPurgeWithMalformedJsonIs400Not500() throws Exception {
-        AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
-
-        var response = invoke(servlet, "POST", Map.of(), "application/json", "{",
-                Map.of("CSRF-Token", "token"));
-
-        assertEquals(400, response.getStatus());
-        assertEquals("BAD_REQUEST", errorCode(response));
-        verify(auditService, never()).purge(any(Integer.class).intValue(), any());
-    }
-
     // --- elevation -----------------------------------------------------------------------------
 
     @Test
@@ -693,17 +625,6 @@ class WriteServletsAemContextTest {
     }
 
     @Test
-    void thePrometheusRenderingIsTextAndCarriesTheInstanceLabels() throws Exception {
-        MetricsPromServlet servlet = inject(new MetricsPromServlet());
-
-        var response = invoke(servlet, "GET", Map.of(), null, null, null);
-
-        assertEquals(200, response.getStatus());
-        assertTrue(response.getContentType().startsWith("text/plain"));
-        assertTrue(response.getOutputAsString().contains("ajm"));
-    }
-
-    @Test
     void listCsvRefusesANonIntegerLimitWith400() throws Exception {
         ListCsvServlet servlet = inject(new ListCsvServlet());
 
@@ -716,19 +637,6 @@ class WriteServletsAemContextTest {
 
     @Test
     void writeOperationsNotifyTheRelayWithTheirCorrelationId() throws Exception {
-        var purge = invoke(inject(new AuditPurgeServlet()), "POST", Map.of(), "application/json",
-                "{}",
-                Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-purge"));
-        assertEquals(200, purge.getStatus());
-        verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
-                "AUDIT_PURGE".equals(parameters.action())
-                        && "admin".equals(parameters.actor())
-                        && "admin".equals(parameters.role())
-                        && parameters.reason() == null
-                        && parameters.summary().contains("Purged")
-                        && parameters.items() != null
-                        && "trace-purge".equals(parameters.requestId())));
-
         var grant = invoke(inject(new ElevationServlet()), "POST", Map.of(), "application/json",
                 "{\"reason\":\"incident\",\"ticket\":\"INC-1\",\"minutes\":30}",
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-grant"));
@@ -864,7 +772,6 @@ class WriteServletsAemContextTest {
         set(servlet, "roleResolver", roleResolver());
         set(servlet, "elevation", elevation);
         set(servlet, "queryService", queryService);
-        set(servlet, "metrics", metrics());
         set(servlet, "deployment", deployment());
         set(servlet, "slingSettings", slingSettings());
         set(servlet, "relay", relay);
@@ -913,21 +820,21 @@ class WriteServletsAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities operator() {
-        return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+        return new JobDtos.Capabilities("operator", true, true, true, false, true, false,
                 false, true, null);
     }
 
     private static JobDtos.Capabilities viewer() {
-        return new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false,
+        return new JobDtos.Capabilities("viewer", true, false, false, false, false, false,
                 false, false, null);
     }
 
     private static JobDtos.Capabilities readOnlyAdmin() {
-        return new JobDtos.Capabilities("admin", true, false, false, false, false, true, true, true,
+        return new JobDtos.Capabilities("admin", true, false, false, false, false, true, true,
                 false, null);
     }
 
@@ -945,12 +852,6 @@ class WriteServletsAemContextTest {
         when(catalog.isCustom(anyString())).thenReturn(true);
         when(catalog.label(anyString())).thenReturn("Import");
         return catalog;
-    }
-
-    private static ConsoleMetrics metrics() {
-        ConsoleMetrics metrics = mock(ConsoleMetrics.class);
-        when(metrics.prometheus(any(), any(), any())).thenReturn("# HELP ajm_api_requests total\n");
-        return metrics;
     }
 
     private static DeploymentProfileService deployment() {
@@ -1003,7 +904,7 @@ class WriteServletsAemContextTest {
                 "SUCCEEDED", "2026-12-11T00:00:00Z", "2026-12-11T00:00:01Z",
                 "2026-12-11T00:01:00Z", 12L, "12 ms", 0, 0, null, null, "default", null, 0, 0,
                 true, List.of(), List.of(), Map.of(), List.of(),
-                Map.of(), null, null, null, null, null, null, null, null, null, null, false, false);
+                Map.of(), null, null, null, null, null, null, null, null, null, null, false);
         return new JobDtos.ListResponse(List.of(job), new JobDtos.Summary(1, 0, 0, 1, 0, 0),
                 Map.of(), List.of(), List.of(),
                 new JobDtos.Pagination(1, 1, false, false, "2026-12-11T00:00:00Z", null, false,

@@ -89,11 +89,12 @@ error paths; never set `Cache-Control` yourself.
 
 ## Resolver rules
 
-**No endpoint uses `sling.servlet.paths`**; **a read never opens the write resolver** (repository
+**No endpoint uses path-bound servlets (`sling.servlet.paths` / `@SlingServletPaths`)**; **a read
+never opens the write resolver** (repository
 reads use the `read` subservice; `write` is opened only where the endpoint mutates —
-`QuarantineServiceImpl`, `MetricsServiceImpl`, `ElevationServiceImpl`, `ActionRequestStoreImpl`,
-`InstanceRegistrationImpl`, `SharedViewStoreImpl`, `SuccessDigestJobConsumer`; `DiagnosticsModel`
-opens all four only to prove their rights with `hasPermission` and writes nothing).
+`QuarantineServiceImpl`, `ElevationServiceImpl`, `ActionRequestStoreImpl`, `SharedViewStoreImpl`,
+`SuccessDigestJobExecutor`; `DiagnosticsModel` opens all four only to prove their rights with
+`hasPermission` and writes nothing).
 
 ## Test harnesses
 
@@ -125,7 +126,7 @@ Every `service/` class is inside the coverage gate, so an untested service fails
 
 - A JUnit test with Mockito constructs `new <Name>Impl()` and injects private fields by reflection
   (add AemContext when the store needs a JCR session, as `QuarantineStoreTest` does) —
-  `PeriodicTasksTest` for a task, `MetricsServiceImplTest`, `QuarantineStoreTest` and
+  `AuditJobsAndSinkTest` for scheduled retention, `QuarantineStoreTest` and
   `ActionRequestStoreImplTest` for services with a store.
 - Assert the degradation paths explicitly: no resolver → `false`/`0`, `ApiException.unavailable`, no
   partial write. Those branches are what the branch floor measures.
@@ -160,7 +161,7 @@ The layer allowlist is frozen and fails in both directions — an added edge and
 ```java
 private static final Set<String> ALLOWED_LAYER_DEPENDENCIES = Set.of(
         "api->audit", "api->config", "api->security", "api->service", "api->util",
-        "audit->config", "audit->service", "audit->util",
+        "audit->config", "audit->security", "audit->service", "audit->util",
         "security->config",
         "service->api", "service->audit", "service->config", "service->security", "service->util",
         "util->api", "util->config", "util->service");

@@ -1,9 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetricsImpl;
-
+import io.github.rohithv16.aem.jobmanager.audit.impl.AuditServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
@@ -36,36 +34,26 @@ class AuditServiceImplTest {
     @Test
     void aFailedJcrCommitRefusesTheActionEvenWhenALoggerSinkSucceeds() throws Exception {
         CountingSink logger = new CountingSink("logger");
-        ConsoleMetrics metrics = new ConsoleMetricsImpl();
-        AuditServiceImpl service = service(true, List.of(logger), metrics);
+        AuditServiceImpl service = service(true, List.of(logger));
 
         boolean recorded = service.append(event());
 
         assertFalse(recorded, "JCR is the record of truth: a logger ack cannot satisfy the gate");
         assertEquals(0, logger.calls.get(), "sinks are a fan-out after a successful commit, not a substitute");
-        assertEquals(1L, metrics.count(ConsoleMetrics.Named.AUDIT_WRITE_FAILED));
     }
 
     @Test
     void aSuccessfulJcrCommitProceedsEvenWhenTheSinkThrows() throws Exception {
-        ConsoleMetrics metrics = new ConsoleMetricsImpl();
-        AuditServiceImpl service = service(false, List.of(new ThrowingSink()), metrics);
+        AuditServiceImpl service = service(false, List.of(new ThrowingSink()));
 
         boolean recorded = service.append(event());
 
         assertTrue(recorded, "the durable row exists, so the action proceeds");
-        assertEquals(1L, metrics.count(ConsoleMetrics.Named.AUDIT_WRITE_OK));
-        long failed = metrics.snapshot().stream()
-                .filter(row -> "webhook".equals(row.get("sink")) && "failed".equals(row.get("result")))
-                .mapToLong(row -> (Long) row.get("count"))
-                .sum();
-        assertEquals(1L, failed, "the sink error is counted, not swallowed");
     }
 
     // --- fixtures -------------------------------------------------------------------------------
 
-    private AuditServiceImpl service(boolean commitFails, List<AuditSink> sinks,
-                                     ConsoleMetrics metrics) throws Exception {
+    private AuditServiceImpl service(boolean commitFails, List<AuditSink> sinks) throws Exception {
         ResourceResolver resolver = mock(ResourceResolver.class);
         Resource parent = mock(Resource.class);
         when(parent.getPath()).thenReturn("/var/aem-job-manager/audit/2026/12/11");
@@ -87,12 +75,10 @@ class AuditServiceImplTest {
         AuditSinkService dispatcher = new AuditSinkService();
         inject(dispatcher, "sinks", sinks);
         inject(dispatcher, "settings", settings);
-        inject(dispatcher, "metrics", metrics);
 
         AuditServiceImpl service = new AuditServiceImpl();
         inject(service, "resolverFactory", factory);
         inject(service, "settings", settings);
-        inject(service, "metrics", metrics);
         inject(service, "sinks", dispatcher);
         return service;
     }

@@ -1,7 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import org.osgi.framework.ServiceReference;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
@@ -30,7 +29,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * F6.6: fans one audit record out to every enabled non-JCR sink, and never lets a sink break the
  * caller.
  *
- * <p>The JCR store stays in {@link AuditServiceImpl} because it is the durable default and its
+ * <p>The JCR store stays in {@link io.github.rohithv16.aem.jobmanager.audit.impl.AuditServiceImpl}
+ * because it is the durable default and its
  * commit is the only acknowledgement that gates a write (P6-01). This dispatcher handles the side
  * sinks (NDJSON logger). The rule is the same for all of them: a sink may return false, may throw,
  * and may block - and the console action still completes.</p>
@@ -58,9 +58,6 @@ public class AuditSinkService {
     @Reference
     private JobManagerSettings settings;
 
-    @Reference
-    private ConsoleMetrics metrics;
-
     private final Map<String, String> lastErrors = new LinkedHashMap<>();
 
     private final ThreadPoolExecutor dispatcher = new ThreadPoolExecutor(
@@ -70,8 +67,8 @@ public class AuditSinkService {
 
     /**
      * @return true when at least one non-JCR sink acknowledged the record. When JCR is configured
-     *         this is advisory only: {@link AuditServiceImpl} already decided the write on the
-     *         durable commit (P6-01).
+     *         this is advisory only: {@link io.github.rohithv16.aem.jobmanager.audit.impl.AuditServiceImpl}
+     *         already decided the write on the durable commit (P6-01).
      */
     public boolean deliver(SinkRecord sinkRecord) {
         if (sinkRecord == null) {
@@ -286,9 +283,6 @@ public class AuditSinkService {
                 return;
             }
             lastErrors.put(sinkId, message);
-        }
-        if (metrics != null) {
-            metrics.sink(sinkId, "failed");
         }
         if (exception != null) {
             LOG.debug("Audit sink {} rejected a record", sinkId, exception);

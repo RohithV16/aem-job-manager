@@ -1,7 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.api.model;
 
 import io.github.rohithv16.aem.jobmanager.api.ApiResources;
-import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContextImpl;
+import io.github.rohithv16.aem.jobmanager.api.service.impl.ConsoleContextImpl;
 
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
@@ -183,7 +183,7 @@ class ExplainModelAemContextTest {
     @Test
     void namingAnotherUserRequiresTheAuditCapability() {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+                new JobDtos.Capabilities("operator", true, true, true, false, true, false,
                         true, true, null));
 
         ExplainModel model = request(Map.of("user", "alice")).adaptTo(ExplainModel.class);
@@ -403,11 +403,11 @@ class ExplainModelAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities operator() {
-        return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+        return new JobDtos.Capabilities("operator", true, true, true, false, true, false,
                 true, true, null);
     }
 }

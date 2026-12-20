@@ -1,13 +1,13 @@
 ---
 title: "Operations"
-description: "Verify the install, monitor health and metrics, operate safely, deploy or remove, and reference runtime stores."
+description: "Verify the install, monitor health, operate safely, deploy or remove, and reference runtime stores."
 category: "Configuration and operations"
 order: 1
 landing:
   - group: inspect
     order: 1
     title: "Queue health and diagnostics"
-    blurb: "Wait SLO, drain ETA, metrics snapshots and resolver probes, without opening the Felix console."
+    blurb: "Wait SLO, drain ETA, health report and resolver probes, without opening the Felix console."
 ---
 # Operations
 
@@ -15,18 +15,18 @@ Runtime behavior after install, organized by task. Configuration keys and defaul
 [configuration.md](../getting-started/configuration.md).
 
 - **Verify** — [Check the install](#check-the-install-in-the-console), [Environment identity](#environment-identity)
-- **Monitor** — [Metrics sampling](#metrics-sampling), [Observability](#observability), [Logs](#logs)
+- **Monitor** — [Observability](#observability), [Logs](#logs)
 - **Operate** — [Performance](#performance), [Freeze procedure](#freeze-procedure)
-- **Deploy and remove** — [Cloud Manager](#cloud-manager), [Dispatcher protection](#dispatcher-protection), [Uninstall](#uninstall)
-- **Reference** — [Topic scope and redaction](#topic-scope-and-redaction), [Deployment topology and the publish tier](#deployment-topology-and-the-publish-tier), [Ownership profiles](#ownership-profiles), [Scheduled components](#scheduled-components), [Request, elevation and quarantine stores](#request-elevation-and-quarantine-stores), [Outbound notifications](#outbound-notifications), [Orphaned jobs](#orphaned-jobs)
+- **Deploy and remove** — [Cloud Manager](#cloud-manager), [Dispatcher protection](#dispatcher-protection), [Upgrading and manual cleanup](#upgrading-and-manual-cleanup), [Uninstall](#uninstall)
+- **Reference** — [Topic scope and redaction](#topic-scope-and-redaction), [Deployment topology and the publish tier](#deployment-topology-and-the-publish-tier), [Ownership profiles](#ownership-profiles), [Scheduled components](#scheduled-components), [Request, elevation and quarantine stores](#request-elevation-and-quarantine-stores), [Outbound notifications](#outbound-notifications)
 
 ## Check the install in the console
 
 Open **Tools → General → Job Manager** and choose **About**. The readiness doctor is the first
 check: a `PASS` row confirms the configured groups, service users and write paths resolve; a `FAIL`
-row names the broken thing and its fix. The same rows back the `AEM Job Manager readiness` Sling
-health check. The Tools entry is at `/apps/cq/core/content/nav/tools/general/aem-job-manager` and
-the console page is at `/apps/aem-job-manager/content/dashboard.html`.
+row names the broken thing and its fix. The same rows back `/api/health.model.json`. The Tools entry
+is at `/apps/cq/core/content/nav/tools/general/aem-job-manager` and the console page is at
+`/apps/aem-job-manager/content/dashboard.html`.
 
 The add-on creates **no groups**. With all three group lists empty, only `admin` can read data;
 everyone else gets a `403` naming the three keys, and the readiness doctor FAILs with the same
@@ -54,25 +54,6 @@ environment name; audit rows and export file names use the `unresolved` stamp, a
 file names are limited to `[A-Za-z0-9._-]`. The stamp is injected in `AuditServiceImpl.append()`, so
 every audit row carries it.
 
-## Metrics sampling
-
-The trend charts read `/var/aem-job-manager/metrics`, written by the metrics sampler rather than by
-a `/stats` request. Sampling is periodic and independent of console traffic: a flat section means
-the sampler is not running, not that the console was closed.
-
-- Interval is `metricsIntervalSeconds` (OSGi-configurable, default 60 s; changes reschedule the
-  sampler); `MetricsSamplerTaskImpl` floors it at 1 s. Metrics are enabled (`metricsEnabled = true`,
-  fixed in this build); if disabled, the sampler stops and charts keep existing history.
-- Every pod runs the sampler. The in-JVM interval compare-and-set in `MetricsServiceImpl.recordIfDue`
-  rejects a second in-process attempt; across pods the snapshot node is named after its interval
-  bucket, so one snapshot wins per interval cluster-wide.
-- Retention is `metricsRetentionHours` (fixed 168), purged at most once a day from the same write
-  path. `/stats` only reads history; a request cannot create or move a point.
-
-Scheduled log line: `Metrics sampler scheduled every N s as io.github.rohithv16.aem.jobmanager.metrics-sampler`.
-`rejected by the Sling Scheduler` or `failed to schedule` means nothing samples;
-`not scheduled: metrics snapshots are disabled` is expected when metrics are disabled.
-
 ## Observability
 
 ### One line per API request
@@ -84,56 +65,38 @@ Enable DEBUG on that logger in Log Support for an access trail. The response car
 `X-AJM-Request-Id`; the id is in the request MDC and stamped on every audit row as
 `metadata.requestId` (including `FORBIDDEN` refusals and the logger sink line).
 `metadata.idempotencyKey` is recorded when supplied. Client-supplied ids must match
-`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`; an unsafe value is replaced by a UUID. The same filter feeds
-`ConsoleMetrics.api(...)`, populating `aem_jobmanager_api_calls_total{operation,outcome,tier}` and
-`aem_jobmanager_api_duration_seconds_*`.
+`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`; an unsafe value is replaced by a UUID.
 
-### Metric store and the Prometheus endpoint
+### Console health report
 
-`ConsoleMetrics` is a fixed-size store: allowlists bound it at 210 API series (14 operations × 5
-outcomes × 3 tiers) and 16 sink series (4 sinks × 4 results). An unmapped sink or result folds into
-`other`/`unknown`; a burst of distinct operation values still fills one `other` series. Scrape
-`GET …/jcr:content/api/metrics.prom`; the JSON form is `metrics.model.json`.
+There are no Sling `HealthCheck` services and no metrics sampler, snapshot store or Prometheus
+endpoint. `/api/health.model.json` carries a `console` block with `status`, `fail`, `warn`, `unknown`,
+`generatedAt` and `rows[]`; About renders those rows verbatim. Each row carries a `scope`:
 
-| Metric | Type | Labels |
+| Scope | Describes | Result |
 | --- | --- | --- |
-| `aem_jobmanager_api_calls_total` | counter | `operation`, `outcome`, `tier` |
-| `aem_jobmanager_api_duration_seconds_{sum,count,max}` | summary | `operation`, `outcome`, `tier` |
-| `aem_jobmanager_audit_writes_total` | counter | `result` = `ok` / `failed` |
-| `aem_jobmanager_sink_events_total` | counter | `sink` = `jcr`/`logger`/`webhook`/`other`, `result` = `sent` / `failed` / `dropped` / `unknown` |
-| `aem_jobmanager_sampler_present` | gauge | — (1 once the sampler has ticked) |
-| `aem_jobmanager_sampler_last_success_timestamp_seconds` | gauge | — |
-| `aem_jobmanager_snapshot_last_write_timestamp_seconds` | gauge | — |
-| `aem_jobmanager_info` | gauge (1) | `version`, `tier`, `instance` |
-
-### Tagged health checks
-
-| Check | Tags | Can go CRITICAL | Rows |
-| --- | --- | --- | --- |
-| `AEM Job Manager console` | `aem-job-manager-console` | yes | JobManager service, metrics sampler, snapshot persistence, audit writes, audit sinks |
-| `AEM Job Manager platform` | `aem-job-manager-platform` | no (WARN max) | readiness findings, queue wait SLO breaches |
+| `console` | this bundle and its audit path: JobManager service, durable JCR store, side sinks | `FAIL` means the console is broken |
+| `platform` | readiness findings and queue wait SLO rows | readiness FAILs and queue breaches surface as `WARN` |
 
 Rules the implementation enforces:
 
-- A check that cannot decide returns **UNKNOWN**, which the Sling health checks report as WARN,
-  never OK (no audit write attempted yet, sampler disabled by configuration, no waiting job to
-  measure).
-- "Console broken" (FAIL: no JobManager, last audit write failed) is CRITICAL on the console check;
-  "AEM slow" (queue over its wait SLO, readiness finding) is WARN on the platform check.
-- `/api/health.model.json` carries a `console` block with the same `status`, counts, `rows` and `tags`;
-  About renders those rows verbatim.
+- A row that cannot decide returns **UNKNOWN**, never `PASS` (skipped readiness rows, no waiting job
+  to measure, no sink evaluated); `status` ranks FAIL over WARN over UNKNOWN over PASS.
 - **The endpoint's own status follows the console.** A console `FAIL` is `status: DEGRADED` with HTTP
   **503**; a console `WARN` or `UNKNOWN` is `DEGRADED` with HTTP **200**. Only `PASS` reads `UP`, so an
-  all-unknown console is degraded, not green. Monitor on `status` (or the HTTP code), not
-  `jobManagerAvailable`. The response carries `monitor.key = "status"` and a `reason`.
+  all-unknown console is degraded, not green. A missing `JobManager` is always `503 DEGRADED`. Monitor
+  on `status` (or the HTTP code), not `jobManagerAvailable`. The response carries
+  `monitor.key = "status"` and a `reason`.
 
 ### Queue wait SLO
 
-Sampling is owned by the metrics tick: `/api/queue.model.json`, About, the CSV and both health checks
-read the last sampler snapshot and never run `findJobs` on the request thread. The snapshot carries
-`stale`, `ageMs`, `staleAfterMs` and `sampleDurationMs`; a snapshot older than
-`queueBoardStaleAfterSeconds` (fixed 180) is `stale:true` and the health row is UNKNOWN. If you see
-stale, the sampler is not running.
+Sampling is on demand: `QueueHealthService.board()` reuses its cached sample while younger than
+`queueBoardStaleAfterSeconds` (fixed 180) and takes one fresh bounded sample synchronously on the
+first call or after the cache expires. There is no background sampler; `/api/queue.model.json`, About,
+the CSV, console health rows and diagnostics all read the board, so a request at most pays for one
+sample per cache window (50 waiting jobs per topic, 16 topics per queue). The board carries `stale`,
+`ageMs`, `staleAfterMs` and `sampleDurationMs`; a failed sample records an `UNKNOWN`, `stale:true`
+board that is reused until the cache window passes, and the health row is UNKNOWN.
 
 `queueWaitSloMs` is fixed at 300000 ms (5 min) in `JobManagerSettings` and floored at 1000 ms. It is
 the target for **created → processing start, per queue**, over jobs waiting at sample time: wait so
@@ -145,9 +108,10 @@ p50/p95/oldest (p95 needs at least 20 samples), average service time, drain ETA 
 is waiting or the completion rate is unknown/zero), and a `stalled` badge when work is waiting and
 nothing completed since the previous sample. Burn-rate windows (5 m and 60 m) are fixed 60-slot
 rings per queue; state is capped at 64 queues and the sample at 50 jobs per topic / 16 topics per
-queue. Stall detection needs two samples, so a stopped consumer becomes visible after roughly **two
-intervals** (~120 s at the default tick). Drain ETA is clamped at 30 days (`drainEtaCapped=true`, UI
-renders `> 30 d`). `/api/queue.csv` exports the same rows and flag.
+queue. Stall detection needs two samples; because sampling is on demand, a stopped consumer becomes
+visible when the board is read again after the cache window (`queueBoardStaleAfterSeconds`, default
+180 s). Drain ETA is clamped at 30 days (`drainEtaCapped=true`, UI renders `> 30 d`).
+`/api/queue.csv` exports the same rows and flag.
 
 ### Audit sinks and retention
 
@@ -169,10 +133,16 @@ store. There is no HTTP audit transport — the only outbound HTTP is the notifi
 `auditSinkTimeoutMs` (fixed 2000) is enforced by the dispatcher on a bounded pool. Sink health and
 last error appear in `/api/diagnostics.model.json` (`sinks[]`) and console health rows.
 
-`AuditRetentionTask` removes day buckets older than `auditRetentionDays` and logs
-`Audit retention complete: N day bucket(s), M record(s) removed; K bucket(s) failed`. A bucket Oak
-refuses to delete is counted in `K`; the rest still runs. Administrators can purge earlier from the
-Audit view. Tamper evidence is the external NDJSON copy, not the JCR store.
+`AuditRetentionJobExecutor` is the only caller of `AuditService.purge(int)` and runs nightly at 03:30 on a
+single cluster member. It writes a fail-closed `PURGE` `INTENT` row, removes day buckets older than
+`auditRetentionDays`, and logs `Audit retention complete: N day bucket(s), M record(s) removed;
+K bucket(s) failed`. A bucket Oak refuses to delete is counted in `K`; the rest still runs. The same
+run independently deletes console idempotency records older than `requestRetentionHours` (fixed 24)
+and calls `ElevationService.expireIfDue()` to clear lapsed/revoked elevation records, auditing one
+`ELEVATION` / `EXPIRED` row per lapsed holder. Request cleanup records its own `RETENTION` outcome;
+a failure in any sweep never skips the others. There is no manual purge endpoint, console control or
+relay path: the Audit and Admin views only display the configured retention window. Tamper evidence
+is the external NDJSON copy, not the JCR store.
 
 `POST …/api/quarantine {"action":"redact","id":"…","reason":"…"}` clears `resultMessage`, `stack`,
 `logTail` and the properties map in place (audited `REDACT`/`REDACTED`) and states whether the node
@@ -182,12 +152,12 @@ is versionable and that earlier backups still hold the value.
 
 `/api/diagnostics.model.json` is administrator-only and read-only. It reports role derivation,
 service-user resolution, CSRF enforcement (SKIP: enforced by the platform), JobManager bounds, catalog
-size, snapshot freshness, an audit write probe, query-cost hints and the allowlisted effective
-settings (`settingsKeys`); credential-bearing settings are excluded by construction and the
+size, an audit write probe, query-cost hints and the allowlisted effective settings
+(`settingsKeys`); credential-bearing settings are excluded by construction and the
 user/group/service-user identifiers plus check detail and fix strings are redacted with the
 job-detail redactor. It also carries `serviceUser.split[]` (resolved user per
-subservice) and `serviceUser.probes[]` (13 `hasPermission` checks run as the resolved service users).
-All 13 should be `ok:true`; a `false` means repoinit did not apply or the mapping is stale, and a
+subservice) and `serviceUser.probes[]` (12 `hasPermission` checks run as the resolved service users).
+All 12 should be `ok:true`; a `false` means repoinit did not apply or the mapping is stale, and a
 missing subservice is a FAIL, never a silent fallback.
 
 ## Logs
@@ -199,12 +169,11 @@ The package logs under `io.github.rohithv16.aem.jobmanager`:
 | `...jobmanager.api` | Servlet errors, request failures |
 | `...jobmanager.access` | Per-request JSON access line at DEBUG (see Observability) |
 | `...jobmanager.audit.sink` | One NDJSON audit record per line when the `logger` sink is enabled |
-| `...service.JobQueryServiceImpl` | JobManager query failures |
-| `...service.JobControlServiceImpl` | Stop/retry/remove/requeue failures |
-| `...audit.AuditServiceImpl` | Audit store and service-resolver failures |
-| `...service.MetricsServiceImpl` | Metric snapshot failures |
-| `...service.MetricsSamplerTaskImpl` | Sampling scheduled / rejected / run failures |
-| `...service.ElevationExpiryTaskImpl` | Elevation expiry scheduled, and the `EXPIRED` transition |
+| `...service.impl.JobQueryServiceImpl` | JobManager query failures |
+| `...service.impl.JobControlServiceImpl` | Stop/retry/remove/requeue failures |
+| `...audit.impl.AuditServiceImpl` | Audit store and service-resolver failures |
+| `...audit.AuditRetentionJobExecutor` | Nightly retention results, skipped INTENT and failures |
+| `...service.impl.QueueHealthServiceImpl` | Queue sampling failures |
 | `...service.QuarantineJobChangeListener` | Failure capture from job persistence, queue overflow/reconciliation, and worker failures |
 
 ### Known log messages
@@ -295,12 +264,29 @@ Verify anonymity from outside AEM (CI or a synthetic check against the Dispatche
 session): a login redirect or `401`/`403` is protected; a `2xx` means the API is exposed. The console
 does not probe its own public URL because an Author JVM behind IMS/VPN cannot reach it.
 
+## Upgrading and manual cleanup
+
+Earlier releases created and granted two repository stores that this build no longer uses:
+`/var/aem-job-manager/metrics` (metrics snapshots) and `/var/aem-job-manager/instances` (instance
+heartbeats). Repoinit no longer creates or grants either path, and the metrics sampler, Prometheus
+endpoints, instance registry, instance view, orphaned-job flag, manual audit purge endpoint and
+scheduled elevation expiry task are removed. Existing repository nodes are **left untouched** by
+the upgrade; there is no automatic cleanup. If you do not need the historical nodes, back them up
+and delete `/var/aem-job-manager/metrics` and `/var/aem-job-manager/instances` manually (for
+example in CRX/DE) after the new bundle is active on every pod. The removed OSGi keys
+(`metricsIntervalSeconds` and any fixed metrics settings) no longer exist; remove stale values from
+hand-maintained configuration files. The separate scheduled elevation-expiry task is gone too:
+elevation expiry now runs inside the nightly `AuditRetentionJobExecutor` beside audit and request retention
+and audits one `EXPIRED` row per lapsed holder.
+
 ## Uninstall
 
 Removing the package removes the bundle, the dashboard page and the OSGi configs. It does **not**
 remove repository state under `/var/aem-job-manager` (see the stores above), the created service users
 under `/home/users/system/aem-job-manager`, or groups you created and configured. Remove those
-manually if required. Audit records are evidence; archive them before deleting the store.
+manually if required. Audit records are evidence; archive them before deleting the store. If you
+upgraded an older instance, also remove the legacy `/metrics` and `/instances` subtrees manually as
+described above.
 
 ## Topic scope and redaction
 
@@ -352,18 +338,16 @@ last (`com/acme/*/job`) is reported as unsupported; use a trailing `*` or an exa
 
 ## Scheduled components
 
-Six scheduled tasks. Three are registered programmatically with
-`ScheduleOptions.canRunConcurrently(false)`; the two retention sweeps use the Sling Scheduler
-whiteboard with `runOn=SINGLE`; the success digest is a Sling JobManager scheduled job.
+Two scheduled components ship. The nightly retention task is the only scheduled job that runs by
+default; the success digest is opt-in and creates **zero** schedules in the shipped configuration.
 
 | Task | Registration | Period | What it does |
 | --- | --- | --- | --- |
-| `audit.AuditRetentionTask` | Sling Scheduler whiteboard | `0 30 3 * * ?`, `runOn=SINGLE` | Purges audit day buckets older than `auditRetentionDays` |
-| `service.RequestRetentionTask` | Sling Scheduler whiteboard | `0 15 * * * ?`, `runOn=SINGLE` | Deletes action idempotency records older than `requestRetentionHours` (fixed default 24) |
-| `service.MetricsSamplerTaskImpl` | Programmatic | 60 s | Calls `MetricsService.recordIfDue` so snapshots land without console traffic |
-| `service.ElevationExpiryTaskImpl` | Programmatic (`NOW(-1, 300)`, single instance) | 300 s | Clears lapsed per-user elevations and audits one `EXPIRED` row per holder |
-| `service.InstanceRegistrationImpl` | Programmatic (`NOW(-1, 900)`) | 900 s | Writes bundle version and tier to `/var/aem-job-manager/instances/<slingId>` for version-skew and orphan detection |
-| `service.SuccessDigestScheduler` + `service.SuccessDigestJobConsumer` | Sling JobManager scheduled job (`createJob(topic).schedule().cron(relaySuccessCron)`) + `JobConsumer` | cron, only when configured | Sends the batched digest of newly succeeded jobs when `relayEnabled` and `relayNotifySuccesses` are on and `relaySuccessCron` is non-blank and valid |
+| `audit.AuditRetentionScheduler` + `audit.AuditRetentionJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron("0 30 3 * * ?")`) + `JobExecutor` | `0 30 3 * * ?` (always scheduled) | The only caller of `AuditService.purge(int)`: purges audit day buckets older than `auditRetentionDays`, independently deletes action idempotency records older than `requestRetentionHours` (fixed default 24), and expires lapsed elevation records (`expiresAt <= now`), auditing one `EXPIRED` row per lapsed holder |
+| `service.SuccessDigestScheduler` + `service.SuccessDigestJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron(relaySuccessCron)`) + `JobExecutor` | cron, only when configured | Sends the batched digest of newly succeeded jobs when `relayEnabled` and `relayNotifySuccesses` are on and `relaySuccessCron` is non-blank and valid |
+
+No other tasks exist: there is no metrics sampler, separate elevation expiry task, instance
+registration heartbeat or separate request-retention task.
 
 Quarantine capture is deliberately **not** on this list. `service.QuarantineJobChangeListener`
 observes `/var/eventing/jobs/cancelled` in Sling's JCR job persistence and captures the failed job
@@ -379,13 +363,20 @@ sweeps and throttled capture batches, not on a timer, so on a quiet instance exp
 until the next capture or restart. This requires JCR job persistence (the AEM default): with
 in-memory persistence there are no change events and only the activation sweep captures anything.
 
-The whiteboard path requires a typed property: `"scheduler.concurrent:Boolean=false"`. Without
-`:Boolean` DS publishes a `String`, the whiteboard logs `Property scheduler.concurrent is not of type
-Boolean`, and the task is silently never scheduled; new tasks should schedule themselves
-programmatically. `ElevationExpiryTaskImpl` runs on a single instance
-(`onSingleInstanceOnly(true)`) so a lapse is audited once. The metrics sampler and instance
-registration run on every pod; their single-writer guarantees live in the services (the interval
-bucket for metrics; one node per `slingId` for instance registration).
+`AuditRetentionScheduler` registers the nightly job on activation via
+`jobManager.createJob(topic).schedule().cron("0 30 3 * * ?").add()` and replaces any existing schedule
+for its topic; `AuditRetentionJobExecutor` is the matching `JobExecutor`. Deactivation deliberately
+leaves the cluster-wide schedule in place so a rolling restart cannot remove it. The schedule is
+cluster-wide in Sling's scheduled-job store, so one job runs per nightly trigger; its `PURGE` and
+`RETENTION` rows leave the nightly audit trail.
+
+`ui.config` also ships a dedicated Sling queue configuration,
+`osgiconfig/config/org.apache.sling.event.jobs.QueueConfiguration~aem-job-manager.cfg.json`. It
+routes `io/github/rohithv16/aem/jobmanager/*` — the audit-retention and success-digest topics and
+future repo-owned jobs — to the `AEM Job Manager` `ORDERED` queue (`queue.maxparallel=1`,
+`queue.retries=3`, `queue.retrydelay=60000`, `queue.priority=NORM`, `queue.keepJobs=false`,
+`service.ranking=10`) instead of the Sling default queue. The repo's jobs therefore run serially and
+appear as their own row on the queue health board.
 
 ## Request, elevation and quarantine stores
 
@@ -393,8 +384,8 @@ Stores under `/var/aem-job-manager`, written only by service users:
 
 | Path | Purpose |
 | --- | --- |
-| `/var/aem-job-manager/requests/<requestId>` | Idempotency records for `POST …/api/action` and `POST …/api/trigger` (redrive `requestId` records share this tree). Claimed `IN_PROGRESS` before the call, completed with the serialized response; a replay returns the stored result, and a claim older than 120 s is abandoned. `RequestRetentionTask` deletes records older than `requestRetentionHours` (fixed 24). |
-| `/var/aem-job-manager/elevation/<first 40 hex chars of sha256(userId)>` | One break-glass record per user (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is a property compared on every read. `ElevationExpiryTask` clears lapsed properties and audits one `EXPIRED` row per holder; nodes are kept because deleting them needs `jcr:removeChildNodes`, which the service users do not hold. |
+| `/var/aem-job-manager/requests/<requestId>` | Idempotency records for `POST …/api/action` and `POST …/api/trigger` (redrive `requestId` records share this tree). Claimed `IN_PROGRESS` before the call, completed with the serialized response; a replay returns the stored result, and a claim older than 120 s is abandoned. The nightly `AuditRetentionJobExecutor` deletes records older than `requestRetentionHours` (fixed 24), independently of the audit purge. |
+| `/var/aem-job-manager/elevation/<first 40 hex chars of sha256(userId)>` | One break-glass record per user (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is a property compared on every read. Lapsed and revoked records are refused on read immediately; the nightly `AuditRetentionJobExecutor` calls `ElevationService.expireIfDue()` to clear their properties (keeping the node, because deleting them needs `jcr:removeChildNodes`, which the service users do not hold) and audits one `ELEVATION` / `EXPIRED` row per lapsed holder; active elevations are untouched and revoked records are cleared without an `EXPIRED` row. |
 | `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence. `QuarantineJobChangeListener` captures a failure from Sling's `/var/eventing/jobs/cancelled` persistence within seconds, with one reconciliation `sweep()` at activation (and one-shot resyncs after overflow/unresolved events). `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records after sweeps and throttled capture batches, not on a timer (best effort on a quiet instance). Granted to the write service user by repoinit. |
 
 A reused request id for a different action or job is refused with `409 REQUEST_ID_REUSED`; a live
@@ -404,18 +395,3 @@ and nothing runs.
 ## Outbound notifications
 
 See [notifications.md](./notifications.md).
-
-## Orphaned jobs
-
-Author pods recycle and scale in and out, so a job executing on a gone pod stays `ACTIVE` until the
-platform notices or retries. `InstanceRegistrationImpl` upserts
-`/var/aem-job-manager/instances/<slingId>` with `version`, `tier` and `lastSeen` every 15 minutes;
-`ReadinessService.activeInstances(withinMillis)` returns ids seen in the last 30 minutes. Each job
-row carries `createdInstance`, `targetInstance` and `orphaned`: `true` only when the job is
-**non-terminal** and its executing instance is not active. The executing instance is
-`targetInstance` when pinned; an unpinned job is never flagged (`createdInstance` is only the
-enqueuing pod). If the registry cannot be read, `orphaned` is `false`.
-
-Limits: the registry only knows instances running this bundle, and a 15-minute heartbeat means the
-flag appears after roughly two missed beats. Acting on an orphaned job is an ordinary operator
-decision with the ordinary policy gates. The table renders an `ORPHAN` pill; detail shows both ids.

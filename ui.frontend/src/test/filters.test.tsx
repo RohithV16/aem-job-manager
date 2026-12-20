@@ -7,7 +7,7 @@ import { defaultFilters, filtersToQuery, type Filters } from '../lib/urlState';
 
 const capabilities: Capabilities = {
   role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true, canRequeue: true,
-  canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+  canViewAudit: true, readOnlyMode: false, writable: true,
 };
 
 const topics: Topic[] = [

@@ -312,8 +312,7 @@ diverge.
 
 A team's triage views are curated by administrators; `/conf/aem-job-manager/views` stores them and
 **every console member** sees and applies the built-ins + shared views from the topbar **Views**
-dropdown beside Preferences (available on every tab) and from the command palette. Only an
-administrator creates, replaces or removes shared views. A link carries only the job id
+dropdown beside Preferences (available on every tab) and from the command palette. A link carries only the job id
 (`?job=<id>`, percent-encoded so `+` survives; `/` stays readable because Sling job ids are date
 paths), so a shared screen means the same rows and a shared link means exactly one job.
 `serializeRoute` rewrites only console-owned parameters, so `?mock=1` survives.
@@ -321,13 +320,18 @@ paths), so a shared screen means the same rows and a shared link means exactly o
 | Kind | Stored | Who sees it | Editable |
 | --- | --- | --- | --- |
 | Built-in (`needs-triage`, `running-now`, `todays-failures`) | Code (`ui.frontend/src/lib/views.ts`) | Everyone | No |
-| Shared | `/conf/aem-job-manager/views/<id>` | Everyone on the instance | **Admin only** (create/replace/remove) |
+| Shared | `/conf/aem-job-manager/views/<id>` | Everyone on the instance | **Admin with effective writes** (create/edit/remove) |
 
-`ViewBar` marks saved entries "shared". Admin is the single management home: `AdminView` mounts it
-with save/delete for an administrator with effective write mode, while the topbar Views dropdown
-mounts the apply-only summary (`manage={false}`, every role). Non-admins never see save/delete as
-usable; the servlet refuses `ROLE_TOO_LOW` regardless. Built-in presets keep the current scope and
-topics; saved views restore every dimension they were saved with.
+`ViewBar` marks saved entries "shared". Only an administrator with effective write mode creates,
+replaces or removes shared views; an administrator without writes sees the management controls
+disabled with the reason, and non-admins see the apply-only summary. `AdminView` mounts the
+management panel (`variant="panel"`, naming each view's creator) and the topbar Views dropdown also
+wires save/edit/delete when the shell passes the callbacks. Editing renames a saved view and can
+optionally replace its stored filters with the current filters; the view id stays the same so
+existing links and the active-view chip keep working. When more than six views exist `ViewBar`
+shows an inline search over name, description and creator. The servlet refuses `ROLE_TOO_LOW`
+regardless. Built-in presets keep the current scope and topics; saved views restore every
+dimension they were saved with.
 
 A shared record stores `name`, `filters` (JSON string, max 4096 chars), `createdBy` and `savedAt`;
 `id` is a slug (`^[a-z0-9][a-z0-9-]{0,31}$`). The console keeps ids unique against built-ins and
@@ -337,7 +341,7 @@ existing views, giving name collisions a numeric suffix; names are capped at 40 
 viewer.
 
 The endpoint is the `ApiResources.VIEWS` resource type
-(`aem-job-manager/components/api/views`) with `sling.servlet.extensions=json`, so the client calls
+(`aem-job-manager/components/api/views`) with `@SlingServletResourceTypes(extensions = "json")`, so the client calls
 `…/api/views.json` (a 404 on the bare path is expected). Full method/error contract:
 [api.md — Shared views](../reference/api.md). In short: `GET` any viewer; `POST` upsert and
 `DELETE` require the administrator role plus effective write mode (`403 ROLE_TOO_LOW` for
@@ -388,9 +392,9 @@ Trigger dashboard is the only way to start work from the console.
   Duration) render a header button; they write the same `filters.sort/order` as the Sort select and
   set `aria-sort` on the active header. The header div stays the drag-reorder handle (the button
   stops `mousedown`). Non-sortable columns stay inert.
-- **Triage views.** Team views apply for all roles from the topbar Views dropdown (apply-only);
-  Admin is the single place saved views are created or removed. Status filters live in the filter
-  bar's chip row; the KPI strip is read-only context.
+- **Triage views.** Team views apply for all roles from the topbar Views dropdown; administrators
+  with effective writes can create, edit and remove saved views from both the dropdown and Admin.
+  Status filters live in the filter bar's chip row; the KPI strip is read-only context.
 - **Jobs CSV.** Export CSV in the jobs list header calls `…/api/list.csv` with the same filter
   query and is disabled when there are zero rows; over `limits.maxExportRows` it confirms with the
   cap and the available count before downloading the server-truncated file. Both paths share one

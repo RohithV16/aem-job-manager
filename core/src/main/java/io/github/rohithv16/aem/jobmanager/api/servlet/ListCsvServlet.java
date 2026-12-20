@@ -12,6 +12,7 @@ import io.github.rohithv16.aem.jobmanager.service.JobQuery;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
@@ -29,12 +30,12 @@ import java.util.Set;
  * and the environment stamp: an exported row must answer "whose job is this and where did it run"
  * without the console open next to it.</p>
  */
-@Component(service = Servlet.class, property = {
-        "sling.servlet.resourceTypes=" + JobApiExportModel.RESOURCE_TYPE_LIST,
-        "sling.servlet.methods=GET",
-        "sling.servlet.extensions=csv",
-        "sling.servlet.description=AEM Job Manager - job list CSV export"
-})
+@Component(service = Servlet.class,
+        property = "sling.servlet.description=AEM Job Manager - job list CSV export")
+@SlingServletResourceTypes(
+        resourceTypes = JobApiExportModel.RESOURCE_TYPE_LIST,
+        methods = "GET",
+        extensions = "csv")
 public class ListCsvServlet extends ApiServlet {
 
     // The servlet base class is Serializable; these are container-provided references, not state

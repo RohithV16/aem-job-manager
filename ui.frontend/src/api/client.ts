@@ -527,17 +527,6 @@ export async function redrive(id: string, reason: string): Promise<RedriveRespon
   return request<RedriveResponse>('/quarantine', { method: 'POST', body: JSON.stringify({ id, reason }) });
 }
 
-/**
- * H7: no `days` is sent. The server defaults to `auditRetentionDays`, and the dialog shows that
- * same number, so the confirmation and the deletion can no longer describe different windows.
- */
-export async function purgeAudit(): Promise<{ removedBuckets: number; olderThanDays: number }> {
-  if (mockMode) {
-    return { removedBuckets: 0, olderThanDays: 0 };
-  }
-  return request('/audit', { method: 'POST', body: JSON.stringify({}) });
-}
-
 export async function grantElevation(
   minutes: number,
   reason: string,
@@ -690,9 +679,7 @@ export async function fetchHealth(): Promise<Health> {
       tier: meta.topology?.tier,
       console: {
         status: 'UNKNOWN', fail: 0, warn: 0, unknown: 1, generatedAt: new Date().toISOString(),
-        tags: ['aem-job-manager-console', 'aem-job-manager-platform'],
         rows: [
-          { id: 'audit', label: 'Audit writes', status: 'UNKNOWN', detail: 'No audit write attempted yet.', scope: 'console' },
           { id: 'queues', label: 'Queue wait SLO', status: 'UNKNOWN', detail: 'No waiting job sampled.', scope: 'platform' },
         ],
       },

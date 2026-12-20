@@ -17,7 +17,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -97,14 +96,14 @@ public final class JobMapper {
                                     JobDtos.Capabilities capabilities, JobManagerSettings settings,
                                     JobDtos.QueueState queueState) {
         return toDtoWithDetails(job, catalog, includeDetails, capabilities, settings,
-                new Details(queueState, false, null, Annotations.NONE, null));
+                new Details(queueState, false, null, Annotations.NONE));
     }
 
     public static JobDtos.Job toDto(Job job, TopicCatalog catalog, boolean includeDetails,
                                     JobDtos.Capabilities capabilities, JobManagerSettings settings,
                                     JobDtos.QueueState queueState, boolean queueSuspended) {
         return toDtoWithDetails(job, catalog, includeDetails, capabilities, settings,
-                new Details(queueState, queueSuspended, null, Annotations.NONE, null));
+                new Details(queueState, queueSuspended, null, Annotations.NONE));
     }
 
     /**
@@ -120,10 +119,9 @@ public final class JobMapper {
 
     /** Optional per-call mapping context, grouped so the mapper does not take ten parameters. */
     public record Details(JobDtos.QueueState queueState, boolean queueSuspended,
-                          String requeuedAs, Annotations annotations,
-                          Set<String> activeInstances) {
+                          String requeuedAs, Annotations annotations) {
 
-        public static final Details NONE = new Details(null, false, null, Annotations.NONE, null);
+        public static final Details NONE = new Details(null, false, null, Annotations.NONE);
     }
 
     public static JobDtos.Job toDtoWithDetails(Job job, TopicCatalog catalog, boolean includeDetails,
@@ -196,8 +194,7 @@ public final class JobMapper {
                 view.requeuedAs(),
                 notes.site(),
                 notes.owner(),
-                slaBreached(notes.slaMinutes(), created, finished, state),
-                orphaned(job, view.activeInstances()));
+                slaBreached(notes.slaMinutes(), created, finished, state));
     }
 
     private record ActionDecisions(List<String> allowed, Map<String, String> blocked) {
@@ -216,30 +213,6 @@ public final class JobMapper {
         }
         return new ActionDecisions(List.copyOf(allowed),
                 java.util.Collections.unmodifiableMap(new LinkedHashMap<>(blocked)));
-    }
-
-    /**
-     * T8.2: true when a <em>pinned</em> job is non-terminal and the instance it is pinned to is not
-     * in the heartbeat registry.
-     *
-     * <p>Rules, each of which exists because the alternative lies:</p>
-     * <ul>
-     *   <li>A {@code null} active set means the topology is unknown, so nothing is flagged. Treating
-     *       an unreadable registry as "no instance is alive" would flag every active job at once.</li>
-     *   <li>A terminal job is never flagged: its instance no longer matters, and flagging finished
-     *       work trains operators to ignore the pill.</li>
-     *   <li>Only {@code targetInstance} is judged. For an unpinned job the only other fact is
-     *       <em>which pod enqueued it</em> — that pod may have scaled down while another pod is
-     *       running the job perfectly well, so using it produced false positives. An unpinned job
-     *       carries no executing instance and is therefore not flagged.</li>
-     * </ul>
-     */
-    public static boolean orphaned(Job job, Set<String> activeInstances) {
-        if (activeInstances == null || job == null || terminal(job)) {
-            return false;
-        }
-        String instance = job.getTargetInstance();
-        return instance != null && !instance.isBlank() && !activeInstances.contains(instance);
     }
 
     /**

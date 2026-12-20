@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Copy, Download, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Copy, Download, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { AuditRecord, Meta } from '../api/types';
 import { auditCsvUrl, downloadCsv } from '../api/client';
-import { useAudit, usePurgeAudit } from '../hooks';
+import { useAudit } from '../hooks';
 import { formatDate, formatDateZoned, formatDuration } from '../lib/format';
 import { copyText } from '../lib/clipboard';
 import {
@@ -13,7 +13,6 @@ import {
   auditOutcomeLabel,
   auditOutcomeTone,
 } from '../lib/auditVocabulary';
-import { ConfirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
 
 /**
@@ -57,8 +56,6 @@ export function AuditView({
   const [jobIdFilter, setJobIdFilter] = useState('');
   const [requestIdFilter, setRequestIdFilter] = useState('');
   const [limit, setLimit] = useState(500);
-  const [confirmPurge, setConfirmPurge] = useState(false);
-  const [purgeError, setPurgeError] = useState<string | undefined>();
   const [debouncedActor, setDebouncedActor] = useState('');
   const [debouncedJobId, setDebouncedJobId] = useState('');
   const [debouncedRequestId, setDebouncedRequestId] = useState('');
@@ -105,10 +102,6 @@ export function AuditView({
     });
   };
   const audit = useAudit(params, meta.capabilities.canViewAudit);
-  const purge = usePurgeAudit();
-  // The purge endpoint refuses a non-writable console (read-only mode / no elevation) and a role
-  // without `canPurgeAudit`; the control is not offered when either would refuse it.
-  const canPurge = meta.capabilities.canPurgeAudit && meta.capabilities.writable;
 
   if (!meta.capabilities.canViewAudit) {
     return (
@@ -122,34 +115,6 @@ export function AuditView({
     );
   }
 
-  const runPurge = () => {
-    setPurgeError(undefined);
-    // H7: no `days` is sent; the server applies `auditRetentionDays`, which is the number the
-    // dialog states. The response's `olderThanDays` is what was actually used.
-    purge.mutate(undefined, {
-      onSuccess: (result) => {
-        setPurgeError(undefined);
-        setConfirmPurge(false);
-        notify('success', 'Audit retention applied',
-          `${result.removedBuckets} day buckets older than ${result.olderThanDays} days removed.`);
-      },
-      onError: (error: Error) => {
-        setPurgeError(error.message);
-        notify('error', 'Purge failed', error.message);
-      },
-    });
-  };
-
-  const openPurge = () => {
-    setPurgeError(undefined);
-    setConfirmPurge(true);
-  };
-
-  const closePurge = () => {
-    setPurgeError(undefined);
-    setConfirmPurge(false);
-  };
-
   return (
     <main className="ajm-main" id="ajm-main" tabIndex={-1}>
       <div className="ajm-page-heading">
@@ -157,7 +122,7 @@ export function AuditView({
           <h1>Audit trail</h1>
           <p>
             Writes, refusals, elevation, purge, redrive and scheduling are appended under
-            /var/aem-job-manager/audit.
+            /var/aem-job-manager/audit. Retention is purged only by the nightly scheduled job.
           </p>
           <p className="ajm-audit-note" data-audit-note="">
             Writes and refusals are recorded; successful reads are not (configurable).
@@ -183,11 +148,6 @@ export function AuditView({
           >
             <Download size={14} /> Export CSV
           </a>
-          {canPurge ? (
-            <button type="button" className="ajm-button ajm-button--danger-ghost" onClick={openPurge}>
-              <Trash2 size={14} /> Purge retention
-            </button>
-          ) : null}
         </div>
       </div>
 
@@ -324,23 +284,6 @@ export function AuditView({
         <span>{audit.data ? `${audit.data.records.length} of ${audit.data.total} records` : 'Loading audit…'}</span>
         {audit.data?.truncated ? <span className="ajm-muted">Increase the limit to see older records. The CSV export is not limited by this page size.</span> : null}
       </div>
-
-      {canPurge ? (
-        <ConfirmDialog
-          open={confirmPurge}
-          title="Purge audit retention"
-          description={`Delete audit day buckets older than the configured retention period (${meta.limits.auditRetentionDays} days). This cannot be undone.`}
-          confirmLabel="Purge"
-          tone="danger"
-          reason=""
-          onReason={() => undefined}
-          requireReason={false}
-          busy={purge.isPending}
-          error={purgeError}
-          onCancel={closePurge}
-          onConfirm={runPurge}
-        />
-      ) : null}
     </main>
   );
 }

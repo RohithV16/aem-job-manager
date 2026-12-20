@@ -153,7 +153,7 @@ class JobMapperBranchesTest {
         Job job = job(Job.JobState.SUCCEEDED);
 
         JobDtos.Job dto = JobMapper.toDtoWithDetails(job, null, false, admin(), null,
-                new JobMapper.Details(null, false, null, null, null));
+                new JobMapper.Details(null, false, null, null));
 
         assertNull(dto.site());
         assertFalse(dto.slaBreached());
@@ -357,7 +357,7 @@ class JobMapperBranchesTest {
         Job job = job(Job.JobState.ERROR);
 
         JobDtos.Job dto = JobMapper.toDtoWithDetails(job, null, false, admin(), null,
-                new JobMapper.Details(null, false, null, new JobMapper.Annotations("acme", "Acme", 30), null));
+                new JobMapper.Details(null, false, null, new JobMapper.Annotations("acme", "Acme", 30)));
 
         assertFalse(dto.topicLabel().startsWith("·"), dto.topicLabel());
         assertEquals("acme", dto.site());
@@ -396,6 +396,6 @@ class JobMapperBranchesTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 }

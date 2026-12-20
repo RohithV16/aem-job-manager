@@ -28,7 +28,7 @@ class JobActionPolicyTest {
     // --- fixtures -------------------------------------------------------------------------------
 
     private static JobDtos.Capabilities caps(String role, boolean readOnly) {
-        return new JobDtos.Capabilities(role, true, true, true, true, true, true, true, readOnly, !readOnly, null);
+        return new JobDtos.Capabilities(role, true, true, true, true, true, true, readOnly, !readOnly, null);
     }
 
     private static JobManagerSettings settings() {
@@ -238,7 +238,7 @@ class JobActionPolicyTest {
     // --- topic scope (Phase 7) -------------------------------------------------------------------
 
     private static JobDtos.Capabilities scoped(String role, List<String> topicPrefixes) {
-        return new JobDtos.Capabilities(role, true, true, true, true, true, true, true, false, true,
+        return new JobDtos.Capabilities(role, true, true, true, true, true, true, false, true,
                 topicPrefixes);
     }
 

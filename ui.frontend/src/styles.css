@@ -1638,8 +1638,8 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   white-space: normal;
 }
 
-/* F17: the orphan marker and the suspended / no-consumer chips are focusable, so each one needs a
-   ring that does not clip against the cell. */
+/* F17: the suspended / no-consumer chips are focusable, so each one needs a ring that does not
+   clip against the cell. */
 .ajm-table__open {
   display: flex;
   flex-direction: column;
@@ -1834,7 +1834,6 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
 .ajm-pill--succeeded { background: var(--ajm-success-soft); color: var(--ajm-success); }
 .ajm-pill--failed { background: var(--ajm-danger-soft); color: var(--ajm-danger); }
 .ajm-pill--stopped { background: var(--ajm-stopped-soft); color: var(--ajm-stopped); }
-.ajm-pill--orphan { background: var(--ajm-warning-soft); color: var(--ajm-warning); }
 .ajm-pill--neutral { background: var(--ajm-surface-3); color: var(--ajm-muted); }
 
 .ajm-progress {
@@ -2129,7 +2128,6 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
 
 .ajm-action--stop,
 .ajm-action--remove,
-.ajm-action--purge { background: var(--ajm-danger-soft); color: var(--ajm-danger); }
 .ajm-action--retry,
 .ajm-action--requeue { background: var(--ajm-warning-soft); color: var(--ajm-warning); }
 .ajm-action--view,
@@ -3263,39 +3261,150 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
 
 .ajm-views {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ajm-views__search {
+  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--ajm-control-border);
+  border-radius: 6px;
+  background: var(--ajm-surface);
+  color: var(--ajm-muted);
+}
+
+.ajm-views__search:focus-within {
+  border-color: var(--ajm-accent);
+  outline: 2px solid color-mix(in srgb, var(--ajm-accent) 30%, transparent);
+  outline-offset: 1px;
+}
+
+.ajm-views__search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ajm-text);
+  font: inherit;
+  font-size: var(--ajm-fs-sm);
+  outline: none;
+}
+
+.ajm-views__search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.ajm-views__search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ajm-muted);
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ajm-views__search-clear:hover {
+    background: var(--ajm-surface-3);
+    color: var(--ajm-text);
+  }
+}
+
+.ajm-views__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
+.ajm-views--panel .ajm-views__scroll {
+  max-height: 360px;
+}
+
+.ajm-views__group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ajm-views__group-title {
+  margin: 0;
+  padding: 0 8px;
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .ajm-views__list {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  list-style: none;
 }
 
 .ajm-views__item {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 2px;
-  position: relative;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  border-radius: 6px;
+}
+
+.ajm-views__row-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
 }
 
 .ajm-views__button {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border: 1px solid var(--ajm-border);
-  border-radius: 999px;
-  background: var(--ajm-surface);
-  color: var(--ajm-muted);
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ajm-text);
   font: inherit;
   font-size: var(--ajm-fs-sm);
+  text-align: left;
   cursor: pointer;
   transition: background var(--ajm-t-fast) var(--ajm-ease), color var(--ajm-t-fast) var(--ajm-ease);
+}
+
+.ajm-views__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -3306,32 +3415,36 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
 }
 
 .ajm-views__button.is-active {
-  border-color: color-mix(in srgb, var(--ajm-accent) 45%, var(--ajm-border));
   background: var(--ajm-accent-soft);
   color: var(--ajm-accent);
   font-weight: 600;
 }
 
 .ajm-views__button:focus-visible,
-.ajm-views__delete:focus-visible {
+.ajm-views__edit:focus-visible,
+.ajm-views__delete:focus-visible,
+.ajm-views__search-clear:focus-visible {
   outline: 2px solid var(--ajm-accent);
   outline-offset: 2px;
 }
 
-.ajm-views__item--saved .ajm-views__button {
-  border-style: dashed;
-}
-
-/* Where a saved view lives is secondary metadata, not a competing label: keep it legible
-   (muted ink, not faint) with its own space before the delete control. */
-.ajm-views__where {
-  margin-left: 4px;
+.ajm-views__meta {
+  padding: 0 8px 3px;
   color: var(--ajm-muted);
   font-size: var(--ajm-fs-2xs);
   line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.ajm-views__row-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.ajm-views__edit,
 .ajm-views__delete {
   display: inline-flex;
   align-items: center;
@@ -3346,17 +3459,36 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   cursor: pointer;
 }
 
+.ajm-views__edit:disabled,
+.ajm-views__delete:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 @media (hover: hover) and (pointer: fine) {
-  .ajm-views__delete:hover {
+  .ajm-views__edit:hover:not(:disabled) {
+    background: var(--ajm-surface-3);
+    color: var(--ajm-accent);
+  }
+
+  .ajm-views__delete:hover:not(:disabled) {
     background: var(--ajm-danger-soft);
     color: var(--ajm-danger);
   }
+}
+
+.ajm-views__empty {
+  margin: 4px 8px;
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-views__actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--ajm-border);
   font-size: var(--ajm-fs-xs);
 }
 
@@ -3383,6 +3515,30 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   border-color: var(--ajm-accent);
   outline: 2px solid var(--ajm-accent);
   outline-offset: 1px;
+}
+
+.ajm-views__form--edit {
+  width: 100%;
+  padding-top: 6px;
+  border-top: 1px solid var(--ajm-border);
+}
+
+.ajm-views__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ajm-muted);
+  font-size: var(--ajm-fs-xs);
+  cursor: pointer;
+}
+
+.ajm-views__form .ajm-views__check input {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .ajm-triage__total {
@@ -4696,21 +4852,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 }
 
 .ajm-menu__body .ajm-views {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  flex-wrap: nowrap;
-}
-
-.ajm-menu__body .ajm-views__list {
-  display: flex;
-  flex-direction: column;
-  overflow: visible;
-}
-
-.ajm-menu__body .ajm-views__save {
-  margin-top: 6px;
+  gap: 8px;
 }
 
 .ajm-prefs {
@@ -4993,10 +5135,6 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 
 .ajm-admin__views {
   margin-top: 10px;
-}
-
-.ajm-admin__views .ajm-views {
-  justify-content: flex-start;
 }
 
 .ajm-admin__facts {
@@ -5367,6 +5505,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   .ajm-menu__summary,
   .ajm-tablesettings > summary,
   .ajm-field__clear,
+  .ajm-views__edit,
   .ajm-views__delete,
   .ajm-rail__pin-remove,
   .ajm-tablesettings__move button {

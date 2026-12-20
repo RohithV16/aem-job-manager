@@ -2,7 +2,6 @@ package io.github.rohithv16.aem.jobmanager.api.support;
 
 import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
 import org.apache.sling.api.SlingHttpServletResponse;
@@ -62,25 +61,6 @@ class RequestCorrelationFilterTest {
         assertEquals("trace-filter-1", during.get(), "the request id is in the MDC while the chain runs");
         assertNull(MDC.get("ajmRequestId"), "the MDC must not leak after the request");
         assertNull(MDC.get("ajmOperation"));
-    }
-
-    @Test
-    void theFilterFeedsTheApiCounterAndTierAfterTheChain() throws Exception {
-        ConsoleContext console = mock(ConsoleContext.class);
-        when(console.tierName()).thenReturn("author");
-        ConsoleMetrics metrics = mock(ConsoleMetrics.class);
-        filter.bindContext(console);
-        ConsoleMetrics previous = mock(ConsoleMetrics.class);
-        filter.bindMetrics(previous);
-        filter.bindMetrics(metrics);
-        filter.unbindMetrics(previous);
-        MockSlingHttpServletRequest request = apiRequest("trace-metrics-1");
-        MockSlingHttpServletResponse response = new MockSlingHttpServletResponse();
-
-        filter.doFilter(request, response, (req, res) -> ((SlingHttpServletResponse) res).setStatus(403));
-
-        verify(metrics).api(eq("meta"), eq("author"), eq("denied"), anyLong());
-        assertNull(MDC.get("ajmRequestId"));
     }
 
     @Test

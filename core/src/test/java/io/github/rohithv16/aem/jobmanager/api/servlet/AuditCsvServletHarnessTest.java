@@ -51,7 +51,7 @@ class AuditCsvServletHarnessTest {
         when(console.settings()).thenReturn(settings);
         when(console.environment()).thenReturn(stamp);
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("admin", true,
-                true, true, true, true, true, true, false, true, null));
+                true, true, true, true, true, false, true, null));
         context.registerService(ConsoleContext.class, console);
 
         audit = mock(AuditService.class);
@@ -112,7 +112,7 @@ class AuditCsvServletHarnessTest {
     @Test
     void aCallerWithoutTheAuditCapabilityIsForbidden() throws Exception {
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("viewer", true,
-                false, false, false, false, false, false, false, false, null));
+                false, false, false, false, false, false, false, null));
         Resource resource = context.create().resource(
                 "/apps/aem-job-manager/content/dashboard/jcr:content/api/audit-denied",
                 "sling:resourceType", ApiResources.AUDIT);

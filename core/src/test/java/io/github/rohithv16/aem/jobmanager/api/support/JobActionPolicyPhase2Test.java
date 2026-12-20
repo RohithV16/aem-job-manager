@@ -22,7 +22,7 @@ class JobActionPolicyPhase2Test {
     private static final String TOPIC = "com/mandg/import";
 
     private static JobDtos.Capabilities operator() {
-        return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+        return new JobDtos.Capabilities("operator", true, true, true, false, true, false,
                 false, true, null);
     }
 

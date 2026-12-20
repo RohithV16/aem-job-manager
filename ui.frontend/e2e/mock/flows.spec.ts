@@ -195,12 +195,12 @@ test.describe('mock filters, sorting and shared views', () => {
       .toHaveAttribute('data-job-id', 'job-0012-ingest');
   });
 
-  test('a shared view applies its filters; saving/deleting lives on Admin', async ({ page }) => {
+  test('a shared view applies its filters; saving/deleting works from Admin', async ({ page }) => {
     await openMockConsole(page);
     const views = page.locator('section[aria-label="Views"]');
-    // The topbar Views menu applies views only — management moved to Admin.
+    // An administrator with writes enabled can manage from the topbar Views menu too.
     await page.locator('summary[aria-label="Views"]').click();
-    await expect(views.getByRole('button', { name: /Save view/ })).toHaveCount(0);
+    await expect(views.getByRole('button', { name: /Save view/ })).toHaveCount(1);
 
     await views.locator('[data-view="commerce-failures"]').click();
     await expect(page.locator('h2[data-list-heading]')).toContainText('3 failed jobs');

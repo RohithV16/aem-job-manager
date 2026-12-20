@@ -45,7 +45,7 @@ class SuccessDigestSchedulerTest {
         scheduler.activate();
 
         assertEquals(List.of("0 0 8 * * ?"), crons);
-        verify(jobManager).createJob(SuccessDigestJobConsumer.JOB_TOPIC);
+        verify(jobManager).createJob(SuccessDigestJobExecutor.JOB_TOPIC);
         verify(scheduled.get(0), never()).unschedule();
     }
 
@@ -114,7 +114,7 @@ class SuccessDigestSchedulerTest {
     void deactivateUnschedulesTheDigestTopic() throws Exception {
         JobManager jobManager = mock(JobManager.class);
         ScheduledJobInfo existing = mock(ScheduledJobInfo.class);
-        when(jobManager.getScheduledJobs(eq(SuccessDigestJobConsumer.JOB_TOPIC), anyLong(), any()))
+        when(jobManager.getScheduledJobs(eq(SuccessDigestJobExecutor.JOB_TOPIC), anyLong(), any()))
                 .thenReturn(List.of(existing));
         SuccessDigestScheduler scheduler = new SuccessDigestScheduler();
         inject(scheduler, "jobManager", jobManager);
@@ -146,11 +146,11 @@ class SuccessDigestSchedulerTest {
         JobManager jobManager = mock(JobManager.class);
         JobBuilder builder = mock(JobBuilder.class);
         JobBuilder.ScheduleBuilder schedule = mock(JobBuilder.ScheduleBuilder.class);
-        when(jobManager.createJob(SuccessDigestJobConsumer.JOB_TOPIC)).thenReturn(builder);
+        when(jobManager.createJob(SuccessDigestJobExecutor.JOB_TOPIC)).thenReturn(builder);
         when(builder.schedule()).thenReturn(schedule);
         when(schedule.cron(anyString())).thenReturn(schedule);
         when(schedule.add()).thenReturn(null);
-        when(jobManager.getScheduledJobs(eq(SuccessDigestJobConsumer.JOB_TOPIC), anyLong(), any()))
+        when(jobManager.getScheduledJobs(eq(SuccessDigestJobExecutor.JOB_TOPIC), anyLong(), any()))
                 .thenReturn(List.of());
         SuccessDigestScheduler scheduler = new SuccessDigestScheduler();
         inject(scheduler, "jobManager", jobManager);
@@ -167,9 +167,9 @@ class SuccessDigestSchedulerTest {
     @Test
     void schedulingFailuresAndUnscheduleErrorsAreCaught() throws Exception {
         JobManager jobManager = mock(JobManager.class);
-        when(jobManager.createJob(SuccessDigestJobConsumer.JOB_TOPIC))
+        when(jobManager.createJob(SuccessDigestJobExecutor.JOB_TOPIC))
                 .thenThrow(new IllegalStateException("sling down"));
-        when(jobManager.getScheduledJobs(eq(SuccessDigestJobConsumer.JOB_TOPIC), anyLong(), any()))
+        when(jobManager.getScheduledJobs(eq(SuccessDigestJobExecutor.JOB_TOPIC), anyLong(), any()))
                 .thenThrow(new IllegalStateException("history down"));
         SuccessDigestScheduler scheduler = new SuccessDigestScheduler();
         inject(scheduler, "jobManager", jobManager);
@@ -180,7 +180,7 @@ class SuccessDigestSchedulerTest {
                 "relayNotifySuccesses", true,
                 "relaySuccessCron", "0 0 8 * * ?"));
 
-        verify(jobManager).createJob(SuccessDigestJobConsumer.JOB_TOPIC);
+        verify(jobManager).createJob(SuccessDigestJobExecutor.JOB_TOPIC);
     }
 
     @Test
@@ -230,7 +230,7 @@ class SuccessDigestSchedulerTest {
     private static void assertNeverSchedules(boolean master, boolean enabled, String cron)
             throws Exception {
         JobManager jobManager = mock(JobManager.class);
-        when(jobManager.getScheduledJobs(eq(SuccessDigestJobConsumer.JOB_TOPIC), anyLong(), any()))
+        when(jobManager.getScheduledJobs(eq(SuccessDigestJobExecutor.JOB_TOPIC), anyLong(), any()))
                 .thenReturn(List.of());
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.relayEnabled()).thenReturn(master);
@@ -249,7 +249,7 @@ class SuccessDigestSchedulerTest {
                                        List<ScheduledJobInfo> schedules) {
         JobBuilder builder = mock(JobBuilder.class);
         JobBuilder.ScheduleBuilder schedule = mock(JobBuilder.ScheduleBuilder.class);
-        when(jobManager.createJob(SuccessDigestJobConsumer.JOB_TOPIC)).thenReturn(builder);
+        when(jobManager.createJob(SuccessDigestJobExecutor.JOB_TOPIC)).thenReturn(builder);
         when(builder.schedule()).thenReturn(schedule);
         when(schedule.cron(anyString())).thenAnswer(invocation -> {
             crons.add(invocation.getArgument(0));
@@ -257,7 +257,7 @@ class SuccessDigestSchedulerTest {
             return schedule;
         });
         when(schedule.add()).thenAnswer(invocation -> schedules.get(schedules.size() - 1));
-        when(jobManager.getScheduledJobs(eq(SuccessDigestJobConsumer.JOB_TOPIC), anyLong(), any()))
+        when(jobManager.getScheduledJobs(eq(SuccessDigestJobExecutor.JOB_TOPIC), anyLong(), any()))
                 .thenAnswer(invocation -> new ArrayList<>(schedules));
     }
 

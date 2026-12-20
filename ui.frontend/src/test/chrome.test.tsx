@@ -11,7 +11,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   csrfTokenUrl: '/libs/granite/csrf/token.json', user: { id: 'admin', role: 'admin' },
   capabilities: {
     role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true,
-    canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+    canRequeue: true, canViewAudit: true, readOnlyMode: false, writable: true,
   },
   topics: [],
   defaults: { scope: 'custom', limit: 100 },

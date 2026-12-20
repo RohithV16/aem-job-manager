@@ -27,6 +27,6 @@ public interface AuditSink {
      */
     boolean accept(SinkRecord sinkRecord);
 
-    /** Non-secret state for the admin diagnostics view and the health check. */
+    /** Non-secret state for the admin diagnostics view and the health report. */
     Map<String, Object> health();
 }

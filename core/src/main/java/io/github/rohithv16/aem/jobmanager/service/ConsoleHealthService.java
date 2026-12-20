@@ -3,27 +3,22 @@ package io.github.rohithv16.aem.jobmanager.service;
 import java.util.List;
 
 /**
- * F6.3: tagged health checks for the console itself.
+ * Console health report for the console itself.
  *
  * <p>Two things this must get right:</p>
  * <ul>
- *   <li><b>Unknown is not green.</b> When a check cannot decide - the sampler has never run, no
- *       audit write has been attempted, the queue board has nothing to measure - it returns
- *       {@code UNKNOWN}. {@link #status(List)} ranks FAIL over WARN over UNKNOWN over PASS, and the
- *       two Sling health checks map UNKNOWN to WARN, never OK.</li>
+ *   <li><b>Unknown is not green.</b> When a check cannot decide - no queue can be measured, a
+ *       readiness row is skipped, or no audit sink is enabled - it returns {@code UNKNOWN}.
+ *       {@link #status(List)} ranks FAIL over WARN over UNKNOWN over PASS.</li>
  *   <li><b>Console broken vs AEM slow.</b> Rows carry a {@code scope}: {@code console} rows describe
- *       this bundle (no JobManager, audit writes failing) and can turn the console health check
- *       CRITICAL; {@code platform} rows describe AEM's own queue and can only ever be WARN on a
- *       separate check, so a slow queue is never misreported as a broken console.</li>
+ *       this bundle and the configured audit sinks; {@code platform} rows describe AEM's own queue
+ *       and readiness, so a slow queue is never misreported as a broken console.</li>
  * </ul>
  *
- * <p>The same report backs {@code /api/health.model.json}, so the console renders exactly the
- * status it reports to the platform.</p>
+ * <p>The report backs {@code /api/health.model.json}; there are no Sling {@code HealthCheck}
+ * services.</p>
  */
 public interface ConsoleHealthService {
-
-    String CONSOLE_TAG = "aem-job-manager-console";
-    String PLATFORM_TAG = "aem-job-manager-platform";
 
     record Row(String id, String label, String status, String detail, String fix,
                String scope) {

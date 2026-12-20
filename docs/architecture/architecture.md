@@ -18,7 +18,7 @@ small, auditable backend.
 
 ```mermaid
 flowchart TB
-    UI["React console<br/>aem.jobmanager.dashboard"] -->|"GET (JSON/CSV/prom) · POST/DELETE"| Resources["API resources<br/>dashboard/jcr:content/api/*"]
+    UI["React console<br/>aem.jobmanager.dashboard"] -->|"GET (JSON/CSV) · POST/DELETE"| Resources["API resources<br/>dashboard/jcr:content/api/*"]
     Resources --> Read["Sling Models exporters<br/>(reads)"]
     Resources --> Write["Resource-type servlets<br/>(writes, exports, some reads)"]
 
@@ -40,12 +40,11 @@ flowchart TB
     Relay --> Chat["Slack · Teams · email"]
 ```
 
-Supporting services sit behind the same bundle boundary: `QueueHealthService` samples queue depth, wait SLO and drain ETA,
-`TopicCatalog` merges configured and discovered topics, `MetricsService` writes
-`/var/aem-job-manager/metrics` from a scheduled sampler, `SharedViewStore` reads/writes
-`/conf/aem-job-manager/views`, `QuarantineService` owns `/var/aem-job-manager/quarantine`,
-`ActionRequestStore` owns `/var/aem-job-manager/requests`, and `ServiceResolvers` opens resolvers
-for the split read/write/audit/retention subservices.
+Supporting services sit behind the same bundle boundary: `QueueHealthService` samples queue depth, wait SLO and drain ETA on
+demand when its cache is missing or stale, `TopicCatalog` merges configured and discovered topics,
+`SharedViewStore` reads/writes `/conf/aem-job-manager/views`, `QuarantineService` owns
+`/var/aem-job-manager/quarantine`, `ActionRequestStore` owns `/var/aem-job-manager/requests`, and
+`ServiceResolvers` opens resolvers for the split read/write/audit/retention subservices.
 
 ## Diagrams
 
@@ -64,7 +63,7 @@ and SVG beside each source are exports of that file — edit the source, not the
 
 ## Modules
 
-`core` (OSGi bundle: exporters, servlets, services, security, audit, metrics), `ui.frontend`
+`core` (OSGi bundle: exporters, servlets, services, security, audit), `ui.frontend`
 (React + Vite source, build-time only), `ui.apps` (page, components, clientlib, API nodes),
 `ui.config` (OSGi config, repoinit, service-user mapping) and `all` (the installable package embedding
 the bundle and both content packages). The dispatcher deny fragment lives in `docs/dispatcher/` and is
@@ -74,17 +73,21 @@ not packaged. See
 ## Package layout
 
 The bundle groups classes by **what they are**, not by what they do — all servlets together, all
-model exporters together, services and their implementations together.
+model exporters together, service interfaces in their package with implementations under its
+`impl` subpackage.
 
 | Package | Holds |
 | --- | --- |
 | `…jobmanager.api` | `ApiResources` — shared endpoint resource-type constants (list/detail constants live in `JobApiExportModel`) — and `PhaseLog`, the **published** phase-line writer/parser other bundles compile against |
-| `…api.servlet` | every servlet: write endpoints, non-exporter read endpoints (quarantine, views, trigger) and the CSV, Prometheus and attestation exports — bound with `sling.servlet.resourceTypes` |
+| `…api.servlet` | every servlet: write endpoints, non-exporter read endpoints (quarantine, views, trigger) and the CSV and attestation exports — bound with `@SlingServletResourceTypes` |
 | `…api.model` | every Sling Models exporter (`MetaModel`, `JobApiExportModel`, …) — reads |
 | `…api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`, `RequestCorrelationFilter`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy`, `Csv` — shared plumbing and pure statics |
-| `…api.service` | `ConsoleContext` and `ConsoleContextImpl` — the servlet layer's dependency holder |
-| `…service` | every service interface and its implementation side by side (`JobQueryService` + `JobQueryServiceImpl`, …), plus value types |
-| `…audit` | the append-only store, retention and the sinks (`LoggerAuditSink` NDJSON) |
+| `…api.service` | `ConsoleContext` — the servlet layer's dependency holder |
+| `…api.service.impl` | `ConsoleContextImpl` — its OSGi implementation |
+| `…service` | service interfaces, shared value types (`JobQuery`, `JobQueryService`, …), and the Sling job schedulers/executors and change listener |
+| `…service.impl` | every service `*Impl` implementation plus `ServiceResolvers` |
+| `…audit` | the append-only audit contracts, retention scheduler/executor, sink service and supporting records |
+| `…audit.impl` | `AuditServiceImpl` and `LoggerAuditSink` (NDJSON sink) |
 | `…config` | `JobManagerConfig` (the OSGi config interface), `JobManagerSettings` (the resolved snapshot), `InstanceId`, `AemRepositoryPaths` |
 | `…model` | `JobDtos` — the JSON DTOs, one nested record per response block |
 | `…security` | `RoleResolver`, `TopicPolicy`, `Identity`, `Role`, `ElevationService` |
@@ -92,13 +95,14 @@ model exporters together, services and their implementations together.
 | `…relay` | `ChatOpsRelayImpl` — Slack, Teams and email transports |
 
 The layer graph is enforced, not suggested: `ArchitectureRulesTest` scans the sources and fails the
-build on a new edge between layers (top-level packages); a servlet without a declared resource type
-or a `sling.servlet.paths` registration fails the same test.
+build on a new edge between layers (top-level packages); a servlet without `@SlingServletResourceTypes`
+or a `@SlingServletPaths` registration fails the same test.
 
 ### Exported packages
 
-`core/pom.xml` exports `api`, `audit`, `config`, `model`, `security` and `service`. Only `api`
-(`PhaseLog` and `ApiResources`) is documented as supported API for other bundles; see
+`core/pom.xml` exports `api`, `audit`, `config`, `model`, `security` and `service`; the `impl`
+subpackages are bundle-private and not exported. Only `api` (`PhaseLog` and `ApiResources`) is
+documented as supported API for other bundles; see
 [library-consumers.md](../reference/library-consumers.md). The rest are exported because the bundle's
 own subservices reference them, not because they are a compatibility promise.
 
@@ -106,15 +110,15 @@ Most reads are GET through a model exporter; writes are POST (and, where support
 a resource-type servlet, and the non-exporter resources (`attestation`, `quarantine`, `views`,
 `trigger`) use servlets for reads too. Routing has no filter-based dispatch: each endpoint's own
 registration expresses the verb split. A request-scoped `RequestCorrelationFilter` enforces the
-per-user rate limit and adds correlation headers, the access-log line and API metrics.
+per-user rate limit and adds correlation headers and the access-log line.
 `security.ElevationService` (the interface) stays in `security` while
-`service.ElevationServiceImpl` lives in `service`, because `RoleResolver` in `security` holds an
-`ElevationService`; moving it would add a disallowed `security -> service` edge.
+`service.impl.ElevationServiceImpl` lives in `service.impl`, because `RoleResolver` in `security`
+holds an `ElevationService`; moving the interface would add a disallowed `security -> service` edge.
 
 ## Endpoints
 
 All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound to resource type
-`aem-job-manager/components/api/<name>`; none uses `sling.servlet.paths`.
+`aem-job-manager/components/api/<name>`; none uses `@SlingServletPaths`.
 
 | Endpoint | Method | Kind |
 | --- | --- | --- |
@@ -122,9 +126,8 @@ All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound
 | `list` | GET | Sling Models exporter (`list.csv` is a servlet) |
 | `detail` | GET | Sling Models exporter |
 | `stats` | GET | Sling Models exporter |
-| `audit` | GET / POST | GET: Sling Models exporter (`audit.csv` is a servlet); POST: retention purge servlet (administrator) |
+| `audit` | GET | Sling Models exporter (`audit.csv` is a servlet) |
 | `health` | GET | Sling Models exporter |
-| `metrics` | GET | Sling Models exporter (`metrics.prom` is a servlet) |
 | `queue` | GET | Sling Models exporter (`queue.csv` is a servlet) |
 | `diagnostics` | GET | Sling Models exporter (administrator) |
 | `explain` | GET | Sling Models exporter |
@@ -169,9 +172,10 @@ The full parameter and payload contract is in [api.md](../reference/api.md).
 `GET …/api/meta` reports **the caller's own** elevation state; `POST …/api/elevation` (administrator,
 CSRF, reason required, optional ticket pattern) records `userId`, `reason`, `ticket`, `grantedAt`,
 `expiresAt`, `minutes` and `id` at `/var/aem-job-manager/elevation/<first 40 hex chars of
-sha256(userId)>`; `userId` is compared on every read, and `DELETE` revokes early (an administrator
-can also target `?user=<id>`). `ElevationExpiryTask` clears lapsed and revoked records on one
-cluster member every five minutes and audits one `EXPIRED` row per lapsed holder. Full detail:
+sha256(userId)>`; `userId` is compared on every read, and `DELETE` marks `revokedAt` to revoke early
+(an administrator can also target `?user=<id>`). Lapsed and revoked records are refused on read
+immediately; the nightly `AuditRetentionJobExecutor` clears their properties (keeping the node) and audits
+one `ELEVATION` / `EXPIRED` row per lapsed holder. Full detail:
 [break-glass-elevation.md — Break-glass elevation](../security/break-glass-elevation.md).
 
 ## Why reads and writes use different resolvers
@@ -181,14 +185,14 @@ single principal can do everything:
 
 | Subservice | Used by | Cannot |
 | --- | --- | --- |
-| `aem-job-manager-read` | ownership, deployment profile, readiness, instances, group-membership fallback | read audit, requests, elevation, metrics, quarantine, notify or shared views; write anything |
-| `aem-job-manager-write` | quarantine, request store, elevation record, views, metrics, instance registration, notification cursor | read or write the audit tree |
+| `aem-job-manager-read` | ownership, deployment profile, readiness, group-membership fallback | read audit, requests, redrive-requests, elevation, quarantine, notify or shared views; write anything |
+| `aem-job-manager-write` | quarantine, request store, elevation record, views, notification cursor | read or write the audit tree |
 | `aem-job-manager-audit` | reading and appending audit records | delete a node anywhere in the audit tree |
-| `aem-job-manager-retention` | nightly and manual retention purge | append or modify a record on the normal path |
+| `aem-job-manager-retention` | nightly retention purge (`AuditRetentionJobExecutor`) | append or modify a record on the normal path |
 
 There is no broad single-user fallback: four named subservices are the only mappings, and a blank
 name fails closed. `diagnostics.model.json` opens each resolver and runs its own `hasPermission`
-checks (13 probes), so the split is proven rather than read from configuration; an unresolved
+checks (12 probes), so the split is proven rather than read from configuration; an unresolved
 mapping is a FAIL, not a silent fallback to the system user.
 
 The stores are deliberately outside `/content` and `/apps`: repoinit denies `everyone` access to
@@ -219,17 +223,6 @@ for the requested states; results are merged, de-duplicated by job id and filter
 scan is bounded, and a bucket that reaches its limit sets `pagination.truncated` with a warning
 instead of silently dropping rows. A short cache (`queryCacheSeconds`) absorbs auto-refresh bursts.
 
-## Metrics
-
-`MetricsService.recordIfDue` writes a small snapshot (overall counters and per-topic finished-job
-counts) to `/var/aem-job-manager/metrics`, at most one per `metricsIntervalSeconds`. It is driven by
-`MetricsSamplerTask`, a Sling Scheduler task, not by the request that renders `/stats`: snapshots
-keep landing while nobody has the console open (the same tick also samples queue health). The
-interval bucket (`floor(now / interval) * interval`) is both the in-JVM guard boundary and the
-repository node name, so one snapshot wins per interval cluster-wide. Retention is
-`metricsRetentionHours`, purged at most once a day from the same write path. The `/stats` query
-path only reads; it cannot create or move a point.
-
 ## Audit
 
 `AuditService` appends records under `/var/aem-job-manager/audit/<yyyy>/<MM>/<dd>/`. Each record
@@ -248,8 +241,12 @@ deliberately not built in — JCR is not WORM, and a hash an in-repo writer can 
 nothing to an auditor. Forward the NDJSON `logger` sink to the platform log store and keep that copy
 as the record of truth.
 
-`AuditRetentionTask` runs daily at 03:30 (`0 30 3 * * ?`) on a single cluster member and removes day
-buckets older than `auditRetentionDays`, counting any bucket Oak refuses to delete. Administrators
-can trigger the same purge on demand from the Audit view; the window is floored at
-`auditRetentionDays`.
+`AuditRetentionJobExecutor` is the only scheduled purge and the only caller of `AuditService.purge(int)`.
+It runs daily at 03:30 (`0 30 3 * * ?`) on a single cluster member, writes a fail-closed `PURGE`
+`INTENT` row first, and removes day buckets older than `auditRetentionDays`, counting any bucket Oak
+refuses to delete. The same run independently deletes console idempotency records older than
+`requestRetentionHours` (recording its own `RETENTION` outcome) and calls
+`ElevationService.expireIfDue()` to clear lapsed/revoked elevation records and audit one `EXPIRED`
+row per lapsed holder. A failure in one sweep never skips the others. No HTTP endpoint, console
+control or relay path can purge audit records on demand.
 

@@ -1,8 +1,8 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
+import io.github.rohithv16.aem.jobmanager.audit.impl.AuditServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
@@ -76,7 +76,6 @@ class AuditServiceImplErrorPathsTest {
         inject("resolverFactory", factory);
         inject("settings", settings);
         inject("environment", environment);
-        inject("metrics", mock(ConsoleMetrics.class));
     }
 
     // --- no resolver ------------------------------------------------------------------------------
@@ -95,7 +94,7 @@ class AuditServiceImplErrorPathsTest {
         assertThrows(AuditUnavailableException.class, () -> service.count());
         assertThrows(AuditUnavailableException.class,
                 () -> service.lastActivity(Set.of("admin"), 7));
-        assertThrows(AuditUnavailableException.class, () -> service.purge(30, "admin"));
+        assertThrows(AuditUnavailableException.class, () -> service.purge(30));
     }
 
     @Test
@@ -170,7 +169,7 @@ class AuditServiceImplErrorPathsTest {
         }
 
         AuditUnavailableException unavailable = assertThrows(AuditUnavailableException.class,
-                () -> service.purge(30, "admin"));
+                () -> service.purge(30));
         assertTrue(unavailable.getMessage().contains("unavailable"), unavailable.getMessage());
     }
 
@@ -184,7 +183,7 @@ class AuditServiceImplErrorPathsTest {
         org.mockito.Mockito.doNothing().when(wrapper).close();
         when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
 
-        JobDtos.PurgeOutcome outcome = service.purge(30, "admin");
+        JobDtos.PurgeOutcome outcome = service.purge(30);
 
         assertEquals(0, outcome.buckets(), "a bucket that is already gone is not a deletion");
     }
@@ -198,7 +197,7 @@ class AuditServiceImplErrorPathsTest {
         org.mockito.Mockito.doNothing().when(wrapper).close();
         when(factory.getServiceResourceResolver(any())).thenReturn(wrapper);
 
-        JobDtos.PurgeOutcome outcome = service.purge(30, "admin");
+        JobDtos.PurgeOutcome outcome = service.purge(30);
 
         assertEquals(0, outcome.buckets());
         assertEquals(1, outcome.failed(), "the bucket that could not be deleted is counted");
@@ -209,7 +208,7 @@ class AuditServiceImplErrorPathsTest {
         context.create().resource(AuditService.BASE_PATH + "/not-a-year/01/01",
                 "jcr:primaryType", "sling:Folder");
 
-        JobDtos.PurgeOutcome outcome = service.purge(30, "admin");
+        JobDtos.PurgeOutcome outcome = service.purge(30);
 
         assertEquals(0, outcome.buckets(), "a malformed name is skipped, not guessed");
         assertNotNull(context.resourceResolver()
