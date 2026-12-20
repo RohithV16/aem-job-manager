@@ -15,6 +15,8 @@ import org.apache.sling.api.SlingHttpServletResponse;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.servlet.Servlet;
 import javax.servlet.ServletException;
@@ -48,6 +50,7 @@ import java.util.Map;
 })
 public class ElevationServlet extends ApiServlet {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ElevationServlet.class);
     private static final String ACTION_ELEVATION = "ELEVATION";
     private static final String KEY_TICKET = "ticket";
 
@@ -116,6 +119,7 @@ public class ElevationServlet extends ApiServlet {
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {
+            LOG.warn("Elevation grant request failed", exception);
             writeError(response, exception instanceof ApiException api ? api
                     : new ApiException(500, "INTERNAL_ERROR", "The request failed."));
         }
@@ -171,7 +175,17 @@ public class ElevationServlet extends ApiServlet {
     }
 
     private static int number(Object value, int fallback) {
-        return value instanceof Number number ? number.intValue() : fallback;
+        if (value == null) {
+            return fallback;
+        }
+        if (!(value instanceof Number number)) {
+            throw ApiException.badRequest("minutes must be an integer.");
+        }
+        try {
+            return new java.math.BigDecimal(number.toString()).intValueExact();
+        } catch (NumberFormatException | ArithmeticException exception) {
+            throw ApiException.badRequest("minutes must be an integer.");
+        }
     }
 
     @Override
@@ -190,10 +204,8 @@ public class ElevationServlet extends ApiServlet {
             if (!target.equals(actor) && !ApiSupport.isAdmin(capabilities)) {
                 throw ApiException.forbidden("Only an administrator may revoke another user's elevation.");
             }
-            if (!settings(context).allowElevation()) {
-                throw new ApiException(403, "ELEVATION_DISABLED",
-                        "Break-glass elevation is disabled in the AEM Job Manager configuration.");
-            }
+            // Revoking an existing grant must stay possible even after break-glass elevation has
+            // been disabled in configuration; only granting requires allowElevation.
             RequestGuard.requireWrite(request);
             boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "INTENT",
@@ -225,6 +237,7 @@ public class ElevationServlet extends ApiServlet {
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {
+            LOG.warn("Elevation revoke request failed", exception);
             writeError(response, exception instanceof ApiException api ? api
                     : new ApiException(500, "INTERNAL_ERROR", "The request failed."));
         }

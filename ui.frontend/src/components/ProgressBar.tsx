@@ -34,8 +34,9 @@ export function ProgressBar({
 }>) {
   const terminal = state === 'SUCCEEDED' || state === 'FAILED' || state === 'STOPPED';
   const determinate = steps > 0;
-  const value = determinate
-    ? Math.max(0, Math.min(100, Math.round(percent ?? (step / steps) * 100)))
+  const rawPercent = percent ?? (step / steps) * 100;
+  const value = determinate && Number.isFinite(rawPercent)
+    ? Math.max(0, Math.min(100, Math.round(rawPercent)))
     : undefined;
   const accessibleLabel = label ?? `${stateLabel(state)} job progress`;
 

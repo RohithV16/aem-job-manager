@@ -9,6 +9,5 @@
     <filter root="/apps/aem-job-manager/components"/>
     <filter root="/apps/aem-job-manager/content"/>
     <!-- Add the Jobs link without deleting the existing General tools entries. -->
-    <filter root="/apps/cq/core/content/nav/tools/general" mode="update_properties"/>
     <filter root="/apps/cq/core/content/nav/tools/general/aem-job-manager"/>
 </workspaceFilter>

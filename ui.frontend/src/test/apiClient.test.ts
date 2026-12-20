@@ -602,6 +602,66 @@ describe('request ids', () => {
     expect(api.newRequestId()).not.toBe(id);
   });
 
+  it('uses getRandomValues when randomUUID is unavailable', async () => {
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array) => {
+        bytes.fill(0xab);
+        return bytes;
+      },
+    });
+    const api = await loadClient();
+    const id = api.newRequestId();
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+});
+
+describe('CSV downloads', () => {
+  function csvResponse(blob = new Blob(['a,b\n']), ok = true, status = 200) {
+    return {
+      ok, status, statusText: ok ? 'OK' : 'Forbidden',
+      headers: { get: (name: string) => name.toLowerCase() === 'content-type' ? 'text/csv; charset=utf-8' : null },
+      blob: async () => blob,
+      json: async () => ({ error: { message: 'Not allowed' } }),
+    };
+  }
+
+  it('downloads through fetch and clicks a temporary anchor', async () => {
+    const api = await loadClient();
+    fetchMock.mockResolvedValueOnce(csvResponse());
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const createObjectURL = vi.fn(() => 'blob:test');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL });
+    try {
+      await api.downloadCsv('/api/list.csv', 'jobs.csv');
+      expect(fetchMock).toHaveBeenCalledWith('/api/list.csv', { credentials: 'same-origin' });
+      expect(createObjectURL).toHaveBeenCalled();
+      expect(click).toHaveBeenCalled();
+    } finally {
+      click.mockRestore();
+    }
+  });
+
+  it('reports a JSON error message from a failed export', async () => {
+    const api = await loadClient();
+    fetchMock.mockResolvedValueOnce({
+      ok: false, status: 403, statusText: 'Forbidden',
+      headers: { get: () => 'application/json' },
+      json: async () => ({ error: { message: 'Not allowed' } }),
+    });
+    await expect(api.downloadCsv('/api/list.csv', 'jobs.csv')).rejects.toThrow('Not allowed');
+  });
+
+  it('rejects a successful response that is not CSV', async () => {
+    const api = await loadClient();
+    fetchMock.mockResolvedValueOnce({
+      ok: true, status: 200, statusText: 'OK',
+      headers: { get: () => 'text/html' },
+      blob: async () => new Blob(['<html>login</html>']),
+    });
+    await expect(api.downloadCsv('/api/list.csv', 'jobs.csv')).rejects.toThrow(/session may have expired/);
+  });
 });
 
 describe('mock mode', () => {

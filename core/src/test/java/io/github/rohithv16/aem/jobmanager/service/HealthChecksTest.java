@@ -101,10 +101,6 @@ class HealthChecksTest {
         ReadinessService readiness = mock(ReadinessService.class);
         when(readiness.report(any())).thenThrow(new IllegalStateException("no resolver"));
         inject(check, "readiness", readiness);
-        JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.readSubservice()).thenReturn("read");
-        inject(check, "settings", settings);
-        inject(check, "resolverFactory", mock(ResourceResolverFactory.class));
 
         Result result = check.execute();
 
@@ -113,22 +109,15 @@ class HealthChecksTest {
     }
 
     @Test
-    void theReadinessCheckOpensItsResolverThroughTheReadSubservice() throws Exception {
+    void theReadinessCheckDelegatesToTheReadinessServiceWithNoCallerResolver() throws Exception {
         ReadinessHealthCheck check = new ReadinessHealthCheckImpl();
         ReadinessService readiness = mock(ReadinessService.class);
         when(readiness.report(any())).thenReturn(new ReadinessService.Report("PASS", 0, 0, 0,
                 "2026-12-11T00:00:00Z", List.of()));
-        JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.readSubservice()).thenReturn("read");
-        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
-        ResourceResolver resolver = mock(ResourceResolver.class);
-        when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
         inject(check, "readiness", readiness);
-        inject(check, "settings", settings);
-        inject(check, "resolverFactory", factory);
 
         assertEquals(Result.Status.OK, check.execute().getStatus());
-        verify(resolver).close();
+        verify(readiness).report(null);
     }
 
     // --- fixtures -------------------------------------------------------------------------------
@@ -146,14 +135,7 @@ class HealthChecksTest {
         ReadinessHealthCheck check = new ReadinessHealthCheckImpl();
         ReadinessService readiness = mock(ReadinessService.class);
         when(readiness.report(any())).thenReturn(report);
-        JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.readSubservice()).thenReturn("read");
-        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
-        ResourceResolver resolver = mock(ResourceResolver.class);
-        when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
         inject(check, "readiness", readiness);
-        inject(check, "settings", settings);
-        inject(check, "resolverFactory", factory);
         return check;
     }
 

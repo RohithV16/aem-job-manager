@@ -180,7 +180,16 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         if (!claimed) {
             return new ClaimOutcome(false, replayOrRefuse(requestId, fingerprint, topic));
         }
-        Set<String> alreadyApplied = requestStore.applied(requestId);
+        Set<String> alreadyApplied;
+        try {
+            alreadyApplied = requestStore.applied(requestId);
+        } catch (RuntimeException exception) {
+            LOG.warn("Trigger request store unavailable while reading applied markers for {}", requestId,
+                    exception);
+            requestStore.markIncomplete(requestId);
+            throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                    "The request progress could not be read, so no job was triggered.");
+        }
         if (!alreadyApplied.isEmpty()) {
             // An earlier attempt created the job but died before storing the result: the
             // marker is the created job id, and re-creating would fire the work twice.

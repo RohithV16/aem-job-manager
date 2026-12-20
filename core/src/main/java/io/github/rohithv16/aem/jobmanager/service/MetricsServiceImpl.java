@@ -59,9 +59,11 @@ public class MetricsServiceImpl implements MetricsService {
 
     private final AtomicLong lastWrite = new AtomicLong();
     private final AtomicLong lastPurge = new AtomicLong();
-    private volatile List<Map<String, Object>> historyCache = List.of();
-    private volatile long historyCacheAt = Long.MIN_VALUE;
-    private volatile int historyCacheHours = -1;
+
+    private record HistoryCache(int hours, long at, List<Map<String, Object>> rows) {
+    }
+
+    private volatile HistoryCache historyCache;
 
     @Override
     public SnapshotOutcome recordIfDue(Statistics statistics, Iterable<TopicStatistics> topicStatistics,
@@ -108,13 +110,22 @@ public class MetricsServiceImpl implements MetricsService {
             properties.put(KEY_PROCESSED, statistics.getNumberOfProcessedJobs());
             properties.put("topics", Json.MAPPER.writeValueAsString(topicCounts(topicStatistics)));
             resolver.create(base, bucket, properties);
-            // Purge first: the deletes have to be covered by the commit below, otherwise closing
-            // the resolver discards them and retention never runs.
-            purgeIfDue(resolver, now);
             resolver.commit();
-            historyCacheAt = Long.MIN_VALUE;
+            historyCache = null;
             consoleMetrics.increment(ConsoleMetrics.Named.METRICS_WRITE_OK);
             consoleMetrics.snapshotWritten(true, now);
+            // Retention runs in its own transaction after the snapshot is durable so a purge
+            // failure cannot lose the snapshot and cannot suppress retries for 24 hours.
+            try {
+                purgeIfDue(resolver, now);
+            } catch (Exception purgeException) {
+                LOG.warn("Unable to purge expired metrics snapshots", purgeException);
+                try {
+                    resolver.revert();
+                } catch (RuntimeException ignored) {
+                    // Snapshot was already committed; the purge will retry on the next interval.
+                }
+            }
             return SnapshotOutcome.WRITTEN;
         } catch (Exception exception) {
             // Once per interval at most, and a silently empty trend chart is much harder to debug
@@ -134,9 +145,10 @@ public class MetricsServiceImpl implements MetricsService {
         int bounded = Math.clamp(hours, 1, Math.max(1, settings.metricsRetentionHours()));
         long cacheNow = now();
         long ttl = Math.max(1_000L, Math.max(1, settings.metricsIntervalSeconds()) * 1000L);
-        if (historyCacheHours == bounded && historyCacheAt != Long.MIN_VALUE
-                && cacheNow >= historyCacheAt && cacheNow - historyCacheAt < ttl) {
-            return historyCache;
+        HistoryCache cached = historyCache;
+        if (cached != null && cached.hours() == bounded
+                && cacheNow >= cached.at() && cacheNow - cached.at() < ttl) {
+            return cached.rows();
         }
         // Use the same clock seam as the writer: a fixed test clock must not age out its own
         // buckets just because the wall clock moved past them.
@@ -179,9 +191,7 @@ public class MetricsServiceImpl implements MetricsService {
             }
             rows.sort(Comparator.comparingLong(row -> (Long) row.get("t")));
             List<Map<String, Object>> result = List.copyOf(rows);
-            historyCache = result;
-            historyCacheAt = cacheNow;
-            historyCacheHours = bounded;
+            historyCache = new HistoryCache(bounded, cacheNow, result);
             return result;
         } catch (Exception exception) {
             LOG.debug("Unable to read metrics history", exception);
@@ -224,7 +234,7 @@ public class MetricsServiceImpl implements MetricsService {
     private void purgeIfDue(ResourceResolver resolver, long now) throws PersistenceException {
         long day = 24 * 3600_000L;
         long previous = lastPurge.get();
-        if (now - previous < day || !lastPurge.compareAndSet(previous, now)) {
+        if (now - previous < day) {
             return;
         }
         long cutoff = now - settings.metricsRetentionHours() * 3600_000L;
@@ -244,12 +254,22 @@ public class MetricsServiceImpl implements MetricsService {
                 stale.add(child.getPath());
             }
         }
+        int pending = 0;
         for (String path : stale) {
             Resource child = resolver.getResource(path);
             if (child != null) {
                 resolver.delete(child);
+                pending++;
+                if (pending >= 200) {
+                    resolver.commit();
+                    pending = 0;
+                }
             }
         }
+        if (pending > 0) {
+            resolver.commit();
+        }
+        lastPurge.set(now);
     }
 
     private Resource ensurePath(ResourceResolver resolver, String path) throws PersistenceException {

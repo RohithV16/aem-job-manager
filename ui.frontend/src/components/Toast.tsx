@@ -114,6 +114,11 @@ function Toast({
     return () => window.clearTimeout(timer);
   }, [leaving]);
 
+  // A tone upgrade (same toast, longer TTL) restarts the clock with the longer budget.
+  useEffect(() => {
+    remaining.current = ttl;
+  }, [ttl]);
+
   useEffect(() => {
     if (paused || leaving) return undefined;
     startedAt.current = Date.now();
@@ -122,12 +127,7 @@ function Toast({
       window.clearTimeout(timer);
       remaining.current = Math.max(0, remaining.current - (Date.now() - startedAt.current));
     };
-  }, [paused, leaving, requestDismiss]);
-
-  // A tone upgrade (same toast, longer TTL) restarts the clock with the longer budget.
-  useEffect(() => {
-    remaining.current = ttl;
-  }, [ttl]);
+  }, [paused, leaving, requestDismiss, ttl]);
 
   const content = (
     <>
@@ -137,7 +137,7 @@ function Toast({
         {toast.detail ? <span>{toast.detail}</span> : null}
       </div>
       <button type="button" className="ajm-icon-button" aria-label={`Dismiss: ${toast.title}`} onClick={requestDismiss}>
-        <X size={15} />
+        <X size={15} aria-hidden="true" />
       </button>
     </>
   );

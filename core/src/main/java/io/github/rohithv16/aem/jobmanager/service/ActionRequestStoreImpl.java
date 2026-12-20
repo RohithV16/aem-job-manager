@@ -126,13 +126,12 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                         || (!stale && !STATUS_INCOMPLETE.equals(status))) {
                     return false;
                 }
-                // Recover in place: keep the applied markers, restart the clock. A different
-                // fingerprint means the id was reused for another batch, so its markers belong to
-                // a different set of jobs: drop the node and start a clean claim instead.
+                // Recover in place: keep the applied markers and restart the clock. A different
+                // fingerprint means the id was reused for another batch: refuse instead of
+                // deleting the old record and silently running the new batch.
                 String stored = properties.get(KEY_FINGERPRINT, String.class);
                 if (stored != null && !stored.equals(fingerprint)) {
-                    resolver.delete(existing);
-                    resolver.commit();
+                    return false;
                 } else {
                     Map<String, Object> reclaim = new LinkedHashMap<>();
                     reclaim.put(KEY_STATUS, STATUS_IN_PROGRESS);
@@ -341,14 +340,20 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 }
             }
             int removed = 0;
+            int pending = 0;
             for (String path : expired) {
                 Resource child = resolver.getResource(path);
                 if (child != null) {
                     resolver.delete(child);
                     removed++;
+                    pending++;
+                    if (pending >= 200) {
+                        resolver.commit();
+                        pending = 0;
+                    }
                 }
             }
-            if (removed > 0) {
+            if (pending > 0) {
                 resolver.commit();
             }
             return removed;

@@ -43,43 +43,43 @@ public class RequestRetentionTask implements Runnable {
     @Override
     public void run() {
         int requestHours;
-        int auditDays;
         try {
             requestHours = settings.requestRetentionHours();
-            auditDays = settings.auditRetentionDays();
         } catch (RuntimeException exception) {
             LOG.warn("Retention skipped: settings could not be read", exception);
             return;
         }
-        // Fail closed: if the write-ahead intent cannot be recorded, delete nothing. The same rule
-        // applies to audited purges performed through the API.
-        boolean intent;
-        try {
-            java.util.Map<String, String> metadata = new java.util.LinkedHashMap<>();
-            metadata.put("requestRetentionHours", Integer.toString(requestHours));
-            metadata.put("auditRetentionDays", Integer.toString(auditDays));
-            intent = audit != null && audit.append(new AuditEvent("RETENTION", "retention-task",
-                    "system", null, null, "INTENT",
-                    "Retention requested for idempotency records older than " + requestHours
-                            + " hour(s).",
-                    null, null, 0L, metadata, System.currentTimeMillis()));
-        } catch (RuntimeException exception) {
-            LOG.warn("Retention intent audit failed", exception);
-            intent = false;
-        }
-        if (!intent) {
-            LOG.warn("Retention skipped: the INTENT audit record could not be written");
-            return;
-        }
+        long started = System.currentTimeMillis();
         try {
             long maxAgeMillis = requestHours * 3_600_000L;
             int removed = store.purgeOlderThan(maxAgeMillis);
             if (removed > 0) {
                 LOG.info("Idempotency retention removed {} record(s) older than {} hour(s)",
                         removed, requestHours);
+                auditOutcome("OK", "Removed " + removed + " idempotency record(s) older than "
+                        + requestHours + " hour(s).", requestHours, removed, started);
             }
         } catch (RuntimeException exception) {
             LOG.warn("Idempotency retention failed", exception);
+            auditOutcome("ERROR", "Idempotency retention failed: "
+                    + exception.getClass().getSimpleName(), requestHours, 0, started);
+        }
+    }
+
+    private void auditOutcome(String outcome, String message, int requestHours, int removed,
+                              long started) {
+        if (audit == null) {
+            return;
+        }
+        try {
+            java.util.Map<String, String> metadata = new java.util.LinkedHashMap<>();
+            metadata.put("requestRetentionHours", Integer.toString(requestHours));
+            metadata.put("removed", Integer.toString(removed));
+            audit.append(new AuditEvent("RETENTION", "retention-task", "system", null, null,
+                    outcome, message, null, null, System.currentTimeMillis() - started, metadata,
+                    System.currentTimeMillis()));
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to write retention outcome audit record", exception);
         }
     }
 }

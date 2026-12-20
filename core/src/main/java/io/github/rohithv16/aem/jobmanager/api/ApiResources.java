@@ -34,6 +34,10 @@ public final class ApiResources {
     public static final String VIEWS = BASE + "/views";
     /** Trigger dashboard: GET reads a template job's display payload, POST creates a job now. */
     public static final String TRIGGER = BASE + "/trigger";
+    /** The jobs list exporter resource type. */
+    public static final String LIST = BASE + "/list";
+    /** The job detail exporter resource type. */
+    public static final String DETAIL = BASE + "/detail";
 
     private ApiResources() {
     }

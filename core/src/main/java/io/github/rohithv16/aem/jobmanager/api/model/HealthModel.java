@@ -40,6 +40,8 @@ import java.util.Map;
 )
 public class HealthModel {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(HealthModel.class);
     private static final String DEGRADED_VALUE = "DEGRADED";
     private static final String STATUS_KEY = "status";
 
@@ -138,6 +140,7 @@ public class HealthModel {
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
+            LOG.error("Health check could not be completed", exception);
             fail(500, "INTERNAL_ERROR", "The health check could not be completed.");
         }
     }
@@ -165,6 +168,9 @@ public class HealthModel {
 
     private static String monitorReason(boolean consoleFailed, boolean consoleWarned,
                                         boolean consoleUnknown, boolean available) {
+        if (!available) {
+            return "no JobManager service";
+        }
         if (consoleFailed) {
             return "console health FAIL";
         }
@@ -174,10 +180,7 @@ public class HealthModel {
         if (consoleUnknown) {
             return "console health UNKNOWN (the console cannot decide)";
         }
-        if (available) {
-            return "all console checks passed";
-        }
-        return "no JobManager service";
+        return "all console checks passed";
     }
 
     /** 503 only when the endpoint is genuinely not serviceable; WARN and UNKNOWN stay 200. */

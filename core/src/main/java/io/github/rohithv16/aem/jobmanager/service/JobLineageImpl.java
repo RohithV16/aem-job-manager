@@ -102,6 +102,10 @@ public class JobLineageImpl implements JobLineage {
             if (candidates == null) {
                 return null;
             }
+            if (candidates.size() >= SCAN) {
+                LOG.warn("Clone lookup for {} stopped at the {}-job scan cap on {}; a clone older "
+                        + "than the cap may not be found", job.getId(), SCAN, type);
+            }
             for (Job candidate : candidates) {
                 if (candidate == null || candidate.getId() == null) {
                     continue;

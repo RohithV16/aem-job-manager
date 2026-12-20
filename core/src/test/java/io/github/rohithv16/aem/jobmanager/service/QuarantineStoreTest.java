@@ -638,7 +638,7 @@ class QuarantineStoreTest {
         JobDtos.RedriveResponse refused = service.redrive(redactedId, "admin", "req-reuse");
 
         assertEquals("REFUSED", refused.outcome());
-        assertNull(resolver.getResource("/var/aem-job-manager/requests/req-reuse"),
+        assertNull(resolver.getResource("/var/aem-job-manager/redrive-requests/req-reuse"),
                 "a refusal must not claim the idempotency key");
 
         stubCreateJob("com/acme/import", "job-2");
@@ -664,7 +664,7 @@ class QuarantineStoreTest {
                 .thenReturn(builder);
 
         assertEquals("ERROR", service.redrive(id, "admin", "req-retry").outcome());
-        assertNull(resolver.getResource("/var/aem-job-manager/requests/req-retry"));
+        assertNull(resolver.getResource("/var/aem-job-manager/redrive-requests/req-retry"));
         JobDtos.RedriveResponse retried = service.redrive(id, "admin", "req-retry");
 
         assertEquals("REDRIVEN", retried.outcome());
@@ -675,7 +675,7 @@ class QuarantineStoreTest {
     void aStaleInProgressClaimIsReclaimedAndCompleted() {
         service.capture(failedJob("instance_1", "com/acme/import", "boom"));
         String id = recordId(records());
-        context.create().resource("/var/aem-job-manager/requests/req-stale",
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-stale",
                 "status", "IN_PROGRESS", "quarantineId", id,
                 "created", Date.from(Instant.now().minusSeconds(300)));
         stubCreateJob("com/acme/import", "job-2");
@@ -683,7 +683,7 @@ class QuarantineStoreTest {
         JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-stale");
 
         assertEquals("REDRIVEN", response.outcome());
-        Resource claim = resolver.getResource("/var/aem-job-manager/requests/req-stale");
+        Resource claim = resolver.getResource("/var/aem-job-manager/redrive-requests/req-stale");
         assertNotNull(claim);
         assertEquals("COMPLETED", claim.getValueMap().get("status", String.class));
         assertEquals("job-2", claim.getValueMap().get("jobId", String.class));
@@ -693,7 +693,7 @@ class QuarantineStoreTest {
     void anActiveInProgressClaimRefusesWithoutCreatingAJob() {
         service.capture(failedJob("instance_1", "com/acme/import", "boom"));
         String id = recordId(records());
-        context.create().resource("/var/aem-job-manager/requests/req-active",
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-active",
                 "status", "IN_PROGRESS", "quarantineId", id, "created", new Date());
 
         JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-active");
@@ -706,7 +706,7 @@ class QuarantineStoreTest {
     void aClaimForADifferentQuarantineIdIsNotOverwritten() {
         service.capture(failedJob("instance_1", "com/acme/import", "boom"));
         String id = recordId(records());
-        context.create().resource("/var/aem-job-manager/requests/req-other",
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-other",
                 "status", "IN_PROGRESS", "quarantineId", "abcdef012345/other",
                 "created", Date.from(Instant.now().minusSeconds(300)));
 
@@ -991,7 +991,7 @@ class QuarantineStoreTest {
         stubCreateJob("com/acme/import", "job-2");
         service.capture(failedJob("instance_1", "com/acme/import", "boom"));
         String id = recordId(records());
-        context.create().resource("/var/aem-job-manager/requests/req-2", "quarantineId", id);
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-2", "quarantineId", id);
 
         JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-2");
 

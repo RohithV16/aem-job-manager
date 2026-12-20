@@ -48,6 +48,14 @@ public interface QuarantineService {
     JobDtos.RedriveResponse redrive(String id, String actor);
 
     /**
+     * Like {@link #redrive(String, String)}, with an optional caller-supplied idempotency key.
+     * Implementations that do not support keys keep the two-argument behaviour.
+     */
+    default JobDtos.RedriveResponse redrive(String id, String actor, String requestId) {
+        return redrive(id, actor);
+    }
+
+    /**
      * F7.3: blanks the free text of one quarantine record and returns what changed plus the
      * irreversibility caveat (versioning / backups). The stored copy is overwritten in place.
      */

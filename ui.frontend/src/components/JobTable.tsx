@@ -667,12 +667,23 @@ export const JobTable = memo(function JobTable({
   const prevIds = useRef<Set<string> | null>(null);
   /** Last rendered geometry per row, so a departing row can fade where it stood. */
   const geometry = useRef<Map<string, { start: number; height: number }>>(new Map());
-  const timers = useRef<number[]>([]);
+  const timers = useRef<Set<number>>(new Set());
+  const copyTimer = useRef<number | null>(null);
 
   useEffect(() => () => {
     timers.current.forEach((timer) => window.clearTimeout(timer));
-    timers.current = [];
+    timers.current.clear();
+    copyTimer.current = null;
   }, []);
+
+  const after = (delay: number, run: () => void) => {
+    let id = 0;
+    id = window.setTimeout(() => {
+      timers.current.delete(id);
+      run();
+    }, delay);
+    timers.current.add(id);
+  };
 
   useEffect(() => {
     const states = stateMap(jobs);
@@ -710,17 +721,17 @@ export const JobTable = memo(function JobTable({
 
     if (appeared.size) {
       setEntering(appeared);
-      timers.current.push(window.setTimeout(() => setEntering(new Set()), ENTER_MS));
+      after(ENTER_MS, () => setEntering(new Set()));
     }
     if (changed.size) {
       // `diffRowMarks` has already dropped a batch above PULSE_CAP: fifty rows changing at once
       // is a batch transition, and the live region announces it once instead of strobing.
       setPulsing(changed);
-      timers.current.push(window.setTimeout(() => setPulsing(new Map()), STATE_PULSE_MS));
+      after(STATE_PULSE_MS, () => setPulsing(new Map()));
     }
     if (departed.length) {
       setGhosts(departed.slice(0, GHOST_CAP));
-      timers.current.push(window.setTimeout(() => setGhosts([]), EXIT_MS));
+      after(EXIT_MS, () => setGhosts([]));
     }
     // `jobs` is a fresh array on every poll; the diff above is what makes that harmless.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -920,7 +931,20 @@ export const JobTable = memo(function JobTable({
     void copyText(id).then((ok) => {
       if (ok) {
         setCopiedId(id);
-        timers.current.push(window.setTimeout(() => setCopiedId(null), 1600));
+        if (copyTimer.current !== null) {
+          window.clearTimeout(copyTimer.current);
+          timers.current.delete(copyTimer.current);
+        }
+        let timer = 0;
+        timer = window.setTimeout(() => {
+          timers.current.delete(timer);
+          if (copyTimer.current === timer) {
+            copyTimer.current = null;
+            setCopiedId(null);
+          }
+        }, 1600);
+        copyTimer.current = timer;
+        timers.current.add(timer);
       }
     });
   };

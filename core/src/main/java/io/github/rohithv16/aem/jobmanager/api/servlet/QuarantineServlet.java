@@ -239,10 +239,11 @@ public class QuarantineServlet extends ApiServlet {
     }
 
     private JobDtos.RedriveResponse runRedrive(String id, String actor, String requestId) {
-        return quarantine
-                instanceof io.github.rohithv16.aem.jobmanager.service.QuarantineServiceImpl impl
-                ? impl.redrive(id, actor, requestId)
-                : quarantine.redrive(id, actor);
+        if (requestId == null) {
+            return quarantine.redrive(id, actor);
+        }
+        JobDtos.RedriveResponse response = quarantine.redrive(id, actor, requestId);
+        return response != null ? response : quarantine.redrive(id, actor);
     }
 
     private static Map<String, String> outcomeMetadata(JobDtos.QuarantineRecord entry,

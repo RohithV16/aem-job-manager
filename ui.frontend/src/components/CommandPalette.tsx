@@ -122,6 +122,7 @@ export function CommandPalette({
     [commands, mergedJobs, onOpenJob],
   );
   const ranked = useMemo(() => rankEntries(entries, query, 14), [entries, query]);
+  const safeActive = Math.min(active, Math.max(0, ranked.length - 1));
 
   // Opening remembers where focus came from; closing puts it back. Escape must never
   // leave a keyboard user on `<body>`.
@@ -139,6 +140,10 @@ export function CommandPalette({
   useEffect(() => {
     setActive(0);
   }, [query]);
+
+  useEffect(() => {
+    setActive((current) => Math.min(current, Math.max(0, ranked.length - 1)));
+  }, [ranked.length]);
 
   // Escape, ⌘K/Ctrl-K and Tab belong to the dialog, not only to the text field: a click on the
   // footer or backdrop must not leave the modal without its keyboard exit.
@@ -172,7 +177,7 @@ export function CommandPalette({
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      runEntry(ranked[active]?.entry);
+      runEntry(ranked[safeActive]?.entry);
       return;
     }
     const next = nextOptionIndex(event.key, active, ranked.length);
@@ -216,7 +221,7 @@ export function CommandPalette({
             aria-expanded="true"
             aria-controls="ajm-palette-listbox"
             aria-autocomplete="list"
-            aria-activedescendant={activeOptionId(ranked, active)}
+            aria-activedescendant={activeOptionId(ranked, safeActive)}
             aria-label="Search commands and jobs"
             placeholder="Jump to a job, a view or a command…"
             value={query}
@@ -233,8 +238,8 @@ export function CommandPalette({
               key={row.entry.id}
               id={`ajm-palette-option-${index}`}
               role="option"
-              aria-selected={index === active}
-              className={`ajm-palette__option${index === active ? ' is-active' : ''}`}
+              aria-selected={index === safeActive}
+              className={`ajm-palette__option${index === safeActive ? ' is-active' : ''}`}
               onMouseEnter={() => setActive(index)}
               onMouseDown={(event) => {
                 event.preventDefault();

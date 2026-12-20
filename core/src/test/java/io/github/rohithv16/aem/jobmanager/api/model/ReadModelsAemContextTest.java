@@ -343,6 +343,8 @@ class ReadModelsAemContextTest {
     void aConsoleFailMakesTheHealthModelDegradedAndTheBodySayWhy() {
         when(health.report()).thenReturn(new ConsoleHealthService.Report("FAIL", 1, 0, 0,
                 "2026-12-11T00:00:00Z", List.of()));
+        context.registerService(org.apache.sling.event.jobs.JobManager.class,
+                mock(org.apache.sling.event.jobs.JobManager.class));
         MockSlingHttpServletRequest request = request(ApiResources.HEALTH, Map.of());
 
         HealthModel model = request.adaptTo(HealthModel.class);

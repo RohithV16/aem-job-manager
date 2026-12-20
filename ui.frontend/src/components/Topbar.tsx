@@ -191,7 +191,12 @@ function WritesStatus({ meta, remainingMinutes, elevationBusy, onEnableWrites, o
     );
   }
   return (
-    <span className="ajm-writes" title="This instance cannot write: every action is refused">
+    <span
+      className="ajm-writes"
+      title={meta.capabilities.writable
+        ? 'Writes are enabled on this instance'
+        : 'This instance cannot write: every action is refused'}
+    >
       {meta.capabilities.writable ? 'Writes are on' : 'Writes are off (read-only mode)'}
     </span>
   );
@@ -302,7 +307,8 @@ export function Topbar({
 }>) {  // Subscribed here, not passed from App: the refresh state changes on every poll.
   const { refreshing, lastUpdated } = useStatus();
 
-  const expiresAt = meta.elevation?.expiresAt ? new Date(meta.elevation.expiresAt).getTime() : null;
+  const rawExpiresAt = meta.elevation?.expiresAt ? new Date(meta.elevation.expiresAt).getTime() : null;
+  const expiresAt = rawExpiresAt !== null && Number.isFinite(rawExpiresAt) ? rawExpiresAt : null;
   const remainingMinutes = expiresAt === null ? null : Math.max(0, Math.ceil((expiresAt - Date.now()) / 60_000));
   const initials = meta.user.id.slice(0, 2).toUpperCase();
   const effectiveUser = meta.impersonation?.effectiveUser ?? meta.user.id;

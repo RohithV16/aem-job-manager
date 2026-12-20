@@ -1,8 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
-import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
-import org.apache.sling.api.resource.ResourceResolver;
-import org.apache.sling.api.resource.ResourceResolverFactory;
 import org.apache.sling.hc.api.HealthCheck;
 import org.apache.sling.hc.api.Result;
 import org.osgi.service.component.annotations.Component;
@@ -26,16 +23,10 @@ public class ReadinessHealthCheckImpl implements ReadinessHealthCheck {
     @Reference
     private ReadinessService readiness;
 
-    @Reference
-    private JobManagerSettings settings;
-
-    @Reference
-    private ResourceResolverFactory resolverFactory;
-
     @Override
     public Result execute() {
-        try (ResourceResolver resolver = ServiceResolvers.open(resolverFactory, settings.readSubservice())) {
-            ReadinessService.Report report = readiness.report(resolver);
+        try {
+            ReadinessService.Report report = readiness.report(null);
             List<String> rows = new ArrayList<>();
             for (ReadinessService.Check check : report.checks()) {
                 if ("FAIL".equals(check.status()) || "WARN".equals(check.status())) {

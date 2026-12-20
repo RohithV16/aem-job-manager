@@ -93,7 +93,18 @@ public class AuditServiceImpl implements AuditService {
         }
         event = withEnvironment(event);
         AuditSinkService fanout = sinks;
-        boolean jcrEnabled = fanout == null || fanout.jcrEnabled();
+        boolean jcrEnabled;
+        if (fanout != null) {
+            jcrEnabled = fanout.jcrEnabled();
+        } else {
+            // The dispatcher can be unbound dynamically while JCR is still configured. In a
+            // sink-only deployment an unbound dispatcher must not flip the write path back to JCR.
+            try {
+                jcrEnabled = settings.auditSinks().contains(AuditSinkService.JCR_SINK_ID);
+            } catch (RuntimeException exception) {
+                jcrEnabled = true;
+            }
+        }
         SinkRecord sinkRecord = SinkRecord.of(event, tier(event));
         if (!jcrEnabled) {
             // Sink-only deployment: the sink acknowledgement is the only record there is.
@@ -243,8 +254,7 @@ public class AuditServiceImpl implements AuditService {
             return found;
         }
         for (Resource child : bucket.getChildren()) {
-            if (normalized.requestId() == null
-                    && !matchesRaw(child.getValueMap(), normalized)) {
+            if (!matchesRaw(child.getValueMap(), normalized)) {
                 continue;
             }
             JobDtos.AuditRecord entry = map(child);
@@ -269,6 +279,10 @@ public class AuditServiceImpl implements AuditService {
             }
         }
         if (query.jobId() != null && !query.jobId().equals(text(values, "jobId", null))) {
+            return false;
+        }
+        if (query.requestId() != null
+                && !query.requestId().equals(text(values, "requestId", null))) {
             return false;
         }
         return query.outcome() == null
@@ -301,7 +315,8 @@ public class AuditServiceImpl implements AuditService {
             pruneEmptyParents(resolver, base);
             resolver.commit();
             LOG.info("Audit retention removed {} day bucket(s) / {} record(s) older than {}; {} "
-                    + "bucket(s) failed", counts.deleted, counts.records, cutoff, counts.failed);
+                    + "bucket(s) failed; requested by {}", counts.deleted, counts.records, cutoff,
+                    counts.failed, actor == null ? "unknown" : actor);
             return new JobDtos.PurgeOutcome(counts.deleted, counts.records, counts.failed);
         } catch (AuditUnavailableException exception) {
             resolver.revert();
@@ -459,7 +474,8 @@ public class AuditServiceImpl implements AuditService {
     public long count() {
         ResourceResolver resolver = auditResolver();
         if (resolver == null) {
-            return 0;
+            throw new AuditUnavailableException(
+                    "The audit trail is unavailable, so the audit record count could not be read.");
         }
         long count = 0;
         try {

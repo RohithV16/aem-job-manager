@@ -649,6 +649,22 @@ class JobTriggerServiceImplTest {
     }
 
     @Test
+    void aFailureReadingAppliedMarkersIs503AndKeepsTheClaimIncomplete() {
+        stubCreate("job-unused");
+        String requestId = "00000000-0000-4000-8000-000000000005";
+        when(requestStore.applied(requestId)).thenThrow(new IllegalStateException("read failed"));
+
+        JobTriggerService.TriggerCommand trigger = command(
+                "com/acme/import", Map.of(), List.of(), null, "r", requestId, unrestricted());
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
+
+        assertEquals(503, error.status());
+        assertEquals("REQUEST_STORE_UNAVAILABLE", error.code());
+        verify(requestStore).markIncomplete(requestId);
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
     void aReclaimWithAnAlreadyAppliedMarkerReturnsThatJobWithoutCreatingAnother() {
         String requestId = "00000000-0000-4000-8000-000000000006";
         when(requestStore.applied(requestId)).thenReturn(Set.of("recovered-job"));

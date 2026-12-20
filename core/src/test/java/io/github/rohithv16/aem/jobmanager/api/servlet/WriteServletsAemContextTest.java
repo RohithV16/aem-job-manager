@@ -531,6 +531,18 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void elevationMinutesMustBeAnIntegralNumberWithinIntRange() throws Exception {
+        ElevationServlet servlet = inject(new ElevationServlet());
+        for (String minutes : List.of("\"30\"", "1.5", "99999999999999999999", "true")) {
+            var response = invoke(servlet, "POST", Map.of(), "application/json",
+                    "{\"reason\":\"incident\",\"minutes\":" + minutes + "}",
+                    Map.of("CSRF-Token", "token"));
+            assertEquals(400, response.getStatus(), minutes);
+            assertEquals("BAD_REQUEST", errorCode(response), minutes);
+        }
+    }
+
+    @Test
     void aTicketThatDoesNotMatchTheConfiguredPatternIsA400() throws Exception {
         when(elevation.grant(any(), any(), any(), any(Integer.class).intValue()))
                 .thenThrow(new IllegalArgumentException("TICKET_INVALID"));
@@ -569,16 +581,15 @@ class WriteServletsAemContextTest {
     }
 
     @Test
-    void revocationIsRefusedWhenBreakGlassIsDisabled() throws Exception {
+    void revocationStillWorksWhenBreakGlassIsDisabled() throws Exception {
         when(settings.allowElevation()).thenReturn(false);
         ElevationServlet servlet = inject(new ElevationServlet());
 
         var response = invoke(servlet, "DELETE", Map.of(), null, null,
                 Map.of("CSRF-Token", "token"));
 
-        assertEquals(403, response.getStatus());
-        assertEquals("ELEVATION_DISABLED", errorCode(response));
-        verify(elevation, never()).revoke(any());
+        assertEquals(200, response.getStatus());
+        verify(elevation).revoke("admin");
     }
 
     @Test

@@ -230,6 +230,23 @@ class ConsoleHealthServiceReportTest {
     }
 
     @Test
+    void aReadinessWarnOrAllSkippedIsNotReportedAsPass() {
+        when(readiness.report(any())).thenReturn(new ReadinessService.Report("WARN", 0, 1, 0,
+                "2026-12-11T00:00:00Z", List.of(
+                ReadinessService.Check.warn("prefixes", "Topic prefixes", "unmatched", null))));
+        ConsoleHealthService.Row warn = row(service.report(), "readiness");
+        assertEquals("WARN", warn.status());
+        assertTrue(warn.detail().contains("warned"), warn.detail());
+
+        when(readiness.report(any())).thenReturn(new ReadinessService.Report("PASS", 0, 0, 2,
+                "2026-12-11T00:00:00Z", List.of(
+                ReadinessService.Check.skip("a", "A", "skipped"),
+                ReadinessService.Check.skip("b", "B", "skipped"))));
+        ConsoleHealthService.Row skipped = row(service.report(), "readiness");
+        assertEquals("UNKNOWN", skipped.status());
+    }
+
+    @Test
     void aReadinessDoctorThatThrowsIsUnknown() {
         when(readiness.report(any())).thenThrow(new IllegalStateException("no resolver"));
 

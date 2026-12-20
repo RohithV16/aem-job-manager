@@ -54,6 +54,9 @@ import java.util.Set;
 )
 public class JobApiExportModel {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(JobApiExportModel.class);
+
     public static final String RESOURCE_TYPE_LIST = "aem-job-manager/components/api/list";
     public static final String RESOURCE_TYPE_DETAIL = "aem-job-manager/components/api/detail";
 
@@ -84,8 +87,7 @@ public class JobApiExportModel {
             // place. Reading capabilities directly would skip those request-level guards.
             JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
             long started = System.currentTimeMillis();
-            boolean detail = RESOURCE_TYPE_DETAIL.equals(request.getResource().getResourceType())
-                    || request.getParameter("id") != null;
+            boolean detail = RESOURCE_TYPE_DETAIL.equals(request.getResource().getResourceType());
             Object result = detail
                     ? queryService.detail(request.getParameter("id"), capabilities)
                     : queryService.list(query(), capabilities);
@@ -96,6 +98,7 @@ public class JobApiExportModel {
             response.setStatus(exception.status());
             data = error(exception.code(), exception.getMessage());
         } catch (Exception exception) {
+            LOG.error("Jobs query failed", exception);
             response.setStatus(500);
             data = error("INTERNAL_ERROR", "The jobs query could not be completed.");
         }
@@ -112,6 +115,7 @@ public class JobApiExportModel {
         if (!settings.auditReadOperations()) {
             return;
         }
+        // (settings is used by recordRead and query defaults; keep a single injected reference.)
         try {
             if (detail) {
                 if (!(result instanceof JobDtos.Job job)) {
@@ -130,6 +134,7 @@ public class JobApiExportModel {
             }
         } catch (RuntimeException exception) {
             // A failed read-audit write must not break the read itself.
+            LOG.warn("Unable to record read audit event", exception);
         }
     }
 
@@ -182,7 +187,16 @@ public class JobApiExportModel {
 
     private boolean booleanParam(String name, boolean fallback) {
         String value = request.getParameter(name);
-        return value == null || value.isBlank() ? fallback : Boolean.parseBoolean(value);
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        if ("true".equalsIgnoreCase(value.trim())) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(value.trim())) {
+            return false;
+        }
+        throw ApiException.badRequest(name + " must be true or false.");
     }
 
     private Map<String, Object> error(String code, String message) {

@@ -54,12 +54,25 @@ const STATUS_ICON = {
  * The purpose is part of the link's text, so four links are four explained destinations rather than
  * four bare nouns an operator has to have memorised.
  */
+function safeToolHref(href: string | null | undefined): string | undefined {
+  if (!href) return undefined;
+  const trimmed = href.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function ToolLink({ toolKey, link }: Readonly<{ toolKey: string; link: TopologyLink }>) {
   const info = toolInfo(toolKey);
+  const href = safeToolHref(link.href);
   return (
     <li className="ajm-admin__tool" data-tool={toolKey}>
-      {link.enabled && link.href ? (
-        <a className="ajm-admin__tool-link" href={link.href} target="_blank" rel="noreferrer">
+      {link.enabled && href ? (
+        <a className="ajm-admin__tool-link" href={href} target="_blank" rel="noreferrer">
           <ExternalLink size={13} aria-hidden="true" />{' '}
           <strong className="ajm-admin__tool-name">{info.label}</strong>{' '}
           <span className="ajm-admin__tool-purpose">{info.purpose}</span>

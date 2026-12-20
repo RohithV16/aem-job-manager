@@ -110,7 +110,8 @@ export function slugViewId(name: string, taken: readonly string[] = []): string 
   const safeBase = /^\d/.test(base) ? `v-${base}` : base;
   if (!taken.includes(safeBase) && VIEW_ID_PATTERN.test(safeBase)) return safeBase;
   for (let suffix = 2; suffix < 100; suffix += 1) {
-    const candidate = trimDashes(`${safeBase.slice(0, 30)}-${suffix}`.slice(0, 32));
+    const tail = `-${suffix}`;
+    const candidate = trimDashes(`${safeBase.slice(0, 32 - tail.length)}${tail}`);
     if (!taken.includes(candidate) && VIEW_ID_PATTERN.test(candidate)) return candidate;
   }
   return trimDashes(`view-${Date.now().toString(36)}`.slice(0, 32));

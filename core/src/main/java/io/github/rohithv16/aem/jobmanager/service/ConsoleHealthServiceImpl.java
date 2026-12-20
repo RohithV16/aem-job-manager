@@ -303,9 +303,28 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
                         "Open About > Readiness for the named FAIL rows and their fixes.",
                         SCOPE_PLATFORM);
             }
+            if (report.warn() > 0) {
+                List<String> warned = new ArrayList<>();
+                for (ReadinessService.Check check : report.checks()) {
+                    if ("WARN".equals(check.status()) && warned.size() < 5) {
+                        warned.add(check.label());
+                    }
+                }
+                return new Row(READINESS_ID, READINESS_LABEL, "WARN",
+                        report.warn() + " readiness check(s) warned: " + String.join(", ", warned)
+                                + ". The console is serving, but a configured capability needs attention.",
+                        "Open About > Readiness for the named WARN rows and their fixes.",
+                        SCOPE_PLATFORM);
+            }
+            if (report.skip() > 0 && report.skip() == report.checks().size()) {
+                return new Row(READINESS_ID, READINESS_LABEL, STATUS_UNKNOWN,
+                        "Every readiness check was skipped, so readiness could not be verified.",
+                        "Inspect the readiness configuration and permissions.", SCOPE_PLATFORM);
+            }
             return new Row(READINESS_ID, READINESS_LABEL, "PASS",
-                    "All " + report.checks().size() + " readiness checks passed or skipped.", null,
-                    SCOPE_PLATFORM);
+                    "All " + report.checks().size() + " readiness checks passed"
+                            + (report.skip() > 0 ? " (" + report.skip() + " skipped)" : "") + ".",
+                    null, SCOPE_PLATFORM);
         } catch (RuntimeException exception) {
             LOG.debug("Readiness report unavailable for the health check", exception);
             return new Row(READINESS_ID, READINESS_LABEL, STATUS_UNKNOWN,

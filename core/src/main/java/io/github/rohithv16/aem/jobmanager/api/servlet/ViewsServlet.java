@@ -266,6 +266,8 @@ public class ViewsServlet extends ApiServlet {
     private String readOwner(String id) {
         try {
             return views.owner(id);
+        } catch (IllegalArgumentException exception) {
+            throw refused(exception);
         } catch (RuntimeException exception) {
             throw storeUnavailable("The shared view ownership could not be read.", exception);
         }

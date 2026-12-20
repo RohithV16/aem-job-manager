@@ -177,6 +177,12 @@ export function TriggerJobPage({
   const loadByTopic = useCallback(async (wantedTopic: string) => {
     const sequence = ++loadSequence.current;
     setPendingPrefillTopic(null);
+    // A failed topic change must never leave the previous topic's template attached to the new
+    // topic: clear the template state before awaiting the replacement.
+    setRows([]);
+    setLoadedTemplateId(null);
+    setRemovedKeys([]);
+    setTemplateOmitted(false);
     setTemplateBusy(true);
     try {
       const template = await fetchTriggerTemplateByTopic(wantedTopic);

@@ -65,6 +65,8 @@ import java.util.Set;
 )
 public class DiagnosticsModel {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(DiagnosticsModel.class);
     private static final String ADMIN = "admin";
     private static final String ADD_NODE = "add_node";
     private static final String ALLOW = "allow";
@@ -104,9 +106,6 @@ public class DiagnosticsModel {
 
     @OSGiService
     private QueueHealthService queues;
-
-    @OSGiService
-    private ReadinessService readiness;
 
     @OSGiService
     private TopicCatalog catalog;
@@ -164,6 +163,7 @@ public class DiagnosticsModel {
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
+            LOG.error("Diagnostics report could not be completed", exception);
             fail(500, "INTERNAL_ERROR", "The diagnostics report could not be completed.");
         } finally {
             for (OpenedResolver opened : serviceResolvers.values()) {
@@ -262,9 +262,9 @@ public class DiagnosticsModel {
             try {
                 service = resolverFactory.getServiceResourceResolver(
                         Map.of(ResourceResolverFactory.SUBSERVICE, subservices[index]));
+                opened.put(roles[index], new OpenedResolver(service, null));
                 row.put(RESOLVED, true);
                 row.put("user", redact(service.getUserID()));
-                opened.put(roles[index], new OpenedResolver(service, null));
             } catch (Exception exception) {
                 allResolved = false;
                 row.put(RESOLVED, false);
@@ -517,11 +517,11 @@ public class DiagnosticsModel {
         Map<String, Object> probe = new LinkedHashMap<>();
         probe.put("status", status);
         probe.put("residue", null);
-        probe.put("detail", detail);
+        probe.put("detail", redact(detail));
         probe.put("sandboxed", false);
         probe.put("method", "session.hasPermission(ADD_NODE|SET_PROPERTY)");
         body.put("probe", probe);
-        check(checks, "auditProbe", "Audit writability", status, detail,
+        check(checks, "auditProbe", "Audit writability", status, redact(detail),
                 "PASS".equals(status) ? null : "Grant jcr:read,jcr:write on "
                         + ReadinessService.AUDIT_PATH + " to the service user in the repoinit config.");
         return body;

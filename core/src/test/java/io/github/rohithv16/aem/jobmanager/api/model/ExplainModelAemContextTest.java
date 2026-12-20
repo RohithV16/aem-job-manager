@@ -30,6 +30,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -341,10 +342,11 @@ class ExplainModelAemContextTest {
     }
 
     @Test
-    void theUserFacingMessageFallsBackToStopForAnUnknownAction() {
+    void theUserFacingMessageNamesTheUnknownActionInsteadOfAnotherVerb() {
         assertNull(ExplainModel.message(null, "STOP"));
-        assertTrue(ExplainModel.message(JobActionPolicy.TERMINAL, "EXPLODE")
-                .contains("Only finished jobs can be requeued"),
+        String message = ExplainModel.message(JobActionPolicy.TERMINAL, "EXPLODE");
+        assertTrue(message.contains("EXPLODE"), message);
+        assertFalse(message.contains("Only finished jobs can be requeued"),
                 "an unparseable action must not produce a message about a different verb");
     }
 

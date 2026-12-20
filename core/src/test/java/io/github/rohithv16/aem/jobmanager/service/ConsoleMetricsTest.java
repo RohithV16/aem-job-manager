@@ -114,6 +114,11 @@ class ConsoleMetricsTest {
         assertTrue(text.contains("aem_jobmanager_api_duration_seconds_count"));
         assertTrue(text.contains("aem_jobmanager_audit_writes_total{result=\"ok\"} 1"));
         assertTrue(text.contains("aem_jobmanager_info{version=\"1.2.3\",tier=\"author\",instance=\"pod-a\"} 1"));
+        assertTrue(text.contains("aem_jobmanager_metrics_write_ok_total"));
+        assertTrue(text.contains("aem_jobmanager_api_duration_seconds_max{operation=\"action\""));
+        metrics.sink("webhook", "dropped");
+        assertTrue(metrics.prometheus("1.2.3", "author", "pod-a")
+                .contains("aem_jobmanager_sink_events_total{sink=\"webhook\",result=\"dropped\"} 1"));
         assertNotNull(metrics.snapshot());
     }
 

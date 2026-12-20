@@ -322,7 +322,7 @@ export function ConfirmDialog({
           {requireReason ? <ReasonField reason={reason} minimum={minimum} onReason={onReason} /> : null}
           {planLoading ? <p className="ajm-muted">Checking what this would change…</p> : null}
           {plan && !planLoading ? <DryRunPlan plan={plan} /> : null}
-          {error ? <div className="ajm-inline-error">{error}</div> : null}
+          {error ? <div className="ajm-inline-error" role="alert">{error}</div> : null}
           {deadline ? (
             <p id="ajm-confirm-hint" className="ajm-modal__hint" data-disabled-reason={reasonTooShort ? 'reason' : 'time'}>
               {deadline}
