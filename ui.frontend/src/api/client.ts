@@ -79,8 +79,7 @@ const FALLBACK_API_BASE = '/apps/aem-job-manager/content/dashboard/jcr:content/a
 function readApiBase(): string {
   if (typeof document === 'undefined') return '';
   const root = document.getElementById('aem-job-manager-root');
-  const stamped = (window as unknown as { __aemJobManagerPagePath?: string }).__aemJobManagerPagePath;
-  const pagePath = root?.dataset.pagePath ?? stamped ?? '';
+  const pagePath = root?.dataset.pagePath ?? '';
   if (!pagePath) return '';
   // Every endpoint lives under the page's api resource tree: reads are Sling Models exporters
   // (.model.json), writes are resource-type bound servlets. There is no /bin servlet path anymore.

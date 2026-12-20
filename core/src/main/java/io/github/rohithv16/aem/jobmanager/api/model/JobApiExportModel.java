@@ -9,7 +9,6 @@ import io.github.rohithv16.aem.jobmanager.api.support.ApiParams;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
-import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
 import io.github.rohithv16.aem.jobmanager.service.JobQuery;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
 import io.github.rohithv16.aem.jobmanager.util.Json;
@@ -65,9 +64,6 @@ public class JobApiExportModel {
 
     @OSGiService
     private JobQueryService queryService;
-
-    @OSGiService
-    private RoleResolver roleResolver;
 
     @OSGiService
     private JobManagerSettings settings;
@@ -142,15 +138,15 @@ public class JobApiExportModel {
     }
 
     private JobQuery query() {
-        String scope = param("scope", settings.defaultScope());
-        String queue = param("queue", null);
-        String search = param("q", "");
-        String sort = param("sort", "created");
-        String order = param("order", "desc");
-        String cursor = param("cursor", null);
+        String scope = ApiSupport.param(request, "scope", settings.defaultScope());
+        String queue = ApiSupport.param(request, "queue", null);
+        String search = ApiSupport.param(request, "q", "");
+        String sort = ApiSupport.param(request, "sort", "created");
+        String order = ApiSupport.param(request, "order", "desc");
+        String cursor = ApiSupport.param(request, "cursor", null);
         boolean includeDetails = booleanParam("includeDetails", false);
-        String group = param("group", null);
-        String fingerprint = param("fingerprint", null);
+        String group = ApiSupport.param(request, "group", null);
+        String fingerprint = ApiSupport.param(request, "fingerprint", null);
         Set<String> topics = ApiParams.values(request, "topic");
         ApiParams.requireKnownStates(request);
         Set<String> states = ApiParams.states(request);
@@ -168,11 +164,6 @@ public class JobApiExportModel {
         return new JobQuery(scope, topics, states, rawStates, queue, search,
                 from, to,
                 effectiveLimit, cursor, sort, order, includeDetails, group, fingerprint);
-    }
-
-    private String param(String name, String fallback) {
-        String value = request.getParameter(name);
-        return value == null || value.isBlank() ? fallback : value.trim();
     }
 
     /** M1: null when the caller did not send the parameter, so the server default can apply. */
