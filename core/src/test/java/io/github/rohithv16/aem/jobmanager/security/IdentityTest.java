@@ -222,6 +222,61 @@ class IdentityTest {
     }
 
     @Test
+    void aDuplicateSudoCookieArrayFailsClosedToImpersonating() {
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.impersonatorHeader()).thenReturn("x-ims-impersonator");
+        org.apache.sling.api.SlingHttpServletRequest request =
+                mock(org.apache.sling.api.SlingHttpServletRequest.class);
+        org.apache.sling.api.resource.ResourceResolver resolver =
+                mock(org.apache.sling.api.resource.ResourceResolver.class);
+        when(resolver.getUserID()).thenReturn("bob");
+        when(request.getResourceResolver()).thenReturn(resolver);
+        when(request.getCookies()).thenReturn(new javax.servlet.http.Cookie[] {
+                new javax.servlet.http.Cookie("sling.sudo", ""),
+                new javax.servlet.http.Cookie("other-cookie", "x"),
+                new javax.servlet.http.Cookie("sling.sudo", "true")
+        });
+
+        Identity identity = Identity.resolve(request, settings);
+
+        assertTrue(identity.impersonating());
+        assertEquals("bob", identity.effectiveUser());
+    }
+
+    @Test
+    void anEmptyCookieArrayFallsBackToTheSingleCookieLookup() {
+        org.apache.sling.api.resource.ResourceResolver resolver =
+                mock(org.apache.sling.api.resource.ResourceResolver.class);
+        when(resolver.getUserID()).thenReturn("bob");
+        org.apache.sling.api.SlingHttpServletRequest request =
+                mock(org.apache.sling.api.SlingHttpServletRequest.class);
+        when(request.getResourceResolver()).thenReturn(resolver);
+        when(request.getCookies()).thenReturn(new javax.servlet.http.Cookie[0]);
+        when(request.getCookie("sling.sudo")).thenReturn(
+                new javax.servlet.http.Cookie("sling.sudo", "true"));
+
+        assertTrue(Identity.resolve(request, null).impersonating());
+    }
+
+    @Test
+    void anUnreadableImpersonatorHeaderFailsClosed() {
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.impersonatorHeader()).thenReturn("x-ims-impersonator");
+        org.apache.sling.api.SlingHttpServletRequest request =
+                mock(org.apache.sling.api.SlingHttpServletRequest.class);
+        org.apache.sling.api.resource.ResourceResolver resolver =
+                mock(org.apache.sling.api.resource.ResourceResolver.class);
+        when(resolver.getUserID()).thenReturn("bob");
+        when(request.getResourceResolver()).thenReturn(resolver);
+        when(request.getHeader("x-ims-impersonator")).thenThrow(new IllegalStateException("boom"));
+
+        Identity identity = Identity.resolve(request, settings);
+
+        assertTrue(identity.impersonating());
+        assertEquals("bob", identity.effectiveUser());
+    }
+
+    @Test
     void noIdentityAtAllProducesNoAuditMetadata() {
         assertTrue(Identity.none().metadata().isEmpty(),
                 "an empty identity must not stamp a row with the word unknown");

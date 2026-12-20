@@ -114,6 +114,33 @@ class RequestCorrelationFilterTest {
         assertNull(MDC.get("ajmRequestId"));
     }
 
+    @Test
+    void aRateLimitedRequestGets429AndAComputedRetryAfterHeader() throws Exception {
+        String resourcePath = "/apps/aem-job-manager/content/dashboard/jcr:content/api/action";
+        Resource resource = context.create().resource(resourcePath,
+                "sling:resourceType", ApiResources.ACTION);
+        ResourceResolver resolver = mock(ResourceResolver.class);
+        when(resolver.getUserID()).thenReturn("rate-filter-user");
+        MockSlingHttpServletRequest request =
+                new MockSlingHttpServletRequest(resolver, context.bundleContext());
+        request.setResource(resource);
+        ((MockRequestPathInfo) request.getRequestPathInfo()).setResourcePath(resourcePath);
+        request.setMethod("POST");
+        MockSlingHttpServletResponse last = null;
+        for (int attempt = 0; attempt < 31; attempt++) {
+            last = new MockSlingHttpServletResponse();
+            filter.doFilter(request, last, (req, res) -> { });
+        }
+
+        assertTrue(last != null);
+        assertEquals(429, last.getStatus());
+        String retryAfter = last.getHeader("Retry-After");
+        assertTrue(retryAfter != null && retryAfter.matches("\\d+"),
+                "Retry-After must be the computed seconds: " + retryAfter);
+        int seconds = Integer.parseInt(retryAfter);
+        assertTrue(seconds >= 1 && seconds <= 60, "Retry-After out of range: " + seconds);
+    }
+
     private MockSlingHttpServletRequest apiRequest(String requestId) {
         String resourcePath = "/apps/aem-job-manager/content/dashboard/jcr:content/api/meta";
         Resource resource = context.create().resource(resourcePath,

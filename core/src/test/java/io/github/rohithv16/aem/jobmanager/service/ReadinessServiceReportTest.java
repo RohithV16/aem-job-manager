@@ -121,6 +121,48 @@ class ReadinessServiceReportTest {
     }
 
     @Test
+    void anOperatorOnlyConfigurationIsAWarnNotTheAllEmptyFailure() throws Exception {
+        when(settings.operatorGroups()).thenReturn(Set.of("operators"));
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("operators")).thenReturn(mock(Group.class));
+        when(resolver.adaptTo(UserManager.class)).thenReturn(userManager);
+
+        ReadinessService.Check groups = check(service.report(null), "groups");
+
+        assertEquals("WARN", groups.status());
+        assertTrue(groups.detail().contains("no viewer group"), groups.detail());
+        assertTrue(groups.detail().contains("operators and administrators can still read"),
+                groups.detail());
+    }
+
+    @Test
+    void malformedTopicRulesMakeTheGroupCheckFail() {
+        when(settings.invalidTopicOperatorGroups()).thenReturn(List.of("com/acme:team-a"));
+
+        ReadinessService.Check groups = check(service.report(null), "groups");
+
+        assertEquals("FAIL", groups.status());
+        assertTrue(groups.detail().contains("malformed"), groups.detail());
+    }
+
+    @Test
+    void aMissingTopicOperatorGroupIsNamedAsAFailure() throws Exception {
+        when(settings.viewerGroups()).thenReturn(Set.of("viewers"));
+        when(settings.topicOperatorGroups()).thenReturn(
+                Map.of("com/acme", Set.of("ghost-team")));
+        UserManager userManager = mock(UserManager.class);
+        when(userManager.getAuthorizable("viewers")).thenReturn(mock(Group.class));
+        when(userManager.getAuthorizable("ghost-team")).thenReturn(null);
+        when(resolver.adaptTo(UserManager.class)).thenReturn(userManager);
+
+        ReadinessService.Check groups = check(service.report(null), "groups");
+
+        assertEquals("FAIL", groups.status());
+        assertTrue(groups.detail().contains("ghost-team"), groups.detail());
+        assertTrue(groups.detail().contains("topicOperatorGroups"), groups.detail());
+    }
+
+    @Test
     void aConfiguredGroupThatDoesNotExistIsAFailNamingEveryMissingName() {
         when(settings.viewerGroups()).thenReturn(Set.of("viewers", "ghosts"));
         when(settings.operatorGroups()).thenReturn(Set.of("operators"));
