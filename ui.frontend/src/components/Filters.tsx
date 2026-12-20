@@ -6,6 +6,7 @@ import { defaultFilters, filtersToQuery, type Filters, type Range } from '../lib
 import { JOB_STATES } from '../api/client';
 import { stateLabel } from '../lib/format';
 import { toggleState as toggle } from '../lib/filters';
+import { closeOpenDisclosures } from '../lib/useDismissDetails';
 
 /** Raw Sling states under the FAILED bucket; sent as `state=GIVEN_UP` / `state=DROPPED`. */
 const RAW_STATES = ['GIVEN_UP', 'DROPPED'] as const;
@@ -92,11 +93,12 @@ export function FiltersBar({
           onChange={(selected) => set({ topics: selected })}
         />
 
-        <label className="ajm-field ajm-field--search">
-          <span className="ajm-field__label">Search</span>
+        <div className="ajm-field ajm-field--search">
+          <label className="ajm-field__label" htmlFor="ajm-filter-search">Search</label>
           <span className="ajm-field__control">
             <Search size={15} className="ajm-field__icon" aria-hidden="true" />
             <input
+              id="ajm-filter-search"
               type="search"
               placeholder="Search id, topic, queue or result…"
               value={draft}
@@ -117,7 +119,7 @@ export function FiltersBar({
               </button>
             ) : null}
           </span>
-        </label>
+        </div>
 
         <label className="ajm-field ajm-field--inline">
           <span className="ajm-field__label">Window</span>
@@ -256,6 +258,7 @@ function TopicPicker({
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   useEffect(() => {
     if (open) {
+      closeOpenDisclosures();
       setActiveIndex(0);
       searchRef.current?.focus();
     }
@@ -345,7 +348,8 @@ function TopicPicker({
         type="button"
         className={`ajm-field--button ${open ? 'ajm-field--open' : ''}`}
         aria-expanded={open}
-        aria-haspopup="listbox"
+        aria-haspopup="dialog"
+        aria-controls="ajm-topics-popover"
         aria-labelledby="ajm-topics-label ajm-topics-value"
         title={selected.length === 1 ? selected[0] : undefined}
         onClick={() => setOpen((value) => !value)}
@@ -356,7 +360,7 @@ function TopicPicker({
         <ChevronDown size={14} className="ajm-chevron" aria-hidden />
       </button>
       {open ? (
-        <fieldset className="ajm-popover" aria-label="Topics">
+        <fieldset className="ajm-popover" id="ajm-topics-popover" role="dialog" aria-label="Topics">
           <div className="ajm-popover__search">
             <Search size={14} aria-hidden />
             <input

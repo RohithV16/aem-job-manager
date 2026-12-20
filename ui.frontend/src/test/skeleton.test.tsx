@@ -4,9 +4,9 @@ import { TableSkeleton } from '../components/TableSkeleton';
 import { DEFAULT_COLUMNS } from '../lib/columns';
 
 describe('table skeleton (F4.6)', () => {
-  it('is a busy table with the real column shape and an announced loading state', () => {
+  it('is a busy grid with the real column shape and an announced loading state', () => {
     const { container } = render(<TableSkeleton columns={DEFAULT_COLUMNS} density="comfortable" rows={5} />);
-    const table = screen.getByRole('table', { name: 'Jobs' });
+    const table = screen.getByRole('grid', { name: 'Jobs' });
     expect(table).toHaveAttribute('aria-busy', 'true');
     expect(table).toHaveAttribute('aria-colcount', String(DEFAULT_COLUMNS.length));
     expect(table).toHaveAttribute('aria-rowcount', '6');

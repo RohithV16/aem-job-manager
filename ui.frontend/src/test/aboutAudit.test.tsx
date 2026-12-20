@@ -6,6 +6,12 @@ import type {
 } from '../api/types';
 import { AboutView } from '../components/AboutView';
 import { AuditView } from '../components/AuditView';
+import {
+  auditActionLabel,
+  auditActionTone,
+  auditOutcomeLabel,
+  auditOutcomeTone,
+} from '../lib/auditVocabulary';
 
 /**
  * The two operator-facing reference screens. The happy path is already covered by the shell test;
@@ -329,6 +335,22 @@ describe('About: a probe that could not decide', () => {
   });
 });
 
+describe('Audit vocabulary', () => {
+  it('falls back to a readable title-cased label and neutral tone for unknown future codes', () => {
+    expect(auditActionLabel('FUTURE_ACTION')).toBe('Future Action');
+    expect(auditOutcomeLabel('CANCELLED_BY_OPERATOR')).toBe('Cancelled By Operator');
+    expect(auditActionLabel('___')).toBe('___');
+    expect(auditOutcomeLabel('___')).toBe('___');
+    expect(auditActionTone('FUTURE_ACTION')).toBe('neutral');
+    expect(auditOutcomeTone('CANCELLED_BY_OPERATOR')).toBe('neutral');
+    // Known codes still resolve through the maps.
+    expect(auditActionLabel('STOP')).toBe('Stop');
+    expect(auditOutcomeLabel('STOP_REQUESTED')).toBe('Stop requested');
+    expect(auditActionTone('PURGE')).toBe('danger');
+    expect(auditOutcomeTone('VANISHED')).toBe('warning');
+  });
+});
+
 describe('Audit: the trail itself', () => {
   it('refuses the page to a role that may not read the trail', () => {
     renderAudit(meta({ capabilities: { ...capabilities, canViewAudit: false, role: 'viewer' } }));
@@ -336,12 +358,38 @@ describe('Audit: the trail itself', () => {
     expect(fetchAudit).not.toHaveBeenCalled();
   });
 
+  it('renders human labels and tone classes for observed and break-glass outcomes', async () => {
+    vi.mocked(fetchAudit).mockResolvedValue({
+      records: [
+        {
+          id: 'audit-observed', created: Date.now() - 60_000, action: 'STOP', actor: 'admin', role: 'admin',
+          topic: 'com/acme/import', outcome: 'STOP_REQUESTED', message: 'Still pending.', durationMs: 3,
+        } as never,
+        {
+          id: 'audit-cancelled', created: Date.now() - 120_000, action: 'QUARANTINE_READ', actor: 'admin', role: 'admin',
+          topic: 'com/acme/import', outcome: 'CANCELLED_OTHER', message: 'Finished another way.',
+          durationMs: 4,
+        } as never,
+      ],
+      total: 2,
+      truncated: false,
+    });
+    renderAudit();
+    const table = screen.getByRole('table');
+    const stopRequested = await within(table).findByText('Stop requested');
+    expect(stopRequested).toHaveClass('ajm-outcome--tone-warning');
+    expect(within(table).getByText('Cancelled (other)')).toHaveClass('ajm-outcome--tone-success');
+    expect(within(table).getByText('Read parked failures')).toHaveClass('ajm-action--tone-accent');
+    expect(screen.getByRole('option', { name: 'Cancelled (other)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Intent recorded' })).toBeInTheDocument();
+  });
+
   it('prints dashes for the fields a read did not record, and says the page is truncated', async () => {
     renderAudit();
     const table = screen.getByRole('table');
-    await waitFor(() => expect(within(table).getByText('LIST')).toBeInTheDocument());
+    await waitFor(() => expect(within(table).getByText('List jobs')).toBeInTheDocument());
 
-    const read = within(table).getByRole('row', { name: /LIST/ });
+    const read = within(table).getByRole('row', { name: /List jobs/ });
     expect(read).toHaveTextContent('—');
     expect(read.querySelector('[data-request-id]')).toBeNull();
     expect(read.querySelector('[title="No correlation id on this record"]')).not.toBeNull();

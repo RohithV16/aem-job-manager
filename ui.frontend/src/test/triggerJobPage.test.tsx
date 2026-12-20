@@ -266,10 +266,13 @@ describe('the Trigger job page (#13)', () => {
     fireEvent.change(topicSelect(), { target: { value: 'com/acme/import' } });
     await screen.findByText('No successful job on this topic yet — enter parameters manually.');
 
-    // Blank row -> name is required, and the error is attached to the Name input (not Value).
+    // A freshly added blank row does not shout an alert before interaction; blurring Name
+    // surfaces the required error on that input (not Value).
     fireEvent.click(screen.getByRole('button', { name: /Add parameter/ }));
-    expect(screen.getByText('Give the parameter a name.')).toBeInTheDocument();
+    expect(screen.queryByText('Give the parameter a name.')).toBeNull();
     expect(submitButton()).toBeDisabled();
+    fireEvent.blur(nameInputs()[0]);
+    expect(screen.getByText('Give the parameter a name.')).toBeInTheDocument();
     const blankName = nameInputs()[0] as HTMLInputElement;
     expect(blankName).toHaveAttribute('aria-invalid', 'true');
     const nameErrorId = blankName.getAttribute('aria-describedby');

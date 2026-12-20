@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOAST_LIMIT, ToastViewport, type ToastMessage } from '../components/Toast';
 import { MOTION_MS } from '../lib/motion';
@@ -36,6 +36,24 @@ describe('toast stack (F4.7)', () => {
       vi.advanceTimersByTime(MOTION_MS.toastExit);
     });
     expect(onDismiss).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps an error toast until dismissed and keeps its control outside the live region', () => {
+    const onDismiss = vi.fn();
+    render(
+      <ToastViewport
+        toasts={[{ id: 1, tone: 'error', title: 'Stop refused', detail: 'The queue is suspended.' }]}
+        onDismiss={onDismiss}
+      />,
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Stop refused');
+    expect(within(alert).queryByRole('button')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(120_000);
+    });
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Dismiss: Stop refused' })).toBeInTheDocument();
   });
 
   it('pauses auto-dismiss while hovered and resumes with the time that was left', () => {

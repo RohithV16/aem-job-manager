@@ -90,11 +90,16 @@ describe('opening and closing', () => {
     expect(onClose).toHaveBeenCalledTimes(3);
   });
 
-  it('closes on Tab instead of walking into the page behind it', () => {
+  it('keeps Tab inside the palette instead of closing or walking into the page behind it', () => {
     const onClose = vi.fn();
     renderPalette({ onClose });
+    input().focus();
     fireEvent.keyDown(input(), { key: 'Tab' });
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(input()).toHaveFocus();
+    fireEvent.keyDown(input(), { key: 'Tab', shiftKey: true });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(input()).toHaveFocus();
   });
 
   it('closes from the backdrop but not from inside the palette', () => {

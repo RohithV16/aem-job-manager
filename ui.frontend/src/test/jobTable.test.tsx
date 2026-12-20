@@ -851,7 +851,7 @@ describe('sortable headers and job id actions (#4/#10-refinement)', () => {
     expect(container.querySelector('[role="columnheader"][data-col="duration"]')).not.toHaveAttribute('aria-sort');
 
     // The header div is the drag handle; pressing the sort button must not start a drag.
-    const createdSort = screen.getByRole('button', { name: 'Sort by Created' });
+    const createdSort = screen.getByRole('button', { name: 'Sort by Created (descending)' });
     fireEvent.mouseDown(createdSort);
     fireEvent.click(createdSort);
     expect(onSort).toHaveBeenCalledWith('created', 'asc');
@@ -866,7 +866,7 @@ describe('sortable headers and job id actions (#4/#10-refinement)', () => {
 
   it('shows an ascending cue when the active sort is ascending', () => {
     renderTable({ sort: 'state', order: 'asc', onSort: vi.fn() });
-    expect(screen.getByRole('button', { name: 'Sort by Status' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sort by Status (ascending)' })).toBeInTheDocument();
     expect(document.querySelector('[role="columnheader"][data-col="status"]'))
       .toHaveAttribute('aria-sort', 'ascending');
   });

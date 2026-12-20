@@ -9,7 +9,6 @@ import {
   fetchMeta,
   fetchQuarantine,
   fetchQueue,
-  fetchStats,
   planAction,
   postAction,
   purgeAudit,
@@ -58,13 +57,15 @@ export function useHealth() {
   });
 }
 
-/** F6.4: the queue board, refreshed slower than the server's 10 s cache. */
+/**
+ * F6.4: the queue board for the static About page. It is read once per visit (and on a manual
+ * reload) rather than polled every 30 s while an operator leaves About open in a tab.
+ */
 export function useQueue() {
   return useQuery({
     queryKey: ['queue'],
     queryFn: fetchQueue,
-    staleTime: 15_000,
-    refetchInterval: () => (document.hidden ? false : 30_000),
+    staleTime: 60_000,
     retry: 0,
   });
 }
@@ -341,19 +342,6 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
   };
 }
 
-export function useStats(params: Pick<JobQueryParams, 'scope' | 'topics'>, autoRefresh = 0) {
-  return useQuery({
-    queryKey: ['stats', params],
-    queryFn: () => fetchStats(params),
-    placeholderData: keepPreviousData,
-    refetchInterval: () => {
-      if (autoRefresh <= 0 || document.hidden) return false;
-      return autoRefresh * 1_000;
-    },
-    refetchIntervalInBackground: false,
-  });
-}
-
 export function useJob(id: string | null, autoRefresh = 0) {
   return useQuery({
     queryKey: ['job', id],
@@ -365,7 +353,9 @@ export function useJob(id: string | null, autoRefresh = 0) {
       if (autoRefresh <= 0 || document.hidden) return false;
       const job = query.state.data;
       if (!job || job.terminal) return false;
-      return 4_000;
+      // Scale the open detail's cadence with the operator's refresh preference (5–10 s), instead
+      // of a fixed 4 s poll that ignored a 30/60 s setting.
+      return Math.min(10_000, Math.max(5_000, autoRefresh * 1_000));
     },
     refetchIntervalInBackground: false,
   });
@@ -379,15 +369,16 @@ export interface PinnedJobView extends PinEntry {
 
 /**
  * Live state for every pin (#10), sharing the detail query key so a pin and its open detail
- * are the same cache entry. Polling mirrors `useJob` at a slower cadence (10s while non-terminal,
- * off when the tab is hidden, auto-refresh is off, or the session has expired) — the cap in
- * `lib/pins` bounds the fan-out.
+ * are the same cache entry. Polling uses max(10 s, the operator's auto-refresh cadence) while
+ * non-terminal, and stops when the tab is hidden, auto-refresh is off, or the session has expired —
+ * so 20 pins cannot fan out on a tight 10 s timer while the operator chose 30/60 s.
  */
 export function usePinnedJobs(
   pins: readonly PinEntry[],
   autoRefresh = 0,
   sessionExpired = false,
 ): PinnedJobView[] {
+  const pinInterval = Math.max(10_000, autoRefresh * 1_000);
   const results = useQueries({
     queries: pins.map((pin) => ({
       queryKey: ['job', pin.id],
@@ -396,7 +387,7 @@ export function usePinnedJobs(
         if (sessionExpired || autoRefresh <= 0 || document.hidden) return false;
         const job = query.state.data;
         if (!job || job.terminal) return false;
-        return 10_000;
+        return pinInterval;
       },
       refetchIntervalInBackground: false,
     })),

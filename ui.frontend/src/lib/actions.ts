@@ -1,3 +1,5 @@
+import { RefreshCw, RotateCcw, Square, Trash2 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { ActionReason, Capabilities, Job, JobActionName } from '../api/types';
 
 /**
@@ -23,6 +25,33 @@ export const ACTION_VERB: Record<JobActionName, string> = {
   RETRY: 'retried',
   REQUEUE: 'requeued',
   REMOVE: 'removed',
+};
+
+/**
+ * The one action presentation registry. Table buttons, the detail bar, the confirm plan and the
+ * palette read their icon and wording from here so the same verb cannot wear two glyphs or two
+ * labels on different surfaces. Retry and Requeue are separate icons: they do different things.
+ */
+export const ACTION_ICON: Record<JobActionName, LucideIcon> = {
+  STOP: Square,
+  RETRY: RotateCcw,
+  REQUEUE: RefreshCw,
+  REMOVE: Trash2,
+};
+
+export const ACTION_TONE: Record<JobActionName, 'danger' | 'primary'> = {
+  STOP: 'danger',
+  RETRY: 'primary',
+  REQUEUE: 'primary',
+  REMOVE: 'danger',
+};
+
+/** The confirmation sentence for one action, with the job's visible topic label filled in. */
+export const ACTION_DESCRIPTION: Record<JobActionName, (topicLabel: string) => string> = {
+  STOP: (topic) => `Stop “${topic}”? Active work may be interrupted. The action is recorded in the audit trail.`,
+  RETRY: (topic) => `Queue “${topic}” for another attempt using the same properties?`,
+  REQUEUE: (topic) => `Create a new job from “${topic}” with the same properties?`,
+  REMOVE: (topic) => `Remove “${topic}” from the job history? This does not undo side effects.`,
 };
 
 export const REASON_LABEL: Record<ActionReason, string> = {

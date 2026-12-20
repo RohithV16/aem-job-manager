@@ -175,9 +175,11 @@ function DiagnosticsSection({
         onClick={onRun} disabled={diagnostics.isFetching}>
         {buttonLabel}
       </button>
-      {diagnostics.error ? <p className="ajm-muted">{String(diagnostics.error.message)}</p> : null}
+      {diagnostics.error ? (
+        <p className="ajm-inline-error" role="alert">{String(diagnostics.error.message)}</p>
+      ) : null}
       {diagnostics.data ? (
-        <>
+        <div role="status" aria-live="polite" aria-atomic="true">
           <ul className="ajm-api-list ajm-readiness">
             {diagnostics.data.checks.map((check) => (
               <li key={check.id} data-diagnostics-check={check.id} data-diagnostics-row={check.status}>
@@ -196,7 +198,7 @@ function DiagnosticsSection({
             <div><dt>Topic catalog</dt><dd>{diagnostics.data.topics.catalogSize}</dd></div>
             <div><dt>Emitted config keys</dt><dd className="ajm-mono">{diagnostics.data.settingsKeys.join(', ')}</dd></div>
           </dl>
-        </>
+        </div>
       ) : null}
     </section>
   );
@@ -312,23 +314,19 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
 
       <div className="ajm-about-grid">
         <section className="ajm-panel">
-          <h2><ShieldCheck size={17} /> Your access</h2>
+          <h2><ShieldCheck size={17} aria-hidden="true" /> Your access</h2>
+          {/* Read-only summary: the full capabilities matrix (role, write mode, per-action grants,
+              topic scope and elevation) has one detailed home on the Admin page. */}
           <dl className="ajm-kv">
             <div><dt>Role</dt><dd><span className={`ajm-role ajm-role--${meta.capabilities.role}`}>{meta.capabilities.role}</span></dd></div>
-            <div><dt>Stop jobs</dt><dd>{yesNo(meta.capabilities.canStop)}</dd></div>
-            <div><dt>Retry jobs</dt><dd>{yesNo(meta.capabilities.canRetry)}</dd></div>
-            <div><dt>Requeue jobs</dt><dd>{yesNo(meta.capabilities.canRequeue)}</dd></div>
-            <div><dt>Remove history</dt><dd>{yesNo(meta.capabilities.canRemove)}</dd></div>
+            <div><dt>Writes</dt><dd>{meta.capabilities.writable ? 'Allowed' : 'Not allowed'}</dd></div>
             <div><dt>Read audit</dt><dd>{yesNo(meta.capabilities.canViewAudit)}</dd></div>
-            <div><dt>Purge audit</dt><dd>{yesNo(meta.capabilities.canPurgeAudit)}</dd></div>
             <div><dt>Read-only mode</dt><dd>{yesNo(meta.readOnlyMode)}</dd></div>
           </dl>
           <p className="ajm-muted">
-            Roles come from group membership. The default groups are <code>aem-job-manager-viewers</code>,{' '}
-            <code>aem-job-manager-operators</code> and <code>aem-job-manager-admins</code>, but the console
-            reads whatever the OSGi configuration names, so a deployment can keep its own groups. Only the
-            console admin group (and the local <code>admin</code> user) grants administrator rights; the
-            platform <code>administrators</code> group does not.
+            Roles come from group membership (<code>aem-job-manager-viewers</code>,{' '}
+            <code>aem-job-manager-operators</code>, <code>aem-job-manager-admins</code> by default). The Admin
+            page lists every action this identity may take and the instance&apos;s elevation policy.
           </p>
         </section>
 

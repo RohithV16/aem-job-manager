@@ -132,15 +132,13 @@ describe('the topbar views dropdown and time zone (#1/#5)', () => {
     fireEvent.click(apply);
     expect(onApplyView).toHaveBeenCalledWith(view);
 
-    // No onSaveView/onDeleteView passed: the bar falls back to no-op handlers (save disabled,
-    // no delete offered because canSaveView=false for this role).
-    expect(within(viewsRegion).getByRole('button', { name: /Save view/ })).toBeDisabled();
+    // The topbar is an apply-only summary: creating and deleting views is managed in Admin.
+    expect(within(viewsRegion).queryByRole('button', { name: /Save view/ })).toBeNull();
     expect(within(viewsRegion).queryByRole('button', { name: /Delete view/ })).toBeNull();
   });
 
-  it('offers the save and delete actions when the admin wiring is present', () => {
-    const onSaveView = vi.fn(() => undefined);
-    const onDeleteView = vi.fn();
+  it('keeps the topbar summary apply-only even for an administrator', () => {
+    const onApplyView = vi.fn();
     render(
       <Topbar
         {...topbarProps}
@@ -149,19 +147,14 @@ describe('the topbar views dropdown and time zone (#1/#5)', () => {
         canSaveView
         currentUserId="admin"
         isAdmin
-        onApplyView={vi.fn()}
-        onSaveView={onSaveView}
-        onDeleteView={onDeleteView}
+        onApplyView={onApplyView}
       />,
     );
     const viewsRegion = screen.getByRole('region', { name: 'Views' });
-    fireEvent.click(within(viewsRegion).getByRole('button', { name: 'Delete view Needs triage' }));
-    expect(onDeleteView).toHaveBeenCalledWith('needs-triage');
-
-    fireEvent.click(within(viewsRegion).getByRole('button', { name: /Save view/ }));
-    fireEvent.change(within(viewsRegion).getByLabelText('View name'), { target: { value: 'Fresh' } });
-    fireEvent.click(within(viewsRegion).getByRole('button', { name: 'Save' }));
-    expect(onSaveView).toHaveBeenCalledWith('Fresh');
+    expect(within(viewsRegion).queryByRole('button', { name: /Save view/ })).toBeNull();
+    expect(within(viewsRegion).queryByRole('button', { name: /Delete view/ })).toBeNull();
+    fireEvent.click(within(viewsRegion).getByRole('button', { name: 'Needs triage' }));
+    expect(onApplyView).toHaveBeenCalledWith(expect.objectContaining({ id: 'needs-triage' }));
   });
 
   it('flips the display time zone from the Preferences menu', () => {

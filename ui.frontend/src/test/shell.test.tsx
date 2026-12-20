@@ -214,7 +214,7 @@ async function applyViewFromAdmin(name: string | RegExp) {
   await screen.findByRole('heading', { name: 'Admin' });
   const card = screen.getByRole('region', { name: 'Saved views' });
   fireEvent.click(within(card).getByRole('button', { name }));
-  await screen.findByRole('table', { name: 'Jobs' });
+  await screen.findByRole('grid', { name: 'Jobs' });
 }
 
 const shell = () => document.querySelector<HTMLElement>('.ajm-shell') as HTMLElement;
@@ -261,7 +261,7 @@ describe('the mounted console', () => {
   it('renders the rail, the topbar and the jobs list', async () => {
     renderShell();
 
-    expect(await screen.findByRole('table', { name: 'Jobs' })).toBeInTheDocument();
+    expect(await screen.findByRole('grid', { name: 'Jobs' })).toBeInTheDocument();
     const views = screen.getByRole('navigation', { name: 'Views' });
     expect(within(views).getByRole('button', { name: /Jobs/ })).toHaveAttribute('aria-current', 'page');
     // #13: Trigger job is pinned under Jobs; the Scheduling segment is gone.
@@ -287,7 +287,7 @@ describe('the mounted console', () => {
 
   it('names the current page in the breadcrumb on every tab (F20)', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
 
     const crumbs = () => screen.getByRole('navigation', { name: 'Breadcrumb' });
     // The console root and the page it is showing, never the console title on every tab.
@@ -311,7 +311,7 @@ describe('the mounted console', () => {
 
   it('offers team views from a Views dropdown beside Preferences on every tab (#1)', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
 
     // The chip bar moved out of the Jobs page into a topbar dropdown beside Preferences,
     // available on every tab; the same ViewBar also stays in Admin settings.
@@ -337,7 +337,7 @@ describe('the mounted console', () => {
       capabilities: { ...capabilities, role: 'operator', canViewAudit: false },
     }));
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
     const system = screen.getByRole('navigation', { name: 'System' });
     expect(within(system).queryByRole('button', { name: 'Audit' })).toBeNull();
     expect(within(system).queryByRole('button', { name: 'Admin' })).toBeNull();
@@ -346,7 +346,7 @@ describe('the mounted console', () => {
 
   it('renders the counts, the filters and no triage lane', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
     expect(await screen.findByRole('region', { name: 'Job summary' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
     // The lane was removed with the redesign: the table is the console.
@@ -398,7 +398,7 @@ describe('the mounted console', () => {
 
   it('switches the theme and remembers it', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
     const before = shell().getAttribute('data-theme');
 
     fireEvent.click(screen.getByText('Preferences'));
@@ -412,7 +412,7 @@ describe('the mounted console', () => {
 
   it('changes the auto-refresh cadence from the preferences menu', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
     fireEvent.click(screen.getByText('Preferences'));
     const select = screen.getByLabelText('Auto-refresh');
     fireEvent.change(select, { target: { value: '60' } });
@@ -423,7 +423,7 @@ describe('the mounted console', () => {
 
   it('closes the topbar menus when the operator clicks outside them', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
 
     for (const label of ['Preferences']) {
       const summary = document.querySelector<HTMLElement>(`.ajm-menu__summary[aria-label="${label}"]`);
@@ -443,7 +443,7 @@ describe('the mounted console', () => {
 
   it('ends every dropdown trigger in the same chevron, and says so only once', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
 
     for (const label of ['Preferences']) {
       const summary = document.querySelector<HTMLElement>(`.ajm-menu__summary[aria-label="${label}"]`);
@@ -482,11 +482,11 @@ describe('the address bar owns the view', () => {
 
   it('opens the popup over the list and hands the same job to the full page', async () => {
     renderShell();
-    // The skeleton shares the table role; the select-all box only exists once rows have landed.
-    await screen.findByRole('grid', { name: 'Jobs' });
-    fireEvent.click(screen.getAllByRole('button', { name: /^Open / })[0]);
+    // Wait for the loaded rows; the skeleton grid has no Open buttons yet.
+    const openButtons = await screen.findAllByRole('button', { name: /^Open / });
+    fireEvent.click(openButtons[0]);
 
-    const dialog = await screen.findByRole('dialog', { name: 'Job detail' });
+    const dialog = await screen.findByRole('dialog', { name: /^Job detail/ });
     // Portalled to the body: AEM's transformed Granite panel would otherwise clip the backdrop.
     expect(dialog.closest('.ajm-dialog')?.parentElement).toBe(document.body);
     // The list stays on screen behind the popup, and the route names the job.
@@ -497,7 +497,7 @@ describe('the address bar owns the view', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Open full page' }));
 
     // Same job, now as the route's page: the popup closes and the address bar does not change.
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Job detail' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Job detail/ })).toBeNull());
     expect(screen.queryByRole('grid', { name: 'Jobs' })).toBeNull();
     expect(window.location.search).toBe(address);
     expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeInTheDocument();
@@ -578,7 +578,7 @@ describe('the address bar owns the view', () => {
 
   it('drops the view when the operator clears the filters', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
 
     await applyViewFromAdmin(/Running now/);
     await waitFor(() => expect(window.localStorage.getItem('aem.jobmanager.view') ?? '')
@@ -600,12 +600,12 @@ describe('the address bar owns the view', () => {
       capabilities: { ...capabilities, role: 'operator', canStop: false, canViewAudit: false },
     }));
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
 
-    // The Views bar is present — every member sees team triage views — but the save control is
-    // disabled (and the server refuses ROLE_TOO_LOW for an operator anyway).
+    // The Views bar is present — every member sees team triage views — and the topbar summary is
+    // apply-only; managing saved views lives in Admin (visible only to administrators).
     expect(screen.getByRole('region', { name: 'Views' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Save view/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Save view/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Delete view / })).toBeNull();
     const system = screen.getByRole('navigation', { name: 'System' });
     expect(within(system).queryByRole('button', { name: 'Admin' })).toBeNull();
@@ -621,11 +621,11 @@ describe('the address bar owns the view', () => {
       },
     }));
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
 
     // A viewer sees the team views to apply them, but gets no way to change the shared set.
     expect(screen.getByRole('region', { name: 'Views' })).toHaveTextContent('Needs triage');
-    expect(screen.getByRole('button', { name: /Save view/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Save view/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Delete view / })).toBeNull();
   });
 });
@@ -635,7 +635,7 @@ describe('the address bar owns the view', () => {
 describe('the console’s own defaults', () => {
   it('leaves a pristine address bar alone instead of pre-selecting a triage preset', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
     await waitFor(() => expect(jobsMock).toHaveBeenCalled());
 
     // Nothing is written into the URL on arrival, and no view claims to be the current one.
@@ -653,7 +653,7 @@ describe('the console’s own defaults', () => {
 
   it('applies a view and marks it as the only current one', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
     await waitFor(() => expect(jobsMock).toHaveBeenCalled());
 
     await applyViewFromAdmin(/Running now/);
@@ -677,7 +677,7 @@ describe('the console’s own defaults', () => {
 
   it('names the applied view in the chrome, not only inside Admin settings (F26)', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
     // Nothing applied: no chip, because a chip reading "View: every row" is noise.
     expect(document.querySelector('.ajm-view-chip')).toBeNull();
 
@@ -697,7 +697,7 @@ describe('the console’s own defaults', () => {
 describe('shell shortcuts', () => {
   it('opens the command palette with ⌘K and closes it with Escape', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
 
     fireEvent.keyDown(document.body, { key: 'k', metaKey: true });
     const palette = await screen.findByRole('dialog', { name: 'Command palette' });
@@ -711,14 +711,14 @@ describe('shell shortcuts', () => {
 
   it('opens the palette from the header button too', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
     fireEvent.click(screen.getByRole('button', { name: /Search/ }));
     expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
   });
 
   it('runs a palette command against the live console', async () => {
     renderShell();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await screen.findByRole('grid', { name: 'Jobs' });
     fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
 
     const input = await screen.findByRole('combobox', { name: 'Search commands and jobs' });

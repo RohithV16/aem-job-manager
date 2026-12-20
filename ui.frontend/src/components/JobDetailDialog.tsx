@@ -18,10 +18,13 @@ import { closeOpenDisclosure, dialogIsOpen } from '../lib/keyboard';
  */
 export function JobDetailDialog({
   children,
+  label,
   onClose,
   onOpenFullPage,
 }: Readonly<{
   children: ReactNode;
+  /** Identifies which job this dialog shows, e.g. its topic label and id. */
+  label?: string;
   onClose: () => void;
   /** Hand the same job to the route's full-page view; the address bar does not change. */
   onOpenFullPage?: () => void;
@@ -111,7 +114,7 @@ export function JobDetailDialog({
         open
         className="ajm-dialog__panel ajm-dialog__panel--popup"
         aria-modal="true"
-        aria-label="Job detail"
+        aria-label={label ?? 'Job detail'}
         ref={panel}
         tabIndex={-1}
       >

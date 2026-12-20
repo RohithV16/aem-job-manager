@@ -72,8 +72,10 @@ describe('the states a detail can be in', () => {
     renderDetail({ job: undefined, missing: true, onBack });
     expect(screen.getByRole('heading', { name: 'This job is no longer available' })).toBeInTheDocument();
     expect(screen.getByText(/Nothing in the job history matches/)).toBeInTheDocument();
-    // The empty state carries its own way back, next to the bar's.
-    fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: /Back to jobs/ }));
+    // The empty state carries its own way back as a sibling of the live status message, next to
+    // the bar's back control.
+    const empty = screen.getByRole('status').closest('.ajm-empty') as HTMLElement;
+    fireEvent.click(within(empty).getByRole('button', { name: /Back to jobs/ }));
     expect(onBack).toHaveBeenCalled();
   });
 

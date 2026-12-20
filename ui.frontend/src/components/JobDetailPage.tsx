@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { AlertTriangle, ArrowLeft, ChevronDown, Copy, Download, Pin, PinOff, Play, RefreshCcw, RotateCcw, Square, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronDown, Copy, Download, Pin, PinOff, Play, RefreshCcw } from 'lucide-react';
 import type { ActionReason, Capabilities, Job, JobActionName, Phase } from '../api/types';
-import { formatDate, formatDateZoned, formatDuration, shortId, stateLabel } from '../lib/format';
+import { formatDate, formatDateZoned, jobDuration, relativeTime, shortId, stateLabel } from '../lib/format';
 import { JOB_LIST_TITLE, jobDocumentTitle } from '../lib/route';
 import {
+  ACTION_ICON,
   ACTION_LABEL,
   JOB_ACTIONS,
   canAct,
@@ -20,13 +21,6 @@ import { useMenuPlacement } from '../lib/useMenuPlacement';
 
 type Tab = 'phases' | 'logs' | 'properties';
 type Action = JobActionName;
-
-const ACTION_ICON: Record<Action, typeof Square> = {
-  STOP: Square,
-  RETRY: RotateCcw,
-  REQUEUE: RotateCcw,
-  REMOVE: Trash2,
-};
 
 const PHASE_TONE: Record<Phase['status'], string> = {
   COMPLETED: 'success',
@@ -147,6 +141,7 @@ function JobMissingState({
   busy,
   onBack,
   onRefresh,
+  embedded,
 }: Readonly<{
   job: Job | undefined;
   loading: boolean;
@@ -156,6 +151,7 @@ function JobMissingState({
   busy: boolean | undefined;
   onBack: () => void;
   onRefresh: () => void;
+  embedded?: boolean;
 }>) {
   if (job) return null;
   if (loading) {
@@ -169,16 +165,18 @@ function JobMissingState({
         message={missingMessage(jobId, error)}
         action={
           <>
-            <button type="button" className="ajm-button ajm-button--primary" onClick={onBack}>
-              <ArrowLeft size={14} aria-hidden /> Back to jobs
-            </button>
+            {!embedded ? (
+              <button type="button" className="ajm-button ajm-button--primary" onClick={onBack}>
+                <ArrowLeft size={14} aria-hidden="true" /> Back to jobs
+              </button>
+            ) : null}
             <button
               type="button"
               className="ajm-button ajm-button--ghost"
               onClick={onRefresh}
               disabled={busy}
             >
-              <RefreshCcw size={14} aria-hidden /> {busy ? 'Retrying…' : 'Retry'}
+              <RefreshCcw size={14} aria-hidden="true" /> {busy ? 'Retrying…' : 'Retry'}
             </button>
           </>
         }
@@ -327,6 +325,7 @@ function JobActionBar({
   onRefresh,
   onAction,
   onTriggerSimilar,
+  embedded,
 }: Readonly<{
   job: Job | undefined;
   loading: boolean;
@@ -343,12 +342,15 @@ function JobActionBar({
   onRefresh: () => void;
   onAction: (job: Job, action: Action) => void;
   onTriggerSimilar?: (jobId: string) => void;
+  embedded?: boolean;
 }>) {
   return (
     <div className="ajm-jobdetail__bar">
-      <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack} data-autofocus>
-        <ArrowLeft size={15} aria-hidden /> Back to jobs
-      </button>
+      {!embedded ? (
+        <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack} data-autofocus>
+          <ArrowLeft size={15} aria-hidden="true" /> Back to jobs
+        </button>
+      ) : null}
       <div className="ajm-jobdetail__bar-actions">
         {inlineActions.length === 0 && refusals.length > 0 ? (
           <span
@@ -408,6 +410,7 @@ function JobDetailHeader({
           <button
             type="button"
             className="ajm-jobdetail__id"
+            aria-label={`Copy job id ${shortId(job.id)}`}
             title={`Copy job id ${job.id}`}
             onClick={() => copy(job.id, 'Job id')}
           >
@@ -489,7 +492,11 @@ function JobProgress({ job }: Readonly<{ job: Job }>) {
     <div className="ajm-jobdetail__progress">
       <ProgressBar step={job.progressStep} steps={job.progressSteps} percent={job.progressPercent} state={job.state} label="Job progress" />
       <span className="ajm-muted">{progressText(job)}</span>
-      {job.progressEta ? <span className="ajm-muted">ETA {formatDate(job.progressEta)}</span> : null}
+      {job.progressEta ? (
+        <span className="ajm-muted" title={formatDateZoned(job.progressEta)}>
+          ETA {relativeTime(job.progressEta)}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -680,10 +687,9 @@ function JobMetadata({
         <div><dt>Created</dt><dd title={formatDateZoned(job.created)}>{formatDate(job.created)}</dd></div>
         <div><dt>Started</dt><dd title={formatDateZoned(job.started)}>{formatDate(job.started)}</dd></div>
         <div><dt>Finished</dt><dd title={formatDateZoned(job.finished)}>{formatDate(job.finished)}</dd></div>
-        <div><dt>Duration</dt><dd>{job.duration || formatDuration(job.durationMs)}</dd></div>
+        <div><dt>Duration</dt><dd title={job.duration ?? undefined}>{jobDuration(job) ?? '—'}</dd></div>
         <div><dt>Retries</dt><dd>{job.retryCount} of {job.numberOfRetries}</dd></div>
         <div><dt>Progress</dt><dd>{progressTextValue}</dd></div>
-        <div><dt>Job id</dt><dd className="ajm-mono ajm-jobdetail__jid" title={job.id}>{shortId(job.id)}</dd></div>
       </dl>
       {job.resultMessage ? (
         <>
@@ -884,6 +890,7 @@ export function JobDetailPage({
         onRefresh={onRefresh}
         onAction={onAction}
         onTriggerSimilar={onTriggerSimilar}
+        embedded={embedded}
       />
       {error && job ? (
         <div className="ajm-banner ajm-banner--error" role="alert">
@@ -900,6 +907,7 @@ export function JobDetailPage({
         busy={busy}
         onBack={onBack}
         onRefresh={onRefresh}
+        embedded={embedded}
       />
       {job ? (
         <>
