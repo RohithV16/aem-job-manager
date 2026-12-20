@@ -14,7 +14,12 @@ export interface ToastMessage {
 /** F4.7: the stack is capped so a burst of writes cannot fill the viewport. */
 export const TOAST_LIMIT = 3;
 
-const TTL_MS: Record<ToastTone, number> = { success: 5000, info: 5000, warning: 7000, error: 9000 };
+/**
+ * Errors stay until dismissed: an error is often a refusal the operator has to read and act on,
+ * and a 9 s timer can remove it before it is finished (WCAG 2.2.1). Success/info/warning remain
+ * brief; hover or keyboard focus pauses their clock.
+ */
+const TTL_MS: Record<ToastTone, number> = { success: 5000, info: 5000, warning: 7000, error: 0 };
 
 const icons = {
   success: CheckCircle2,
@@ -37,8 +42,9 @@ const icons = {
  * - A dismissed toast leaves rather than vanishing: `data-leaving` (and the
  *   `ajm-toast--out` class) holds it on screen for `MOTION_MS.toastExit`, and only
  *   then is it removed. At motion off there is no exit to watch, so it goes at once.
- * - No live-region wrapper: each toast owns its politeness (errors assertive), so
- *   a failure is never queued behind routine "Saved" chatter.
+ * - Each toast's status text owns its politeness (errors assertive); the Dismiss button is a
+ *   sibling of that live region rather than a child, so the control is not re-announced with
+ *   the message.
  */
 export function ToastViewport({
   toasts,
@@ -115,14 +121,15 @@ function Toast({
   }, [leaving]);
 
   useEffect(() => {
-    if (paused || leaving) return undefined;
+    // Errors (ttl 0) have no timer: they stay until the operator dismisses them.
+    if (ttl <= 0 || paused || leaving) return undefined;
     startedAt.current = Date.now();
     const timer = window.setTimeout(requestDismiss, remaining.current);
     return () => {
       window.clearTimeout(timer);
       remaining.current = Math.max(0, remaining.current - (Date.now() - startedAt.current));
     };
-  }, [paused, leaving, requestDismiss]);
+  }, [paused, leaving, requestDismiss, ttl]);
 
   // A tone upgrade (same toast, longer TTL) restarts the clock with the longer budget.
   useEffect(() => {
@@ -136,34 +143,29 @@ function Toast({
         <strong>{toast.title}</strong>
         {toast.detail ? <span>{toast.detail}</span> : null}
       </div>
-      <button type="button" className="ajm-icon-button" aria-label={`Dismiss: ${toast.title}`} onClick={requestDismiss}>
-        <X size={15} />
-      </button>
     </>
   );
   const className = `ajm-toast ajm-toast--${toast.tone}${paused ? ' ajm-toast--paused' : ''}${leaving ? ' ajm-toast--out' : ''}`;
   const dataLeaving = leaving ? 'true' : undefined;
 
-  return toast.tone === 'error' ? (
+  return (
     <div
       className={className}
-      role="alert"
-      aria-live="assertive"
-      aria-atomic="true"
       data-toast-tone={toast.tone}
       data-leaving={dataLeaving}
     >
-      {content}
+      {toast.tone === 'error' ? (
+        <div className="ajm-toast__live" role="alert" aria-live="assertive" aria-atomic="true">
+          {content}
+        </div>
+      ) : (
+        <output className="ajm-toast__live" aria-live="polite" aria-atomic="true">
+          {content}
+        </output>
+      )}
+      <button type="button" className="ajm-icon-button" aria-label={`Dismiss: ${toast.title}`} onClick={requestDismiss}>
+        <X size={15} aria-hidden="true" />
+      </button>
     </div>
-  ) : (
-    <output
-      className={className}
-      aria-live="polite"
-      aria-atomic="true"
-      data-toast-tone={toast.tone}
-      data-leaving={dataLeaving}
-    >
-      {content}
-    </output>
   );
 }

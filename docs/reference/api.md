@@ -1005,7 +1005,9 @@ a cross-site write path.
 
 - List queries are memoized server-side for `queryCacheSeconds`; every response is `no-store`.
 - Auto-refresh is chosen in the header (off / 5 / 10 / 30 / 60 s, default 30 s). While active or
-  queued jobs exist the interval is shortened to at most 5 s, and polling pauses while the tab is
-  hidden. `off` stops list, stats and job detail polling.
+  queued jobs exist the list interval is shortened to at most 5 s; an open non-terminal job detail
+  polls at 5–10 s scaled by the preference, and pinned jobs poll at max(10 s, the preference).
+  Polling pauses while the tab is hidden, and `off` stops list, open-detail and pinned-job polling.
+  The queue board is read once per static About visit and has no background polling hook.
 - Actions re-read the job before acting. A stale row returns `CONFLICT` or `NOT_FOUND`, never a
   silent success.

@@ -1,5 +1,5 @@
-import { AlertTriangle, CheckCircle2, ExternalLink, MinusCircle, RefreshCw, XCircle } from 'lucide-react';
-import type { Health, Meta, ReadinessCheck, TopologyLink } from '../api/types';
+import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react';
+import type { Health, Meta, TopologyLink } from '../api/types';
 import { useHealth } from '../hooks';
 import { formatTime } from '../lib/format';
 import type { ViewDef } from '../lib/views';
@@ -42,13 +42,6 @@ function toolRank(key: string): number {
   return index === -1 ? TOOL_ORDER.length : index;
 }
 
-const STATUS_ICON = {
-  PASS: CheckCircle2,
-  WARN: AlertTriangle,
-  FAIL: XCircle,
-  SKIP: MinusCircle,
-} as const;
-
 /**
  * One destination: its name, the one line saying what it is for, and — when it is off — why (F24).
  * The purpose is part of the link's text, so four links are four explained destinations rather than
@@ -71,22 +64,6 @@ function ToolLink({ toolKey, link }: Readonly<{ toolKey: string; link: TopologyL
           <em className="ajm-admin__tool-reason">{link.reason || 'not available on this instance'}</em>
         </span>
       )}
-    </li>
-  );
-}
-
-function ReadinessRow({ row }: Readonly<{ row: ReadinessCheck }>) {
-  const Icon = STATUS_ICON[row.status] ?? MinusCircle;
-  return (
-    <li className={`ajm-admin__check ajm-admin__check--${row.status.toLowerCase()}`}>
-      <Icon size={15} aria-hidden="true" />
-      <div>
-        <strong>
-          {row.label} <span className="ajm-sr-only">({row.status.toLowerCase()})</span>
-        </strong>
-        <span>{row.detail}</span>
-        {row.fix ? <code className="ajm-admin__fix">{row.fix}</code> : null}
-      </div>
     </li>
   );
 }
@@ -194,7 +171,7 @@ function InstanceFacts({
   environment: Meta['environment'];
 }>) {
   return (
-    <article className="ajm-card">
+    <article className="ajm-panel">
       <h2>Instance</h2>
       <dl className="ajm-admin__facts">
         <dt>Instance id</dt>
@@ -230,7 +207,7 @@ function InstanceFacts({
 
 function AccessFacts({ meta }: Readonly<{ meta: Meta }>) {
   return (
-    <article className="ajm-card">
+    <article className="ajm-panel">
       <h2>Your access</h2>
       <dl className="ajm-admin__facts">
         <dt>Identity</dt>
@@ -242,10 +219,23 @@ function AccessFacts({ meta }: Readonly<{ meta: Meta }>) {
         <dt>Writes</dt>
         <dd>{writesText(meta)}</dd>
         <dt>May stop · retry · remove · requeue</dt>
-        <dd>
-          {['canStop', 'canRetry', 'canRemove', 'canRequeue']
-            .map((key) => `${key.replace('can', '').toLowerCase()} ${meta.capabilities[key as keyof typeof meta.capabilities] ? '✓' : '✗'}`)
-            .join(' · ')}
+        <dd className="ajm-admin__caps">
+          {([
+            ['canStop', 'stop'],
+            ['canRetry', 'retry'],
+            ['canRemove', 'remove'],
+            ['canRequeue', 'requeue'],
+          ] as const).map(([key, label], index) => {
+            const allowed = Boolean(meta.capabilities[key]);
+            return (
+              <span key={key} className="ajm-admin__cap">
+                {index > 0 ? <span aria-hidden="true"> · </span> : null}
+                {label}{' '}
+                <span aria-hidden="true">{allowed ? '✓' : '✗'}</span>
+                <span className="ajm-sr-only">{allowed ? ' allowed' : ' not allowed'}</span>
+              </span>
+            );
+          })}
         </dd>
         <dt>Topic scope</dt>
         <dd className="ajm-mono">{topicScopeText(meta)}</dd>
@@ -263,7 +253,7 @@ function AccessFacts({ meta }: Readonly<{ meta: Meta }>) {
 function NotificationsSection({ relay }: Readonly<{ relay: Meta['relay'] }>) {
   if (!relay) {
     return (
-      <section className="ajm-card" aria-label="Notifications">
+      <section className="ajm-panel" aria-label="Notifications">
         <h2>Notifications</h2>
         <p className="ajm-muted">Notification status was not reported by this instance.</p>
       </section>
@@ -276,7 +266,7 @@ function NotificationsSection({ relay }: Readonly<{ relay: Meta['relay'] }>) {
   const emailState = relay.email ? 'configured' : 'not configured';
 
   return (
-    <section className="ajm-card" aria-label="Notifications">
+    <section className="ajm-panel" aria-label="Notifications">
       <h2>Notifications</h2>
       <dl className="ajm-admin__facts">
         <dt>Relay</dt>
@@ -349,7 +339,7 @@ function ReadinessSection({
   health: ReturnType<typeof useHealth>;
 }>) {
   return (
-    <section className="ajm-card" aria-label="Readiness">
+    <section className="ajm-panel" aria-label="Readiness">
       <h2>
         Readiness{' '}
         {readiness ? (
@@ -377,11 +367,8 @@ function ReadinessSection({
           </button>
         </div>
       ) : null}
-      {readiness ? (
-        <ul className="ajm-admin__checks">
-          {readiness.checks.map((row) => <ReadinessRow key={row.id} row={row} />)}
-        </ul>
-      ) : null}
+      {/* Summary only: the full doctor and console-health rows live on About. */}
+      <p className="ajm-muted">The detailed readiness and console-health checks are listed on the About page.</p>
     </section>
   );
 }
@@ -390,7 +377,7 @@ function ToolsSection({
   links,
 }: Readonly<{ links: NonNullable<Meta['topology']>['links'] }>) {
   return (
-    <section className="ajm-card" aria-label="Tools">
+    <section className="ajm-panel" aria-label="Tools">
       <h2>AEM tools</h2>
       <ul className="ajm-admin__tools">
         {Object.keys(links)
@@ -406,7 +393,7 @@ function ToolsSection({
 
 function LimitsSection({ limits }: Readonly<{ limits: Meta['limits'] }>) {
   return (
-    <section className="ajm-card" aria-label="Limits">
+    <section className="ajm-panel" aria-label="Limits">
       <h2>Limits</h2>
       <dl className="ajm-admin__facts ajm-admin__facts--wide">
         <dt>Page size cap</dt>
@@ -450,7 +437,7 @@ export function AdminView({ meta, savedViews }: Readonly<{ meta: Meta; savedView
       <NotificationsSection relay={meta.relay} />
 
       {savedViews ? (
-        <section className="ajm-card" aria-label="Saved views">
+        <section className="ajm-panel" aria-label="Saved views">
           <h2>Saved views</h2>
           <p className="ajm-hint">
             Create, apply or remove filter views for the jobs list. Views saved here are shared with

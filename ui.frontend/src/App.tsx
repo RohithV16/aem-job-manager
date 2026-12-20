@@ -11,7 +11,7 @@ import { useMeta, usePinnedJobs } from './hooks';
 import { defaultFilters, type Filters } from './lib/urlState';
 import { TABS, useRoute } from './lib/route';
 import { useMotionPreference, type MotionLevel } from './lib/motion';
-import { focusJobSearch, useShellShortcuts } from './lib/keyboard';
+import { dialogIsOpen, focusJobSearch, useShellShortcuts } from './lib/keyboard';
 import {
   allViews, applyViewFilters, normalizeViewName, sharedViewDefs, slugViewId, uniqueViewName,
   viewIsActive, type ViewDef,
@@ -21,7 +21,7 @@ import { publishStatus } from './lib/statusStore';
 import { readAnnounceEnabled, writeAnnounceEnabled } from './lib/announce';
 import { readStored, writeStored } from './lib/storage';
 import {
-  SPECTRUM_THEME_KEY, THEME_KEY, readThemeOverride, resolveInitialTheme, writeThemeOverride,
+  SPECTRUM_THEME_KEY, THEME_KEY, resolveInitialTheme, writeThemeOverride,
   type ConsoleTheme,
 } from './lib/theme';
 import type { PaletteEntry } from './lib/palette';
@@ -44,7 +44,9 @@ import {
 } from './lib/pins';
 import { CommandPalette } from './components/CommandPalette';
 import { LiveRegions, useLiveRegion } from './components/LiveRegion';
-import { TOAST_LIMIT, ToastViewport, type ToastMessage, type ToastTone } from './components/Toast';
+import { ToastHost } from './components/ToastHost';
+import { notifyToast } from './lib/toastStore';
+import { closePalette, openPalette, togglePalette } from './lib/paletteStore';
 
 const REFRESH_KEY = 'aem.jobmanager.refresh';
 /** Mirrors `SharedViewStore.MAX_FILTERS_LENGTH`: a view is a query string, not a document. */
@@ -89,7 +91,7 @@ export default function App() {
   const { route } = router;
   const { tab, filters, jobId } = route;
   const activeTab = !isAdmin && (tab === 'audit' || tab === 'admin') ? 'jobs' : tab;
-  const { applyView, closeJob, setTab } = router;
+  const { applyView, closeJob, openJob, setFilters, setTab } = router;
   const instanceId = (metaQuery.data as Meta | undefined)?.instanceId;
   /**
    * Gap #2 (#1): the team's shared views are for every role — the endpoint has always served
@@ -119,10 +121,9 @@ export default function App() {
     setTheme(next);
   }, [theme]);
   useEffect(() => {
-    const sync = () => {
-      if (readThemeOverride() !== null) return;
-      setTheme(resolveInitialTheme());
-    };
+    // Always resolve from storage: an explicit override still wins over Spectrum, but another
+    // tab changing (or clearing) that override now reaches this tab too.
+    const sync = () => setTheme(resolveInitialTheme());
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === SPECTRUM_THEME_KEY || event.key === THEME_KEY) sync();
     };
@@ -145,10 +146,7 @@ export default function App() {
   const [elevationOpen, setElevationOpen] = useState(false);
   const [elevationBusy, setElevationBusy] = useState(false);
   const [elevationError, setElevationError] = useState<string | undefined>(undefined);
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const toastId = useRef(0);
-  /** F3.6: the palette is shell state; the rows it searches come from the list. */
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const railToggleRef = useRef<HTMLButtonElement>(null);
   const loadedJobs = useRef<Job[]>([]);
   /** The team's shared views, as bar entries. Empty until the query answers (or when it fails). */
   const sharedViews = useMemo(
@@ -158,6 +156,16 @@ export default function App() {
   /** The rail's second axis: which jobs view the sidebar selected. */
   const [segment, setSegment] = useState<Segment>('now');
   const [railCollapsed, setRailCollapsed] = useState(false);
+  /** True while the rail is the ≤720px overlay drawer rather than an in-flow column. */
+  const [narrowDrawer, setNarrowDrawer] = useState(false);
+  const dismissRailDrawer = useCallback(() => {
+    setRailCollapsed(true);
+    // Focus returns to the control that opened the drawer; focus never drops to <body>.
+    window.requestAnimationFrame(() => railToggleRef.current?.focus());
+  }, []);
+  const collapseRailForNavigation = useCallback(() => {
+    if (narrowDrawer) setRailCollapsed(true);
+  }, [narrowDrawer]);
   /**
    * Below 900px the expanded rail (200px) plus the console's own minimum field widths no longer
    * fit beside the content, and the page scrolled sideways instead. Narrow viewports therefore
@@ -182,6 +190,25 @@ export default function App() {
     query.addEventListener?.('change', apply);
     return () => query.removeEventListener?.('change', apply);
   }, []);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined;
+    const query = window.matchMedia('(max-width: 720px)');
+    const apply = () => setNarrowDrawer(query.matches);
+    apply();
+    query.addEventListener?.('change', apply);
+    return () => query.removeEventListener?.('change', apply);
+  }, []);
+  useEffect(() => {
+    if (!narrowDrawer || railCollapsed) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || dialogIsOpen()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismissRailDrawer();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [dismissRailDrawer, narrowDrawer, railCollapsed]);
   /** The sidebar's counts come from the list's own facets, so they cannot disagree with it. */
   const [jobCounts, setJobCounts] = useState({ jobs: 0, parked: 0 });
   /**
@@ -230,15 +257,9 @@ export default function App() {
     writeStored(REFRESH_KEY, autoRefresh);
   }, [autoRefresh]);
 
-  const notify = useCallback((tone: ToastTone, title: string, detail?: string) => {
-    toastId.current += 1;
-    // F4.7: newest on top, capped at TOAST_LIMIT — the viewport enforces the cap again.
-    setToasts((current) => [...current.slice(-(TOAST_LIMIT - 1)), { id: toastId.current, tone, title, detail }]);
-  }, []);
-
-  const dismiss = useCallback((id: number) => {
-    setToasts((current) => current.filter((toast) => toast.id !== id));
-  }, []);
+  // F4.7: toasts live in a small external store, so a toast appearing or timing out does not
+  // re-render the jobs page or the chrome. The callback identity is the module function.
+  const notify = notifyToast;
 
   /**
    * Gap #2: degrade, don't block. A failed views request leaves the built-in presets available and
@@ -295,10 +316,11 @@ export default function App() {
     }
   }, [metaQuery, notify]);
 
-  const changeTab = (next: string) => {
+  const changeTab = useCallback((next: string) => {
     if (!isAdmin && (next === 'audit' || next === 'admin')) return;
-    router.setTab(next);
-  };
+    setTab(next);
+    collapseRailForNavigation();
+  }, [collapseRailForNavigation, isAdmin, setTab]);
 
   // `/` jumps to the job search box from anywhere in the shell. Wired here so the
   // shortcut exists on every tab, and scoped in `useShellShortcuts` so it never fires
@@ -306,10 +328,9 @@ export default function App() {
   const onSearchShortcut = useCallback(() => {
     focusJobSearch();
   }, []);
-  const togglePalette = useCallback(() => {
-    setPaletteOpen((open) => !open);
-  }, []);
   useShellShortcuts({ onSearch: onSearchShortcut, onPalette: togglePalette });
+  // The palette lives in an external store; reset it when this App instance goes away.
+  useEffect(() => () => closePalette(), []);
 
   /**
    * The palette's static half: views, tabs, refresh, appearance and copy-link.
@@ -397,12 +418,12 @@ export default function App() {
     return page.jobs;
   }, []);
 
-  const changeFilters = (next: Filters) => {
+  const changeFilters = useCallback((next: Filters) => {
     // A filter change rewrites the current entry: pushing one would add a Back step whose URL is
     // the one the operator is already looking at, so Back would appear to do nothing. Opening a job
     // and switching tabs are the moves that add history; typing in a filter is not.
-    router.setFilters(next, { replace: true });
-  };
+    setFilters(next, { replace: true });
+  }, [setFilters]);
 
   // Preferences belong to this instance; the topbar menu and the palette read the same state.
   useEffect(() => {
@@ -418,6 +439,10 @@ export default function App() {
   const applySavedView = useCallback((view: ViewDef) => {
     applyView(applyViewFilters(view, filters), view.id);
   }, [applyView, filters]);
+  const applySavedViewAndOpenJobs = useCallback((view: ViewDef) => {
+    applySavedView(view);
+    changeTab('jobs');
+  }, [applySavedView, changeTab]);
 
   /**
    * Gap #2: "Save view" writes the team view, not a private one.
@@ -532,12 +557,37 @@ export default function App() {
     // read as dead. Leaving the jobs tab already closes the job in the router; staying on it has to
     // do the same, or "Jobs" is the one nav item that cannot get you back to the list.
     setSegment(next);
+    collapseRailForNavigation();
     if (activeTab !== 'jobs') {
       setTab('jobs');
       return;
     }
     closeJob();
-  }, [activeTab, closeJob, setTab]);
+  }, [activeTab, closeJob, collapseRailForNavigation, setTab]);
+
+  const onToggleRail = useCallback(() => setRailCollapsed((value) => !value), []);
+  const onOpenPin = useCallback((id: string) => {
+    openJob(id);
+    collapseRailForNavigation();
+  }, [collapseRailForNavigation, openJob]);
+  const onOpenJob = useCallback((id: string) => openJob(id), [openJob]);
+  const onCloseJob = useCallback(() => closeJob(), [closeJob]);
+  const onTriggerSimilar = useCallback((id: string) => {
+    setTriggerTemplateId(id);
+    changeTab('trigger');
+  }, [changeTab]);
+  const onClearView = useCallback(() => applyView(defaultFilters, null), [applyView]);
+  const onRefreshTopbar = useCallback(() => setRefreshSignal((value) => value + 1), []);
+  const openElevation = useCallback(() => {
+    setElevationError(undefined);
+    setElevationOpen(true);
+  }, []);
+  const closeElevation = useCallback(() => setElevationOpen(false), []);
+  const activeViewChip = useMemo(
+    () => (activeView ? { id: activeView.id, name: activeView.name } : null),
+    [activeView],
+  );
+  const onPaletteOpenJob = useCallback((job: Job) => openJob(job.id), [openJob]);
 
   if (metaQuery.isLoading) {
     return <LoadingScreen motion={motion} theme={theme} />;
@@ -573,10 +623,7 @@ export default function App() {
     activeId: activeView?.id ?? null,
     canSave: Boolean(meta.instanceId) && isAdmin && meta.capabilities.writable === true,
     currentUserId: meta.user.id,
-    onApply: (view: ViewDef) => {
-      applySavedView(view);
-      changeTab('jobs');
-    },
+    onApply: applySavedViewAndOpenJobs,
     onSave: saveCurrentView,
     onDelete: deleteView,
   };
@@ -593,26 +640,35 @@ export default function App() {
           open job — because the table only exists on one tab with grouping off. */}
       <a className="ajm-skip-link" href="#ajm-main">Skip to the main content</a>
 
+      {narrowDrawer && !railCollapsed ? (
+        <button
+          type="button"
+          className="ajm-rail-scrim"
+          aria-label="Close sidebar"
+          onClick={dismissRailDrawer}
+        />
+      ) : null}
       <Sidebar
         meta={meta}
         tab={activeTab}
         segment={segment}
         counts={jobCounts}
         collapsed={railCollapsed}
-        onToggle={() => setRailCollapsed((value) => !value)}
+        onToggle={onToggleRail}
         onTab={changeTab}
         onSegment={changeSegment}
         pins={pinnedJobs}
-        onOpenPin={(id) => router.openJob(id)}
+        onOpenPin={onOpenPin}
         onUnpinPin={onUnpinPin}
+        toggleRef={railToggleRef}
       />
 
       <div className="ajm-app">
       <Topbar
         meta={meta}
         tab={activeTab}
-        activeView={activeView ? { id: activeView.id, name: activeView.name } : null}
-        onClearView={() => applyView(defaultFilters, null)}
+        activeView={activeViewChip}
+        onClearView={onClearView}
         autoRefresh={autoRefresh}
         onAutoRefresh={setAutoRefresh}
         theme={theme}
@@ -624,46 +680,41 @@ export default function App() {
         canSaveView={savedViewsProps.canSave}
         currentUserId={meta.user.id}
         isAdmin={isAdmin}
-        onApplyView={(view) => {
-          applySavedView(view);
-          changeTab('jobs');
-        }}
-        onSaveView={saveCurrentView}
-        onDeleteView={deleteView}
+        onApplyView={applySavedViewAndOpenJobs}
         announceChanges={announceChanges}
         onAnnounceChanges={onAnnounceChanges}
-        onRefresh={() => setRefreshSignal((value) => value + 1)}
-        onPalette={() => setPaletteOpen(true)}
-        onEnableWrites={() => {
-          setElevationError(undefined);
-          setElevationOpen(true);
-        }}
+        onRefresh={onRefreshTopbar}
+        onPalette={openPalette}
+        onEnableWrites={openElevation}
         onDisableWrites={disableWrites}
         elevationBusy={elevationBusy}
       />
 
       {/* M8: neither clipboard path worked (plain HTTP, denied permission). A read-only input is
-          selectable with the keyboard, so the link is still copyable by hand. */}
+          selectable with the keyboard, so the link is still copyable by hand. The live region
+          carries the status sentence only: the input and its dismiss button are siblings. */}
       {copyFallback ? (
-        <div className="ajm-banner ajm-banner--info ajm-banner--shell" role="status" aria-live="polite" data-copy-fallback="">
+        <div className="ajm-banner ajm-banner--info ajm-banner--shell" data-copy-fallback="">
           <div>
-            <strong>The link could not be copied automatically.</strong>
+            <strong className="ajm-banner__status" role="status" aria-live="polite">
+              The link could not be copied automatically.
+            </strong>
             <input
               className="ajm-copy-fallback"
               readOnly
               value={copyFallback}
-              aria-label="Link to this view"
+              aria-label="Link to this page"
               onFocus={(event) => event.currentTarget.select()}
             />
           </div>
           <button type="button" className="ajm-button ajm-button--ghost" onClick={() => setCopyFallback(null)}>
-            <X size={14} /> Dismiss
+            <X size={14} aria-hidden="true" /> Dismiss
           </button>
         </div>
       ) : null}
 
       {activeTab === 'audit' ? (
-        <AuditView meta={meta} notify={notify} onOpenJob={(id) => router.openJob(id)} />
+        <AuditView meta={meta} notify={notify} onOpenJob={onOpenJob} />
       ) : null}
       {activeTab === 'about' ? <AboutView meta={meta} /> : null}
       {activeTab === 'trigger' ? (
@@ -671,7 +722,7 @@ export default function App() {
           meta={meta}
           notify={notify}
           templateJobId={triggerTemplateId}
-          onOpenJob={(id) => router.openJob(id)}
+          onOpenJob={onOpenJob}
         />
       ) : null}
       {activeTab === 'admin' ? (
@@ -688,18 +739,15 @@ export default function App() {
           onJobs={registerJobs}
           onAnnounce={live.announce}
           jobId={jobId}
-          onOpenJob={(id) => router.openJob(id)}
-          onCloseJob={() => router.closeJob()}
+          onOpenJob={onOpenJob}
+          onCloseJob={onCloseJob}
           autoRefresh={autoRefresh}
           refreshSignal={refreshSignal}
           onStatus={onStatus}
           notify={notify}
           pins={pins}
           onTogglePin={onTogglePin}
-          onTriggerSimilar={(id) => {
-            setTriggerTemplateId(id);
-            changeTab('trigger');
-          }}
+          onTriggerSimilar={onTriggerSimilar}
         />
       ) : null}
       </div>
@@ -711,22 +759,20 @@ export default function App() {
         ticketPattern={meta.elevation?.ticketPattern ?? null}
         busy={elevationBusy}
         error={elevationError}
-        onCancel={() => setElevationOpen(false)}
+        onCancel={closeElevation}
         onConfirm={enableWrites}
       />
 
       <CommandPalette
-        open={paletteOpen}
         commands={paletteCommands}
         jobs={loadedJobs.current}
         onSearchJobs={searchJobs}
-        onOpenJob={(job) => router.openJob(job.id)}
-        onClose={() => setPaletteOpen(false)}
+        onOpenJob={onPaletteOpenJob}
       />
     </div>
     {createPortal(
       <div className="ajm-portal ajm-portal--bare">
-        <ToastViewport toasts={toasts} onDismiss={dismiss} />
+        <ToastHost />
         <LiveRegions polite={live.polite} assertive={live.assertive} />
       </div>,
       document.body,

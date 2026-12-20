@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useInertBackground } from '../lib/useInertBackground';
+import { closeOpenDisclosures } from '../lib/useDismissDetails';
+import { closePalette, usePaletteOpen } from '../lib/paletteStore';
 import { Search } from 'lucide-react';
 import type { Job } from '../api/types';
 import {
@@ -35,7 +37,8 @@ export function CommandPalette({
   onOpenJob,
   onClose,
 }: Readonly<{
-  open: boolean;
+  /** Controlled mode for tests; when omitted the palette subscribes to the shell's palette store. */
+  open?: boolean;
   /** Static commands: views, tabs, refresh, theme, motion, copy link. */
   commands: PaletteEntry[];
   /** Jobs already loaded by the list — the first result set before a search answers. */
@@ -46,8 +49,10 @@ export function CommandPalette({
    */
   onSearchJobs?: (query: string, signal: AbortSignal) => Promise<Job[]>;
   onOpenJob: (job: Job) => void;
-  onClose: () => void;
+  onClose?: () => void;
 }>) {
+  const storeOpen = usePaletteOpen();
+  const isOpen = open ?? storeOpen;
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [remoteJobs, setRemoteJobs] = useState<Job[]>([]);
@@ -56,9 +61,9 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const searchSequence = useRef(0);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  useInertBackground(open);
+  const onCloseRef = useRef<(() => void)>(onClose ?? closePalette);
+  onCloseRef.current = onClose ?? closePalette;
+  useInertBackground(isOpen);
 
   // F3.6: a query is answered by the server against every scope, not just the rows on screen.
   // The debounce keeps a fast typist from issuing one request per keystroke, and aborting the
@@ -68,7 +73,7 @@ export function CommandPalette({
     // must invalidate an answer that is already in flight.
     searchSequence.current += 1;
     const sequence = searchSequence.current;
-    if (!open) return undefined;
+    if (!isOpen) return undefined;
     const trimmed = query.trim();
     if (!onSearchJobs || trimmed.length < 2) {
       setRemoteJobs([]);
@@ -98,12 +103,12 @@ export function CommandPalette({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [open, query, onSearchJobs]);
+  }, [isOpen, query, onSearchJobs]);
 
   const mergedJobs = useMemo(() => {
     // Closed, the palette costs its hooks and nothing else: this used to map every loaded job and
     // sort the whole set on each shell render.
-    if (!open) return [];
+    if (!isOpen) return [];
     if (!query.trim()) return jobs;
     // The server answer wins; the loaded rows fill in anything it did not return (for example
     // an older instance where the query is ignored). Dedupe by id so a job appears once.
@@ -115,7 +120,7 @@ export function CommandPalette({
       merged.push(job);
     }
     return merged;
-  }, [jobs, open, query, remoteJobs]);
+  }, [isOpen, jobs, query, remoteJobs]);
 
   const entries = useMemo(
     () => [...commands, ...jobEntries(mergedJobs, onOpenJob)],
@@ -126,15 +131,17 @@ export function CommandPalette({
   // Opening remembers where focus came from; closing puts it back. Escape must never
   // leave a keyboard user on `<body>`.
   useEffect(() => {
-    if (open) {
+    if (isOpen) {
       returnFocus.current = (document.activeElement as HTMLElement | null) ?? null;
+      // The modal owns the screen; an open popover behind it must not stay painted underneath.
+      closeOpenDisclosures();
       setQuery('');
       setActive(0);
       window.requestAnimationFrame(() => inputRef.current?.focus());
       return;
     }
     returnFocus.current?.focus?.();
-  }, [open]);
+  }, [isOpen]);
 
   useEffect(() => {
     setActive(0);
@@ -143,7 +150,7 @@ export function CommandPalette({
   // Escape, ⌘K/Ctrl-K and Tab belong to the dialog, not only to the text field: a click on the
   // footer or backdrop must not leave the modal without its keyboard exit.
   useEffect(() => {
-    if (!open) return undefined;
+    if (!isOpen) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' || (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey))) {
         event.preventDefault();
@@ -152,15 +159,32 @@ export function CommandPalette({
         return;
       }
       if (event.key === 'Tab') {
-        // The palette is modal; Tab closes it rather than walking into the page behind it.
+        // The palette is modal. Tab cycles among its own controls (in practice the single search
+        // field); it never closes the dialog or walks into the inert page behind it.
         event.preventDefault();
         event.stopPropagation();
-        onCloseRef.current();
+        const dialog = document.querySelector<HTMLElement>('.ajm-palette');
+        if (!dialog) return;
+        const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        )).filter((node) => !node.hidden && node.closest('[hidden]') === null);
+        if (focusable.length === 0) {
+          inputRef.current?.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable.at(-1) as HTMLElement;
+        const active = document.activeElement;
+        if (event.shiftKey && (active === first || !dialog.contains(active))) {
+          last.focus();
+        } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+          first.focus();
+        }
       }
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [open]);
+  }, [isOpen]);
 
   const runEntry = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
@@ -182,7 +206,7 @@ export function CommandPalette({
     }
   };
 
-  if (!open) return null;
+  if (!isOpen) return null;
   // Portalled to <body>, like the job dialog: AEM's layout panel carries a transform, which turns
   // `position: fixed` into a box inside the panel, and the overlay has to clear the AEM header.
   const host = document.body;

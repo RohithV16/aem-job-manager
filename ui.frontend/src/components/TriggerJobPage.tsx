@@ -125,6 +125,8 @@ export function TriggerJobPage({
   const [pendingPrefillTopic, setPendingPrefillTopic] = useState<string | null>(null);
   const [dismissedPrefillTopic, setDismissedPrefillTopic] = useState<string | null>(null);
   const [reasonTouched, setReasonTouched] = useState(false);
+  /** Manual rows validate after the operator touches/blurs them, not the instant they are added. */
+  const [touchedRows, setTouchedRows] = useState<Set<number>>(() => new Set());
   const [focusValueUid, setFocusValueUid] = useState<number | null>(null);
   const [pendingRemoveFocus, setPendingRemoveFocus] = useState<number | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
@@ -226,7 +228,12 @@ export function TriggerJobPage({
     }
   }, [loadTemplate, templateJobId]);
 
+  const markRowTouched = useCallback((uid: number) => {
+    setTouchedRows((current) => (current.has(uid) ? current : new Set(current).add(uid)));
+  }, []);
+
   const updateRow = (uid: number, patch: Partial<ParamRow>) => {
+    markRowTouched(uid);
     rotateRequestId();
     setRows((current) => current.map((row) => (row.uid === uid ? { ...row, ...patch, dirty: true } : row)));
   };
@@ -286,9 +293,11 @@ export function TriggerJobPage({
   };
   const rowErrors = (row: ParamRow): { name?: string; value?: string } => {
     const active = !row.fromTemplate || row.dirty;
+    // A freshly added blank row is not an error yet; show validation once the row is edited/blurred.
+    const show = active && (row.fromTemplate ? true : touchedRows.has(row.uid));
     return {
-      name: active ? nameError(row) : undefined,
-      value: active ? valueError(row) : undefined,
+      name: show ? nameError(row) : undefined,
+      value: show ? valueError(row) : undefined,
     };
   };
   const hasRowErrors = includedRows.some((row) => nameError(row) !== undefined || valueError(row) !== undefined);
@@ -512,6 +521,7 @@ export function TriggerJobPage({
                           aria-label={`Parameter value ${row.key || row.uid}`}
                           aria-invalid={errors.value ? true : undefined}
                           aria-describedby={errors.value ? errorId : undefined}
+                          onBlur={() => markRowTouched(row.uid)}
                           onChange={(event) => updateRow(row.uid, { value: event.target.value })}
                         >
                           <option value="true">true</option>
@@ -532,6 +542,7 @@ export function TriggerJobPage({
                           aria-label={`Parameter value ${row.key || row.uid}`}
                           aria-invalid={errors.value ? true : undefined}
                           aria-describedby={errors.value ? errorId : undefined}
+                          onBlur={() => markRowTouched(row.uid)}
                           onChange={(event) => updateRow(row.uid, { value: event.target.value })}
                         />
                       </label>
@@ -550,6 +561,7 @@ export function TriggerJobPage({
                           aria-label={`Parameter name ${row.uid}`}
                           aria-invalid={errors.name ? true : undefined}
                           aria-describedby={errors.name ? errorId : undefined}
+                          onBlur={() => markRowTouched(row.uid)}
                           onChange={(event) => updateRow(row.uid, { key: event.target.value })}
                         />
                       </label>
@@ -559,6 +571,7 @@ export function TriggerJobPage({
                           value={row.type}
                           disabled={protectedRow || templateBusy}
                           aria-label={`Parameter type ${row.key || row.uid}`}
+                          onBlur={() => markRowTouched(row.uid)}
                           onChange={(event) => updateRow(row.uid, { type: event.target.value as ParamType })}
                         >
                           <option value="string">Text</option>

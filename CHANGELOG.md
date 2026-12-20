@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+### Changed — job detail actions inline
+
+- The job detail action bar now spreads every applicable action across the bar instead of hiding
+  Remove and Trigger new job with same params behind a More menu. Primary action leads, Remove stays
+  last, and refused verbs are not rendered; when no action applies the bar keeps its read-only or
+  no-actions-available notice. The job's status, raw-state chip and copy-id control share that
+  single line on the left, with write operations on the right, in both the popup and full page.
+
+### Fixed — console UI audit remediation (P1–P3)
+
+- Resolved all 27 P1/P2/P3 findings from the console UI audit across accessibility, performance,
+  theming, responsive layout and implementation integrity.
+- Accessibility: Columns & density and command-palette overlays now dismiss consistently; confirm
+  errors/plan loading are announced and use one field-level reason hint; the job dialog names its
+  job; the loading skeleton aligns with the grid and keeps status outside busy regions; live regions
+  no longer wrap buttons; command-palette Tab stays trapped; the job table status-cell name
+  mismatch is fixed; audit diagnostics, capability cells, sort directions, elevation required
+  state, Trigger row validation and copy-fallback labels are corrected; keyboard focus and main
+  landmarks are restored on crash fallback and mobile drawer dismissal.
+- Clarity and consistency: Audit filters/rows use plain-language action and outcome labels with
+  matching tone colors (instead of raw API enums) and a responsive filter grid with segmented
+  presets, live footer status and a date hint; the KPI strip is read-only context beside the single
+  Status chip row and stays mounted at zero results; Admin is the single home for saved-view
+  management while the topbar menu is apply-only; About/Admin use one section primitive with
+  clearer type hierarchy and non-duplicated readiness/access detail; job popup metadata/durations/
+  ETA and exit paths are normalized; action icons/labels/copy come from one registry; toast titles
+  use plain outcome language and errors stay until dismissed; the Writes-on tooltip and Parked
+  naming are consistent.
+- Performance and responsive behavior: toasts and command-palette state moved to external stores so
+  overlay churn no longer re-renders the jobs page and chrome; jobs page, chrome and virtualized
+  rows are memoized with stabilized handlers; open-detail and pinned-job polling scale with the
+  auto-refresh preference (and the static queue board no longer polls); mobile rail drawer now has
+  a scrim, Escape/outside dismissal, navigation auto-collapse and focus return; touch targets and
+  coarse-pointer hit areas raised to the 44 px floor; hover styles are pointer-guarded; table
+  scroll height respects short viewports.
+- Theming and polish: light/dark native `color-scheme` is declared, dark theme selectors are keyed
+  on `data-theme` as well as the shell class, select chevrons use token colors, cross-tab theme
+  overrides sync, and the crash fallback reads the versioned theme preference; JS/CSS motion timers
+  share tokens; Export CSV is disabled at zero rows and shares one download path; removed the dead
+  `useStats` hook; refined raw-state pill tones and small Admin/audit layout alignment.
+- Updated the mock Audit/About visual baselines and console E2E expectation for the plain-language
+  stop toast; added unit assertions for the new read-only strip, dismissal, live-region, focus,
+  toast persistence, audit vocabulary and polling contracts; synced frontend, console and operations
+  documentation.
+
 ### Added — console feature guide and demo tour videos
 
 - Added a user-facing console guide covering navigation, keyboard shortcuts, Jobs filters and

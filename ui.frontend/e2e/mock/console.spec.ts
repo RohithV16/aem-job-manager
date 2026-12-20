@@ -138,10 +138,10 @@ test.describe('mock write flows', () => {
     await dialog.getByPlaceholder('Why is this change being made?').fill('e2e: mock stop');
     await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
 
-    // The outcome is a toast, not a result region; it auto-dismisses after 5 s.
+    // The outcome is a plain-language toast, not a result region; it auto-dismisses after 5 s.
     const toast = page.locator('.ajm-toast');
     await expect(toast).toBeVisible();
-    await expect(toast).toContainText('1 applied');
+    await expect(toast).toContainText('Job stopped');
   });
 
   // The mock instance is writable (`capabilities.writable: true`), so there is no "Enable

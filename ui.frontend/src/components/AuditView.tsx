@@ -5,6 +5,14 @@ import { auditCsvUrl } from '../api/client';
 import { useAudit, usePurgeAudit } from '../hooks';
 import { formatDate, formatDateZoned, formatDuration } from '../lib/format';
 import { copyText } from '../lib/clipboard';
+import {
+  AUDIT_ACTIONS,
+  AUDIT_OUTCOMES,
+  auditActionLabel,
+  auditActionTone,
+  auditOutcomeLabel,
+  auditOutcomeTone,
+} from '../lib/auditVocabulary';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
 
@@ -26,13 +34,6 @@ const SCROLL_REGION_TAB_INDEX = 0; // NOSONAR typescript:S6845 — WCAG 2.1.1 sc
  */
 
 
-const ACTIONS = ['ALL', 'LIST', 'VIEW', 'EXPORT', 'STOP', 'RETRY', 'REMOVE', 'REQUEUE', 'PURGE', 'ELEVATION'];
-// M10: the break-glass and observed-stop outcomes are audited, so they must be filterable.
-const OUTCOMES = [
-  'ALL', 'OK', 'INTENT', 'STOPPED', 'STOP_REQUESTED', 'CANCELLED_OTHER', 'RETRIED', 'REMOVED',
-  'REQUEUED', 'VANISHED', 'EXPIRED', 'CONFLICT', 'FORBIDDEN', 'ERROR',
-];
-
 export function AuditView({
   meta,
   notify,
@@ -45,8 +46,11 @@ export function AuditView({
 }>) {
   const today = new Date();
   const weekAgo = new Date(Date.now() - 6 * 86_400_000);
-  const [from, setFrom] = useState(isoDate(weekAgo));
-  const [to, setTo] = useState(isoDate(today));
+  const todayIso = isoDate(today);
+  const yesterdayIso = isoDate(new Date(Date.now() - 86_400_000));
+  const weekAgoIso = isoDate(weekAgo);
+  const [from, setFrom] = useState(weekAgoIso);
+  const [to, setTo] = useState(todayIso);
   const [action, setAction] = useState('ALL');
   const [outcome, setOutcome] = useState('ALL');
   const [actor, setActor] = useState('');
@@ -164,32 +168,77 @@ export function AuditView({
         </div>
       </div>
 
-      <section className="ajm-filters" aria-label="Audit filters">
-        <fieldset className="ajm-filters__row" aria-label="Audit presets">
-          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('today')}>Today</button>
-          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('24h')}>Last 24 hours</button>
-          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('7d')}>Last 7 days</button>
-          <button type="button" className="ajm-button ajm-button--ghost" onClick={() => applyPreset('mine')}>My actions</button>
-        </fieldset>
-        <div className="ajm-filters__row">
+      <section className="ajm-filters ajm-filters--audit" aria-label="Audit filters">
+        <div className="ajm-audit-presets">
+          <span className="ajm-field__label" id="ajm-audit-presets-label">Quick ranges</span>
+          <div className="ajm-segmented" role="group" aria-labelledby="ajm-audit-presets-label">
+            <button
+              type="button"
+              className={`ajm-segment${from === todayIso && to === todayIso ? ' ajm-segment--active' : ''}`}
+              aria-pressed={from === todayIso && to === todayIso}
+              onClick={() => applyPreset('today')}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className={`ajm-segment${from === yesterdayIso && to === todayIso ? ' ajm-segment--active' : ''}`}
+              aria-pressed={from === yesterdayIso && to === todayIso}
+              onClick={() => applyPreset('24h')}
+            >
+              Last 24 hours
+            </button>
+            <button
+              type="button"
+              className={`ajm-segment${from === weekAgoIso && to === todayIso ? ' ajm-segment--active' : ''}`}
+              aria-pressed={from === weekAgoIso && to === todayIso}
+              onClick={() => applyPreset('7d')}
+            >
+              Last 7 days
+            </button>
+            <button
+              type="button"
+              className={`ajm-segment${actor === meta.user.id ? ' ajm-segment--active' : ''}`}
+              aria-pressed={actor === meta.user.id}
+              onClick={() => applyPreset('mine')}
+            >
+              My actions
+            </button>
+          </div>
+        </div>
+        <div className="ajm-filters__row ajm-audit-filters">
           <label className="ajm-field ajm-field--inline">
             <span className="ajm-field__label">From</span>
-            <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+            <input
+              type="date"
+              value={from}
+              aria-describedby="ajm-audit-date-hint"
+              onChange={(event) => setFrom(event.target.value)}
+            />
           </label>
           <label className="ajm-field ajm-field--inline">
             <span className="ajm-field__label">To</span>
-            <input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+            <input
+              type="date"
+              value={to}
+              aria-describedby="ajm-audit-date-hint"
+              onChange={(event) => setTo(event.target.value)}
+            />
           </label>
           <label className="ajm-field ajm-field--inline">
             <span className="ajm-field__label">Action</span>
             <select value={action} onChange={(event) => setAction(event.target.value)}>
-              {ACTIONS.map((value) => <option key={value} value={value}>{value}</option>)}
+              {AUDIT_ACTIONS.map((value) => (
+                <option key={value} value={value}>{auditActionLabel(value)}</option>
+              ))}
             </select>
           </label>
           <label className="ajm-field ajm-field--inline">
             <span className="ajm-field__label">Outcome</span>
             <select value={outcome} onChange={(event) => setOutcome(event.target.value)}>
-              {OUTCOMES.map((value) => <option key={value} value={value}>{value}</option>)}
+              {AUDIT_OUTCOMES.map((value) => (
+                <option key={value} value={value}>{auditOutcomeLabel(value)}</option>
+              ))}
             </select>
           </label>
           <label className="ajm-field ajm-field--inline">
@@ -213,6 +262,9 @@ export function AuditView({
             </select>
           </label>
         </div>
+        <p className="ajm-hint ajm-audit-date-hint" id="ajm-audit-date-hint">
+          Dates are local calendar days; timestamps below use your display time zone.
+        </p>
       </section>
 
       {audit.error ? (
@@ -245,7 +297,7 @@ export function AuditView({
         </tbody>
       </table>
 
-      <div className="ajm-table-footer">
+      <div className="ajm-table-footer" role="status" aria-live="polite" aria-atomic="true">
         <span>{audit.data ? `${audit.data.records.length} of ${audit.data.total} records` : 'Loading audit…'}</span>
         {audit.data?.truncated ? <span className="ajm-muted">Increase the limit to see older records. The CSV export is not limited by this page size.</span> : null}
       </div>
@@ -278,11 +330,20 @@ function AuditRow({ record, onOpenJob, onCopyRequestId }: Readonly<{
   const created = formatDate(record.created);
   const duration = formatDuration(record.durationMs);
   const requestId = record.metadata?.requestId;
+  const actionLabel = auditActionLabel(record.action);
+  const actionTone = auditActionTone(record.action);
+  const outcomeLabel = auditOutcomeLabel(record.outcome);
+  const outcomeTone = auditOutcomeTone(record.outcome);
   return (
     <tr className="ajm-table__row ajm-table__row--static">
       <td data-col="time" title={formatDateZoned(record.created)} aria-label={`Audit time: ${created}`}>{created}</td>
-      <td data-col="action" aria-label={`Audit action: ${record.action}`}>
-        <span className={`ajm-action ajm-action--${record.action.toLowerCase()}`}>{record.action}</span>
+      <td data-col="action" aria-label={`Audit action: ${actionLabel}`}>
+        <span
+          className={`ajm-action ajm-action--${record.action.toLowerCase()} ajm-action--tone-${actionTone}`}
+          title={record.action}
+        >
+          {actionLabel}
+        </span>
       </td>
       <td data-col="actor" aria-label={`Audit actor: ${record.actor}`}>{record.actor}</td>
       <td data-col="job" className="ajm-mono" aria-label={`Audit job: ${record.jobId ?? 'not recorded'}`} title={record.jobId}>
@@ -299,8 +360,13 @@ function AuditRow({ record, onOpenJob, onCopyRequestId }: Readonly<{
           record.jobId ?? '—'
         )}
       </td>
-      <td data-col="outcome" aria-label={`Audit outcome: ${record.outcome}`}>
-        <span className={`ajm-outcome ajm-outcome--${record.outcome.toLowerCase()}`}>{record.outcome}</span>
+      <td data-col="outcome" aria-label={`Audit outcome: ${outcomeLabel}`}>
+        <span
+          className={`ajm-outcome ajm-outcome--${record.outcome.toLowerCase()} ajm-outcome--tone-${outcomeTone}`}
+          title={record.outcome}
+        >
+          {outcomeLabel}
+        </span>
       </td>
       <td data-col="message" aria-label={`Audit message: ${record.message ?? 'none'}`} title={record.message}>
         {record.message ?? '—'}

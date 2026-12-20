@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Check, X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 import type { ActionPlan, ActionPlanItem, ActionReason, Job, JobActionName } from '../api/types';
-import { ACTION_VERB } from '../lib/actions';
+import { ACTION_ICON, ACTION_VERB } from '../lib/actions';
 import { relativeTime, shortId, stateLabel } from '../lib/format';
 import { useInertBackground } from '../lib/useInertBackground';
 
@@ -76,13 +76,6 @@ function characterHint(count: number, minimum: number): string {
   return `Required — ${missing} more character${missing === 1 ? '' : 's'} (minimum ${minimum}).`;
 }
 
-/** Why the submit button cannot be pressed yet, in the operator's words. */
-function deadlineHint(confirmLabel: string, minimum: number, reasonTooShort: boolean): string {
-  const blockers: string[] = [];
-  if (reasonTooShort) blockers.push(`a reason of at least ${minimum} characters`);
-  return blockers.length ? `${confirmLabel} needs ${blockers.join(' and ')}.` : '';
-}
-
 /** F14: one compact line so the operator can see which of the same-label rows is about to move. */
 function SubjectIdentity({ subject }: { subject: Job }) {
   return (
@@ -106,6 +99,9 @@ function SubjectIdentity({ subject }: { subject: Job }) {
  */
 function DryRunPlan({ plan }: { plan: ActionPlan }) {
   const more = plan.blocked - MAX_LISTED_BLOCKED;
+  const PlanIcon = Object.prototype.hasOwnProperty.call(ACTION_ICON, plan.action)
+    ? ACTION_ICON[plan.action as JobActionName]
+    : AlertTriangle;
   return (
     <div
       className="ajm-plan ajm-plan--arrive"
@@ -114,7 +110,7 @@ function DryRunPlan({ plan }: { plan: ActionPlan }) {
       aria-atomic="true"
     >
       <p className="ajm-plan__summary">
-        <Check size={14} aria-hidden /> {allowedSummary(plan)}
+        <PlanIcon size={14} aria-hidden /> {allowedSummary(plan)}
         {plan.blocked > 0 ? (
           <>
             {' · '}
@@ -147,8 +143,7 @@ function ReasonField({
   return (
     <div className="ajm-field">
       <label htmlFor="ajm-confirm-reason">
-        <span id="ajm-confirm-reason-label">Reason</span>{' '}
-        <span className="ajm-field__requirement">(required, {minimum}+ characters)</span>
+        <span id="ajm-confirm-reason-label">Reason</span>
       </label>
       <textarea
         id="ajm-confirm-reason"
@@ -285,15 +280,18 @@ export function ConfirmDialog({
   const heading = subject
     ? `${confirmLabel} “${subject.topicLabel || subject.topic}” · ${shortId(subject.id)}`
     : title;
-  // F13: the submit button is dead until these are met, so it has to say why — in the body, as the
-  // description of the button, and as its tooltip.
-  const deadline = deadlineHint(confirmLabel, minimum, reasonTooShort);
   /**
    * Motion: the one predicate the commit is gated on, reused for `data-ready` so the acknowledgement
    * cannot drift from the disabled semantics. The CSS plays a one-shot scale + colour settle the
    * instant this flips, which is the moment the dry run becomes a live change.
    */
   const blocked = Boolean(busy) || reasonTooShort;
+  // The field hint is the single validation message; the disabled submit points at it (and at any
+  // server refusal) instead of repeating a second sentence about the same rule.
+  const describedBy = [
+    reasonTooShort ? 'ajm-reason-help' : null,
+    error ? 'ajm-confirm-error' : null,
+  ].filter(Boolean).join(' ') || undefined;
 
   return createPortal(
     <div
@@ -309,6 +307,8 @@ export function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="ajm-confirm-title"
+        aria-describedby={error ? 'ajm-confirm-error' : undefined}
+        data-tone={tone}
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
       >
@@ -320,13 +320,16 @@ export function ConfirmDialog({
           {subject ? <SubjectIdentity subject={subject} /> : null}
           <p>{description}</p>
           {requireReason ? <ReasonField reason={reason} minimum={minimum} onReason={onReason} /> : null}
-          {planLoading ? <p className="ajm-muted">Checking what this would change…</p> : null}
-          {plan && !planLoading ? <DryRunPlan plan={plan} /> : null}
-          {error ? <div className="ajm-inline-error">{error}</div> : null}
-          {deadline ? (
-            <p id="ajm-confirm-hint" className="ajm-modal__hint" data-disabled-reason={reasonTooShort ? 'reason' : 'time'}>
-              {deadline}
+          {planLoading ? (
+            <p className="ajm-muted" role="status" aria-live="polite">
+              Checking what this would change…
             </p>
+          ) : null}
+          {plan && !planLoading ? <DryRunPlan plan={plan} /> : null}
+          {error ? (
+            <div id="ajm-confirm-error" className="ajm-inline-error" role="alert">
+              <AlertTriangle size={14} aria-hidden="true" /> {error}
+            </div>
           ) : null}
         </div>
         <div className="ajm-modal__actions">
@@ -339,8 +342,8 @@ export function ConfirmDialog({
             onClick={onConfirm}
             disabled={blocked}
             data-ready={blocked ? undefined : 'true'}
-            aria-describedby={deadline ? 'ajm-confirm-hint' : undefined}
-            title={deadline || undefined}
+            aria-describedby={describedBy}
+            title={reasonTooShort ? `A reason of at least ${minimum} characters is required.` : undefined}
           >
             {busy ? 'Working…' : confirmLabel}
           </button>

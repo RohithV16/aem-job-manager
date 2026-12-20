@@ -185,7 +185,11 @@ function renderPage(props: HarnessProps = {}) {
 }
 
 const filters = () => JSON.parse(screen.getByTestId('filters').textContent ?? '{}') as Filters;
-const ready = () => screen.findByRole('grid', { name: 'Jobs' });
+const ready = () => waitFor(() => {
+  const grid = screen.getByRole('grid', { name: 'Jobs' });
+  expect(grid).not.toHaveAttribute('aria-busy');
+  return grid;
+});
 
 
 function confirmWithReason(dialog: HTMLElement, label: string, reason = 'incident review') {
@@ -238,7 +242,7 @@ describe('banners for a payload that needs explaining', () => {
         })
     ));
     renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await ready();
 
     fireEvent.click(await screen.findByRole('button', { name: /Next/ }));
     const notice = await screen.findByText('The list was reset.');
@@ -263,7 +267,7 @@ describe('parked tables with unusual rows', () => {
       canRedrive: false, generatedAt: '2026-12-11T09:00:00Z', filteredOut: 2,
     } as never);
     renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await ready();
     fireEvent.click(screen.getByRole('button', { name: /Parked/ }));
 
     await screen.findByText(/payload truncated/);
@@ -285,7 +289,7 @@ describe('parked tables with unusual rows', () => {
   it('reports a failed parked read', async () => {
     vi.mocked(fetchQuarantine).mockRejectedValue(new Error('quarantine endpoint refused'));
     renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await ready();
     fireEvent.click(screen.getByRole('button', { name: /Parked/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('quarantine endpoint refused');
   });
@@ -297,7 +301,7 @@ describe('parked tables with unusual rows', () => {
     } as never);
     vi.mocked(redrive).mockRejectedValue(new Error('The payload is gone.'));
     renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await ready();
     fireEvent.click(screen.getByRole('button', { name: /Parked/ }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Redrive' }));
@@ -317,7 +321,7 @@ describe('parked tables with unusual rows', () => {
     } as never);
     vi.mocked(redrive).mockResolvedValue({ quarantineId: 'q-1', message: 'Nothing to redrive.' } as never);
     renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await ready();
     fireEvent.click(screen.getByRole('button', { name: /Parked/ }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Redrive' }));
@@ -350,7 +354,7 @@ describe('a single job outcome', () => {
     confirmWithReason(dialog, 'Retry');
 
     await waitFor(() => expect(notified).toContainEqual({
-      tone: 'warning', title: '1 skipped', detail: 'job-1: VANISHED: Gone.',
+      tone: 'warning', title: 'Retry skipped', detail: 'job-1: Vanished: Gone.',
     }));
     expect(notified).toContainEqual({
       tone: 'info', title: 'Replayed',
@@ -402,40 +406,38 @@ describe('the confirm dialog’s copy for each action', () => {
 });
 
 describe('views, triage and the KPI strip wiring', () => {
-  it('toggles one status from the KPI strip, and clears them from the labelled All chip', async () => {
-    // The strip is fed the pre-filter facets (F2), and its Total cell is gone (F4) — it was the
-    // unlabelled "clear every status filter" control (F22). The filter bar's All chip clears now.
+  it('uses the chip row as the single status filter and the strip as read-only context', async () => {
     jobsMock.mockResolvedValue(listResponse({
       stateCounts: { total: 5, active: 1, queued: 0, succeeded: 2, failed: 1, stopped: 1 },
     }));
     renderPage({ initialFilters: { ...defaultFilters, range: 'all' } });
     await ready();
 
-    // A cell is the second surface of the status filter: it toggles the same `filters.states` the
-    // chip row writes, so its `aria-pressed` is the selection rather than a private copy.
-    const cell = () => screen.getByRole('button', { name: '1 Failed in this window' });
-    expect(cell()).toHaveAttribute('aria-pressed', 'false');
+    const strip = screen.getByRole('region', { name: 'Job summary' });
+    expect(within(strip).queryAllByRole('button')).toHaveLength(0);
+    expect(within(strip).getByRole('group', { name: '1 Failed in this window' })).toBeInTheDocument();
 
-    fireEvent.click(cell());
+    const chip = () => screen.getByRole('button', { name: 'Failed' });
+    expect(chip()).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(chip());
     expect(filters().states).toContain('FAILED');
-    expect(cell()).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(cell());
+    expect(chip()).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(chip());
     expect(filters().states).not.toContain('FAILED');
 
     // No metric-shaped reset: the strip has no Total cell at all.
     expect(screen.queryByTitle(/Total/)).toBeNull();
 
-    fireEvent.click(cell());
+    fireEvent.click(chip());
     fireEvent.click(screen.getByRole('button', { name: 'All states (clears the status filter)' }));
     expect(filters().states).toEqual([]);
   });
-
-  });
+});
 
 describe('lifecycle: first paint, polling and the return to the list', () => {
   it('drops the skeleton without a crossfade when motion is off', async () => {
     const { container } = renderPage({ shellMotion: 'off' });
-    await screen.findByRole('table', { name: 'Jobs' });
+    await ready();
     // No transition layer: the skeleton is gone as soon as the first payload lands.
     await waitFor(() => expect(container.querySelector('.ajm-table-skel')).toBeNull());
     expect(container.querySelector('.ajm-table-skel--leaving')).toBeNull();
@@ -444,7 +446,7 @@ describe('lifecycle: first paint, polling and the return to the list', () => {
 
   it('crossfades the skeleton out when motion is allowed', async () => {
     const { container } = renderPage({ shellMotion: 'full' });
-    await screen.findByRole('table', { name: 'Jobs' });
+    await ready();
     // The skeleton starts leaving immediately, then unmounts after the enter budget.
     await waitFor(() => expect(container.querySelector('.ajm-table-skel')).toBeNull());
   });
@@ -498,7 +500,8 @@ describe('lifecycle: first paint, polling and the return to the list', () => {
     await ready();
     fireEvent.click(screen.getAllByRole('button', { name: /^Open / })[0]);
 
-    fireEvent.click(await screen.findByRole('button', { name: /Back to jobs/ }));
+    const dialog = await screen.findByRole('dialog', { name: /^Job detail/ });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
 
     await waitFor(() => {
       const row = container.querySelector('[data-row-index="0"]');
