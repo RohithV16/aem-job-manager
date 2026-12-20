@@ -11,26 +11,79 @@ import type {
   ListResponse,
   Summary,
   Meta,
+  QuarantinePage,
+  QuarantineRecord,
+  RedriveResponse,
   SharedView,
   Stats,
 } from './types';
 import type { AuditParams, JobQueryParams } from './client';
+// Variant parsing lives in `./mockVariant`, captured at bundle load — this
+// chunk is imported lazily, after the router may already have rewritten the URL.
+import { mockVariant } from './mockVariant';
 
 const now = Date.now();
 const iso = (offsetMs: number) => new Date(now - offsetMs).toISOString();
 
-const capabilities = {
-  role: 'admin' as const,
-  canView: true,
-  canStop: true,
-  canRetry: true,
-  canRemove: true,
-  canRequeue: true,
-  canViewAudit: true,
-  canPurgeAudit: true,
-  readOnlyMode: false,
-  writable: true,
-};
+/**
+ * Mock variants, selected by query string so Playwright can drive role and
+ * read-only surfaces hermetically: `?mock=1&role=viewer`, `role=operator`,
+ * or `readonly=1` (admin in read-only mode, elevation available). Absent
+ * params keep the original writable-admin fixture every existing spec uses.
+ * The elevation grant is module state: granting flips `writable` on until
+ * revoke, mirroring the server's per-user window (a page reload resets it).
+ */
+let elevationGranted = false;
+
+
+function variantUser(): { id: string; role: 'admin' | 'viewer' | 'operator' } {
+  const { role } = mockVariant();
+  return role === 'viewer'
+    ? { id: 'viewer1', role }
+    : role === 'operator'
+      ? { id: 'operator2', role }
+      : { id: 'admin', role };
+}
+
+function variantCapabilities() {
+  const { role, readonly } = mockVariant();
+  if (role === 'viewer') {
+    return {
+      role, canView: true, canStop: false, canRetry: false, canRemove: false, canRequeue: false,
+      canViewAudit: false, canPurgeAudit: false, readOnlyMode: true, writable: false,
+    };
+  }
+  if (role === 'operator') {
+    return {
+      role, canView: true, canStop: true, canRetry: true, canRemove: true, canRequeue: true,
+      canViewAudit: false, canPurgeAudit: false, readOnlyMode: false, writable: true,
+    };
+  }
+  const readOnlyMode = readonly && !elevationGranted;
+  return {
+    role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
+    canRequeue: true, canViewAudit: true, canPurgeAudit: true,
+    readOnlyMode, writable: !readOnlyMode,
+  };
+}
+
+export async function mockGrantElevation(): Promise<{ changed: boolean; elevation: unknown; capabilities: ReturnType<typeof variantCapabilities> }> {
+  elevationGranted = true;
+  const user = variantUser();
+  return {
+    changed: true,
+    elevation: {
+      allowElevation: true, maxMinutes: 120, active: true, userId: user.id,
+      reason: 'e2e grant', ticket: null, expiresAt: new Date(Date.now() + 120 * 60_000).toISOString(),
+    },
+    capabilities: variantCapabilities(),
+  };
+}
+
+export async function mockRevokeElevation(): Promise<{ changed: boolean }> {
+  elevationGranted = false;
+  return { changed: true };
+}
 
 const topics = [
   { topic: 'com/example/payments/import', label: 'Payments Import' },
@@ -145,18 +198,20 @@ export async function mockMeta(): Promise<Meta> {
     instanceId: 'local-mock',
     generatedAt: new Date().toISOString(),
     csrfTokenUrl: '/libs/granite/csrf/token.json',
-    user: { id: 'admin', role: 'admin' },
-    capabilities,
+    user: variantUser(),
+    capabilities: variantCapabilities(),
     topics,
     defaults: { scope: 'custom', limit: 100 },
     limits: {
       maxLimit: 500, maxExportRows: 5000,
       minReasonLength: 3, auditRetentionDays: 90,
     },
-    features: { stop: true, retry: true, remove: true, requeue: true, audit: true, metrics: true },
-    readOnlyMode: false,
-    elevation: { allowElevation: true, maxMinutes: 120, active: false, userId: null,
-      reason: null, ticket: null, expiresAt: null },
+    features: { stop: true, retry: true, remove: true, requeue: true, audit: true, metrics: true, quarantine: true },
+    readOnlyMode: variantCapabilities().readOnlyMode,
+    elevation: { allowElevation: true, maxMinutes: 120, active: elevationGranted,
+      userId: elevationGranted ? variantUser().id : null,
+      reason: null, ticket: null,
+      expiresAt: elevationGranted ? new Date(Date.now() + 120 * 60_000).toISOString() : null },
     runModes: 'author,dev',
     environment: {
       label: '', configured: false, unresolved: false,
@@ -195,7 +250,31 @@ function inWindow(job: Job, params: JobQueryParams): boolean {
     const haystack = `${job.id} ${job.topic} ${job.topicLabel} ${job.queue ?? ''} ${job.resultMessage ?? ''}`.toLowerCase();
     if (!haystack.includes(needle)) return false;
   }
+  if (params.queue && job.queue !== params.queue) return false;
+  const rangeMs = { '1h': 3_600_000, '6h': 21_600_000, '24h': 86_400_000, '7d': 604_800_000 }[params.range ?? ''];
+  const createdMs = Date.parse(job.created ?? '');
+  if (rangeMs && createdMs < now - rangeMs) return false;
+  if (params.from && createdMs < Date.parse(params.from)) return false;
+  if (params.to && createdMs > Date.parse(params.to)) return false;
   return true;
+}
+
+/** The mock honours the Sort control (created/duration/state/topic) so filter specs can assert order. */
+function sortJobs(list: Job[], params: JobQueryParams): Job[] {
+  const dir = params.order === 'asc' ? 1 : -1;
+  const key = (job: Job): number | string => {
+    switch (params.sort) {
+      case 'duration': return job.durationMs ?? 0;
+      case 'state': return job.state ?? '';
+      case 'topic': return job.topic ?? '';
+      default: return Date.parse(job.created ?? '');
+    }
+  };
+  return [...list].sort((a, b) => {
+    const ka = key(a); const kb = key(b);
+    const cmp = typeof ka === 'string' ? ka.localeCompare(String(kb)) : ka - Number(kb);
+    return cmp * dir;
+  });
 }
 
 function countsOf(subset: Job[]): Summary {
@@ -209,8 +288,23 @@ function countsOf(subset: Job[]): Summary {
   };
 }
 
+/**
+ * The server's action matrix is empty whenever the console is not writable
+ * (every action blocked `READ_ONLY`); the fixtures hardcode a writable
+ * admin's matrix, so a non-writable variant must strip it here or the UI
+ * would offer writes the server would refuse.
+ */
+function applyVariantPolicy(job: Job): Job {
+  if (variantCapabilities().writable) return job;
+  return {
+    ...job,
+    allowedActions: [],
+    blockedReasons: { STOP: 'READ_ONLY', RETRY: 'READ_ONLY', REQUEUE: 'READ_ONLY', REMOVE: 'READ_ONLY' },
+  };
+}
+
 export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
-  const filtered = jobs.filter((job) => inWindow(job, params));
+  const filtered = sortJobs(jobs.filter((job) => inWindow(job, params)), params);
   const limit = params.limit ?? 100;
   // The mock honours the cursor as a plain offset token, so infinite scrolling can be exercised
   // without a server. The real API's token is opaque; the client only round-trips it.
@@ -223,7 +317,7 @@ export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
   // so the mock has to produce them too or the strip hides in every mock-mode session.
   const stateCounts = countsOf(jobs.filter((job) => inWindow(job, { ...params, states: undefined })));
   return {
-    jobs: page,
+    jobs: page.map(applyVariantPolicy),
     summary,
     stateCounts,
     topicGroups: {
@@ -248,17 +342,64 @@ export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
     warnings: [],
     partial: false,
     validStates: ['ACTIVE', 'QUEUED', 'FAILED', 'STOPPED', 'SUCCEEDED', 'GIVEN_UP', 'DROPPED'],
-    capabilities,
+    capabilities: variantCapabilities(),
     generatedAt: new Date().toISOString(),
   };
 }
 
 export async function mockDetail(id: string): Promise<Job> {
+  // The Trigger stub (`client.triggerJob` in mock mode) creates this id; teach
+  // it a detail so post-submit navigation lands on a real job record.
+  if (id === 'mock-triggered-job') {
+    return {
+      ...makeJob(12, 'QUEUED', topics[0].topic, topics[0].label),
+      id,
+      properties: { source: 'e2e-suite', requestedBy: 'mock-trigger' },
+    };
+  }
   const job = jobs.find((candidate) => candidate.id === id);
   if (!job) {
-    throw new Error('Job not found');
+    // Coded like the server's 404 JSON so the client can surface ApiError(404, NOT_FOUND).
+    throw Object.assign(new Error('Job not found'), { status: 404, code: 'NOT_FOUND' });
   }
-  return job;
+  return applyVariantPolicy(job);
+}
+
+/**
+ * Trigger-template fixtures: one template per job (its properties, plus a
+ * synthetic redacted credential and a numeric parameter so the redacted-row
+ * and typed-parameter paths can be driven in mock mode).
+ */
+function templateForJob(job: Job) {
+  return {
+    jobId: job.id,
+    topic: job.topic,
+    omitted: false,
+    entries: [
+      ...Object.entries(job.properties ?? {}).map(([key, value]) => ({
+        key, value, valueType: 'string' as const, redacted: false, truncated: false,
+      })),
+      { key: 'delayMs', value: '5000', valueType: 'number' as const, redacted: false, truncated: false },
+      { key: 'apiToken', value: '[REDACTED]', valueType: 'string' as const, redacted: true, truncated: false },
+    ],
+  };
+}
+
+export async function mockTriggerTemplate(jobId: string) {
+  const job = jobs.find((candidate) => candidate.id === jobId)
+    ?? (jobId === 'mock-triggered-job' ? await mockDetail(jobId) : undefined);
+  if (!job) {
+    throw Object.assign(new Error('No such job in mock mode.'), { code: 'NOT_FOUND', status: 404 });
+  }
+  return templateForJob(job);
+}
+
+export async function mockTriggerTemplateByTopic(topic: string) {
+  const job = [...jobs].reverse().find((candidate) => candidate.topic === topic && candidate.state === 'SUCCEEDED');
+  if (!job) {
+    throw Object.assign(new Error('No successful job in mock mode.'), { code: 'NO_SUCCESSFUL_JOB', status: 404 });
+  }
+  return templateForJob(job);
 }
 
 export async function mockStats(_params: Pick<JobQueryParams, 'scope' | 'topics'>): Promise<Stats> {
@@ -287,7 +428,7 @@ export async function mockStats(_params: Pick<JobQueryParams, 'scope' | 'topics'
     ],
     history,
     health: { available: true, instanceId: 'local-mock', uptimeMs: 86_400_000 },
-    capabilities,
+    capabilities: variantCapabilities(),
     generatedAt: new Date().toISOString(),
   };
 }
@@ -305,7 +446,7 @@ const auditRecords: AuditRecord[] = [
     message: 'Stopped during a vendor incident.',
     remoteIp: '192.0.2.4', // NOSONAR typescript:S1313 — fixture data in the RFC 5737 documentation range
     durationMs: 42,
-    metadata: { reason: 'Vendor incident' },
+    metadata: { reason: 'Vendor incident', requestId: 'req-e2e-1' },
   },
   {
     id: 'audit-2',
@@ -342,6 +483,8 @@ export async function mockAudit(params: AuditParams): Promise<AuditPage> {
   if (params.action) records = records.filter((record) => record.action === params.action);
   if (params.outcome) records = records.filter((record) => record.outcome === params.outcome);
   if (params.actor) records = records.filter((record) => record.actor.includes(params.actor!));
+  if (params.jobId) records = records.filter((record) => record.jobId === params.jobId);
+  if (params.requestId) records = records.filter((record) => record.metadata.requestId === params.requestId);
   return { records: records.slice(0, params.limit ?? 500), total: records.length, truncated: false };
 }
 
@@ -480,4 +623,66 @@ export async function mockDeleteSharedView(id: string): Promise<{ id: string; de
     sharedViews.splice(index, 1);
   }
   return { id, deleted: index >= 0 };
+}
+
+/* ── quarantine (Parked) ──────────────────────────────────────────────────── */
+
+/** One parked record per FAILED fixture, so the Parked segment and redrive flow can be driven in mock mode. */
+const quarantineRecords: QuarantineRecord[] = jobs
+  .filter((job) => job.state === 'FAILED')
+  .map((job, index) => ({
+    id: `quarantine-${index + 1}`,
+    jobId: job.id,
+    fingerprint: `fp-${index + 1}`,
+    topic: job.topic,
+    topicLabel: job.topicLabel,
+    queue: job.queue,
+    state: job.state,
+    slingState: job.slingState,
+    resultMessage: job.resultMessage ?? 'Failed.',
+    properties: { ...job.properties },
+    propertiesOmitted: false,
+    capturedAt: job.finished ?? job.created,
+    createdInstance: job.createdInstance,
+    sizeBytes: 1024 + index * 256,
+    redriveJobId: null,
+  }));
+
+export async function mockQuarantine(fingerprint?: string): Promise<QuarantinePage> {
+  const records = fingerprint
+    ? quarantineRecords.filter((record) => record.fingerprint === fingerprint)
+    : quarantineRecords;
+  return {
+    records: records.map((record) => ({ ...record })),
+    total: records.length,
+    truncated: false,
+    fingerprints: [...new Set(records.map((record) => record.fingerprint))],
+    generatedAt: new Date().toISOString(),
+    canRedrive: true,
+    filteredOut: 0,
+  };
+}
+
+export async function mockQuarantineRecord(id: string): Promise<QuarantineRecord> {
+  const record = quarantineRecords.find((candidate) => candidate.id === id);
+  if (!record) {
+    throw new Error('No quarantine record in mock mode.');
+  }
+  return { ...record };
+}
+
+export async function mockRedrive(id: string, _reason: string): Promise<RedriveResponse> {
+  const record = quarantineRecords.find((candidate) => candidate.id === id);
+  if (!record) {
+    throw new Error('No quarantine record in mock mode.');
+  }
+  record.redriveJobId = `${record.jobId}-redriven`;
+  record.redrivenAt = new Date().toISOString();
+  return {
+    quarantineId: record.id,
+    jobId: record.redriveJobId,
+    topic: record.topic,
+    outcome: 'REQUEUED',
+    message: `Redriven as ${record.redriveJobId}. (mock)`,
+  };
 }

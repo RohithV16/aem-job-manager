@@ -32,6 +32,20 @@ test.describe('mock axe @a11y', () => {
     await scanA11y(page);
   });
 
+  test('Trigger job page', async ({ page }) => {
+    await openMockConsole(page);
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Trigger job' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Trigger job' })).toBeVisible();
+    await scanA11y(page);
+  });
+
+  test('Parked failures segment', async ({ page }) => {
+    await openMockConsole(page);
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: /^Parked/ }).click();
+    await expect(page.getByRole('table', { name: 'Parked failures' })).toBeVisible();
+    await scanA11y(page);
+  });
+
   test('command palette overlay', async ({ page }) => {
     await openMockConsole(page);
     await page.getByRole('button', { name: 'Search and commands' }).click();

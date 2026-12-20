@@ -8,6 +8,7 @@ import { defineConfig, devices } from '@playwright/test';
  *   api      live HTTP request specs (no browser, `request` fixture only).
  *   visual   live visual-regression snapshots against committed OS-specific baselines.
  *   webkit   the `normal` specs on WebKit; needs the WebKit browser installed.
+ *   firefox  the `normal` specs on Firefox; needs the Firefox browser installed.
  *
  *   npm run e2e        # everything: mock + normal + api + visual + webkit
  *   npm run e2e:mock   # hermetic subset only, no AEM needed (what CI runs)
@@ -126,6 +127,13 @@ export default defineConfig({
       name: 'webkit',
       testMatch: /e2e\/(console|axe)\.spec\.ts/,
       use: { ...devices['Desktop Safari'] },
+    },
+    {
+      // The functional specs on Firefox: Gecko layout/engine differences the
+      // Chromium + WebKit projects cannot see. Local/live only, like `webkit`.
+      name: 'firefox',
+      testMatch: /e2e\/(console|axe)\.spec\.ts/,
+      use: { ...devices['Desktop Firefox'], viewport: { width: 1440, height: 900 } },
     },
   ],
 });

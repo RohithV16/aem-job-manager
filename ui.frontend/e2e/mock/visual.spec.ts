@@ -22,6 +22,8 @@ function unstable(page: Page): Locator[] {
     page.locator('.ajm-kv div:has(> dt:text-is("Started")) dd'),
     page.locator('.ajm-kv div:has(> dt:text-is("Finished")) dd'),
     page.locator('.ajm-kv div:has(> dt:text-is("Duration")) dd'),
+    // Parked captured-at clocks are relative to the fixture load time, like the table times.
+    page.locator('.ajm-table--parked [role="cell"]:nth-child(2)'),
   ];
 }
 
@@ -53,5 +55,19 @@ test.describe('mock visual regression @visual', () => {
     await openMockConsole(page, '&job=job-0001-import');
     await expect(page.locator('.ajm-jobdetail')).toBeVisible();
     await shot(page, 'detail.png');
+  });
+
+  test('trigger job', async ({ page }) => {
+    await openMockConsole(page);
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Trigger job' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Trigger job' })).toBeVisible();
+    await shot(page, 'trigger.png');
+  });
+
+  test('parked failures', async ({ page }) => {
+    await openMockConsole(page);
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: /^Parked/ }).click();
+    await expect(page.getByRole('table', { name: 'Parked failures' })).toBeVisible();
+    await shot(page, 'parked.png');
   });
 });
