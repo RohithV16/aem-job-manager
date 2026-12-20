@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## 1.1.2 — 2026-12-20
 ### Removed — metrics, health checks, instance registration and manual audit purge
 
 - Removed `/api/metrics.model.json` and `/api/metrics.prom`, `MetricsModel`, the metrics

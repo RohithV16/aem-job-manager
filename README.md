@@ -42,7 +42,7 @@ Or run it from a clone:
 ./scripts/install-job-manager-package.sh
 ```
 
-The script resolves the latest GitHub release tag (or accepts `-v 1.1.1` / `-v v1.1.1` for a
+The script resolves the latest GitHub release tag (or accepts `-v 1.1.2` / `-v v1.1.2` for a
 specific release), downloads `aem-job-manager.all-<version>.zip` into an OS temp directory
 (`TMPDIR` on macOS/Linux, or `TEMP`/`TMP` through `cygpath` on Windows Git Bash), installs it into
 the local AEM instance, and deletes the downloaded package when the script exits, whether
@@ -97,7 +97,7 @@ Depend on it with `<type>zip</type>`:
 <dependency>
   <groupId>io.github.rohithv16</groupId>
   <artifactId>aem-job-manager.all</artifactId>
-  <version>1.1.1</version>
+  <version>1.1.2</version>
   <type>zip</type>
 </dependency>
 ```
