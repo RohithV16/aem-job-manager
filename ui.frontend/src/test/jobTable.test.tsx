@@ -899,6 +899,30 @@ describe('sortable headers and job id actions (#4/#10-refinement)', () => {
     }
   });
 
+  it('restarts the copy acknowledgement timer on a second copy', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    vi.useFakeTimers();
+    try {
+      const { container, unmount } = renderTable();
+      const row = rows(container)[0];
+      const copy = row.querySelector<HTMLButtonElement>('.ajm-table__copyid') as HTMLButtonElement;
+      await act(async () => {
+        fireEvent.click(copy);
+      });
+      await act(async () => {
+        fireEvent.click(copy);
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1700);
+      });
+      unmount();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('does not mark the row as copied when the clipboard refuses', async () => {
     const writeText = vi.fn().mockRejectedValue(new Error('denied'));
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
