@@ -56,14 +56,29 @@ export async function openMockConsole(page: Page, query = ''): Promise<void> {
  * Fail fast when the instance is unreachable or the package is not installed. Live specs used to
  * `test.skip` on a missing instance, which turned a misconfigured CI/local run into a green one.
  */
+let liveCheckedAt = 0;
+
 export async function requireLiveInstance(request: APIRequestContext): Promise<void> {
-  const response = await request.get(`${API_PATH}/meta.model.json`);
+  // `meta` counts against the server's per-user scan rate limit (60/min), and
+  // every live spec calls this in `beforeEach` — re-checking per test trips
+  // 429s that then fail unrelated tests. A short TTL keeps the fail-fast
+  // guarantee at suite start without spending the budget on every test.
+  if (Date.now() - liveCheckedAt < 15_000) return;
+  // 429 is transient (the previous suite spent this minute's scan budget):
+  // back off and retry a few times instead of failing an unrelated test.
+  // Any other non-OK still fails fast below.
+  let response = await request.get(`${API_PATH}/meta.model.json`);
+  for (let attempt = 0; response.status() === 429 && attempt < 5; attempt += 1) {
+    await new Promise((resolve) => { setTimeout(resolve, 6_000); });
+    response = await request.get(`${API_PATH}/meta.model.json`);
+  }
   if (!response.ok()) {
     throw new Error(
       `AEM is not reachable at ${API_PATH}/meta.model.json (HTTP ${response.status()}). `
       + 'Start the local SDK with the `all` package installed, or point AJM_E2E_BASE_URL at a running instance.',
     );
   }
+  liveCheckedAt = Date.now();
 }
 
 /**
@@ -71,7 +86,12 @@ export async function requireLiveInstance(request: APIRequestContext): Promise<v
  * need one to exist; a silent skip hid an empty queue as "all green".
  */
 export async function requireJob(request: APIRequestContext): Promise<string> {
-  const response = await request.get(`${API_PATH}/list.model.json?limit=1`);
+  // Same transient-429 backoff as `requireLiveInstance` (`list` is also a scan operation).
+  let response = await request.get(`${API_PATH}/list.model.json?limit=1`);
+  for (let attempt = 0; response.status() === 429 && attempt < 5; attempt += 1) {
+    await new Promise((resolve) => { setTimeout(resolve, 6_000); });
+    response = await request.get(`${API_PATH}/list.model.json?limit=1`);
+  }
   if (!response.ok()) {
     throw new Error(
       `Could not read ${API_PATH}/list.model.json (HTTP ${response.status()}); is the AEM instance up and authenticated?`,

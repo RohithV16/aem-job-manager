@@ -161,21 +161,26 @@ human-label/tone mapping, ErrorBoundary focus/landmark semantics, and polling ca
 
 ### Playwright
 
-Five projects in `playwright.config.ts`; each runs only what its environment can answer:
+Six projects in `playwright.config.ts`; each runs only what its environment can answer. The full
+scenario-by-scenario inventory — what is covered, what is Unit-only, and what remains — lives in
+`ui.frontend/e2e/SCENARIOS.md`; keep it in sync when adding specs.
 
 | Project | Test match | Needs |
 | --- | --- | --- |
-| `mock` | `e2e/mock/*.spec.ts` (console, axe, responsive, visual) | Vite dev server; `?mock=1` serves `src/api/mock.ts` — **no AEM**; runs in CI |
+| `mock` | `e2e/mock/*.spec.ts` (console, flows, journeys, axe, responsive, visual) | Vite dev server; `?mock=1` serves `src/api/mock.ts` — **no AEM**; runs in CI |
 | `normal` | `console`, `axe` | a real instance with the `all` package |
 | `api` | `api.spec.ts` | the real instance's HTTP API (no browser) |
 | `visual` | `visual.spec.ts` | the real instance + committed baselines |
 | `webkit` | same as `normal`, `Desktop Safari` | WebKit browser installed |
+| `firefox` | same as `normal`, `Desktop Firefox` | Firefox browser installed |
 
 The `mock` project is hermetic: Playwright starts the Vite dev server and the specs open `/?mock=1`
 (which requires `import.meta.env.DEV`, so a production preview disables it). It runs fully parallel
 and never boots Vite for the live projects. CI runs it in `.github/workflows/e2e-mock.yml` on every
-pull request and push to `main`; it carries its own console, axe, responsive and visual specs on
-deterministic fixtures, excluding `@visual` until the `-mock-linux` baselines are committed.
+pull request and push to `main`; it carries its own console, flows, journeys, axe, responsive and
+visual specs on deterministic fixtures, with both `-mock-darwin` and `-mock-linux` baselines
+committed so `@visual` gates too. Role/read-only journeys use query variants on the same fixtures
+(`&role=viewer`, `&role=operator`, `&readonly=1` — see `SCENARIOS.md`).
 
 The live projects read `AJM_E2E_BASE_URL` (default `http://localhost:4502`), `AJM_E2E_USER` and
 `AJM_E2E_PASS` (both default to `admin`), authenticate with basic auth (or `AJM_E2E_AUTH_HEADER` for

@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { CONSOLE_PATH, gotoConsole, openTab, requireJob, requireLiveInstance, test } from './support';
+import { API_PATH, apiGet, apiPostJson, CONSOLE_PATH, gotoConsole, openTab, requireJob, requireLiveInstance, test } from './support';
 
 /**
  * F8.4: the console's core flows, against the installed package.
@@ -60,31 +60,51 @@ test.describe('AEM Job Manager console @smoke', () => {
    * hide the action, writable must open the confirm dialog. Neither branch is a skip, and the
    * branch is chosen by what is *visible*, never by a count that silently reads 0.
    */
-  test('a queued job row offers only what the instance allows', async ({ page }) => {
-    await gotoConsole(page);
-    // The status chip is the console's own filter control; use it rather than a URL parameter.
-    await page.locator('.ajm-chipset').getByRole('button', { name: 'Queued', exact: true }).click();
-
-    const row = page.locator('#ajm-jobs-table [role="row"][data-job-id][data-state="QUEUED"]').first();
-    await expect(row, 'no QUEUED job on this instance — seed one before running this spec').toBeVisible();
-
-    const stop = row.locator('[data-action="STOP"]');
+  // Anchoring on a pre-existing ACTIVE/QUEUED row is racy: consumers drain
+  // queues in seconds (verified live), so by the time this test runs any
+  // seeded job has finished. Instead: on a writable instance the spec seeds
+  // its own job (template replay of an existing one) and asserts immediately;
+  // on a read-only instance no live job is needed at all — the banner plus
+  // action-free rows are the assertion.
+  test('a stoppable job row offers only what the instance allows', async ({ page, request }) => {
+    const meta = await apiGet<{ capabilities?: { writable?: boolean } }>(request, `${API_PATH}/meta.model.json`);
     // The same sentence renders in the topbar and the filters bar; scope to one container so
     // the locator stays strict-mode safe on a read-only instance.
     const readOnly = page.locator('.ajm-filters').getByText('Writes are off (read-only mode)');
-    // One of the two must actually appear; a missing STOP button alone proves nothing.
-    await expect(stop.or(readOnly).first()).toBeVisible();
 
-    if (await stop.isVisible()) {
-      await stop.click();
-      await expect(page.getByRole('dialog')).toBeVisible();
-      // Cancel out: this spec proves the affordance, it must not mutate the live instance.
-      await page.keyboard.press('Escape');
-      await expect(page.getByRole('dialog')).toBeHidden();
+    if (!meta.capabilities?.writable) {
+      await gotoConsole(page);
+      await expect(readOnly, 'a read-only instance must say writes are off').toBeVisible();
+      const row = page.locator('#ajm-jobs-table [role="row"][data-job-id]').first();
+      await expect(row, 'no jobs on this instance — seed one before running this spec').toBeVisible();
+      await expect(row.locator('[data-action]')).toHaveCount(0);
       return;
     }
-    // Read-only: no write is offered on the row and the chrome states why.
-    await expect(row.locator('[data-action]')).toHaveCount(0);
-    await expect(readOnly).toBeVisible();
+
+    // Writable: seed a fresh job from an existing job's template, then act at once.
+    const sourceId = await requireJob(request);
+    const template = await apiGet<{ topic?: string }>(
+      request, `${API_PATH}/trigger.json?jobId=${encodeURIComponent(sourceId)}`);
+    expect(template.topic, 'seed job must carry a catalog topic').toBeTruthy();
+    await gotoConsole(page);
+    await apiPostJson<{ jobId?: string }>(
+      page.request, `${API_PATH}/trigger.json`,
+      {
+        topic: template.topic, params: {}, removeKeys: [], templateJobId: sourceId,
+        reason: 'e2e row affordance seed', requestId: crypto.randomUUID(),
+      },
+      { Referer: page.url() });
+
+    await gotoConsole(page);
+    // Reload the list now (auto-refresh may be off), then wait for the seeded row:
+    // it arrives QUEUED and STOP is offered in both QUEUED and ACTIVE.
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    const stop = page.locator('#ajm-jobs-table [data-action="STOP"]').first();
+    await expect(stop, 'the freshly seeded job should offer STOP').toBeVisible();
+    await stop.click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    // Cancel out: this spec proves the affordance, it must not mutate the live instance.
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
   });
 });

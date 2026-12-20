@@ -688,7 +688,8 @@ describe('mock mode', () => {
     expect((await api.fetchJob(page.jobs[0].id)).id).toBe(page.jobs[0].id);
     expect((await api.fetchStats({ scope: 'custom' })).history).toHaveLength(24);
     expect((await api.fetchAudit({ limit: 1 })).records).toHaveLength(1);
-    expect((await api.fetchQuarantine()).records).toEqual([]);
+    // One parked record per FAILED fixture.
+    expect((await api.fetchQuarantine()).records).toHaveLength(3);
     expect((await api.fetchQueue()).queues.length).toBeGreaterThan(0);
     expect((await api.fetchDiagnostics()).instanceId).toBe('mock-instance');
     expect((await api.fetchHealth()).status).toBe('UP');
@@ -697,7 +698,7 @@ describe('mock mode', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('answers writes locally, and refuses the two the mock cannot model', async () => {
+  it('answers writes locally, including elevation, quarantine and redrive', async () => {
     const api = await loadClient();
 
     const action = await api.postAction('STOP', ['job-1'], 'why');
@@ -708,8 +709,11 @@ describe('mock mode', () => {
     expect(await api.revokeElevation()).toEqual({ changed: true });
     expect((await api.grantElevation(10, 'why', 'T-1')).changed).toBe(true);
 
-    await expect(api.fetchQuarantineRecord('q-1')).rejects.toMatchObject({ status: 404 });
-    await expect(api.redrive('q-1', 'why')).rejects.toMatchObject({ status: 403, code: 'READ_ONLY' });
+    expect((await api.fetchQuarantineRecord('quarantine-1')).jobId).toBe('job-0004-import');
+    await expect(api.fetchQuarantineRecord('q-1')).rejects.toThrow('No quarantine record in mock mode.');
+    const redriven = await api.redrive('quarantine-1', 'why');
+    expect(redriven.outcome).toBe('REQUEUED');
+    expect(redriven.jobId).toBe('job-0004-import-redriven');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

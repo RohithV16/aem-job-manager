@@ -17,6 +17,7 @@ import type {
   Stats,
 } from './types';
 import { rangeStart, type Range } from '../lib/urlState';
+import './mockVariant'; // capture the mock-variant query params before the router rewrites them
 
 export class ApiError extends Error {
   readonly status: number;
@@ -506,7 +507,7 @@ export async function planAction(
 
 export async function fetchQuarantine(fingerprint?: string): Promise<QuarantinePage> {
   if (mockMode) {
-    return { records: [], total: 0, truncated: false, fingerprints: [], generatedAt: new Date().toISOString() };
+    return (await import('./mock')).mockQuarantine(fingerprint);
   }
   const query = fingerprint ? `?fingerprint=${encodeURIComponent(fingerprint)}` : '';
   return request<QuarantinePage>(`/quarantine${query}`);
@@ -514,14 +515,14 @@ export async function fetchQuarantine(fingerprint?: string): Promise<QuarantineP
 
 export async function fetchQuarantineRecord(id: string): Promise<QuarantineRecord> {
   if (mockMode) {
-    throw new ApiError(404, 'NOT_FOUND', 'No quarantine records in mock mode.');
+    return (await import('./mock')).mockQuarantineRecord(id);
   }
   return request<QuarantineRecord>(`/quarantine?id=${encodeURIComponent(id)}`);
 }
 
 export async function redrive(id: string, reason: string): Promise<RedriveResponse> {
   if (mockMode) {
-    throw new ApiError(403, 'READ_ONLY', 'Redrive is not available in mock mode.');
+    return (await import('./mock')).mockRedrive(id, reason);
   }
   return request<RedriveResponse>('/quarantine', { method: 'POST', body: JSON.stringify({ id, reason }) });
 }
@@ -543,7 +544,7 @@ export async function grantElevation(
   ticket: string,
 ): Promise<{ changed: boolean; elevation: unknown; capabilities: Capabilities }> {
   if (mockMode) {
-    return { changed: true, elevation: null, capabilities: (await (await import('./mock')).mockMeta()).capabilities };
+    return (await import('./mock')).mockGrantElevation();
   }
   return request('/elevation', {
     method: 'POST',
@@ -553,7 +554,7 @@ export async function grantElevation(
 
 export async function revokeElevation(): Promise<{ changed: boolean }> {
   if (mockMode) {
-    return { changed: true };
+    return (await import('./mock')).mockRevokeElevation();
   }
   return request('/elevation', { method: 'DELETE' });
 }
@@ -620,9 +621,18 @@ export interface TriggerResult {
 }
 
 /** The display payload of a job, for Trigger-dashboard template prefill. */
+async function mockTemplateCall<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    const coded = error as { code?: string; status?: number; message?: string };
+    throw new ApiError(coded.status ?? 404, coded.code ?? 'NOT_FOUND', coded.message ?? 'Template unavailable in mock mode.');
+  }
+}
+
 export async function fetchTriggerTemplate(jobId: string): Promise<TriggerTemplate> {
   if (mockMode) {
-    throw new ApiError(404, 'NOT_FOUND', 'Templates are not available in mock mode.');
+    return mockTemplateCall(async () => (await import('./mock')).mockTriggerTemplate(jobId));
   }
   return request<TriggerTemplate>(`/trigger.json?jobId=${encodeURIComponent(jobId)}`);
 }
@@ -630,7 +640,7 @@ export async function fetchTriggerTemplate(jobId: string): Promise<TriggerTempla
 /** The display payload of the last successful job on a topic (404 NO_SUCCESSFUL_JOB when none). */
 export async function fetchTriggerTemplateByTopic(topic: string): Promise<TriggerTemplate> {
   if (mockMode) {
-    throw new ApiError(404, 'NO_SUCCESSFUL_JOB', 'Templates are not available in mock mode.');
+    return mockTemplateCall(async () => (await import('./mock')).mockTriggerTemplateByTopic(topic));
   }
   return request<TriggerTemplate>(`/trigger.json?topic=${encodeURIComponent(topic)}`);
 }
