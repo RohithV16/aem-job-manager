@@ -377,7 +377,7 @@ describe('the mounted console', () => {
     metaMock.mockResolvedValue(meta({
       capabilities: { ...capabilities, writable: true, readOnlyMode: false },
       elevation: {
-        allowElevation: true, maxMinutes: 120, active: true, actor: 'admin', reason: 'incident',
+        allowElevation: true, maxMinutes: 120, active: true, userId: 'admin', reason: 'incident',
         ticket: 'INC-1', expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(),
       },
     }));
@@ -390,7 +390,7 @@ describe('the mounted console', () => {
     metaMock.mockResolvedValue(meta({
       readOnlyMode: true,
       capabilities: { ...capabilities, writable: false, readOnlyMode: true },
-      elevation: { allowElevation: true, maxMinutes: 120, active: false, actor: null, reason: null, ticket: null, expiresAt: null },
+      elevation: { allowElevation: true, maxMinutes: 120, active: false, userId: null, reason: null, ticket: null, expiresAt: null },
     }));
     renderShell();
 

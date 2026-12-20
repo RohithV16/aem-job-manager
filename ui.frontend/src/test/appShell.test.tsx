@@ -592,7 +592,7 @@ describe('the break-glass dialog', () => {
     capabilities: { ...capabilities, writable: false, readOnlyMode: true },
     elevation: {
       allowElevation: true, maxMinutes: 120, active: true, id: 'grant-1',
-      actor: 'admin', ticket: 'CHG-7', expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+      userId: 'admin', ticket: 'CHG-7', expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
     },
   });
 
