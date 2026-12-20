@@ -1,7 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { StateFilter, Summary } from '../api/types';
+import type { Summary } from '../api/types';
 import { EmptyState } from '../components/EmptyState';
 import { KpiStrip } from '../components/KpiStrip';
 import { TableSkeleton } from '../components/TableSkeleton';
@@ -46,7 +46,9 @@ describe('EmptyState', () => {
     expect(within(region).getByTestId('icon')).toBeInTheDocument();
     expect(within(region).getByRole('heading', { name: 'No phases recorded' })).toBeInTheDocument();
     expect(within(region).getByText('Nothing to break down.')).toBeInTheDocument();
-    expect(within(region).getByRole('button', { name: 'Back to jobs' })).toBeInTheDocument();
+    // The action is a sibling of the live region, not inside it.
+    expect(within(region).queryByRole('button')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Back to jobs' })).toBeInTheDocument();
   });
 
   it('omits the message, icon and action when it is given only a title', () => {
@@ -60,7 +62,7 @@ describe('EmptyState', () => {
 describe('TableSkeleton', () => {
   it('predicts the real table’s geometry so the rows do not jump on load', () => {
     const { container } = render(<TableSkeleton columns={DEFAULT_COLUMNS} density="compact" rows={3} />);
-    const table = screen.getByRole('table', { name: 'Jobs' });
+    const table = screen.getByRole('grid', { name: 'Jobs' });
     expect(table).toHaveAttribute('aria-busy', 'true');
     // Header row + three body rows.
     expect(table).toHaveAttribute('aria-rowcount', '4');
@@ -75,11 +77,8 @@ describe('TableSkeleton', () => {
 
 describe('KpiStrip', () => {
   const summary: Summary = { total: 10, active: 2, queued: 1, succeeded: 5, failed: 2, stopped: 0 };
-  const noop = () => undefined;
-  /** The strip with the filter wiring it always has in the console; `selected` says what is on. */
-  const strip = (value: Summary, selected: StateFilter[] = []) => (
-    <KpiStrip summary={value} selected={selected} onToggleState={noop} />
-  );
+  /** The strip is read-only context: the status chips in the filter bar own the selection. */
+  const strip = (value: Summary) => <KpiStrip summary={value} />;
 
   it('prints one facet count per state, and no Total cell', () => {
     render(strip(summary));
@@ -99,29 +98,14 @@ describe('KpiStrip', () => {
     expect(screen.queryByText(/matching the current filters/)).toBeNull();
   });
 
-  it('is the status filter, pressed from the count itself (F3)', () => {
-    render(strip(summary, ['FAILED']));
+  it('is read-only context, with no duplicate status-filter controls', () => {
+    render(strip(summary));
     const region = screen.getByRole('region', { name: 'Job summary' });
-    // Five cells, five toggles: the chip row writes the same selection, so the count is a control
-    // that cannot disagree with its chip.
-    expect(within(region).getAllByRole('button')).toHaveLength(5);
-    expect(within(region).getByRole('button', { name: '2 Failed in this window' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(within(region).getByRole('button', { name: '5 Succeeded in this window' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
-  });
-
-  it('reports a press to the shared filter instead of holding its own copy', () => {
-    const onToggleState = vi.fn();
-    render(<KpiStrip summary={summary} selected={['QUEUED']} onToggleState={onToggleState} />);
-    // The cell knows nothing about selection state; it asks for a toggle and the page decides.
-    fireEvent.click(screen.getByRole('button', { name: '5 Succeeded in this window' }));
-    fireEvent.click(screen.getByRole('button', { name: '1 Queued in this window' }));
-    expect(onToggleState.mock.calls).toEqual([['SUCCEEDED'], ['QUEUED']]);
+    // Five count cells, none of them a button: the Status chip group is the one filter control.
+    expect(within(region).queryAllByRole('button')).toHaveLength(0);
+    expect(within(region).getAllByRole('group')).toHaveLength(5);
+    expect(within(region).getByRole('group', { name: '2 Failed in this window' })).toBeInTheDocument();
+    expect(within(region).getByRole('group', { name: '5 Succeeded in this window' })).toBeInTheDocument();
   });
 
   it('prints the facet counts verbatim when the window is empty', () => {

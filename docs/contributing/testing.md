@@ -152,7 +152,12 @@ filters arrive from console state. Component suites (`jobsPage.test.tsx`, `jobDe
 
 `src/lib/*` modules are tested directly, one `*.test.ts` per module in `src/test/` (`route.test.ts`,
 `views.test.ts`, `columns.test.ts`, `actions.test.ts`, ...). `query.ts` and `storage.ts` are
-exercised through `consoleState.test.ts`, `urlState.test.ts` and `views.test.ts`.
+exercised through `consoleState.test.ts`, `urlState.test.ts` and `views.test.ts`. Component suites
+also pin the console UI contracts: the read-only KPI strip versus the single Status chip row,
+ConfirmDialog live announcements and single validation hint, persistent error toasts with
+controls outside live regions, the command-palette Tab trap, filter label structure, audit
+human-label/tone mapping, ErrorBoundary focus/landmark semantics, and polling cadence scaled by
+`autoRefresh`. Regenerate the mock Audit/About visual baselines when those surfaces change.
 
 ### Playwright
 

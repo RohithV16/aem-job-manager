@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { memo, useRef, type ReactNode } from 'react';
 import { Bookmark, ChevronDown, Moon, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Sun, X } from 'lucide-react';
 import { ViewBar } from './ViewBar';
 import type { ViewDef } from '../lib/views';
@@ -190,13 +190,11 @@ function WritesStatus({ meta, remainingMinutes, elevationBusy, onEnableWrites, o
       </button>
     );
   }
+  const title = meta.capabilities.writable
+    ? 'Writes are on: stop, retry, requeue and remove are allowed by mode and role'
+    : 'This instance cannot write: every action is refused';
   return (
-    <span
-      className="ajm-writes"
-      title={meta.capabilities.writable
-        ? 'Writes are enabled on this instance'
-        : 'This instance cannot write: every action is refused'}
-    >
+    <span className="ajm-writes" title={title}>
       {meta.capabilities.writable ? 'Writes are on' : 'Writes are off (read-only mode)'}
     </span>
   );
@@ -212,28 +210,26 @@ function ImpersonationNotice({ meta, effectiveUser }: Readonly<{ meta: Meta; eff
   );
 }
 
-function ViewsMenu({ onApplyView, views, activeViewId, canSaveView, currentUserId, isAdmin, onSaveView, onDeleteView }: Readonly<{
+function ViewsMenu({ onApplyView, views, activeViewId, canSaveView, currentUserId, isAdmin }: Readonly<{
   onApplyView?: (view: ViewDef) => void;
   views?: ViewDef[];
   activeViewId?: string | null;
   canSaveView?: boolean;
   currentUserId?: string;
   isAdmin?: boolean;
-  onSaveView?: (name: string) => string | undefined | Promise<string | undefined>;
-  onDeleteView?: (id: string) => void | Promise<void>;
 }>) {
   if (!onApplyView) return null;
   return (
     <Menu label="Views" ariaLabel="Views" icon={<Bookmark size={15} aria-hidden="true" />}>
+      {/* Apply-only summary: Admin is the single place saved views are created or removed. */}
       <ViewBar
         views={views ?? []}
         activeId={activeViewId ?? null}
         canSave={canSaveView ?? false}
         currentUserId={currentUserId}
         isAdmin={isAdmin ?? false}
+        manage={false}
         onApply={onApplyView}
-        onSave={onSaveView ?? (() => undefined)}
-        onDelete={onDeleteView ?? (() => undefined)}
       />
     </Menu>
   );
@@ -244,7 +240,7 @@ function ViewsMenu({ onApplyView, views, activeViewId, canSaveView, currentUserI
  * preference rather than a workflow step (saved views, theme, refresh cadence). Motion is not one of
  * them: it follows the operating system (`lib/motion.ts`).
  */
-export function Topbar({
+export const Topbar = memo(function Topbar({
   meta,
   autoRefresh,
   onAutoRefresh,
@@ -258,8 +254,6 @@ export function Topbar({
   currentUserId,
   isAdmin,
   onApplyView,
-  onSaveView,
-  onDeleteView,
   announceChanges,
   onAnnounceChanges,
   onRefresh,
@@ -286,8 +280,6 @@ export function Topbar({
   currentUserId?: string;
   isAdmin?: boolean;
   onApplyView?: (view: ViewDef) => void;
-  onSaveView?: (name: string) => string | undefined | Promise<string | undefined>;
-  onDeleteView?: (id: string) => void | Promise<void>;
   announceChanges: boolean;
   onAnnounceChanges: (enabled: boolean) => void;
   onRefresh: () => void;
@@ -345,8 +337,6 @@ export function Topbar({
         canSaveView={canSaveView}
         currentUserId={currentUserId}
         isAdmin={isAdmin}
-        onSaveView={onSaveView}
-        onDeleteView={onDeleteView}
       />
 
       <Menu label="Preferences" icon={<SlidersHorizontal size={15} aria-hidden="true" />}>
@@ -433,4 +423,4 @@ export function Topbar({
       </span>
     </header>
   );
-}
+});

@@ -130,7 +130,9 @@ describe('the dry-run plan', () => {
 
   it('says it is still checking instead of showing a half-plan', () => {
     render(<ConfirmDialog {...base} open plan={plan()} planLoading />);
-    expect(screen.getByText('Checking what this would change…')).toBeInTheDocument();
+    const status = screen.getByText('Checking what this would change…');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status).toHaveAttribute('aria-live', 'polite');
     expect(screen.queryByText(/will be stopped/)).toBeNull();
   });
 
@@ -199,6 +201,15 @@ describe('the commit going live', () => {
     // part of the dialog opening, not a second event.
     expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('data-ready', 'true');
   });
+
+  it('keeps danger styling while the destructive submit is still blocked', () => {
+    render(<ConfirmDialog {...base} open tone="danger" requireReason reason="" />);
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-tone', 'danger');
+    const submit = screen.getByRole('button', { name: 'Stop' });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveClass('ajm-button--danger');
+    expect(submit).not.toHaveAttribute('data-ready');
+  });
 });
 
 describe('the reason', () => {
@@ -231,10 +242,10 @@ describe('the reason', () => {
     expect(onReason).toHaveBeenCalledWith('incident');
   });
 
-  it('labels the field required with the rule inline, not just in the server’s head', () => {
+  it('labels the field required with the rule in the field hint, not just in the server’s head', () => {
     render(<ConfirmDialog {...base} open requireReason minReasonLength={5} reason="" />);
-    // The rule the submit button enforces is on screen, next to the field it belongs to.
-    expect(screen.getByText(/required, 5\+ characters/i)).toBeInTheDocument();
+    // One field-level hint carries the rule the submit button enforces.
+    expect(screen.getByText(/Required — 5 more characters \(minimum 5\)/)).toBeInTheDocument();
     expect(screen.getByLabelText('Reason')).toBeRequired();
   });
 
@@ -250,17 +261,17 @@ describe('the reason', () => {
     expect(screen.queryByText(/Required —/)).toBeNull();
   });
 
-  it('explains the disabled submit button instead of leaving it dead and silent', () => {
+  it('points the disabled submit at the one field hint instead of repeating the rule', () => {
     const { rerender } = render(<ConfirmDialog {...base} open requireReason reason="" />);
     const submit = screen.getByRole('button', { name: 'Stop' });
     expect(submit).toBeDisabled();
-    // The explanation is both the button's accessible description and visible text.
-    expect(submit).toHaveAttribute('aria-describedby', 'ajm-confirm-hint');
-    expect(screen.getByText('Stop needs a reason of at least 3 characters.')).toBeInTheDocument();
+    // The explanation is the field-level hint, also referenced as the button's description.
+    expect(submit).toHaveAttribute('aria-describedby', 'ajm-reason-help');
+    expect(screen.getByText('Required — 3 more characters (minimum 3).')).toBeInTheDocument();
 
     rerender(<ConfirmDialog {...base} open requireReason reason="vendor incident" />);
     expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
-    expect(screen.queryByText(/needs a reason of at least/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop' })).not.toHaveAttribute('aria-describedby');
   });
 
   it('marks a too-short reason invalid for assistive technology', () => {
@@ -306,9 +317,11 @@ describe('the dialog contract', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   });
 
-  it('shows the server’s refusal inline', () => {
+  it('shows and announces the server’s refusal inline', () => {
     render(<ConfirmDialog {...base} open error="The batch was refused: the queue is suspended." />);
-    expect(screen.getByText('The batch was refused: the queue is suspended.')).toBeInTheDocument();
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('The batch was refused: the queue is suspended.');
+    expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('aria-describedby', 'ajm-confirm-error');
   });
 
   it('cancels on Escape, on the backdrop, and on Cancel — but not from inside', () => {

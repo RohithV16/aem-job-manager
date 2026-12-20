@@ -1,13 +1,13 @@
 import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, ArrowRight, ArrowUp, Check, Copy, OctagonX, RotateCcw } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Check, Copy } from 'lucide-react';
 import { copyText } from '../lib/clipboard';
 import type { Capabilities, Job, JobActionName } from '../api/types';
-import { formatDate, jobDuration, relativeTime, shortId, stateLabel } from '../lib/format';
-import { canAct } from '../lib/actions';
+import { formatDate, jobDuration, relativeTime, shortId } from '../lib/format';
+import { ACTION_ICON, ACTION_LABEL, canAct } from '../lib/actions';
 import { isRowNavKey, nextRowIndex, rowsPerPage } from '../lib/keyboard';
-import { canAnimate, STATE_PULSE_MS } from '../lib/motion';
+import { canAnimate, MOTION_MS } from '../lib/motion';
 import { diffRowMarks, stateMap } from '../lib/rowmarks';
 import { ariaRowCount } from '../lib/cursor';
 import {
@@ -23,9 +23,6 @@ import { StatusPill } from './StatusPill';
 
 /** Exit ghosts are a visual courtesy; beyond this they are just work. */
 const GHOST_CAP = 12;
-/** Long enough for the enter animation to finish, short enough not to linger. */
-const ENTER_MS = 200;
-const EXIT_MS = 200;
 
 /** What a cell prints when the payload had nothing to say — a dash, never an empty box. */
 const DASH = '—';
@@ -175,7 +172,7 @@ function SortableHeaderButton({
       type="button"
       className="ajm-table__sort"
       title={`Sort by ${columnLabel}${suffix}`}
-      aria-label={`Sort by ${columnLabel}`}
+      aria-label={`Sort by ${columnLabel}${suffix}`}
       onMouseDown={(event) => event.stopPropagation()}
       onClick={() => onSort(sortKey, nextOrder)}
     >
@@ -264,8 +261,8 @@ interface CellRenderContext {
   job: Job;
   rowIndex: number;
   index: number;
-  active: number;
-  copiedId: string | null;
+  isActive: boolean;
+  copied: boolean;
   copyJobId: (id: string) => void;
   onOpen: (job: Job) => void;
   onAction: (job: Job, action: JobActionName) => void;
@@ -281,14 +278,14 @@ function cellProps(id: ColumnId, index: number) {
 }
 
 function renderJobCell(context: Readonly<CellRenderContext>): ReactNode {
-  const { job, rowIndex, index, active, copiedId, copyJobId, onOpen } = context;
+  const { job, index, isActive, copied, copyJobId, onOpen } = context;
   return (
     <div {...cellProps('job', index)} className="ajm-table__topic">
       <div className="ajm-table__topicline">
         <button
           type="button"
           className="ajm-table__open"
-          tabIndex={rowIndex === active ? 0 : -1}
+          tabIndex={isActive ? 0 : -1}
           aria-label={`${job.topicLabel} ${job.id}`}
           title={`${job.topicLabel} ${job.id}`}
           onClick={(event) => {
@@ -304,7 +301,7 @@ function renderJobCell(context: Readonly<CellRenderContext>): ReactNode {
         <button
           type="button"
           className="ajm-icon-button ajm-table__copyid"
-          tabIndex={rowIndex === active ? 0 : -1}
+          tabIndex={isActive ? 0 : -1}
           aria-label={`Copy job id ${job.id}`}
           title="Copy job id"
           onClick={(event) => {
@@ -312,7 +309,7 @@ function renderJobCell(context: Readonly<CellRenderContext>): ReactNode {
             copyJobId(job.id);
           }}
         >
-          {copiedId === job.id
+          {copied
             ? <Check size={12} aria-hidden="true" />
             : <Copy size={12} aria-hidden="true" />}
         </button>
@@ -336,21 +333,16 @@ function renderCreatedCell(context: Readonly<CellRenderContext>): ReactNode {
 }
 
 function renderStatusCell(context: Readonly<CellRenderContext>): ReactNode {
-  const { job, rowIndex, index, active } = context;
+  const { job, index, isActive } = context;
   const notes = statusExplanations(job);
   const noteId = notes.length ? `ajm-status-notes-${job.id}` : undefined;
-  const noteTabIndex = rowIndex === active ? 0 : -1;
-  const annotations = [
-    job.orphaned ? stateLabel('ORPHAN') : null,
-    job.queueState?.suspended ? 'queued · suspended' : null,
-    job.queueState?.noHandler ? 'no consumer' : null,
-  ].filter(Boolean).join(' ');
-  const annotationSuffix = annotations ? ` ${annotations}` : '';
-  // Visible text first (WCAG 2.5.3): the pill text leads the name, the word "status" follows it.
-  const statusLabel = `${stateLabel(job.state)}${annotationSuffix} status`;
+  const noteTabIndex = isActive ? 0 : -1;
 
+  // No aria-label: the visible pills already name the cell in order, so an override can disagree
+  // with the visible text (WCAG 2.5.3 / axe label-content-name-mismatch). The sentence for each
+  // annotation stays in the visually hidden span and is referenced with aria-describedby.
   return (
-    <div {...cellProps('status', index)} aria-label={statusLabel}>
+    <div {...cellProps('status', index)}>
       <StatusPill state={job.state} />
       {job.orphaned ? (
         <span
@@ -489,60 +481,60 @@ function renderProgressCell(context: Readonly<CellRenderContext>): ReactNode {
 }
 
 function ActionsCell({ context }: Readonly<{ context: Readonly<CellRenderContext> }>): ReactNode {
-  const { job, rowIndex, index, active, onAction, onOpen, capabilities } = context;
-  const actionTabIndex = rowIndex === active ? 0 : -1;
+  const { job, index, isActive, onAction, onOpen, capabilities } = context;
+  const actionTabIndex = isActive ? 0 : -1;
+  const StopIcon = ACTION_ICON.STOP;
+  const RetryIcon = ACTION_ICON.RETRY;
   return (
-    <fieldset
-      {...cellProps('actions', index)}
-      className="ajm-table__actions"
-      aria-label={`Actions for ${job.topicLabel}`}
-    >
-      {canAct(job, 'STOP', capabilities) ? (
+    <div {...cellProps('actions', index)} className="ajm-table__actions">
+      <div className="ajm-table__actions-group" role="group" aria-label={`Actions for ${job.topicLabel}`}>
+        {canAct(job, 'STOP', capabilities) ? (
+          <button
+            type="button"
+            className="ajm-icon-button"
+            tabIndex={actionTabIndex}
+            data-action="STOP"
+            title="Stop job"
+            aria-label={`${ACTION_LABEL.STOP} ${job.topicLabel} ${shortId(job.id)}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onAction(job, 'STOP');
+            }}
+          >
+            <StopIcon size={14} aria-hidden="true" />
+          </button>
+        ) : null}
+        {canAct(job, 'RETRY', capabilities) ? (
+          <button
+            type="button"
+            className="ajm-icon-button"
+            tabIndex={actionTabIndex}
+            data-action="RETRY"
+            title="Retry job"
+            aria-label={`${ACTION_LABEL.RETRY} ${job.topicLabel} ${shortId(job.id)}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onAction(job, 'RETRY');
+            }}
+          >
+            <RetryIcon size={14} aria-hidden="true" />
+          </button>
+        ) : null}
         <button
           type="button"
           className="ajm-icon-button"
           tabIndex={actionTabIndex}
-          data-action="STOP"
-          title="Stop job"
-          aria-label={`Stop ${job.topicLabel} ${shortId(job.id)}`}
+          title="Open details"
+          aria-label={`Open ${job.topicLabel} ${shortId(job.id)}`}
           onClick={(event) => {
             event.stopPropagation();
-            onAction(job, 'STOP');
+            onOpen(job);
           }}
         >
-          <OctagonX size={14} aria-hidden="true" />
+          <ArrowRight size={14} aria-hidden="true" />
         </button>
-      ) : null}
-      {canAct(job, 'RETRY', capabilities) ? (
-        <button
-          type="button"
-          className="ajm-icon-button"
-          tabIndex={actionTabIndex}
-          data-action="RETRY"
-          title="Retry job"
-          aria-label={`Retry ${job.topicLabel} ${shortId(job.id)}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onAction(job, 'RETRY');
-          }}
-        >
-          <RotateCcw size={14} />
-        </button>
-      ) : null}
-      <button
-        type="button"
-        className="ajm-icon-button"
-        tabIndex={actionTabIndex}
-        title="Open details"
-        aria-label={`Open ${job.topicLabel} ${shortId(job.id)}`}
-        onClick={(event) => {
-          event.stopPropagation();
-          onOpen(job);
-        }}
-      >
-        <ArrowRight size={14} />
-      </button>
-    </fieldset>
+      </div>
+    </div>
   );
 }
 
@@ -581,6 +573,92 @@ interface Ghost {
   start: number;
   height: number;
 }
+
+/**
+ * One virtualized row, memoized so moving focus (the active row's roving tabindex), copying an
+ * id, or another unrelated table state change does not re-render every row on screen.
+ */
+const JobRow = memo(function JobRow({
+  job,
+  rowIndex,
+  active,
+  start,
+  columns,
+  capabilities,
+  entering,
+  changedState,
+  copied,
+  copyJobId,
+  onOpen,
+  onAction,
+  onActivate,
+  onKeyDown,
+  measureRef,
+}: Readonly<{
+  job: Job;
+  rowIndex: number;
+  active: boolean;
+  start: number;
+  columns: ColumnId[];
+  capabilities: Capabilities;
+  entering: boolean;
+  changedState: Job['state'] | undefined;
+  copied: boolean;
+  copyJobId: (id: string) => void;
+  onOpen: (job: Job) => void;
+  onAction: (job: Job, action: JobActionName) => void;
+  onActivate: (rowIndex: number) => void;
+  onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>, index: number, job: Job) => void;
+  measureRef: (node: HTMLDivElement | null) => void;
+}>) {
+  return (
+    <div
+      ref={measureRef}
+      data-index={rowIndex}
+      data-row-index={rowIndex}
+      data-job-id={job.id}
+      data-state={job.state}
+      data-enter={entering ? 'true' : undefined}
+      data-changed-state={changedState}
+      className={[
+        'ajm-table__row',
+        entering ? 'ajm-table__row--enter' : '',
+        changedState ? 'ajm-table__row--changed' : '',
+      ].filter(Boolean).join(' ')}
+      role="row"
+      aria-rowindex={rowIndex + 2}
+      tabIndex={active ? 0 : -1}
+      style={{ transform: `translateY(${start}px)` }}
+      onClick={(event) => {
+        const target = event.target as HTMLElement;
+        if (target.closest('[data-col="actions"]')) return;
+        onOpen(job);
+      }}
+      onFocus={() => onActivate(rowIndex)}
+      onKeyDown={(event) => onKeyDown(event, rowIndex, job)}
+      aria-label={`${job.topicLabel}, ${job.state}, ${relativeTime(job.created)}`}
+    >
+      {columns.map((id, index) => (
+        <Fragment key={id}>
+          {renderCell(id, {
+            job,
+            rowIndex,
+            index,
+            isActive: active,
+            copied,
+            copyJobId,
+            onOpen,
+            onAction,
+            capabilities,
+          })}
+        </Fragment>
+      ))}
+      {/* Card mode only: a zero-height line break. In grid mode it is display:none, so it never
+          occupies a track and never disturbs aria-colcount. */}
+      <div data-col="break" aria-hidden="true" />
+    </div>
+  );
+});
 
 /**
  * The job table (F3.3, F3.4, F3.5, F3.8, F4.3, F4.4).
@@ -721,17 +799,17 @@ export const JobTable = memo(function JobTable({
 
     if (appeared.size) {
       setEntering(appeared);
-      after(ENTER_MS, () => setEntering(new Set()));
+      after(MOTION_MS.rowEnter, () => setEntering(new Set()));
     }
     if (changed.size) {
       // `diffRowMarks` has already dropped a batch above PULSE_CAP: fifty rows changing at once
       // is a batch transition, and the live region announces it once instead of strobing.
       setPulsing(changed);
-      after(STATE_PULSE_MS, () => setPulsing(new Map()));
+      after(MOTION_MS.flash, () => setPulsing(new Map()));
     }
     if (departed.length) {
       setGhosts(departed.slice(0, GHOST_CAP));
-      after(EXIT_MS, () => setGhosts([]));
+      after(MOTION_MS.rowExit, () => setGhosts([]));
     }
     // `jobs` is a fresh array on every poll; the diff above is what makes that harmless.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -906,7 +984,7 @@ export const JobTable = memo(function JobTable({
     if (activeRow > jobs.length - 1) setActiveRow(Math.max(0, jobs.length - 1));
   }, [activeRow, jobs.length]);
 
-  const onRowKeyDown = (event: React.KeyboardEvent<HTMLDivElement>, index: number, job: Job) => {
+  const onRowKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>, index: number, job: Job) => {
     // Nested controls own their keys: Enter/Space on the open button or action buttons must not be
     // hijacked by the row shortcut.
     if (event.target !== event.currentTarget) return;
@@ -922,12 +1000,12 @@ export const JobTable = memo(function JobTable({
       event.preventDefault();
       onOpen(job);
     }
-  };
+  }, [focusRow, jobs.length, onOpen, rowHeight]);
 
   const [dragColumn, setDragColumn] = useState<ColumnId | null>(null);
   const [dropColumn, setDropColumn] = useState<ColumnId | null>(null);
 
-  const copyJobId = (id: string) => {
+  const copyJobId = useCallback((id: string) => {
     void copyText(id).then((ok) => {
       if (ok) {
         setCopiedId(id);
@@ -947,7 +1025,11 @@ export const JobTable = memo(function JobTable({
         timers.current.add(timer);
       }
     });
-  };
+  }, []);
+
+  const measureRow = useCallback((node: HTMLDivElement | null) => {
+    virtualizer.measureElement(node);
+  }, [virtualizer]);
 
   // H2: the header row is part of the row sequence (aria-rowindex=1), so the count includes it and
   // can never be smaller than the highest rendered index.
@@ -994,55 +1076,25 @@ export const JobTable = memo(function JobTable({
             const job = jobs[virtualRow.index];
             const rowIndex = virtualRow.index;
             geometry.current.set(job.id, { start: virtualRow.start, height: virtualRow.size });
-            const changedState = pulsing.get(job.id);
             return (
-              <div
+              <JobRow
                 key={job.id}
-                ref={virtualizer.measureElement}
-                data-index={rowIndex}
-                data-row-index={rowIndex}
-                data-job-id={job.id}
-                data-state={job.state}
-                data-enter={entering.has(job.id) ? 'true' : undefined}
-                data-changed-state={changedState}
-                className={[
-                  'ajm-table__row',
-                  entering.has(job.id) ? 'ajm-table__row--enter' : '',
-                  changedState ? 'ajm-table__row--changed' : '',
-                ].filter(Boolean).join(' ')}
-                role="row"
-                aria-rowindex={rowIndex + 2}
-                tabIndex={rowIndex === active ? 0 : -1}
-                style={{ transform: `translateY(${virtualRow.start}px)` }}
-                onClick={(event) => {
-                  const target = event.target as HTMLElement;
-                  if (target.closest('[data-col="actions"]')) return;
-                  onOpen(job);
-                }}
-                onFocus={() => setActiveRow(rowIndex)}
-                onKeyDown={(event) => onRowKeyDown(event, rowIndex, job)}
-                aria-label={`${job.topicLabel}, ${job.state}, ${relativeTime(job.created)}`}
-              >
-                {columns.map((id, index) => (
-                  <Fragment key={id}>
-                    {renderCell(id, {
-                      job,
-                      rowIndex,
-                      index,
-                      active,
-                      copiedId,
-                      copyJobId,
-                      onOpen,
-                      onAction,
-                      capabilities,
-                    })}
-                  </Fragment>
-                ))}
-
-                {/* Card mode only: a zero-height line break. In grid mode it is display:none,
-                    so it never occupies a track and never disturbs aria-colcount. */}
-                <div data-col="break" aria-hidden="true" />
-              </div>
+                job={job}
+                rowIndex={rowIndex}
+                active={rowIndex === active}
+                start={virtualRow.start}
+                columns={columns}
+                capabilities={capabilities}
+                entering={entering.has(job.id)}
+                changedState={pulsing.get(job.id)}
+                copied={copiedId === job.id}
+                copyJobId={copyJobId}
+                onOpen={onOpen}
+                onAction={onAction}
+                onActivate={setActiveRow}
+                onKeyDown={onRowKeyDown}
+                measureRef={measureRow}
+              />
             );
           })}
 

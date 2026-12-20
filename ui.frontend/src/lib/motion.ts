@@ -111,7 +111,8 @@ export function canAnimate(root: ParentNode | null | undefined = typeof document
 export const MOTION_MS = {
   rowEnter: 160,
   rowExit: 160,
-  statePulse: 900,
+  /** Matches `--ajm-t-flash`; the JS timer clears the marker when the CSS tint ends. */
+  statePulse: 240,
   toasts: 160,
   /**
    * The toast's way out. Matches `--ajm-t-base` so the component removes the toast exactly when the

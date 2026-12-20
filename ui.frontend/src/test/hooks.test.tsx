@@ -10,7 +10,6 @@ import {
   fetchJobs,
   fetchMeta,
   fetchQuarantine,
-  fetchStats,
   planAction,
   postAction,
   purgeAudit,
@@ -30,7 +29,6 @@ import {
   usePurgeAudit,
   useQuarantine,
   useRedrive,
-  useStats,
   useTriggerJob,
 } from '../hooks';
 
@@ -445,20 +443,6 @@ describe('query gates', () => {
     expect(fetchQuarantine).not.toHaveBeenCalled();
   });
 
-  it('does not poll statistics when auto-refresh is off', async () => {
-    vi.useFakeTimers();
-    vi.mocked(fetchStats).mockResolvedValue({
-      overall: {}, topics: [], history: [], health: {}, capabilities: meta().capabilities, generatedAt: '',
-    });
-    renderHook(() => useStats({ scope: 'custom' }), { wrapper });
-    await flush();
-    expect(fetchStats).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(120_000);
-    });
-    expect(fetchStats).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe('mutations invalidate what they changed', () => {
@@ -534,19 +518,22 @@ describe('mutations invalidate what they changed', () => {
 });
 
 describe('useJob polling and pinned-job live state (#10)', () => {
-  it('polls a non-terminal job every 4 s when auto-refresh is on, and stops once terminal', async () => {
+  it('polls a non-terminal job on a cadence scaled by auto-refresh, and stops once terminal', async () => {
     vi.useFakeTimers();
     const active = job('job-1', { state: 'ACTIVE', terminal: false });
     vi.mocked(fetchJob).mockResolvedValue(active);
     const { result } = renderHook(() => useJob('job-1', 30), { wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(result.current.data?.state).toBe('ACTIVE');
+    // At a 30 s preference the open detail caps at 10 s instead of a fixed 4 s poll.
     await act(async () => { await vi.advanceTimersByTimeAsync(4_500); });
+    expect(vi.mocked(fetchJob).mock.calls.length).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
     expect(vi.mocked(fetchJob).mock.calls.length).toBeGreaterThanOrEqual(2);
 
-    // Terminal result stops the 4 s poll: no further request over another 10 s.
+    // Terminal result stops the poll: no further request over another 10 s.
     vi.mocked(fetchJob).mockResolvedValue(job('job-1', { state: 'FAILED', terminal: true }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(4_500); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
     const count = vi.mocked(fetchJob).mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(vi.mocked(fetchJob).mock.calls.length).toBe(count);
@@ -593,16 +580,17 @@ describe('useJob polling and pinned-job live state (#10)', () => {
     expect(vi.mocked(fetchJob).mock.calls.length).toBe(before);
   });
 
-  it('polls a non-terminal pinned job at the slower 10 s cadence', async () => {
+  it('polls a non-terminal pinned job at max(10 s, auto-refresh)', async () => {
     vi.useFakeTimers();
     vi.mocked(fetchJob).mockResolvedValue(job('pin-1', { state: 'ACTIVE', terminal: false }));
     renderHook(() => usePinnedJobs([{ id: 'pin-1', topicLabel: 'One', state: 'ACTIVE' }], 30), { wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     const before = vi.mocked(fetchJob).mock.calls.length;
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    // With a 30 s auto-refresh the pin follows the same cadence rather than a tight 10 s loop.
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(vi.mocked(fetchJob).mock.calls.length).toBe(before);
-    await act(async () => { await vi.advanceTimersByTimeAsync(6_500); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_500); });
     expect(vi.mocked(fetchJob).mock.calls.length).toBeGreaterThan(before);
   });
 

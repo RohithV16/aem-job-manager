@@ -16,6 +16,7 @@ export function ViewBar({
   canSave,
   currentUserId,
   isAdmin = false,
+  manage = true,
   onApply,
   onSave,
   onDelete,
@@ -28,14 +29,19 @@ export function ViewBar({
   currentUserId?: string | null;
   /** The administrator signal this console uses (`capabilities.canViewAudit`). */
   isAdmin?: boolean;
+  /**
+   * Admin is the single management home for saved views; summary surfaces (the topbar menu) pass
+   * false so they apply views without offering a second Save/Delete form.
+   */
+  manage?: boolean;
   onApply: (view: ViewDef) => void;
   /**
    * Save the current filters. A returned string is the problem to show; a promise is an
    * asynchronous save (the shared store), resolved with the same problem-or-undefined contract.
    */
-  onSave: (name: string) => string | undefined | Promise<string | undefined>;
+  onSave?: (name: string) => string | undefined | Promise<string | undefined>;
   /** A promise, when the view lives on the server: the bar stays busy until it settles. */
-  onDelete: (id: string) => void | Promise<void>;
+  onDelete?: (id: string) => void | Promise<void>;
 }>) {
   const [naming, setNaming] = useState(false);
   // Two bars can be mounted at once (Topbar dropdown + Admin card): the name input's id must
@@ -94,7 +100,7 @@ export function ViewBar({
   };
 
   const submit = () => {
-    if (inFlight.current) return;
+    if (inFlight.current || !onSave) return;
     const result = onSave(name);
     if (typeof result === 'string') {
       setError(result);
@@ -126,7 +132,7 @@ export function ViewBar({
   };
 
   const remove = (id: string) => {
-    if (inFlight.current) return;
+    if (inFlight.current || !onDelete) return;
     inFlight.current = true;
     setDeleting(id);
     const done = () => {
@@ -172,7 +178,7 @@ export function ViewBar({
             {/* Saved views live on the server and are shared with the whole instance. Screened
                 from the button's accessible name so the control is still the view's name. */}
             {!view.builtin ? <span className="ajm-muted ajm-views__where">shared</span> : null}
-            {canDeleteView(view, { canSave, currentUserId, isAdmin }) ? (
+            {manage && canDeleteView(view, { canSave, currentUserId, isAdmin }) ? (
               <button
                 type="button"
                 className="ajm-views__delete"
@@ -188,7 +194,7 @@ export function ViewBar({
         ))}
       </fieldset>
 
-      {naming ? (
+      {!manage ? null : naming ? (
         <form
           className="ajm-views__form"
           onSubmit={(event) => {

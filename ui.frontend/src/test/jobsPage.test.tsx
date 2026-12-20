@@ -195,8 +195,12 @@ function renderPage(props: HarnessProps = {}) {
 
 const filters = () => JSON.parse(screen.getByTestId('filters').textContent ?? '{}') as Filters;
 
-/** The list has arrived once the loaded grid (not the skeleton table) is in the DOM. */
-const ready = () => screen.findByRole('grid', { name: 'Jobs' });
+/** The list has arrived once the loaded grid (not the busy skeleton grid) is in the DOM. */
+const ready = () => waitFor(() => {
+  const grid = screen.getByRole('grid', { name: 'Jobs' });
+  expect(grid).not.toHaveAttribute('aria-busy');
+  return grid;
+});
 
 describe('the KPI strip and its filters', () => {
   it('keeps the other state counts when one chip is selected', async () => {
@@ -235,6 +239,24 @@ describe('the KPI strip and its filters', () => {
     expect(screen.queryByRole('region', { name: 'Job summary' })).toBeNull();
     // The status filter itself is still reachable: it lives in the filter bar's chips.
     expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
+  });
+
+  it('keeps the strip mounted with zero counts when a filter matches nothing', async () => {
+    jobsMock.mockResolvedValue(listResponse({
+      jobs: [],
+      summary: { total: 0, active: 0, queued: 0, succeeded: 0, failed: 0, stopped: 0 },
+      stateCounts: { total: 0, active: 0, queued: 0, succeeded: 0, failed: 0, stopped: 0 },
+      pagination: {
+        returned: 0, available: 0, hasMore: false, cursorExpired: false, truncated: false,
+        generatedAt: '2026-12-11T09:00:00Z',
+      },
+    }));
+    renderPage({ initialFilters: { ...defaultFilters, q: 'zzzz-nomatch' } });
+    await screen.findByRole('heading', { name: 'No jobs match “zzzz-nomatch”' });
+
+    const strip = screen.getByRole('region', { name: 'Job summary' });
+    expect(within(strip).getByRole('group', { name: '0 Failed in this window' })).toBeInTheDocument();
+    expect(within(strip).queryAllByRole('button')).toHaveLength(0);
   });
 });
 
@@ -383,14 +405,14 @@ describe('the list’s own controls', () => {
 
     // The popup lives on the body, not inside the list: AEM's transformed layout panel would
     // otherwise scope its fixed backdrop to the content area.
-    const dialog = screen.getByRole('dialog', { name: 'Job detail' });
+    const dialog = screen.getByRole('dialog', { name: /^Job detail/ });
     expect(dialog.closest('.ajm-dialog')?.parentElement).toBe(document.body);
     // The list is still there behind it - that is the point of the popup.
     expect(screen.getByRole('grid', { name: 'Jobs' })).toBeInTheDocument();
 
     // The escape hatch: the same job as the route's page, with the id unchanged.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Open full page' }));
-    expect(screen.queryByRole('dialog', { name: 'Job detail' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: /^Job detail/ })).toBeNull();
     expect(screen.getByTestId('job')).toHaveTextContent('job-1');
     expect(await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' })).toBeInTheDocument();
 
@@ -530,6 +552,22 @@ describe('the columns and density controls', () => {
     const stored = JSON.parse(window.localStorage.getItem('ajm.instance-1.columns') ?? '[]') as string[];
     expect(stored.indexOf('status')).toBeLessThan(stored.indexOf('created'));
   });
+
+  it('dismisses the Columns & density popover on Escape and outside click', async () => {
+    renderPage();
+    await ready();
+    const details = document.querySelector('.ajm-tablesettings') as HTMLDetailsElement;
+    const summary = details.querySelector('summary') as HTMLElement;
+
+    details.open = true;
+    fireEvent.keyDown(details, { key: 'Escape' });
+    expect(details.open).toBe(false);
+    expect(summary).toHaveFocus();
+
+    details.open = true;
+    fireEvent.mouseDown(document.body);
+    expect(details.open).toBe(false);
+  });
 });
 
 describe('no bulk selection controls', () => {
@@ -551,17 +589,17 @@ describe('the parked segment', () => {
 
   it('offers no Scheduled segment anywhere (#13 removed scheduling from the console)', async () => {
     renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await ready();
     expect(screen.queryByRole('button', { name: /Scheduled/ })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Nothing scheduled' })).toBeNull();
   });
 
   it('explains an empty parked list', async () => {
     renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await ready();
 
     fireEvent.click(screen.getByRole('button', { name: /Parked/ }));
-    expect(await screen.findByRole('heading', { name: 'Nothing parked' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'No parked failures' })).toBeInTheDocument();
   });
 
   it('redrives a parked failure, and shows one that was already redriven', async () => {
@@ -570,7 +608,7 @@ describe('the parked segment', () => {
       total: 2, truncated: false, fingerprints: [], canRedrive: true, generatedAt: '2026-12-11T09:00:00Z',
     });
     renderPage();
-    await screen.findByRole('table', { name: 'Jobs' });
+    await ready();
 
     fireEvent.click(screen.getByRole('button', { name: /Parked/ }));
     expect(await screen.findByText('redriven')).toBeInTheDocument();
@@ -675,8 +713,8 @@ describe('the list’s motion hooks', () => {
   });
 });
 
-describe('filtering from the count strip', () => {
-  it('writes the same status filter as the chip row, and clears it from the same cell', async () => {
+describe('the count strip and the status chips', () => {
+  it('keeps the strip as read-only context and filters from the single Status chip row', async () => {
     jobsMock.mockResolvedValue(
       listResponse({
         stateCounts: { total: 9, active: 2, queued: 3, succeeded: 1, failed: 1, stopped: 2 },
@@ -686,24 +724,23 @@ describe('filtering from the count strip', () => {
     await ready();
 
     const strip = screen.getByRole('region', { name: 'Job summary' });
-    const cell = within(strip).getByRole('button', { name: '1 Failed in this window' });
-    expect(cell).toHaveAttribute('aria-pressed', 'false');
+    // No duplicate status controls: the strip reports, the chip row filters.
+    expect(within(strip).queryAllByRole('button')).toHaveLength(0);
+    expect(within(strip).getByRole('group', { name: '1 Failed in this window' })).toBeInTheDocument();
 
-    fireEvent.click(cell);
-    // The selection is `filters.states` — the same field the chip row writes — so the next poll,
-    // a saved view and a reload all see it.
+    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    // The selection is `filters.states`, so the next poll, a saved view and a reload all see it.
     expect(filters().states).toEqual(['FAILED']);
     expect(screen.getByRole('button', { name: 'Failed' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(strip).getByRole('button', { name: '1 Failed in this window' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    // Facet counts stay pre-filter, so selecting Failed does not blank the other states.
+    expect(within(strip).getByRole('group', { name: '1 Failed in this window' })).toBeInTheDocument();
+    expect(within(strip).getByRole('group', { name: '3 Queued in this window' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '1 Failed in this window' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
     expect(filters().states).toEqual([]);
   });
 
-  it('stacks with another state the way the chips do', async () => {
+  it('combines states through the chip row', async () => {
     jobsMock.mockResolvedValue(
       listResponse({
         stateCounts: { total: 9, active: 2, queued: 3, succeeded: 1, failed: 1, stopped: 2 },
@@ -712,8 +749,8 @@ describe('filtering from the count strip', () => {
     renderPage();
     await ready();
 
-    fireEvent.click(screen.getByRole('button', { name: '3 Queued in this window' }));
-    fireEvent.click(screen.getByRole('button', { name: '1 Failed in this window' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Queued' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
     expect(filters().states).toEqual(['QUEUED', 'FAILED']);
   });
 });
@@ -748,6 +785,22 @@ describe('the CSV export and related-topic links (#2/#6a)', () => {
       expect.stringContaining('/api/list.csv?'), 'jobs.csv'));
     await act(async () => undefined);
     expect(link).toBeInTheDocument();
+  });
+
+  it('disables Export CSV when the filtered list has no rows', async () => {
+    jobsMock.mockResolvedValue(listResponse({
+      jobs: [],
+      summary: { ...summary, total: 0 },
+      pagination: {
+        returned: 0, available: 0, hasMore: false, cursorExpired: false, truncated: false,
+        generatedAt: '2026-12-11T09:00:00Z',
+      },
+    }));
+    renderPage();
+    await screen.findByRole('heading', { name: 'No jobs in this window' });
+
+    expect(screen.queryByRole('link', { name: /Export CSV/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Export CSV/ })).toBeDisabled();
   });
 
   it('warns before a truncated download and offers both numbers', async () => {

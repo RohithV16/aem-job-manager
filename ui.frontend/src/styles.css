@@ -7,6 +7,7 @@
    token scope for exactly those nodes; the layout below stays on the shell. */
 .ajm-shell,
 .ajm-portal {
+  color-scheme: light;
   --ajm-bg: #f7f8fa;
   --ajm-surface: #ffffff;
   --ajm-surface-2: #fbfcfd;
@@ -159,7 +160,10 @@
 }
 
 .ajm-shell--dark,
-html:has(.ajm-shell--dark) .ajm-portal {
+.ajm-shell[data-theme='dark'],
+html:has(.ajm-shell--dark) .ajm-portal,
+html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
+  color-scheme: dark;
   --ajm-bg: #0b0e14;
   --ajm-surface: #11151c;
   --ajm-surface-2: #151a22;
@@ -237,8 +241,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   text-decoration: none;
 }
 
-.ajm-shell a:not(.ajm-button):hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .ajm-shell a:not(.ajm-button):hover {
+    text-decoration: underline;
+  }
 }
 
 .ajm-shell code,
@@ -313,8 +319,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   cursor: pointer;
 }
 
-.ajm-tab:hover {
-  color: var(--ajm-text);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-tab:hover {
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-tab--active {
@@ -425,6 +433,93 @@ html:has(.ajm-shell--dark) .ajm-portal {
   flex-wrap: wrap;
 }
 
+.ajm-audit-presets {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ajm-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--ajm-control-border);
+  border-radius: 6px;
+  background: var(--ajm-surface);
+  overflow: hidden;
+}
+
+.ajm-segment {
+  min-height: 28px;
+  /* Coarse pointers get the 44px row below; desktop keeps the segmented control compact. */
+  padding: 4px 10px;
+  border: 0;
+  border-right: 1px solid var(--ajm-border);
+  background: transparent;
+  color: var(--ajm-muted);
+  font: inherit;
+  font-size: var(--ajm-fs-xs);
+  cursor: pointer;
+}
+
+.ajm-segment:last-child {
+  border-right: 0;
+}
+
+.ajm-segment--active {
+  background: var(--ajm-accent-soft);
+  color: var(--ajm-accent);
+  font-weight: 600;
+}
+
+.ajm-segment:focus-visible {
+  outline: 2px solid var(--ajm-accent);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ajm-segment:hover:not(.ajm-segment--active) {
+    background: var(--ajm-surface-2);
+    color: var(--ajm-text);
+  }
+}
+
+.ajm-audit-filters {
+  display: grid;
+  /* Eight fields in one deliberate row on desktop; balanced rows on narrower cards instead of
+     auto-fit leaving Limit orphaned under From. */
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+}
+
+.ajm-audit-filters .ajm-field--inline {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 1250px) {
+  .ajm-audit-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .ajm-audit-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 460px) {
+  .ajm-audit-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ajm-audit-date-hint {
+  margin: 0;
+}
+
 .ajm-field {
   display: flex;
   flex-direction: column;
@@ -465,9 +560,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
   text-align: left;
 }
 
-.ajm-field--button:hover {
-  border-color: var(--ajm-border-strong);
-  background: var(--ajm-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-field--button:hover {
+    border-color: var(--ajm-border-strong);
+    background: var(--ajm-surface-2);
+  }
 }
 
 .ajm-field--button:focus-visible {
@@ -608,19 +705,19 @@ html:has(.ajm-shell--dark) .ajm-portal {
 
 .ajm-field--search input {
   padding-left: 28px;
-  padding-right: 34px;
+  padding-right: 38px;
 }
 
 .ajm-field__clear {
   position: absolute;
-  right: 2px;
+  right: 1px;
   top: 50%;
   transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border: 0;
   background: transparent;
   color: var(--ajm-faint);
@@ -655,9 +752,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: none;
 }
 
-.ajm-field__clear:hover {
-  color: var(--ajm-text);
-  background: var(--ajm-surface-3);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-field__clear:hover {
+    color: var(--ajm-text);
+    background: var(--ajm-surface-3);
+  }
 }
 
 .ajm-chipset {
@@ -686,9 +785,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
   cursor: pointer;
 }
 
-.ajm-chip:hover {
-  color: var(--ajm-text);
-  border-color: var(--ajm-border-strong);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-chip:hover {
+    color: var(--ajm-text);
+    border-color: var(--ajm-border-strong);
+  }
 }
 
 /* The status column: the chip set, then the sentence that explains its raw sub-states. */
@@ -736,9 +837,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
   font-size: var(--ajm-fs-xs);
 }
 
-.ajm-chipset .ajm-chip--raw:hover {
-  color: var(--ajm-text);
-  background: var(--ajm-surface-3);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-chipset .ajm-chip--raw:hover {
+    color: var(--ajm-text);
+    background: var(--ajm-surface-3);
+  }
 }
 
 /* A raw chip that is selected is a selected filter, so it takes the active look whole — dashed and
@@ -870,8 +973,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   cursor: pointer;
 }
 
-.ajm-popover__option:hover {
-  background: var(--ajm-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-popover__option:hover {
+    background: var(--ajm-surface-2);
+  }
 }
 
 .ajm-popover__option:focus-visible {
@@ -950,8 +1055,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: var(--ajm-accent-ink);
 }
 
-.ajm-button--primary:hover:not(:disabled) {
-  filter: brightness(1.05);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-button--primary:hover:not(:disabled) {
+    filter: brightness(1.05);
+  }
 }
 
 .ajm-button--secondary {
@@ -960,8 +1067,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: var(--ajm-text);
 }
 
-.ajm-button--secondary:hover:not(:disabled) {
-  border-color: var(--ajm-border-strong);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-button--secondary:hover:not(:disabled) {
+    border-color: var(--ajm-border-strong);
+  }
 }
 
 .ajm-button--ghost {
@@ -970,9 +1079,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: var(--ajm-muted);
 }
 
-.ajm-button--ghost:hover:not(:disabled) {
-  background: var(--ajm-surface-2);
-  color: var(--ajm-text);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-button--ghost:hover:not(:disabled) {
+    background: var(--ajm-surface-2);
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-button--danger {
@@ -986,8 +1097,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   color: var(--ajm-danger);
 }
 
-.ajm-button--danger-ghost:hover:not(:disabled) {
-  background: var(--ajm-danger-soft);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-button--danger-ghost:hover:not(:disabled) {
+    background: var(--ajm-danger-soft);
+  }
 }
 
 .ajm-icon-button {
@@ -1009,9 +1122,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
   cursor: default;
 }
 
-.ajm-icon-button:hover:not(:disabled) {
-  background: var(--ajm-surface-2);
-  color: var(--ajm-text);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-icon-button:hover:not(:disabled) {
+    background: var(--ajm-surface-2);
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-icon-button:focus-visible,
@@ -1053,11 +1168,25 @@ html:has(.ajm-shell--dark) .ajm-portal {
   font-size: var(--ajm-fs-xs);
 }
 
-.ajm-banner > div {
+.ajm-banner > div,
+.ajm-banner__body > div {
   display: flex;
   flex-direction: column;
   gap: 1px;
   flex: 1;
+  min-width: 0;
+}
+
+.ajm-banner__body {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ajm-banner__status {
+  display: block;
 }
 
 .ajm-banner span {
@@ -1099,6 +1228,13 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border: 1px dashed var(--ajm-border-strong);
   border-radius: var(--ajm-radius);
   background: var(--ajm-surface);
+}
+
+.ajm-empty__status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
 }
 
 .ajm-empty__icon {
@@ -1295,7 +1431,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-table__scroll {
-  height: clamp(360px, 60vh, 760px);
+  /* Lower floor than 360px: a short landscape / split-screen viewport should keep its table
+     inside the screen instead of pushing the page taller than the viewport. */
+  height: clamp(160px, min(60vh, calc(100dvh - 220px)), 760px);
+  max-height: calc(100dvh - 140px);
   overflow: auto;
   scrollbar-gutter: stable;
 }
@@ -1338,8 +1477,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   --ajm-changed-tint: var(--ajm-accent);
 }
 
-.ajm-table__row:hover {
-  background: var(--ajm-surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-table__row:hover {
+    background: var(--ajm-surface-2);
+  }
 }
 
 /* F4.4: the one-shot tint is coloured by the state the row just moved into. */
@@ -1376,8 +1517,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   cursor: default;
 }
 
-.ajm-table__row--static:hover {
-  background: var(--ajm-surface);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-table__row--static:hover {
+    background: var(--ajm-surface);
+  }
 }
 
 .ajm-table__row:focus-visible {
@@ -1447,6 +1590,12 @@ html:has(.ajm-shell--dark) .ajm-portal {
 }
 
 .ajm-table__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 1px;
+}
+
+.ajm-table__actions-group {
   display: flex;
   justify-content: flex-end;
   gap: 1px;
@@ -1544,9 +1693,14 @@ html:has(.ajm-shell--dark) .ajm-portal {
  * land on the label beside it); keyboard focus inside the cell is the same affordance.
  * 0.001px, not 0px: the CSS minifier rewrites a zero length to unitless 0, which makes
  * `min(0, …)` invalid inside translate and silently drops the transform. */
-.ajm-table__topic:hover .ajm-jobid__full,
 .ajm-table__topic:focus-within .ajm-jobid__full {
   transform: translateX(min(0.001px, calc(7.5em - 100%)));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ajm-table__topic:hover .ajm-jobid__full {
+    transform: translateX(min(0.001px, calc(7.5em - 100%)));
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .ajm-table__topic .ajm-jobid .ajm-jobid__full {
@@ -1557,9 +1711,14 @@ html:has(.ajm-shell--dark) .ajm-portal {
   flex: 0 0 auto;
   opacity: 0.55;
 }
-.ajm-table__copyid:hover,
 .ajm-table__copyid:focus-visible {
   opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ajm-table__copyid:hover {
+    opacity: 1;
+  }
 }
 
 .ajm-table__note {
@@ -1676,6 +1835,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-pill--failed { background: var(--ajm-danger-soft); color: var(--ajm-danger); }
 .ajm-pill--stopped { background: var(--ajm-stopped-soft); color: var(--ajm-stopped); }
 .ajm-pill--orphan { background: var(--ajm-warning-soft); color: var(--ajm-warning); }
+.ajm-pill--neutral { background: var(--ajm-surface-3); color: var(--ajm-muted); }
 
 .ajm-progress {
   display: flex;
@@ -1931,6 +2091,12 @@ html:has(.ajm-shell--dark) .ajm-portal {
   gap: 6px;
 }
 
+/* A blocked destructive commit still reads as destructive; opacity alone made the danger fill
+   look washed out until the button became ready. */
+.ajm-button--danger:disabled {
+  opacity: 0.72;
+}
+
 .ajm-inline-error {
   display: flex;
   align-items: center;
@@ -1982,30 +2148,63 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-outcome--stop_requested { background: var(--ajm-warning-soft); color: var(--ajm-warning); }
 .ajm-outcome--intent { background: var(--ajm-surface-3); color: var(--ajm-muted); }
 
-/* About ------------------------------------------------------------------- */
+/* Every outcome/action code gets a tone from the shared vocabulary map. These selectors are
+   declared after the code-specific rules so a mapped tone wins for codes added later too. */
+.ajm-action--tone-neutral,
+.ajm-outcome--tone-neutral { background: var(--ajm-surface-3); color: var(--ajm-muted); }
+.ajm-action--tone-accent,
+.ajm-outcome--tone-accent { background: var(--ajm-accent-soft); color: var(--ajm-accent); }
+.ajm-action--tone-warning,
+.ajm-outcome--tone-warning { background: var(--ajm-warning-soft); color: var(--ajm-warning); }
+.ajm-action--tone-danger,
+.ajm-outcome--tone-danger { background: var(--ajm-danger-soft); color: var(--ajm-danger); }
+.ajm-action--tone-success,
+.ajm-outcome--tone-success { background: var(--ajm-success-soft); color: var(--ajm-success); }
+.ajm-action--elevation { background: var(--ajm-accent-soft); color: var(--ajm-accent); }
+
+/* About / Admin section primitive ----------------------------------------- */
 
 .ajm-about-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  align-items: start;
+  gap: 16px;
 }
 
-.ajm-panel {
+.ajm-panel,
+.ajm-card {
   border: 1px solid var(--ajm-border);
   border-radius: var(--ajm-radius);
   background: var(--ajm-surface);
-  padding: 14px;
-  display: block;
+  padding: 16px 18px;
+  display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
+  min-width: 0;
 }
 
-.ajm-panel h2 {
+.ajm-panel h2,
+.ajm-card h2 {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: var(--ajm-fs-sm);
+  gap: 8px;
+  margin: 0;
+  font-size: var(--ajm-fs-md);
   font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.ajm-panel > p,
+.ajm-card > p {
+  max-width: 70ch;
+  line-height: 1.55;
+}
+
+/* Readiness and diagnostics rows are a list of checks, not body copy: give the label its own
+   weight and keep the detail on a readable measure. */
+.ajm-panel .ajm-api-list,
+.ajm-panel .ajm-kv {
+  max-width: 100%;
 }
 
 .ajm-kv {
@@ -2134,10 +2333,18 @@ html:has(.ajm-shell--dark) .ajm-portal {
   to { transform: translateY(0); opacity: 1; }
 }
 
-.ajm-toast--success > svg { color: var(--ajm-success); }
-.ajm-toast--error > svg { color: var(--ajm-danger); }
-.ajm-toast--warning > svg { color: var(--ajm-warning); }
-.ajm-toast--info > svg { color: var(--ajm-accent); }
+.ajm-toast__live {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ajm-toast--success .ajm-toast__live > svg { color: var(--ajm-success); }
+.ajm-toast--error .ajm-toast__live > svg { color: var(--ajm-danger); }
+.ajm-toast--warning .ajm-toast__live > svg { color: var(--ajm-warning); }
+.ajm-toast--info .ajm-toast__live > svg { color: var(--ajm-accent); }
 
 .ajm-toast__body {
   display: flex;
@@ -2261,7 +2468,7 @@ html:has(.ajm-shell--dark) .ajm-portal {
      overrides. */
 
   .ajm-table__scroll {
-    height: 54vh;
+    height: clamp(140px, 54vh, 760px);
   }
 }
 
@@ -2291,10 +2498,24 @@ html:has(.ajm-shell--dark) .ajm-portal {
   border-bottom: 1px solid var(--ajm-border);
 }
 
+/* One line in both surfaces: detail (and Back on the full page) on the left, write operations on
+   the right. */
+.ajm-jobdetail__bar-detail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
 .ajm-jobdetail__bar-actions {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+  /* Keep the action cluster right-aligned in both surfaces: the full page pairs it with Back on
+     the left, while the popup has no Back button and would otherwise leave it at the left edge. */
+  margin-left: auto;
+  justify-content: flex-end;
 }
 
 /* A bar with no verbs says why, in the same pill the list uses for the read-only notice. Kept on
@@ -2351,9 +2572,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
   cursor: pointer;
 }
 
-.ajm-jobdetail__id:hover {
-  border-color: var(--ajm-border-strong);
-  color: var(--ajm-text);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-jobdetail__id:hover {
+    border-color: var(--ajm-border-strong);
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-jobdetail__progress {
@@ -2427,43 +2650,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
   margin: 0;
   font-size: var(--ajm-fs-xs);
   overflow-wrap: anywhere;
-}
-
-/* F1.2: the actions that did not fit the header. The menu is the console's own `details` menu, so
-   only the body needs the one-column stack the bar's horizontal row cannot give it. */
-.ajm-jobdetail__more {
-  flex: none;
-}
-
-.ajm-jobdetail__more-body {
-  min-width: 260px;
-}
-
-.ajm-jobdetail__more-body-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.ajm-jobdetail__more-body-actions .ajm-button {
-  justify-content: flex-start;
-  width: 100%;
-}
-
-/* Why the hidden actions cannot be pressed, under the buttons they explain — refused calls stay
-   visible and explained rather than silently omitted. */
-.ajm-jobdetail__refusals {
-  display: grid;
-  gap: 4px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--ajm-border);
-}
-
-.ajm-jobdetail__refusal {
-  margin: 0;
-  color: var(--ajm-muted);
-  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-tabs--detail {
@@ -2980,13 +3166,6 @@ html:has(.ajm-shell--dark) .ajm-portal {
     --ajm-lift: calc(var(--ajm-d-1) * 2);
     animation: ajm-lift-in var(--ajm-t-base) var(--ajm-ease-out);
   }
-
-  /* The job detail's overflow menu. The body is the whole disclosure (the actions and the refusals
-     inside it), so one reveal covers it: `[open]` restarts the entrance on each open, and the
-     refusals are not animated a second time on top of their parent. */
-  .ajm-jobdetail__more[open] > .ajm-jobdetail__more-body {
-    animation: ajm-lift-in var(--ajm-t-base) var(--ajm-ease-out);
-  }
 }
 
 /* Block B's reduced-motion half: the meaning stays, the movement goes. A changed count keeps its
@@ -3119,9 +3298,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
   transition: background var(--ajm-t-fast) var(--ajm-ease), color var(--ajm-t-fast) var(--ajm-ease);
 }
 
-.ajm-views__button:hover {
-  background: var(--ajm-surface-3);
-  color: var(--ajm-text);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-views__button:hover {
+    background: var(--ajm-surface-3);
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-views__button.is-active {
@@ -3155,8 +3336,8 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   margin-left: 0;
   border: 0;
   border-radius: 50%;
@@ -3165,9 +3346,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
   cursor: pointer;
 }
 
-.ajm-views__delete:hover {
-  background: var(--ajm-danger-soft);
-  color: var(--ajm-danger);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-views__delete:hover {
+    background: var(--ajm-danger-soft);
+    color: var(--ajm-danger);
+  }
 }
 
 .ajm-views__actions {
@@ -3298,8 +3481,10 @@ html:has(.ajm-shell--dark) .ajm-portal {
   box-shadow: var(--ajm-shadow);
 }
 
-.ajm-newjobs__pill:hover {
-  background: color-mix(in srgb, var(--ajm-accent-soft) 70%, var(--ajm-surface));
+@media (hover: hover) and (pointer: fine) {
+  .ajm-newjobs__pill:hover {
+    background: color-mix(in srgb, var(--ajm-accent-soft) 70%, var(--ajm-surface));
+  }
 }
 
 .ajm-newjobs__pill:focus-visible {
@@ -3345,6 +3530,15 @@ html:has(.ajm-shell--dark) .ajm-portal {
 .ajm-crash h1 {
   margin: 0 0 8px;
   font-size: var(--ajm-fs-lg);
+}
+
+.ajm-crash h1:focus {
+  outline: none;
+}
+
+.ajm-crash h1:focus-visible {
+  outline: 2px solid var(--ajm-accent);
+  outline-offset: 2px;
 }
 
 .ajm-crash p {
@@ -3644,10 +3838,16 @@ html:has(.ajm-shell--dark) .ajm-portal {
   display: none;
 }
 
-.ajm-tablesettings[open] > summary,
-.ajm-tablesettings > summary:hover {
+.ajm-tablesettings[open] > summary {
   background: var(--ajm-surface-3);
   color: var(--ajm-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ajm-tablesettings > summary:hover {
+    background: var(--ajm-surface-3);
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-tablesettings__panel {
@@ -3729,9 +3929,11 @@ html:has(.ajm-shell--dark) .ajm-portal {
   cursor: pointer;
 }
 
-.ajm-tablesettings__move button:hover:not(:disabled) {
-  background: var(--ajm-surface-3);
-  color: var(--ajm-text);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-tablesettings__move button:hover:not(:disabled) {
+    background: var(--ajm-surface-3);
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-tablesettings__move button:disabled {
@@ -3980,8 +4182,20 @@ body {
 }
 
 html:has(.ajm-shell--dark),
-body:has(.ajm-shell--dark) {
+html:has(.ajm-shell[data-theme='dark']),
+body:has(.ajm-shell--dark),
+body:has(.ajm-shell[data-theme='dark']) {
   background: var(--ajm-page-bg-dark);
+  color-scheme: dark;
+}
+
+html:has(.ajm-shell[data-theme='light']),
+body:has(.ajm-shell[data-theme='light']) {
+  background: var(--ajm-page-bg);
+  color-scheme: light;
+}
+
+.ajm-shell--dark {
   color-scheme: dark;
 }
 
@@ -4075,9 +4289,11 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   cursor: pointer;
 }
 
-.ajm-rail__toggle:hover {
-  background: var(--ajm-surface-3);
-  color: var(--ajm-text);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-rail__toggle:hover {
+    background: var(--ajm-surface-3);
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-rail__avatar {
@@ -4152,9 +4368,11 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   cursor: pointer;
 }
 
-.ajm-rail__item:hover {
-  background: var(--ajm-surface-3);
-  color: var(--ajm-text);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-rail__item:hover {
+    background: var(--ajm-surface-3);
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-rail__item.is-active {
@@ -4360,9 +4578,11 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   height: 24px;
 }
 
-.ajm-icon-button:hover:not(:disabled) {
-  background: var(--ajm-surface-3);
-  color: var(--ajm-text);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-icon-button:hover:not(:disabled) {
+    background: var(--ajm-surface-3);
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-icon-button:disabled {
@@ -4374,7 +4594,8 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 .ajm-rail__toggle:focus-visible,
 .ajm-menu__summary:focus-visible,
 .ajm-who:focus-visible,
-.ajm-rail__item:focus-visible {
+.ajm-rail__item:focus-visible,
+.ajm-rail__pin-remove:focus-visible {
   outline: 2px solid var(--ajm-accent);
   outline-offset: 1px;
 }
@@ -4448,10 +4669,16 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   display: none;
 }
 
-.ajm-menu__summary:hover,
 .ajm-menu[open] > .ajm-menu__summary {
   background: var(--ajm-surface-3);
   color: var(--ajm-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ajm-menu__summary:hover {
+    background: var(--ajm-surface-3);
+    color: var(--ajm-text);
+  }
 }
 
 .ajm-menu__body {
@@ -4507,21 +4734,26 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 /* The preferences panel's select is a bare control, so it inherited the browser's own height and
    type — the only place in the console that did. */
 .ajm-prefs__row select {
-  min-height: 24px;
+  min-height: 28px;
+  padding: 2px 6px;
   border: 1px solid var(--ajm-control-border);
   border-radius: 5px;
-  background: var(--ajm-surface);
+  background-color: var(--ajm-surface);
   color: var(--ajm-text);
   font: inherit;
   font-size: var(--ajm-fs-xs);
 }
 
+.ajm-prefs__row select:focus-visible {
+  outline: 2px solid var(--ajm-accent);
+  outline-offset: 1px;
+}
+
 /* Counts row -------------------------------------------------------------- */
 
-/* Five cells that count, and five toggles for the status filter. The chip row writes the same
-   `filters.states` through the same helper, so a press here and a press there are one action; the
-   cell borrows the chip's affordances (pointer, hover tint, accent when pressed) rather than
-   inventing a second vocabulary. */
+/* Five read-only count cells (the pre-filter facets). The Status chip row in the filter bar is
+   the single control that writes `filters.states`; the strip reports the window, and a count
+   that moved briefly tints itself (see `data-changed`). */
 
 .ajm-kpis {
   display: grid;
@@ -4548,24 +4780,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   --ajm-changed-tint: var(--ajm-accent);
   font: inherit;
   text-align: left;
-  cursor: pointer;
-}
-
-/* `:where()` keeps these at one class of specificity, so the change flash below still wins on the
-   frame it paints: a count that moved is news, whatever the filter is set to. */
-:where(.ajm-kpi):hover {
-  background-color: var(--ajm-surface-2);
-}
-
-:where(.ajm-kpi)[aria-pressed='true'] {
-  background-color: var(--ajm-accent-soft);
-}
-
-/* The pressed cell borrows the chip's accent, count included. The one-ink rule above is about the
-   reading state; a selected cell is a control state, and it has to look like its chip. */
-:where(.ajm-kpi)[aria-pressed='true'] .ajm-kpi__value,
-:where(.ajm-kpi)[aria-pressed='true'] .ajm-kpi__label {
-  color: var(--ajm-accent);
+  cursor: default;
 }
 
 .ajm-kpi:first-child {
@@ -4754,9 +4969,11 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   cursor: pointer;
 }
 
-.ajm-dialog__close:hover {
-  background: var(--ajm-surface-3);
-  color: var(--ajm-text);
+@media (hover: hover) and (pointer: fine) {
+  .ajm-dialog__close:hover {
+    background: var(--ajm-surface-3);
+    color: var(--ajm-text);
+  }
 }
 
 @keyframes ajm-fade-in {
@@ -4774,22 +4991,6 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   gap: 12px;
 }
 
-.ajm-card {
-  border: 1px solid var(--ajm-border);
-  border-radius: var(--ajm-radius);
-  background: var(--ajm-surface);
-  padding: 14px 16px;
-}
-
-.ajm-card h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  font-size: var(--ajm-fs-sm);
-  font-weight: 600;
-}
-
 .ajm-admin__views {
   margin-top: 10px;
 }
@@ -4800,7 +5001,9 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
 
 .ajm-admin__facts {
   display: grid;
-  grid-template-columns: minmax(120px, 40%) 1fr;
+  /* A fixed label track keeps the value column aligned across cards of different widths
+     (Instance/Access are half-width; Notifications spans the page). */
+  grid-template-columns: minmax(120px, 140px) minmax(0, 1fr);
   gap: 6px 14px;
   margin: 0;
   /* The value is the data; the label is the caption. This list used to inherit `fs-sm` (13 px), so
@@ -4822,6 +5025,12 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.ajm-admin__caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 0;
 }
 
 .ajm-admin__checks {
@@ -5055,23 +5264,20 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   transform: rotate(180deg);
 }
 
-/* A <select> cannot hold a pseudo-element, so the same chevron is painted as a background layer.
-   Two data URIs, because a background image cannot inherit `currentColor`: the light rule takes the
-   muted ink, the dark rule the dark theme's muted ink. */
+/* A <select> cannot hold a pseudo-element, so the same chevron is painted as two token-coloured
+   gradients. Unlike a data-URI SVG, the ink follows --ajm-muted in both themes and cannot drift
+   from the token. */
 .ajm-shell select,
 .ajm-portal select {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 26px;
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23475467' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ajm-muted) 50%),
+    linear-gradient(135deg, var(--ajm-muted) 50%, transparent 50%);
   background-repeat: no-repeat;
-  background-position: right 9px center;
-  background-size: 14px 14px;
-}
-
-.ajm-shell--dark select,
-html:has(.ajm-shell--dark) .ajm-portal select {
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a4b0c2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%;
+  background-size: 5px 5px, 5px 5px;
 }
 
 /* The flip is motion, so it is declared only where motion is allowed; under reduced motion the
@@ -5137,6 +5343,21 @@ html:has(.ajm-shell--dark) .ajm-portal select {
   }
 }
 
+/* The scrim the shell renders while the ≤720px rail drawer is open: clicking it dismisses the
+   drawer, and it sits below the rail (35) while covering the content and topbar. */
+.ajm-rail-scrim {
+  position: fixed;
+  inset: var(--ajm-console-top, 0px) 0 0 0;
+  z-index: 34;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: var(--ajm-scrim);
+  cursor: default;
+}
+
 /* Coarse pointers get a 44 px hit area; desktop density is untouched. WCAG 2.5.5 is AAA, but a
    28 px close button is a mis-tap waiting to happen on a phone. */
 @media (pointer: coarse) {
@@ -5144,7 +5365,11 @@ html:has(.ajm-shell--dark) .ajm-portal select {
   .ajm-rail__toggle,
   .ajm-dialog__close,
   .ajm-menu__summary,
-  .ajm-tablesettings > summary {
+  .ajm-tablesettings > summary,
+  .ajm-field__clear,
+  .ajm-views__delete,
+  .ajm-rail__pin-remove,
+  .ajm-tablesettings__move button {
     min-height: 44px;
     min-width: 44px;
   }
@@ -5152,6 +5377,8 @@ html:has(.ajm-shell--dark) .ajm-portal select {
   .ajm-chip,
   .ajm-button,
   .ajm-link,
+  .ajm-segment,
+  .ajm-prefs__row select,
   .ajm-field select,
   .ajm-field input,
   .ajm-field--button {
@@ -5339,13 +5566,18 @@ html:has(.ajm-shell--dark) .ajm-portal select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   background: none;
   border: 0;
   color: inherit;
   cursor: pointer;
   border-radius: 4px;
+}
+
+.ajm-rail__pin-remove:focus-visible {
+  outline: 2px solid var(--ajm-accent);
+  outline-offset: 1px;
 }
 .ajm-rail--collapsed .ajm-rail__pin-remove {
   display: none;

@@ -190,6 +190,8 @@ export function ElevationDialog({
             id={`${fieldId}-reason`}
             value={reason}
             rows={2}
+            required
+            aria-required="true"
             aria-describedby={`${fieldId}-reason-hint`}
             aria-invalid={reasonInvalid}
             onChange={(event) => setReason(event.target.value)}

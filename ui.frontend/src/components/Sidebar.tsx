@@ -8,7 +8,8 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 import type { Meta } from '../api/types';
 import iconUrl from '../assets/icon.svg';
 
@@ -41,7 +42,7 @@ function pinStatusSuffix(pin: Readonly<SidebarPin>): string {
  * Collapsing it keeps the icons and the current pill, so the content keeps its
  * width on a small screen.
  */
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   meta,
   tab,
   segment,
@@ -53,6 +54,7 @@ export function Sidebar({
   pins = [],
   onOpenPin,
   onUnpinPin,
+  toggleRef,
 }: Readonly<{
   meta: Meta;
   tab: string;
@@ -66,6 +68,8 @@ export function Sidebar({
   pins?: readonly SidebarPin[];
   onOpenPin?: (jobId: string) => void;
   onUnpinPin?: (jobId: string) => void;
+  /** The shell holds the toggle so drawer dismissal can return focus to it. */
+  toggleRef?: RefObject<HTMLButtonElement | null>;
 }>) {
   const railRef = useRef<HTMLElement>(null);
 
@@ -109,6 +113,7 @@ export function Sidebar({
     >
       <div className="ajm-rail__head">
         <button
+          ref={toggleRef}
           type="button"
           className="ajm-rail__toggle"
           onClick={onToggle}
@@ -127,7 +132,7 @@ export function Sidebar({
       </div>
 
       <nav className="ajm-rail__tree" id="ajm-rail-tree" aria-label="Views">
-        <p className="ajm-rail__label">View</p>
+        <p className="ajm-rail__label">Views</p>
         {views.map((item, index) => {
           const active = tab === 'jobs' && segment === item.id;
           const button = (
@@ -223,4 +228,4 @@ export function Sidebar({
       </nav>
     </aside>
   );
-}
+});

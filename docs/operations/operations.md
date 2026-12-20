@@ -249,10 +249,12 @@ user to a configured `adminGroups` group, or use `admin`. The add-on creates no
 in `X-Audit-Truncated` plus total/returned headers, and `list.csv` in `X-Jobs-Returned`/
 `X-Jobs-Available`. `queryCacheSeconds=3` memoizes identical list queries in-bundle, and responses
 are never browser-cached (`Cache-Control: no-store, private`); the UI virtualizes the table.
-Auto-refresh (off / 5 / 10 / 30 / 60 s, default 30 s) applies to the job list, stats, detail and
-pinned jobs; list polling shortens to at most 5 s while active or queued jobs exist, and those
-queries pause while the tab is hidden and stop when auto-refresh is off. The queue board polls
-separately every 30 s. Audit reads are capped at 90 days per query. See
+Auto-refresh (off / 5 / 10 / 30 / 60 s, default 30 s) applies to the job list, open job detail and
+pinned jobs; list polling shortens to at most 5 s while active or queued jobs exist, an open
+non-terminal detail polls at 5–10 s scaled by the preference, and pinned jobs poll at
+max(10 s, the preference). Those queries pause while the tab is hidden and stop when auto-refresh
+is off. The queue board is read once per static About visit without a background interval. Audit
+reads are capped at 90 days per query. See
 [configuration.md](../getting-started/configuration.md#tuning-and-storage-limits).
 
 ## Freeze procedure

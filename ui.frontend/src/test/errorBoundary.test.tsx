@@ -54,10 +54,17 @@ describe('ErrorBoundary', () => {
       </ErrorBoundary>,
     );
 
-    expect(screen.getByRole('alert')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /unexpected error/i })).toBeInTheDocument();
+    expect(screen.getByRole('main')).toBeInTheDocument();
+    const alert = screen.getByRole('alert');
+    expect(alert).toBeInTheDocument();
+    const heading = screen.getByRole('heading', { name: /unexpected error/i });
+    expect(heading).toBeInTheDocument();
+    expect(heading).toHaveFocus();
     expect(screen.getByText('render exploded')).toBeInTheDocument();
-    expect(screen.getByText(/nothing was stopped, retried or removed/i)).toBeInTheDocument();
+    expect(alert).toHaveTextContent(/nothing was stopped, retried or removed/i);
+    // The recovery buttons are siblings of the alert, not part of the crash announcement.
+    expect(alert.querySelector('button')).toBeNull();
+    expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /reload the console/i }));
     expect(reload).toHaveBeenCalledTimes(1);

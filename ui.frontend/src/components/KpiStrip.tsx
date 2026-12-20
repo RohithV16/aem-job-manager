@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check } from 'lucide-react';
-import type { JobState, StateFilter, Summary } from '../api/types';
+import type { JobState, Summary } from '../api/types';
 import { stateLabel } from '../lib/format';
 import { MOTION_MS } from '../lib/motion';
 
@@ -12,11 +11,10 @@ import { MOTION_MS } from '../lib/motion';
  * cell is captioned: "20% of tracked" and "matching the current filters" turned a facet into a
  * claim about the queue, and the claim was wrong exactly when someone was triaging it (F2).
  *
- * A cell is also a status filter: pressing it toggles that state in `filters.states`, the same
- * selection the chip row writes, through the same `toggleState`. Two surfaces, one owner — the
- * filter state — so a click here persists across polls and re-renders. This was five buttons with
- * their own `aria-pressed` once, which made a click on a cell set nothing the rest of the console
- * could see; the fix is a shared state, not an inert cell.
+ * This strip is read-only context: the filter bar's status chips are the one place a state filter
+ * is set. The cells used to be a second set of toggles writing the same `filters.states`, which
+ * gave operators two differently-named controls for one filter (and two code paths to keep in
+ * step). A count reports the window; the "Status" chip group decides what is shown.
  *
  * The Total cell is gone rather than relabelled. It printed a fourth copy of the row count, and it
  * was the unlabelled "clear every status filter" button wearing a metric — an irreversible control
@@ -36,15 +34,9 @@ const NO_CHANGES: ReadonlySet<JobState> = new Set<JobState>();
 
 export function KpiStrip({
   summary,
-  selected,
-  onToggleState,
 }: Readonly<{
   /** The per-state counts for this window, counted *before* the state filter. */
   summary: Summary;
-  /** The states the status filter currently holds; a cell is pressed when its state is in here. */
-  selected: readonly StateFilter[];
-  /** Toggle one state in that selection — the same call the chip row makes. */
-  onToggleState: (state: StateFilter) => void;
 }>) {
   /**
    * F4.4 on the strip: a poll that moves a count says so, once, on the cell that moved.
@@ -102,32 +94,21 @@ export function KpiStrip({
       {FACETS.map((facet) => {
         const label = stateLabel(facet.state);
         const value = summary[facet.key];
-        const pressed = selected.includes(facet.state);
-        // A toggle for this state: the same selection the chip row writes, so pressing a cell and
-        // pressing its chip are one action with one result. `aria-pressed` reports the selection
-        // rather than a private copy of it.
         return (
-          <button
+          <div
             key={facet.state}
-            type="button"
             className={`ajm-kpi ajm-kpi--${facet.state.toLowerCase()}`}
-            // The accessible name states the fact in the order it is printed (value, then label),
-            // so voice control can say what it sees; `aria-pressed` says whether it is selected.
+            role="group"
             aria-label={`${value} ${label} in this window`}
-            aria-pressed={pressed}
             title={`${label}: ${value} in this window`}
-            onClick={() => onToggleState(facet.state)}
             data-changed={changed.has(facet.state) ? 'true' : undefined}
           >
             <span className="ajm-kpi__value">{value}</span>{' '}
             <span className="ajm-kpi__label">
               <span className={`ajm-dot ajm-dot--${facet.state.toLowerCase()}`} aria-hidden="true" />
               {label}
-              {/* A pressed cell used to be told apart by its tint alone — about 1.11:1 against the
-                  unpressed surface, which is not a difference every eye can see. */}
-              {pressed ? <Check size={12} className="ajm-kpi__check" aria-hidden="true" /> : null}
             </span>
-          </button>
+          </div>
         );
       })}
     </section>

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { RefObject } from 'react';
-import { AlertTriangle, ArrowLeft, ChevronDown, Copy, Download, Pin, PinOff, Play, RefreshCcw, RotateCcw, Square, Trash2 } from 'lucide-react';
-import type { ActionReason, Capabilities, Job, JobActionName, Phase } from '../api/types';
-import { formatDate, formatDateZoned, formatDuration, shortId, stateLabel } from '../lib/format';
+import { AlertTriangle, ArrowLeft, Copy, Download, Pin, PinOff, Play, RefreshCcw } from 'lucide-react';
+import type { Capabilities, Job, JobActionName, Phase } from '../api/types';
+import { formatDate, formatDateZoned, jobDuration, relativeTime, shortId, stateLabel } from '../lib/format';
 import { JOB_LIST_TITLE, jobDocumentTitle } from '../lib/route';
 import {
+  ACTION_ICON,
   ACTION_LABEL,
   JOB_ACTIONS,
   canAct,
@@ -15,18 +15,9 @@ import { ProgressBar } from './ProgressBar';
 import { EmptyState } from './EmptyState';
 import { closeOpenDisclosure, dialogIsOpen } from '../lib/keyboard';
 import { copyText } from '../lib/clipboard';
-import { useDismissDetails } from '../lib/useDismissDetails';
-import { useMenuPlacement } from '../lib/useMenuPlacement';
 
 type Tab = 'phases' | 'logs' | 'properties';
 type Action = JobActionName;
-
-const ACTION_ICON: Record<Action, typeof Square> = {
-  STOP: Square,
-  RETRY: RotateCcw,
-  REQUEUE: RotateCcw,
-  REMOVE: Trash2,
-};
 
 const PHASE_TONE: Record<Phase['status'], string> = {
   COMPLETED: 'success',
@@ -52,55 +43,20 @@ function primaryAction(job: Job, available: Action[]): Action | undefined {
   return inline[0];
 }
 
-/** Everything except the primary reads as secondary; Stop keeps its danger fill when it leads. */
+/** Everything except the primary reads as secondary; Remove stays a quiet danger action. */
 function actionTone(action: Action, primary?: Action): string {
+  if (action === 'REMOVE') return ' ajm-button--danger-ghost';
   if (action !== primary) return ' ajm-button--secondary';
   return action === 'STOP' ? ' ajm-button--danger' : ' ajm-button--primary';
 }
 
-/** The clause that explains a refusal, so the note names its subject instead of saying "this". */
-function refusalClause(job: Job, reason?: ActionReason): string {
-  switch (reason) {
-    case 'STATE_NOT_STOPPABLE':
-      return job.terminal ? 'the job has already finished' : 'the job is not running right now';
-    case 'TERMINAL':
-      return 'the job has to finish first';
-    case 'RETRIES_EXHAUSTED':
-      return 'the retry budget is spent';
-    case 'OOTB_PROTECTED':
-      return 'out-of-the-box jobs are protected';
-    case 'READ_ONLY':
-      return 'the console is in read-only mode';
-    case 'ROLE_TOO_LOW':
-      return 'your role is too low for it';
-    case 'ACTION_DISABLED':
-      return 'this console has it switched off';
-    case 'RERUN_NOT_ALLOWED':
-      return 're-runs are not enabled here';
-    case 'QUEUE_SUSPENDED':
-      return 'the queue is suspended';
-    case 'UNKNOWN_STATE':
-      return 'its state could not be read';
-    case 'NOT_FOUND':
-      return 'the job is no longer available';
-    case 'TOPIC_NOT_PERMITTED':
-      return 'this job is outside your topic scope';
-    default:
-      return 'this job does not offer it';
-  }
-}
-
-/** The primary first, then the residual verbs; Remove is left for the overflow. */
-function orderedInline(available: Action[], primary?: Action): Action[] {
-  const inline = available.filter((next) => next !== 'REMOVE');
-  if (!primary) return inline;
-  const rest = inline.filter((next) => next !== primary);
-  return [primary, ...rest];
-}
-
-/** "Stop isn't available — the job has already finished": subject, verdict, reason. */
-function refusalText(job: Job, action: Action, reason?: ActionReason): string {
-  return `${ACTION_LABEL[action]} isn't available — ${refusalClause(job, reason)}`;
+/** The primary first, then the residual verbs, with destructive Remove always last. */
+function orderedActions(available: Action[], primary?: Action): Action[] {
+  const nonRemove = available.filter((next) => next !== 'REMOVE');
+  const ordered = primary
+    ? [primary, ...nonRemove.filter((next) => next !== primary)]
+    : nonRemove;
+  return [...ordered, ...available.filter((next) => next === 'REMOVE')];
 }
 
 /**
@@ -147,6 +103,7 @@ function JobMissingState({
   busy,
   onBack,
   onRefresh,
+  embedded,
 }: Readonly<{
   job: Job | undefined;
   loading: boolean;
@@ -156,6 +113,7 @@ function JobMissingState({
   busy: boolean | undefined;
   onBack: () => void;
   onRefresh: () => void;
+  embedded?: boolean;
 }>) {
   if (job) return null;
   if (loading) {
@@ -169,16 +127,18 @@ function JobMissingState({
         message={missingMessage(jobId, error)}
         action={
           <>
-            <button type="button" className="ajm-button ajm-button--primary" onClick={onBack}>
-              <ArrowLeft size={14} aria-hidden /> Back to jobs
-            </button>
+            {!embedded ? (
+              <button type="button" className="ajm-button ajm-button--primary" onClick={onBack}>
+                <ArrowLeft size={14} aria-hidden="true" /> Back to jobs
+              </button>
+            ) : null}
             <button
               type="button"
               className="ajm-button ajm-button--ghost"
               onClick={onRefresh}
               disabled={busy}
             >
-              <RefreshCcw size={14} aria-hidden /> {busy ? 'Retrying…' : 'Retry'}
+              <RefreshCcw size={14} aria-hidden="true" /> {busy ? 'Retrying…' : 'Retry'}
             </button>
           </>
         }
@@ -232,20 +192,25 @@ function JobPinButton({
   );
 }
 
+/**
+ * Every applicable verb is rendered inline across the action bar, with the primary first and the
+ * destructive Remove last. Refused verbs are not offered at all; when nothing applies the bar
+ * says why instead of hiding the reason in an overflow menu.
+ */
 function JobInlineActions({
   job,
-  inlineActions,
+  actions,
   primary,
   onAction,
 }: Readonly<{
   job: Job | undefined;
-  inlineActions: Action[];
+  actions: Action[];
   primary: Action | undefined;
   onAction: (job: Job, action: Action) => void;
 }>) {
   return (
     <>
-      {inlineActions.map((next) => {
+      {actions.map((next) => {
         const Icon = ACTION_ICON[next];
         return (
           <button
@@ -257,7 +222,7 @@ function JobInlineActions({
             title={`${ACTION_LABEL[next]} this job`}
             onClick={() => job && onAction(job, next)}
           >
-            <Icon size={14} aria-hidden /> {ACTION_LABEL[next]}
+            <Icon size={14} aria-hidden="true" /> {ACTION_LABEL[next]}
           </button>
         );
       })}
@@ -265,69 +230,31 @@ function JobInlineActions({
   );
 }
 
-function JobOverflowMenu({
+function JobEyebrow({
   job,
-  hiddenCount,
-  refusals,
-  overflowActions,
-  moreRef,
-  onTriggerSimilar,
-  onAction,
+  copy,
 }: Readonly<{
-  job: Job | undefined;
-  hiddenCount: number;
-  refusals: Array<{ action: Action; reason?: ActionReason; text: string }>;
-  overflowActions: Action[];
-  moreRef: RefObject<HTMLDetailsElement | null>;
-  onTriggerSimilar?: (jobId: string) => void;
-  onAction: (job: Job, action: Action) => void;
+  job: Job;
+  copy: (value: string, what: string) => Promise<void>;
 }>) {
-  if (hiddenCount === 0) return null;
   return (
-    <details className="ajm-menu ajm-jobdetail__more" data-blocked-actions={refusals.map((item) => item.action).join(',')} ref={moreRef}>
-      <summary className="ajm-menu__summary" aria-label={`More actions (${hiddenCount})`}>
-        More <ChevronDown size={14} className="ajm-chevron" aria-hidden />
-      </summary>
-      <div className="ajm-menu__body ajm-jobdetail__more-body">
-        <div className="ajm-jobdetail__more-body-actions">
-          {job && onTriggerSimilar ? (
-            <button
-              type="button"
-              className="ajm-button ajm-button--ghost"
-              data-action="TRIGGER_SIMILAR"
-              title="Open the Trigger dashboard with this job's parameters"
-              onClick={() => onTriggerSimilar(job.id)}
-            >
-              <Play size={14} aria-hidden /> Trigger new job with same params
-            </button>
-          ) : null}
-          {overflowActions.map((next) => {
-            const Icon = ACTION_ICON[next];
-            return (
-              <button
-                key={next}
-                type="button"
-                className="ajm-button ajm-button--danger-ghost"
-                data-action={next}
-                title={`${ACTION_LABEL[next]} this job`}
-                onClick={() => job && onAction(job, next)}
-              >
-                <Icon size={14} aria-hidden /> {ACTION_LABEL[next]}
-              </button>
-            );
-          })}
-        </div>
-        {refusals.length > 0 ? (
-          <div className="ajm-jobdetail__refusals">
-            {refusals.map((item) => (
-              <p key={item.action} className="ajm-jobdetail__refusal" data-blocked-action={item.action}>
-                {item.text}
-              </p>
-            ))}
-          </div>
-        ) : null}
-      </div>
-    </details>
+    <div className="ajm-jobdetail__eyebrow">
+      <StatusPill state={job.state} />
+      {job.slingState && job.slingState !== job.state ? (
+        <span className="ajm-chip ajm-chip--rawstate" title={`Raw Sling state ${job.slingState}`}>
+          Sling · {stateLabel(job.slingState)}
+        </span>
+      ) : null}
+      <button
+        type="button"
+        className="ajm-jobdetail__id"
+        aria-label={`Copy job id ${shortId(job.id)}`}
+        title={`Copy job id ${job.id}`}
+        onClick={() => copy(job.id, 'Job id')}
+      >
+        {shortId(job.id)} <Copy size={12} aria-hidden />
+      </button>
+    </div>
   );
 }
 
@@ -335,42 +262,47 @@ function JobActionBar({
   job,
   loading,
   pinned,
-  inlineActions,
-  overflowActions,
-  refusals,
-  hiddenCount,
+  actions,
+  hasActions,
   readOnlyOnly,
   primary,
-  moreRef,
   onBack,
   onTogglePin,
   onRefresh,
   onAction,
   onTriggerSimilar,
+  copy,
+  embedded,
 }: Readonly<{
   job: Job | undefined;
   loading: boolean;
   pinned: boolean;
-  inlineActions: Action[];
-  overflowActions: Action[];
-  refusals: Array<{ action: Action; reason?: ActionReason; text: string }>;
-  hiddenCount: number;
+  actions: Action[];
+  hasActions: boolean;
   readOnlyOnly: boolean;
   primary: Action | undefined;
-  moreRef: RefObject<HTMLDetailsElement | null>;
   onBack: () => void;
   onTogglePin?: (job: Job) => void;
   onRefresh: () => void;
   onAction: (job: Job, action: Action) => void;
   onTriggerSimilar?: (jobId: string) => void;
+  copy: (value: string, what: string) => Promise<void>;
+  embedded?: boolean;
 }>) {
+  const nonRemove = actions.filter((next) => next !== 'REMOVE');
+  const remove = actions.filter((next) => next === 'REMOVE');
   return (
     <div className="ajm-jobdetail__bar">
-      <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack} data-autofocus>
-        <ArrowLeft size={15} aria-hidden /> Back to jobs
-      </button>
+      <div className="ajm-jobdetail__bar-detail">
+        {!embedded ? (
+          <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack} data-autofocus>
+            <ArrowLeft size={15} aria-hidden="true" /> Back to jobs
+          </button>
+        ) : null}
+        {job ? <JobEyebrow job={job} copy={copy} /> : null}
+      </div>
       <div className="ajm-jobdetail__bar-actions">
-        {inlineActions.length === 0 && refusals.length > 0 ? (
+        {job && !hasActions ? (
           <span
             className="ajm-readonly ajm-jobdetail__notice"
             data-actions-unavailable={readOnlyOnly ? 'read-only' : 'blocked'}
@@ -387,18 +319,21 @@ function JobActionBar({
           aria-label={loading ? 'Refreshing job' : 'Refresh job'}
           title={loading ? 'Refreshing…' : 'Refresh job'}
         >
-          <RefreshCcw size={15} aria-hidden />
+          <RefreshCcw size={15} aria-hidden="true" />
         </button>
-        <JobInlineActions job={job} inlineActions={inlineActions} primary={primary} onAction={onAction} />
-        <JobOverflowMenu
-          job={job}
-          hiddenCount={hiddenCount}
-          refusals={refusals}
-          overflowActions={overflowActions}
-          moreRef={moreRef}
-          onTriggerSimilar={onTriggerSimilar}
-          onAction={onAction}
-        />
+        <JobInlineActions job={job} actions={nonRemove} primary={primary} onAction={onAction} />
+        {job && onTriggerSimilar ? (
+          <button
+            type="button"
+            className="ajm-button ajm-button--ghost"
+            data-action="TRIGGER_SIMILAR"
+            title="Open the Trigger dashboard with this job's parameters"
+            onClick={() => onTriggerSimilar(job.id)}
+          >
+            <Play size={14} aria-hidden="true" /> Trigger new job with same params
+          </button>
+        ) : null}
+        <JobInlineActions job={job} actions={remove} primary={primary} onAction={onAction} />
       </div>
     </div>
   );
@@ -408,32 +343,14 @@ function JobDetailHeader({
   job,
   embedded,
   onOpenJob,
-  copy,
 }: Readonly<{
   job: Job;
   embedded: boolean;
   onOpenJob: (jobId: string) => void;
-  copy: (value: string, what: string) => Promise<void>;
 }>) {
   const Head = embedded ? 'div' : 'header';
   return (
     <Head className="ajm-jobdetail__head">
-        <div className="ajm-jobdetail__eyebrow">
-          <StatusPill state={job.state} />
-          {job.slingState && job.slingState !== job.state ? (
-            <span className="ajm-chip ajm-chip--rawstate" title={`Raw Sling state ${job.slingState}`}>
-              Sling · {stateLabel(job.slingState)}
-            </span>
-          ) : null}
-          <button
-            type="button"
-            className="ajm-jobdetail__id"
-            title={`Copy job id ${job.id}`}
-            onClick={() => copy(job.id, 'Job id')}
-          >
-            {shortId(job.id)} <Copy size={12} aria-hidden />
-          </button>
-        </div>
         <h1>{job.topicLabel || job.topic}</h1>
         <p className="ajm-jobdetail__topic ajm-mono">{job.topic}</p>
         <p className="ajm-jobdetail__instances ajm-mono ajm-muted" data-instances="">
@@ -509,7 +426,11 @@ function JobProgress({ job }: Readonly<{ job: Job }>) {
     <div className="ajm-jobdetail__progress">
       <ProgressBar step={job.progressStep} steps={job.progressSteps} percent={job.progressPercent} state={job.state} label="Job progress" />
       <span className="ajm-muted">{progressText(job)}</span>
-      {job.progressEta ? <span className="ajm-muted">ETA {formatDate(job.progressEta)}</span> : null}
+      {job.progressEta ? (
+        <span className="ajm-muted" title={formatDateZoned(job.progressEta)}>
+          ETA {relativeTime(job.progressEta)}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -700,10 +621,9 @@ function JobMetadata({
         <div><dt>Created</dt><dd title={formatDateZoned(job.created)}>{formatDate(job.created)}</dd></div>
         <div><dt>Started</dt><dd title={formatDateZoned(job.started)}>{formatDate(job.started)}</dd></div>
         <div><dt>Finished</dt><dd title={formatDateZoned(job.finished)}>{formatDate(job.finished)}</dd></div>
-        <div><dt>Duration</dt><dd>{job.duration || formatDuration(job.durationMs)}</dd></div>
+        <div><dt>Duration</dt><dd title={job.duration ?? undefined}>{jobDuration(job) ?? '—'}</dd></div>
         <div><dt>Retries</dt><dd>{job.retryCount} of {job.numberOfRetries}</dd></div>
         <div><dt>Progress</dt><dd>{progressTextValue}</dd></div>
-        <div><dt>Job id</dt><dd className="ajm-mono ajm-jobdetail__jid" title={job.id}>{shortId(job.id)}</dd></div>
       </dl>
       {job.resultMessage ? (
         <>
@@ -792,11 +712,6 @@ export function JobDetailPage({
    * The list's title, captured on the way in and put back on the way out.
    */
   const previousTitle = useRef(document.title);
-  /** The "More actions" menu: a click outside it dismisses it, like the topbar popovers. */
-  const moreRef = useRef<HTMLDetailsElement>(null);
-  useDismissDetails(moreRef);
-  // Inside the dialog the panel can still overhang a phone viewport; pin it like the topbar menus.
-  useMenuPlacement(moreRef);
 
   useEffect(() => () => {
     document.title = previousTitle.current;
@@ -845,25 +760,17 @@ export function JobDetailPage({
   );
 
   // Every affordance comes from the server's matrix; the capability check stays as the second
-  // gate so a viewer never sees a button their request would be refused for.
+  // gate so a viewer never sees a button their request would be refused for. The bar renders
+  // only the applicable actions, inline, with no More menu.
   const available = job ? JOB_ACTIONS.filter((next) => canAct(job, next, capabilities)) : [];
   const blocked = job ? JOB_ACTIONS.filter((next) => !canAct(job, next, capabilities)) : [];
   const primary = job ? primaryAction(job, available) : undefined;
-  const inlineActions = orderedInline(available, primary);
-  const overflowActions = available.filter((next) => next === 'REMOVE');
-  // F12: every refusal names the verb it belongs to, and sits in the menu that would have held
-  // that verb — never as a subjectless grey note under a row of enabled buttons.
-  const refusals = job
-    ? blocked.map((next) => {
-        const reason = reasonFor(job, next, capabilities);
-        return { action: next, reason, text: refusalText(job, next, reason) };
-      })
-    : [];
-  const hiddenCount = overflowActions.length + refusals.length
-    + (onTriggerSimilar && job ? 1 : 0);
-  // Every verb refused for the same single cause; the bar can then name the cause instead of
-  // making the operator open the menu to discover it.
-  const readOnlyOnly = refusals.length > 0 && refusals.every((item) => item.reason === 'READ_ONLY');
+  const actions = orderedActions(available, primary);
+  // Every blocked verb has the same single cause (a frozen console), so the empty bar can name
+  // that cause instead of making the operator guess.
+  const readOnlyOnly = job
+    ? blocked.length > 0 && blocked.every((next) => reasonFor(job, next, capabilities) === 'READ_ONLY')
+    : false;
 
   const copy = async (value: string, what: string) => {
     const ok = await copyText(value);
@@ -892,18 +799,17 @@ export function JobDetailPage({
         job={job}
         loading={loading}
         pinned={pinned}
-        inlineActions={inlineActions}
-        overflowActions={overflowActions}
-        refusals={refusals}
-        hiddenCount={hiddenCount}
+        actions={actions}
+        hasActions={actions.length > 0 || Boolean(job && onTriggerSimilar)}
         readOnlyOnly={readOnlyOnly}
         primary={primary}
-        moreRef={moreRef}
         onBack={onBack}
         onTogglePin={onTogglePin}
         onRefresh={onRefresh}
         onAction={onAction}
         onTriggerSimilar={onTriggerSimilar}
+        copy={copy}
+        embedded={embedded}
       />
       {error && job ? (
         <div className="ajm-banner ajm-banner--error" role="alert">
@@ -920,6 +826,7 @@ export function JobDetailPage({
         busy={busy}
         onBack={onBack}
         onRefresh={onRefresh}
+        embedded={embedded}
       />
       {job ? (
         <>
@@ -927,7 +834,6 @@ export function JobDetailPage({
             job={job}
             embedded={embedded}
             onOpenJob={onOpenJob}
-            copy={copy}
           />
 
 

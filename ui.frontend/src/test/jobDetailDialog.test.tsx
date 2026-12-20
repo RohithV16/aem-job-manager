@@ -34,6 +34,11 @@ describe('the job popup', () => {
     expect(document.body.style.overflow).toBe('hidden');
   });
 
+  it('announces which job it shows when given a label', () => {
+    renderDialog({ label: 'Job detail: Payments Import · job-1' });
+    expect(screen.getByRole('dialog', { name: 'Job detail: Payments Import · job-1' })).toBeInTheDocument();
+  });
+
   it('restores body scrolling and focus to the opener on close', () => {
     const opener = document.createElement('button');
     opener.textContent = 'Open job';

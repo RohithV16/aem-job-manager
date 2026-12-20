@@ -365,7 +365,7 @@ describe('toasts and the clipboard fallback', () => {
     const toast = await screen.findByText('Copy is unavailable on this origin');
     expect(toast.closest('[data-toast-tone]')).toHaveAttribute('data-toast-tone', 'info');
 
-    const fallback = screen.getByLabelText('Link to this view') as HTMLInputElement;
+    const fallback = screen.getByLabelText('Link to this page') as HTMLInputElement;
     expect(fallback).toHaveAttribute('readonly');
     expect(fallback.value).toBe(window.location.href);
     // Focusing it selects the whole value, so the operator can copy it by hand.
@@ -377,7 +377,7 @@ describe('toasts and the clipboard fallback', () => {
 
     const fallbackBanner = document.querySelector('[data-copy-fallback]') as HTMLElement;
     fireEvent.click(within(fallbackBanner).getByRole('button', { name: /Dismiss/ }));
-    await waitFor(() => expect(screen.queryByLabelText('Link to this view')).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText('Link to this page')).toBeNull());
   });
 });
 
@@ -474,7 +474,7 @@ describe('the copy-link command', () => {
 
       expect(writeText).toHaveBeenCalledWith(window.location.href);
       expect(await screen.findByText('Link copied')).toBeInTheDocument();
-      expect(screen.queryByLabelText('Link to this view')).toBeNull();
+      expect(screen.queryByLabelText('Link to this page')).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -518,6 +518,36 @@ describe('remembered shell preferences', () => {
     window.localStorage.removeItem('aem.jobmanager.theme');
     fireEvent(window, new StorageEvent('storage', { key: 'unrelated' }));
     expect(shell()).toHaveAttribute('data-theme', 'light');
+  });
+
+  it('dismisses the narrow mobile rail drawer on Escape and returns focus to the toggle', async () => {
+    const query = {
+      matches: true,
+      media: '(max-width: 900px)',
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: () => query,
+    });
+    try {
+      renderShell();
+      await jobsReady();
+      const rail = () => document.querySelector('.ajm-rail') as HTMLElement;
+      const toggle = () => document.querySelector('.ajm-rail__toggle') as HTMLButtonElement;
+      expect(rail()).toHaveClass('ajm-rail--collapsed');
+
+      fireEvent.click(toggle());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Close sidebar' })).toBeInTheDocument());
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(rail()).toHaveClass('ajm-rail--collapsed'));
+      expect(screen.queryByRole('button', { name: 'Close sidebar' })).toBeNull();
+      await waitFor(() => expect(toggle()).toHaveFocus());
+    } finally {
+      delete (window as unknown as Record<string, unknown>).matchMedia;
+    }
   });
 
   it('collapses the rail on a narrow viewport and expands it again when the window grows', async () => {
@@ -983,10 +1013,9 @@ describe('the refinements wired through the shell (#1/#5/#6a/#10/#13)', () => {
     renderShell();
     await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' });
 
-    const more = document.querySelector('.ajm-jobdetail__more') as HTMLDetailsElement;
-    expect(more).not.toBeNull();
-    more.open = true;
-    fireEvent.click(within(more).getByRole('button', { name: /Trigger new job with same params/ }));
+    // Trigger-similar is inline in the action bar now, with no More disclosure to open first.
+    expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Trigger new job with same params/ }));
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Trigger job' })).toBeInTheDocument();
     await waitFor(() => expect(fetchTriggerTemplate).toHaveBeenCalledWith('job-1'));

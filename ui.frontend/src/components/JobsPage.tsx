@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -19,9 +19,15 @@ import type {
 } from '../api/types';
 import { ApiError, downloadCsv, listCsvUrl, newRequestId } from '../api/client';
 import { defaultFilters, type Filters } from '../lib/urlState';
-import { toggleState } from '../lib/filters';
 import { jobQueryFor } from '../lib/query';
 import { formatDate, shortId, stateLabel } from '../lib/format';
+import { auditOutcomeLabel } from '../lib/auditVocabulary';
+import {
+  ACTION_DESCRIPTION,
+  ACTION_LABEL,
+  ACTION_VERB,
+} from '../lib/actions';
+import { useDismissDetails } from '../lib/useDismissDetails';
 import { captureTableReturn, returnFocusTarget, type TableReturn } from '../lib/route';
 import {
   useJob,
@@ -85,8 +91,31 @@ function actionOutcomeTone(refused: boolean, skipped: boolean): 'success' | 'err
 function blockedActionDetail(result: ActionOutcome | undefined, applied: boolean): string {
   if (!result || applied) return '';
   let reason: string | undefined = result.reason;
-  if (!reason || reason === 'OK') reason = result.outcome;
+  // An OK reason is not a reason: say what happened to the job instead of leaking the wire code.
+  if (!reason || reason === 'OK') reason = auditOutcomeLabel(result.outcome);
   return `${result.jobId}: ${reason}: ${result.message}`;
+}
+
+/** Server messages often start with the action token ("STOP accepted."); speak the UI label. */
+function humanizeActionMessage(message: string, action: Action): string {
+  if (!message) return message;
+  const label = ACTION_LABEL[action];
+  return message.replace(new RegExp(`^${action}\\b`), label);
+}
+
+function actionResultTitle(
+  action: Action,
+  outcome: string,
+  applied: boolean,
+  refused: boolean,
+  skipped: boolean,
+): string {
+  const label = ACTION_LABEL[action];
+  if (refused) return `${label} refused`;
+  if (skipped) return `${label} skipped`;
+  if (outcome === 'STOP_REQUESTED') return 'Stop requested';
+  if (applied) return `Job ${ACTION_VERB[action]}`;
+  return '';
 }
 
 function handleActionSuccess(
@@ -105,19 +134,15 @@ function handleActionSuccess(
   const applied = APPLIED_OUTCOMES.has(outcome);
   const refused = ['ERROR', 'NOT_REMOVED'].includes(outcome);
   const skipped = !applied && !refused;
-  const stopRequested = outcome === 'STOP_REQUESTED';
   const tone = actionOutcomeTone(refused, skipped);
-  const parts = [
-    applied ? '1 applied' : '',
-    stopRequested ? '1 stop requested' : '',
-    skipped ? '1 skipped' : '',
-    refused ? '1 refused' : '',
-  ].filter(Boolean);
+  const title = actionResultTitle(context.pendingAction.action, outcome, applied, refused, skipped);
   const blockedDetail = blockedActionDetail(result, applied);
   context.notify(
     tone,
-    parts.join(' · ') || response.message,
-    blockedDetail || result?.message || response.message,
+    title || response.message,
+    blockedDetail
+      || humanizeActionMessage(result?.message ?? '', context.pendingAction.action)
+      || response.message,
   );
   if (response.replayed) {
     context.notify(
@@ -169,27 +194,31 @@ function FeedStatus({ error, onRetry }: Readonly<{ error?: Error; onRetry: () =>
   if (!error) return null;
   if (isSessionExpired(error)) {
     return (
-      <div className="ajm-banner ajm-banner--error" role="alert" data-session-expired="">
-        <AlertTriangle size={16} />
-        <div>
-          <strong>Your session expired.</strong>
-          <span>Reload the page to sign in again. The open job stays in the address bar.</span>
+      <div className="ajm-banner ajm-banner--error" data-session-expired="">
+        <div className="ajm-banner__body" role="alert">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <div>
+            <strong>Your session expired.</strong>
+            <span>Reload the page to sign in again. The open job stays in the address bar.</span>
+          </div>
         </div>
         <button type="button" className="ajm-button ajm-button--ghost" onClick={() => window.location.reload()}>
-          <RefreshCw size={14} /> Reload
+          <RefreshCw size={14} aria-hidden="true" /> Reload
         </button>
       </div>
     );
   }
   return (
-    <div className="ajm-banner ajm-banner--error" role="alert">
-      <AlertTriangle size={16} />
-      <div>
-        <strong>The jobs query failed.</strong>
-        <span>{error.message}</span>
+    <div className="ajm-banner ajm-banner--error">
+      <div className="ajm-banner__body" role="alert">
+        <AlertTriangle size={16} aria-hidden="true" />
+        <div>
+          <strong>The jobs query failed.</strong>
+          <span>{error.message}</span>
+        </div>
       </div>
       <button type="button" className="ajm-button ajm-button--ghost" onClick={onRetry}>
-        <RefreshCw size={14} /> Retry
+        <RefreshCw size={14} aria-hidden="true" /> Retry
       </button>
     </div>
   );
@@ -233,32 +262,36 @@ function JobsStatus({
         </output>
       ) : null}
       {scopeNotice ? (
-        <output className="ajm-banner ajm-banner--info" aria-live="polite" data-scope-notice={scopeNotice.code}>
-          <AlertTriangle size={16} />
-          <div>
-            <strong>The application-jobs scope is empty.</strong>
-            <span>{scopeNotice.message}</span>
-          </div>
+        <div className="ajm-banner ajm-banner--info" data-scope-notice={scopeNotice.code}>
+          <output className="ajm-banner__body" aria-live="polite">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <div>
+              <strong>The application-jobs scope is empty.</strong>
+              <span>{scopeNotice.message}</span>
+            </div>
+          </output>
           <button type="button" className="ajm-button ajm-button--ghost" data-scope-notice-action="all" onClick={onShowAll}>
             Show all topics
           </button>
-        </output>
+        </div>
       ) : null}
       {cursorReset ? (
-        <output className="ajm-banner ajm-banner--info" aria-live="polite" data-cursor-notice={cursorReset.from}>
-          <AlertTriangle size={16} />
-          <div>
-            <strong>The list was reset.</strong>
-            <span>
-              {cursorReset.from === 'page'
-                ? 'The cursor for the next page had expired, so the list was reset to page one. Load the page again to see the rest.'
-                : 'Filters or the sort order changed while a later page was loading, so the server refused the cursor. The head page was refreshed and the pages below it were dropped; the list is on page one.'}
-            </span>
-          </div>
+        <div className="ajm-banner ajm-banner--info" data-cursor-notice={cursorReset.from}>
+          <output className="ajm-banner__body" aria-live="polite">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <div>
+              <strong>The list was reset.</strong>
+              <span>
+                {cursorReset.from === 'page'
+                  ? 'The cursor for the next page had expired, so the list was reset to page one. Load the page again to see the rest.'
+                  : 'Filters or the sort order changed while a later page was loading, so the server refused the cursor. The head page was refreshed and the pages below it were dropped; the list is on page one.'}
+              </span>
+            </div>
+          </output>
           <button type="button" className="ajm-button ajm-button--ghost" onClick={() => onDismissCursor(cursorReset.at)}>
-            <X size={14} /> Dismiss
+            <X size={14} aria-hidden="true" /> Dismiss
           </button>
-        </output>
+        </div>
       ) : null}
     </>
   );
@@ -288,8 +321,10 @@ function TableSettings({
   onMoveColumn: (id: ColumnId, direction: -1 | 1) => void;
   onChooseDensity: (density: Density) => void;
 }>) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useDismissDetails(ref);
   return (
-    <details className="ajm-tablesettings">
+    <details className="ajm-tablesettings" ref={ref}>
       <summary>
         <Columns3 size={13} aria-hidden="true" />
         Columns &amp; density
@@ -430,7 +465,7 @@ function ParkedFailures({
     <section className="ajm-panel" aria-label="Parked failures">
       <div className="ajm-page-heading">
         <div>
-          <h2>Parked</h2>
+          <h2>Parked failures</h2>
           <p>Failures captured before the history entry was removed. Opening one is audited.</p>
           {(data?.filteredOut ?? 0) > 0 ? (
             <p className="ajm-hint" data-parked-filtered-out={data?.filteredOut}>
@@ -444,10 +479,16 @@ function ParkedFailures({
         </button>
       </div>
       {error ? (
-        <div className="ajm-banner ajm-banner--error" role="alert">{error.message}</div>
+        <div className="ajm-banner ajm-banner--error" role="alert">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <div>
+            <strong>Could not load parked failures.</strong>
+            <span>{error.message}</span>
+          </div>
+        </div>
       ) : null}
       {!loading && (data?.records.length ?? 0) === 0 ? (
-        <EmptyState title="Nothing parked" message="No failure has been captured in the retention window." />
+        <EmptyState title="No parked failures" message="No failure has been captured in the retention window." />
       ) : (
         <div className="ajm-table ajm-table--jobs ajm-table--parked" role="table" aria-label="Parked failures">
           <div className="ajm-table__header" role="row">
@@ -558,10 +599,10 @@ function JobsActionDialogs({
       />
       <ConfirmDialog
         open={Boolean(pending)}
-        title={pending ? `${labelFor(pending.action)} job` : ''}
+        title={pending ? `${ACTION_LABEL[pending.action]} job` : ''}
         subject={pending?.job}
-        description={pending ? descriptionFor(pending.action, pending.job) : ''}
-        confirmLabel={pending ? labelFor(pending.action) : 'Confirm'}
+        description={pending ? ACTION_DESCRIPTION[pending.action](pending.job.topicLabel || pending.job.topic) : ''}
+        confirmLabel={pending ? ACTION_LABEL[pending.action] : 'Confirm'}
         tone={pending?.action === 'STOP' || pending?.action === 'REMOVE' ? 'danger' : 'primary'}
         reason={reason}
         onReason={onReason}
@@ -590,7 +631,7 @@ function JobsActionDialogs({
 }
 
 // The page orchestrates multiple independent server-backed UI surfaces.
-export function JobsPage({
+export const JobsPage = memo(function JobsPage({
   meta,
   filters,
   onFilters,
@@ -685,7 +726,7 @@ export function JobsPage({
     const timer = window.setTimeout(() => {
       setSkeleton(false);
       setSkeletonLeaving(false);
-    }, MOTION_MS.rowEnter + 40);
+    }, MOTION_MS.rowEnter);
     return () => window.clearTimeout(timer);
   }, [feed.data, feed.error]);
   const parkedQuery = useQuarantine(segment === 'parked' && meta.features?.quarantine === true);
@@ -761,25 +802,25 @@ export function JobsPage({
     ],
     [columnChoices, columns],
   );
-  const chooseColumn = (id: ColumnId) => {
+  const chooseColumn = useCallback((id: ColumnId) => {
     const next = toggleColumn(columns, id, columnChoices);
     setColumns(next);
     writeColumns(instanceId, next);
-  };
-  const chooseMove = (id: ColumnId, direction: -1 | 1) => {
+  }, [columnChoices, columns, instanceId]);
+  const chooseMove = useCallback((id: ColumnId, direction: -1 | 1) => {
     const next = moveColumn(columns, id, direction, columnChoices);
     setColumns(next);
     writeColumns(instanceId, next);
-  };
-  const chooseReorder = (from: ColumnId, to: ColumnId) => {
+  }, [columnChoices, columns, instanceId]);
+  const chooseReorder = useCallback((from: ColumnId, to: ColumnId) => {
     const next = reorderColumn(columns, from, to, columnChoices);
     setColumns(next);
     writeColumns(instanceId, next);
-  };
-  const chooseDensity = (next: Density) => {
+  }, [columnChoices, columns, instanceId]);
+  const chooseDensity = useCallback((next: Density) => {
     setDensity(next);
     writeDensity(instanceId, next);
-  };
+  }, [instanceId]);
 
   // The rail's counts are these same numbers (plus the other two views), so the sidebar cannot
   // show a total the list disagrees with.
@@ -935,13 +976,15 @@ export function JobsPage({
     // A row click is a request for the popup; only a `?job=` link opens the full page.
     setDetailMode('popup');
     // Remember where the list was before the route changes: the offset is restored
-    // on the way back and the row is re-focused if it is still on screen.
+    // on the way back and the row is re-focused if it is still on screen. Read the current list
+    // through the ref so a background poll does not give this callback a fresh identity and
+    // invalidate memo(JobTable) on every tick.
     const scroll = document.querySelector<HTMLElement>('.ajm-table__scroll');
-    const index = jobs.findIndex((candidate) => candidate.id === job.id);
+    const index = jobsRef.current.findIndex((candidate) => candidate.id === job.id);
     returnRef.current = captureTableReturn(job.id, index, scroll?.scrollTop ?? 0);
     setRestoreJobId(null);
     onOpenJob(job.id);
-  }, [jobs, onOpenJob]);
+  }, [onOpenJob]);
 
   // A job opened from a link or from the command palette does not pass through `openJob`,
   // so nothing captured a return target. Capture one here: Back must still land on the row
@@ -957,6 +1000,7 @@ export function JobsPage({
    * F1.5: one requestId and one dry-run per dialog opening. The plan is what the server would
    * actually do, so the dialog shows the blocked row and its reason instead of guessing.
    */
+  const runPlan = planMutation.mutate;
   const preparePending = useCallback(
     (next: Action, job: Job) => {
       const sequence = planSequence.current + 1;
@@ -967,7 +1011,7 @@ export function JobsPage({
       setPlan(null);
       const requestId = newRequestId();
       setPending({ action: next, job, requestId });
-      planMutation.mutate(
+      runPlan(
         { action: next, jobIds: [job.id] },
         {
           onSuccess: (result) => {
@@ -981,12 +1025,18 @@ export function JobsPage({
         },
       );
     },
-    [planMutation],
+    [runPlan],
   );
 
   const openAction = useCallback(
     (job: Job, next: Action) => preparePending(next, job),
     [preparePending],
+  );
+
+  /** Stable so memo(JobTable) is not invalidated by a fresh arrow on every page render. */
+  const setSort = useCallback(
+    (sort: string, order: 'asc' | 'desc') => onFilters({ ...filters, sort, order }),
+    [filters, onFilters],
   );
 
   /**
@@ -1100,6 +1150,12 @@ export function JobsPage({
   }, [jobId]);
 
   // A `?job=` link is a request for the page, not for a dialog.
+  /** One CSV query/href for both the in-page link and the over-cap confirm. */
+  const exportParams = jobQueryFor(filters, meta.limits.maxExportRows);
+  const exportHref = listCsvUrl({ ...exportParams, limit: meta.limits.maxExportRows });
+  const exportAvailable = data?.pagination.available ?? 0;
+  const exportDisabled = !data || exportAvailable === 0;
+
   /** The confirm dialogs render with the detail page too: an action taken from the full
    *  page opens them, and they used to live only in the list branch. */
   const actionDialogs = (
@@ -1139,12 +1195,7 @@ export function JobsPage({
       onCancelExport={() => setExportWarn(false)}
       onConfirmExport={() => {
         setExportWarn(false);
-        const link = document.createElement('a');
-        link.href = listCsvUrl({ ...jobQueryFor(filters, meta.limits.maxExportRows), limit: meta.limits.maxExportRows });
-        link.download = '';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
+        startCsvDownload(exportHref);
       }}
     />
   );
@@ -1207,16 +1258,9 @@ export function JobsPage({
 
         {segment === 'now' ? (<>
         {/* F2/F4: fed only the pre-filter facet counts; absent counts hide the strip instead of
-            mirroring the filtered summary. */}
-        {facetCounts && facetCounts.total > 0 ? (
-          <KpiStrip
-            summary={facetCounts}
-            selected={filters.states}
-            // The chip row and the strip write the same selection, so a press in either place is
-            // the same filter change — and it survives the next poll because it lives in `filters`.
-            onToggleState={(state) => onFilters({ ...filters, states: toggleState(filters.states, state) })}
-          />
-        ) : null}
+            mirroring the filtered summary. A zero-count window stays mounted so the strip's height
+            does not collapse under an empty search and jump every control below it. */}
+        {facetCounts ? <KpiStrip summary={facetCounts} /> : null}
 
         <div className="ajm-workspace">
           <div className="ajm-workspace__main">
@@ -1238,30 +1282,37 @@ export function JobsPage({
               {/* F16: the column set and the density are the operator's, per instance. */}
               <div className="ajm-table-tools">
                 {/* #2: the filtered list as CSV. Over the export cap the server truncates, so
-                    the button warns with both numbers instead of refusing or staying silent. */}
-                <a
-                  className="ajm-button ajm-button--ghost"
-                  href={listCsvUrl({ ...jobQueryFor(filters, meta.limits.maxExportRows), limit: meta.limits.maxExportRows })}
-                  download=""
-                  onClick={(event) => {
-                    event.preventDefault();
-                    const availableCount = data?.pagination.available ?? 0;
-                    if (availableCount > meta.limits.maxExportRows) {
-                      setExportWarn(true);
-                      return;
-                    }
-                    const url = listCsvUrl({
-                      ...jobQueryFor(filters, meta.limits.maxExportRows),
-                      limit: meta.limits.maxExportRows,
-                    });
-                    void Promise.resolve(downloadCsv(url, 'jobs.csv')).catch((error: unknown) => {
-                      notify('error', 'Export failed',
-                        error instanceof Error ? error.message : 'The CSV could not be exported.');
-                    });
-                  }}
-                >
-                  <Download size={14} aria-hidden="true" /> Export CSV
-                </a>
+                    the button warns with both numbers instead of refusing or staying silent.
+                    With nothing to export the control is disabled rather than downloading a
+                    header-only file. */}
+                {exportDisabled ? (
+                  <button type="button" className="ajm-button ajm-button--ghost" disabled title="No jobs to export">
+                    <Download size={14} aria-hidden="true" /> Export CSV
+                  </button>
+                ) : (
+                  <a
+                    className="ajm-button ajm-button--ghost"
+                    href={exportHref}
+                    download=""
+                    onClick={(event) => {
+                      event.preventDefault();
+                      if (exportAvailable > meta.limits.maxExportRows) {
+                        setExportWarn(true);
+                        return;
+                      }
+                      const url = listCsvUrl({
+                        ...jobQueryFor(filters, meta.limits.maxExportRows),
+                        limit: meta.limits.maxExportRows,
+                      });
+                      void Promise.resolve(downloadCsv(url, 'jobs.csv')).catch((error: unknown) => {
+                        notify('error', 'Export failed',
+                          error instanceof Error ? error.message : 'The CSV could not be exported.');
+                      });
+                    }}
+                  >
+                    <Download size={14} aria-hidden="true" /> Export CSV
+                  </a>
+                )}
                 <TableSettings
                   columns={columns}
                   orderedChoices={orderedColumnChoices}
@@ -1308,7 +1359,7 @@ export function JobsPage({
                   density={density}
                   sort={filters.sort}
                   order={filters.order}
-                  onSort={(sort, order) => onFilters({ ...filters, sort, order })}
+                  onSort={setSort}
                 />
               }
             />
@@ -1348,7 +1399,13 @@ export function JobsPage({
           above instead, so a shared link still lands on a real page. The popup's "Open full page"
           control hands the same job to that page without touching the route. */}
       {jobId ? (
-        <JobDetailDialog onClose={onCloseJob} onOpenFullPage={() => setDetailMode('page')}>
+        <JobDetailDialog
+          label={detailQuery.data
+            ? `Job detail: ${detailQuery.data.topicLabel || detailQuery.data.topic} · ${shortId(detailQuery.data.id)}`
+            : `Job detail: ${shortId(jobId)}`}
+          onClose={onCloseJob}
+          onOpenFullPage={() => setDetailMode('page')}
+        >
           <JobDetailPage
             jobId={jobId}
             job={detailQuery.data}
@@ -1372,33 +1429,16 @@ export function JobsPage({
       ) : null}
     </>
   );
-}
+});
 
-function labelFor(action: Action): string {
-  switch (action) {
-    case 'STOP':
-      return 'Stop';
-    case 'RETRY':
-      return 'Retry';
-    case 'REQUEUE':
-      return 'Requeue';
-    default:
-      return 'Remove';
-  }
-}
-
-function descriptionFor(action: Action, job: Job): string {
-  const topic = `“${job.topicLabel}”`;
-  switch (action) {
-    case 'STOP':
-      return `Stop ${topic}? Active work may be interrupted. The action is recorded in the audit trail.`;
-    case 'RETRY':
-      return `Queue ${topic} for another attempt using the same properties?`;
-    case 'REQUEUE':
-      return `Create a new job from ${topic} with the same properties?`;
-    default:
-      return `Remove ${topic} from the job history? This does not undo side effects.`;
-  }
+/** One download path for the filtered list: the in-page link and the over-cap confirm share it. */
+function startCsvDownload(href: string): void {
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = '';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 /* ── the list heading, its liveness line, and its empty state ────────────────

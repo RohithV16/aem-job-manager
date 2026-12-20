@@ -72,8 +72,10 @@ describe('the states a detail can be in', () => {
     renderDetail({ job: undefined, missing: true, onBack });
     expect(screen.getByRole('heading', { name: 'This job is no longer available' })).toBeInTheDocument();
     expect(screen.getByText(/Nothing in the job history matches/)).toBeInTheDocument();
-    // The empty state carries its own way back, next to the bar's.
-    fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: /Back to jobs/ }));
+    // The empty state carries its own way back as a sibling of the live status message, next to
+    // the bar's back control.
+    const empty = screen.getByRole('status').closest('.ajm-empty') as HTMLElement;
+    fireEvent.click(within(empty).getByRole('button', { name: /Back to jobs/ }));
     expect(onBack).toHaveBeenCalled();
   });
 
@@ -400,41 +402,65 @@ describe('the detail tabs', () => {
 });
 
 describe('the actions the server allows', () => {
-  it('leads a failed job with a filled Retry and keeps Remove behind the overflow', () => {
+  it('spreads every applicable action inline with Retry leading and Remove last', () => {
     const onAction = vi.fn();
     renderDetail({ onAction });
     const retry = screen.getByRole('button', { name: 'Retry' });
     expect(retry).toHaveClass('ajm-button--primary');
     expect(retry).toHaveAttribute('data-primary', 'true');
-    expect(screen.getByRole('button', { name: 'Requeue' })).toHaveClass('ajm-button--secondary');
+    const requeue = screen.getByRole('button', { name: 'Requeue' });
+    expect(requeue).toHaveClass('ajm-button--secondary');
 
-    // Remove keeps its name and its confirm, but not the brightest surface on a failure screen.
+    // Remove is visible inline, keeps its name and confirm, and stays the quiet danger action.
     const remove = screen.getByRole('button', { name: 'Remove' });
     expect(remove).toHaveClass('ajm-button--danger-ghost');
-    expect(remove.closest('.ajm-jobdetail__more')).not.toBeNull();
+    expect(remove.closest('.ajm-jobdetail__bar-actions')).not.toBeNull();
+    expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
+    expect(screen.queryByRole('button', { name: /More/ })).toBeNull();
 
     // Exactly one filled action in the header, and it is the one that fixes a failure.
     const filled = Array.from(document.querySelectorAll('.ajm-jobdetail__bar-actions .ajm-button'))
       .filter((node) => node.className.includes('ajm-button--primary'));
     expect(filled).toHaveLength(1);
+    // Every applicable action is inline in the bar, in primary-first / destructive-last order.
+    const actionNames = Array.from(document.querySelectorAll('.ajm-jobdetail__bar-actions [data-action]'))
+      .map((node) => node.getAttribute('data-action'));
+    expect(actionNames).toEqual(['RETRY', 'REQUEUE', 'REMOVE']);
 
     fireEvent.click(retry);
     expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: '2026/12/11/job-import-1' }), 'RETRY');
+    fireEvent.click(requeue);
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: '2026/12/11/job-import-1' }), 'REQUEUE');
     fireEvent.click(remove);
     expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: '2026/12/11/job-import-1' }), 'REMOVE');
   });
 
-  it('names the action each refusal belongs to, beside the verb it would have been', () => {
-    renderDetail();
-    // Nothing floating and subjectless any more: the refusals live in the menu that would hold
-    // the verb, and each one says which verb and why.
-    expect(screen.queryByText(/does not allow this action/i)).toBeNull();
-    const more = document.querySelector('.ajm-jobdetail__more') as HTMLElement;
-    // #13: SCHEDULE was removed from the console's actions, so only Stop is refused here.
-    expect(more).toHaveAttribute('data-blocked-actions', 'STOP');
-    expect(within(more).getByText(/Stop isn't available — the job has already finished/)).toBeInTheDocument();
-    expect(within(more).queryByText(/Schedule/)).toBeNull();
+  it('shows only Remove inline when it is the only applicable action', () => {
+    renderDetail({
+      job: job({
+        allowedActions: ['REMOVE'],
+        blockedReasons: { STOP: 'STATE_NOT_STOPPABLE', RETRY: 'RETRIES_EXHAUSTED', REQUEUE: 'TERMINAL' },
+      }),
+    });
+    expect(screen.getByRole('button', { name: 'Remove' })).toHaveClass('ajm-button--danger-ghost');
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Requeue' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
+  });
+
+  it('shows only applicable verbs and never renders refused ones or a More menu', () => {
+    renderDetail();
+    // The failed job offers Retry/Requeue/Remove; Stop is refused by its terminal state and is
+    // simply not rendered, without a hidden overflow menu or refusal copy.
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(screen.queryByText(/does not allow this action/i)).toBeNull();
+    expect(screen.queryByText(/Stop isn't available/)).toBeNull();
+    expect(screen.queryByText(/Schedule/)).toBeNull();
+    expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Requeue' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
   });
 
   it('keeps Stop as the leading action while a job is still running', () => {
@@ -453,47 +479,44 @@ describe('the actions the server allows', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
-  it('keeps every refusal in the overflow when the role blocks the whole row', () => {
+  it('hides actions the role refuses and explains the empty bar', () => {
     renderDetail({
       capabilities: { ...capabilities, canRetry: false, canRequeue: false, canRemove: false },
     });
-    const more = document.querySelector('.ajm-jobdetail__more') as HTMLElement;
-    expect(more).toHaveAttribute('data-blocked-actions', 'STOP,RETRY,REQUEUE,REMOVE');
-    expect(within(more).getAllByText(/isn't available/)).toHaveLength(4);
-    expect(within(more).getAllByText(/role is too low/)).toHaveLength(3);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Requeue' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(screen.queryByText(/isn't available/)).toBeNull();
+    expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
+    const notice = document.querySelector('[data-actions-unavailable]') as HTMLElement;
+    expect(notice).toHaveAttribute('data-actions-unavailable', 'blocked');
+    expect(notice).toHaveTextContent('No actions available for this job');
   });
 
   it('offers no action buttons to a read-only console and says why', () => {
     renderDetail({ capabilities: { ...capabilities, writable: false, readOnlyMode: true, canRetry: false, canRequeue: false, canRemove: false } });
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-    // A frozen console is not a role problem: the refusals say read-only, not "your role is too low".
-    const more = document.querySelector('.ajm-jobdetail__more') as HTMLElement;
-    // Stop's own reason is the job's state; the three role-gated verbs name the frozen console.
-    expect(within(more).getAllByText(/console is in read-only mode/)).toHaveLength(3);
-    expect(within(more).queryByText(/role is too low/)).toBeNull();
+    expect(screen.queryByText(/console is in read-only mode/)).toBeNull();
+    expect(screen.queryByText(/role is too low/)).toBeNull();
+    expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
     // Stop is still refused by the job's state, so the bar names no single cause.
     expect(screen.getByText('No actions available for this job')).toBeInTheDocument();
   });
 
-  it('words every other refusal reason beside its verb', () => {
-    const cases: Array<[ActionReason, string]> = [
-      ['TERMINAL', 'the job has to finish first'],
-      ['RETRIES_EXHAUSTED', 'the retry budget is spent'],
-      ['OOTB_PROTECTED', 'out-of-the-box jobs are protected'],
-      ['ACTION_DISABLED', 'this console has it switched off'],
-      ['RERUN_NOT_ALLOWED', 're-runs are not enabled here'],
-      ['QUEUE_SUSPENDED', 'the queue is suspended'],
-      ['UNKNOWN_STATE', 'its state could not be read'],
-      ['NOT_FOUND', 'the job is no longer available'],
-      ['TOPIC_NOT_PERMITTED', 'this job is outside your topic scope'],
+  it('never renders a refused verb for any refusal reason', () => {
+    const cases: ActionReason[] = [
+      'TERMINAL', 'RETRIES_EXHAUSTED', 'OOTB_PROTECTED', 'ACTION_DISABLED', 'RERUN_NOT_ALLOWED',
+      'QUEUE_SUSPENDED', 'UNKNOWN_STATE', 'NOT_FOUND', 'TOPIC_NOT_PERMITTED',
     ];
-    for (const [reason, clause] of cases) {
+    for (const reason of cases) {
       const { unmount } = renderDetail({
         job: job({ allowedActions: ['RETRY'], blockedReasons: { STOP: reason } }),
       });
-      const more = document.querySelector('.ajm-jobdetail__more') as HTMLElement;
-      expect(within(more).getByText(new RegExp(`Stop isn't available — ${clause}`)), reason).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+      expect(screen.queryByText(/Stop isn't available/)).toBeNull();
+      expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
       unmount();
     }
   });
@@ -532,15 +555,17 @@ describe('the actions the server allows', () => {
     expect(screen.getByText('Step 3')).toBeInTheDocument();
   });
 
-  it('says a non-terminal job is not running right now when Stop is refused by its state', () => {
+  it('hides Stop when a non-terminal queued job refuses it by state', () => {
     renderDetail({
       job: job({
         state: 'QUEUED', terminal: false,
         allowedActions: ['RETRY'], blockedReasons: { STOP: 'STATE_NOT_STOPPABLE' },
       }),
     });
-    const more = document.querySelector('.ajm-jobdetail__more') as HTMLElement;
-    expect(within(more).getByText(/Stop isn't available — the job is not running right now/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(screen.queryByText(/Stop isn't available/)).toBeNull();
+    expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
   });
 
   it('names the read-only mode in the bar when the whole row is frozen', () => {
@@ -551,12 +576,12 @@ describe('the actions the server allows', () => {
         writable: false, readOnlyMode: true,
       },
     });
-    // Every verb refused for the same reason: the bar says which one instead of leaving an
-    // operator to open "More" and work it out.
+    // Every verb refused for the same reason: the bar says which one with no action buttons.
     const notice = document.querySelector('[data-actions-unavailable]') as HTMLElement;
     expect(notice).toHaveAttribute('data-actions-unavailable', 'read-only');
     expect(notice).toHaveTextContent('Read-only mode — actions unavailable');
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
   });
 });
 
@@ -615,35 +640,10 @@ describe('leaving the page', () => {
     panel.remove();
   });
 
-  it('closes the open More menu on Escape instead of leaving the page', () => {
-    const onBack = vi.fn();
-    const { container } = renderDetail({ onBack });
-    const more = container.querySelector<HTMLDetailsElement>('details.ajm-jobdetail__more');
-    expect(more).not.toBeNull();
-    more!.open = true;
-    const summary = more!.querySelector('summary')!;
-    summary.focus();
-
-    fireEvent.keyDown(document, { key: 'Escape' });
-
-    expect(more!.open).toBe(false);
-    expect(onBack).not.toHaveBeenCalled();
-    expect(summary).toHaveFocus();
-  });
-
-  it('closes the open More menu when the operator clicks outside it', () => {
+  it('renders no More disclosure in the action bar', () => {
     const { container } = renderDetail();
-    const more = container.querySelector<HTMLDetailsElement>('details.ajm-jobdetail__more');
-    expect(more).not.toBeNull();
-    more!.open = true;
-
-    // A click inside the menu keeps it open — the refusals are read with the menu up.
-    fireEvent.mouseDown(within(more!).getByText(/Stop isn't available/));
-    expect(more!.open).toBe(true);
-
-    // A click anywhere else dismisses it and leaves the page where it is.
-    fireEvent.mouseDown(document.body);
-    expect(more!.open).toBe(false);
+    expect(container.querySelector('details.ajm-jobdetail__more')).toBeNull();
+    expect(screen.queryByText('More')).toBeNull();
   });
 
   it('titles the document after the job, and puts the list title back', () => {

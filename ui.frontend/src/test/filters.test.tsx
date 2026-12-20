@@ -109,6 +109,9 @@ describe('the status chips', () => {
     const control = input.closest('.ajm-field__control');
     expect(control).not.toBeNull();
     expect(control?.querySelector('svg.ajm-field__icon')).not.toBeNull();
+    // The label names the input by id; the Clear button is not wrapped by it.
+    expect(screen.getByLabelText('Search')).toBe(input);
+    expect(input.closest('label')).toBeNull();
   });
 
   it('puts the raw Sling states under the Failed family instead of beside Active and Queued', () => {
@@ -247,8 +250,10 @@ describe('the topic picker', () => {
     render(<Harness />);
     const trigger = screen.getByRole('button', { name: /Topics/ });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
     open();
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('dialog', { name: 'Topics' })).toBeInTheDocument();
     expect(screen.getByRole('listbox')).toHaveAttribute('aria-multiselectable', 'true');
     expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(topics.length);
   });
