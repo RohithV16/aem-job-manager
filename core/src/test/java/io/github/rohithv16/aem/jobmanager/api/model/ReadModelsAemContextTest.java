@@ -45,7 +45,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -396,6 +395,18 @@ class ReadModelsAemContextTest {
         Map<String, Object> defaults = (Map<String, Object>) model.getData().get("defaults");
         assertEquals("custom", defaults.get("scope"));
         @SuppressWarnings("unchecked")
+        Map<String, Object> environmentBlock = (Map<String, Object>) model.getData().get("environment");
+        assertEquals("Production", environmentBlock.get("label"));
+    }
+
+    @Test
+    void theMetaModelRelayBlockExposesCountersWithoutSecrets() {
+        MockSlingHttpServletRequest request = request(ApiResources.META, Map.of());
+
+        MetaModel model = request.adaptTo(MetaModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        @SuppressWarnings("unchecked")
         Map<String, Object> relay = (Map<String, Object>) model.getData().get("relay");
         assertEquals(Boolean.FALSE, relay.get("enabled"));
         assertEquals(Boolean.TRUE, relay.get("slack"), "the transport flags come from the relay");
@@ -421,9 +432,6 @@ class ReadModelsAemContextTest {
         assertEquals(1_700_000_000_000L, relay.get("lastErrorAt"));
         assertTrue(relay.keySet().stream().noneMatch(key -> key.toLowerCase().contains("url")
                 || key.toLowerCase().contains("webhook") || key.toLowerCase().contains("recipient")));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> environmentBlock = (Map<String, Object>) model.getData().get("environment");
-        assertEquals("Production", environmentBlock.get("label"));
     }
 
     @Test
@@ -611,11 +619,6 @@ class ReadModelsAemContextTest {
 
     private static JobDtos.Capabilities admin() {
         return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
-    }
-
-    private static JobDtos.Capabilities operator() {
-        return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                false, true, null);
     }
 
     private static JobDtos.Capabilities scopedViewer(List<String> prefixes) {

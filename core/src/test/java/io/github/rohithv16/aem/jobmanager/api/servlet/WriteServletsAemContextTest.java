@@ -361,6 +361,17 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void anAttestationRefusesExportWhenAuditAppendReturnsFalse() throws Exception {
+        auditAccepted = false;
+        AttestationServlet servlet = inject(new AttestationServlet());
+
+        var response = invoke(servlet, "GET", Map.of(), null, null, null);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+    }
+
+    @Test
     void attestationRequiresTheAuditRole() throws Exception {
         when(console.capabilities(any())).thenReturn(operator());
         AttestationServlet servlet = inject(new AttestationServlet());

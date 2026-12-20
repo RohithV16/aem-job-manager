@@ -247,6 +247,57 @@ class MetricsServiceImplBranchesTest {
         verify(resolver).delete(stale);
     }
 
+    @Test
+    void aPurgeFailureDoesNotLoseTheSnapshotAndRevertsOnlyThePurge() throws Exception {
+        Resource stale = bucketNode(Long.toString(NOW - 400L * 24 * 3600_000L),
+                NOW - 400L * 24 * 3600_000L, 0L);
+        when(base.getChildren()).thenReturn(List.of(stale));
+        when(resolver.getResource(stale.getPath())).thenReturn(stale);
+        org.mockito.Mockito.doNothing().doThrow(new PersistenceException("purge conflict"))
+                .when(resolver).commit();
+        org.mockito.Mockito.doThrow(new IllegalStateException("revert failed"))
+                .when(resolver).revert();
+
+        assertEquals(MetricsService.SnapshotOutcome.WRITTEN,
+                service.recordIfDue(statistics(), List.of(), "instance-1"));
+
+        verify(consoleMetrics).increment(ConsoleMetrics.Named.METRICS_WRITE_OK);
+        verify(consoleMetrics).snapshotWritten(true, NOW);
+    }
+
+    @Test
+    void retentionCommitsInBatchesOfTwoHundred() throws Exception {
+        List<Resource> staleNodes = new java.util.ArrayList<>();
+        for (int i = 0; i < 201; i++) {
+            Resource stale = bucketNode(Long.toString(NOW - (400L * 24 * 3600_000L) - i * 1000L),
+                    NOW - 400L * 24 * 3600_000L, 0L);
+            staleNodes.add(stale);
+            when(resolver.getResource(stale.getPath())).thenReturn(stale);
+        }
+        when(base.getChildren()).thenReturn(staleNodes);
+
+        assertEquals(MetricsService.SnapshotOutcome.WRITTEN,
+                service.recordIfDue(statistics(), List.of(), "instance-1"));
+
+        // 1 snapshot commit + 1 full batch of 200 + 1 trailing batch of 1
+        verify(resolver, org.mockito.Mockito.times(3)).commit();
+    }
+
+    @Test
+    void historyCacheServesMatchingWindowAndReloadsWhenHoursChange() {
+        Resource recent = bucketNode(Long.toString(NOW - 60_000L), NOW - 60_000L, 1L);
+        when(base.getChildren()).thenReturn(List.of(recent));
+
+        List<Map<String, Object>> first = service.history(24);
+        List<Map<String, Object>> second = service.history(24);
+        List<Map<String, Object>> third = service.history(12);
+
+        assertEquals(1, first.size());
+        assertEquals(first, second);
+        assertEquals(1, third.size());
+        verify(base, org.mockito.Mockito.times(2)).getChildren();
+    }
+
     // --- fixtures -------------------------------------------------------------------------------
 
     private static Resource bucketNode(String name, long timestamp, long active) {

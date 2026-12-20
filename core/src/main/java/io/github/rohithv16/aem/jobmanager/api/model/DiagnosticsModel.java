@@ -18,9 +18,6 @@ import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
 import io.github.rohithv16.aem.jobmanager.service.ReadinessService;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
-import org.apache.jackrabbit.api.security.user.Authorizable;
-import org.apache.jackrabbit.api.security.user.Group;
-import org.apache.jackrabbit.api.security.user.UserManager;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.resource.ResourceResolver;
@@ -76,12 +73,14 @@ public class DiagnosticsModel {
     private static final String METRICS_INTERVAL_SECONDS = "metricsIntervalSeconds";
     private static final String REMOVE = "remove";
     private static final String RESOLVED = "resolved";
+    private static final String RETENTION = "retention";
     private static final String SET_PROPERTY = "set_property";
     private static final String SINKS_KEY = "sinks";
     private static final String SNAPSHOT = "snapshot";
     private static final String SNAPSHOT_FRESHNESS = "Snapshot freshness";
     private static final String UNKNOWN = "UNKNOWN";
     private static final String UNKNOWN_VALUE = "unknown";
+    private static final String WRITE = "write";
 
     @Self
     private SlingHttpServletRequest request;
@@ -146,7 +145,7 @@ public class DiagnosticsModel {
             body.put("jobManager", jobManager(settings, checks));
             body.put("topics", topics(checks));
             body.put(SNAPSHOT, snapshot(settings, checks));
-            body.put(AUDIT, audit(settings, checks, serviceResolvers.get(AUDIT)));
+            body.put(AUDIT, audit(checks, serviceResolvers.get(AUDIT)));
             body.put(SINKS_KEY, sinks == null ? List.of() : sinks.health());
             body.put("health", health.report());
             body.put("queue", queueSummary());
@@ -244,7 +243,7 @@ public class DiagnosticsModel {
         // The split is what the console actually uses. Each resolver is opened for real and
         // reported with the user it resolved as; a failed mapping is a FAIL, not a silent fallback.
         List<Map<String, Object>> split = new ArrayList<>();
-        String[] roles = { "read", "write", AUDIT, "retention" };
+        String[] roles = { "read", WRITE, AUDIT, RETENTION };
         String[] subservices = { settings.readSubservice(), settings.writeSubservice(),
                 settings.auditSubservice(), settings.retentionSubservice() };
         String[] expectations = {
@@ -277,7 +276,7 @@ public class DiagnosticsModel {
         }
         body.put("split", split);
         body.put("allResolved", allResolved);
-        body.put("probes", probes(settings, opened));
+        body.put("probes", probes(opened));
         check(checks, "serviceUser", "Service user split", allResolved ? "PASS" : "FAIL",
                 allResolved
                         ? "All four subservices resolve: read, write, audit (append-only) and retention."
@@ -394,7 +393,7 @@ public class DiagnosticsModel {
      * {@code hasPermission} for the paths that must be allowed and the paths that must be denied.
      * Reading the repoinit would only prove intent; this proves the effective rights.</p>
      */
-    private List<Map<String, Object>> probes(JobManagerSettings settings, Map<String, OpenedResolver> opened) {
+    private List<Map<String, Object>> probes(Map<String, OpenedResolver> opened) {
         List<Map<String, Object>> rows = new ArrayList<>();
         // Oak evaluates add_node/remove against the parent, so an add_node probe on a concrete
         // path tests appending under that path's parent.
@@ -405,7 +404,7 @@ public class DiagnosticsModel {
                 new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, "deny" },
                 new String[] { "/conf/aem-job-manager", "read", ALLOW },
                 new String[] { "/var/aem-job-manager/instances", "read", ALLOW }));
-        probe(rows, "write", opened.get("write"), List.of(
+        probe(rows, WRITE, opened.get(WRITE), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { auditYear, ADD_NODE, "deny" },
                 new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, ALLOW },
@@ -415,7 +414,7 @@ public class DiagnosticsModel {
                 new String[] { auditYear, ADD_NODE, ALLOW },
                 new String[] { ReadinessService.AUDIT_PATH, SET_PROPERTY, ALLOW },
                 new String[] { auditYear, REMOVE, "deny" }));
-        probe(rows, "retention", opened.get("retention"), java.util.List.<String[]>of(
+        probe(rows, RETENTION, opened.get(RETENTION), java.util.List.<String[]>of(
                 new String[] { auditYear, REMOVE, ALLOW }));
         return rows;
     }
@@ -469,14 +468,12 @@ public class DiagnosticsModel {
      * written now, so there is no residue to report - which is exactly what {@code residue:null}
      * says.</p>
      */
-    private Map<String, Object> audit(JobManagerSettings settings,
-                                      List<Map<String, Object>> checks,
+    private Map<String, Object> audit(List<Map<String, Object>> checks,
                                       OpenedResolver opened) {
-        return auditWithResolved(settings, checks, opened);
+        return auditWithResolved(checks, opened);
     }
 
-    private Map<String, Object> auditWithResolved(JobManagerSettings settings,
-                                                   List<Map<String, Object>> checks,
+    private Map<String, Object> auditWithResolved(List<Map<String, Object>> checks,
                                                    OpenedResolver opened) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("path", ReadinessService.AUDIT_PATH);

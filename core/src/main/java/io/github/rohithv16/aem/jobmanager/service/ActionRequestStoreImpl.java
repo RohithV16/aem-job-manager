@@ -324,19 +324,24 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
             return 0;
         }
         try {
-            Resource base = resolver.getResource(BASE_PATH);
-            if (base == null) {
-                return 0;
-            }
             long cutoff = System.currentTimeMillis() - Math.max(60_000L, maxAgeMillis);
             // Two phases: collect every expired path before deleting anything, so deleting a
             // child cannot invalidate the live getChildren() iterator mid-sweep.
+            // Both action/trigger requests and quarantine redrive idempotency records share the
+            // same retention window and status/created fields.
             List<String> expired = new ArrayList<>();
-            for (Resource child : base.getChildren()) {
-                // A request record always carries a status. A node without one is not ours, so it
-                // is left alone.
-                if (isExpiredRequest(child.getValueMap(), cutoff)) {
-                    expired.add(child.getPath());
+            for (String rootPath : List.of(BASE_PATH,
+                    io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths.REDRIVE_REQUESTS_PATH)) {
+                Resource base = resolver.getResource(rootPath);
+                if (base == null) {
+                    continue;
+                }
+                for (Resource child : base.getChildren()) {
+                    // A request record always carries a status. A node without one is not ours, so it
+                    // is left alone.
+                    if (isExpiredRequest(child.getValueMap(), cutoff)) {
+                        expired.add(child.getPath());
+                    }
                 }
             }
             int removed = 0;
