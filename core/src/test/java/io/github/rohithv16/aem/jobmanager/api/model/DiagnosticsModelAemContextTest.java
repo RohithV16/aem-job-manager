@@ -1,7 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.api.model;
 
 import io.github.rohithv16.aem.jobmanager.api.ApiResources;
-import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentityImpl;
+import io.github.rohithv16.aem.jobmanager.service.impl.EnvironmentIdentityImpl;
 
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
@@ -12,7 +12,6 @@ import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
@@ -66,7 +65,6 @@ class DiagnosticsModelAemContextTest {
     private ConsoleContext console;
     private RoleResolver roleResolver;
     private ResourceResolverFactory resolverFactory;
-    private ConsoleMetrics metrics;
     private ConsoleHealthService health;
     private QueueHealthService queues;
     private TopicCatalog catalog;
@@ -95,9 +93,6 @@ class DiagnosticsModelAemContextTest {
         when(settings.defaultLimit()).thenReturn(100);
         when(settings.maxExportRows()).thenReturn(5000);
         when(settings.maxElevationMinutes()).thenReturn(120);
-        when(settings.metricsIntervalSeconds()).thenReturn(60);
-        when(settings.metricsRetentionHours()).thenReturn(168);
-        when(settings.metricsEnabled()).thenReturn(true);
         when(settings.queueWaitSloMs()).thenReturn(300_000L);
         when(settings.queueBoardStaleAfterSeconds()).thenReturn(180);
         when(settings.auditSinks()).thenReturn(Set.of("jcr"));
@@ -114,7 +109,6 @@ class DiagnosticsModelAemContextTest {
         when(console.elevation()).thenReturn(mock(ElevationService.class));
         when(console.environment()).thenReturn(EnvironmentIdentity.of("Production"));
 
-        metrics = mock(ConsoleMetrics.class);
         health = mock(ConsoleHealthService.class);
         when(health.report()).thenReturn(new ConsoleHealthService.Report("PASS", 0, 0, 0,
                 "2026-12-11T00:00:00Z", List.of()));
@@ -150,7 +144,6 @@ class DiagnosticsModelAemContextTest {
         context.registerService(RoleResolver.class, roleResolver);
         context.registerService(ConsoleContext.class, console);
         context.registerService(ResourceResolverFactory.class, resolverFactory, Map.of("service.ranking", 1000));
-        context.registerService(ConsoleMetrics.class, metrics);
         context.registerService(ConsoleHealthService.class, health);
         context.registerService(QueueHealthService.class, queues);
         context.registerService(ReadinessService.class, mock(ReadinessService.class));
@@ -174,7 +167,7 @@ class DiagnosticsModelAemContextTest {
         assertEquals(200, context.response().getStatus());
         Map<String, Object> data = model.getData();
         assertEquals(Set.of("generatedAt", "instanceId", "version", "user", "serviceUser", "csrf",
-                        "jobManager", "topics", "snapshot", "audit", "sinks", "health", "queue",
+                        "jobManager", "topics", "audit", "sinks", "health", "queue",
                         "settings", "settingsKeys", "redaction", "queryHints", "checks"),
                 data.keySet());
         assertEquals("instance-1", data.get("instanceId"));
@@ -195,7 +188,6 @@ class DiagnosticsModelAemContextTest {
         Map<String, Object> probe = (Map<String, Object>) audit.get("probe");
         assertEquals("PASS", probe.get("status"));
         assertEquals("session.hasPermission(ADD_NODE|SET_PROPERTY)", probe.get("method"));
-        verify(metrics).increment(ConsoleMetrics.Named.DIAGNOSTICS_PROBE_OK);
 
         @SuppressWarnings("unchecked")
         Map<String, Object> queue = (Map<String, Object>) data.get("queue");
@@ -220,7 +212,7 @@ class DiagnosticsModelAemContextTest {
     @Test
     void aNonAdministratorIsRefusedWith403AndNoSections() throws Exception {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false,
+                new JobDtos.Capabilities("viewer", true, false, false, false, false, false,
                         true, false, null));
 
         DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
@@ -243,7 +235,6 @@ class DiagnosticsModelAemContextTest {
                 .filter(row -> "auditProbe".equals(row.get("id"))).findFirst().orElseThrow();
         assertEquals("FAIL", audit.get("status"));
         assertTrue(audit.get("fix").toString().contains(ReadinessService.AUDIT_PATH));
-        verify(metrics).increment(ConsoleMetrics.Named.DIAGNOSTICS_PROBE_FAILED);
     }
 
     @Test
@@ -316,58 +307,6 @@ class DiagnosticsModelAemContextTest {
     }
 
     @Test
-    void aSnapshotThatHasNeverBeenWrittenIsUnknownRatherThanFresh() throws Exception {
-        when(metrics.snapshotLastWrite()).thenReturn(0L);
-        when(metrics.samplerLastTick()).thenReturn(0L);
-
-        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> snapshot = (Map<String, Object>) model.getData().get("snapshot");
-        assertEquals(null, snapshot.get("lastWrite"));
-        assertEquals(null, snapshot.get("ageSeconds"));
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> checks = (List<Map<String, Object>>) model.getData().get("checks");
-        Map<String, Object> row = checks.stream()
-                .filter(check -> "snapshot".equals(check.get("id"))).findFirst().orElseThrow();
-        assertEquals("UNKNOWN", row.get("status"));
-    }
-
-    @Test
-    void aStaleSnapshotWarnsAndAFreshOnePasses() throws Exception {
-        when(metrics.snapshotLastWrite()).thenReturn(System.currentTimeMillis() - 600_000L);
-
-        DiagnosticsModel stale = request().adaptTo(DiagnosticsModel.class);
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> checks = (List<Map<String, Object>>) stale.getData().get("checks");
-        Map<String, Object> row = checks.stream()
-                .filter(check -> "snapshot".equals(check.get("id"))).findFirst().orElseThrow();
-        assertEquals("WARN", row.get("status"));
-
-        when(metrics.snapshotLastWrite()).thenReturn(System.currentTimeMillis() - 1_000L);
-        DiagnosticsModel fresh = request().adaptTo(DiagnosticsModel.class);
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> freshChecks = (List<Map<String, Object>>) fresh.getData().get("checks");
-        Map<String, Object> freshRow = freshChecks.stream()
-                .filter(check -> "snapshot".equals(check.get("id"))).findFirst().orElseThrow();
-        assertEquals("PASS", freshRow.get("status"));
-    }
-
-    @Test
-    void snapshotPersistenceBeingDisabledIsNotAFreshnessVerdict() throws Exception {
-        when(settings.metricsEnabled()).thenReturn(false);
-
-        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
-
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> checks = (List<Map<String, Object>>) model.getData().get("checks");
-        Map<String, Object> row = checks.stream()
-                .filter(check -> "snapshot".equals(check.get("id"))).findFirst().orElseThrow();
-        assertEquals("UNKNOWN", row.get("status"));
-        assertTrue(row.get("detail").toString().contains("disabled"));
-    }
-
-    @Test
     void aJobManagerWhoseStatisticsThrowIsReportedInTheBlockWithoutFailingTheReport() throws Exception {
         when(jobManager.getStatistics()).thenThrow(new IllegalStateException("no statistics"));
 
@@ -421,8 +360,7 @@ class DiagnosticsModelAemContextTest {
     void theAdminGateNamesWhatTheReportWouldHaveDisclosed() {
         ApiException failure = org.junit.jupiter.api.Assertions.assertThrows(ApiException.class,
                 () -> DiagnosticsModel.requireAdmin(
-                        new JobDtos.Capabilities("operator", true, true, true, false, true, false,
-                                false, true, true, null)));
+                        new JobDtos.Capabilities("operator", true, true, true, false, true, false, true, true, null)));
         assertEquals(403, failure.status());
         assertTrue(failure.getMessage().contains("administrator role"), failure.getMessage());
         assertTrue(failure.getMessage().contains("service user"), failure.getMessage());
@@ -681,7 +619,7 @@ class DiagnosticsModelAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 
     private static EnvironmentIdentity environment() {

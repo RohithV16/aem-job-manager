@@ -65,7 +65,7 @@ everything below is unimplemented backlog, grouped by theme, one entry each.
 
 ## Rules every idea must respect
 
-1. **No `sling.servlet.paths`.** Everything binds to a resource type under the existing API tree.
+1. **No path-bound servlets (`sling.servlet.paths` / `@SlingServletPaths`).** Everything binds to a resource type under the existing API tree.
 2. **One JSON contract.** Rename fields in place and update the console in the same change; there is no compatibility window.
 3. **Writes stay gated four ways** — role, CSRF, effective write mode and action policy — and write
    an `INTENT` audit row first.
@@ -73,7 +73,7 @@ everything below is unimplemented backlog, grouped by theme, one entry each.
 5. **No blobs in JCR.** Hard byte caps, oldest-first eviction and a documented ceiling per store.
 6. **`/var` is per-pod and not replicated.** Never present it as shared or as a compliance record.
 7. **Motion is CSS/WAAPI only**, behind `prefers-reduced-motion`.
-8. **Cardinality discipline** — never tag metrics by topic, path or job id without an allowlist.
+8. **No unbounded output** — logs and responses stay bounded; never dump job payloads or secrets.
 9. **Every new endpoint needs a permission and a retention story.**
 
 ## Anti-ideas (do not build)

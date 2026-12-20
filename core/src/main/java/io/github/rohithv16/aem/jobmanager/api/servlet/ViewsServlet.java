@@ -11,6 +11,7 @@ import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.SharedViewStore;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
@@ -39,14 +40,12 @@ import java.util.Map;
  * {@link SharedViewStore#MAX_FILTERS_LENGTH} characters.
  * </p>
  */
-@Component(service = Servlet.class, property = {
-        "sling.servlet.resourceTypes=" + ApiResources.VIEWS,
-        "sling.servlet.methods=GET",
-        "sling.servlet.methods=POST",
-        "sling.servlet.methods=DELETE",
-        "sling.servlet.extensions=json",
-        "sling.servlet.description=AEM Job Manager - team-wide saved views"
-})
+@Component(service = Servlet.class,
+        property = "sling.servlet.description=AEM Job Manager - team-wide saved views")
+@SlingServletResourceTypes(
+        resourceTypes = ApiResources.VIEWS,
+        methods = {"GET", "POST", "DELETE"},
+        extensions = "json")
 public class ViewsServlet extends ApiServlet {
 
     private static final String SHARED_VIEW_PREFIX = "Shared view ";

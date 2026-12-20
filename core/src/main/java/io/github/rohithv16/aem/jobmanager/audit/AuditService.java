@@ -24,8 +24,11 @@ public interface AuditService {
 
     JobDtos.AuditPage query(AuditQuery query);
 
-    /** Deletes expired day buckets. */
-    JobDtos.PurgeOutcome purge(int olderThanDays, String actor);
+    /**
+     * Deletes expired day buckets. Called only by the scheduled {@code AuditRetentionJobExecutor}; there is
+     * no HTTP or console entry point that triggers a purge.
+     */
+    JobDtos.PurgeOutcome purge(int olderThanDays);
 
     long count();
 

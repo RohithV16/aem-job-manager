@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.JobControlServiceImpl;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
@@ -137,7 +138,7 @@ class JobControlServiceImplBranchesTest {
         when(jobManager.getJobById(JOB_ID)).thenReturn(job);
         when(catalog.isHidden(any())).thenReturn(false);
         JobDtos.Capabilities scoped = new JobDtos.Capabilities("operator", true, true, true,
-                false, true, false, false, false, true, List.of("com/payments/"));
+                false, true, false, false, true, List.of("com/payments/"));
 
         JobDtos.ActionPlan plan = service.plan(request("RETRY", List.of(JOB_ID), null), scoped);
 
@@ -258,7 +259,7 @@ class JobControlServiceImplBranchesTest {
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
         when(jobManager.retryJobById(JOB_ID)).thenReturn(retried);
         JobDtos.Capabilities payments = new JobDtos.Capabilities("operator", true, true, true,
-                false, true, false, false, false, true, List.of("com/payments/"));
+                false, true, false, false, true, List.of("com/payments/"));
 
         service.execute(request("RETRY", List.of(JOB_ID), "a reason", UUID), admin(),
                 new JobControlService.AuditContext("alice", "admin", "127.0.0.1", "junit",
@@ -527,11 +528,11 @@ class JobControlServiceImplBranchesTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities frozen() {
-        return new JobDtos.Capabilities("admin", true, false, false, false, false, true, false,
+        return new JobDtos.Capabilities("admin", true, false, false, false, false, true,
                 true, false, null);
     }
 

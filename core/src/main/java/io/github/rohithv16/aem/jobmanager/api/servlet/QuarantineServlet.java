@@ -14,6 +14,7 @@ import io.github.rohithv16.aem.jobmanager.service.QuarantineService;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
@@ -39,12 +40,11 @@ import java.util.Map;
  *       (administrator only, audited {@code REDACT}/{@code REDACTED}).</li>
  * </ul>
  */
-@Component(service = Servlet.class, property = {
-        "sling.servlet.resourceTypes=" + ApiResources.QUARANTINE,
-        "sling.servlet.methods=GET",
-        "sling.servlet.methods=POST",
-        "sling.servlet.description=AEM Job Manager - failure quarantine"
-})
+@Component(service = Servlet.class,
+        property = "sling.servlet.description=AEM Job Manager - failure quarantine")
+@SlingServletResourceTypes(
+        resourceTypes = ApiResources.QUARANTINE,
+        methods = {"GET", "POST"})
 public class QuarantineServlet extends ApiServlet {
 
     private static final String ACTION_REDRIVE = "REDRIVE";

@@ -111,7 +111,7 @@ beforeEach(() => {
     return found;
   });
   vi.mocked(fetchStats).mockResolvedValue({
-    overall: {}, topics: [], history: [], health: {}, capabilities, generatedAt: '2026-12-11T09:00:00Z',
+    overall: {}, topics: [], health: {}, capabilities, generatedAt: '2026-12-11T09:00:00Z',
   } as never);
   vi.mocked(fetchQuarantine).mockResolvedValue({
     records: [], total: 0, truncated: false, fingerprints: [], generatedAt: '2026-12-11T09:00:00Z',

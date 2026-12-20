@@ -323,14 +323,14 @@ class JobApiExportModelTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Job job() {
         return new JobDtos.Job("job-1", "com/acme/import", "Import", "FAILED", "ERROR",
                 null, null, null, null, null, 0, 0, null, null, "queue", "boom", 0, 3, true,
                 List.of(), null, null, List.of(), Map.of(),
-                null, null, null, null, null, null, null, null, null, null, false, false);
+                null, null, null, null, null, null, null, null, null, null, false);
     }
 
     private static JobDtos.ListResponse emptyPage() {

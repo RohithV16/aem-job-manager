@@ -11,6 +11,7 @@ import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
@@ -24,12 +25,12 @@ import java.io.IOException;
  * <p>Bound to the queue resource type with the {@code csv} extension; the JSON read stays on
  * {@link io.github.rohithv16.aem.jobmanager.api.model.QueueModel}.</p>
  */
-@Component(service = Servlet.class, property = {
-        "sling.servlet.resourceTypes=" + ApiResources.QUEUE,
-        "sling.servlet.methods=GET",
-        "sling.servlet.extensions=csv",
-        "sling.servlet.description=AEM Job Manager - queue health CSV"
-})
+@Component(service = Servlet.class,
+        property = "sling.servlet.description=AEM Job Manager - queue health CSV")
+@SlingServletResourceTypes(
+        resourceTypes = ApiResources.QUEUE,
+        methods = "GET",
+        extensions = "csv")
 public class QueueCsvServlet extends ApiServlet {
 
     private static final String[] HEADER = {

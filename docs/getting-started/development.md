@@ -124,7 +124,8 @@ deleted. `scripts/quarantine-list.sh` lists the current quarantined tests.
 
 The Maven `verify` lifecycle in CI is the gate. It covers compilation at the enforcer's JDK level,
 the Java test suite, the JaCoCo ratchet in `core/pom.xml`, `ArchitectureRulesTest` (no
-`sling.servlet.paths`, every servlet resource-type bound, repository access confined to the service
+`sling.servlet.paths` / `@SlingServletPaths`, every servlet/filter using
+`@SlingServletResourceTypes` / `@SlingServletFilter`, repository access confined to the service
 tier, no new layer dependency), `DtoContractTest`, FileVault package validation, HTL validation with
 warnings as errors, the `aemanalyser` `project-analyse` run in `all`, and the frontend dependency
 audit, build, typecheck, Vitest coverage thresholds and contract test.
@@ -166,7 +167,7 @@ If the response shape changes, update
 | Every OSGi key, default and when to change it | [configuration.md](./configuration.md) |
 | Endpoint parameters and payloads | [api.md](../reference/api.md) |
 | The checklist for a new endpoint or service | [extending.md](../contributing/extending.md) |
-| Logs, metrics, health, readiness, freeze | [operations.md](../operations/operations.md) |
+| Logs, health, readiness, freeze | [operations.md](../operations/operations.md) |
 | Roles, groups, elevation, topic scope | [access-control.md](../security/access-control.md) |
 | Console features, shortcuts and workflows | [console.md](./console.md) |
 | Console URL and storage state | [frontend.md — Console state](../architecture/frontend.md#console-state) |

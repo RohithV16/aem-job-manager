@@ -218,6 +218,177 @@ describe('saving a team view', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent('Give the view a name.');
   });
+
+  it('shows the fallback message when saving rejects without an Error', async () => {
+    const onSave = vi.fn(() => Promise.reject('nope'));
+    render(bar({ onSave }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Save view/ }));
+    fireEvent.change(screen.getByLabelText('View name'), { target: { value: 'Commerce failures' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The view could not be saved.');
+  });
+});
+
+describe('editing a shared view', () => {
+  it('renames synchronously, closes the form and passes the replace-filters choice', () => {
+    const onEdit = vi.fn(() => undefined);
+    render(bar({ onEdit }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit view Commerce failures' }));
+    const input = screen.getByLabelText('Edit view name');
+    expect(input).toHaveValue('Commerce failures');
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: 'Commerce incidents' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Replace filters with the current filters/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(onEdit).toHaveBeenCalledWith('commerce-failures', 'Commerce incidents', true);
+    expect(screen.queryByLabelText('Edit view name')).toBeNull();
+  });
+
+  it('shows a synchronous edit refusal without closing or calling the server', () => {
+    const onEdit = vi.fn(() => 'Another view is already named "Commerce incidents".');
+    render(bar({ onEdit }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit view Commerce failures' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(onEdit).toHaveBeenCalledWith('commerce-failures', 'Commerce failures', false);
+    expect(screen.getByRole('alert')).toHaveTextContent('Another view is already named "Commerce incidents".');
+    expect(screen.getByLabelText('Edit view name')).toBeInTheDocument();
+  });
+
+  it('keeps the edit form open while the server round trip is pending and shows its refusal', async () => {
+    let settle: (problem: string | undefined) => void = () => undefined;
+    const onEdit = vi.fn(() => new Promise<string | undefined>((resolve) => {
+      settle = resolve;
+    }));
+    render(bar({ onEdit }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit view Commerce failures' }));
+    const input = screen.getByLabelText('Edit view name');
+    fireEvent.change(input, { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /Saving/ })).toBeDisabled();
+    expect(screen.getByRole('checkbox')).toBeDisabled();
+    // A second submit while the promise is in flight is ignored.
+    fireEvent.submit(input.closest('form')!);
+    expect(onEdit).toHaveBeenCalledTimes(1);
+
+    settle('The shared view could not be saved.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The shared view could not be saved.');
+    expect(screen.getByLabelText('Edit view name')).toHaveValue('Renamed');
+  });
+
+  it('closes the edit form once the server accepts the change', async () => {
+    const onEdit = vi.fn(() => Promise.resolve(undefined));
+    render(bar({ onEdit }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit view Commerce failures' }));
+    fireEvent.change(screen.getByLabelText('Edit view name'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(screen.queryByLabelText('Edit view name')).toBeNull());
+    expect(onEdit).toHaveBeenCalledWith('commerce-failures', 'Renamed', false);
+  });
+
+  it('reports an edit rejection', async () => {
+    const onEdit = vi.fn(() => Promise.reject('nope'));
+    render(bar({ onEdit }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit view Commerce failures' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The view could not be saved.');
+  });
+
+  it('closes an edit on Escape and on Cancel, and disables edit when no handler is supplied', () => {
+    const onEdit = vi.fn(() => undefined);
+    const { rerender } = render(bar({ onEdit }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit view Commerce failures' }));
+    fireEvent.keyDown(screen.getByLabelText('Edit view name'), { key: 'Escape' });
+    expect(screen.queryByLabelText('Edit view name')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit view Commerce failures' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByLabelText('Edit view name')).toBeNull();
+    expect(onEdit).not.toHaveBeenCalled();
+
+    rerender(bar({ onEdit: undefined }));
+    expect(screen.getByRole('button', { name: 'Edit view Commerce failures' })).toBeDisabled();
+  });
+
+  it('shows the creator or shared-with-team note and disabled controls in the Admin panel when writes are off', () => {
+    const views = allViews(sharedViewDefs([
+      ...shared,
+      { id: 'anon', name: 'Anonymous team view', filters: JSON.stringify(defaultFilters), savedAt: 5 } as SharedView,
+    ]));
+    render(bar({
+      views,
+      variant: 'panel',
+      isAdmin: true,
+      canSave: false,
+      currentUserId: 'bob',
+      onEdit: vi.fn(),
+      onDelete: vi.fn(),
+    }));
+
+    expect(screen.getByText('saved by alice')).toBeInTheDocument();
+    expect(screen.getByText('shared with the team')).toBeInTheDocument();
+    const edit = screen.getByRole('button', { name: 'Edit view Commerce failures' });
+    expect(edit).toBeDisabled();
+    expect(edit).toHaveAttribute('title', 'Enable writes to edit this view');
+    expect(screen.getByRole('button', { name: 'Delete view Commerce failures' })).toBeDisabled();
+  });
+});
+
+describe('the compact view list search', () => {
+  const many: SharedView[] = [
+    ...shared,
+    { id: 'v2', name: 'Vendor B', filters: JSON.stringify(defaultFilters), createdBy: 'bob', savedAt: 2 },
+    { id: 'v3', name: 'Vendor C', filters: JSON.stringify(defaultFilters), createdBy: 'carol', savedAt: 3 },
+    { id: 'v4', name: 'Payments', filters: JSON.stringify(defaultFilters), createdBy: 'dave', savedAt: 4 },
+  ];
+  const views = allViews(sharedViewDefs(many));
+
+  it('filters both groups by name, description or creator, clears, and explains no matches', () => {
+    render(bar({ views }));
+
+    const search = screen.getByLabelText('Search views');
+    fireEvent.change(search, { target: { value: 'bob' } });
+    expect(screen.getByRole('button', { name: 'Vendor B' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Commerce failures' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Needs triage' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear view search' }));
+    expect(search).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Needs triage' })).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: 'nothing matches' } });
+    expect(screen.getByText('No views match “nothing matches”.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Needs triage' })).toBeNull();
+  });
+
+  it('does not render search for a short list', () => {
+    render(bar());
+    expect(screen.queryByLabelText('Search views')).toBeNull();
+  });
+});
+
+describe('async shared-view deletion failures', () => {
+  it('settles a rejected delete instead of leaving the row stuck in flight', async () => {
+    const onDelete = vi.fn(() => Promise.reject(new Error('Only the creator may delete it.')));
+    render(bar({ onDelete }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete view Commerce failures' }));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete view Commerce failures' })).toBeEnabled());
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('a view that has just been saved announces itself', () => {

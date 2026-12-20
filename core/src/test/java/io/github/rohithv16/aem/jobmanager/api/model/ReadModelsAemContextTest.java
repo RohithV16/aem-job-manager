@@ -1,7 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.api.model;
 
 import io.github.rohithv16.aem.jobmanager.api.ApiResources;
-import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentityImpl;
+import io.github.rohithv16.aem.jobmanager.service.impl.EnvironmentIdentityImpl;
 
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
@@ -14,7 +14,6 @@ import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
@@ -64,7 +63,6 @@ class ReadModelsAemContextTest {
     private ConsoleContext console;
     private RoleResolver roleResolver;
     private AuditService auditService;
-    private ConsoleMetrics metrics;
     private ConsoleHealthService health;
     private QueueHealthService queues;
     private ReadinessService readiness;
@@ -103,9 +101,6 @@ class ReadModelsAemContextTest {
         auditService = mock(AuditService.class);
         when(auditService.query(any())).thenReturn(new JobDtos.AuditPage(List.of(), 0, false));
 
-        metrics = mock(ConsoleMetrics.class);
-        when(metrics.snapshot()).thenReturn(List.of(Map.of("name", "api.requests", "count", 3)));
-
         health = mock(ConsoleHealthService.class);
         when(health.report()).thenReturn(new ConsoleHealthService.Report("PASS", 0, 0, 0,
                 "2026-12-11T00:00:00Z", List.of()));
@@ -117,7 +112,7 @@ class ReadModelsAemContextTest {
 
         queryService = mock(JobQueryService.class);
         when(queryService.statistics(any(), any(), any())).thenReturn(
-                new JobDtos.Stats(Map.of("active", 2), List.of(), List.of(), Map.of("available", true),
+                new JobDtos.Stats(Map.of("active", 2), List.of(), Map.of("available", true),
                         admin(), "2026-12-11T00:00:00Z"));
 
         catalog = mock(TopicCatalog.class);
@@ -147,7 +142,6 @@ class ReadModelsAemContextTest {
                 Map.entry("lastOutcome", "QUEUED"), Map.entry("lastErrorAt", 1_700_000_000_000L)));
         context.registerService(ChatOpsRelay.class, relay);
         context.registerService(AuditService.class, auditService);
-        context.registerService(ConsoleMetrics.class, metrics);
         context.registerService(ConsoleHealthService.class, health);
         context.registerService(QueueHealthService.class, queues);
         context.registerService(ReadinessService.class, readiness);
@@ -158,7 +152,7 @@ class ReadModelsAemContextTest {
         context.registerService(EnvironmentIdentity.class, environment());
         context.registerService(ElevationService.class, mock(ElevationService.class));
 
-        context.addModelsForClasses(QueueModel.class, MetricsModel.class, StatsModel.class,
+        context.addModelsForClasses(QueueModel.class, StatsModel.class,
                 AuditModel.class, HealthModel.class, MetaModel.class);
     }
 
@@ -243,30 +237,6 @@ class ReadModelsAemContextTest {
         assertEquals("FORBIDDEN", errorCode(model.getData()));
     }
 
-    // --- console metrics -----------------------------------------------------------------------
-
-    @Test
-    void theMetricsModelCarriesTheSeriesSamplerAndInfoBlocks() {
-        when(metrics.samplerLastTick()).thenReturn(1_000L);
-        when(metrics.snapshotLastWrite()).thenReturn(2_000L);
-        MockSlingHttpServletRequest request = request(ApiResources.METRICS, Map.of());
-
-        MetricsModel model = request.adaptTo(MetricsModel.class);
-
-        assertEquals(200, context.response().getStatus());
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> series = (List<Map<String, Object>>) model.getData().get("series");
-        assertEquals(1, series.size());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> sampler = (Map<String, Object>) model.getData().get("sampler");
-        assertEquals(1_000L, sampler.get("lastTick"));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> info = (Map<String, Object>) model.getData().get("info");
-        assertEquals("author", info.get("tier"));
-        assertNotNull(info.get("instanceId"), "the instance id is reported");
-        assertNotNull(model.getData().get("apiCardinality"));
-    }
-
     // --- statistics ----------------------------------------------------------------------------
 
     @Test
@@ -277,7 +247,7 @@ class ReadModelsAemContextTest {
 
         assertEquals(200, context.response().getStatus());
         assertEquals("2026-12-11T00:00:00Z", model.getData().get("generatedAt"));
-        assertEquals(Set.of("overall", "topics", "history", "health", "capabilities", "generatedAt"),
+        assertEquals(Set.of("overall", "topics", "health", "capabilities", "generatedAt"),
                 model.getData().keySet());
         assertEquals(2, ((Map<?, ?>) model.getData().get("overall")).get("active"));
     }
@@ -326,7 +296,7 @@ class ReadModelsAemContextTest {
     @Test
     void aNonAdminGetsA403FromTheAuditModel() {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+                new JobDtos.Capabilities("operator", true, true, true, false, true, false,
                         false, true, null));
         MockSlingHttpServletRequest request = request(ApiResources.AUDIT, Map.of());
 
@@ -575,11 +545,6 @@ class ReadModelsAemContextTest {
         assertEquals(500, context.response().getStatus());
         assertEquals("INTERNAL_ERROR", errorCode(audit.getData()));
 
-        when(metrics.snapshot()).thenThrow(new IllegalStateException("metrics down"));
-        MetricsModel metricsModel = request(ApiResources.METRICS, Map.of()).adaptTo(MetricsModel.class);
-        assertEquals(500, context.response().getStatus());
-        assertEquals("INTERNAL_ERROR", errorCode(metricsModel.getData()));
-
         when(queues.board()).thenThrow(new IllegalStateException("queue down"));
         QueueModel queue = request(ApiResources.QUEUE, Map.of()).adaptTo(QueueModel.class);
         assertEquals(500, context.response().getStatus());
@@ -668,11 +633,11 @@ class ReadModelsAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities scopedViewer(List<String> prefixes) {
-        return new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false,
+        return new JobDtos.Capabilities("viewer", true, false, false, false, false, false,
                 false, false, prefixes);
     }
 

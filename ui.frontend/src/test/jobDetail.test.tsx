@@ -5,7 +5,7 @@ import { JobDetailPage } from '../components/JobDetailPage';
 
 const capabilities: Capabilities = {
   role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true, canRequeue: true,
-  canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+  canViewAudit: true, readOnlyMode: false, writable: true,
 };
 
 function job(over: Partial<Job> = {}): Job {

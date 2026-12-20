@@ -1,11 +1,19 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
+import io.github.rohithv16.aem.jobmanager.audit.impl.LoggerAuditSink;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
+import io.github.rohithv16.aem.jobmanager.security.ElevationService;
+import io.github.rohithv16.aem.jobmanager.service.ActionRequestStore;
+import org.apache.sling.event.jobs.Job;
+import org.apache.sling.event.jobs.consumer.JobExecutionResult;
+import org.apache.sling.event.jobs.consumer.JobExecutionContext;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -13,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -46,12 +54,9 @@ class AuditJobsAndSinkTest {
     @Test
     void anAcceptedRecordIsCountedAndReported() throws Exception {
         LoggerAuditSink sink = new LoggerAuditSink();
-        ConsoleMetrics metrics = mock(ConsoleMetrics.class);
-        inject(sink, "metrics", metrics);
 
         assertTrue(sink.accept(SinkRecord.of(mock(AuditEvent.class), "author")));
 
-        verify(metrics).sink("logger", "sent");
         assertEquals(1L, sink.health().get("sent"));
         assertEquals(0L, sink.health().get("failed"));
     }
@@ -59,47 +64,59 @@ class AuditJobsAndSinkTest {
     @Test
     void aSinkThatCannotWriteReportsTheFailureInsteadOfThrowing() throws Exception {
         LoggerAuditSink sink = new LoggerAuditSink();
-        ConsoleMetrics metrics = mock(ConsoleMetrics.class);
-        org.mockito.Mockito.doThrow(new IllegalStateException("metrics down"))
-                .when(metrics).sink("logger", "sent");
-        inject(sink, "metrics", metrics);
+        SinkRecord record = mock(SinkRecord.class);
+        when(record.json()).thenThrow(new IllegalStateException("json unavailable"));
 
-        assertFalse(sink.accept(SinkRecord.of(mock(AuditEvent.class), "author")));
+        assertFalse(sink.accept(record));
 
-        verify(metrics).sink("logger", "failed");
         assertEquals(1L, sink.health().get("failed"));
     }
 
     @Test
     void retentionPurgesAtTheConfiguredCutoff() throws Exception {
-        AuditRetentionTask task = new AuditRetentionTask();
+        AuditRetentionJobExecutor task = task();
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(elevation.expireIfDue()).thenReturn(List.of());
         when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
         when(audit.append(any())).thenReturn(true);
-        when(audit.purge(90, "retention-task")).thenReturn(
-                new JobDtos.PurgeOutcome(2, 40L, 1));
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(2, 40L, 1));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
         inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        task.run();
+        run(task);
 
-        verify(audit).purge(90, "retention-task");
+        verify(audit).purge(90);
+        verify(requests).purgeOlderThan(24L * 3_600_000L);
     }
 
     @Test
-    void retentionDoesNotPurgeWhenTheIntentCannotBeAudited() throws Exception {
-        AuditRetentionTask task = new AuditRetentionTask();
+    void retentionDoesNotPurgeAuditWhenTheIntentCannotBeAuditedButStillSweepsRequests() throws Exception {
+        AuditRetentionJobExecutor task = task();
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(elevation.expireIfDue()).thenReturn(List.of());
         when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
         when(audit.append(any())).thenReturn(false);
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
         inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        task.run();
+        run(task);
 
-        verify(audit, never()).purge(anyInt(), anyString());
+        verify(audit, never()).purge(anyInt());
+        verify(requests).purgeOlderThan(24L * 3_600_000L);
         org.mockito.ArgumentCaptor<AuditEvent> event =
                 org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
         verify(audit).append(event.capture());
@@ -108,17 +125,23 @@ class AuditJobsAndSinkTest {
 
     @Test
     void retentionRecordsAPurgeAuditEvent() throws Exception {
-        AuditRetentionTask task = new AuditRetentionTask();
+        AuditRetentionJobExecutor task = task();
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(elevation.expireIfDue()).thenReturn(List.of());
         when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
         when(audit.append(any())).thenReturn(true);
-        when(audit.purge(90, "retention-task")).thenReturn(
-                new JobDtos.PurgeOutcome(2, 40L, 1));
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(2, 40L, 1));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
         inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        task.run();
+        run(task);
 
         org.mockito.ArgumentCaptor<AuditEvent> captor =
                 org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
@@ -135,19 +158,211 @@ class AuditJobsAndSinkTest {
     }
 
     @Test
-    void aRetentionFailureIsLoggedNotThrown() throws Exception {
-        AuditRetentionTask task = new AuditRetentionTask();
+    void retentionSweepsExpiredRequestsAndAuditsOnlyWhenSomethingWasRemoved() throws Exception {
+        AuditRetentionJobExecutor task = task();
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.auditRetentionDays()).thenReturn(30);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(elevation.expireIfDue()).thenReturn(List.of());
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
         when(audit.append(any())).thenReturn(true);
-        when(audit.purge(anyInt(), anyString())).thenThrow(new IllegalStateException("store down"));
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(3);
         inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
         inject(task, "settings", settings);
 
-        task.run();
+        run(task);
 
-        verify(audit).purge(30, "retention-task");
+        org.mockito.ArgumentCaptor<AuditEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(audit, times(3)).append(captor.capture());
+        assertEquals("PURGE", captor.getAllValues().get(1).action());
+        assertEquals("OK", captor.getAllValues().get(1).outcome());
+        AuditEvent event = captor.getAllValues().get(2);
+        assertEquals("RETENTION", event.action());
+        assertEquals("OK", event.outcome());
+        assertEquals("3", event.metadata().get("removed"));
+    }
+
+    @Test
+    void aRetentionFailureIsLoggedNotThrown() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(elevation.expireIfDue()).thenReturn(List.of());
+        when(settings.auditRetentionDays()).thenReturn(30);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(audit.append(any())).thenReturn(true);
+        when(audit.purge(anyInt())).thenThrow(new IllegalStateException("store down"));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "settings", settings);
+
+        run(task);
+
+        verify(audit).purge(30);
+        verify(requests).purgeOlderThan(24L * 3_600_000L);
+    }
+
+    @Test
+    void retentionExpiresLapsedElevationsAndAuditsOneRowPerHolder() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(audit.append(any())).thenReturn(true);
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
+        Instant now = Instant.now();
+        ElevationService.State alice = new ElevationService.State("grant-1", "alice", "incident",
+                null, now.minusSeconds(3600), now.minusSeconds(60));
+        ElevationService.State bob = new ElevationService.State("grant-2", "bob", "incident",
+                null, now.minusSeconds(1800), now.minusSeconds(30));
+        when(elevation.expireIfDue()).thenReturn(List.of(alice, bob));
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "settings", settings);
+
+        run(task);
+
+        org.mockito.ArgumentCaptor<AuditEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(audit, times(4)).append(captor.capture());
+        List<AuditEvent> expired = captor.getAllValues().stream()
+                .filter(event -> "ELEVATION".equals(event.action())).toList();
+        assertEquals(2, expired.size());
+        assertEquals("EXPIRED", expired.get(0).outcome());
+        assertEquals("alice", expired.get(0).actor());
+        assertEquals("bob", expired.get(1).actor());
+        assertTrue(expired.get(0).message().contains("lapsed at"), expired.get(0).message());
+    }
+
+    @Test
+    void anElevationExpiryFailureIsIsolatedFromAuditAndRequestCleanup() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(audit.append(any())).thenReturn(true);
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
+        when(elevation.expireIfDue()).thenThrow(new IllegalStateException("store unavailable"));
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "settings", settings);
+
+        run(task);
+
+        verify(audit).purge(90);
+        verify(requests).purgeOlderThan(24L * 3_600_000L);
+    }
+
+    @Test
+    void elevationExpiryAuditFailuresAreIsolatedPerHolder() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
+        Instant now = Instant.now();
+        ElevationService.State alice = new ElevationService.State("grant-1", "alice", "incident",
+                null, now.minusSeconds(3600), now.minusSeconds(60));
+        ElevationService.State bob = new ElevationService.State("grant-2", "bob", "incident",
+                null, now.minusSeconds(1800), now.minusSeconds(30));
+        ElevationService.State carol = new ElevationService.State("grant-3", "carol", "incident",
+                null, now.minusSeconds(1200), now.minusSeconds(10));
+        when(elevation.expireIfDue()).thenReturn(Arrays.asList(null, alice, bob, carol));
+        when(audit.append(any())).thenAnswer(invocation -> {
+            AuditEvent event = invocation.getArgument(0);
+            if ("ELEVATION".equals(event.action())) {
+                if ("alice".equals(event.actor())) {
+                    throw new IllegalStateException("audit store down");
+                }
+                if ("bob".equals(event.actor())) {
+                    return false;
+                }
+            }
+            return true;
+        });
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "settings", settings);
+
+        run(task);
+
+        verify(elevation).expireIfDue();
+        verify(audit, times(5)).append(any());
+    }
+
+    @Test
+    void aMissingElevationExpiryResultIsTolerated() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(audit.append(any())).thenReturn(true);
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
+        when(elevation.expireIfDue()).thenReturn(null);
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "settings", settings);
+
+        run(task);
+
+        verify(elevation).expireIfDue();
+    }
+
+    private static AuditRetentionJobExecutor task() {
+        return new AuditRetentionJobExecutor();
+    }
+
+    private static void run(AuditRetentionJobExecutor task) {
+        assertTrue(task.process(mock(Job.class), jobContext()).succeeded());
+    }
+
+    private static JobExecutionContext jobContext() {
+        JobExecutionContext context = mock(JobExecutionContext.class);
+        JobExecutionContext.ResultBuilder results = mock(JobExecutionContext.ResultBuilder.class);
+        JobExecutionResult succeeded = result(true, false, false);
+        JobExecutionResult failed = result(false, false, true);
+        when(context.result()).thenReturn(results);
+        when(results.succeeded()).thenReturn(succeeded);
+        when(results.failed()).thenReturn(failed);
+        return context;
+    }
+
+    private static JobExecutionResult result(boolean succeeded, boolean cancelled, boolean failed) {
+        JobExecutionResult result = mock(JobExecutionResult.class);
+        when(result.succeeded()).thenReturn(succeeded);
+        when(result.cancelled()).thenReturn(cancelled);
+        when(result.failed()).thenReturn(failed);
+        return result;
     }
 
     private static void inject(Object target, String field, Object value) throws Exception {

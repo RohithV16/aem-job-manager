@@ -13,6 +13,7 @@ import io.github.rohithv16.aem.jobmanager.service.JobControlService;
 import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
@@ -39,11 +40,11 @@ import java.io.IOException;
  * <p>A repeat POST with the same {@code requestId} returns the stored result with
  * {@code replayed:true} and executes nothing.</p>
  */
-@Component(service = Servlet.class, property = {
-        "sling.servlet.resourceTypes=" + ApiResources.ACTION,
-        "sling.servlet.methods=POST",
-        "sling.servlet.description=AEM Job Manager - job actions"
-})
+@Component(service = Servlet.class,
+        property = "sling.servlet.description=AEM Job Manager - job actions")
+@SlingServletResourceTypes(
+        resourceTypes = ApiResources.ACTION,
+        methods = "POST")
 public class JobActionServlet extends ApiServlet {
 
     @Reference

@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.QueueHealthServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.JobManager;
 import org.apache.sling.event.jobs.Queue;
@@ -26,14 +27,16 @@ class QueueHealthServiceBoardTest {
     private final AtomicLong clock = new AtomicLong(1_700_000_000_000L);
 
     @Test
-    void aBoardThatHasNeverBeenSampledIsUnknownAndSaysWhy() throws Exception {
-        QueueHealthService service = service(mock(JobManager.class), settings(300_000L));
+    void aBoardThatHasNeverBeenSampledSamplesOnDemandAndReportsAnUnreadableJobManager() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        when(jobManager.getQueues()).thenReturn(null);
+        QueueHealthService service = service(jobManager, settings(300_000L));
 
         QueueHealthService.Board board = service.board();
 
         assertTrue(board.stale());
         assertEquals("UNKNOWN", board.sloState());
-        assertTrue(board.notes().get(0).contains("has not been sampled yet"), board.notes().get(0));
+        assertTrue(board.notes().get(0).contains("no queue collection"), board.notes().get(0));
         assertEquals(0L, board.sampleDurationMs());
         assertTrue(service.healthRows().isEmpty(), "no rows is not a breach");
         assertFalse(service.stalledAny());
@@ -45,7 +48,7 @@ class QueueHealthServiceBoardTest {
         when(jobManager.getQueues()).thenThrow(new IllegalStateException("job manager sleeping"));
         QueueHealthService service = service(jobManager, settings(300_000L));
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.Board board = service.board();
         assertEquals("UNKNOWN", board.sloState());
@@ -59,7 +62,7 @@ class QueueHealthServiceBoardTest {
         when(jobManager.getQueues()).thenReturn(null);
         QueueHealthService service = service(jobManager, settings(300_000L));
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         assertTrue(service.board().notes().get(0).contains("no queue collection"),
                 service.board().notes().get(0));
@@ -76,7 +79,7 @@ class QueueHealthServiceBoardTest {
         when(jobManager.getQueues()).thenReturn(Arrays.asList(null, unnamed, named));
         QueueHealthService service = service(jobManager, settings(300_000L));
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.Board board = service.board();
         assertFalse(board.stale());
@@ -85,18 +88,18 @@ class QueueHealthServiceBoardTest {
     }
 
     @Test
-    void aFreshBoardIsServedFromTheCacheAndAnOldOneIsMarkedStale() throws Exception {
+    void aFreshBoardIsServedFromTheCacheAndAnOldOneIsSampledAgain() throws Exception {
         JobManager jobManager = mock(JobManager.class);
         when(jobManager.getQueues()).thenReturn(List.of());
         QueueHealthService service = service(jobManager, settings(300_000L));
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
         assertFalse(service.board().stale(), "a sample inside the window is fresh");
 
         clock.addAndGet(10 * 60_000L);
-        QueueHealthService.Board stale = service.board();
-        assertTrue(stale.stale(), "a board older than the stale bound admits its age");
-        assertTrue(stale.ageMs() > 0);
+        QueueHealthService.Board refreshed = service.board();
+        assertFalse(refreshed.stale(), "an expired cache is refreshed before the board is returned");
+        assertEquals(0L, refreshed.ageMs());
     }
 
     @Test
@@ -104,7 +107,6 @@ class QueueHealthServiceBoardTest {
         JobManagerSettings broken = mock(JobManagerSettings.class);
         when(broken.queueWaitSloMs()).thenReturn(0L);
         when(broken.queueBoardStaleAfterSeconds()).thenThrow(new IllegalStateException("no config"));
-        when(broken.metricsIntervalSeconds()).thenThrow(new IllegalStateException("no config"));
         QueueHealthService service = service(mock(JobManager.class), broken);
 
         assertEquals(1_000L, service.sloMs(), "a configured zero SLO is not a valid target");
@@ -130,7 +132,6 @@ class QueueHealthServiceBoardTest {
         };
         inject(service, "jobManager", jobManager);
         inject(service, "settings", settings);
-        inject(service, "metrics", new ConsoleMetricsImpl());
         return service;
     }
 
@@ -138,7 +139,6 @@ class QueueHealthServiceBoardTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.queueWaitSloMs()).thenReturn(slo);
         when(settings.queueBoardStaleAfterSeconds()).thenReturn(180);
-        when(settings.metricsIntervalSeconds()).thenReturn(60);
         return settings;
     }
 

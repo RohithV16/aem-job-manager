@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ElevationServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import org.apache.sling.api.resource.LoginException;
@@ -447,7 +448,6 @@ class ElevationServiceImplTest {
 
         assertEquals(List.of(), service.expireIfDue());
         verify(resolver, never()).commit();
-        verify(resolver, never()).delete(any());
     }
 
     @Test
@@ -466,6 +466,19 @@ class ElevationServiceImplTest {
         when(resolver.getResource(anyString())).thenThrow(new IllegalStateException("repo down"));
 
         assertNull(service.active("alice"));
+    }
+
+    @Test
+    void aRecordWithoutAStoredIdDoesNotInventOne() {
+        store();
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().plusSeconds(600)), null);
+        data.get(STORE + "/" + ElevationServiceImpl.nodeName("alice")).remove("id");
+
+        ElevationService.State state = service.active("alice");
+
+        assertNotNull(state);
+        assertNull(state.id(), "there is no pre-upgrade fallback that derives an id from grantedAt");
     }
 
     // --- fixtures -------------------------------------------------------------------------------

@@ -81,12 +81,14 @@ behavior; dialog focus returns to the control that opened it.
   window is live. See [Break-glass elevation](../security/break-glass-elevation.md).
 - **Role and impersonation:** the role chip names the effective role. When an administrator is
   impersonating another user, a banner names both identities; every audit row keeps both.
-- **Views, Preferences and Refresh:** **Views** applies built-in or shared filter presets; creating
-  and deleting saved views lives in **Admin** (administrator plus effective writes). **Preferences**
-  stores theme, Local/UTC time zone, auto-refresh cadence (Off / 5 / 10 / 30 / 60 seconds, default 30)
-  and screen-reader change announcements per browser. The refresh button forces a refresh now; the
-  job list also shows its next refresh countdown. Preferences are stored under `localStorage` keys
-  described in [Frontend](../architecture/frontend.md#console-state).
+- **Views, Preferences and Refresh:** **Views** applies built-in or shared filter presets;
+  administrators with effective writes can create, edit (rename and optionally replace its stored
+  filters) and delete saved views from the Views menu and from the **Admin** saved-views panel. When
+  more than six views exist the list shows an inline search over names, descriptions and creators.
+  **Preferences** stores theme, Local/UTC time zone, auto-refresh cadence (Off / 5 / 10 / 30 / 60
+  seconds, default 30) and screen-reader change announcements per browser. The refresh button forces
+  a refresh now; the job list also shows its next refresh countdown. Preferences are stored under
+  `localStorage` keys described in [Frontend](../architecture/frontend.md#console-state).
 - **Search and commands:** the search icon (and `⌘K` / `Ctrl+K`) opens the command palette. It ranks
   views, navigation, Refresh now, theme switch, **Copy link to this job** and jobs; palette job
   searches are debounced and query the server across all scopes, not only the current list or scope.
@@ -138,10 +140,6 @@ behavior; dialog focus returns to the control that opened it.
   policy allows it. There is no bulk-selection mode: every write action targets one job, and the
   endpoint rejects multiple ids with `BULK_NOT_SUPPORTED`. Refused actions are not offered anywhere;
   the job detail action bar shows only the verbs that apply inline.
-- **Orphaned rows:** an active job whose executing pod is no longer heartbeating shows an **ORPHAN**
-  pill under its status in the list. Opening it shows the warning banner that its instance has not
-  written a heartbeat in the last 30 minutes and that Sling will reassign the job; the flag is an
-  observation, not an action.
 - **Exports:** **Export CSV** downloads the current filter set through `api/list.csv`, capped by
   `limits.maxExportRows`, and is disabled when there are no matching rows. If the matching count
   exceeds the cap, a confirmation shows the cap and available count before downloading the truncated
@@ -174,10 +172,10 @@ list with its scroll position and row focus restored. On the full page, **Back t
 returns to the list the same way.
 
 <figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-job-share-poster.webp" aria-label="Job popup and share link demo: open the orphaned Catalog Sync job in the popup to see its ORPHAN warning banner, point at Copy log and Download log in Logs, view Properties, expand to full page, pin the job to the sidebar, then use Copy link to this job from the command palette with command-K or Ctrl-K and confirm Link copied">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-job-share-poster.webp" aria-label="Job popup and share link demo: open the Catalog Sync job in the popup, point at Copy log and Download log in Logs, view Properties, expand to full page, pin the job to the sidebar, then use Copy link to this job from the command palette with command-K or Ctrl-K and confirm Link copied">
     <source src="../website-assets/console/console-job-share.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Inspecting, pinning and sharing a job (21s).</b> Open the orphaned <b>Catalog Sync</b> job to see its <b>ORPHAN</b> warning banner, review Logs export controls and Properties, expand to full page, pin it to the sidebar, then open the command palette with <code>⌘K</code> / <code>Ctrl+K</code> and copy a direct job link.</figcaption>
+  <figcaption><b>Inspecting, pinning and sharing a job (21s).</b> Open the <b>Catalog Sync</b> job, review Logs export controls and Properties, expand to full page, pin it to the sidebar, then open the command palette with <code>⌘K</code> / <code>Ctrl+K</code> and copy a direct job link.</figcaption>
 </figure>
 
 - **Popup behavior:** the popup is a modal over the list. `Esc` or the backdrop closes it, `Tab`
@@ -185,8 +183,7 @@ returns to the list the same way.
   The list stays mounted underneath, so returning does not reload it. Confirmation dialogs opened
   from the popup sit above it and own `Esc` until they close.
 - **Header:** status pill, raw `Sling · <state>` chip when it differs from the bucket, copyable job
-  id, topic label and path, created instance and assigned instance, plus the **orphaned** warning
-  when a non-terminal job's executing pod is no longer heartbeating. Requeue lineage links
+  id, topic label and path, plus created instance and assigned instance. Requeue lineage links
   (**Requeued from**, **root**, **Requeued as**) open the related job. A queued job whose queue is
   suspended or has no handler shows a **Not processing now** banner with the queue's counts,
   suspended state, retry/max-parallel metadata and assignment.
@@ -343,30 +340,30 @@ topic, short job id, fingerprint, captured time and a result snippet, with **Ref
 Use the **System** section in the left rail to switch between **Audit**, **About** and **Admin**; the active page is highlighted and the rail stays visible on each page.
 
 <figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-audit-about-admin-poster.webp" aria-label="Audit, About and Admin demo: open the Audit trail table, hover Export CSV, Purge retention and a job link, then the About page with healthy PASS readiness and console health cards, then the Admin page with instance, access, notifications and saved views cards">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-audit-about-admin-poster.webp" aria-label="Audit, About and Admin demo: open the Audit trail table, hover Export CSV and a job link, then the About page with healthy PASS readiness and console health cards, then the Admin page with instance, access, notifications and saved views cards">
     <source src="../website-assets/console/console-audit-about-admin.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Audit, About and Admin (20s).</b> Walk the audit trail and its <b>Export CSV</b>, <b>Purge retention</b> and job-link controls, then the About readiness, healthy console health and queue cards, then the Admin instance, access, notifications and shared-views cards.</figcaption>
+  <figcaption><b>Audit, About and Admin (20s).</b> Walk the audit trail and its <b>Export CSV</b> and job-link controls, then the About readiness, healthy console health and queue cards, then the Admin instance, access, notifications and shared-views cards.</figcaption>
 </figure>
 
 - **Audit** (administrator / `canViewAudit`): the append-only trail of writes, refusals, elevation,
-  read rows when read auditing is enabled, exports, redrives and purge, with columns Time, Action,
-  Actor, Job, Outcome, Message, Duration and Request. Filters and rows use plain-language labels
-  for actions and outcomes (for example **List jobs**, **Stop requested**, **Cancelled (other)**,
-  **Vanished**, **Expired**, **Elevation**) with matching outcome tone colors. Filter by the
-  segmented quick-range presets **Today**, **Last 24 hours**, **Last 7 days**, **My actions**, or
-  exact From/To dates, Action, Outcome, Actor, Job id and Request id; choose limit 100/500/2000.
-  **Refresh**, **Export CSV** (same filters, capped by `maxExportRows`) and **Purge retention**
-  (administrator plus effective writes, confirmed against the configured retention days) sit in the
-  heading. Job ids open the job detail; request ids copy to the clipboard; the table is a
-  keyboard-focusable scroll region, and the footer count/truncation status is announced. Date inputs
-  use local calendar days while timestamps use the display time zone, with a hint in the filter
-  card. See [Audit trail](../security/audit-trail.md).
-- **About:** a read-only **Your access** summary, the readiness doctor (same checks as the
-  `AEM Job Manager readiness` Sling health check, with a fix line on failures), console health
-  rows, the queue board with SLO state, depth, p95/oldest wait, completion rate, drain ETA and
-  stalled detail, a queue CSV link, the administrator-only **Diagnostics** report (results and
-  errors announced), and the **Query limits**, **Edge protection** and **API surface** panels. See
+  read rows when read auditing is enabled, exports, redrives and the nightly retention purge, with
+  columns Time, Action, Actor, Job, Outcome, Message, Duration and Request. Filters and rows use
+  plain-language labels for actions and outcomes (for example **List jobs**, **Stop requested**,
+  **Cancelled (other)**, **Vanished**, **Expired**, **Elevation**) with matching outcome tone
+  colors. Filter by the segmented quick-range presets **Today**, **Last 24 hours**, **Last 7 days**,
+  **My actions**, or exact From/To dates, Action, Outcome, Actor, Job id and Request id; choose
+  limit 100/500/2000. **Refresh** and **Export CSV** (same filters, capped by `maxExportRows`) sit in
+  the heading. There is no manual purge control: retention is enforced only by the nightly scheduled
+  task against `auditRetentionDays`. Job ids open the job detail; request ids copy to the clipboard;
+  the table is a keyboard-focusable scroll region, and the footer count/truncation status is
+  announced. Date inputs use local calendar days while timestamps use the display time zone, with a
+  hint in the filter card. See [Audit trail](../security/audit-trail.md).
+- **About:** a read-only **Your access** summary, the readiness doctor (same checks as
+  `/api/health.model.json`, with a fix line on failures), console health rows, the queue board with
+  SLO state, depth, p95/oldest wait, completion rate, drain ETA and stalled detail, a queue CSV
+  link, the administrator-only **Diagnostics** report (results and errors announced), and the
+  **Query limits**, **Edge protection** and **API surface** panels. See
   [Operations](../operations/operations.md).
 - **Admin** (administrator / `canViewAudit`): instance facts (instance id, version, profile, tier,
   run modes, environment), **Your access** (identity, role, writes, per-action capabilities with

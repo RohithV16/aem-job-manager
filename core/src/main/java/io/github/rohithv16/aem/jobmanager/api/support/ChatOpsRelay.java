@@ -100,7 +100,7 @@ public interface ChatOpsRelay {
                          JobDtos.ActionResponse response, String consoleUrl, String requestId);
 
     /**
-     * Posts a summary of any other write (elevation, purge, hold, redrive,
+     * Posts a summary of any other write (elevation, hold, redrive,
      * attestation). Must never throw.
      */
     Delivery afterOperation(OperationParameters parameters);

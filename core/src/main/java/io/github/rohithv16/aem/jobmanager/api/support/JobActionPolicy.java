@@ -15,7 +15,7 @@ import org.apache.sling.event.jobs.Job;
  * <ul>
  *   <li>{@link io.github.rohithv16.aem.jobmanager.util.JobMapper} renders the per-job affordances
  *       ({@code allowedActions} and {@code blockedReasons}),</li>
- *   <li>{@link io.github.rohithv16.aem.jobmanager.service.JobControlServiceImpl} refuses a write, and</li>
+ *   <li>{@link io.github.rohithv16.aem.jobmanager.service.impl.JobControlServiceImpl} refuses a write, and</li>
  *   <li>the React console decides which buttons to render.</li>
  * </ul>
  *

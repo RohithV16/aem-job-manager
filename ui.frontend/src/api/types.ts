@@ -34,7 +34,6 @@ export interface Capabilities {
   canRemove: boolean;
   canRequeue: boolean;
   canViewAudit: boolean;
-  canPurgeAudit: boolean;
   readOnlyMode: boolean;
   /** Effective write mode: false in read-only mode unless a live elevation lifted it. */
   writable: boolean;
@@ -127,11 +126,6 @@ export interface Job {
   /** F2.2: Sling's own placement facts. */
   createdInstance?: string | null;
   targetInstance?: string | null;
-  /**
-   * T8.2: the executing instance is not in the heartbeat registry. An observation, never an action —
-   * Sling reassigns the job; the console only says so.
-   */
-  orphaned?: boolean;
   queueState?: QueueState | null;
   /** F5.6 ownership annotation (never a gate). */
   site?: string | null;
@@ -272,7 +266,6 @@ export interface ListResponse {
 export interface Stats {
   overall: Record<string, number | string>;
   topics: Array<Record<string, unknown>>;
-  history: Array<{ t: number; active: number; queued: number; failed: number; finished: number; processed: number }>;
   health: { available?: boolean; instanceId?: string; uptimeMs?: number };
   capabilities: Capabilities;
   generatedAt: string;
@@ -373,7 +366,7 @@ export interface Meta {
     maxExportRows: number;
     /** The server's reason rule, so the dialog does not hardcode 3 (M9). */
     minReasonLength: number;
-    /** The retention the purge applies; the dialog shows this number (H7). */
+    /** The nightly audit retention window, shown on the Admin and Audit views. */
     auditRetentionDays: number;
   };
   features: Record<string, boolean>;
@@ -492,7 +485,7 @@ export interface Health {
   topology?: Topology;
   environment?: EnvironmentIdentity;
   tier?: string;
-  /** F6.3: the console's own tagged checks, the same report the Sling health checks emit. */
+  /** F6.3: the console's own health report. */
   console?: ConsoleHealth;
 }
 
@@ -516,7 +509,6 @@ export interface ConsoleHealth {
   unknown: number;
   generatedAt: string;
   rows: ConsoleHealthRow[];
-  tags: string[];
 }
 
 /** F6.4: one queue on the health board. */
@@ -566,7 +558,7 @@ export interface QueueBoard {
   queues: QueueRow[];
   notes: string[];
   what?: string;
-  /** P6-03: the board is a sampler snapshot; stale means older than staleAfterMs. */
+  /** True when the returned board is unfresh or the last sampling pass failed. */
   stale?: boolean;
   ageMs?: number | null;
   staleAfterMs?: number;
@@ -597,7 +589,6 @@ export interface Diagnostics {
   csrf: { tokenUrl: string; enforcedBy: string; probe: string };
   jobManager: { available: boolean; bounds?: Record<string, number> };
   topics: { catalogSize: number; handlersKnown: boolean; hiddenTopics?: number };
-  snapshot: { lastWrite?: number | null; ageSeconds?: number | null; metricsEnabled: boolean };
   audit: { path: string; probe: { status: string; residue: boolean | null; detail: string; sandboxed: boolean; method?: string } };
   sinks: Array<Record<string, unknown>>;
   health?: Record<string, unknown>;

@@ -44,7 +44,7 @@ class JobMapperRedactionTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, false, true, null);
     }
 
     private static Job job(Map<String, Object> properties) {
@@ -235,7 +235,7 @@ class JobMapperRedactionTest {
         Job job = job(Map.of("orderId", "42"));
         assertTrue(JobMapper.toDtoWithDetails(job, null, false, admin(), settings(List.of()), null)
                 .id().equals("job-1"));
-        JobMapper.Details details = new JobMapper.Details(null, false, null, null, null);
+        JobMapper.Details details = new JobMapper.Details(null, false, null, null);
         assertTrue(JobMapper.toDtoWithDetails(job, null, false, admin(), settings(List.of()), details)
                 .id().equals("job-1"));
     }

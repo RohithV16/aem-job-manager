@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.JobTriggerServiceImpl;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
@@ -128,7 +129,7 @@ class JobTriggerServiceImplTest {
     @Test
     void aTemplateForAnOutOfScopeTopicIs403() {
         JobDtos.Capabilities scoped = new JobDtos.Capabilities("operator", true, true, true, false,
-                true, false, false, false, true, List.of("com/other/"));
+                true, false, false, true, List.of("com/other/"));
 
         ApiException error = assertThrows(ApiException.class,
                 () -> service.templateByTopic("com/acme/import", scoped));
@@ -336,7 +337,7 @@ class JobTriggerServiceImplTest {
     @Test
     void anAuditlessOrScopedCallNeverReachesTheJobManager() {
         JobDtos.Capabilities scoped = new JobDtos.Capabilities("operator", true, true, true, false,
-                true, false, false, false, true, List.of("com/other/"));
+                true, false, false, true, List.of("com/other/"));
 
         JobTriggerService.TriggerCommand trigger = command("com/acme/import",
                 Map.of("path", "/x"), List.of(), null, "manual", null, scoped);
@@ -764,7 +765,7 @@ class JobTriggerServiceImplTest {
     }
 
     private static JobDtos.Capabilities unrestricted() {
-        return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
+        return new JobDtos.Capabilities("operator", true, true, true, false, true, false,
                 false, true, null);
     }
 
@@ -783,7 +784,7 @@ class JobTriggerServiceImplTest {
                 "SUCCEEDED", "2026-12-11T00:00:00Z", "2026-12-11T00:00:01Z",
                 "2026-12-11T00:01:00Z", 12L, "12 ms", 0, 0, null, null, "default", null, 0, 0,
                 true, List.of(), List.of(), Map.of(), List.of(),
-                Map.of(), null, null, null, null, null, null, null, null, null, null, false, false);
+                Map.of(), null, null, null, null, null, null, null, null, null, null, false);
         return new JobDtos.ListResponse(List.of(job), new JobDtos.Summary(1, 0, 0, 1, 0, 0),
                 Map.of(), List.of(), List.of(),
                 new JobDtos.Pagination(1, 1, false, false, "2026-12-11T00:00:00Z", null, false, 1),

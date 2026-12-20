@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleHealthServiceImpl;
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.JobManager;
@@ -24,17 +25,12 @@ import static org.mockito.Mockito.when;
 class ConsoleHealthServiceTest {
 
     private ConsoleHealthService health;
-    private ConsoleMetrics metrics;
     private QueueHealthService queues;
     private ReadinessService readiness;
 
     @BeforeEach
     void setUp() {
         health = new ConsoleHealthServiceImpl();
-        metrics = new ConsoleMetricsImpl();
-        JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.metricsEnabled()).thenReturn(true);
-        when(settings.metricsIntervalSeconds()).thenReturn(60);
         queues = mock(QueueHealthService.class);
         readiness = mock(ReadinessService.class);
         when(readiness.report(null)).thenReturn(
@@ -48,8 +44,6 @@ class ConsoleHealthServiceTest {
         when(sinks.health()).thenReturn(List.of(
                 Map.of("id", "jcr", "enabled", true, "durable", true)));
 
-        inject(health, "settings", settings);
-        inject(health, "metrics", metrics);
         inject(health, "queueHealth", queues);
         inject(health, "readiness", readiness);
         inject(health, "sinks", sinks);
@@ -62,40 +56,12 @@ class ConsoleHealthServiceTest {
 
         assertEquals("UNKNOWN", report.status());
         assertNotEquals("PASS", report.status());
-        assertEquals("UNKNOWN", row(report, "sampler").status());
         assertEquals("UNKNOWN", row(report, "queues").status(),
                 "an empty queue board is NO_DATA, which must not read as a passing SLO");
     }
 
     @Test
-    void aFailedAuditWriteTurnsTheConsoleRed() {
-        metrics.auditResult(true, System.currentTimeMillis() - 60_000L);
-        metrics.auditResult(false, System.currentTimeMillis());
-
-        ConsoleHealthService.Report report = health.report();
-
-        assertEquals("FAIL", report.status());
-        assertEquals("FAIL", row(report, "audit").status());
-        assertEquals(1, report.fail());
-    }
-
-    @Test
-    void aStaleSamplerIsAWarningNotAFailure() {
-        metrics.auditResult(true, System.currentTimeMillis());
-        metrics.samplerTick(true, System.currentTimeMillis() - 10 * 60_000L);
-        metrics.snapshotWritten(true, System.currentTimeMillis());
-
-        ConsoleHealthService.Report report = health.report();
-
-        assertEquals("WARN", row(report, "sampler").status());
-        assertEquals("WARN", report.status());
-    }
-
-    @Test
     void aQueueBreachIsAWarnOnThePlatformScopeOnly() {
-        metrics.auditResult(true, System.currentTimeMillis());
-        metrics.samplerTick(true, System.currentTimeMillis());
-        metrics.snapshotWritten(true, System.currentTimeMillis());
         when(queues.healthRows()).thenReturn(List.of(Map.of(
                 "id", "queue-default", "queue", "default", "status", "WARN",
                 "detail", "The oldest waiting job has waited 9 min (SLO 5 min).",
@@ -132,16 +98,6 @@ class ConsoleHealthServiceTest {
     }
 
     @Test
-    void aDisabledSamplerIsUnknownNotPass() {
-        JobManagerSettings settings = mock(JobManagerSettings.class);
-        when(settings.metricsEnabled()).thenReturn(false);
-        inject(health, "settings", settings);
-        ConsoleHealthService.Report report = health.report();
-        assertEquals("UNKNOWN", row(report, "sampler").status());
-        assertNotEquals("PASS", row(report, "snapshot").status());
-    }
-
-    @Test
     void aDisabledDurableStoreIsAFailureNotAFallbackPass() {
         AuditSinkService sinks = mock(AuditSinkService.class);
         when(sinks.health()).thenReturn(List.of(
@@ -172,14 +128,15 @@ class ConsoleHealthServiceTest {
     }
 
     @Test
-    void aStaleQueueBoardIsUnknownAndNeverReSampled() {
+    void aStaleQueueBoardIsUnknownAndNamesTheSampleAge() {
         when(queues.board()).thenReturn(new QueueHealthService.Board(Instant.now().toString(),
                 "PASS", 300_000L, 50, false, List.of(), List.of(), true, 600_000L, 180_000L, 5L));
 
         ConsoleHealthService.Row queuesRow = row(health.report(), "queues");
 
         assertEquals("UNKNOWN", queuesRow.status());
-        assertTrue(queuesRow.detail().contains("staleness bound"));
+        assertTrue(queuesRow.detail().contains("could not be sampled"));
+        assertTrue(queuesRow.detail().contains("600 s old"));
     }
 
     private static ConsoleHealthService.Row row(ConsoleHealthService.Report report, String id) {

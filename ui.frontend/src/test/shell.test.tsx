@@ -21,7 +21,7 @@ vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClient
 
 import {
   ApiError, fetchAudit, fetchDiagnostics, fetchHealth, fetchJob, fetchJobs, fetchMeta,
-  fetchQueue, fetchQuarantine, fetchStats, purgeAudit,
+  fetchQueue, fetchQuarantine, fetchStats,
 } from '../api/client';
 
 
@@ -102,10 +102,6 @@ function meta(over: Partial<Meta> = {}): Meta {
 const stats: Stats = {
   overall: { active: 1, queued: 1, finished: 10, failed: 2 },
   topics: [],
-  history: [
-    { t: 1, active: 1, queued: 0, failed: 0, finished: 1, processed: 2 },
-    { t: 2, active: 2, queued: 1, failed: 1, finished: 2, processed: 3 },
-  ],
   health: {},
   capabilities,
   generatedAt: '2026-12-11T09:00:00Z',
@@ -116,8 +112,7 @@ const health: Health = {
   uptimeMs: 1000, environment: undefined, topology: undefined,
   console: {
     status: 'PASS', fail: 0, warn: 1, unknown: 0, generatedAt: '2026-12-11T09:00:00Z',
-    tags: ['aem-job-manager-console'],
-    rows: [{ id: 'audit', label: 'Audit writes', status: 'PASS', detail: 'Last write 3 s ago.', scope: 'console' }],
+    rows: [{ id: 'jobManager', label: 'JobManager service', status: 'PASS', detail: 'Registered.', scope: 'console' }],
   },
   readiness: {
     status: 'PASS', fail: 0, warn: 0, generatedAt: '2026-12-11T09:00:00Z',
@@ -189,7 +184,6 @@ beforeEach(() => {
   vi.mocked(fetchQueue).mockResolvedValue(queueBoard);
   vi.mocked(fetchDiagnostics).mockResolvedValue({} as never);
   vi.mocked(fetchQuarantine).mockResolvedValue(quarantine);
-  vi.mocked(purgeAudit).mockResolvedValue({ removedBuckets: 1, olderThanDays: 90 });
 });
 
 afterEach(() => {
@@ -359,7 +353,7 @@ describe('the mounted console', () => {
 
   it('does not offer the audit tab to a role that cannot read the trail', async () => {
     metaMock.mockResolvedValue(meta({
-      capabilities: { ...capabilities, canViewAudit: false, canPurgeAudit: false, role: 'viewer' },
+      capabilities: { ...capabilities, canViewAudit: false, role: 'viewer' },
     }));
     renderShell();
     const views = await screen.findByRole('navigation', { name: 'Views' });
@@ -617,7 +611,7 @@ describe('the address bar owns the view', () => {
       user: { id: 'vic', role: 'viewer' },
       capabilities: {
         ...capabilities, role: 'viewer', canStop: false, canRetry: false, canRemove: false,
-        canRequeue: false, canViewAudit: false, canPurgeAudit: false, writable: false,
+        canRequeue: false, canViewAudit: false, writable: false,
       },
     }));
     renderShell();

@@ -66,7 +66,6 @@ or blocked by a fixture gap named in the row.
 | Refresh button reloads the job | Remaining | trivial, add with next detail touch |
 | Unknown job id → “This job is no longer available” + history message | Covered | `mock/flows.spec.ts` unknown job id… |
 | Refused actions are not offered at all (no overflow menu; notice only when nothing applies) | Covered | `mock/flows.spec.ts` refused actions are not offered… |
-| Orphaned-job pill/banner (pod recycled mid-job) | Covered | `mock/journeys.spec.ts` orphaned fixture… (`[data-orphaned]` on job-0002-sync detail) |
 | Redacted property values (`[REDACTED]`) in Properties tab | Unit-only | Java mapper tests; mock properties carry no credential-shaped key |
 
 ### Write actions
@@ -119,7 +118,6 @@ or blocked by a fixture gap named in the row.
 | Audit filters: action / outcome / actor narrow records (human labels: Stopped, Retried) | Covered | `mock/flows.spec.ts` audit filters… (select values stay wire enums) |
 | Audit presets (My actions), job-id and request-id filters | Covered | `mock/journeys.spec.ts` audit My actions preset… (mock honours `jobId`/`requestId`; Today/24h/7d presets set dates the mock ignores — client wiring is Unit-only) |
 | Export CSV button points at `audit.csv` with current filters | Covered (href) | `mock/flows.spec.ts` audit filters… (live download asserted in `api.spec.ts`) |
-| Purge retention confirm dialog | Unit-only | Mock `purgeAudit` is a stub; the server window must match `auditRetentionDays` |
 | About page renders; readiness rows visible | Covered (render) | Rows themselves are Unit-only (`aboutAudit.test.tsx`) — FAIL-row text depends on instance config |
 | Admin page reports elevation availability | Covered | `mock/console.spec.ts` elevation is advertised… |
 | Admin diagnostics / relay status content | Remaining (browser) | `diagnostics.model.json` is asserted live in `api.spec.ts`; no spec reads the Admin cards |
@@ -176,7 +174,6 @@ or blocked by a fixture gap named in the row.
 | `stats.model.json`, `audit.model.json`, `queue.model.json` | Covered | top-level shape |
 | `audit.csv` | Covered | content-type + `X-Audit-Total-Records` (new) |
 | `diagnostics.model.json` | Covered | non-empty checks (new) |
-| `metrics.model.json` / `metrics.prom` | Covered | `series[]`; prom contains `aem_jobmanager_info` (new) |
 | `views.json` (GET) | Covered | `{views: []}` shape (new) |
 | `attestation.model.json` | Covered | `snapshot: true`, users, configHash (new) |
 | `action` dry-run (all four actions) | Covered | Needs `Referer` (see Write actions) |
@@ -187,7 +184,6 @@ or blocked by a fixture gap named in the row.
 | `quarantine` GET shape; POST redrive | Covered (shape live, redrive mock) | Live POST redrive needs a seeded parked failure — the lifecycle's quarantined branch covers detection, not redrive |
 | `views.json` POST/DELETE | Covered | Create → list → delete → list-clean, with `finally` cleanup |
 | `queue.csv`, `attestation.csv` | Covered | Content-type + header/comment content |
-| `audit` purge POST | Remaining | Destructive by design; needs a dedicated test instance with old buckets |
 | CSRF: missing token → 403 | Covered | `api.spec.ts` write POST without a CSRF token… (wrong content-type refusal remains Unit-only) |
 | Rate limit: 429 after 60 scan / 30 export / 30 write per user per minute | Unit-only (Java) | **Observed live 2026-12-20**: repeated `api` runs tripped HTTP 429 `TOO_MANY_REQUESTS`. A browser spec must not hammer the shared instance to prove this — keep it in Java tests (`ApiSupport`) |
 | Relay status inside `meta` (`relay.*`, no URL ever echoed) | Covered | `enabled` boolean + zero `*Url` keys asserted in the meta test |
@@ -200,7 +196,7 @@ or blocked by a fixture gap named in the row.
 | No-element page errors fail any test | Covered | `pageErrors` fixture in `support.ts` asserts zero uncaught errors |
 | API failure banner (list/audit/detail fetch rejects) | Unit-only | Mock mode has no HTTP to intercept; live route-abort spec is possible (`page.route`) but nondeterministic against a shared SDK |
 | Session expiry mid-use → 401/403 surfaces as banner | Remaining | Needs a live spec that drops cookies mid-test |
-| Long topic/result text truncation, orphan pill, SLA-breach styling | Unit-only | Presentational Vitest |
+| Long topic/result text truncation, SLA-breach styling | Unit-only | Presentational Vitest |
 
 ## Remaining work, in priority order
 

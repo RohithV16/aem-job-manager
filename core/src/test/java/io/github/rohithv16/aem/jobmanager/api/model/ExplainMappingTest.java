@@ -75,7 +75,7 @@ class ExplainMappingTest {
     }
 
     private static JobDtos.Capabilities capabilities(String role) {
-        return new JobDtos.Capabilities(role, true, false, false, false, false, false, false,
+        return new JobDtos.Capabilities(role, true, false, false, false, false, false,
                 true, false, null);
     }
 }

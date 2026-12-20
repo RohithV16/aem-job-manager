@@ -22,12 +22,8 @@ public final class AemRepositoryPaths {
             String.join("/", JOB_MANAGER_VAR_ROOT, "redrive-requests");
     public static final String QUARANTINE_PATH =
             String.join("/", JOB_MANAGER_VAR_ROOT, "quarantine");
-    public static final String METRICS_PATH =
-            String.join("/", JOB_MANAGER_VAR_ROOT, "metrics");
     public static final String AUDIT_PATH =
             String.join("/", JOB_MANAGER_VAR_ROOT, "audit");
-    public static final String INSTANCES_PATH =
-            String.join("/", JOB_MANAGER_VAR_ROOT, "instances");
     public static final String SUCCESS_CURSOR_PATH =
             String.join("/", JOB_MANAGER_VAR_ROOT, "notify", "success-cursor");
     public static final String VIEWS_PATH =

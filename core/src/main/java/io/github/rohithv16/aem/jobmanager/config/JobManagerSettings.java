@@ -81,9 +81,6 @@ public class JobManagerSettings {
     // not scale past a handful of operators.
     private volatile boolean auditReadOperations;
     private volatile boolean auditExports = true;
-    private volatile boolean metricsEnabled = true;
-    private volatile int metricsIntervalSeconds = 60;
-    private volatile int metricsRetentionHours = 168;
     private volatile boolean allowElevation = true;
     private volatile int maxElevationMinutes = 120;
     /**
@@ -155,7 +152,6 @@ public class JobManagerSettings {
         quarantineMaxMegabytes = Math.clamp(config.quarantineMaxMegabytes(), 1, 1024);
         maxQueryLimit = Math.clamp(config.maxQueryLimit(), 1, 10_000);
         maxExportRows = Math.clamp(config.maxExportRows(), 1, 100_000);
-        metricsIntervalSeconds = Math.clamp(config.metricsIntervalSeconds(), 1, 3600);
         allowOotbOperations = config.allowOotbOperations();
         auditRetentionDays = Math.clamp(config.auditRetentionDays(),
                 MIN_AUDIT_RETENTION_DAYS, 3650);
@@ -572,9 +568,6 @@ public class JobManagerSettings {
     public int auditRetentionDays() { return auditRetentionDays; }
     public boolean auditReadOperations() { return auditReadOperations; }
     public boolean auditExports() { return auditExports; }
-    public boolean metricsEnabled() { return metricsEnabled; }
-    public int metricsIntervalSeconds() { return metricsIntervalSeconds; }
-    public int metricsRetentionHours() { return metricsRetentionHours; }
     public boolean allowElevation() { return allowElevation; }
     public int maxElevationMinutes() { return maxElevationMinutes; }
     /** The optional ticket pattern a grant must match, or null when the check is off. */

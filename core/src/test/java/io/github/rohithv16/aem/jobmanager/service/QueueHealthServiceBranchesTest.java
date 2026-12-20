@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.QueueHealthServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.JobManager;
@@ -43,7 +44,6 @@ class QueueHealthServiceBranchesTest {
     private JobManager jobManager;
     private Queue queue;
     private Statistics statistics;
-    private ConsoleMetrics metrics;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -54,7 +54,6 @@ class QueueHealthServiceBranchesTest {
         when(settings.queueWaitSloMs()).thenReturn(300_000L);
         when(settings.queueBoardStaleAfterSeconds()).thenReturn(180);
         when(statistics.getNumberOfQueuedJobs()).thenReturn(1L);
-        when(settings.metricsIntervalSeconds()).thenReturn(60);
 
         when(queue.getName()).thenReturn("default");
         when(queue.isSuspended()).thenReturn(false);
@@ -65,7 +64,6 @@ class QueueHealthServiceBranchesTest {
         when(queue.getConfiguration()).thenReturn(configuration);
         when(jobManager.getQueues()).thenReturn(List.of(queue));
 
-        metrics = mock(ConsoleMetrics.class);
         service = new QueueHealthServiceImpl() {
             @Override
             public long now() {
@@ -74,14 +72,13 @@ class QueueHealthServiceBranchesTest {
         };
         inject("jobManager", jobManager);
         inject("settings", settings);
-        inject("metrics", metrics);
     }
 
     @Test
     void aJobManagerThatCannotEnumerateQueuesYieldsAnUnknownBoardNotAnException() {
         when(jobManager.getQueues()).thenThrow(new IllegalStateException("job manager is gone"));
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.Board board = service.board();
         assertEquals("UNKNOWN", board.sloState());
@@ -94,25 +91,11 @@ class QueueHealthServiceBranchesTest {
     void aNullQueueCollectionIsAnUnknownBoardWithItsOwnNote() {
         when(jobManager.getQueues()).thenReturn(null);
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         assertEquals("UNKNOWN", service.board().sloState());
         assertTrue(service.board().notes().get(0).contains("no queue collection"),
                 service.board().notes().get(0));
-    }
-
-    @Test
-    void aQueueThatCannotBeDescribedIsSkippedInsteadOfFailingTheWholeBoard() {
-        when(statistics.getNumberOfQueuedJobs()).thenReturn(2L);
-        stubNone();
-        doThrow(new IllegalStateException("metrics down"))
-                .when(metrics).add(eq(ConsoleMetrics.Named.QUEUE_SAMPLE_JOBS), anyLong());
-
-        service.sample();
-
-        QueueHealthService.Board board = service.board();
-        assertTrue(board.queues().isEmpty(), "the undescribable queue contributes no row");
-        assertFalse(board.stale(), "the pass still produced a snapshot");
     }
 
     @Test
@@ -125,7 +108,7 @@ class QueueHealthServiceBranchesTest {
         when(jobManager.findJobs(any(), eq((String) null), anyLong(), any()))
                 .thenAnswer(invocation -> java.util.Collections.emptyList());
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(List.of("*"), row.topics());
@@ -144,7 +127,7 @@ class QueueHealthServiceBranchesTest {
         when(queue.getConfiguration()).thenReturn(configuration);
         stubNone();
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(QueueHealthService.TOPICS_PER_QUEUE + 1, row.topics().size(),
@@ -165,7 +148,7 @@ class QueueHealthServiceBranchesTest {
         when(jobManager.findJobs(eq(JobManager.QueryType.ACTIVE), eq((String) null), anyLong(), any()))
                 .thenReturn(null);
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(5_000L, row.oldestWaitMs(), "only this queue's job is sampled");
@@ -177,7 +160,7 @@ class QueueHealthServiceBranchesTest {
         when(jobManager.findJobs(any(), anyString(), anyLong(), any()))
                 .thenThrow(new IllegalStateException("index unavailable"));
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertNull(row.oldestWaitMs());
@@ -199,7 +182,7 @@ class QueueHealthServiceBranchesTest {
         when(jobManager.findJobs(eq(JobManager.QueryType.ACTIVE), anyString(), anyLong(), any()))
                 .thenAnswer(invocation -> java.util.Collections.emptyList());
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertNull(row.oldestWaitMs());
@@ -211,13 +194,13 @@ class QueueHealthServiceBranchesTest {
         when(statistics.getNumberOfQueuedJobs()).thenReturn(4L);
         when(statistics.getNumberOfFinishedJobs()).thenReturn(0L);
         stubQueued(waiting(1_000L));
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
         clock.addAndGet(30_000L);
         when(statistics.getNumberOfFinishedJobs()).thenReturn(2L);
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
         clock.addAndGet(60_000L);
         // Depth stays, completions stop: the stall detail can now name the last completion.
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertTrue(row.stalled());
@@ -230,7 +213,7 @@ class QueueHealthServiceBranchesTest {
     void aQueueWhoseOldestWaitIsPastTheTargetProducesAWarnRow() {
         when(statistics.getNumberOfQueuedJobs()).thenReturn(3L);
         stubQueued(waiting(20 * 60_000L));
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         List<Map<String, String>> rows = service.healthRows();
 
@@ -245,7 +228,7 @@ class QueueHealthServiceBranchesTest {
     @Test
     void anEmptyBoardHasNoHealthRowsAndIsNotStalled() {
         stubNone();
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         assertTrue(service.healthRows().isEmpty());
         assertFalse(service.stalledAny());
@@ -257,16 +240,15 @@ class QueueHealthServiceBranchesTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.queueWaitSloMs()).thenReturn(0L);
         when(settings.queueBoardStaleAfterSeconds()).thenReturn(0);
-        when(settings.metricsIntervalSeconds()).thenReturn(0);
         inject("settings", settings);
 
         assertEquals(1_000L, service.sloMs(), "a zero SLO would mark every job late");
 
         stubNone();
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
         clock.addAndGet(31_000L);
-        assertTrue(service.board().stale());
-        assertEquals(30_000L, service.board().staleAfterMs(), "the stale bound floors at 30 s");
+        assertFalse(service.board().stale());
+        assertEquals(30_000L, service.board().staleAfterMs(), "the refresh bound floors at 30 s");
     }
 
     @Test
@@ -285,9 +267,9 @@ class QueueHealthServiceBranchesTest {
         when(statistics.getNumberOfQueuedJobs()).thenReturn(6L);
         when(statistics.getNumberOfFinishedJobs()).thenReturn(10L);
         stubNone();
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
         clock.addAndGet(60_000L);
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.Board board = service.board();
         assertEquals("stalled", board.queues().get(0).name(), "a stalled queue is surfaced first");
@@ -314,7 +296,7 @@ class QueueHealthServiceBranchesTest {
         when(jobManager.findJobs(eq(JobManager.QueryType.ACTIVE), anyString(), anyLong(), any()))
                 .thenAnswer(invocation -> java.util.Collections.emptyList());
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(QueueHealthService.SAMPLE_PER_TOPIC * QueueHealthService.TOPICS_PER_QUEUE,
@@ -326,7 +308,7 @@ class QueueHealthServiceBranchesTest {
         when(statistics.getNumberOfQueuedJobs()).thenReturn(0L);
         when(statistics.getNumberOfActiveJobs()).thenReturn(0L);
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         verify(jobManager, never()).findJobs(any(), any(), anyLong(), any());
         assertNull(service.board().queues().get(0).oldestWaitMs());
@@ -338,7 +320,7 @@ class QueueHealthServiceBranchesTest {
         when(queue.getConfiguration()).thenReturn(null);
         stubNone();
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(0L, row.depth());
@@ -354,7 +336,7 @@ class QueueHealthServiceBranchesTest {
         when(queue.getConfiguration()).thenReturn(configuration);
         when(jobManager.findJobs(any(), eq((String) null), anyLong(), any())).thenReturn(null);
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertTrue(row.topics().isEmpty());
@@ -369,7 +351,7 @@ class QueueHealthServiceBranchesTest {
         when(jobManager.findJobs(eq(JobManager.QueryType.ACTIVE), anyString(), anyLong(), any()))
                 .thenAnswer(invocation -> java.util.Collections.emptyList());
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.QueueRow row = service.board().queues().get(0);
         assertEquals(5_000L, row.oldestWaitMs());
@@ -386,7 +368,7 @@ class QueueHealthServiceBranchesTest {
         when(jobManager.findJobs(eq(JobManager.QueryType.ACTIVE), anyString(), anyLong(), any()))
                 .thenAnswer(invocation -> java.util.Collections.emptyList());
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         assertEquals(6_000L, service.board().queues().get(0).oldestWaitMs(),
                 "the wait served is started minus created");
@@ -400,7 +382,7 @@ class QueueHealthServiceBranchesTest {
         when(jobManager.findJobs(eq(JobManager.QueryType.ACTIVE), anyString(), anyLong(), any()))
                 .thenAnswer(invocation -> java.util.Collections.emptyList());
 
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         assertNull(service.board().queues().get(0).oldestWaitMs(),
                 "a clock skew is not a negative wait");
@@ -422,10 +404,10 @@ class QueueHealthServiceBranchesTest {
         when(quiet.getConfiguration()).thenReturn(null);
         when(jobManager.getQueues()).thenReturn(List.of(quiet, fast));
         stubNone();
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
         clock.addAndGet(60_000L);
         when(fastStats.getNumberOfFinishedJobs()).thenReturn(60L);
-        service.sample();
+        ((QueueHealthServiceImpl) service).sample();
 
         QueueHealthService.Board board = service.board();
         assertEquals("fast", board.queues().get(0).name());

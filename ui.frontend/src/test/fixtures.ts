@@ -11,7 +11,7 @@ import type { Job } from '../api/types';
 /** The administrator capability matrix every suite starts from. */
 export const capabilities = {
   role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
-  canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+  canRequeue: true, canViewAudit: true, readOnlyMode: false, writable: true,
 };
 
 /** A terminal failure with the actions an operator can take on it. */

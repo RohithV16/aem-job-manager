@@ -95,7 +95,7 @@ Both are part of the change, not a follow-up.
   release heading is not created by hand; the release workflow owns versioning.
 - **`docs/`** — an endpoint change updates `api.md`; a role, group or permission change updates
   `docs/security/access-control.md`; a configuration key or default updates
-  `docs/getting-started/configuration.md`; a log line, metric or health check updates `operations.md`;
+  `docs/getting-started/configuration.md`; a log line or console health check updates `operations.md`;
   a package or module boundary change updates `modules.md`; architecture changes also update
   `architecture.md` and, when the shape moves, `docs/diagrams/architecture.drawio`.
 - Comments in the code explain why, not what. The existing code carries the reason a decision was
@@ -168,5 +168,5 @@ second plain full-build workflow.
 - **Touch a generated or vendored file by hand.** The clientlib under
   `ui.apps/.../clientlibs/jobmanager-dashboard/` (`js/app.js`, `css/app.css`) is produced by the
   frontend build; `ui.frontend/node/` and `node_modules/` are outputs. Edit the TypeScript and rebuild.
-- **Add `sling.servlet.paths`.** `ArchitectureRulesTest` fails the build, because path-bound
+- **Add `sling.servlet.paths` / `@SlingServletPaths`.** `ArchitectureRulesTest` fails the build, because path-bound
   servlets cannot be permission-checked per resource the way the API tree can.

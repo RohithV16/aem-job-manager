@@ -40,7 +40,7 @@ describe('actions', () => {
     const job = { allowedActions: [], blockedReasons: {} } as unknown as Job;
     const caps = {
       role: 'operator', canView: true, canStop: false, canRetry: false, canRemove: false,
-      canRequeue: false, canViewAudit: false, canPurgeAudit: false, readOnlyMode: false, writable: true,
+      canRequeue: false, canViewAudit: false, readOnlyMode: false, writable: true,
     } as const;
     expect(blockedTitle(job, 'STOP', { ...caps })).toContain('Stop unavailable');
     expect(blockedTitle(job, 'STOP', { ...caps })).toContain('role is too low');

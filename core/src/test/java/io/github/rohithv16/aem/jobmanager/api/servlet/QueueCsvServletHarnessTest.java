@@ -56,7 +56,7 @@ class QueueCsvServletHarnessTest {
         console = mock(ConsoleContext.class);
         when(console.settings()).thenReturn(settings);
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("viewer", true,
-                false, false, false, false, false, false, true, false, null));
+                false, false, false, false, false, true, false, null));
         context.registerService(ConsoleContext.class, console);
 
         queues = mock(QueueHealthService.class);
@@ -72,7 +72,7 @@ class QueueCsvServletHarnessTest {
     @Test
     void theCsvBoardOmitsHiddenAndOutOfScopeQueuesForAScopedCaller() throws Exception {
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("viewer", true,
-                false, false, false, false, false, false, true, false, List.of("com/payments/")));
+                false, false, false, false, false, true, false, List.of("com/payments/")));
         when(catalog.isHidden("com/secret/hidden")).thenReturn(true);
         QueueHealthService.Board board = new QueueHealthService.Board("2026-12-11T00:00:00Z",
                 "PASS", 300_000L, 50, false, List.of(

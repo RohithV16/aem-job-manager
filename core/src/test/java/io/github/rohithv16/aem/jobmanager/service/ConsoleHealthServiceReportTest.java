@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleHealthServiceImpl;
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.JobManager;
@@ -28,8 +29,6 @@ import static org.mockito.Mockito.when;
 class ConsoleHealthServiceReportTest {
 
     private ConsoleHealthService service;
-    private JobManagerSettings settings;
-    private ConsoleMetrics metrics;
     private QueueHealthService queueHealth;
     private ReadinessService readiness;
     private AuditSinkService sinks;
@@ -37,20 +36,11 @@ class ConsoleHealthServiceReportTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        settings = mock(JobManagerSettings.class);
-        metrics = mock(ConsoleMetrics.class);
         queueHealth = mock(QueueHealthService.class);
         readiness = mock(ReadinessService.class);
         sinks = mock(AuditSinkService.class);
         jobManager = mock(JobManager.class);
 
-        when(settings.metricsIntervalSeconds()).thenReturn(60);
-        when(settings.metricsEnabled()).thenReturn(true);
-        when(metrics.samplerLastTick()).thenReturn(System.currentTimeMillis() - 1_000L);
-        when(metrics.snapshotLastWrite()).thenReturn(System.currentTimeMillis() - 1_000L);
-        when(metrics.snapshotLastObserved()).thenReturn(System.currentTimeMillis() - 1_000L);
-        when(metrics.auditLastOk()).thenReturn(System.currentTimeMillis() - 1_000L);
-        when(metrics.auditLastFailure()).thenReturn(0L);
         when(sinks.health()).thenReturn(List.of(Map.of("id", "jcr", "enabled", true)));
         when(sinks.configuredSinkIds()).thenReturn(Set.of("jcr"));
         when(sinks.unregisteredSinkIds()).thenReturn(Set.of());
@@ -60,8 +50,6 @@ class ConsoleHealthServiceReportTest {
         when(queueHealth.healthRows()).thenReturn(List.of());
 
         service = new ConsoleHealthServiceImpl();
-        set("settings", settings);
-        set("metrics", metrics);
         set("queueHealth", queueHealth);
         set("readiness", readiness);
         set("sinks", sinks);
@@ -76,7 +64,7 @@ class ConsoleHealthServiceReportTest {
         assertEquals(0, report.fail());
         assertEquals(0, report.warn());
         assertEquals(0, report.unknown());
-        assertTrue(report.rows().size() >= 6);
+        assertTrue(report.rows().size() >= 4);
         assertEquals("PASS", report.shield().status());
         assertNotNull(report.generatedAt());
     }
@@ -92,63 +80,6 @@ class ConsoleHealthServiceReportTest {
         assertEquals("console", row.scope());
         assertTrue(row.detail().contains("cannot list"), row.detail());
         assertNotNull(row.fix());
-    }
-
-    @Test
-    void aSamplerThatIsDisabledNeverRanOrLagsIsReportedDifferently() {
-        when(settings.metricsEnabled()).thenReturn(false);
-        assertEquals("UNKNOWN", row(service.report(), "sampler").status());
-
-        when(settings.metricsEnabled()).thenReturn(true);
-        when(metrics.samplerLastTick()).thenReturn(0L);
-        ConsoleHealthService.Row never = row(service.report(), "sampler");
-        assertEquals("UNKNOWN", never.status());
-        assertTrue(never.fix().contains("Wait one interval"), never.fix());
-
-        when(metrics.samplerLastTick()).thenReturn(System.currentTimeMillis() - 600_000L);
-        ConsoleHealthService.Row lagging = row(service.report(), "sampler");
-        assertEquals("WARN", lagging.status());
-        assertTrue(lagging.detail().contains("more than 3 x"), lagging.detail());
-    }
-
-    @Test
-    void aSnapshotWrittenByAnotherInstanceIsAPassNotAnUnknown() {
-        when(metrics.snapshotLastWrite()).thenReturn(0L);
-        when(metrics.snapshotLastObserved()).thenReturn(System.currentTimeMillis() - 1_000L);
-
-        ConsoleHealthService.Row row = row(service.report(), "snapshot");
-
-        assertEquals("PASS", row.status());
-        assertTrue(row.detail().contains("another instance"), row.detail());
-    }
-
-    @Test
-    void aStaleOrMissingSnapshotIsReportedAsSuch() {
-        when(metrics.snapshotLastWrite()).thenReturn(0L);
-        when(metrics.snapshotLastObserved()).thenReturn(0L);
-        assertEquals("UNKNOWN", row(service.report(), "snapshot").status());
-
-        when(settings.metricsEnabled()).thenReturn(false);
-        assertEquals("UNKNOWN", row(service.report(), "snapshot").status());
-
-        when(settings.metricsEnabled()).thenReturn(true);
-        when(metrics.snapshotLastWrite()).thenReturn(System.currentTimeMillis() - 600_000L);
-        ConsoleHealthService.Row stale = row(service.report(), "snapshot");
-        assertEquals("WARN", stale.status());
-        assertTrue(stale.detail().contains("was written"), stale.detail());
-    }
-
-    @Test
-    void auditWritesAreUnknownUntilOneHasBeenAttemptedAndFailWhenTheLastOneDid() {
-        when(metrics.auditLastOk()).thenReturn(0L);
-        when(metrics.auditLastFailure()).thenReturn(0L);
-        assertEquals("UNKNOWN", row(service.report(), "audit").status());
-
-        when(metrics.auditLastFailure()).thenReturn(System.currentTimeMillis());
-        ConsoleHealthService.Row failed = row(service.report(), "audit");
-        assertEquals("FAIL", failed.status());
-        assertTrue(failed.detail().contains("failing closed"), failed.detail());
-        assertTrue(failed.fix().contains("service-user"), failed.fix());
     }
 
     @Test
@@ -264,14 +195,14 @@ class ConsoleHealthServiceReportTest {
     }
 
     @Test
-    void aStaleQueueBoardReportsItsAgeInsteadOfSamplingAgain() {
+    void aStaleQueueBoardReportsThatItCouldNotBeSampledWithItsAge() {
         when(queueHealth.board()).thenReturn(board("PASS", true, 300_000L, 12_000L, 180_000L));
 
         ConsoleHealthService.Row row = row(service.report(), "queues");
 
         assertEquals("UNKNOWN", row.status());
+        assertTrue(row.detail().contains("could not be sampled"), row.detail());
         assertTrue(row.detail().contains("12 s old"), row.detail());
-        assertTrue(row.detail().contains("does not re-sample"), row.detail());
     }
 
     @Test

@@ -201,3 +201,11 @@ export function canDeleteView(
   if (!view.createdBy) return false;
   return Boolean(caller.currentUserId) && view.createdBy === caller.currentUserId;
 }
+
+/** Editing a shared view follows the same ownership gate as removing one. */
+export function canEditView(
+  view: ViewDef,
+  caller: { canSave: boolean; currentUserId?: string | null; isAdmin?: boolean },
+): boolean {
+  return canDeleteView(view, caller);
+}

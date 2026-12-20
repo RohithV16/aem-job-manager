@@ -1,6 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
 
+import io.github.rohithv16.aem.jobmanager.service.impl.QuarantineServiceImpl;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;

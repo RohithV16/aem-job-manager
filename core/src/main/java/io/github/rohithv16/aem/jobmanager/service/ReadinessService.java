@@ -5,16 +5,15 @@ import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
 import org.apache.sling.api.resource.ResourceResolver;
 
 import java.util.List;
-import java.util.Set;
 
 /**
- * F5.1: the readiness doctor behind the About panel and the Sling health check.
+ * F5.1: the readiness doctor behind the About panel and {@code /api/health.model.json}.
  *
  * <p>Every check answers "can this console do its job with this configuration?" with a row an
  * operator can act on. A broken group name, a service user that cannot log in, an unwritable
- * audit path, a topic prefix that matches nothing, a topic owned twice and an author/publish
- * version skew each get their own row. The point is that a misconfiguration reads as a named
- * FAIL with a fix, never as a 403 from a page that will not load.</p>
+ * audit path, a topic prefix that matches nothing and a topic owned twice each get their own row.
+ * The point is that a misconfiguration reads as a named FAIL with a fix, never as a 403 from a page
+ * that will not load.</p>
  *
  * <p>Two invariants keep the doctor honest:</p>
  * <ul>
@@ -28,12 +27,6 @@ import java.util.Set;
 public interface ReadinessService {
 
     public static final String AUDIT_PATH = AemRepositoryPaths.AUDIT_PATH;
-    public static final String INSTANCES_PATH = AemRepositoryPaths.INSTANCES_PATH;
-    /**
-     * T8.1: how stale a heartbeat may be before its instance counts as gone. Two missed 15-minute
-     * beats, so one dropped beat does not flag a live pod's jobs.
-     */
-    public static final long ORPHAN_WINDOW_MS = 30 * 60_000L;
 
     public record Check(String id, String label, String status, String detail, String fix) {
 
@@ -73,18 +66,4 @@ public interface ReadinessService {
      *                cannot get two different answers for the same instance.
      */
     Report report(ResourceResolver ignored);
-
-    /** The bundle version of this instance, for the registration and the skew check. */
-    String version();
-
-    /**
-     * T8.1: the {@code slingId}s that wrote a heartbeat within {@code withinMillis}, read from the
-     * children of {@link #INSTANCES_PATH} and their {@code lastSeen} stamps.
-     *
-     * <p>{@code null} means "the registry could not be read" (a fresh install, a missing path, a
-     * resolver failure) and every caller must treat it as <em>unknown</em>, never as "no instance is
-     * alive": the second reading would flag every non-terminal job as orphaned on a bad read. An
-     * empty set is a readable registry with nothing in it, which is a different, honest fact.</p>
-     */
-    Set<String> activeInstances(long withinMillis);
 }

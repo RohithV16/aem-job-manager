@@ -1,0 +1,124 @@
+package io.github.rohithv16.aem.jobmanager.service.impl;
+
+import io.github.rohithv16.aem.jobmanager.service.JobLineage;
+
+import org.apache.sling.event.jobs.Job;
+import org.apache.sling.event.jobs.JobManager;
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Finds the clone a job produced (F2.1), for the duplicate guard and the reverse link.
+ *
+ * <p>{@link JobManager#getJob(String, Map)} is the intended API and is tried first, but its
+ * template filter does not reliably match job properties whose name contains a namespace prefix on
+ * every Sling version this console runs on (observed on the local SDK: the clone exists and its
+ * property is readable, {@code getJob} still returns null). So the guard falls back to a bounded
+ * scan of the clone's own topic - the same answer, at the cost of a few small queries on a rare
+ * write.</p>
+ */
+@Component(service = JobLineage.class, immediate = true)
+public class JobLineageImpl implements JobLineage {
+
+    private static final Logger LOG = LoggerFactory.getLogger(JobLineageImpl.class);
+    /** Bounded: the guard only has to find a clone that was made from this exact job. */
+    private static final int SCAN = 25;
+    /** Avoid repeating the six-type fallback on every detail poll for the same unchanged job. */
+    private static final long CACHE_MS = 2_000L;
+    private static final int CACHE_MAX = 128;
+
+    @Reference
+    private JobManager jobManager;
+
+    private final Map<String, CachedClone> cache = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedClone> eldest) {
+                    return size() > CACHE_MAX;
+                }
+            });
+
+    private record CachedClone(long at, long state, Job cloneJob) {
+    }
+
+    @Override
+    public Job cloneOf(Job job) {
+        if (job == null || job.getId() == null || job.getTopic() == null) {
+            return null;
+        }
+        long now = System.currentTimeMillis();
+        long state = job.getJobState() == null ? -1L : job.getJobState().ordinal();
+        CachedClone cached = cache.get(job.getId());
+        if (cached != null && cached.state() == state && now - cached.at() >= 0
+                && now - cached.at() < CACHE_MS) {
+            return cached.cloneJob();
+        }
+        Job resolved = resolveClone(job);
+        cache.put(job.getId(), new CachedClone(now, state, resolved));
+        return resolved;
+    }
+
+    @Override
+    public Job cloneOfFresh(Job job) {
+        if (job == null || job.getId() == null || job.getTopic() == null) {
+            return null;
+        }
+        Job resolved = resolveClone(job);
+        long state = job.getJobState() == null ? -1L : job.getJobState().ordinal();
+        cache.put(job.getId(), new CachedClone(System.currentTimeMillis(), state, resolved));
+        return resolved;
+    }
+
+    private Job resolveClone(Job job) {
+        try {
+            Job direct = jobManager.getJob(job.getTopic(),
+                    Map.of(REQUEUED_FROM, job.getId()));
+            if (direct != null) {
+                return direct;
+            }
+        } catch (RuntimeException exception) {
+            LOG.debug("getJob template lookup failed for {}", job.getId(), exception);
+        }
+        for (JobManager.QueryType type : List.of(JobManager.QueryType.ALL,
+                JobManager.QueryType.SUCCEEDED, JobManager.QueryType.ERROR,
+                JobManager.QueryType.STOPPED, JobManager.QueryType.GIVEN_UP,
+                JobManager.QueryType.DROPPED)) {
+            Job match = scan(type, job);
+            if (match != null) {
+                return match;
+            }
+        }
+        return null;
+    }
+
+    private Job scan(JobManager.QueryType type, Job job) {
+        try {
+            Collection<Job> candidates = jobManager.findJobs(type, job.getTopic(), SCAN,
+                    (Map<String, Object>[]) null);
+            if (candidates == null) {
+                return null;
+            }
+            if (candidates.size() >= SCAN) {
+                LOG.warn("Clone lookup for {} stopped at the {}-job scan cap on {}; a clone older "
+                        + "than the cap may not be found", job.getId(), SCAN, type);
+            }
+            for (Job candidate : candidates) {
+                if (candidate == null || candidate.getId() == null) {
+                    continue;
+                }
+                if (job.getId().equals(String.valueOf(candidate.getProperty(REQUEUED_FROM)))) {
+                    return candidate;
+                }
+            }
+        } catch (RuntimeException exception) {
+            LOG.debug("Clone scan failed for {} in {}", job.getId(), type, exception);
+        }
+        return null;
+    }
+}

@@ -1,6 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetricsImpl;
 
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.junit.jupiter.api.Test;
@@ -20,7 +19,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * F6.6: a sink that throws must not fail the caller, must not stop the next sink, and must be
- * visible in health and metrics.
+ * visible in console health.
  */
 class AuditSinkServiceTest {
 
@@ -105,7 +104,6 @@ class AuditSinkServiceTest {
         AuditSinkService service = new AuditSinkService();
         inject(service, "sinks", sinks);
         inject(service, "settings", settings);
-        inject(service, "metrics", new ConsoleMetricsImpl());
         return service;
     }
 

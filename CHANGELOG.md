@@ -2,7 +2,53 @@
 
 ## Unreleased
 
-_No unreleased changes yet._
+### Removed — metrics, health checks, instance registration and manual audit purge
+
+- Removed `/api/metrics.model.json` and `/api/metrics.prom`, `MetricsModel`, the metrics
+  sampler/service/config key and the metrics UI/feature flag; queue health samples on demand. The
+  old `/var/aem-job-manager/metrics` and `/var/aem-job-manager/instances` repository nodes are no
+  longer created or granted by repoinit (existing nodes are left untouched; remove them manually).
+- Removed the Sling `HealthCheck` services and instance-registration heartbeat; readiness and
+  diagnostics now use the live `/api/health.model.json` and queue wait SLO facts instead.
+- Removed manual audit purge (`POST /api/audit`), its UI control, relay path and purge-only DTO
+  fields. `AuditRetentionJobExecutor` is the sole caller of `AuditService.purge(int)`.
+- Removed the separate request-retention and elevation-expiry tasks: the nightly retention run
+  merges audit purge, request idempotency cleanup and lapsed/revoked elevation expiry, with each
+  sweep isolated so one failure never skips the others. Lapsed elevation records are cleared while
+  keeping their nodes and audited as one `ELEVATION` / `EXPIRED` row per holder; revoked records are
+  cleared without an `EXPIRED` row.
+
+### Changed — Sling R6 annotations, job executors and impl package layout
+
+- Migrated every servlet to `@SlingServletResourceTypes` and `RequestCorrelationFilter` to
+  `@SlingServletFilter`; OSGi component descriptions and filter ranking remain component
+  properties. `ArchitectureRulesTest` now rejects raw `sling.servlet.*` / `sling.filter.*`
+  registration properties and validates one method per array entry.
+- Converted the repo's Sling job handlers to `JobExecutor`: `AuditRetentionJobExecutor` (formerly
+  `AuditRetentionTask`) and `SuccessDigestJobExecutor` (formerly `SuccessDigestJobConsumer`).
+  `AuditRetentionScheduler` schedules the nightly retention topic at `0 30 3 * * ?`;
+  `SuccessDigestScheduler` remains opt-in with zero schedules by default.
+- Corrected repo job topics to legal OSGi EventAdmin slash syntax
+  (`io/github/rohithv16/aem/jobmanager/audit-retention` and
+  `io/github/rohithv16/aem/jobmanager/success-digest`) and added a dedicated `AEM Job Manager`
+  `ORDERED` Sling queue configuration for `io/github/rohithv16/aem/jobmanager/*`
+  (`queue.maxparallel=1`, 3 retries, 60-second retry delay, `NORM` priority, ranking 10).
+- Moved implementation classes into bundle-private `impl` subpackages under `api/service/impl`,
+  `audit/impl` and `service/impl` (including `LoggerAuditSink` and `ServiceResolvers`); interfaces
+  and shared types stay in their parent packages and the `impl` packages are not exported.
+- Removed the pre-upgrade elevation grant-id fallback: records without an explicit stored `id` are
+  still read, but no id is derived from `grantedAt` and their writes carry no elevation attribution
+  until the user is re-granted.
+
+### Changed — console saved views and UI polish
+
+- Saved-view administrators with effective writes can now create, rename/edit (optionally replacing
+  stored filters with the current filters) and delete shared views from both the topbar **Views**
+  menu and **Admin**; the view id stays stable so links and the active-view chip keep working.
+- `ViewBar` adds an inline search over view name/description/creator when more than six views exist,
+  a dedicated Admin panel variant that names creators, and clearer read-only/insufficient-role
+  states; tests and mock visual baselines were updated with the console cleanup and saved-view
+  coverage.
 
 ## 1.1.1 — 2026-12-20
 

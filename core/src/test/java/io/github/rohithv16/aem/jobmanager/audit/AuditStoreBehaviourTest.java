@@ -1,11 +1,12 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
+import io.github.rohithv16.aem.jobmanager.audit.impl.AuditServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
+import org.apache.sling.api.resource.ModifiableValueMap;
 import org.apache.sling.api.resource.PersistenceException;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
@@ -49,7 +50,6 @@ class AuditStoreBehaviourTest {
     private AuditServiceImpl service;
     private JobManagerSettings settings;
     private AuditSinkService sinks;
-    private ConsoleMetrics metrics;
     private ResourceResolver resolver;
 
     @BeforeEach
@@ -63,8 +63,6 @@ class AuditStoreBehaviourTest {
         when(sinks.jcrEnabled()).thenReturn(true);
         when(sinks.deliver(any())).thenReturn(true);
 
-        metrics = mock(ConsoleMetrics.class);
-
         EnvironmentIdentity environment = mock(EnvironmentIdentity.class);
         when(environment.current()).thenReturn(EnvironmentIdentity.of("Production"));
 
@@ -77,7 +75,6 @@ class AuditStoreBehaviourTest {
         inject("settings", settings);
         inject("environment", environment);
         inject("sinks", sinks);
-        inject("metrics", metrics);
     }
 
     @Test
@@ -109,11 +106,10 @@ class AuditStoreBehaviourTest {
 
         assertFalse(written, "a failed durable commit must fail closed");
         verify(sinks, never()).deliver(any());
-        verify(metrics).increment(ConsoleMetrics.Named.AUDIT_WRITE_FAILED);
     }
 
     @Test
-    void anUnavailableStoreRefusesTheActionAndSaysSoInMetrics() {
+    void anUnavailableStoreRefusesTheAction() {
         ResourceResolverFactory failing = mock(ResourceResolverFactory.class);
         try {
             when(failing.getServiceResourceResolver(any()))
@@ -125,7 +121,6 @@ class AuditStoreBehaviourTest {
 
         assertFalse(service.append(event("STOP")),
                 "no resolver means no audit row, so the action must not proceed");
-        verify(metrics).increment(ConsoleMetrics.Named.AUDIT_WRITE_FAILED);
     }
 
     @Test
@@ -176,6 +171,25 @@ class AuditStoreBehaviourTest {
     }
 
     @Test
+    void aPreUpgradeRowWithOnlyMetadataRequestIdStillMatchesTheFilter() throws Exception {
+        service.append(new AuditEvent("STOP", "admin", "admin", null, null, "OK", "done", null, null,
+                0, Map.of("requestId", "legacy-req"), System.currentTimeMillis()));
+        Resource stored = firstRecord(LocalDate.now());
+        assertNotNull(stored);
+        ModifiableValueMap values = stored.adaptTo(ModifiableValueMap.class);
+        assertNotNull(values);
+        values.remove("requestId");
+        resolver.commit();
+
+        LocalDate today = LocalDate.now();
+        JobDtos.AuditPage page = service.query(new AuditQuery(today.minusDays(1), today,
+                null, null, null, null, "legacy-req", 50));
+
+        assertEquals(1, page.total());
+        assertEquals("legacy-req", page.records().get(0).metadata().get("requestId"));
+    }
+
+    @Test
     void lastActivityFindsTheMostRecentRowPerUserAcrossTheWindow() {
         service.append(new AuditEvent("STOP", "alice", "admin", null, null, "OK", "one", null, null,
                 0, Map.of(), System.currentTimeMillis() - 5_000));
@@ -198,7 +212,7 @@ class AuditStoreBehaviourTest {
         createDay(LocalDate.now().minusDays(40), 2);
         createDay(LocalDate.now().minusDays(41), 1);
 
-        JobDtos.PurgeOutcome outcome = service.purge(30, "admin");
+        JobDtos.PurgeOutcome outcome = service.purge(30);
 
         assertEquals(2, outcome.buckets());
         assertEquals(3, outcome.records());
@@ -211,7 +225,7 @@ class AuditStoreBehaviourTest {
     void aPurgeThatDeletesEverythingPrunesTheEmptyParents() {
         createDay(LocalDate.now().minusDays(60), 1);
 
-        JobDtos.PurgeOutcome outcome = service.purge(30, "admin");
+        JobDtos.PurgeOutcome outcome = service.purge(30);
 
         assertEquals(1, outcome.buckets());
         assertNull(resolver.getResource(bucketPath(LocalDate.now().minusDays(60))));
@@ -221,7 +235,7 @@ class AuditStoreBehaviourTest {
     @Test
     void aPurgeWithNoExpiredBucketRemovesNothing() {
         createDay(LocalDate.now().minusDays(5), 1);
-        JobDtos.PurgeOutcome outcome = service.purge(365, "admin");
+        JobDtos.PurgeOutcome outcome = service.purge(365);
 
         assertEquals(0, outcome.buckets());
         assertNotNull(resolver.getResource(bucketPath(LocalDate.now().minusDays(5))));
@@ -237,7 +251,6 @@ class AuditStoreBehaviourTest {
 
         when(sinks.deliver(any())).thenReturn(false);
         assertFalse(service.append(event("STOP")), "an unacknowledged sink fails closed");
-        verify(metrics).increment(ConsoleMetrics.Named.AUDIT_WRITE_FAILED);
     }
 
     @Test
@@ -245,7 +258,6 @@ class AuditStoreBehaviourTest {
         assertTrue(service.append(event("STOP")));
 
         verify(sinks).deliver(any());
-        verify(metrics).increment(ConsoleMetrics.Named.AUDIT_WRITE_OK);
     }
 
     @Test

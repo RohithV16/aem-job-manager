@@ -59,10 +59,7 @@ public final class JobDtos {
                       // owner, and whether the job has outlived that owner's SLA.
                       String site,
                       String owner,
-                      boolean slaBreached,
-                      // The executing instance is no longer in the heartbeat registry. An
-                      // observation, never an action - Sling reassigns the job, the console says so.
-                      boolean orphaned) {
+                      boolean slaBreached) {
     }
 
     /**
@@ -104,7 +101,7 @@ public final class JobDtos {
 
     public record Capabilities(String role, boolean canView, boolean canStop, boolean canRetry,
                                boolean canRemove, boolean canRequeue, boolean canViewAudit,
-                               boolean canPurgeAudit, boolean readOnlyMode,
+                               boolean readOnlyMode,
                                // Effective write mode: read-only mode is on but a live break-glass
                                // elevation makes writes possible, so the flags above and this value
                                // are what every write path must consult - never readOnlyMode alone.
@@ -118,7 +115,7 @@ public final class JobDtos {
         public static Capabilities none() {
             // Nobody: the scope is closed as well, so a caller that ignores the role cannot widen it.
             return new Capabilities("none", false, false, false, false, false, false, false, false,
-                    false, List.of());
+                    List.of());
         }
     }
 
@@ -175,7 +172,6 @@ public final class JobDtos {
 
     public record Stats(Map<String, Object> overall,
                         List<Map<String, Object>> topics,
-                        List<Map<String, Object>> history,
                         Map<String, Object> health,
                         Capabilities capabilities,
                         String generatedAt) {

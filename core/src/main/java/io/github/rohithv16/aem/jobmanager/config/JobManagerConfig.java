@@ -87,8 +87,8 @@ public @interface JobManagerConfig {
 
     @AttributeDefinition(
             name = "Administrator groups",
-            description = "Groups allowed to remove history entries, purge audit and manage holds "
-                    + "(plus everything operators can do)."
+            description = "Groups allowed to remove history entries, read and export audit, and "
+                    + "manage shared views (plus everything operators can do)."
     )
     String[] adminGroups() default {};
 
@@ -138,7 +138,7 @@ public @interface JobManagerConfig {
     )
     boolean allowRerun() default false;
 
-    // --- Audit, Retention & Probes --------------------------------------------------------------
+    // --- Audit & Retention ----------------------------------------------------------------------
 
     @AttributeDefinition(
             name = "Audit retention (days)",
@@ -222,7 +222,7 @@ public @interface JobManagerConfig {
     @AttributeDefinition(
             name = "Notify about write operations",
             description = "Send immediate notifications for applied/skipped operator writes "
-                    + "(actions, elevation, redrive, purge). Defaults to on.",
+                    + "(actions, elevation, redrive). Defaults to on.",
             type = AttributeType.BOOLEAN
     )
     boolean relayNotifyOperations() default true;
@@ -262,14 +262,6 @@ public @interface JobManagerConfig {
             type = AttributeType.INTEGER
     )
     int maxExportRows() default 5000;
-
-    @AttributeDefinition(
-            name = "Metrics interval (seconds)",
-            description = "How often the metrics sampler writes a snapshot and refreshes history. "
-                    + "Defaults to 60 seconds; changing it reschedules the sampler.",
-            type = AttributeType.INTEGER
-    )
-    int metricsIntervalSeconds() default 60;
 
     @AttributeDefinition(
             name = "Quarantine max megabytes",

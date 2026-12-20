@@ -15,7 +15,7 @@ import org.apache.sling.api.resource.ResourceResolver;
  * references from {@code ApiServlet}.</p>
  *
  * <p>The interface exists so the endpoints depend on a contract rather than on the component:
- * {@link io.github.rohithv16.aem.jobmanager.api.service.ConsoleContextImpl} is the only
+ * {@link io.github.rohithv16.aem.jobmanager.api.service.impl.ConsoleContextImpl} is the only
  * implementation, and it is the only place that knows which services the context holds.</p>
  */
 public interface ConsoleContext {

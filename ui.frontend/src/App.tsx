@@ -481,6 +481,47 @@ export default function App() {
   );
 
   /**
+   * Edit a saved view: rename it and optionally replace its stored filters with the current
+   * filters. The id stays the same so existing links and the applied view chip keep working.
+   */
+  const updateSavedView = useCallback(
+    (
+      id: string,
+      name: string,
+      replaceFilters: boolean,
+    ): string | undefined | Promise<string | undefined> => {
+      const view = sharedViews.find((candidate) => candidate.id === id);
+      if (!view) return 'That saved view no longer exists.';
+      const clean = normalizeViewName(name);
+      if (!clean) return 'Give the view a name.';
+      const clash = views.find(
+        (candidate) => candidate.id !== id
+          && candidate.name.toLowerCase() === clean.toLowerCase(),
+      );
+      if (clash) return `Another view is already named "${clash.name}".`;
+      const stored = sharedViewsQuery.data?.find((candidate) => candidate.id === id)?.filters;
+      const filtersJson = replaceFilters
+        ? JSON.stringify(filters)
+        : (stored ?? JSON.stringify(view.filters));
+      if (filtersJson.length > MAX_SHARED_FILTER_LENGTH) {
+        return `That filter set is too large to share (${filtersJson.length} of ${MAX_SHARED_FILTER_LENGTH} characters).`;
+      }
+      return saveSharedView({ id, name: clean, filters: filtersJson })
+        .then(async () => {
+          await sharedViewsQuery.refetch();
+          notify('success', 'View updated', `"${clean}" is updated for everyone on this instance.`);
+          return undefined;
+        })
+        .catch((error: unknown) => {
+          const detail = error instanceof ApiError ? error.message : 'The views endpoint did not answer.';
+          notify('error', 'The view was not updated', detail);
+          return 'The shared view could not be saved.';
+        });
+    },
+    [filters, notify, sharedViews, sharedViewsQuery, views],
+  );
+
+  /**
    * Remove a shared view from the instance store (the creator or an administrator may, per the
    * endpoint). Returns the server round trip so the bar can stay busy until it settles.
    */
@@ -625,6 +666,7 @@ export default function App() {
     currentUserId: meta.user.id,
     onApply: applySavedViewAndOpenJobs,
     onSave: saveCurrentView,
+    onEdit: updateSavedView,
     onDelete: deleteView,
   };
 
@@ -681,6 +723,9 @@ export default function App() {
         currentUserId={meta.user.id}
         isAdmin={isAdmin}
         onApplyView={applySavedViewAndOpenJobs}
+        onSaveView={saveCurrentView}
+        onEditView={updateSavedView}
+        onDeleteView={deleteView}
         announceChanges={announceChanges}
         onAnnounceChanges={onAnnounceChanges}
         onRefresh={onRefreshTopbar}

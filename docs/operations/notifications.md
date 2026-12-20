@@ -26,7 +26,7 @@ success digest.
 | Class | Events | Delivery | Routing switch | What it carries |
 | --- | --- | --- | --- | --- |
 | **Failures** | Background job failures (`JOB_FAILED`, captured into quarantine), action batches with at least one failed item | **Immediate** | `relayNotifyFailures` (default `true`) | Background failures: job id, topic, queue, state, result message, quarantine id, stack/log excerpt. Failed action batches: action summary and per-item outcomes. Email attaches a redacted `.txt` log for **every** recipient |
-| **Write operations** | Applied/skipped actions (`STOP`, `RETRY`, …), job trigger, elevation grant/revoke, quarantine redrive/redact, audit purge | **Immediate** | `relayNotifyOperations` (default `true`) | Actor user id, role, reason, previous/observed state, job id, outcome details, console link |
+| **Write operations** | Applied/skipped actions (`STOP`, `RETRY`, …), job trigger, elevation grant/revoke, quarantine redrive/redact | **Immediate** | `relayNotifyOperations` (default `true`) | Actor user id, role, reason, previous/observed state, job id, outcome details, console link |
 | **Successes** | Newly succeeded jobs since the last cursor | **Batched cron digest** | `relayNotifySuccesses` (default `false`) | One grouped message per run with job id, topic, finished time, result message; counts as one notification |
 
 ### Example failure notification

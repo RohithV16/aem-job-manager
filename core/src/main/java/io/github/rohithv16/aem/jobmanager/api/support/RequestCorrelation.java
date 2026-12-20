@@ -10,6 +10,7 @@ import org.slf4j.MDC;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -46,6 +47,10 @@ public final class RequestCorrelation {
     /** The operation label for the CSV export, whether it arrives as an extension or a selector. */
     private static final String EXPORT = "export";
     private static final String OTHER = "other";
+    /** Fixed endpoint operation allowlist for the access log's operation label. */
+    private static final Set<String> OPERATIONS = Set.of(
+            "meta", "health", "stats", "audit", "list", "detail", "action", "elevation",
+            "quarantine", "queue", "diagnostics", EXPORT, OTHER);
 
     static final String MDC_REQUEST_ID = "ajmRequestId";
     static final String MDC_ACTOR = "ajmActor";
@@ -182,10 +187,7 @@ public final class RequestCorrelation {
         if (dot > 0) {
             last = last.substring(0, dot);
         }
-        if (io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics.isKnownOperation(last)) {
-            return last;
-        }
-        return OTHER;
+        return OPERATIONS.contains(last) ? last : OTHER;
     }
 
     /**

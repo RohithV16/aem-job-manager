@@ -6,7 +6,7 @@ package io.github.rohithv16.aem.jobmanager.api;
  *
  * <p>The {@code .model.json} read endpoints are resolved by Sling Models exporters; the remaining
  * endpoints (writes, exports and non-JSON reads) are servlets bound to the same resource types
- * through {@code sling.servlet.resourceTypes}. No endpoint uses {@code sling.servlet.paths}.</p>
+ * through {@code @SlingServletResourceTypes}. No endpoint is bound to a path.</p>
  */
 public final class ApiResources {
 
@@ -20,8 +20,6 @@ public final class ApiResources {
     public static final String ELEVATION = BASE + "/elevation";
     /** The Parked tab. GET lists/reads, POST redrives (or redacts with action=redact). */
     public static final String QUARANTINE = BASE + "/quarantine";
-    /** The console's own counters (JSON and `.prom`). */
-    public static final String METRICS = BASE + "/metrics";
     /** The queue health board and its wait SLO (JSON and `.csv`). */
     public static final String QUEUE = BASE + "/queue";
     /** Administrator-only self-diagnosis. */

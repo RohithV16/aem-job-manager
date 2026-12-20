@@ -155,7 +155,6 @@ public class MetaModel {
         features.put("rerun", settings.allowRerun());
         features.put("quarantine", "admin".equals(capabilities.role()));
         features.put("audit", capabilities.canViewAudit());
-        features.put("metrics", settings.metricsEnabled());
         features.put("requireReason", settings.requireReason());
         return features;
     }

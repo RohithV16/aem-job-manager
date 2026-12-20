@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.JobQueryServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.event.jobs.JobManager;
@@ -54,7 +55,7 @@ class JobQueryScopeTest {
     }
 
     private static JobDtos.Capabilities capabilities() {
-        return new JobDtos.Capabilities("admin", true, false, false, false, false, true, false,
+        return new JobDtos.Capabilities("admin", true, false, false, false, false, true,
                 true, false, null);
     }
 

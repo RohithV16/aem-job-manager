@@ -58,23 +58,20 @@ class JobManagerSettingsTest {
         JobManagerSettings defaults = settings(EXPLICIT);
         assertEquals(1000, defaults.maxQueryLimit());
         assertEquals(5000, defaults.maxExportRows());
-        assertEquals(60, defaults.metricsIntervalSeconds());
         assertEquals(64, defaults.quarantineMaxMegabytes());
 
         JobManagerSettings custom = settings(cfg(
                 "maxQueryLimit", 250, "maxExportRows", 750,
-                "metricsIntervalSeconds", 30, "quarantineMaxMegabytes", 128));
+                "quarantineMaxMegabytes", 128));
         assertEquals(250, custom.maxQueryLimit());
         assertEquals(750, custom.maxExportRows());
-        assertEquals(30, custom.metricsIntervalSeconds());
         assertEquals(128, custom.quarantineMaxMegabytes());
 
         JobManagerSettings floored = settings(cfg(
                 "maxQueryLimit", 0, "maxExportRows", -1,
-                "metricsIntervalSeconds", 0, "quarantineMaxMegabytes", 0));
+                "quarantineMaxMegabytes", 0));
         assertEquals(1, floored.maxQueryLimit());
         assertEquals(1, floored.maxExportRows());
-        assertEquals(1, floored.metricsIntervalSeconds());
         assertEquals(1, floored.quarantineMaxMegabytes());
     }
 
@@ -195,9 +192,6 @@ class JobManagerSettingsTest {
         assertEquals(3, settings.minReasonLength());
         assertFalse(settings.auditReadOperations());
         assertTrue(settings.auditExports());
-        assertTrue(settings.metricsEnabled());
-        assertEquals(60, settings.metricsIntervalSeconds());
-        assertEquals(168, settings.metricsRetentionHours());
         assertTrue(settings.allowElevation());
         assertEquals(120, settings.maxElevationMinutes());
         assertEquals(null, settings.elevationTicketPattern());

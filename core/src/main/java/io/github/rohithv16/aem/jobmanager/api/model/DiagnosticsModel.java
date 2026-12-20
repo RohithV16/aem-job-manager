@@ -11,7 +11,6 @@ import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService;
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetrics;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
@@ -69,15 +68,11 @@ public class DiagnosticsModel {
     private static final String ALLOW = "allow";
     private static final String AUDIT = "audit";
     private static final String ERROR = "error";
-    private static final String METRICS_ENABLED = "metricsEnabled";
-    private static final String METRICS_INTERVAL_SECONDS = "metricsIntervalSeconds";
     private static final String REMOVE = "remove";
     private static final String RESOLVED = "resolved";
     private static final String RETENTION = "retention";
     private static final String SET_PROPERTY = "set_property";
     private static final String SINKS_KEY = "sinks";
-    private static final String SNAPSHOT = "snapshot";
-    private static final String SNAPSHOT_FRESHNESS = "Snapshot freshness";
     private static final String UNKNOWN = "UNKNOWN";
     private static final String UNKNOWN_VALUE = "unknown";
     private static final String WRITE = "write";
@@ -96,9 +91,6 @@ public class DiagnosticsModel {
 
     @OSGiService
     private ResourceResolverFactory resolverFactory;
-
-    @OSGiService
-    private ConsoleMetrics metrics;
 
     @OSGiService
     private ConsoleHealthService health;
@@ -144,7 +136,6 @@ public class DiagnosticsModel {
             body.put("csrf", csrf(checks));
             body.put("jobManager", jobManager(settings, checks));
             body.put("topics", topics(checks));
-            body.put(SNAPSHOT, snapshot(settings, checks));
             body.put(AUDIT, audit(checks, serviceResolvers.get(AUDIT)));
             body.put(SINKS_KEY, sinks == null ? List.of() : sinks.health());
             body.put("health", health.report());
@@ -248,7 +239,7 @@ public class DiagnosticsModel {
                 settings.auditSubservice(), settings.retentionSubservice() };
         String[] expectations = {
                 "no /var access; cannot write the console tree",
-                "reads/writes quarantine, requests, elevation, metrics, instances; no audit access",
+                "reads/writes quarantine, requests, elevation and shared views; no audit access",
                 "appends and reads audit records; cannot delete or modify one",
                 "deletes an expired day bucket; never used to append" };
         boolean allResolved = true;
@@ -314,7 +305,6 @@ public class DiagnosticsModel {
         bounds.put("defaultLimit", settings.defaultLimit());
         bounds.put("maxExportRows", settings.maxExportRows());
         bounds.put("maxElevationMinutes", settings.maxElevationMinutes());
-        bounds.put(METRICS_INTERVAL_SECONDS, settings.metricsIntervalSeconds());
         bounds.put("queueWaitSloMs", settings.queueWaitSloMs());
         body.put("bounds", bounds);
         if (available) {
@@ -356,36 +346,6 @@ public class DiagnosticsModel {
         return body;
     }
 
-    private Map<String, Object> snapshot(JobManagerSettings settings,
-                                         List<Map<String, Object>> checks) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        long lastWrite = metrics.snapshotLastWrite();
-        long lastTick = metrics.samplerLastTick();
-        long now = System.currentTimeMillis();
-        body.put("lastWrite", lastWrite == 0 ? null : lastWrite);
-        body.put("lastTick", lastTick == 0 ? null : lastTick);
-        body.put("ageSeconds", lastWrite == 0 ? null : (now - lastWrite) / 1000L);
-        body.put(METRICS_ENABLED, settings.metricsEnabled());
-        long intervalMs = Math.max(1, settings.metricsIntervalSeconds()) * 1000L;
-        if (!settings.metricsEnabled()) {
-            check(checks, SNAPSHOT, SNAPSHOT_FRESHNESS, UNKNOWN,
-                    "Snapshot persistence is disabled; freshness cannot be judged.", null);
-        } else if (lastWrite == 0) {
-            check(checks, SNAPSHOT, SNAPSHOT_FRESHNESS, UNKNOWN,
-                    "No snapshot has been persisted yet on this instance.",
-                    "Wait one interval (" + settings.metricsIntervalSeconds() + " s) and re-run.");
-        } else if (now - lastWrite > 3 * intervalMs) {
-            check(checks, SNAPSHOT, SNAPSHOT_FRESHNESS, "WARN",
-                    "The last snapshot is " + (now - lastWrite) / 1000L + " s old (interval "
-                            + settings.metricsIntervalSeconds() + " s).",
-                    "Inspect the metrics write WARN and the scheduler.");
-        } else {
-            check(checks, SNAPSHOT, SNAPSHOT_FRESHNESS, "PASS",
-                    "The last snapshot is " + (now - lastWrite) / 1000L + " s old.", null);
-        }
-        return body;
-    }
-
     /**
      * The split proven the only way it can be - as the service user itself.
      *
@@ -402,8 +362,7 @@ public class DiagnosticsModel {
         probe(rows, "read", opened.get("read"), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, "deny" },
-                new String[] { "/conf/aem-job-manager", "read", ALLOW },
-                new String[] { "/var/aem-job-manager/instances", "read", ALLOW }));
+                new String[] { "/conf/aem-job-manager", "read", ALLOW }));
         probe(rows, WRITE, opened.get(WRITE), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { auditYear, ADD_NODE, "deny" },
@@ -484,7 +443,6 @@ public class DiagnosticsModel {
             status = "FAIL";
             detail = "The audit write probe failed: "
                     + (opened == null ? "Unavailable" : opened.error());
-            metrics.increment(ConsoleMetrics.Named.DIAGNOSTICS_PROBE_FAILED);
         } else {
             try {
                 javax.jcr.Session session = service.adaptTo(javax.jcr.Session.class);
@@ -503,12 +461,9 @@ public class DiagnosticsModel {
                         : "The service user cannot add a child node and a property under "
                                 + ReadinessService.AUDIT_PATH + ", so no audit record can be "
                                 + "committed.";
-                metrics.increment(canAdd ? ConsoleMetrics.Named.DIAGNOSTICS_PROBE_OK
-                        : ConsoleMetrics.Named.DIAGNOSTICS_PROBE_FAILED);
             } catch (Exception exception) {
                 status = "FAIL";
                 detail = "The audit write probe failed: " + exception.getClass().getSimpleName();
-                metrics.increment(ConsoleMetrics.Named.DIAGNOSTICS_PROBE_FAILED);
             }
         }
         Map<String, Object> probe = new LinkedHashMap<>();
@@ -532,7 +487,7 @@ public class DiagnosticsModel {
             body.put("sloMs", board.sloMs());
             body.put("queues", board.queues().size());
             body.put("stalled", queues.stalledAny());
-            // Report the snapshot's age rather than hiding it behind a fresh sample.
+            // The board reuses its cached sample until staleAfterMs, then samples again.
             body.put("stale", board.stale());
             body.put("ageMs", board.ageMs() < 0 ? null : board.ageMs());
             body.put("staleAfterMs", board.staleAfterMs());
@@ -549,8 +504,7 @@ public class DiagnosticsModel {
      */
     private static final List<String> EFFECTIVE_KEYS = List.of(
             "readOnlyMode", "allowStop", "allowRetry", "allowRemove", "allowRequeue", "allowRerun",
-            "allowOotbOperations", "requireReason", METRICS_ENABLED,
-            METRICS_INTERVAL_SECONDS, "auditReadOperations", "auditExports",
+            "allowOotbOperations", "requireReason", "auditReadOperations", "auditExports",
             "queueBoardStaleAfterSeconds", "auditSinkTimeoutMs",
             "enableDynamicDiscovery", "defaultScope",
             "environment.configured", "topology.profile", "tier.name", SINKS_KEY);
@@ -565,8 +519,6 @@ public class DiagnosticsModel {
         body.put("allowRerun", settings.allowRerun());
         body.put("allowOotbOperations", settings.allowOotbOperations());
         body.put("requireReason", settings.requireReason());
-        body.put(METRICS_ENABLED, settings.metricsEnabled());
-        body.put(METRICS_INTERVAL_SECONDS, settings.metricsIntervalSeconds());
         body.put("queueBoardStaleAfterSeconds", settings.queueBoardStaleAfterSeconds());
         body.put("auditSinkTimeoutMs", settings.auditSinkTimeoutMs());
         body.put("auditReadOperations", settings.auditReadOperations());
@@ -592,14 +544,10 @@ public class DiagnosticsModel {
         hints.add("Exports are capped at " + settings.maxExportRows() + " rows; a truncated export "
                 + "says so in its headers.");
         hints.add("The queue board samples at most 50 waiting jobs per topic and 16 topics per "
-                + "queue. It is refreshed by the metrics sampler (" + settings.metricsIntervalSeconds()
-                + " s) and served from that snapshot; a snapshot older than "
-                + settings.queueBoardStaleAfterSeconds() + " s is reported as stale with its age, "
-                + "never re-sampled on this request.");
-        hints.add("Metrics history reads at most " + settings.metricsRetentionHours()
-                + " h of interval-bucket nodes under /var/aem-job-manager/metrics.");
-        hints.add("OSGi-configurable tuning keys include maxQueryLimit, maxExportRows, "
-                + "metricsIntervalSeconds and quarantineMaxMegabytes. Values such as defaultLimit, "
+                + "queue. A cached sample is reused for " + settings.queueBoardStaleAfterSeconds()
+                + " s; after that the next board read takes a fresh bounded sample.");
+        hints.add("OSGi-configurable tuning keys include maxQueryLimit, maxExportRows and "
+                + "quarantineMaxMegabytes. Values such as defaultLimit, "
                 + "maxLimit, queryCacheSeconds, maxElevationMinutes, requireReason, " +
                 "queueWaitSloMs and queueBoardStaleAfterSeconds are fixed build defaults, not OSGi "
                 + "settings; see the configuration reference for the full list.");

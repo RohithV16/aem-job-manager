@@ -11,6 +11,7 @@ import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
@@ -26,12 +27,12 @@ import java.util.Map;
  * {@link ApiResources#AUDIT} resource type with the {@code csv} extension, so the JSON read stays on
  * {@link io.github.rohithv16.aem.jobmanager.api.model.AuditModel}.</p>
  */
-@Component(service = Servlet.class, property = {
-        "sling.servlet.resourceTypes=" + ApiResources.AUDIT,
-        "sling.servlet.methods=GET",
-        "sling.servlet.extensions=csv",
-        "sling.servlet.description=AEM Job Manager - audit CSV export"
-})
+@Component(service = Servlet.class,
+        property = "sling.servlet.description=AEM Job Manager - audit CSV export")
+@SlingServletResourceTypes(
+        resourceTypes = ApiResources.AUDIT,
+        methods = "GET",
+        extensions = "csv")
 public class AuditCsvServlet extends ApiServlet {
 
     @Reference

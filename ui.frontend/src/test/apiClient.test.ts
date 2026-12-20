@@ -161,7 +161,7 @@ describe('read requests', () => {
   });
 
   it('sends the scope and topics the statistics endpoint understands', async () => {
-    fetchMock.mockResolvedValueOnce(json({ overall: {}, topics: [], history: [] }));
+    fetchMock.mockResolvedValueOnce(json({ overall: {}, topics: [] }));
     const api = await loadClient();
     await api.fetchStats({ scope: 'ootb', topics: ['com/acme/a'] });
     expect(callUrl(0)).toBe(`${api.resolveApiBase()}/stats.model.json?scope=ootb&topic=com%2Facme%2Fa`);
@@ -285,7 +285,6 @@ describe('write requests', () => {
     const api = await loadClient();
     const writes: Array<[() => Promise<unknown>, string, string, unknown]> = [
       [() => api.redrive('q-1', 'replay'), '/quarantine', 'POST', { id: 'q-1', reason: 'replay' }],
-      [() => api.purgeAudit(), '/audit', 'POST', {}],
       [() => api.grantElevation(30, 'incident', 'INC-1'), '/elevation', 'POST',
         { minutes: 30, reason: 'incident', ticket: 'INC-1' }],
       [() => api.revokeElevation(), '/elevation', 'DELETE', undefined],
@@ -686,7 +685,7 @@ describe('mock mode', () => {
     expect(page.jobs.length).toBeGreaterThan(0);
     expect(page.pagination.returned).toBeLessThanOrEqual(2);
     expect((await api.fetchJob(page.jobs[0].id)).id).toBe(page.jobs[0].id);
-    expect((await api.fetchStats({ scope: 'custom' })).history).toHaveLength(24);
+    expect((await api.fetchStats({ scope: 'custom' })).topics.length).toBeGreaterThan(0);
     expect((await api.fetchAudit({ limit: 1 })).records).toHaveLength(1);
     // One parked record per FAILED fixture.
     expect((await api.fetchQuarantine()).records).toHaveLength(3);
@@ -705,7 +704,6 @@ describe('mock mode', () => {
     expect(action.success).toBe(true);
     expect(action.results[0].outcome).toBe('STOPPED');
     expect((await api.planAction('RETRY', ['job-1'])).dryRun).toBe(true);
-    expect(await api.purgeAudit()).toEqual({ removedBuckets: 0, olderThanDays: 0 });
     expect(await api.revokeElevation()).toEqual({ changed: true });
     expect((await api.grantElevation(10, 'why', 'T-1')).changed).toBe(true);
 

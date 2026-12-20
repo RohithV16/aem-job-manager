@@ -1,38 +1,42 @@
 ---
 title: "Add scheduled work"
-description: "Choose programmatic scheduling, a whiteboard cron task or a repository change listener, and keep it idempotent."
+description: "Choose a Sling JobManager scheduled job or a repository change listener, and keep it idempotent."
 category: "Contributing"
 order: 7
 ---
 # Add scheduled work
 
-Pick the mechanism from the trigger: configuration-driven periods use the programmatic
-`Scheduler`, cron expressions use the whiteboard, and repository state changes use a
+Pick the mechanism from the trigger: cluster-wide cron expressions and configuration-driven scheduled
+jobs use Sling JobManager scheduled jobs, and repository state changes use a
 `ResourceChangeListener`. Database writes stay idempotent because there is no leader election.
 
-Two scheduling mechanisms (programmatic and whiteboard), plus an event-driven listener when
-repository state is the trigger.
+Shipped scheduled work is deliberately small: `AuditRetentionScheduler` + `AuditRetentionJobExecutor` (the
+always-scheduled nightly retention job at `0 30 3 * * ?`) and the opt-in `SuccessDigestScheduler` +
+`SuccessDigestJobExecutor` (a Sling JobManager scheduled job created only when configured). The
+shipped configuration creates zero successful-digest schedules. Do not add a metrics sampler or
+heartbeat task; queue health samples on demand.
 
-**Programmatic, when the period comes from configuration** (`MetricsSamplerTaskImpl`,
-`ElevationExpiryTaskImpl`):
+**Scheduled job through Sling JobManager** (`AuditRetentionScheduler` / `SuccessDigestScheduler`):
 
-```java
-@Component(service = MetricsSamplerTask.class, immediate = true)
-public class MetricsSamplerTaskImpl implements MetricsSamplerTask {
-    @Reference private Scheduler scheduler;
+- A dedicated scheduler component (never `Runnable`) reacts to `@Activate` (and `@Modified` when
+  its schedule is configuration-driven), creating or replacing the scheduled job with
+  `jobManager.createJob(topic).schedule().cron(cron).add()`. Clear stale schedules through
+  `jobManager.getScheduledJobs(topic, ...)` before adding a replacement. On `@Deactivate`, a
+  configuration-driven scheduler clears the schedule only when configuration disables or
+  invalidates it; a fixed always-on schedule stays in Sling's scheduled-job store.
+- `AuditRetentionScheduler` always schedules the fixed nightly cron `0 30 3 * * ?`. The success
+  digest's shipped default creates no schedule: only schedule when the feature switch, a non-blank
+  cron and a valid 6- or 7-field cron expression all agree; an invalid expression fails closed and
+  readiness reports `FAIL`.
+- A separate handler on the same topic runs one pass; it never schedules or reschedules itself.
+  Both `AuditRetentionJobExecutor` and `SuccessDigestJobExecutor` implement `JobExecutor` and run
+  one pass. Repo-owned topics are routed to the dedicated `AEM Job Manager` `ORDERED` queue by
+  `ui.config/…/osgiconfig/config/org.apache.sling.event.jobs.QueueConfiguration~aem-job-manager.cfg.json`.
 
-    @Activate
-    public void activate() {
-        try {
-            scheduler.schedule(this, scheduler.NOW(-1, PERIOD_SECONDS)
-                    .name(JOB_NAME)
-                    .canRunConcurrently(false));
-        } catch (RuntimeException exception) {
-            LOG.warn("Metrics sampler could not be scheduled", exception);
-        }
-    }
-}
-```
+If you need a periodic in-process task whose period comes from configuration, use `Scheduler`
+directly (`scheduler.schedule(this, scheduler.NOW(-1, PERIOD_SECONDS).name(JOB_NAME)
+.canRunConcurrently(false))`). Wrap `@Activate` in `try { … } catch (RuntimeException)` and log, and
+unschedule in `@Deactivate`.
 
 **Event-driven, when the trigger is repository state rather than a period**
 (`QuarantineJobChangeListener`): implement `ResourceChangeListener` and declare the
@@ -46,29 +50,18 @@ Bound the sweep (the listener's is capped per failure state because `JobManager.
 offset query) and check the `@Deactivate` cancellation flag between queue items and before the
 sweep/eviction.
 
-**Whiteboard, when the schedule is a cron expression** (`AuditRetentionTask`):
-
-```java
-@Component(service = Runnable.class, property = {
-        "scheduler.expression=0 30 3 * * ?",
-        // MUST carry the :Boolean type hint: DS otherwise hands the whiteboard a String, which it
-        // rejects and the task is silently never scheduled.
-        "scheduler.concurrent:Boolean=false",
-        "scheduler.runOn=SINGLE",
-        "scheduler.description=AEM Job Manager audit retention"
-})
-public class AuditRetentionTask implements Runnable {
-```
-
-- `@Activate` must never throw and `@Deactivate` must unschedule. A scheduler problem may not take
-  the bundle down: activation is wrapped in `try { … } catch (RuntimeException)` and logs.
-- There is no leader election. The task fires on every pod; correctness comes from making the write
-  idempotent in the **service**, not from a lock in the task. `MetricsServiceImpl.recordIfDue` uses
-  the interval bucket as both the in-JVM compare-and-set key and the repository node name;
-  `QuarantineService.capture()` names the record after the job id, so concurrent pods write one
-  record (and a duplicate create is treated as already captured).
-- The task interface carries the schedule constants and lifecycle so a test can assert both. A task
-  reads settings from `JobManagerSettings` at run time; it does **not** get its own
-  `@ObjectClassDefinition`. The `-Impl` split exists so the logic is constructible in a unit test
-  without OSGi.
-
+- Programmatic components: `@Activate` must never throw, and activation is wrapped in
+  `try { … } catch (RuntimeException)` and logs so a scheduler problem cannot take the bundle down.
+  A fixed always-on scheduled job must keep its cluster-wide schedule across `@Deactivate` so a
+  rolling restart cannot remove it; a configuration-driven scheduler clears the schedule only when
+  configuration disables or invalidates it.
+- There is no leader election. The Sling JobManager scheduled job is cluster-wide, so one scheduled
+  job is dispatched; correctness still comes from making the write idempotent in the **service**, not
+  from a lock in the task. `AuditService.purge(int)` deletes whole day buckets and reports
+  per-bucket failures; `AuditRetentionJobExecutor` also calls `ActionRequestStore.purgeOlderThan` and
+  `ElevationService.expireIfDue()` in isolated sweeps; `QuarantineService.capture()` names the record
+  after the job id, so concurrent pods write one record (and a duplicate create is treated as already
+  captured).
+- The task reads settings from `JobManagerSettings` at run time; it does **not** get its own
+  `@ObjectClassDefinition`. The scheduler/consumer split keeps the logic constructible in a unit
+  test without OSGi.

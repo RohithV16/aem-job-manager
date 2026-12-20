@@ -57,7 +57,7 @@ public interface ElevationService {
 
     /**
      * Expires every lapsed record, so the end of a write window is a fact in the audit trail rather
-     * than something inferred from a timestamp.
+     * than something inferred from a timestamp. Called by the nightly retention task.
      *
      * @return the grants that lapsed in this run, empty when none did
      */

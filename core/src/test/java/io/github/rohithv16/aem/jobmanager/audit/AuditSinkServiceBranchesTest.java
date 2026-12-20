@@ -1,6 +1,5 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
-import io.github.rohithv16.aem.jobmanager.service.ConsoleMetricsImpl;
 
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.junit.jupiter.api.Test;
@@ -110,7 +109,6 @@ class AuditSinkServiceBranchesTest {
         AuditSinkService service = new AuditSinkService();
         inject(service, "sinks", List.of(new CountingSink("logger", true)));
         inject(service, "settings", settings);
-        inject(service, "metrics", new ConsoleMetricsImpl());
 
         assertTrue(service.deliver(record()), "a config read failure must not stop delivery");
         assertTrue(service.jcrEnabled(), "the durable store is the default when config is unreadable");
@@ -201,16 +199,6 @@ class AuditSinkServiceBranchesTest {
     }
 
     @Test
-    void aMissingMetricsStoreDoesNotStopTheFailureFromBeingRecorded() {
-        AuditSinkService service = service(List.of(new FailingSink("webhook")),
-                Set.of("jcr", "webhook"), 250);
-        inject(service, "metrics", null);
-
-        assertFalse(service.deliver(record()));
-        assertNotNull(row(service, "webhook").get("dispatcherLastError"));
-    }
-
-    @Test
     void aConfiguredNullIdIsNotReportedAsAnUnknownSink() {
         java.util.Set<String> configured = new java.util.HashSet<>();
         configured.add(null);
@@ -249,7 +237,6 @@ class AuditSinkServiceBranchesTest {
         AuditSinkService service = new AuditSinkService();
         inject(service, "sinks", sinks);
         inject(service, "settings", settings);
-        inject(service, "metrics", new ConsoleMetricsImpl());
         return service;
     }
 

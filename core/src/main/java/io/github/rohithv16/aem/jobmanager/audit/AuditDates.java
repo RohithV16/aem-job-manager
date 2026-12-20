@@ -7,7 +7,8 @@ import java.time.ZoneId;
  * The calendar the audit trail is bucketed by.
  *
  * <p>Every row is written into a day bucket derived from its creation instant in UTC (the row
- * writer in {@link AuditServiceImpl} does exactly that). Every reader has to agree with it:
+ * writer in {@link io.github.rohithv16.aem.jobmanager.audit.impl.AuditServiceImpl} does exactly
+ * that). Every reader has to agree with it:
  * retention, holds and the default range the UI asks for. When they disagree, a row written at
  * 23:40 UTC lands in one day's bucket while a reader using the pod's local zone looks at the day
  * before it and reports a mismatch that is really a calendar disagreement.</p>

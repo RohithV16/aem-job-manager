@@ -45,10 +45,9 @@ public interface QueueHealthService {
     }
 
     /**
-     * @param stale          P6-03: true when the last sampler snapshot is older than the
-     *                       configured bound. The board is never re-sampled to clear this.
-     * @param ageMs          how old that snapshot is, or -1 when none has been taken.
-     * @param staleAfterMs   the configured bound the age is compared with.
+     * @param stale          true when the returned board is an unfresh or failed sample.
+     * @param ageMs          how old the sample is, or -1 when the pass could not sample.
+     * @param staleAfterMs   the configured reuse bound before {@link #board()} samples again.
      * @param sampleDurationMs how long the last sampling pass took, so the cost is visible.
      */
     public record Board(String generatedAt, String sloState, long sloMs, int sampleLimitPerTopic,
@@ -57,18 +56,8 @@ public interface QueueHealthService {
     }
 
     /**
-     * One sampling pass. Called by the metrics tick only (P6-03); readers never trigger it.
-     */
-    void sample();
-
-    /**
-     * P6-03: the last sampler snapshot, never a new sample.
-     *
-     * <p>Sampling on this thread was the day-one failure: the 10 s cache was shorter than every
-     * caller's poll period, so each Queue/About poll and each Sling health check ran the full
-     * {@code findJobs} loop. The sampler owns sampling now. A snapshot past the configured bound is
-     * reported as {@code stale} with its age, which the UI, diagnostics and both health checks
-     * surface instead of hiding behind a fresh-looking answer.</p>
+     * The queue board. A cached sample is reused while it is younger than
+     * {@code queueBoardStaleAfterSeconds}; otherwise this call takes a fresh bounded sample.
      */
     Board board();
 

@@ -67,8 +67,8 @@ public final class ApiSupport {
     }
 
     /**
-     * Lightweight per-user fixed-window guard for expensive reads (job scans, statistics and
-     * metrics), CSV/attestation exports and writes. The keys are scoped to the console context so
+     * Lightweight per-user fixed-window guard for expensive reads (job scans and statistics),
+     * CSV/attestation exports and writes. The keys are scoped to the console context so
      * a unit test with a fresh context starts clean, and a missing context still shares a guard.
      */
     static void enforceRateLimit(SlingHttpServletRequest request, ConsoleContext context) {

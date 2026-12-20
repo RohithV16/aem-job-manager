@@ -50,19 +50,19 @@ function variantCapabilities() {
   if (role === 'viewer') {
     return {
       role, canView: true, canStop: false, canRetry: false, canRemove: false, canRequeue: false,
-      canViewAudit: false, canPurgeAudit: false, readOnlyMode: true, writable: false,
+      canViewAudit: false, readOnlyMode: true, writable: false,
     };
   }
   if (role === 'operator') {
     return {
       role, canView: true, canStop: true, canRetry: true, canRemove: true, canRequeue: true,
-      canViewAudit: false, canPurgeAudit: false, readOnlyMode: false, writable: true,
+      canViewAudit: false, readOnlyMode: false, writable: true,
     };
   }
   const readOnlyMode = readonly && !elevationGranted;
   return {
     role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
-    canRequeue: true, canViewAudit: true, canPurgeAudit: true,
+    canRequeue: true, canViewAudit: true,
     readOnlyMode, writable: !readOnlyMode,
   };
 }
@@ -140,11 +140,8 @@ function makeJob(index: number, state: JobState, topic: string, label: string): 
       : state === 'SUCCEEDED'
         ? 'Completed successfully.'
         : undefined,
-    // T8.2: the placement facts the ORPHAN pill needs. Two author pods report heartbeats; the
-    // one job marked orphaned below names a third that never registered.
     createdInstance: `author-${(index % 2) + 1}`,
     targetInstance: active ? `author-${(index % 2) + 1}` : null,
-    orphaned: false,
     retryCount,
     numberOfRetries,
     terminal,
@@ -172,13 +169,7 @@ function makeJob(index: number, state: JobState, topic: string, label: string): 
 
 const jobs: Job[] = [
   makeJob(0, 'ACTIVE', topics[0].topic, topics[0].label),
-  // T8.4: one orphaned fixture - an ACTIVE job whose pod recycled mid-deployment.
-  {
-    ...makeJob(1, 'ACTIVE', topics[1].topic, topics[1].label),
-    createdInstance: 'author-9',
-    targetInstance: 'author-9',
-    orphaned: true,
-  },
+  makeJob(1, 'ACTIVE', topics[1].topic, topics[1].label),
   makeJob(2, 'QUEUED', topics[3].topic, topics[3].label),
   makeJob(3, 'FAILED', topics[0].topic, topics[0].label),
   makeJob(4, 'SUCCEEDED', topics[1].topic, topics[1].label),
@@ -206,7 +197,7 @@ export async function mockMeta(): Promise<Meta> {
       maxLimit: 500, maxExportRows: 5000,
       minReasonLength: 3, auditRetentionDays: 90,
     },
-    features: { stop: true, retry: true, remove: true, requeue: true, audit: true, metrics: true, quarantine: true },
+    features: { stop: true, retry: true, remove: true, requeue: true, audit: true, quarantine: true },
     readOnlyMode: variantCapabilities().readOnlyMode,
     elevation: { allowElevation: true, maxMinutes: 120, active: elevationGranted,
       userId: elevationGranted ? variantUser().id : null,
@@ -403,14 +394,6 @@ export async function mockTriggerTemplateByTopic(topic: string) {
 }
 
 export async function mockStats(_params: Pick<JobQueryParams, 'scope' | 'topics'>): Promise<Stats> {
-  const history = Array.from({ length: 24 }, (_, index) => ({
-    t: now - (23 - index) * 60_000,
-    active: 1 + (index % 4),
-    queued: index % 6,
-    failed: index % 5 === 0 ? 2 : 0,
-    finished: 120 + index * 3,
-    processed: 160 + index * 4,
-  }));
   return {
     overall: {
       active: 2,
@@ -426,7 +409,6 @@ export async function mockStats(_params: Pick<JobQueryParams, 'scope' | 'topics'
       { topic: topics[0].topic, label: topics[0].label, finished: 184, failed: 7, averageProcessingTime: 48_000 },
       { topic: topics[1].topic, label: topics[1].label, finished: 92, failed: 2, averageProcessingTime: 31_000 },
     ],
-    history,
     health: { available: true, instanceId: 'local-mock', uptimeMs: 86_400_000 },
     capabilities: variantCapabilities(),
     generatedAt: new Date().toISOString(),
@@ -554,16 +536,15 @@ export async function mockDiagnostics(): Promise<Diagnostics> {
     csrf: { tokenUrl: '/libs/granite/csrf/token.json', enforcedBy: 'Sling POST servlet', probe: 'not exercised (GET must not consume a token)' },
     jobManager: { available: true, bounds: { maxQueryLimit: 1000, maxLimit: 500 } },
     topics: { catalogSize: 6, handlersKnown: true, hiddenTopics: 0 },
-    snapshot: { lastWrite: Date.now() - 30_000, ageSeconds: 30, metricsEnabled: true },
-    audit: { path: '/var/aem-job-manager/audit', probe: { status: 'PASS', residue: false, detail: 'Created, deleted and committed a probe node; no residue.', sandboxed: true } },
+    audit: { path: '/var/aem-job-manager/audit', probe: { status: 'PASS', residue: null, detail: 'The service user holds jcr:addChildNodes and jcr:modifyProperties on the audit path.', sandboxed: false } },
     sinks: [{ id: 'logger', enabled: false }],
-    settings: { readOnlyMode: true, metricsEnabled: true },
-    settingsKeys: ['readOnlyMode', 'metricsEnabled'],
+    settings: { readOnlyMode: true },
+    settingsKeys: ['readOnlyMode'],
     redaction: { applied: true, rule: 'JobMapper.redactText on every emitted string.' },
     queryHints: ['A list request scans at most 1000 jobs per topic.'],
     checks: [
       { id: 'role', label: 'Role resolution', status: 'PASS', detail: "Resolved role 'admin'." },
-      { id: 'auditProbe', label: 'Audit writability', status: 'PASS', detail: 'Probe deleted in the same commit; no residue.' },
+      { id: 'auditProbe', label: 'Audit writability', status: 'PASS', detail: 'The audit service user can add records under the audit path.' },
     ],
   };
 }

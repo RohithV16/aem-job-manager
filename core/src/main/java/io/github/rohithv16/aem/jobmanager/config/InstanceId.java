@@ -8,12 +8,8 @@ import org.osgi.framework.FrameworkUtil;
 /**
  * The single answer to "which instance is this?", shared by every surface that reports it.
  *
- * <p>This question used to be answered in nine places: five Sling Models and servlets built the id
- * themselves, {@code InstanceRegistration}, {@code JobQueryServiceImpl} and {@code MetricsSamplerTask}
- * each had their own copy with a framework-property fallback, and
- * {@code AuditKeyService} and {@code QueueInspector} had a third, shorter variant. They drifted —
- * {@code health} reported the real Sling id while {@code stats} reported {@code "unknown"} for the
- * same instance, because only some copies fell through to the {@code sling.id} framework property.
+ * <p>Surfaces that report the instance id share this one resolver instead of keeping their own
+ * framework-property fallbacks, so {@code meta}, {@code health} and {@code stats} agree.</p>
  *
  * <p>Two outcomes are needed and they are not the same, so both are explicit here:
  * {@link #orNull} for callers that store the value (an audit key seed, a queue owner) and must not

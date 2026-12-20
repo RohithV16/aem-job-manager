@@ -94,7 +94,7 @@ afterAll(() => {
 
 const capabilities: Capabilities = {
   role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true, canRequeue: true,
-  canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+  canViewAudit: true, readOnlyMode: false, writable: true,
 };
 
 function job(index: number, over: Partial<Job> = {}): Job {
@@ -603,42 +603,6 @@ describe('the motion the table may not perform', () => {
   });
 });
 
-describe('the orphan pill (T8.4)', () => {
-  it('marks the one job whose instance is no longer registered, and names it', () => {
-    const orphaned = job(1, {
-      state: 'ACTIVE', terminal: false, orphaned: true,
-      createdInstance: 'author-1', targetInstance: 'author-9',
-    });
-    const healthy = job(2, {
-      state: 'ACTIVE', terminal: false, orphaned: false,
-      createdInstance: 'author-1', targetInstance: 'author-1',
-    });
-    // An older server sends no flag at all: absent is not orphaned.
-    const plain = job(3, { state: 'ACTIVE', terminal: false });
-
-    const { container } = renderTable({ jobs: [orphaned, healthy, plain], available: 3 });
-
-    const pills = screen.getAllByText('ORPHAN');
-    expect(pills).toHaveLength(1);
-    expect(pills[0]).toHaveAttribute('data-pill', 'orphan');
-    expect(pills[0]).toHaveAttribute('title',
-      'Assigned instance author-9 is no longer registered');
-    expect(pills[0].closest('[data-job-id]')).toHaveAttribute('data-job-id', 'job-1');
-    // The healthy row keeps its status pill and nothing else.
-    expect(container.querySelector('[data-job-id="job-2"]')?.textContent).not.toContain('ORPHAN');
-  });
-
-  it('falls back to the creating instance when the job is not pinned', () => {
-    renderTable({
-      jobs: [job(1, { state: 'QUEUED', terminal: false, orphaned: true, targetInstance: null, createdInstance: 'author-7' })],
-      available: 1,
-    });
-
-    expect(screen.getByText('ORPHAN')).toHaveAttribute('title',
-      'Assigned instance author-7 is no longer registered');
-  });
-});
-
 describe('the created column (F6)', () => {
   it('is a default column, mounted straight after the job and in its own track', () => {
     const { container } = renderTable();
@@ -778,24 +742,14 @@ describe('the status notes a keyboard user can reach (F17)', () => {
       .toHaveTextContent('Not processing now: no registered consumer handles this topic');
   });
 
-  it('makes the orphan pill focusable and describes it without a tooltip', () => {
-    const { container } = renderTable({
-      jobs: [job(1, { state: 'ACTIVE', terminal: false, orphaned: true, targetInstance: 'author-9' })],
-    });
-    const pill = container.querySelector('[data-row-index="0"] [data-note="orphan"]') as HTMLElement;
-    expect(pill).toHaveAttribute('tabindex', '0');
-    expect(noteFor(container, pill)).toHaveTextContent('Assigned instance author-9 is no longer registered');
-  });
-
   it('describes every note the cell is carrying in one place', () => {
     const { container } = renderTable({
       jobs: [job(1, {
-        state: 'QUEUED', terminal: false, orphaned: true, targetInstance: 'author-9',
+        state: 'QUEUED', terminal: false,
         queueState: { name: 'payments', suspended: true, noHandler: true } as never,
       })],
     });
     const notes = container.querySelector('[data-row-index="0"] [data-col="status"] .ajm-sr-only');
-    expect(notes?.textContent).toContain('is no longer registered');
     expect(notes?.textContent).toContain('the queue is suspended');
     expect(notes?.textContent).toContain('no registered consumer handles this topic');
   });

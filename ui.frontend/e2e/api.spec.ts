@@ -133,18 +133,6 @@ test.describe('AEM Job Manager API @api', () => {
     expect(diagnostics.instanceId).toBeTruthy();
   });
 
-  test('metrics.model.json carries series and metrics.prom speaks Prometheus text', async ({ request }) => {
-    const metrics = await apiGet<{ series?: unknown[]; generatedAt?: string }>(
-      request, `${API_PATH}/metrics.model.json`);
-    expect(Array.isArray(metrics.series)).toBe(true);
-    expect(metrics.generatedAt).toBeTruthy();
-
-    const prom = await request.get(`${API_PATH}/metrics.prom`);
-    expect(prom.status()).toBe(200);
-    expect(prom.headers()['content-type']).toContain('text/plain');
-    expect(await prom.text()).toContain('aem_jobmanager_info');
-  });
-
   test('views.json answers the shared-views list shape', async ({ request }) => {
     const views = await apiGet<{ views?: Array<{ id?: string; name?: string }> }>(
       request, `${API_PATH}/views.json`);

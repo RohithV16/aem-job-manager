@@ -1,5 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.service.impl.ReadinessServiceImpl;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.jackrabbit.api.security.user.Authorizable;
 import org.apache.jackrabbit.api.security.user.Group;
@@ -81,7 +82,6 @@ class ReadinessServiceReportTest {
         when(resolver.adaptTo(UserManager.class)).thenReturn(userManager);
         when(resolver.adaptTo(Session.class)).thenReturn(session);
         when(resolver.getUserID()).thenReturn("service-user");
-        when(resolver.getResource(ReadinessService.INSTANCES_PATH)).thenReturn(null);
 
         resolverFactory = mock(ResourceResolverFactory.class);
         when(resolverFactory.getServiceResourceResolver(any())).thenReturn(resolver);
@@ -257,7 +257,6 @@ class ReadinessServiceReportTest {
         assertEquals("FAIL", serviceUser.status());
         assertTrue(serviceUser.detail().contains("No service resolver"), serviceUser.detail());
         assertEquals("FAIL", check(report, "audit").status());
-        assertEquals("SKIP", check(report, "versions").status());
     }
 
     @Test
@@ -315,54 +314,6 @@ class ReadinessServiceReportTest {
     }
 
     @Test
-    void versionSkewBetweenRegisteredInstancesIsAWarn() {
-        Resource root = mock(Resource.class);
-        Resource one = instance("1.0.0", "author");
-        Resource two = instance("1.1.0", "publish");
-        when(resolver.getResource(ReadinessService.INSTANCES_PATH)).thenReturn(root);
-        when(root.getChildren()).thenReturn(List.of(one, two));
-
-        ReadinessService.Check versions = check(service.report(null), "versions");
-
-        assertEquals("WARN", versions.status());
-        assertTrue(versions.detail().contains("different bundle versions"), versions.detail());
-    }
-
-    @Test
-    void oneRegisteredVersionIsAPassAndNoneIsASkip() {
-        Resource root = mock(Resource.class);
-        Resource one = instance("1.0.0", null);
-        Resource noVersion = instance(null, "author");
-        when(resolver.getResource(ReadinessService.INSTANCES_PATH)).thenReturn(root);
-        when(root.getChildren()).thenReturn(List.of(one, noVersion));
-
-        ReadinessService.Check versions = check(service.report(null), "versions");
-        assertEquals("PASS", versions.status());
-        assertTrue(versions.detail().contains("1.0.0"), versions.detail());
-
-        when(root.getChildren()).thenReturn(List.of(noVersion));
-        ReadinessService.Check empty = check(service.report(null), "versions");
-        assertEquals("SKIP", empty.status());
-        assertTrue(empty.detail().contains("No instance has registered"), empty.detail());
-    }
-
-    @Test
-    void staleInstanceHeartbeatsAreIgnoredByTheVersionSkewCheck() {
-        Resource root = mock(Resource.class);
-        Resource live = instance("1.0.0", "author");
-        Resource stale = instance("0.9.0", "publish",
-                System.currentTimeMillis() - 2 * ReadinessService.ORPHAN_WINDOW_MS);
-        when(resolver.getResource(ReadinessService.INSTANCES_PATH)).thenReturn(root);
-        when(root.getChildren()).thenReturn(List.of(live, stale));
-
-        ReadinessService.Check versions = check(service.report(null), "versions");
-
-        assertEquals("PASS", versions.status(), "an old heartbeat must not create false skew");
-        assertTrue(versions.detail().contains("1.0.0"), versions.detail());
-        assertFalse(versions.detail().contains("0.9.0"), versions.detail());
-    }
-
-    @Test
     void aPrefixThatMatchesNoKnownTopicIsAWarnAndAFullMatchIsAPass() {
         when(catalog.allCustomTopics()).thenReturn(List.of("com/other/import"));
 
@@ -410,11 +361,6 @@ class ReadinessServiceReportTest {
         assertTrue(report.warn() > 0);
         assertEquals(report.fail() == 0, report.healthy());
         assertTrue(report.checks().size() > 5);
-    }
-
-    @Test
-    void theBundleVersionFallsBackToUnknownOutsideOsgi() {
-        assertEquals("unknown", service.version());
     }
 
     @Test

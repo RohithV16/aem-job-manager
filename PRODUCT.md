@@ -52,9 +52,9 @@ Confirmed capabilities that the site should surface truthfully:
 - **Failure triage**: event-driven quarantine capture, Parked view, redrive and redact actions, quarantine reads audited.
 - **Audit and compliance**: write-ahead append-only JCR audit store, `INTENT`/`OK`/`FORBIDDEN` records, NDJSON logger sink for SIEM forwarding, daily retention task, audit CSV, property redaction, actor/role/impersonation attribution, request correlation id.
 - **Access control**: viewer/operator/administrator roles from configured groups, topic-scoped operator permissions, read-only default, out-of-the-box topic protection, CSRF and request guards, per-user break-glass elevation with reason/ticket/expiry, impersonated sessions always read-only, four split service users proven by diagnostics.
-- **Operations**: readiness doctor and Sling health check, metrics sampling and Prometheus endpoint, queue health/wait SLO/drain ETA, diagnostics probes, request/elevation/quarantine stores, freeze and uninstall procedures, ownership profiles, exception statistics.
+- **Operations**: readiness doctor, on-demand queue health/wait SLO/drain ETA, diagnostics probes, request/elevation/quarantine stores, freeze and uninstall procedures, ownership profiles, exception statistics.
 - **Notifications**: one outbound pipeline with three classes — immediate failures (redacted `.txt` attachment by email, bounded inline excerpt in chat), immediate write operations, and cron-batched success digest; Slack, Teams, and email transports; caps and refusal codes.
-- **Developer surface**: 16 HTTP API resource types under the dashboard API tree (split into generated endpoint pages), exported `core` packages, supported API is effectively `PhaseLog`, `library-consumers` guide, extension recipes, test layers and gates.
+- **Developer surface**: 15 HTTP API resource types under the dashboard API tree (split into generated endpoint pages), exported `core` packages, supported API is effectively `PhaseLog`, `library-consumers` guide, extension recipes, test layers and gates.
 - **Documentation set**: 20 Markdown guides across Start here, Configuration and operations, Architecture and security, Reference, and Contributing; 5 drawio/PNG/SVG architecture diagrams; inline Mermaid figures; brand assets and console screenshots.
 - **Current release context**: README references version `1.1.0`; the repository version is `1.1.1-SNAPSHOT`. The site must not present unreleased features as shipped unless the content is updated.
 
@@ -81,7 +81,7 @@ Constraints:
 - `docs/getting-started/install.md`, `configuration.md`, `development.md` — setup, every OSGi key, toolchain.
 - `docs/architecture/architecture.md`, `modules.md`, `frontend.md`, `phase-log-format.md` — system shape, request lifecycle, packages, UI state, phase log API.
 - `docs/security/access-control.md`, `topic-scoped-permissions.md`, `break-glass-elevation.md`, `audit-trail.md`, `property-redaction.md` — roles, groups, service users, topic scope, elevation, audit store, SIEM sink, redaction.
-- `docs/operations/operations.md`, `notifications.md` — readiness, topology, scheduling, metrics, health, logs, performance, freeze, uninstall, notification pipeline.
+- `docs/operations/operations.md`, `notifications.md` — readiness, topology, scheduling, health, logs, performance, freeze, uninstall, notification pipeline.
 - `docs/reference/api.md`, `library-consumers.md` — every endpoint and exported API contract.
 - `docs/contributing/extending.md` and its recipe/reference pages, `testing.md`, `release.md`, `release-reference.md`, `roadmap.md` — extension recipes, shared guardrails, test layers, release runbook and reference, backlog.
 - `docs/dispatcher/README.md` and `docs/dispatcher/ajm_filters.any` — dispatcher deny fragment and verification.

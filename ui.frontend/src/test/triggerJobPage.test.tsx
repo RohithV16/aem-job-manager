@@ -13,7 +13,7 @@ import {
 
 const adminCaps = {
   role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
-  canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+  canRequeue: true, canViewAudit: true, readOnlyMode: false, writable: true,
 };
 
 function meta(over: Partial<Meta> = {}): Meta {

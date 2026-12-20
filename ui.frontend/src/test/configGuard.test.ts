@@ -215,7 +215,7 @@ describe('repoinit ACLs', () => {
     ).toBeGreaterThan(0);
   });
 
-  it.each(['audit', 'requests', 'elevation', 'metrics'])(
+  it.each(['audit', 'requests', 'elevation'])(
     'denies the read service user read+write on /var/aem-job-manager/%s',
     (segment) => {
       const path = `/var/aem-job-manager/${segment}`;
@@ -248,11 +248,9 @@ describe('repoinit ACLs', () => {
     const required = [
       '/var/aem-job-manager',
       '/var/aem-job-manager/audit',
-      '/var/aem-job-manager/metrics',
       '/var/aem-job-manager/requests',
       '/var/aem-job-manager/elevation',
       '/var/aem-job-manager/quarantine',
-      '/var/aem-job-manager/instances',
       '/conf/aem-job-manager',
       '/conf/aem-job-manager/ownership',
       '/conf/aem-job-manager/views',

@@ -71,7 +71,7 @@ public class HealthModel {
     @OSGiService
     private DeploymentProfileService deployment;
 
-    /** The console's own checks, the same report the two Sling health checks emit. */
+    /** The console's own checks, exposed through {@code /api/health.model.json}. */
     @OSGiService
     private io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService consoleHealth;
 
@@ -124,7 +124,7 @@ public class HealthModel {
             body.put("tier", topology.tier());
             // The doctor's rows, in the same shape the About panel renders.
             body.put("readiness", readiness.report(request.getResourceResolver()));
-            // The console's own health, tagged so it can be told apart from the platform's.
+            // The console's own health report, with rows scoped console or platform.
             Map<String, Object> console = new LinkedHashMap<>();
             console.put(STATUS_KEY, report.status());
             console.put("fail", report.fail());
@@ -132,9 +132,6 @@ public class HealthModel {
             console.put("unknown", report.unknown());
             console.put("generatedAt", report.generatedAt());
             console.put("rows", report.rows());
-            console.put("tags", java.util.List.of(
-                    io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService.CONSOLE_TAG,
-                    io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService.PLATFORM_TAG));
             body.put("console", console);
             data = body;
         } catch (ApiException exception) {

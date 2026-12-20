@@ -24,11 +24,11 @@ import {
 // module is imported dynamically.
 vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/apps/content/jcr:content/api' }));
 
-import { downloadCsv, fetchAudit, fetchDiagnostics, fetchHealth, fetchQueue, purgeAudit } from '../api/client';
+import { downloadCsv, fetchAudit, fetchDiagnostics, fetchHealth, fetchQueue } from '../api/client';
 
 const capabilities = {
   role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
-  canRequeue: true, canViewAudit: true, canPurgeAudit: true, readOnlyMode: false, writable: true,
+  canRequeue: true, canViewAudit: true, readOnlyMode: false, writable: true,
 };
 
 function meta(over: Partial<Meta> = {}): Meta {
@@ -56,9 +56,8 @@ const readiness: ReadinessReport = {
 
 const consoleHealth: ConsoleHealth = {
   status: 'FAIL', fail: 1, warn: 0, unknown: 1, generatedAt: '2026-12-11T09:00:00Z',
-  tags: ['aem-job-manager-console'],
   rows: [
-    { id: 'audit', label: 'Audit writes', status: 'PASS', detail: 'Last write 3 s ago.', scope: 'console' },
+    { id: 'sinks', label: 'Audit sinks', status: 'PASS', detail: 'JCR store enabled.', scope: 'console' },
     { id: 'sling', label: 'Sling binding', status: 'FAIL', detail: 'JobManager absent.', fix: 'Install the bundle.', scope: 'platform' },
   ],
 };
@@ -91,8 +90,7 @@ const diagnostics: Diagnostics = {
   csrf: { tokenUrl: '/libs/granite/csrf/token.json', enforcedBy: 'granite', probe: 'ok' },
   jobManager: { available: true },
   topics: { catalogSize: 12, handlersKnown: true },
-  snapshot: { lastWrite: 1, ageSeconds: 60, metricsEnabled: true },
-  audit: { path: '/var/audit', probe: { status: 'PASS', residue: false, detail: 'clean', sandboxed: true } },
+  audit: { path: '/var/audit', probe: { status: 'PASS', residue: null, detail: 'clean', sandboxed: false } },
   sinks: [],
   settings: {},
   settingsKeys: ['groups.viewers', 'groups.admins'],
@@ -139,7 +137,6 @@ beforeEach(() => {
   vi.mocked(fetchQueue).mockResolvedValue(board);
   vi.mocked(fetchDiagnostics).mockResolvedValue(diagnostics);
   vi.mocked(fetchAudit).mockResolvedValue(auditPage);
-  vi.mocked(purgeAudit).mockResolvedValue({ removedBuckets: 3, olderThanDays: 90 });
 });
 
 afterEach(() => client.clear());
@@ -192,13 +189,12 @@ describe('About: a fully reported instance', () => {
     expect(doctor.closest('li')).toHaveTextContent('Fix: Add the group to adminGroups.');
     expect(screen.getAllByText('WARN').length).toBeGreaterThan(0);
 
-    // Console health: both rows, the platform row's fix and scope, the tag list and the tally.
+    // Console health: both rows, the platform row's fix and scope, and the tally.
     const sling = await screen.findByText('Sling binding');
     expect(sling.closest('li')).toHaveAttribute('data-console-row', 'FAIL');
     expect(sling.closest('li')).toHaveTextContent('Fix: Install the bundle.');
     expect(sling.closest('li')).toHaveTextContent('(platform)');
     expect(screen.getByText(/1 fail · 0 warn · 1 unknown/)).toBeInTheDocument();
-    expect(screen.getByText('aem-job-manager-console')).toBeInTheDocument();
 
     // Queue board: the stalled row names its reason, the capped ETA is not a plain duration.
     const payments = await screen.findByText('payments');
@@ -232,7 +228,7 @@ describe('About: a fully reported instance', () => {
     const mapping = await screen.findByText('Service mapping');
     expect(mapping.closest('li')).toHaveTextContent('Fix: Map a subservice.');
     expect(screen.getByText(/unresolved \(aem-job-manager\)/)).toBeInTheDocument();
-    expect(screen.getByText(/PASS · residue false/)).toBeInTheDocument();
+    expect(screen.getByText(/PASS · residue null/)).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('groups.viewers, groups.admins')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
@@ -271,12 +267,11 @@ describe('About: an instance that reports nothing yet', () => {
   it('reports a console health report it could not decide as neutral', async () => {
     vi.mocked(fetchHealth).mockResolvedValue({
       ...health,
-      console: { ...consoleHealth, status: 'UNKNOWN', rows: [], tags: [] },
+      console: { ...consoleHealth, status: 'UNKNOWN', rows: [] },
       readiness: { ...readiness, status: 'PASS', warn: 0, checks: [] },
     });
     renderAbout();
-    const panel = await screen.findByText(/aem-job-manager-console, aem-job-manager-platform/);
-    expect(panel).toBeInTheDocument();
+    expect(await screen.findByText('Console health')).toBeInTheDocument();
     expect(await screen.findByText('UNKNOWN')).toBeInTheDocument();
     // The doctor answered PASS, so the readiness pill is green, not "CHECKING".
     expect(await screen.findByText('PASS')).toBeInTheDocument();
@@ -431,74 +426,17 @@ describe('Audit: the trail itself', () => {
     }));
   });
 
-  it('cancels a retention purge without reporting success', async () => {
-    renderAudit();
-    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole('button', { name: /Purge retention/ }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  });
-
-  it('refreshes on demand and reports a failed read', async () => {
+  it('refreshes on demand, reports a failed read, and offers no manual purge', async () => {
     vi.mocked(fetchAudit).mockResolvedValue(auditPage);
     renderAudit();
     await screen.findByText('2 of 2 records');
+    expect(screen.queryByRole('button', { name: /Purge retention/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
     await waitFor(() => expect(fetchAudit).toHaveBeenCalledTimes(2));
 
     vi.mocked(fetchAudit).mockRejectedValue(new Error('The audit index is unavailable.'));
     fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The audit index is unavailable.');
-  });
-
-  it('purges retention from the confirm dialog and reports what was removed', async () => {
-    renderAudit();
-    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
-
-    fireEvent.click(screen.getByRole('button', { name: /Purge retention/ }));
-    const dialog = await screen.findByRole('dialog');
-    // No reason is asked for: a retention purge is a scheduled housekeeping action.
-    expect(within(dialog).queryByLabelText('Reason')).toBeNull();
-    // The dialog states the server's retention, not a hardcoded number.
-    expect(within(dialog).getByText(/90 days/)).toBeInTheDocument();
-
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Purge' }));
-    await waitFor(() => expect(notified).toContainEqual({
-      tone: 'success', title: 'Audit retention applied',
-      detail: '3 day buckets older than 90 days removed.',
-    }));
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it('hides the purge control when the role or console cannot purge', async () => {
-    const { unmount } = renderAudit(meta({
-      capabilities: { ...capabilities, canPurgeAudit: false },
-    }));
-    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: /Purge retention/ })).toBeNull();
-    unmount();
-
-    renderAudit(meta({
-      capabilities: { ...capabilities, writable: false, readOnlyMode: true },
-    }));
-    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: /Purge retention/ })).toBeNull();
-  });
-
-  it('reports a refused purge and keeps the dialog open', async () => {
-    vi.mocked(purgeAudit).mockRejectedValue(new Error('Purge is disabled here.'));
-    renderAudit();
-    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
-
-    fireEvent.click(screen.getByRole('button', { name: /Purge retention/ }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Purge' }));
-
-    await waitFor(() => expect(notified).toContainEqual({
-      tone: 'error', title: 'Purge failed', detail: 'Purge is disabled here.',
-    }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 });
 

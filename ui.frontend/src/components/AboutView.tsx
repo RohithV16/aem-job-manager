@@ -64,8 +64,8 @@ function ReadinessSection({
         <p className="ajm-muted">The readiness doctor has not answered yet.</p>
       )}
       <p className="ajm-muted">
-        The same checks run as the <code>AEM Job Manager readiness</code> Sling health check, so a broken
-        group name or an unwritable audit path is a named FAIL row here instead of a 403 on the first write.
+        A broken group name or an unwritable audit path is a named FAIL row here instead of a 403 on
+        the first write.
       </p>
     </section>
   );
@@ -87,7 +87,6 @@ function ConsoleHealthSection({
           </dd>
         </div>
         <div><dt>Checks</dt><dd>{consoleHealth ? `${consoleHealth.fail} fail · ${consoleHealth.warn} warn · ${consoleHealth.unknown} unknown` : '—'}</dd></div>
-        <div><dt>Health-check tags</dt><dd className="ajm-mono">{consoleHealth?.tags?.join(', ') ?? 'aem-job-manager-console, aem-job-manager-platform'}</dd></div>
       </dl>
       {consoleHealth ? (
         <ul className="ajm-api-list ajm-readiness">
@@ -105,11 +104,9 @@ function ConsoleHealthSection({
         </ul>
       ) : <p className="ajm-muted">The console health report has not answered yet.</p>}
       <p className="ajm-muted">
-        These are the same rows the <code>AEM Job Manager console</code> and{' '}
-        <code>AEM Job Manager platform</code> Sling health checks emit. <code>UNKNOWN</code> means the
-        check could not decide, so it is reported as WARN to the platform and never as OK. Console rows
-        can turn the check CRITICAL; queue and readiness rows can only warn, so a slow AEM is never
-        mistaken for a broken console.
+        <code>UNKNOWN</code> means a check could not decide, so the endpoint reports it as degraded
+        rather than healthy. Queue and readiness rows describe AEM&apos;s platform; console rows describe
+        this bundle and its audit sinks.
       </p>
     </section>
   );
@@ -380,7 +377,7 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
             <li><code>GET …/jcr:content/api/list.csv</code><span>the same view with owner, site and environment columns</span></li>
             <li><code>GET …/jcr:content/api/detail.model.json?id=</code><span>detail, phases, log, properties (Sling Models exporter)</span></li>
             <li><code>POST …/jcr:content/api/action</code><span>stop · retry · requeue · remove</span></li>
-            <li><code>GET …/jcr:content/api/stats.model.json</code><span>overall, per-topic, trend history</span></li>
+            <li><code>GET …/jcr:content/api/stats.model.json</code><span>overall counters and per-topic statistics</span></li>
             <li><code>GET …/jcr:content/api/audit.model.json</code><span>audit trail (CSV at <code>audit.csv</code>)</span></li>
             <li><code>GET …/jcr:content/api/health.model.json</code><span>readiness, deployment profile and bundle version</span></li>
           </ul>

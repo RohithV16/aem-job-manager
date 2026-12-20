@@ -11,8 +11,7 @@ const caps = (over: Partial<Capabilities> = {}): Capabilities => {
     canRemove: true,
     canRequeue: true,
     canViewAudit: true,
-    canPurgeAudit: true,
-    readOnlyMode: false,
+        readOnlyMode: false,
     writable: true,
     ...over,
   };

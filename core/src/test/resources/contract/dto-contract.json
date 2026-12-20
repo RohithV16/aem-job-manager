@@ -58,8 +58,7 @@
         "requeuedAs",
         "site",
         "owner",
-        "slaBreached",
-        "orphaned"
+        "slaBreached"
       ]
     },
     {
@@ -117,7 +116,6 @@
         "canRemove",
         "canRequeue",
         "canViewAudit",
-        "canPurgeAudit",
         "readOnlyMode",
         "writable",
         "topicPrefixes"
@@ -167,7 +165,6 @@
       "fields": [
         "overall",
         "topics",
-        "history",
         "health",
         "capabilities",
         "generatedAt"

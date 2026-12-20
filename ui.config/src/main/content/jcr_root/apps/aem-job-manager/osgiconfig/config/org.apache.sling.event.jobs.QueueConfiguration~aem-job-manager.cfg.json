@@ -1,0 +1,13 @@
+{
+  "queue.name": "AEM Job Manager",
+  "queue.type": "ORDERED",
+  "queue.topics": [
+    "io/github/rohithv16/aem/jobmanager/*"
+  ],
+  "queue.maxparallel": 1,
+  "queue.retries": 3,
+  "queue.retrydelay": 60000,
+  "queue.priority": "NORM",
+  "queue.keepJobs": false,
+  "service.ranking:Integer": 10
+}

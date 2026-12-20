@@ -19,8 +19,8 @@ import java.io.IOException;
  * {@link io.github.rohithv16.aem.jobmanager.api.model.StatsModel},
  * {@link io.github.rohithv16.aem.jobmanager.api.model.AuditModel},
  * {@link io.github.rohithv16.aem.jobmanager.api.model.HealthModel}). Write endpoints and the CSV,
- * Prometheus, attestation, quarantine, views and trigger servlets are bound with
- * {@code sling.servlet.resourceTypes} so no path-based servlet remains in the bundle.</p>
+ * attestation, quarantine, views and trigger servlets are bound with
+ * {@code @SlingServletResourceTypes} so no path-based servlet remains in the bundle.</p>
  *
  * <p>Dependencies arrive through {@link ConsoleContext}; OSGi DS does not inject references declared
  * on a non-component superclass.</p>

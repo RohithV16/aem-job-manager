@@ -1,0 +1,183 @@
+package io.github.rohithv16.aem.jobmanager.audit;
+
+import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.security.ElevationService;
+import io.github.rohithv16.aem.jobmanager.service.ActionRequestStore;
+import org.apache.sling.event.jobs.Job;
+import org.apache.sling.event.jobs.consumer.JobExecutionResult;
+import org.apache.sling.event.jobs.consumer.JobExecutionContext;
+import org.apache.sling.event.jobs.consumer.JobExecutor;
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Nightly retention: the only scheduled job that purges audit evidence, and the one place that
+ * sweeps expired console idempotency records and lapsed elevation windows. The schedule is owned
+ * by {@link AuditRetentionScheduler}; this executor only runs one retention pass when Sling
+ * dispatches the job.
+ *
+ * <p>Every day bucket older than {@code auditRetentionDays} is deleted by
+ * {@link AuditService#purge(int)}. Request cleanup and elevation expiry are isolated: an audit
+ * failure never skips either one, and a failure in one store never skips the others.</p>
+ */
+@Component(service = JobExecutor.class, immediate = true,
+        property = { JobExecutor.PROPERTY_TOPICS + "=" + AuditRetentionJobExecutor.JOB_TOPIC })
+public class AuditRetentionJobExecutor implements JobExecutor {
+
+    /** OSGi EventAdmin topic syntax: slash-separated segments, never dots. */
+    public static final String JOB_TOPIC = "io/github/rohithv16/aem/jobmanager/audit-retention";
+
+    private static final Logger LOG = LoggerFactory.getLogger(AuditRetentionJobExecutor.class);
+
+    @Reference
+    private AuditService auditService;
+
+    @Reference
+    private ActionRequestStore requestStore;
+
+    @Reference
+    private ElevationService elevation;
+
+    @Reference
+    private JobManagerSettings settings;
+
+    @Override
+    public JobExecutionResult process(Job job, JobExecutionContext context) {
+        try {
+            purgeAudit();
+            purgeRequests();
+            expireElevations();
+            return context.result().succeeded();
+        } catch (RuntimeException exception) {
+            LOG.warn("Audit retention job failed", exception);
+            return context.result().failed();
+        }
+    }
+
+    private void purgeAudit() {
+        int days;
+        try {
+            days = settings.auditRetentionDays();
+        } catch (RuntimeException exception) {
+            LOG.warn("Audit retention skipped: settings could not be read", exception);
+            return;
+        }
+        // Write-ahead fail-closed: if the INTENT row cannot be durably recorded, do not purge
+        // evidence. This matches the INTENT-first rule every other destructive write follows.
+        boolean intent = recordPurge("INTENT",
+                "Audit retention requested for buckets older than " + days + " day(s).",
+                days, 0, 0L, 0);
+        if (!intent) {
+            LOG.warn("Audit retention skipped because the PURGE INTENT audit record could not be written");
+            return;
+        }
+        try {
+            JobDtos.PurgeOutcome outcome = auditService.purge(days);
+            LOG.info("Audit retention complete: {} day bucket(s), {} record(s) removed; {} bucket(s) "
+                            + "failed", outcome.buckets(), outcome.records(), outcome.failed());
+            recordPurge(outcome.failed() > 0 ? "PARTIAL" : "OK",
+                    "Audit retention purged " + outcome.buckets() + " bucket(s) / "
+                            + outcome.records() + " record(s) older than " + days + " day(s); "
+                            + outcome.failed() + " bucket(s) failed.",
+                    days, outcome.buckets(), outcome.records(), outcome.failed());
+        } catch (RuntimeException exception) {
+            LOG.warn("Audit retention failed", exception);
+            recordPurge("ERROR", "Audit retention failed: " + exception.getMessage(), days, 0, 0L, 0);
+        }
+    }
+
+    private void purgeRequests() {
+        int requestHours;
+        try {
+            requestHours = settings.requestRetentionHours();
+        } catch (RuntimeException exception) {
+            LOG.warn("Request retention skipped: settings could not be read", exception);
+            return;
+        }
+        long started = System.currentTimeMillis();
+        try {
+            long maxAgeMillis = requestHours * 3_600_000L;
+            int removed = requestStore.purgeOlderThan(maxAgeMillis);
+            if (removed > 0) {
+                LOG.info("Idempotency retention removed {} record(s) older than {} hour(s)",
+                        removed, requestHours);
+                auditRequestOutcome("OK", "Removed " + removed + " idempotency record(s) older than "
+                        + requestHours + " hour(s).", requestHours, removed, started);
+            }
+        } catch (RuntimeException exception) {
+            LOG.warn("Idempotency retention failed", exception);
+            auditRequestOutcome("ERROR", "Idempotency retention failed: "
+                    + exception.getClass().getSimpleName(), requestHours, 0, started);
+        }
+    }
+
+    private void expireElevations() {
+        java.util.List<ElevationService.State> lapsed;
+        try {
+            lapsed = elevation.expireIfDue();
+        } catch (RuntimeException exception) {
+            LOG.warn("Elevation expiry run failed", exception);
+            return;
+        }
+        if (lapsed == null || lapsed.isEmpty()) {
+            return;
+        }
+        for (ElevationService.State state : lapsed) {
+            if (state == null) {
+                continue;
+            }
+            try {
+                LOG.info("Write mode elevation for {} lapsed at {}", state.userId(), state.expiresAt());
+                // One row per holder: the audit trail names who lost the window, not "someone did".
+                // A false return is as much a lost audit row as an exception, so both are logged and
+                // isolated per holder so one failure cannot suppress the remaining rows.
+                boolean recorded = auditService.append(new AuditEvent("ELEVATION", state.userId(),
+                        "system", null, null, "EXPIRED",
+                        "Write mode elevation lapsed at " + state.expiresAt() + ".", null, null, 0,
+                        java.util.Map.of(), System.currentTimeMillis()));
+                if (!recorded) {
+                    LOG.warn("Unable to audit the expired write mode elevation for {}", state.userId());
+                }
+            } catch (RuntimeException exception) {
+                LOG.warn("Unable to audit the expired write mode elevation for {}", state.userId(),
+                        exception);
+            }
+        }
+    }
+
+    private boolean recordPurge(String outcome, String message, int days, int buckets, long records,
+                                int failed) {
+        try {
+            java.util.Map<String, String> metadata = new java.util.LinkedHashMap<>();
+            metadata.put("days", Integer.toString(days));
+            metadata.put("buckets", Integer.toString(buckets));
+            metadata.put("records", Long.toString(records));
+            metadata.put("failed", Integer.toString(failed));
+            return auditService.append(new AuditEvent("PURGE", "retention-task", "system", null, null,
+                    outcome, message, null, null, 0L, metadata, System.currentTimeMillis()));
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to record the retention PURGE audit event", exception);
+            return false;
+        }
+    }
+
+    private void auditRequestOutcome(String outcome, String message, int requestHours, int removed,
+                                     long started) {
+        if (auditService == null) {
+            return;
+        }
+        try {
+            java.util.Map<String, String> metadata = new java.util.LinkedHashMap<>();
+            metadata.put("requestRetentionHours", Integer.toString(requestHours));
+            metadata.put("removed", Integer.toString(removed));
+            auditService.append(new AuditEvent("RETENTION", "retention-task", "system", null, null,
+                    outcome, message, null, null, System.currentTimeMillis() - started, metadata,
+                    System.currentTimeMillis()));
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to write retention outcome audit record", exception);
+        }
+    }
+}

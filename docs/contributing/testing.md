@@ -76,8 +76,11 @@ the one value that would be wrong if the model mis-derived it. `ReadModelsAemCon
 
 Sling's own `ServletResolver` is part of the engine, which AemContext + Sling Mocks do not run. The
 harness `core/src/test/java/io/github/rohithv16/aem/jobmanager/api/ServletHarness.java` resolves a
-servlet the way Sling wires it — from the OSGi registry, by `sling.servlet.resourceTypes`, filtered on
-`sling.servlet.methods` and `sling.servlet.extensions`.
+servlet the way Sling wires it — from the OSGi registry, by the generated `sling.servlet.resourceTypes`
+property, filtered on `sling.servlet.methods` and `sling.servlet.extensions`.
+`@SlingServletResourceTypes` and `@SlingServletFilter` are the Apache Sling R6 annotations that
+generate those properties; raw `sling.servlet.*` / `sling.filter.*` registration properties are not
+used.
 
 * `resolve` returns `null` when nothing matches and throws `IllegalStateException` when more than one
   servlet claims the same type+method+extension; it also applies Sling's rule that a servlet
@@ -86,22 +89,22 @@ servlet the way Sling wires it — from the OSGi registry, by `sling.servlet.res
   `getUserID()` = `"admin"` and `getResource()`/`getRequestPathInfo()`/`getMethod()`, then calls
   `servlet.service(request, response)`.
 
-Register the servlet as an OSGi service with its `@Component` properties and inject its `@Reference`
-fields (`context.registerInjectActivateService`). Goldens live in `core/src/test/resources/golden/`:
-`queue.csv` is compared as text and `queue-error-403.json` with `JSONAssert ...
-JSONCompareMode.NON_EXTENSIBLE`, so an added field in the error envelope is a deliberate contract
-change rather than a silent one.
+Register the servlet as an OSGi service with its `@Component` + `@SlingServletResourceTypes`
+annotations and inject its `@Reference` fields (`context.registerInjectActivateService`). Goldens live
+in `core/src/test/resources/golden/`: `queue.csv` is compared as text and `queue-error-403.json` with
+`JSONAssert ... JSONCompareMode.NON_EXTENSIBLE`, so an added field in the error envelope is a
+deliberate contract change rather than a silent one.
 
 A servlet registered under `sling.servlet.paths`, or not matching the requested resource type, simply
-does not resolve here. `ArchitectureRulesTest` forbids path-bound servlets and servlets without
-`sling.servlet.resourceTypes` at the source level, so the harness and architecture test cover the two
-halves of the same rule.
+does not resolve here. `ArchitectureRulesTest` forbids path-bound servlets and requires every
+concrete servlet/filter to use `@SlingServletResourceTypes` / `@SlingServletFilter` at the source
+level, so the harness and architecture test cover the two halves of the same rule.
 
 ### Cross-cutting guards
 
 | Class | What it locks down |
 | --- | --- |
-| `ArchitectureRulesTest` | Reads sources, not class files. Five rules: no `sling.servlet.paths` / `@SlingServletPaths`; every concrete servlet declares `sling.servlet.resourceTypes`; `sling.servlet.methods` is one property per verb (never comma-joined); `model`/`config`/`util` never touch a `ResourceResolver`; no new edge between the frozen layers (`api`, `audit`, `config`, `security`, `service`, `util`) beyond `ALLOWED_LAYER_DEPENDENCIES`, and a stale allowlist entry fails too |
+| `ArchitectureRulesTest` | Reads sources, not class files. Six rules: no `sling.servlet.paths` / `@SlingServletPaths`; every concrete servlet/filter uses `@SlingServletResourceTypes` / `@SlingServletFilter` (no raw `sling.servlet.*` / `sling.filter.*` registration properties); `methods` is one array entry per verb (never comma-joined); `JOB_TOPIC` constants use slash-separated OSGi EventAdmin topic syntax (no dots); `model`/`config`/`util` never touch a `ResourceResolver`; no new edge between the frozen layers (`api`, `audit`, `config`, `security`, `service`, `util`) beyond `ALLOWED_LAYER_DEPENDENCIES`, and a stale allowlist entry fails too |
 | `DeterminismTest` | The test JVM is UTC and `Locale.US`, so a date assertion cannot pass on one workstation and fail on another |
 | `DtoContractTest` | The Java side of the DTO contract (below) |
 | `QuarantineMechanismTest` | The quarantine mechanism itself, and the template for tagging a flaky test |
