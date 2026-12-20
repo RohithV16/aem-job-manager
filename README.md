@@ -85,7 +85,9 @@ SIEM.
 ## Add it as a Maven dependency
 
 Maven Central carries the installable **`all`** package (core bundle, UI apps and author
-configuration). Depend on it with `<type>zip</type>`:
+configuration). Browse the artifact on [Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager)
+or [Maven Central](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all).
+Depend on it with `<type>zip</type>`:
 
 ```xml
 <dependency>

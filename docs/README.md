@@ -54,7 +54,8 @@ safety in [configuration](./getting-started/configuration.md).
 - [api.md](./reference/api.md) — every endpoint: parameters, status codes, error codes, paging
   cursors and the `allowedActions` contract.
 - [library-consumers.md](./reference/library-consumers.md) — how another bundle depends on
-  `io.github.rohithv16:aem-job-manager.core` from Maven Central and uses the exported API.
+  `io.github.rohithv16:aem-job-manager.core` from Maven Central and uses the exported API. Browse
+  the artifacts on [Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager).
 
 ## Contributing
 

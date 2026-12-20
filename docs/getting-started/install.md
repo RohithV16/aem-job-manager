@@ -31,7 +31,9 @@ flowchart LR
 
 1. Download `aem-job-manager.all-<version>.zip` from the
    [GitHub Releases](https://github.com/RohithV16/aem-job-manager/releases) page (or resolve it from
-   Maven Central as described in the [README](../../README.md#add-it-as-a-maven-dependency)).
+   Maven Central as described in the [README](../../README.md#add-it-as-a-maven-dependency); you can
+   also browse the artifact on
+   [Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager)).
 2. Upload and install it in **Tools → Deployment → Packages**, or add
    `io.github.rohithv16:aem-job-manager.all:<version>` (`<type>zip</type>`) to your Cloud Manager
    pipeline.

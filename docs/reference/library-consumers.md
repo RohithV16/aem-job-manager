@@ -67,7 +67,9 @@ it here and in `CHANGELOG.md` first.
 
 ## Depending on it
 
-Maven Central carries the artifact. Add the core module to your `pom.xml` with `provided` scope:
+Maven Central carries the artifact. You can browse it on
+[Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager).
+Add the core module to your `pom.xml` with `provided` scope:
 
 ```xml
 <dependency>

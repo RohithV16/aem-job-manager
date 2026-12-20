@@ -18,6 +18,7 @@ const githubUrl = 'https://github.com/RohithV16/aem-job-manager';
 const releasesUrl = `${githubUrl}/releases`;
 const docsRepoUrl = `${githubUrl}/tree/main/docs`;
 const mavenUrl = 'https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all';
+const mvnRepositoryUrl = 'https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager';
 const quickInstall = 'curl -sSL https://raw.githubusercontent.com/rohithv16/aem-job-manager/main/scripts/install-job-manager-package.sh | bash';
 const mavenDependency = `<dependency>
   <groupId>io.github.rohithv16</groupId>
@@ -358,6 +359,7 @@ const tourCards = [
             <a href={githubUrl} target="_blank" rel="noopener">GitHub <Icon name="external" size={13} /></a>
             <a href={releasesUrl} target="_blank" rel="noopener">Releases <Icon name="external" size={13} /></a>
             <a href={mavenUrl} target="_blank" rel="noopener">Maven Central <Icon name="external" size={13} /></a>
+            <a href={mvnRepositoryUrl} target="_blank" rel="noopener">Maven Repository <Icon name="external" size={13} /></a>
             <a href={href('llms.txt')}>llms.txt</a>
           </div>
           <div class="footer-col">
