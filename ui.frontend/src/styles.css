@@ -2502,6 +2502,10 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+  /* Keep the action cluster right-aligned in both surfaces: the full page pairs it with Back on
+     the left, while the popup has no Back button and would otherwise leave it at the left edge. */
+  margin-left: auto;
+  justify-content: flex-end;
 }
 
 /* A bar with no verbs says why, in the same pill the list uses for the read-only notice. Kept on
