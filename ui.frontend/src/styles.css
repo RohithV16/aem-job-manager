@@ -2638,43 +2638,6 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   overflow-wrap: anywhere;
 }
 
-/* F1.2: the actions that did not fit the header. The menu is the console's own `details` menu, so
-   only the body needs the one-column stack the bar's horizontal row cannot give it. */
-.ajm-jobdetail__more {
-  flex: none;
-}
-
-.ajm-jobdetail__more-body {
-  min-width: 260px;
-}
-
-.ajm-jobdetail__more-body-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.ajm-jobdetail__more-body-actions .ajm-button {
-  justify-content: flex-start;
-  width: 100%;
-}
-
-/* Why the hidden actions cannot be pressed, under the buttons they explain — refused calls stay
-   visible and explained rather than silently omitted. */
-.ajm-jobdetail__refusals {
-  display: grid;
-  gap: 4px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--ajm-border);
-}
-
-.ajm-jobdetail__refusal {
-  margin: 0;
-  color: var(--ajm-muted);
-  font-size: var(--ajm-fs-xs);
-}
-
 .ajm-tabs--detail {
   margin: 0;
   border-bottom: 1px solid var(--ajm-border);
@@ -3187,13 +3150,6 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
      arriving next to the list it describes instead of blinking into a reserved slot. */
   .ajm-view-chip {
     --ajm-lift: calc(var(--ajm-d-1) * 2);
-    animation: ajm-lift-in var(--ajm-t-base) var(--ajm-ease-out);
-  }
-
-  /* The job detail's overflow menu. The body is the whole disclosure (the actions and the refusals
-     inside it), so one reveal covers it: `[open]` restarts the entrance on each open, and the
-     refusals are not animated a second time on top of their parent. */
-  .ajm-jobdetail__more[open] > .ajm-jobdetail__more-body {
     animation: ajm-lift-in var(--ajm-t-base) var(--ajm-ease-out);
   }
 }

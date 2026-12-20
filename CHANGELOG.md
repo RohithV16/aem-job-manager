@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed — job detail actions inline
+
+- The job detail action bar now spreads every applicable action across the bar instead of hiding
+  Remove and Trigger new job with same params behind a More menu. Primary action leads, Remove stays
+  last, and refused verbs are not rendered; when no action applies the bar keeps its read-only or
+  no-actions-available notice.
+
 ### Fixed — console UI audit remediation (P1–P3)
 
 - Resolved all 27 P1/P2/P3 findings from the console UI audit across accessibility, performance,

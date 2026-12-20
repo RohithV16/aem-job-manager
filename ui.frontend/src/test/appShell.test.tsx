@@ -1013,10 +1013,9 @@ describe('the refinements wired through the shell (#1/#5/#6a/#10/#13)', () => {
     renderShell();
     await screen.findByRole('heading', { level: 1, name: 'Payments Import 1' });
 
-    const more = document.querySelector('.ajm-jobdetail__more') as HTMLDetailsElement;
-    expect(more).not.toBeNull();
-    more.open = true;
-    fireEvent.click(within(more).getByRole('button', { name: /Trigger new job with same params/ }));
+    // Trigger-similar is inline in the action bar now, with no More disclosure to open first.
+    expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Trigger new job with same params/ }));
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Trigger job' })).toBeInTheDocument();
     await waitFor(() => expect(fetchTriggerTemplate).toHaveBeenCalledWith('job-1'));

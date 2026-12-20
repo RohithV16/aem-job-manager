@@ -31,7 +31,7 @@ to the reference page that owns the full contract.
     <figcaption><b>Jobs.</b> State counts, filters, search, Export CSV and table layout controls.</figcaption>
   </figure>
   <figure class="ajm-shot">
-    <img src="../website-assets/console/console-job-popup.webp" alt="Failed Payments Import job open in the job popup, showing Retry, Requeue and More actions, phases cards, progress and metadata." width="1440" height="900" loading="lazy" decoding="async" />
+    <img src="../website-assets/console/console-job-popup.webp" alt="Failed Payments Import job open in the job popup, showing Retry, Requeue and Remove actions, phases cards, progress and metadata." width="1440" height="900" loading="lazy" decoding="async" />
     <figcaption><b>Job popup.</b> A failed job opens over the list with the server-approved actions and phases.</figcaption>
   </figure>
   <figure class="ajm-shot">
@@ -136,8 +136,8 @@ behavior; dialog focus returns to the control that opened it.
   the Sort select. At narrow widths rows collapse to cards instead of hiding data.
 - **Row controls:** copy the job id, open the job, and use the inline **Stop** or **Retry** icon when
   policy allows it. There is no bulk-selection mode: every write action targets one job, and the
-  endpoint rejects multiple ids with `BULK_NOT_SUPPORTED`. Refused actions are not offered; the job
-  popup explains each refusal under **More**.
+  endpoint rejects multiple ids with `BULK_NOT_SUPPORTED`. Refused actions are not offered anywhere;
+  the job detail action bar shows only the verbs that apply inline.
 - **Orphaned rows:** an active job whose executing pod is no longer heartbeating shows an **ORPHAN**
   pill under its status in the list. Opening it shows the warning banner that its instance has not
   written a heartbeat in the last 30 minutes and that Sling will reassign the job; the flag is an
@@ -180,11 +180,6 @@ returns to the list the same way.
   <figcaption><b>Inspecting, pinning and sharing a job (21s).</b> Open the orphaned <b>Catalog Sync</b> job to see its <b>ORPHAN</b> warning banner, review Logs export controls and Properties, expand to full page, pin it to the sidebar, then open the command palette with <code>⌘K</code> / <code>Ctrl+K</code> and copy a direct job link.</figcaption>
 </figure>
 
-<figure class="ajm-shot ajm-shot--feature">
-  <img src="../website-assets/console/console-job-more.webp" alt="Failed Payments Import job in the popup with the Logs tab active and the More menu open, showing Trigger new job with same params, Remove, and the refusal explaining that Stop is unavailable." width="1440" height="900" loading="lazy" decoding="async" />
-  <figcaption><b>Popup detail with Logs and More open.</b> Retry and Requeue stay beside More; More contains Trigger new job with same params, Remove, and the explanation for each refused action.</figcaption>
-</figure>
-
 - **Popup behavior:** the popup is a modal over the list. `Esc` or the backdrop closes it, `Tab`
   stays inside it, the page behind does not scroll, and focus returns to the row that opened it.
   The list stays mounted underneath, so returning does not reload it. Confirmation dialogs opened
@@ -212,9 +207,10 @@ returns to the list the same way.
 
 ## Job actions
 
-The action bar is built from the server's per-job capability matrix: a **FAILED** job leads with
-**Retry**, a live job leads with **Stop**, other eligible verbs stay inline next to it, and **Remove**
-plus refused verbs live under **More**. A job with no available actions says **Read-only mode —
+The action bar is built from the server's per-job capability matrix and renders every applicable
+action inline: a **FAILED** job leads with **Retry**, a live job leads with **Stop**, other eligible
+verbs follow, **Trigger new job with same params** appears inline when available, and **Remove**
+stays last. Refused verbs are not rendered. A job with no available actions says **Read-only mode —
 actions unavailable** or **No actions available for this job**; it never renders a dead button.
 
 <figure class="ajm-demo">
@@ -261,10 +257,10 @@ schedules future work.
 </figure>
 
 <figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-retrigger-job-poster.webp" aria-label="Retrigger from an existing job demo: open the More actions menu on a failed job and read the Remove action and disabled Stop explanation, choose Trigger new job with same params, edit the prefilled runId value, and show the Trigger job page with the source job's topic and three parameters prefilled from the source job">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-retrigger-job-poster.webp" aria-label="Retrigger from an existing job demo: open a failed job and use Trigger new job with same params from the detail action bar, edit the prefilled runId value, and show the Trigger job page with the source job's topic and three parameters prefilled from the source job">
     <source src="../website-assets/console/console-retrigger-job.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Retriggering from an existing job (14s).</b> The detail <b>More</b> menu shows <b>Remove</b> and why Stop is unavailable; <b>Trigger new job with same params</b> opens the Trigger job page with three prefilled parameters, and editing the prefilled <code>runId</code> shows why to edit rather than requeue.</figcaption>
+  <figcaption><b>Retriggering from an existing job (14s).</b> The detail action bar shows <b>Remove</b> inline and offers <b>Trigger new job with same params</b>; that opens the Trigger job page with three prefilled parameters, and editing the prefilled <code>runId</code> shows why to edit rather than requeue.</figcaption>
 </figure>
 
 - **Permission and topics:** an operator or administrator with writes enabled can use the form.
@@ -277,7 +273,7 @@ schedules future work.
 - **Start from an existing job:** paste a job id under **Start from an existing job** and click
   **Load parameters** to use that job's payload as a template. On a clean form, changing the Topic
   automatically loads the last successful job on that topic; if you have edits, the console asks
-  **Replace mine** or **Keep mine** instead of discarding your work. The detail page's **More** menu
+  **Replace mine** or **Keep mine** instead of discarding your work. The detail page's action bar
   has **Trigger new job with same params**, which opens this page with the current job already
   loaded as the template.
 - **Parameters:** edit text, number or true/false typed rows, add new rows, rename keys or remove
