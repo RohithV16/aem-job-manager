@@ -384,8 +384,8 @@ class JobManagerSettingsTest {
     }
 
     @Test
-    void aLaterEntryForTheSamePrefixReplacesTheEarlierOne() {
-        assertEquals(Map.of("com/acme", Set.of("team-b")),
+    void duplicateEntriesForTheSamePrefixMergeTheirGroups() {
+        assertEquals(Map.of("com/acme", Set.of("team-a", "team-b")),
                 settings(Map.of("topicOperatorGroups", new String[] {
                         "com/acme|team-a", "com/acme|team-b" })).topicOperatorGroups());
     }

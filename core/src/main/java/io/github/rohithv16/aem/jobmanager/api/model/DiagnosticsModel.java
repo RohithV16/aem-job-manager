@@ -193,13 +193,14 @@ public class DiagnosticsModel {
         String userId = ApiSupport.userId(request);
         List<String> derivation = new ArrayList<>();
         Map<String, Object> groups = new LinkedHashMap<>();
-        UserManager userManager = request.getResourceResolver().adaptTo(UserManager.class);
+        Set<String> memberGroups = roleResolver == null
+                ? Set.of() : roleResolver.groupsOf(request.getResourceResolver(), userId);
         if (ADMIN.equals(userId)) {
             derivation.add("the built-in admin user always resolves to the administrator role");
         }
-        groups.put(ADMIN, membership(userManager, settings.adminGroups(), ADMIN, derivation));
-        groups.put("operator", membership(userManager, settings.operatorGroups(), "operator", derivation));
-        groups.put("viewer", membership(userManager, settings.viewerGroups(), "viewer", derivation));
+        groups.put(ADMIN, membership(memberGroups, settings.adminGroups(), ADMIN, derivation));
+        groups.put("operator", membership(memberGroups, settings.operatorGroups(), "operator", derivation));
+        groups.put("viewer", membership(memberGroups, settings.viewerGroups(), "viewer", derivation));
         if (derivation.isEmpty()) {
             derivation.add("no configured group matched; the role is none");
         }
@@ -219,11 +220,11 @@ public class DiagnosticsModel {
         return body;
     }
 
-    private List<Map<String, Object>> membership(UserManager userManager, Set<String> groups,
+    private List<Map<String, Object>> membership(Set<String> memberGroups, Set<String> groups,
                                                  String role, List<String> derivation) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (String groupId : groups) {
-            boolean member = isMember(userManager, groupId);
+            boolean member = groupId != null && memberGroups != null && memberGroups.contains(groupId);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("group", redact(groupId));
             row.put("member", member);
@@ -638,31 +639,6 @@ public class DiagnosticsModel {
         row.put("detail", redact(detail));
         row.put("fix", fix == null ? null : redact(fix));
         checks.add(row);
-    }
-
-    private boolean isMember(UserManager userManager, String groupId) {
-        if (userManager == null || groupId == null || groupId.isBlank()) {
-            return false;
-        }
-        try {
-            Authorizable user = userManager.getAuthorizable(request.getResourceResolver().getUserID());
-            Authorizable group = userManager.getAuthorizable(groupId);
-            if (user == null || !(group instanceof Group jcrGroup)) {
-                return false;
-            }
-            if (jcrGroup.isMember(user)) {
-                return true;
-            }
-            var parents = user.memberOf();
-            while (parents.hasNext()) {
-                if (jcrGroup.isMember(parents.next())) {
-                    return true;
-                }
-            }
-        } catch (Exception exception) {
-            return false;
-        }
-        return false;
     }
 
     /** The same redactor job detail uses; diagnostics must not be a softer read path. */

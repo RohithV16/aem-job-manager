@@ -7,6 +7,7 @@ import org.osgi.service.metatype.annotations.Designate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -53,6 +54,10 @@ public class JobManagerSettings {
     private final AtomicReference<Set<String>> adminGroups = new AtomicReference<>(Set.of());
     // Phase 7: prefix -> the groups allowed to operate on it. Empty keeps the global behaviour.
     private final AtomicReference<Map<String, Set<String>>> topicOperatorGroups = new AtomicReference<>(Map.of());
+    /** Raw non-blank topicOperatorGroups entries that did not parse; readiness reports them as FAIL. */
+    private final AtomicReference<List<String>> invalidTopicOperatorGroups = new AtomicReference<>(List.of());
+    /** True when at least one non-blank topicOperatorGroups entry was configured (valid or not). */
+    private volatile boolean topicOperatorGroupsConfigured;
     // Phase 9: compiled glob patterns for sensitive property names, applied before the DTO exists.
     private final AtomicReference<List<java.util.regex.Pattern>> redactPropertyPatterns = new AtomicReference<>(List.of());
     private volatile boolean managedGroups;
@@ -124,7 +129,16 @@ public class JobManagerSettings {
         viewerGroups.set(set(config.viewerGroups()));
         operatorGroups.set(set(config.operatorGroups()));
         adminGroups.set(set(config.adminGroups()));
-        topicOperatorGroups.set(parseTopicRules(config.topicOperatorGroups()));
+        ParsedTopicRules parsedTopicRules = parseTopicRulesDetailed(config.topicOperatorGroups());
+        // Publish the configured flag before the rule map so a concurrent read can never observe
+        // an all-malformed configuration as "empty => unrestricted".
+        topicOperatorGroupsConfigured = parsedTopicRules.configured();
+        invalidTopicOperatorGroups.set(parsedTopicRules.invalid());
+        topicOperatorGroups.set(parsedTopicRules.rules());
+        for (String invalid : parsedTopicRules.invalid()) {
+            LOG.warn("AEM Job Manager: ignoring malformed topicOperatorGroups entry '{}'; expected prefix|group1,group2.",
+                    invalid);
+        }
         redactPropertyPatterns.set(parseRedactPatterns(config.redactPropertyPatterns()));
         // H3: absent key != annotation default that changes behaviour. Record which of the two
         // upgrade-sensitive keys the PID did not set so the doctor can name them instead of
@@ -135,13 +149,14 @@ public class JobManagerSettings {
         environmentLabel = trim(config.environmentLabel());
         readOnlyMode = config.readOnlyMode();
         allowRerun = config.allowRerun();
-        quarantineRetentionDays = Math.max(1, config.quarantineRetentionDays());
-        quarantineMaxMegabytes = Math.max(1, config.quarantineMaxMegabytes());
-        maxQueryLimit = Math.max(1, config.maxQueryLimit());
-        maxExportRows = Math.max(1, config.maxExportRows());
-        metricsIntervalSeconds = Math.max(1, config.metricsIntervalSeconds());
+        quarantineRetentionDays = Math.clamp(config.quarantineRetentionDays(), 1, 3650);
+        quarantineMaxMegabytes = Math.clamp(config.quarantineMaxMegabytes(), 1, 1024);
+        maxQueryLimit = Math.clamp(config.maxQueryLimit(), 1, 10_000);
+        maxExportRows = Math.clamp(config.maxExportRows(), 1, 100_000);
+        metricsIntervalSeconds = Math.clamp(config.metricsIntervalSeconds(), 1, 3600);
         allowOotbOperations = config.allowOotbOperations();
-        auditRetentionDays = Math.max(MIN_AUDIT_RETENTION_DAYS, config.auditRetentionDays());
+        auditRetentionDays = Math.clamp(config.auditRetentionDays(),
+                MIN_AUDIT_RETENTION_DAYS, 3650);
         auditReadOperations = config.auditReadOperations();
         allowElevation = config.allowElevation();
         elevationTicketPatternRaw = trim(config.elevationTicketPattern());
@@ -419,20 +434,43 @@ public class JobManagerSettings {
      * nothing usable was configured, which is the "no scope, global behaviour" case.</p>
      */
     static Map<String, Set<String>> parseTopicRules(String[] entries) {
+        return parseTopicRulesDetailed(entries).rules();
+    }
+
+    private record ParsedTopicRules(Map<String, Set<String>> rules, List<String> invalid,
+                                    boolean configured) {
+    }
+
+    private static ParsedTopicRules parseTopicRulesDetailed(String[] entries) {
         Map<String, Set<String>> rules = new LinkedHashMap<>();
-        if (entries == null) {
-            return rules;
-        }
-        for (String entry : entries) {
-            String prefix = topicPrefix(entry);
-            if (prefix != null) {
-                Set<String> groups = topicGroups(entry);
-                if (!groups.isEmpty()) {
-                    rules.put(prefix, groups);
+        List<String> invalid = new ArrayList<>();
+        boolean configured = false;
+        if (entries != null) {
+            for (String entry : entries) {
+                if (entry == null || entry.isBlank()) {
+                    continue;
                 }
+                configured = true;
+                String prefix = topicPrefix(entry);
+                if (prefix == null) {
+                    invalid.add(entry.trim());
+                    continue;
+                }
+                Set<String> groups = topicGroups(entry);
+                if (groups.isEmpty()) {
+                    invalid.add(entry.trim());
+                    continue;
+                }
+                // Duplicate prefixes merge rather than overwrite: one prefix can be split across
+                // entries, and an earlier group list must not disappear silently.
+                rules.computeIfAbsent(prefix, ignored -> new LinkedHashSet<>()).addAll(groups);
             }
         }
-        return Map.copyOf(rules);
+        Map<String, Set<String>> frozen = new LinkedHashMap<>();
+        rules.forEach((prefix, groups) -> frozen.put(prefix,
+                java.util.Collections.unmodifiableSet(new LinkedHashSet<>(groups))));
+        return new ParsedTopicRules(java.util.Collections.unmodifiableMap(frozen),
+                List.copyOf(invalid), configured);
     }
 
     private static String topicPrefix(String entry) {
@@ -502,6 +540,13 @@ public class JobManagerSettings {
     public Set<String> adminGroups() { return adminGroups.get(); }
     /** Phase 7: prefix → the groups allowed to operate on it. Empty means no topic scope. */
     public Map<String, Set<String>> topicOperatorGroups() { return topicOperatorGroups.get(); }
+    /** Malformed non-blank topicOperatorGroups entries, for readiness reporting. */
+    public List<String> invalidTopicOperatorGroups() { return invalidTopicOperatorGroups.get(); }
+    /**
+     * True when at least one non-blank topicOperatorGroups entry was configured. If the parsed map
+     * is empty while this is true, every entry was malformed and topic scope must fail closed.
+     */
+    public boolean topicOperatorGroupsConfigured() { return topicOperatorGroupsConfigured; }
     /** Phase 9: compiled, case-insensitive glob patterns for sensitive property names. */
     public List<java.util.regex.Pattern> redactPropertyPatterns() { return redactPropertyPatterns.get(); }
     public boolean managedGroups() { return managedGroups; }

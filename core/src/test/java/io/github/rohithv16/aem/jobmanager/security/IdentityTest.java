@@ -177,7 +177,7 @@ class IdentityTest {
     }
 
     @Test
-    void aCookieLookupFailureDoesNotFailResolution() {
+    void aCookieLookupFailureFailsClosedAndMarksTheSessionAsImpersonating() {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.impersonatorHeader()).thenReturn("x-ims-impersonator");
         org.apache.sling.api.SlingHttpServletRequest request =
@@ -190,7 +190,7 @@ class IdentityTest {
 
         Identity identity = Identity.resolve(request, settings);
 
-        assertFalse(identity.impersonating());
+        assertTrue(identity.impersonating());
         assertEquals("alice", identity.effectiveUser());
     }
 

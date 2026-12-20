@@ -74,6 +74,9 @@ public class QuarantineServiceImpl implements QuarantineService {
     private static final String QUARANTINE_PATH = AemRepositoryPaths.QUARANTINE_PATH;
     private static final String IDEMPOTENCY_PATH = AemRepositoryPaths.REQUESTS_PATH;
 
+    /** A crashed in-progress redrive claim is reclaimable after this long. */
+    private static final long STALE_CLAIM_MS = 120_000L;
+
     public static final int MAX_MESSAGE_BYTES = 1024;
     static final int MAX_PROPERTY_BYTES = 32 * 1024;
     static final int MAX_STACK_BYTES = 16 * 1024;
@@ -528,7 +531,7 @@ public class QuarantineServiceImpl implements QuarantineService {
     }
 
     private static void requireId(String id) {
-        if (id == null || id.isBlank() || id.contains("..")) {
+        if (id == null || !id.matches("^[0-9a-f]{12}/(?!\\.{1,2}$)[A-Za-z0-9_.-]+$")) {
             throw ApiException.badRequest("A quarantine id is required.");
         }
     }
@@ -557,9 +560,20 @@ public class QuarantineServiceImpl implements QuarantineService {
         if (entry.propertiesOmitted() || hasRedactedValue(entry.properties())) {
             // Secrets were replaced with [REDACTED] or properties were dropped at capture time:
             // replaying them would run the handler against different values than the original job.
+            // Refuse before claiming the idempotency key so the key is not poisoned permanently.
             return new JobDtos.RedriveResponse(id, null, entry.topic(), "REFUSED",
                     "This record was stored with redacted or omitted properties, so it cannot be "
                             + "redriven faithfully. Re-run the source pipeline instead.");
+        }
+        if (key != null && !claimIdempotent(key, id)) {
+            // Lost a concurrent claim race. If the winner completed, replay it; otherwise
+            // refuse rather than creating a second job.
+            JobDtos.RedriveResponse replayed = findIdempotent(key, id, entry.topic());
+            if (replayed != null) {
+                return replayed;
+            }
+            return new JobDtos.RedriveResponse(id, null, entry.topic(), "REFUSED",
+                    "This requestId is already being applied; retry once it completes.");
         }
         Map<String, Object> properties = new LinkedHashMap<>();
         // Types decoded from the typed payload (numbers, booleans, dates, arrays) are passed
@@ -577,15 +591,20 @@ public class QuarantineServiceImpl implements QuarantineService {
             created = null;
         }
         if (created == null) {
+            if (key != null) {
+                releaseIdempotent(key);
+            }
             return new JobDtos.RedriveResponse(id, null, entry.topic(), "ERROR",
                     "The job manager did not create a new job.");
         }
-        markRedriven(id, created.getId());
         JobDtos.RedriveResponse response = new JobDtos.RedriveResponse(id, created.getId(),
                 entry.topic(), "REDRIVEN", "A new job was created from the quarantined payload.");
+        // Persist the created job id before the secondary quarantine marker, shrinking the window
+        // in which a crash could leave an in-progress claim without a replayable job id.
         if (key != null) {
-            storeIdempotent(key, id, response);
+            completeIdempotent(key, id, response);
         }
+        markRedriven(id, created.getId());
         return response;
     }
 
@@ -650,31 +669,109 @@ public class QuarantineServiceImpl implements QuarantineService {
         }
     }
 
-    private void storeIdempotent(String requestId, String id, JobDtos.RedriveResponse response) {
+    /** Atomically claims the idempotency node before a job is created, closing the TOCTOU window. */
+    private boolean claimIdempotent(String requestId, String id) {
+        ResourceResolver resolver = serviceResolver();
+        if (resolver == null) {
+            return false;
+        }
+        try {
+            Resource parent = ensurePath(resolver, idempotencyPath());
+            String name = idempotencyName(requestId);
+            Resource existing = resolver.getResource(idempotencyPath() + "/" + name);
+            if (existing != null) {
+                ValueMap values = existing.getValueMap();
+                String storedQuarantine = values.get("quarantineId", String.class);
+                if (storedQuarantine != null && !storedQuarantine.equals(id)) {
+                    return false;
+                }
+                if (values.get(KEY_JOB_ID, String.class) != null) {
+                    return false;
+                }
+                String status = values.get("status", String.class);
+                java.util.Date created = values.get("created", java.util.Date.class);
+                boolean stale = "IN_PROGRESS".equals(status) && created != null
+                        && System.currentTimeMillis() - created.getTime() > STALE_CLAIM_MS;
+                if (!stale) {
+                    return false;
+                }
+                ModifiableValueMap reclaim = existing.adaptTo(ModifiableValueMap.class);
+                if (reclaim == null) {
+                    return false;
+                }
+                reclaim.put("status", "IN_PROGRESS");
+                reclaim.put("created", java.util.Date.from(Instant.now()));
+                resolver.commit();
+                return true;
+            }
+            Map<String, Object> stored = new LinkedHashMap<>();
+            stored.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
+            stored.put("action", "REDRIVE");
+            stored.put("status", "IN_PROGRESS");
+            stored.put("quarantineId", id);
+            stored.put("created", java.util.Date.from(Instant.now()));
+            resolver.create(parent, name, stored);
+            resolver.commit();
+            return true;
+        } catch (Exception exception) {
+            LOG.warn("Unable to claim redrive request {}", requestId, exception);
+            try {
+                resolver.revert();
+            } catch (RuntimeException ignored) {
+                // Best effort revert; the request remains unclaimed.
+            }
+            return false;
+        } finally {
+            resolver.close();
+        }
+    }
+
+    private void completeIdempotent(String requestId, String id,
+                                    JobDtos.RedriveResponse response) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return;
         }
         try {
-            Resource parent = ensurePath(resolver, idempotencyPath());
-            String name = idempotencyName(requestId);
-            if (resolver.getResource(idempotencyPath() + "/" + name) != null) {
+            Resource node = resolver.getResource(idempotencyPath() + "/"
+                    + idempotencyName(requestId));
+            if (node == null) {
                 return;
             }
-            Map<String, Object> stored = new LinkedHashMap<>();
-            stored.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
-            stored.put("action", "REDRIVE");
-            stored.put("status", "COMPLETED");
-            stored.put("quarantineId", id);
-            stored.put(KEY_JOB_ID, response.jobId());
-            stored.put(KEY_TOPIC, response.topic());
-            stored.put("outcome", response.outcome());
-            stored.put("message", response.message());
-            stored.put("created", java.util.Date.from(Instant.now()));
-            resolver.create(parent, name, stored);
+            ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
+            if (values == null) {
+                return;
+            }
+            values.put("status", "COMPLETED");
+            values.put("quarantineId", id);
+            values.put(KEY_JOB_ID, response.jobId());
+            values.put(KEY_TOPIC, response.topic());
+            values.put("outcome", response.outcome());
+            values.put("message", response.message());
             resolver.commit();
         } catch (Exception exception) {
-            LOG.warn("Unable to store redrive request {}", requestId, exception);
+            LOG.warn("Unable to complete redrive request {}", requestId, exception);
+            resolver.revert();
+        } finally {
+            resolver.close();
+        }
+    }
+
+    private void releaseIdempotent(String requestId) {
+        ResourceResolver resolver = serviceResolver();
+        if (resolver == null) {
+            return;
+        }
+        try {
+            Resource node = resolver.getResource(idempotencyPath() + "/"
+                    + idempotencyName(requestId));
+            if (node == null) {
+                return;
+            }
+            resolver.delete(node);
+            resolver.commit();
+        } catch (Exception exception) {
+            LOG.warn("Unable to release redrive request {}", requestId, exception);
             resolver.revert();
         } finally {
             resolver.close();

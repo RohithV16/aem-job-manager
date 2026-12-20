@@ -85,7 +85,7 @@ public class ExplainModel {
             String callerId = ApiSupport.userId(request);
             String subject = ApiSupport.param(request, "user", null);
             boolean named = subject != null && !subject.equals(callerId);
-            if (named && !caller.canViewAudit()) {
+            if (named && !"admin".equals(caller.role())) {
                 throw ApiException.forbidden("Explaining another user's access requires the "
                         + "administrator role.");
             }
@@ -130,6 +130,7 @@ public class ExplainModel {
             contextBody.put("tier", context.tierName());
             contextBody.put("readOnlyMode", settings.readOnlyMode());
             boolean elevated = settings.allowElevation() && userId != null
+                    && capabilities != null && "admin".equals(capabilities.role())
                     && context.elevation().active(userId) != null;
             contextBody.put("allowElevation", settings.allowElevation());
             contextBody.put("elevationActive", elevated);

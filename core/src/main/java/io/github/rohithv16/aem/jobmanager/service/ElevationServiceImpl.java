@@ -77,6 +77,26 @@ public class ElevationServiceImpl implements ElevationService {
      */
     private final ConcurrentHashMap<String, Snapshot> cache = new ConcurrentHashMap<>();
 
+    /**
+     * Per-stripe locks serialise a user's read-then-cache and writes through commit+update. The
+     * stripe count keeps different users mostly parallel without an unbounded lock map.
+     */
+    private static final int CACHE_LOCK_STRIPES = 64;
+    private final Object[] cacheLocks = createCacheLocks();
+
+    private static Object[] createCacheLocks() {
+        Object[] locks = new Object[CACHE_LOCK_STRIPES];
+        for (int index = 0; index < locks.length; index++) {
+            locks[index] = new Object();
+        }
+        return locks;
+    }
+
+    private Object cacheLockFor(String userId) {
+        int hash = userId == null ? 0 : userId.hashCode();
+        return cacheLocks[(hash & 0x7fffffff) % cacheLocks.length];
+    }
+
     @Override
     public State active(String userId) {
         if (isBlank(userId)) {
@@ -87,9 +107,16 @@ public class ElevationServiceImpl implements ElevationService {
         if (snapshot != null && now - snapshot.readAt() < CACHE_MS) {
             return activeOrNull(snapshot.state());
         }
-        State read = read(userId);
-        remember(userId, read);
-        return activeOrNull(read);
+        synchronized (cacheLockFor(userId)) {
+            snapshot = cache.get(userId);
+            now = System.currentTimeMillis();
+            if (snapshot != null && now - snapshot.readAt() < CACHE_MS) {
+                return activeOrNull(snapshot.state());
+            }
+            State read = read(userId);
+            remember(userId, read);
+            return activeOrNull(read);
+        }
     }
 
     private static State activeOrNull(State value) {
@@ -125,14 +152,16 @@ public class ElevationServiceImpl implements ElevationService {
             throw new IllegalStateException("No service resolver for the elevation record.");
         }
         try {
-            String id = Long.toString(now.toEpochMilli());
-            Map<String, Object> properties = grantProperties(id, userId, reason, trimmedTicket,
-                    now, expires, bounded);
-            storeGrant(resolver, userId, properties);
-            resolver.commit();
-            State state = new State(id, userId, reason, trimmedTicket, now, expires);
-            remember(userId, state);
-            return state;
+            synchronized (cacheLockFor(userId)) {
+                String id = Long.toString(now.toEpochMilli());
+                Map<String, Object> properties = grantProperties(id, userId, reason, trimmedTicket,
+                        now, expires, bounded);
+                storeGrant(resolver, userId, properties);
+                resolver.commit();
+                State state = new State(id, userId, reason, trimmedTicket, now, expires);
+                remember(userId, state);
+                return state;
+            }
         } catch (PersistenceException exception) {
             resolver.revert();
             throw new IllegalStateException("Unable to record the elevation.", exception);
@@ -190,20 +219,27 @@ public class ElevationServiceImpl implements ElevationService {
             return false;
         }
         try {
-            Resource node = resolver.getResource(path(userId));
-            if (node == null || !belongsTo(node, userId)) {
-                return false;
+            synchronized (cacheLockFor(userId)) {
+                Resource node = resolver.getResource(path(userId));
+                if (node == null || !belongsTo(node, userId)) {
+                    return false;
+                }
+                if (node.getValueMap().get(KEY_REVOKED_AT, java.util.Date.class) != null) {
+                    // Already revoked: keep the cache invalidated even on a retry.
+                    remember(userId, null);
+                    return false;
+                }
+                ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
+                if (values == null) {
+                    return false;
+                }
+                // Marked rather than wiped: the record is the evidence that a window existed, and the
+                // expiry task clears it later. Who revoked it is named in the audit row of the request.
+                values.put(KEY_REVOKED_AT, java.util.Date.from(Instant.now()));
+                resolver.commit();
+                remember(userId, null);
+                return true;
             }
-            ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
-            if (values == null) {
-                return false;
-            }
-            // Marked rather than wiped: the record is the evidence that a window existed, and the
-            // expiry task clears it later. Who revoked it is named in the audit row of the request.
-            values.put(KEY_REVOKED_AT, java.util.Date.from(Instant.now()));
-            resolver.commit();
-            remember(userId, null);
-            return true;
         } catch (PersistenceException exception) {
             resolver.revert();
             LOG.warn("Unable to revoke the elevation for {}", userId, exception);
@@ -235,7 +271,9 @@ public class ElevationServiceImpl implements ElevationService {
             }
             resolver.commit();
             for (String owner : cleared) {
-                remember(owner, null);
+                synchronized (cacheLockFor(owner)) {
+                    remember(owner, null);
+                }
             }
             return lapsed;
         } catch (PersistenceException exception) {

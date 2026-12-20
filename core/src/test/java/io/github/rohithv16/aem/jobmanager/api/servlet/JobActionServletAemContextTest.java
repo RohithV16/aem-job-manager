@@ -196,7 +196,7 @@ class JobActionServletAemContextTest {
         MockSlingHttpServletResponse response = invoke(actionBody("STOP"), false);
 
         assertEquals(403, response.getStatus());
-        assertEquals("FORBIDDEN", errorCode(response));
+        assertEquals("CSRF_INVALID", errorCode(response));
         verify(controlService, never()).execute(any(), any(), any());
     }
 

@@ -365,6 +365,8 @@ public final class JobMapper {
         Map<String, Object> values = new LinkedHashMap<>();
         List<String> names = new ArrayList<>(job.getPropertyNames());
         names.sort(Comparator.naturalOrder());
+        List<java.util.regex.Pattern> patterns =
+                settings == null ? null : settings.redactPropertyPatterns();
         for (String name : names) {
             if (name == null || values.size() >= MAX_PROPERTIES
                     || name.startsWith("event.job.") || name.startsWith("slingevent:")
@@ -373,10 +375,12 @@ public final class JobMapper {
             }
             Object value = job.getProperty(name);
             if (value != null) {
-                values.put(name, format(value));
+                // Scrub nested structures before formatting so configured pattern names do not
+                // survive inside a map/array that is about to become one display string.
+                values.put(name, format(scrubValue(value, patterns)));
             }
         }
-        return redactProperties(values, settings == null ? null : settings.redactPropertyPatterns());
+        return redactProperties(values, patterns);
     }
 
     /** The placeholder a redacted property value is replaced with. The name is never replaced. */
@@ -400,13 +404,14 @@ public final class JobMapper {
         Map<String, Object> redacted = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : properties.entrySet()) {
             String name = entry.getKey();
-            redacted.put(name, redactName(name, patterns) ? REDACTED : scrubValue(entry.getValue()));
+            redacted.put(name, redactName(name, patterns) ? REDACTED
+                    : scrubValue(entry.getValue(), patterns));
         }
         return redacted;
     }
 
     /** Scrubs inline credentials from a property value without changing its primitive type. */
-    private static Object scrubValue(Object value) {
+    private static Object scrubValue(Object value, List<java.util.regex.Pattern> patterns) {
         if (value instanceof String string) {
             return redactText(string);
         }
@@ -415,15 +420,15 @@ public final class JobMapper {
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 Object nested = entry.getValue();
                 copy.put(entry.getKey(),
-                        entry.getKey() instanceof String key && redactName(key, null)
-                                ? REDACTED : scrubValue(nested));
+                        entry.getKey() instanceof String key && redactName(key, patterns)
+                                ? REDACTED : scrubValue(nested, patterns));
             }
             return copy;
         }
         if (value instanceof java.util.Collection<?> collection) {
             List<Object> copy = new ArrayList<>(collection.size());
             for (Object item : collection) {
-                copy.add(scrubValue(item));
+                copy.add(scrubValue(item, patterns));
             }
             return copy;
         }
@@ -431,11 +436,16 @@ public final class JobMapper {
             int length = java.lang.reflect.Array.getLength(value);
             List<Object> copy = new ArrayList<>(length);
             for (int index = 0; index < length; index++) {
-                copy.add(scrubValue(java.lang.reflect.Array.get(value, index)));
+                copy.add(scrubValue(java.lang.reflect.Array.get(value, index), patterns));
             }
             return copy;
         }
         return value;
+    }
+
+    /** Public name-only check for diagnostics/notifications that redact one key at a time. */
+    public static boolean isSensitiveName(String name, List<java.util.regex.Pattern> patterns) {
+        return redactName(name, patterns);
     }
 
     /** Whether this property name is sensitive by the configured patterns or the built-in rule. */
@@ -470,6 +480,11 @@ public final class JobMapper {
      * opt out of it.</p>
      */
     public static Sanitized sanitize(Map<String, Object> source, int maxBytes) {
+        return sanitize(source, maxBytes, null);
+    }
+
+    public static Sanitized sanitize(Map<String, Object> source, int maxBytes,
+                                     List<java.util.regex.Pattern> patterns) {
         Map<String, Object> values = new LinkedHashMap<>();
         if (source == null) {
             return new Sanitized(values, false);
@@ -481,7 +496,7 @@ public final class JobMapper {
             if (!isPlatformKey(name)) {
                 Object value = source.get(name);
                 if (value != null) {
-                    addSanitizedEntry(name, value, maxBytes, values, budget);
+                    addSanitizedEntry(name, value, maxBytes, patterns, values, budget);
                 }
             }
         }
@@ -489,8 +504,8 @@ public final class JobMapper {
     }
 
     private static void addSanitizedEntry(String name, Object value, int maxBytes,
-            Map<String, Object> values, Budget budget) {
-        SanitizeEntry entry = sanitizeEntry(name, value);
+            List<java.util.regex.Pattern> patterns, Map<String, Object> values, Budget budget) {
+        SanitizeEntry entry = sanitizeEntry(name, value, patterns);
         int size = name.length() + entry.raw().length();
         if (values.size() >= MAX_PROPERTIES || budget.bytes + size > maxBytes) {
             budget.omitted = true;
@@ -503,18 +518,18 @@ public final class JobMapper {
         }
     }
 
-    private static SanitizeEntry sanitizeEntry(String name, Object value) {
-        boolean sensitive = redactName(name, null);
-        String text = sensitive ? REDACTED : redactText(format(value));
-        String raw;
+    private static SanitizeEntry sanitizeEntry(String name, Object value,
+            List<java.util.regex.Pattern> patterns) {
+        boolean sensitive = redactName(name, patterns);
         if (sensitive) {
-            raw = REDACTED;
-        } else if (value instanceof String string) {
-            raw = redactText(string);
-        } else {
-            raw = redactText(format(value));
+            return new SanitizeEntry(REDACTED, REDACTED);
         }
-        return new SanitizeEntry(text, raw);
+        if (value instanceof String string) {
+            String scrubbed = redactText(string);
+            return new SanitizeEntry(limit(scrubbed), scrubbed);
+        }
+        String rendered = format(scrubValue(value, patterns));
+        return new SanitizeEntry(rendered, rendered);
     }
 
     private record SanitizeEntry(String text, String raw) {
@@ -559,7 +574,7 @@ public final class JobMapper {
     private static void addTypedEntry(String name, Object value, int maxBytes,
             List<java.util.regex.Pattern> patterns, Map<String, Object> values,
             Map<String, String> types, Budget budget) {
-        StoredValue stored = storedValue(value, redactName(name, patterns));
+        StoredValue stored = storedValue(value, redactName(name, patterns), patterns);
         int size = name.length() + stored.raw().length();
         if (values.size() >= MAX_PROPERTIES || budget.bytes + size > maxBytes) {
             budget.omitted = true;
@@ -575,7 +590,8 @@ public final class JobMapper {
         }
     }
 
-    private static StoredValue storedValue(Object value, boolean sensitive) {
+    private static StoredValue storedValue(Object value, boolean sensitive,
+                                           List<java.util.regex.Pattern> patterns) {
         if (sensitive) {
             return new StoredValue(REDACTED, null, REDACTED, false);
         }
@@ -604,25 +620,26 @@ public final class JobMapper {
             return new StoredValue(iso, "calendar", iso, false);
         }
         if (value.getClass().isArray()) {
-            return storedArray(value);
+            return storedArray(value, patterns);
         }
         if (value instanceof java.util.Collection<?> collection) {
-            return storedCollection(value, collection);
+            return storedCollection(value, collection, patterns);
         }
         if (value instanceof Map<?, ?> map) {
             String raw = format(value);
-            return new StoredValue(scrubValue(map), null, raw, false);
+            return new StoredValue(scrubValue(map, patterns), null, raw, false);
         }
         String rendered = redactText(format(value));
         return new StoredValue(rendered, null, rendered, rendered.length() < format(value).length());
     }
 
-    private static StoredValue storedArray(Object value) {
+    private static StoredValue storedArray(Object value, List<java.util.regex.Pattern> patterns) {
         int length = java.lang.reflect.Array.getLength(value);
         List<Object> items = new ArrayList<>(length);
         boolean truncated = false;
         for (int index = 0; index < length; index++) {
-            SanitizedItem item = sanitizeArrayItem(java.lang.reflect.Array.get(value, index));
+            SanitizedItem item = sanitizeArrayItem(java.lang.reflect.Array.get(value, index),
+                    patterns);
             items.add(item.value());
             truncated = truncated || item.truncated();
         }
@@ -631,15 +648,16 @@ public final class JobMapper {
     }
 
     private static StoredValue storedCollection(Object value,
-            java.util.Collection<?> collection) {
+            java.util.Collection<?> collection, List<java.util.regex.Pattern> patterns) {
         List<Object> items = new ArrayList<>(collection.size());
         for (Object item : collection) {
-            items.add(sanitizeCollectionItem(item));
+            items.add(sanitizeCollectionItem(item, patterns));
         }
         return new StoredValue(items, "list", format(value), false);
     }
 
-    private static SanitizedItem sanitizeArrayItem(Object item) {
+    private static SanitizedItem sanitizeArrayItem(Object item,
+                                                   List<java.util.regex.Pattern> patterns) {
         return switch (item) {
             case null -> new SanitizedItem(null, false);
             case String text -> {
@@ -647,17 +665,27 @@ public final class JobMapper {
                 String limited = limit(scrubbed);
                 yield new SanitizedItem(limited, limited.length() < scrubbed.length());
             }
-            case Character character -> new SanitizedItem(String.valueOf(character), false);
-            default -> new SanitizedItem(item, false);
+            case Character character ->
+                    new SanitizedItem(redactText(String.valueOf(character)), false);
+            case Map<?, ?> ignored -> new SanitizedItem(scrubValue(item, patterns), false);
+            case java.util.Collection<?> ignored ->
+                    new SanitizedItem(scrubValue(item, patterns), false);
+            default -> item != null && item.getClass().isArray()
+                    ? new SanitizedItem(scrubValue(item, patterns), false)
+                    : new SanitizedItem(item, false);
         };
     }
 
-    private static Object sanitizeCollectionItem(Object item) {
+    private static Object sanitizeCollectionItem(Object item,
+                                                 List<java.util.regex.Pattern> patterns) {
         return switch (item) {
             case null -> null;
             case String text -> redactText(text);
-            case Character character -> String.valueOf(character);
-            default -> item;
+            case Character character -> redactText(String.valueOf(character));
+            case Map<?, ?> ignored -> scrubValue(item, patterns);
+            case java.util.Collection<?> ignored -> scrubValue(item, patterns);
+            default -> item != null && item.getClass().isArray()
+                    ? scrubValue(item, patterns) : item;
         };
     }
 

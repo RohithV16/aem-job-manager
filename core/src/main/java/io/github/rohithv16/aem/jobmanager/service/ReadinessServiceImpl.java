@@ -128,7 +128,16 @@ public class ReadinessServiceImpl implements ReadinessService {
         String tier = deployment == null ? UNKNOWN : deployment.tierName();
         boolean readOnlyTier = "publish".equals(tier);
         Map<String, Set<String>> roles = roles();
-        if (!readOnlyTier && settings.viewerGroups().isEmpty()) {
+        List<String> invalidTopicRules = settings.invalidTopicOperatorGroups();
+        if (invalidTopicRules != null && !invalidTopicRules.isEmpty()) {
+            return Check.fail(GROUP_ID, GROUP_LABEL,
+                    "topicOperatorGroups contains " + invalidTopicRules.size()
+                            + " malformed entry/entries; malformed entries are ignored at runtime and "
+                            + "every non-admin topic is denied when no valid rule remains.",
+                    "Use prefix|group1,group2 for every topicOperatorGroups entry; malformed entries are reported here.");
+        }
+        if (!readOnlyTier && settings.viewerGroups().isEmpty()
+                && settings.operatorGroups().isEmpty() && settings.adminGroups().isEmpty()) {
             return noViewerGroups();
         }
         UserManager userManager = service == null ? null : service.adaptTo(UserManager.class);
@@ -139,6 +148,18 @@ public class ReadinessServiceImpl implements ReadinessService {
                     "The service user's UserManager is unavailable, so no configured group name could be verified.");
         }
         GroupScan scan = scanGroups(userManager, roles, readOnlyTier);
+        Set<String> topicGroups = new LinkedHashSet<>();
+        Map<String, Set<String>> topicRules = settings.topicOperatorGroups();
+        if (topicRules != null) {
+            for (Set<String> groups : topicRules.values()) {
+                if (groups != null) {
+                    topicGroups.addAll(groups);
+                }
+            }
+        }
+        for (String groupId : topicGroups) {
+            scan.verifyGroup(userManager, "topicOperatorGroups", groupId);
+        }
         if (!scan.missing.isEmpty()) {
             return Check.fail(GROUP_ID, GROUP_LABEL,
                     String.join("; ", scan.missing),
@@ -199,7 +220,7 @@ public class ReadinessServiceImpl implements ReadinessService {
 
         private static String consequence(String role) {
             return switch (role) {
-                case "viewer" -> "nobody can open the console.";
+                case "viewer" -> "there is no read-only viewer role; operators and administrators can still read.";
                 case "operator" -> "no role can stop, retry or requeue jobs.";
                 case "admin" -> "audit export, purge and history removal are unreachable.";
                 default -> "that role is unavailable.";
@@ -208,18 +229,22 @@ public class ReadinessServiceImpl implements ReadinessService {
 
         private void verify(UserManager userManager, String role, Set<String> groupIds) {
             for (String groupId : groupIds) {
-                try {
-                    Authorizable authorizable = userManager.getAuthorizable(groupId);
-                    if (authorizable instanceof Group) {
-                        verified++;
-                    } else {
-                        missing.add("group '" + groupId + "' (" + role
-                                + ") does not exist in the repository");
-                    }
-                } catch (Exception exception) {
+                verifyGroup(userManager, role, groupId);
+            }
+        }
+
+        private void verifyGroup(UserManager userManager, String role, String groupId) {
+            try {
+                Authorizable authorizable = userManager.getAuthorizable(groupId);
+                if (authorizable instanceof Group) {
+                    verified++;
+                } else {
                     missing.add("group '" + groupId + "' (" + role
-                            + ") could not be resolved: " + exception.getClass().getSimpleName());
+                            + ") does not exist in the repository");
                 }
+            } catch (Exception exception) {
+                missing.add("group '" + groupId + "' (" + role
+                        + ") could not be resolved: " + exception.getClass().getSimpleName());
             }
         }
     }
@@ -239,8 +264,8 @@ public class ReadinessServiceImpl implements ReadinessService {
 
     /** One message for a configured-but-missing group: create it, or point the key at one that exists. */
     public static String missingGroupsFix() {
-        return "Create the named group(s), or set viewerGroups/operatorGroups/adminGroups to groups "
-                + "that already exist. The add-on creates no principals, so the names must match "
+        return "Create the named group(s), or set viewerGroups/operatorGroups/adminGroups/"
+                + "topicOperatorGroups to groups that already exist. The add-on creates no principals, so the names must match "
                 + "groups your organization manages (see docs/security/access-control.md).";
     }
 

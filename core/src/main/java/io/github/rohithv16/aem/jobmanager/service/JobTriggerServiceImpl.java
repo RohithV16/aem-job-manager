@@ -68,6 +68,10 @@ public class JobTriggerServiceImpl implements JobTriggerService {
             throw ApiException.badRequest("A topic is required to read a template.");
         }
         String wanted = topic.trim();
+        if (catalog != null && catalog.isHidden(wanted)) {
+            throw new ApiException(404, "NO_SUCCESSFUL_JOB",
+                    "No successful job on that topic is available in the retained history.");
+        }
         requireScope(capabilities, wanted);
         JobQuery query = new JobQuery("all", java.util.Set.of(wanted), java.util.Set.of("SUCCEEDED"),
                 java.util.Set.of(), null, "", null, null, 1, null, "created", "desc", false);
@@ -81,12 +85,12 @@ public class JobTriggerServiceImpl implements JobTriggerService {
 
     private Template buildTemplate(Job job) {
         Map<String, Object> raw = payloadProperties(job);
-        JobMapper.Sanitized display = JobMapper.sanitize(raw, MAX_PROPERTY_BYTES);
         // The same configured patterns the detail view applies: the template is a display form
         // and must not leak a value the detail view would mask.
-        Map<String, Object> shown = settings == null ? display.properties()
-                : JobMapper.redactProperties(display.properties(),
-                        settings.redactPropertyPatterns());
+        JobMapper.Sanitized display = settings == null
+                ? JobMapper.sanitize(raw, MAX_PROPERTY_BYTES)
+                : JobMapper.sanitize(raw, MAX_PROPERTY_BYTES, settings.redactPropertyPatterns());
+        Map<String, Object> shown = display.properties();
         List<TemplateEntry> entries = new ArrayList<>();
         for (Map.Entry<String, Object> entry : shown.entrySet()) {
             Object rawValue = raw.get(entry.getKey());
@@ -238,11 +242,14 @@ public class JobTriggerServiceImpl implements JobTriggerService {
             throw ApiException.badRequest("A job id is required.");
         }
         Job job = jobManager.getJobById(jobId.trim());
-        if (job == null) {
+        if (job == null || (catalog != null && catalog.isHidden(job.getTopic()))
+                || capabilities == null
+                || !TopicPolicy.allows(capabilities.topicPrefixes(), job.getTopic())) {
+            // Same answer for missing, hidden and out-of-scope ids: a caller must not be able to
+            // use this lookup as an existence or topic oracle.
             throw new ApiException(404, "JOB_NOT_FOUND",
                     "No job with that id exists on this instance; it may have expired from the retained history.");
         }
-        requireScope(capabilities, job.getTopic());
         return job;
     }
 

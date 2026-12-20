@@ -8,33 +8,35 @@
 #     /0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }
 #
 # ...so a dispatcher that is not told otherwise will happily serve job data, topic names and audit
-# counters to anybody who can reach the CDN. These rules must be expanded BEFORE that allow rule,
-# which is why this file is included first in filters.any (see README.md).
+# counters to anybody who can reach the CDN. Dispatcher rules are evaluated top-to-bottom and the
+# LAST matching rule wins, so these deny rules must be expanded AFTER default_filters.any.
 #
-# Rules are evaluated in order and the first match wins, so a deny placed after an allow never runs.
+# This fragment is included after the stock filters, which is why the rule numbers start at /9001
+# and do not collide with the stock /0xxx rules. Use single-* globs (AEM Dispatcher's glob syntax),
+# and include a rule for the bare tree as well as its children.
 #
 
 # The installed console tree: page, exporters, clientlibs and the write servlets under /apps.
-/0001 { /type "deny" /path "/apps/aem-job-manager/**" }
+/9001 { /type "deny" /path "/apps/aem-job-manager*" }
 
 # A console mounted somewhere else under /apps keeps the same protection by path convention.
-/0002 { /type "deny" /path "/apps/*/aem-job-manager/**" }
+/9002 { /type "deny" /path "/apps/*/aem-job-manager*" }
 
 # The console's API, by path, in case the page is moved outside the conventional path.
 # Both the stored form (jcr:content) and the encoded Sling form (_jcr_content) are covered,
 # without narrowing to a selector/extension shape.
-/0003 { /type "deny" /path "/apps/**/jcr:content/api/**" }
-/0008 { /type "deny" /path "/apps/**/_jcr_content/api/**" }
+/9003 { /type "deny" /path "/apps/*/jcr:content/api*" }
+/9004 { /type "deny" /path "/apps/*/_jcr_content/api*" }
 
 # Legacy /content mount paths, kept for a console deployed under the old structure.
-/0004 { /type "deny" /path "/content/aem-job-manager/**" }
-/0005 { /type "deny" /path "/content/*/aem-job-manager/**" }
-/0006 { /type "deny" /path "/content/**/jcr:content/api/**" }
-/0009 { /type "deny" /path "/content/**/_jcr_content/api/**" }
+/9005 { /type "deny" /path "/content/aem-job-manager*" }
+/9006 { /type "deny" /path "/content/*/aem-job-manager*" }
+/9007 { /type "deny" /path "/content/*/jcr:content/api*" }
+/9008 { /type "deny" /path "/content/*/_jcr_content/api*" }
 
 # Application configuration and data roots are never served by the dispatcher.
-/0010 { /type "deny" /path "/conf/aem-job-manager*" }
-/0011 { /type "deny" /path "/var/aem-job-manager*" }
+/9009 { /type "deny" /path "/conf/aem-job-manager*" }
+/9010 { /type "deny" /path "/var/aem-job-manager*" }
 
 # Any legacy or customer-specific /bin endpoint for this console.
-/0007 { /type "deny" /url "/bin/aem-job-manager/*" }
+/9011 { /type "deny" /url "/bin/aem-job-manager/*" }

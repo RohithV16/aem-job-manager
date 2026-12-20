@@ -913,8 +913,7 @@ class QuarantineStoreTest {
 
         JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-2");
 
-        assertEquals("REDRIVEN", response.outcome());
-        assertEquals("job-2", response.jobId());
+        assertEquals("REFUSED", response.outcome());
     }
 
     private void stubCreateJob(String topic, String newId) {

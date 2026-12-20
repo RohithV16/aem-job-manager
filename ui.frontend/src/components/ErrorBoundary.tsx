@@ -19,9 +19,11 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    // Visible in the browser console and in a bug report; the console has no telemetry sink.
-    // eslint-disable-next-line no-console
-    console.error('AEM Job Manager render failed', error, info.componentStack);
+    // The fallback shows the message; avoid dumping full component stacks in production builds.
+    if (import.meta.env.DEV) {
+      // eslint-disable-next-line no-console
+      console.error('AEM Job Manager render failed', error, info.componentStack);
+    }
   }
 
   render(): ReactNode {

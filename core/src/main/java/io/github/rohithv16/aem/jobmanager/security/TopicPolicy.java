@@ -53,46 +53,42 @@ public class TopicPolicy {
 
     private Optional<List<String>> resolvePrefixes(Role role, Set<String> groups) {
         Map<String, Set<String>> rules = settings == null ? null : settings.topicOperatorGroups();
-        if (rules == null || rules.isEmpty() || (role != null && role.atLeast(Role.ADMIN))) {
+        if (role != null && role.atLeast(Role.ADMIN)) {
+            return Optional.empty();
+        }
+        if (rules == null || rules.isEmpty()) {
+            if (settings != null && settings.topicOperatorGroupsConfigured()) {
+                // Non-blank rules were configured but none parsed: fail closed.
+                return Optional.of(List.of());
+            }
             return Optional.empty();
         }
         if (groups == null || groups.isEmpty()) {
             // Rules exist and we could not read the caller's groups: nothing is in scope.
             return Optional.of(List.of());
         }
-        Set<String> normalizedGroups = normalizeGroups(groups);
-        List<String> prefixes = matchingPrefixes(rules, normalizedGroups);
+        List<String> prefixes = matchingPrefixes(rules, groups);
         return Optional.of(List.copyOf(prefixes));
     }
 
-    private static Set<String> normalizeGroups(Set<String> groups) {
-        Set<String> normalizedGroups = new java.util.HashSet<>();
-        for (String group : groups) {
-            if (group != null) {
-                normalizedGroups.add(group.toLowerCase(java.util.Locale.ROOT));
-            }
-        }
-        return normalizedGroups;
-    }
-
     private static List<String> matchingPrefixes(Map<String, Set<String>> rules,
-                                                  Set<String> normalizedGroups) {
+                                                  Set<String> groups) {
         List<String> prefixes = new ArrayList<>();
         for (Map.Entry<String, Set<String>> rule : rules.entrySet()) {
-            if (ruleMatches(rule.getValue(), normalizedGroups)) {
+            if (ruleMatches(rule.getValue(), groups)) {
                 prefixes.add(rule.getKey());
             }
         }
         return prefixes;
     }
 
-    private static boolean ruleMatches(Set<String> groups, Set<String> normalizedGroups) {
+    private static boolean ruleMatches(Set<String> groups, Set<String> memberGroups) {
         if (groups == null) {
             return false;
         }
         for (String group : groups) {
-            if (group != null
-                    && normalizedGroups.contains(group.toLowerCase(java.util.Locale.ROOT))) {
+            // JCR authorizable ids are case-sensitive; compare the exact configured spelling.
+            if (group != null && memberGroups.contains(group)) {
                 return true;
             }
         }
@@ -110,9 +106,12 @@ public class TopicPolicy {
         }
         for (String prefix : prefixes) {
             if (prefix != null && !prefix.isEmpty()) {
-                // A configured entry may carry a trailing separator; "com/acme/" and "com/acme" are the
-                // same rule, and the bare topic must still match it.
-                String base = prefix.endsWith("/") ? prefix.substring(0, prefix.length() - 1) : prefix;
+                // A configured entry may carry trailing separators; strip all of them so
+                // "com/acme//" and "com/acme" are the same rule.
+                String base = prefix;
+                while (base.endsWith("/")) {
+                    base = base.substring(0, base.length() - 1);
+                }
                 if (!base.isEmpty() && (topic.equals(base) || topic.startsWith(base + "/"))) {
                     return true;
                 }
