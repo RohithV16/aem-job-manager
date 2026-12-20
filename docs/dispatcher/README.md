@@ -16,10 +16,9 @@ The console is an **author-tier operations tool**. The package installs it under
 of that belongs on a CDN.
 
 This folder contains one dispatcher filter fragment (`ajm_filters.any`, beside this README) that
-denies the installed console subtree (and the legacy `/content` paths), so an enterprise that
-installs the console cannot accidentally publish its job data, topic names, KPI counters or
-audit trail. It is documentation for the customer's own dispatcher configuration, not a Maven
-module and not part of the `all` package.
+denies the installed console subtree, so an enterprise that installs the console cannot accidentally
+publish its job data, topic names, KPI counters or audit trail. It is documentation for the
+customer's own dispatcher configuration, not a Maven module and not part of the `all` package.
 
 ## How to install it
 
@@ -33,8 +32,7 @@ $include "./ajm_filters.any"
 
 3. If your console is mounted at another path, adjust rule `/9001` to cover it. The other rules are
    path-independent safety nets covering `/apps/*/aem-job-manager*`, the API paths under both
-   `jcr:content` and `_jcr_content`, the legacy `/content` tree, `/conf/aem-job-manager*`,
-   `/var/aem-job-manager*` and `/bin/aem-job-manager/*`.
+   `jcr:content` and `_jcr_content`, `/conf/aem-job-manager*` and `/var/aem-job-manager*`.
 
 ## How to verify it
 
@@ -46,9 +44,6 @@ JSON is a failure.
 # must NOT return JSON — expect 403, or a redirect to a login page
 curl -sS -o /dev/null -w '%{http_code}\n' \
   "https://www.example.com/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json"
-# the legacy mount path, if the console was ever served there
-curl -sS -o /dev/null -w '%{http_code}\n' \
-  "https://www.example.com/content/aem-job-manager/dashboard/jcr:content/api/list.model.json"
 ```
 
 The console does **not** perform this check itself: an Author JVM behind IMS or a VPN, or restricted
@@ -65,8 +60,8 @@ The stock AEMaaCS filter set allows exactly the shape this API uses:
 
 With that rule in place — and it is in `default_filters.any` of a default AEMaaCS dispatcher
 configuration — an unauthenticated `GET /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json`
-(and the equivalent `/content/...` mount) can be answered by the dispatcher cache. The application's
-own ACLs do not help there, because the request never reaches the publish instance.
+can be answered by the dispatcher cache. The application's own ACLs do not help there, because the
+request never reaches the publish instance.
 
 ## Notes
 

@@ -42,7 +42,7 @@ export function isMutable(meta: Meta | undefined): boolean {
   return Boolean(meta?.topology?.mutableApps);
 }
 
-/** The profile name to show, or "detecting" when an older server returned no descriptor. */
+/** The profile name to show, or "detecting" when the payload has no descriptor. */
 export function profileLabel(meta: Meta | undefined): string {
   const profile = meta?.topology?.profile;
   if (!profile) return 'detecting';
@@ -60,7 +60,7 @@ export function environmentBanner(meta: Meta | undefined): string | null {
     || 'An environment placeholder was not substituted; the console is not labelled with a real environment.';
 }
 
-/** The worst status wins; an older server without a report is "unknown", never PASS. */
+/** The worst status wins; a payload without a report is "unknown", never PASS. */
 export function readinessTone(report: ReadinessReport | undefined): 'pass' | 'warn' | 'fail' | 'unknown' {
   if (!report) return 'unknown';
   if (report.fail > 0) return 'fail';

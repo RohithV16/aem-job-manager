@@ -181,7 +181,6 @@ class JobManagerSettingsTest {
         assertEquals(3, settings.queryCacheSeconds());
         assertTrue(settings.topicOperatorGroups().isEmpty());
         assertFalse(settings.redactPropertyPatterns().isEmpty());
-        assertFalse(settings.managedGroups());
         assertFalse(settings.topicPrefixesAbsent());
         assertFalse(settings.ootbOperationsAbsent());
         assertEquals("", settings.topologyOverride());

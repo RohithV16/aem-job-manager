@@ -81,6 +81,6 @@ class JobQueryTypesTest {
 
     private static JobQuery query(Set<String> states, Set<String> rawStates) {
         return new JobQuery("all", Set.of(), states, rawStates, null, "", null, null, 50, null,
-                "created", "desc", false);
+                "created", "desc", false, null, null);
     }
 }

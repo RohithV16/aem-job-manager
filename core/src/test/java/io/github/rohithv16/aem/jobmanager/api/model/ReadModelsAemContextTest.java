@@ -328,7 +328,7 @@ class ReadModelsAemContextTest {
     void aNonAdminGetsA403FromTheAuditModel() {
         when(console.capabilities(any())).thenReturn(
                 new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                        false, true));
+                        false, true, null));
         MockSlingHttpServletRequest request = request(ApiResources.AUDIT, Map.of());
 
         AuditModel model = request.adaptTo(AuditModel.class);
@@ -608,12 +608,12 @@ class ReadModelsAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities operator() {
         return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                false, true);
+                false, true, null);
     }
 
     private static JobDtos.Capabilities scopedViewer(List<String> prefixes) {

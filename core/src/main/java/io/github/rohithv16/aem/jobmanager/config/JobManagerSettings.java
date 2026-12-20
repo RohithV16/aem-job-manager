@@ -60,7 +60,6 @@ public class JobManagerSettings {
     private volatile boolean topicOperatorGroupsConfigured;
     // Compiled glob patterns for sensitive property names, applied before the DTO exists.
     private final AtomicReference<List<java.util.regex.Pattern>> redactPropertyPatterns = new AtomicReference<>(List.of());
-    private volatile boolean managedGroups;
     private volatile boolean topicPrefixesAbsent;
     private volatile boolean ootbOperationsAbsent;
     private volatile String environmentLabel = "";
@@ -552,7 +551,6 @@ public class JobManagerSettings {
     public boolean topicOperatorGroupsConfigured() { return topicOperatorGroupsConfigured; }
     /** Compiled, case-insensitive glob patterns for sensitive property names. */
     public List<java.util.regex.Pattern> redactPropertyPatterns() { return redactPropertyPatterns.get(); }
-    public boolean managedGroups() { return managedGroups; }
     /** True when the PID did not set {@code topicPrefixes}; empty then means "no custom topics". */
     public boolean topicPrefixesAbsent() { return topicPrefixesAbsent; }
     /** True when the PID did not set {@code allowOotbOperations}; the historical default stays. */

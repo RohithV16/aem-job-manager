@@ -45,7 +45,7 @@ function makeJob(index: number, state: JobState, topic: string, label: string): 
   const queued = state === 'QUEUED';
   const terminal = !active && !queued;
   // Mirrors JobActionPolicy for a writable admin console, so the mock exercises the same shape of
-  // payload the server sends (allowedActions + blockedReasons, with the legacy flags equal to them).
+  // payload the server sends (allowedActions + blockedReasons).
   const retryCount = state === 'FAILED' ? 1 : 0;
   const numberOfRetries = 3;
   const allowedActions: JobActionName[] = [];
@@ -95,10 +95,6 @@ function makeJob(index: number, state: JobState, topic: string, label: string): 
     retryCount,
     numberOfRetries,
     terminal,
-    stoppable: allowedActions.includes('STOP'),
-    retryable: allowedActions.includes('RETRY'),
-    removable: allowedActions.includes('REMOVE'),
-    requeueable: allowedActions.includes('REQUEUE'),
     allowedActions,
     blockedReasons,
     phases: [

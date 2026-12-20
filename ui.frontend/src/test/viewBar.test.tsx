@@ -7,19 +7,17 @@ import {
   applyViewFilters,
   parseSharedFilters,
   sharedViewDefs,
-  type SavedView,
 } from '../lib/views';
 import { defaultFilters } from '../lib/urlState';
 import type { SharedView } from '../api/types';
 
 /**
- * Gap #2: one bar, three kinds of view.
+ * Gap #2: one bar, two kinds of view — the built-in presets and the team's shared views.
  *
- * These are the guarantees the merge has to hold: the team's views appear beside the built-ins and
- * this browser's, each button says where it lives (so "where did my view go" has an answer), and
- * removing one takes the right path — the shared store for a team view, `localStorage` for a
- * personal one. A save that the server refuses keeps the form open with the reason, because a form
- * that closes on a failed save is a lie about what the team can see.
+ * These are the guarantees the merge has to hold: the team's views appear beside the built-ins,
+ * each button says where it lives, and removing one takes the shared store path. A save that the
+ * server refuses keeps the form open with the reason, because a form that closes on a failed save
+ * is a lie about what the team can see.
  */
 
 const shared: SharedView[] = [
@@ -32,17 +30,16 @@ const shared: SharedView[] = [
   },
 ];
 
-const personal: SavedView = {
-  id: 'my-desk',
-  name: 'My desk',
-  filters: { ...defaultFilters, q: 'import' },
-  savedAt: 2,
-};
+function teamView(id: string, name: string) {
+  return sharedViewDefs([{
+    id, name, filters: JSON.stringify(defaultFilters), createdBy: 'alice', savedAt: 3,
+  }])[0];
+}
 
 function bar(over: Partial<Parameters<typeof ViewBar>[0]> = {}) {
   return (
     <ViewBar
-      views={allViews([personal], sharedViewDefs(shared))}
+      views={allViews(sharedViewDefs(shared))}
       activeId={null}
       canSave
       currentUserId="alice"
@@ -55,8 +52,8 @@ function bar(over: Partial<Parameters<typeof ViewBar>[0]> = {}) {
   );
 }
 
-describe('the view bar merges built-in, shared and personal views', () => {
-  it('offers all three kinds, and says where each saved view lives', () => {
+describe('the view bar merges built-in and shared views', () => {
+  it('offers both kinds, and says where each saved view lives', () => {
     render(bar());
 
     // Built-ins are always there.
@@ -65,10 +62,6 @@ describe('the view bar merges built-in, shared and personal views', () => {
     const team = screen.getByRole('button', { name: 'Commerce failures' });
     expect(team).toHaveAttribute('data-view-kind', 'shared');
     expect(team).toHaveAttribute('title', 'Shared view · saved by alice');
-    // This browser's own, labelled so nobody goes looking for it on another machine.
-    const mine = screen.getByRole('button', { name: 'My desk' });
-    expect(mine).toHaveAttribute('data-view-kind', 'personal');
-    expect(screen.getByText('this browser')).toBeInTheDocument();
     expect(screen.getByText('shared')).toBeInTheDocument();
   });
 
@@ -95,21 +88,19 @@ describe('the view bar merges built-in, shared and personal views', () => {
     expect(screen.getByRole('button', { name: 'Needs triage' })).not.toHaveAttribute('aria-current');
   });
 
-  it('deletes by id so the shell can pick the store the view lives in', () => {
+  it('deletes by id so the shell can remove the shared record', () => {
     const onDelete = vi.fn();
     render(bar({ onDelete }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete view Commerce failures' }));
     expect(onDelete).toHaveBeenCalledWith('commerce-failures');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete view My desk' }));
-    expect(onDelete).toHaveBeenLastCalledWith('my-desk');
     // Built-ins are not removable.
     expect(screen.queryByRole('button', { name: 'Delete view Needs triage' })).toBeNull();
   });
 
-  it('shows a shared view even when this browser has never saved anything', () => {
-    render(bar({ views: allViews([], sharedViewDefs(shared)) }));
+  it('shows a shared view even when the store has only that view', () => {
+    render(bar({ views: allViews(sharedViewDefs(shared)) }));
 
     expect(screen.getByRole('button', { name: 'Commerce failures' })).toBeInTheDocument();
   });
@@ -119,7 +110,7 @@ describe('a shared payload the console cannot read', () => {
   it('falls back to the pristine filters instead of emptying the bar', () => {
     expect(parseSharedFilters('{not json')).toEqual(defaultFilters);
     expect(parseSharedFilters(null)).toEqual(defaultFilters);
-    // A value the URL cannot express is dropped rather than kept as a dead field.
+    // A value the server cannot express is dropped rather than kept as a dead field.
     expect(parseSharedFilters('{"range":"decade","q":"kept"}').range).toBe(defaultFilters.range);
     expect(parseSharedFilters('{"range":"decade","q":"kept"}').q).toBe('kept');
   });
@@ -132,17 +123,6 @@ describe('a shared payload the console cannot read', () => {
 
     expect(defs.map((def) => def.id)).toEqual(['fine-id']);
   });
-
-  it('does not show the same view twice when a personal copy shares the name', () => {
-    const shadowed: SavedView = {
-      id: 'commerce-failures', name: 'Commerce failures', filters: defaultFilters, savedAt: 1,
-    };
-
-    const views = allViews([shadowed], sharedViewDefs(shared));
-
-    expect(views.filter((view) => view.name === 'Commerce failures')).toHaveLength(1);
-    expect(views.find((view) => view.name === 'Commerce failures')?.kind).toBe('shared');
-  });
 });
 
 describe('who may delete a view, and only once', () => {
@@ -154,13 +134,11 @@ describe('who may delete a view, and only once', () => {
     expect(screen.getByRole('button', { name: /Save view/ })).toBeDisabled();
   });
 
-  it('hides another operator’s shared view from a non-administrator, and keeps their own', () => {
+  it('hides another operator’s shared view from a non-administrator', () => {
     render(bar({ currentUserId: 'bob', isAdmin: false }));
 
     // 'Commerce failures' was saved by alice: only she or an administrator may remove it.
     expect(screen.queryByRole('button', { name: 'Delete view Commerce failures' })).toBeNull();
-    // A personal view lives in this browser, so it is bob's own by construction.
-    expect(screen.getByRole('button', { name: 'Delete view My desk' })).toBeInTheDocument();
   });
 
   it('lets an administrator remove any shared view', () => {
@@ -243,19 +221,14 @@ describe('saving a team view', () => {
 });
 
 describe('a view that has just been saved announces itself', () => {
-  const vendorX: SavedView = {
-    id: 'vendor-x',
-    name: 'Vendor X',
-    filters: { ...defaultFilters },
-    savedAt: 3,
-  };
+  const vendorX = teamView('vendor-x', 'Vendor X');
 
   it('tints the new view, once, and nothing else in the bar', () => {
     const { rerender } = render(bar());
     // The bar's own contents are not news.
     expect(document.querySelectorAll('[data-fresh]')).toHaveLength(0);
 
-    rerender(bar({ views: allViews([personal, vendorX], sharedViewDefs(shared)) }));
+    rerender(bar({ views: allViews([...sharedViewDefs(shared), vendorX]) }));
 
     const fresh = [...document.querySelectorAll('[data-fresh="true"]')];
     expect(fresh).toHaveLength(1);
@@ -267,7 +240,7 @@ describe('a view that has just been saved announces itself', () => {
   it('clears the marker rather than leaving a permanent "new" state', () => {
     vi.useFakeTimers();
     const { rerender } = render(bar());
-    rerender(bar({ views: allViews([personal, vendorX], sharedViewDefs(shared)) }));
+    rerender(bar({ views: allViews([...sharedViewDefs(shared), vendorX]) }));
     expect(document.querySelectorAll('[data-fresh="true"]')).toHaveLength(1);
 
     act(() => { vi.advanceTimersByTime(MOTION_MS.flash); });
@@ -278,11 +251,11 @@ describe('a view that has just been saved announces itself', () => {
   it('restarts the tint when a second view is saved while the first is still fresh', () => {
     vi.useFakeTimers();
     const { rerender } = render(bar());
-    rerender(bar({ views: allViews([personal, vendorX], sharedViewDefs(shared)) }));
+    rerender(bar({ views: allViews([...sharedViewDefs(shared), vendorX]) }));
     act(() => { vi.advanceTimersByTime(MOTION_MS.flash / 2); });
 
-    const vendorY: SavedView = { ...vendorX, id: 'vendor-y', name: 'Vendor Y' };
-    rerender(bar({ views: allViews([personal, vendorX, vendorY], sharedViewDefs(shared)) }));
+    const vendorY = teamView('vendor-y', 'Vendor Y');
+    rerender(bar({ views: allViews([...sharedViewDefs(shared), vendorX, vendorY]) }));
     // The second arrival takes over the tint rather than leaving the first one to clear it early.
     const fresh = [...document.querySelectorAll('[data-fresh="true"]')];
     expect(fresh).toHaveLength(1);
@@ -294,8 +267,9 @@ describe('a view that has just been saved announces itself', () => {
   });
 
   it('does not mark a rename or an overwrite — the same view did not arrive', () => {
-    const { rerender } = render(bar());
-    rerender(bar({ views: allViews([{ ...personal, name: 'My desk (renamed)' }], sharedViewDefs(shared)) }));
+    const { rerender } = render(bar({ views: allViews([...sharedViewDefs(shared), vendorX]) }));
+    expect(document.querySelectorAll('[data-fresh]')).toHaveLength(0);
+    rerender(bar({ views: allViews([...sharedViewDefs(shared), { ...vendorX, name: 'Vendor X (renamed)' }]) }));
     expect(document.querySelectorAll('[data-fresh]')).toHaveLength(0);
   });
 
@@ -304,7 +278,7 @@ describe('a view that has just been saved announces itself', () => {
     const extraPreset = {
       id: 'preset-x', name: 'Preset X', description: 'A preset', builtin: true, filters: defaultFilters,
     };
-    rerender(bar({ views: [...allViews([personal], sharedViewDefs(shared)), extraPreset] }));
+    rerender(bar({ views: [...allViews(sharedViewDefs(shared)), extraPreset] }));
     expect(document.querySelectorAll('[data-fresh]')).toHaveLength(0);
   });
 
@@ -316,7 +290,7 @@ describe('a view that has just been saved announces itself', () => {
       removeEventListener: () => undefined,
     }));
     const { rerender } = render(bar());
-    rerender(bar({ views: allViews([personal, vendorX], sharedViewDefs(shared)) }));
+    rerender(bar({ views: allViews([...sharedViewDefs(shared), vendorX]) }));
     expect(document.querySelectorAll('[data-fresh="true"]')).toHaveLength(1);
     vi.unstubAllGlobals();
   });

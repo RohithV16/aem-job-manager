@@ -10,7 +10,7 @@ import { TOAST_LIMIT, ToastViewport, type ToastMessage } from '../components/Toa
 import { LiveRegions, useLiveRegion } from '../components/LiveRegion';
 import { ElevationDialog } from '../components/ElevationDialog';
 import { ViewBar } from '../components/ViewBar';
-import { BUILTIN_VIEWS, allViews, type SavedView, type ViewDef } from '../lib/views';
+import { BUILTIN_VIEWS, allViews, sharedViewDefs, type ViewDef } from '../lib/views';
 import { MOTION_MS } from '../lib/motion';
 import { defaultFilters } from '../lib/urlState';
 import { DEFAULT_COLUMNS } from '../lib/columns';
@@ -513,15 +513,16 @@ describe('ElevationDialog', () => {
 });
 
 describe('ViewBar', () => {
-  const saved: SavedView = {
-    id: 'mine', name: 'My failures', filters: { ...defaultFilters, states: ['FAILED'] }, savedAt: 1,
-  };
-  const views: ViewDef[] = allViews([saved]);
+  const team = sharedViewDefs([{
+    id: 'mine', name: 'My failures',
+    filters: JSON.stringify({ ...defaultFilters, states: ['FAILED'] }), createdBy: 'alice',
+  }]);
+  const views: ViewDef[] = allViews(team);
 
   it('names the active view as the current one and applies another on click', () => {
     const onApply = vi.fn();
-    render(<ViewBar views={views} activeId="running-now" canSave onApply={onApply}
-      onSave={() => undefined} onDelete={() => undefined} />);
+    render(<ViewBar views={views} activeId="running-now" canSave currentUserId="alice"
+      onApply={onApply} onSave={() => undefined} onDelete={() => undefined} />);
 
     expect(screen.getByRole('button', { name: 'Running now' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('button', { name: 'My failures' })).not.toHaveAttribute('aria-current');
@@ -529,10 +530,10 @@ describe('ViewBar', () => {
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ id: 'mine' }));
   });
 
-  it('only offers a delete button for a view this browser saved', () => {
+  it('only offers a delete button for a saved view the caller may remove', () => {
     const onDelete = vi.fn();
-    render(<ViewBar views={views} activeId={null} canSave onApply={() => undefined}
-      onSave={() => undefined} onDelete={onDelete} />);
+    render(<ViewBar views={views} activeId={null} canSave currentUserId="alice"
+      onApply={() => undefined} onSave={() => undefined} onDelete={onDelete} />);
     expect(screen.getAllByRole('button', { name: /^Delete view/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Delete view My failures' }));
     expect(onDelete).toHaveBeenCalledWith('mine');

@@ -27,9 +27,7 @@ New job code should implement Sling's `JobExecutor` rather than `JobConsumer`: `
 JobExecutionContext)` receives the execution context that owns progress and log calls, while
 `JobConsumer.process(Job)` cannot write progress or job-log lines. The full producer example and
 dependency snippet live in
-[Library consumers — Worked example](../reference/library-consumers.md#worked-example-a-jobexecutor-with-phase-lines),
-and the AEM 6.5 reflective bridge is in
-[Library consumers — AEM 6.5 uber-jar compatibility](../reference/library-consumers.md#aem-65-uber-jar-compatibility).
+[Library consumers — Worked example](../reference/library-consumers.md#worked-example-a-jobexecutor-with-phase-lines).
 
 - `initProgress(...)` and `incrementProgressCount(...)` drive the progress bar, step count, ETA and
   the synthesized phase cards.

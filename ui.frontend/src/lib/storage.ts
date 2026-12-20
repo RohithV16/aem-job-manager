@@ -1,14 +1,11 @@
 /**
  * Namespaced, failure-tolerant `localStorage` for console state.
  *
- * Two rules, both learned from what browsers actually do:
- *
  * 1. **Never throw.** Safari private mode, a full disk and a hand-edited value all throw from
  *    `localStorage`, and none of them is a reason for the console to stop loading. Every read
  *    returns `null` and every write is best-effort.
- * 2. **Version the envelope.** A stored value outlives several releases of this app, so it is
- *    written as `{ v, value }`. A value from an unknown version is ignored rather than half-read:
- *    starting from defaults is always safe, interpreting a stale shape is not.
+ * 2. **Version the envelope.** Each stored value is written as `{ v, value }` so a corrupt or
+ *    incompatible shape is ignored rather than half-read.
  */
 
 export const STORAGE_PREFIX = 'aem.jobmanager.';
@@ -21,9 +18,6 @@ export const VIEW_KEY = `${STORAGE_PREFIX}view`;
 
 /** The tab the operator was last on (`jobs`, `audit`, `about`, `admin`). */
 export const TAB_KEY = `${STORAGE_PREFIX}tab`;
-
-/** One-time marker for the default sort moving from newest-first to status order. */
-export const SORT_DEFAULT_KEY = `${STORAGE_PREFIX}sort-default`;
 
 export const STORAGE_VERSION = 1;
 

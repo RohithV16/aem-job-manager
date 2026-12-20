@@ -478,7 +478,7 @@ export function AdminView({ meta, savedViews }: Readonly<{ meta: Meta; savedView
   );
 }
 
-/** Older servers ship meta without topology; health may still carry one. */
+/** Meta may omit topology; health may still carry one. */
 function topologyOf(meta: Meta, fromHealth: Meta['topology']) {
   return meta.topology ?? fromHealth ?? {
     profile: 'unknown',

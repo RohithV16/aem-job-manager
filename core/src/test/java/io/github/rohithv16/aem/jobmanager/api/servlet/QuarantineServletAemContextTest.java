@@ -82,7 +82,7 @@ class QuarantineServletAemContextTest {
         when(console.tierName()).thenReturn("author");
 
         when(quarantine.list(any(), anyInt())).thenReturn(
-                new JobDtos.QuarantinePage(List.of(quarantineRecord()), 1, false, List.of(), "2026-12-12T00:00:00Z"));
+                new JobDtos.QuarantinePage(List.of(quarantineRecord()), 1, false, List.of(), "2026-12-12T00:00:00Z", false, 0));
         when(quarantine.read(anyString())).thenReturn(quarantineRecord());
         when(quarantine.redrive(anyString(), anyString()))
                 .thenReturn(new JobDtos.RedriveResponse(VALID_ID, "new-job-1", "com/acme/import",
@@ -111,7 +111,7 @@ class QuarantineServletAemContextTest {
     @Test
     void aReadOnlyConsoleTellsTheParkedTabThatRedriveIsUnavailable() throws Exception {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, true, false));
+                new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, true, false, null));
 
         MockSlingHttpServletResponse response = get(Map.of());
 
@@ -123,7 +123,7 @@ class QuarantineServletAemContextTest {
     @Test
     void aReaderWithoutTheAuditCapabilityIsRefusedTheList() throws Exception {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("operator", true, true, true, false, true, false, false, false, true));
+                new JobDtos.Capabilities("operator", true, true, true, false, true, false, false, false, true, null));
 
         MockSlingHttpServletResponse response = get(Map.of());
 
@@ -212,7 +212,7 @@ class QuarantineServletAemContextTest {
     @Test
     void aReadOnlyConsoleRefusesRedriveWithTheReadOnlyCode() throws Exception {
         when(console.capabilities(any())).thenReturn(
-                new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, true, false));
+                new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, true, false, null));
 
         MockSlingHttpServletResponse response = post("{\"id\":\"" + VALID_ID + "\"}", true);
 
@@ -224,7 +224,7 @@ class QuarantineServletAemContextTest {
     void aViewerWhoCanReadTheParkedListStillCannotRedrive() throws Exception {
         when(console.capabilities(any())).thenReturn(
                 new JobDtos.Capabilities("viewer", true, false, false, false, false, true, false,
-                        false, true));
+                        false, true, null));
 
         MockSlingHttpServletResponse response = post("{\"id\":\"" + VALID_ID + "\"}", true);
 
@@ -383,7 +383,7 @@ class QuarantineServletAemContextTest {
     void redactionRequiresTheAdministratorRole() throws Exception {
         when(console.capabilities(any())).thenReturn(
                 new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                        false, true));
+                        false, true, null));
 
         MockSlingHttpServletResponse response = post(
                 "{\"id\":\"" + VALID_ID + "\",\"action\":\"redact\"}", true);
@@ -519,6 +519,6 @@ class QuarantineServletAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 }

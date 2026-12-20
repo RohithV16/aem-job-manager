@@ -309,21 +309,21 @@ class JobApiExportModelTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Job job() {
         return new JobDtos.Job("job-1", "com/acme/import", "Import", "FAILED", "ERROR",
                 null, null, null, null, null, 0, 0, null, null, "queue", "boom", 0, 3, true,
-                false, false, false, false, List.of(), null, null, List.of(), Map.of(),
+                List.of(), null, null, List.of(), Map.of(),
                 null, null, null, null, null, null, null, null, null, null, false, false);
     }
 
     private static JobDtos.ListResponse emptyPage() {
         return new JobDtos.ListResponse(List.of(), JobDtos.Summary.empty(), Map.of(), List.of(),
                 List.of(),
-                new JobDtos.Pagination(3, 7, true, null, false, "2026-12-11T00:00:00Z", "token", false,
+                new JobDtos.Pagination(3, 7, true, false, "2026-12-11T00:00:00Z", "token", false,
                         10),
-                List.of(), false, List.of(), admin(), "2026-12-11T00:00:00Z", List.of(), null);
+                List.of(), false, List.of(), admin(), "2026-12-11T00:00:00Z", List.of(), null, null, JobDtos.Summary.empty());
     }
 }

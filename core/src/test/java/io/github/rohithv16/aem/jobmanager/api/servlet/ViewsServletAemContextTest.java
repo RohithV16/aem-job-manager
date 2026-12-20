@@ -127,7 +127,7 @@ class ViewsServletAemContextTest {
         // `canStop` is false whenever `allowStop` is off; the admin gate reads the role /
         // canViewAudit signal instead, so an unrelated action switch never denies a view write.
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("admin", true,
-                false, false, false, false, true, false, false, true));
+                false, false, false, false, true, false, false, true, null));
         when(store.save(any(), any(), any(), any())).thenReturn(new SharedViewStore.View(
                 "commerce-failures", "Commerce failures", "{}", "alice", 7L));
 
@@ -487,21 +487,21 @@ class ViewsServletAemContextTest {
 
     private static JobDtos.Capabilities operator() {
         return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                false, true);
+                false, true, null);
     }
 
     private static JobDtos.Capabilities readOnlyAdmin() {
         return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, true,
-                false);
+                false, null);
     }
 
     private static JobDtos.Capabilities viewer() {
         return new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false,
-                false, false);
+                false, false, null);
     }
 
     private static JobDtos.Capabilities admin() {
         return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false,
-                true);
+                true, null);
     }
 }

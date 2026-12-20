@@ -37,16 +37,14 @@ import java.util.UUID;
  * append-only (add child, node type management, set properties; no remove). Deleting an expired
  * bucket uses the {@code retention} subservice, so no code path that writes a record can also
  * delete one.</p>
+
  *
- * <p>Rows are plain unstructured nodes: one record, one commit. Chain-era properties on rows
- * written by an earlier build are left in place, unread; {@code schemaVersion} (now 3) tells a
- * reader which rows predate the chain's removal.</p>
+ * <p>Rows are plain unstructured nodes: one record, one commit.</p>
  */
 @Component(service = AuditService.class, immediate = true)
 public class AuditServiceImpl implements AuditService {
 
     private static final Logger LOG = LoggerFactory.getLogger(AuditServiceImpl.class);
-    private static final int SCHEMA_VERSION = 3;
     private static final String KEY_CREATED = "created";
     private static final String KEY_ACTOR = "actor";
     private static final String KEY_AUTHENTICATED_AS = "authenticatedAs";
@@ -138,7 +136,6 @@ public class AuditServiceImpl implements AuditService {
             String name = String.format("%013d-%s", created, UUID.randomUUID());
             Map<String, Object> properties = new LinkedHashMap<>();
             properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
-            properties.put("schemaVersion", (long) SCHEMA_VERSION);
             properties.put(KEY_CREATED, java.util.Date.from(Instant.ofEpochMilli(created)));
             put(properties, "action", event.action());
             put(properties, KEY_ACTOR, event.actor());
@@ -246,15 +243,13 @@ public class AuditServiceImpl implements AuditService {
             return found;
         }
         for (Resource child : bucket.getChildren()) {
-            if (!reserved(child)) {
-                if (normalized.requestId() == null
-                        && !matchesRaw(child.getValueMap(), normalized)) {
-                    continue;
-                }
-                JobDtos.AuditRecord entry = map(child);
-                if (entry != null && normalized.matches(entry)) {
-                    found.add(entry);
-                }
+            if (normalized.requestId() == null
+                    && !matchesRaw(child.getValueMap(), normalized)) {
+                continue;
+            }
+            JobDtos.AuditRecord entry = map(child);
+            if (entry != null && normalized.matches(entry)) {
+                found.add(entry);
             }
         }
         return found;
@@ -437,9 +432,7 @@ public class AuditServiceImpl implements AuditService {
     private static void collectActivity(Resource bucket, Set<String> userIds,
             Map<String, Long> found) {
         for (Resource child : bucket.getChildren()) {
-            if (!reserved(child)) {
-                recordUserActivity(child, userIds, found);
-            }
+            recordUserActivity(child, userIds, found);
         }
     }
 
@@ -486,18 +479,10 @@ public class AuditServiceImpl implements AuditService {
         return count;
     }
 
-    /** {@code _chain}, {@code sealed} and any other housekeeping node is not an audit record. */
-    private static boolean reserved(Resource child) {
-        String name = child.getName();
-        return "_chain".equals(name) || "sealed".equals(name) || name.startsWith("_");
-    }
-
     private static long countChildren(Resource bucket) {
         long count = 0;
         for (Resource child : bucket.getChildren()) {
-            if (!reserved(child)) {
-                count++;
-            }
+            count++;
         }
         return count;
     }

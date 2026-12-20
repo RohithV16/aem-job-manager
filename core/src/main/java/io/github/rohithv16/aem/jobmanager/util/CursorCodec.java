@@ -63,8 +63,8 @@ public final class CursorCodec {
     }
 
     /**
-     * @throws ApiException 400 for a token that is not ours, or for a legacy integer offset. An
-     *                      integer is refused loudly rather than reinterpreted as a job id.
+     * @throws ApiException 400 for a token that is not ours, or for an integer offset. An integer
+     *                      is refused loudly rather than reinterpreted as a job id.
      */
     public static Decoded decode(String token) {
         if (token == null || token.isBlank()) {
@@ -72,7 +72,7 @@ public final class CursorCodec {
         }
         String value = token.trim();
         if (value.matches("^-?\\d+$")) {
-            throw ApiException.badRequest("Integer offsets are no longer supported. "
+            throw ApiException.badRequest("Integer offsets are not supported. "
                     + "Pass the nextCursorToken from the previous page instead.");
         }
         Map<String, Object> body;
@@ -83,8 +83,7 @@ public final class CursorCodec {
             throw ApiException.badRequest("The cursor is not valid. Reload the list to start again.");
         }
         if (body == null || !(body.get("v") instanceof Number version) || version.intValue() != VERSION) {
-            throw ApiException.badRequest("The cursor was issued by an older console version. "
-                    + "Reload the list to start again.");
+            throw ApiException.badRequest("The cursor is not valid. Reload the list to start again.");
         }
         String sort = text(body.get("s"));
         String order = text(body.get("o"));

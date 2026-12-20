@@ -167,7 +167,6 @@ are deliberately not customer configuration in this build.
 | `relayMaxPerInterval` / `relayIntervalSeconds` | `30` / `3600` | Notification cap |
 | `relayQueueSize` / `relayTimeoutMs` | `100` / `3000` | Notification queue and HTTP timeout |
 | Chat inline log excerpt | `10` | Fixed redacted excerpt length in Slack/Teams failure messages |
-| `managedGroups` | `false` | Legacy field kept only so an old PID deserializes; it changes nothing |
 | `topologyOverride` | `""` | Diagnostics only; not an OSGi key |
 
 ## Related

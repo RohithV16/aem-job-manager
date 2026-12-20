@@ -574,19 +574,12 @@ public class ReadinessServiceImpl implements ReadinessService {
     }
 
     /**
-     * One {@code lastSeen} value, judged against the window.
+     * One {@code lastSeen} epoch-millis value, judged against the window.
      *
-     * <p>The registration writes a {@code Long}, but an older build may have written a date, and a
-     * value that cannot be read is <em>not</em> a live heartbeat: a node with no usable stamp is
-     * left out of the active set instead of being treated as fresh.</p>
+     * <p>A value that cannot be read is <em>not</em> a live heartbeat: a node with no usable stamp
+     * is left out of the active set instead of being treated as fresh.</p>
      */
     static boolean seenWithin(Object lastSeen, long now, long window) {
-        if (lastSeen instanceof java.util.Date date) {
-            return now - date.getTime() <= window;
-        }
-        if (lastSeen instanceof java.util.Calendar calendar) {
-            return now - calendar.getTimeInMillis() <= window;
-        }
         if (lastSeen instanceof Number number) {
             return now - number.longValue() <= window;
         }

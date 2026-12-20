@@ -25,10 +25,8 @@ function makeJob(id: string, created: string): Job {
     retryCount: 0,
     numberOfRetries: 0,
     terminal: true,
-    stoppable: false,
-    retryable: false,
-    removable: false,
-    requeueable: false,
+    allowedActions: [],
+    blockedReasons: {},
     phases: [],
   } as Job;
 }
@@ -67,9 +65,9 @@ describe('paging with the keyset token', () => {
   });
   const second = page([makeJob('c', '2026-12-11T07:00:00Z')], { nextCursorToken: null, hasMore: false });
 
-  it('reads the token and ignores the deprecated integer cursor', () => {
+  it('reads the keyset token', () => {
     expect(nextToken(first)).toBe('tok-2');
-    expect(nextToken(page([], { nextCursorToken: null, nextCursor: 7 }))).toBeUndefined();
+    expect(nextToken(page([], { nextCursorToken: null }))).toBeUndefined();
     expect(nextToken(second)).toBeUndefined();
   });
 

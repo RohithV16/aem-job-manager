@@ -343,7 +343,6 @@ public class AttestationServlet extends ApiServlet {
         values.put("topicOperatorGroupsConfigured",
                 Boolean.toString(settings.topicOperatorGroupsConfigured()));
         values.put("invalidTopicOperatorGroups", sortedLines(settings.invalidTopicOperatorGroups()));
-        values.put("managedGroups", Boolean.toString(settings.managedGroups()));
         StringBuilder canonical = new StringBuilder();
         values.forEach((key, value) -> canonical.append(key).append('=')
                 .append(value == null ? "" : value).append('\n'));

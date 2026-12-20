@@ -23,7 +23,7 @@ class JobActionPolicyPhase2Test {
 
     private static JobDtos.Capabilities operator() {
         return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                false, true);
+                false, true, null);
     }
 
     private static JobManagerSettings settings() {

@@ -49,14 +49,6 @@ public record JobQuery(String scope, Set<String> topics, Set<String> states, Set
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    /** Backwards-compatible shape for callers that predate grouping. */
-    public JobQuery(String scope, Set<String> topics, Set<String> states, Set<String> rawStates,
-                    String queue, String search, Instant from, Instant to, int limit,
-                    String cursor, String sort, String order, boolean includeDetails) {
-        this(scope, topics, states, rawStates, queue, search, from, to, limit, cursor, sort,
-                order, includeDetails, null, null);
-    }
-
     /** The id of a {@code scope=site:<id>} filter, or null when the scope is not site-scoped. */
     public String siteScope() {
         String value = scope == null ? "" : scope.trim();

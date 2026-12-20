@@ -188,7 +188,6 @@ class DiagnosticsModelAemContextTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> serviceUser = (Map<String, Object>) data.get("serviceUser");
         assertEquals(Boolean.TRUE, serviceUser.get("allResolved"));
-        assertEquals("service-user", serviceUser.get("resolvedUser"));
 
         @SuppressWarnings("unchecked")
         Map<String, Object> audit = (Map<String, Object>) data.get("audit");
@@ -222,7 +221,7 @@ class DiagnosticsModelAemContextTest {
     void aNonAdministratorIsRefusedWith403AndNoSections() throws Exception {
         when(console.capabilities(any())).thenReturn(
                 new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false,
-                        true, false));
+                        true, false, null));
 
         DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
 
@@ -423,7 +422,7 @@ class DiagnosticsModelAemContextTest {
         ApiException failure = org.junit.jupiter.api.Assertions.assertThrows(ApiException.class,
                 () -> DiagnosticsModel.requireAdmin(
                         new JobDtos.Capabilities("operator", true, true, true, false, true, false,
-                                false, true, true)));
+                                false, true, true, null)));
         assertEquals(403, failure.status());
         assertTrue(failure.getMessage().contains("administrator role"), failure.getMessage());
         assertTrue(failure.getMessage().contains("service user"), failure.getMessage());
@@ -682,7 +681,7 @@ class DiagnosticsModelAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static EnvironmentIdentity environment() {

@@ -32,10 +32,6 @@ const job = (over: Partial<Job> = {}): Job =>
     retryCount: 0,
     numberOfRetries: 3,
     terminal: false,
-    stoppable: true,
-    retryable: false,
-    removable: false,
-    requeueable: false,
     phases: [],
     allowedActions: ['STOP'],
     blockedReasons: { RETRY: 'STATE_NOT_STOPPABLE', REQUEUE: 'TERMINAL', REMOVE: 'TERMINAL' },
@@ -54,9 +50,6 @@ describe('action policy rendering', () => {
     const finished = job({
       state: 'STOPPED',
       terminal: true,
-      removable: true,
-      requeueable: true,
-      stoppable: false,
       allowedActions: ['RETRY', 'REQUEUE', 'REMOVE'],
     });
     expect(canAct(finished, 'REMOVE', caps())).toBe(true);
@@ -64,11 +57,5 @@ describe('action policy rendering', () => {
     expect(canAct(finished, 'REMOVE', caps({ readOnlyMode: true, writable: false, canRemove: false }))).toBe(false);
     expect(reasonFor(finished, 'REMOVE', caps({ readOnlyMode: true, writable: false, canRemove: false }))).toBe('READ_ONLY');
     expect(reasonFor(finished, 'RETRY', caps({ canRetry: false }))).toBe('ROLE_TOO_LOW');
-  });
-
-  it('falls back to the legacy booleans only when allowedActions is absent', () => {
-    const legacy = job({ allowedActions: undefined, blockedReasons: undefined });
-    expect(canAct(legacy, 'STOP', caps())).toBe(true);
-    expect(canAct(legacy, 'RETRY', caps())).toBe(false);
   });
 });

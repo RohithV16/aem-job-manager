@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import {
   DEFAULT_TAB,
-  adoptStoredState,
   defaultRoute,
   encodeJobId,
   normalizeJobId,
@@ -13,7 +12,7 @@ import {
   useRoute,
   type RouteState,
 } from '../lib/route';
-import { defaultFilters, readTab, writeFilters, writeTab } from '../lib/urlState';
+import { defaultFilters, writeFilters, writeTab } from '../lib/urlState';
 
 /**
  * F3.1 (L6): the pure half of the route contract.
@@ -35,7 +34,7 @@ describe('route contract', () => {
 
   beforeEach(() => {
     window.localStorage.clear();
-    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html');
+    window.history.replaceState(null, '', '/apps/aem-job-manager/content/dashboard.html');
   });
 
   it('parses an empty address into the default route', () => {
@@ -49,31 +48,10 @@ describe('route contract', () => {
 
     const { result } = renderHook(() => useRoute());
     expect(result.current.route.tab).toBe('audit');
-    window.history.pushState(null, '', '/content/aem-job-manager/dashboard.html?job=job-1');
+    window.history.pushState(null, '', '/apps/aem-job-manager/content/dashboard.html?job=job-1');
     act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
     expect(result.current.route.tab).toBe(DEFAULT_TAB);
     expect(result.current.route.jobId).toBe('job-1');
-  });
-
-  it('migrates a legacy #/jobs fragment over a stored non-jobs tab', () => {
-    writeTab('audit');
-    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html#/jobs');
-
-    expect(adoptStoredState().tab).toBe(DEFAULT_TAB);
-    expect(readTab()).toBe(DEFAULT_TAB);
-  });
-
-  it('still returns jobs for a legacy #/jobs fragment when storage refuses writes', () => {
-    writeTab('audit');
-    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('quota exceeded');
-    });
-    try {
-      window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html#/jobs');
-      expect(adoptStoredState().tab).toBe(DEFAULT_TAB);
-    } finally {
-      setItem.mockRestore();
-    }
   });
 
   it('writes the filters and the view into the address bar, which still carries the job id', () => {
@@ -103,8 +81,6 @@ describe('route contract', () => {
     ['scope', 'topic', 'state', 'q', 'range', 'sort', 'order', 'view'].forEach((key) => {
       expect(params.has(key)).toBe(false);
     });
-    // Motion is not console state at all; a link written under the old contract loses it.
-    expect(params.has('motion')).toBe(false);
 
     // An open job is a place of its own: even a caller-supplied non-jobs tab is overridden so a
     // ?job= link never renders Audit/About/Admin instead of the job.
@@ -123,12 +99,12 @@ describe('route contract', () => {
     expect(serializeRoute(route({ filters, jobId: 'job_1' }))).toBe('?job=job_1');
   });
 
-  it('ignores legacy filter parameters in a link and uses the console state', () => {
+  it('ignores other query parameters in a link and uses the console state', () => {
     writeFilters({ ...defaultFilters, q: 'stored', states: ['FAILED'], range: '1h' });
 
     const parsed = parseRoute('?q=fresh&state=SUCCEEDED');
 
-    // The URL is not a filter channel any more: what is on the operator's screen is what loads.
+    // The URL is not a filter channel: what is on the operator's screen is what loads.
     expect(parsed.filters.q).toBe('stored');
     expect(parsed.filters.states).toEqual(['FAILED']);
     expect(parsed.filters.range).toBe('1h');
@@ -189,12 +165,11 @@ describe('route contract', () => {
   });
 
   it('keeps a parameter the console does not own', () => {
-    const search = serializeRoute(route({ jobId: 'job_1' }), '?mock=1&motion=off');
+    const search = serializeRoute(route({ jobId: 'job_1' }), '?mock=1&foo=bar');
     const params = new URLSearchParams(search);
     expect(params.get('mock')).toBe('1');
+    expect(params.get('foo')).toBe('bar');
     expect(params.get('job')).toBe('job_1');
-    // motion is not console state any more: it follows the OS and is dropped from the URL.
-    expect(params.has('motion')).toBe(false);
   });
 });
 
@@ -216,7 +191,7 @@ describe('the open job in the address bar', () => {
 
   beforeEach(() => {
     window.localStorage.clear();
-    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html');
+    window.history.replaceState(null, '', '/apps/aem-job-manager/content/dashboard.html');
   });
 
   it('keeps a slash id readable while encoding query delimiters', () => {
@@ -265,7 +240,7 @@ describe('the open job in the address bar', () => {
   });
 
   it('rewrites a percent-encoded link to the readable slashes', () => {
-    window.history.replaceState(null, '', `/content/aem-job-manager/dashboard.html?job=${encodeURIComponent(SLASH_ID)}`);
+    window.history.replaceState(null, '', `/apps/aem-job-manager/content/dashboard.html?job=${encodeURIComponent(SLASH_ID)}`);
 
     const { result } = renderHook(() => useRoute());
 
@@ -276,7 +251,7 @@ describe('the open job in the address bar', () => {
   });
 
   it('leaves a readable slash link untouched', () => {
-    window.history.replaceState(null, '', `/content/aem-job-manager/dashboard.html${READABLE}`);
+    window.history.replaceState(null, '', `/apps/aem-job-manager/content/dashboard.html${READABLE}`);
 
     const { result } = renderHook(() => useRoute());
 
@@ -293,7 +268,7 @@ describe('the open job in the address bar', () => {
 describe('the route keeps the address bar honest', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html');
+    window.history.replaceState(null, '', '/apps/aem-job-manager/content/dashboard.html');
   });
 
   it('drops the active view when the filters change, in storage', () => {
@@ -318,7 +293,7 @@ describe('the route keeps the address bar honest', () => {
     // First load: the stored state is the documented source.
     expect(result.current.route.filters.q).toBe('kept');
 
-    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html');
+    window.history.replaceState(null, '', '/apps/aem-job-manager/content/dashboard.html');
     act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
 
     // A history step moves between places. The filters were never in the history to step through,
@@ -341,26 +316,5 @@ describe('the route keeps the address bar honest', () => {
     expect(result.current.route.jobId).toBeNull();
     expect(window.location.search).not.toContain('job=');
     back.mockRestore();
-  });
-
-  it('seeds state from the legacy-link migration instead of discarding its result', () => {
-    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html?state=FAILED&range=7d#/audit');
-
-    const { result } = renderHook(() => useRoute());
-
-    expect(result.current.route.tab).toBe('audit');
-    expect(result.current.route.filters.states).toEqual(['FAILED']);
-    expect(result.current.route.filters.range).toBe('7d');
-    expect(window.location.search).toBe('');
-    expect(window.location.hash).toBe('');
-  });
-
-  it('honours a hand-edited #/tab fragment and strips it', () => {
-    const { result } = renderHook(() => useRoute());
-    window.history.replaceState(null, '', '/content/aem-job-manager/dashboard.html#/about');
-    act(() => { window.dispatchEvent(new HashChangeEvent('hashchange')); });
-
-    expect(result.current.route.tab).toBe('about');
-    expect(window.location.hash).toBe('');
   });
 });

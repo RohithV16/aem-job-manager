@@ -40,8 +40,7 @@ export interface Capabilities {
   writable: boolean;
   /**
    * Topic scope (Phase 7). `null` means unrestricted — no rules configured, or the caller is an
-   * administrator. An empty array means "scoped to nothing", which denies every write; absent (an
-   * older server) is read the same way as `null`.
+   * administrator. An empty array means "scoped to nothing", which denies every write.
    */
   topicPrefixes?: string[] | null;
 }
@@ -70,8 +69,7 @@ export interface Topic {
  * A view saved for the whole instance (Gap #2), as the `/api/views` endpoint returns it.
  *
  * `filters` is the serialised filter object as a string, so the server never has to know what a
- * filter is and the console parses exactly one format (`coerceFilters` validates it). Personal
- * views stay in `localStorage`; only these are shared.
+ * filter is and the console parses exactly one format (`coerceFilters` validates it).
  */
 export interface SharedView {
   id: string;
@@ -109,20 +107,16 @@ export interface Job {
   retryCount: number;
   numberOfRetries: number;
   terminal: boolean;
-  stoppable: boolean;
-  retryable: boolean;
-  removable: boolean;
-  requeueable: boolean;
   phases: Phase[];
   progressLog?: string[];
   properties?: Record<string, string>;
   /**
-   * The server's action-policy verdict per action. Render from this, never from the legacy
-   * booleans: the endpoint refuses exactly what is missing here.
+   * The server's action-policy verdict per action. Render from this: the endpoint refuses exactly
+   * what is missing here.
    */
-  allowedActions?: JobActionName[];
+  allowedActions: JobActionName[];
   /** Only the blocked actions, with the reason code that explains each one. */
-  blockedReasons?: Partial<Record<JobActionName, ActionReason>>;
+  blockedReasons: Partial<Record<JobActionName, ActionReason>>;
   /** F2.1 lineage: the job this clone came from. */
   requeuedFrom?: string | null;
   requeuedAt?: string | null;
@@ -135,7 +129,7 @@ export interface Job {
   targetInstance?: string | null;
   /**
    * T8.2: the executing instance is not in the heartbeat registry. An observation, never an action —
-   * Sling reassigns the job; the console only says so. Absent on an older server.
+   * Sling reassigns the job; the console only says so.
    */
   orphaned?: boolean;
   queueState?: QueueState | null;
@@ -174,8 +168,6 @@ export interface Pagination {
   returned: number;
   available: number;
   hasMore: boolean;
-  /** @deprecated integer offsets are refused by the server; use nextCursorToken. */
-  nextCursor?: number | null;
   truncated: boolean;
   generatedAt: string;
   /** F2.3 opaque keyset cursor for the next page. */
@@ -360,7 +352,7 @@ export interface ReadinessReport {
   status: ReadinessStatus;
   fail: number;
   warn: number;
-  /** L5: rows the probe could not judge; absent on an older server. */
+  /** L5: rows the probe could not judge; optional in a partial payload. */
   skip?: number;
   generatedAt: string;
   checks: ReadinessCheck[];
@@ -388,7 +380,7 @@ export interface Meta {
   readOnlyMode: boolean;
   elevation?: Elevation;
   runModes: string;
-  /** F5.2/F5.3 — absent on an older server, so every read must be optional. */
+  /** F5.2/F5.3 — optional in a partial payload, so every read must be optional. */
   topology?: Topology;
   environment?: EnvironmentIdentity;
   /** F7.5: who the request is authenticated as, and who it is effective as (absent on old servers). */
@@ -410,7 +402,7 @@ export interface Meta {
     notifySuccesses?: boolean;
     successCron?: string;
     successCronValid?: boolean;
-    /** #11a: per-instance counters/outcome since start (absent on older servers). */
+    /** #11a: per-instance counters/outcome since start (optional in a partial payload). */
     posted?: number;
     refused?: number;
     failed?: number;

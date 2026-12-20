@@ -334,8 +334,8 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
             // child cannot invalidate the live getChildren() iterator mid-sweep.
             List<String> expired = new ArrayList<>();
             for (Resource child : base.getChildren()) {
-                // A request record always carries a status. A node without one is not ours (an
-                // older build wrote quarantine groups under this tree), so it is left alone.
+                // A request record always carries a status. A node without one is not ours, so it
+                // is left alone.
                 if (isExpiredRequest(child.getValueMap(), cutoff)) {
                     expired.add(child.getPath());
                 }

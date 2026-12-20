@@ -13,9 +13,8 @@ import { TABS, useRoute } from './lib/route';
 import { useMotionPreference, type MotionLevel } from './lib/motion';
 import { focusJobSearch, useShellShortcuts } from './lib/keyboard';
 import {
-  allViews, applyViewFilters, normalizeViewName, readSavedViews, removeSavedView,
-  sharedViewDefs, slugViewId, uniqueViewName, viewIsActive, writeSavedViews,
-  type ViewDef,
+  allViews, applyViewFilters, normalizeViewName, sharedViewDefs, slugViewId, uniqueViewName,
+  viewIsActive, type ViewDef,
 } from './lib/views';
 import { copyText } from './lib/clipboard';
 import { publishStatus } from './lib/statusStore';
@@ -185,13 +184,11 @@ export default function App() {
   }, []);
   /** The sidebar's counts come from the list's own facets, so they cannot disagree with it. */
   const [jobCounts, setJobCounts] = useState({ jobs: 0, parked: 0 });
-  /** This browser's saved views, shared by the topbar menu and the palette. */
-  const [savedViews, setSavedViews] = useState(() => readSavedViews(instanceId));
   /**
-   * Everything the bar and the palette offer: built-ins, the team's views, then this browser's.
+   * Everything the bar and the palette offer: built-ins and the team's shared views.
    * Declared here (not beside `activeView`) because the palette's command list reads it too.
    */
-  const views = useMemo(() => allViews(savedViews, sharedViews), [savedViews, sharedViews]);
+  const views = useMemo(() => allViews(sharedViews), [sharedViews]);
   const [announceChanges, setAnnounceChanges] = useState(() => readAnnounceEnabled(instanceId));
   /** #5: display zone for absolute times. Module state in lib/timezone drives the formatters. */
   const [timezone, setTimezone] = useState<TimeZonePref>(() => initTimezonePreference());
@@ -244,8 +241,9 @@ export default function App() {
   }, []);
 
   /**
-   * Gap #2: degrade, don't block. A failed views request leaves the personal list in place and says
-   * so once — pretending the instance has no shared views would be a lie about what the team saved.
+   * Gap #2: degrade, don't block. A failed views request leaves the built-in presets available and
+   * says so once — pretending the instance has no shared views would be a lie about what the team
+   * saved.
    */
   const sharedViewsFailed = useRef(false);
   useEffect(() => {
@@ -258,7 +256,7 @@ export default function App() {
     const detail = sharedViewsQuery.error instanceof ApiError
       ? sharedViewsQuery.error.message
       : 'The views endpoint did not answer.';
-    notify('error', 'Shared views are unavailable', `${detail} Showing this browser's views instead.`);
+    notify('error', 'Shared views are unavailable', `${detail} Built-in views are still available.`);
   }, [notify, sharedViewsQuery.error, sharedViewsQuery.isError]);
 
   // The refresh state goes to the store the topbar's refresh button subscribes to, not to `App`
@@ -319,7 +317,7 @@ export default function App() {
    * L5: memoised on the things that can change it. It used to be called inline in JSX, so every
    * keystroke in the search box and every poll re-read localStorage, re-parsed every saved view
    * and rebuilt ~20 closures, invalidating `CommandPalette`'s own memo each time. The view list is
-   * now the merged one (built-in + shared + personal), so a view the team saved is searchable here
+   * now the merged one (built-in + shared), so a view the team saved is searchable here
    * without a second source of truth.
    */
   const paletteCommands = useMemo<PaletteEntry[]>(() => {
@@ -406,10 +404,8 @@ export default function App() {
     router.setFilters(next, { replace: true });
   };
 
-  // The saved views belong to this instance and this browser; both the topbar menu and the palette
-  // read the one copy, so a save in one is visible in the other on the next render.
+  // Preferences belong to this instance; the topbar menu and the palette read the same state.
   useEffect(() => {
-    setSavedViews(readSavedViews(instanceId));
     setAnnounceChanges(readAnnounceEnabled(instanceId));
     setPins(readPins(instanceId));
   }, [instanceId]);
@@ -460,32 +456,23 @@ export default function App() {
   );
 
   /**
-   * Delete by where the view lives: a shared one is removed from the instance store (the creator or
-   * an administrator may, per the endpoint), a personal one only from this browser.
-   *
-   * Returns the server round trip so the bar can stay busy for its duration instead of sending the
-   * same DELETE twice.
+   * Remove a shared view from the instance store (the creator or an administrator may, per the
+   * endpoint). Returns the server round trip so the bar can stay busy until it settles.
    */
-  const deleteView = useCallback((id: string): void | Promise<void> => {
+  const deleteView = useCallback((id: string): Promise<void> => {
     const view = views.find((candidate) => candidate.id === id);
-    if (view?.kind === 'shared') {
-      return deleteSharedView(id)
-        .then(() => sharedViewsQuery.refetch())
-        .then(() => {
-          notify('success', 'View deleted', `"${view.name}" is gone for everyone.`);
-          if (route.view === id) applyView(filters, null);
-        })
-        .catch((error: unknown) => {
-          const detail = error instanceof ApiError ? error.message : 'The views endpoint did not answer.';
-          notify('error', 'The view was not deleted', detail);
-        });
-    }
-    const next = removeSavedView(savedViews, id);
-    writeSavedViews(instanceId, next);
-    setSavedViews(next);
-    if (route.view === id) applyView(filters, null);
-    return undefined;
-  }, [applyView, filters, instanceId, notify, route.view, savedViews, sharedViewsQuery, views]);
+    if (!view || view.builtin) return Promise.resolve();
+    return deleteSharedView(id)
+      .then(() => sharedViewsQuery.refetch())
+      .then(() => {
+        notify('success', 'View deleted', `"${view.name}" is gone for everyone.`);
+        if (route.view === id) applyView(filters, null);
+      })
+      .catch((error: unknown) => {
+        const detail = error instanceof ApiError ? error.message : 'The views endpoint did not answer.';
+        notify('error', 'The view was not deleted', detail);
+      });
+  }, [applyView, filters, notify, route.view, sharedViewsQuery, views]);
 
   const onAnnounceChanges = useCallback((enabled: boolean) => {
     setAnnounceChanges(enabled);
@@ -579,13 +566,10 @@ export default function App() {
 
   const meta = metaQuery.data as Meta;
 
-  // #1: one saved-views wiring for both mounts (Admin card and the Jobs-page bar). The bar
-  // shows built-in + shared views only — personal (legacy, this-browser) views stay in the
-  // palette for one transition release and are not offered as team views. Saving is
+  // #1: one saved-views wiring for both mounts (Admin card and the Jobs-page bar). Saving is
   // admin-only and needs effective write mode, mirroring ViewsServlet.
-  const barViews = views.filter((view) => view.kind !== 'personal');
   const savedViewsProps = {
-    views: barViews,
+    views,
     activeId: activeView?.id ?? null,
     canSave: Boolean(meta.instanceId) && isAdmin && meta.capabilities.writable === true,
     currentUserId: meta.user.id,
@@ -635,7 +619,7 @@ export default function App() {
         onTheme={toggleTheme}
         timezone={timezone}
         onTimezone={onTimezone}
-        views={barViews}
+        views={views}
         activeViewId={activeView?.id ?? null}
         canSaveView={savedViewsProps.canSave}
         currentUserId={meta.user.id}

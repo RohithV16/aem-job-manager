@@ -729,7 +729,7 @@ export function JobsPage({
    *
    * It used to fall back to the filtered `summary`, so a Failed filter rendered Total 3 / Active 0 /
    * Queued 0 / Succeeded 0 — the strip announced an idle queue exactly while someone was triaging
-   * it. When the payload cannot supply the pre-filter counts (an older server, or the grouped
+   * it. When the payload cannot supply the pre-filter counts (for a grouped
    * response, which sends an empty one) the strip is not rendered at all: a strip of zeros is a
    * claim, and a wrong one.
    */

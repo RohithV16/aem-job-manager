@@ -243,11 +243,10 @@ so an unaudited mutation cannot occur. The outcome is written after the operatio
 NDJSON `logger`, when enabled) fan out only after that commit; a sink failure is counted and
 surfaced as health WARN, and cannot change the action's answer.
 
-Each row is a plain unstructured node: one record, one commit, no hash chain (`schemaVersion` 3
-marks rows written after the chain was removed; older rows may still carry `prevHash`/`recordHash`
-properties, unread). Tamper evidence is deliberately not built in — JCR is not WORM, and a hash an
-in-repo writer can recompute proves nothing to an auditor. Forward the NDJSON `logger` sink to the
-platform log store and keep that copy as the record of truth.
+Each row is a plain unstructured node: one record, one commit, no hash chain. Tamper evidence is
+deliberately not built in — JCR is not WORM, and a hash an in-repo writer can recompute proves
+nothing to an auditor. Forward the NDJSON `logger` sink to the platform log store and keep that copy
+as the record of truth.
 
 `AuditRetentionTask` runs daily at 03:30 (`0 30 3 * * ?`) on a single cluster member and removes day
 buckets older than `auditRetentionDays`, counting any bucket Oak refuses to delete. Administrators

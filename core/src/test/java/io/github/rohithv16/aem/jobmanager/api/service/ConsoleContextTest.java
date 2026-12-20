@@ -50,7 +50,7 @@ class ConsoleContextTest {
         ResourceResolver caller = mock(ResourceResolver.class);
         RoleResolver resolver = mock(RoleResolver.class);
         when(resolver.capabilities(caller)).thenReturn(
-                new JobDtos.Capabilities("operator", true, true, true, true, true, true, true, false, true));
+                new JobDtos.Capabilities("operator", true, true, true, true, true, true, true, false, true, null));
         DeploymentProfileService deployment = mock(DeploymentProfileService.class);
         when(deployment.writesAllowedByTier()).thenReturn(false);
         inject(context, "roleResolver", resolver);
@@ -73,7 +73,7 @@ class ConsoleContextTest {
         ResourceResolver caller = mock(ResourceResolver.class);
         RoleResolver resolver = mock(RoleResolver.class);
         JobDtos.Capabilities viewer = new JobDtos.Capabilities("viewer", false, false, false, false,
-                false, true, false, true, false);
+                false, true, false, true, false, null);
         when(resolver.capabilities(caller)).thenReturn(viewer);
         DeploymentProfileService deployment = mock(DeploymentProfileService.class);
         when(deployment.writesAllowedByTier()).thenReturn(false);
@@ -90,7 +90,7 @@ class ConsoleContextTest {
         ResourceResolver caller = mock(ResourceResolver.class);
         RoleResolver resolver = mock(RoleResolver.class);
         JobDtos.Capabilities admin = new JobDtos.Capabilities("admin", true, true, true, true, true,
-                true, true, true, true);
+                true, true, true, true, null);
         when(resolver.capabilities(caller)).thenReturn(admin);
         DeploymentProfileService deployment = mock(DeploymentProfileService.class);
         when(deployment.writesAllowedByTier()).thenReturn(true);
@@ -107,7 +107,7 @@ class ConsoleContextTest {
         RoleResolver resolver = mock(RoleResolver.class);
         when(resolver.capabilitiesFor(caller, "alice")).thenReturn(
                 new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                        false, true));
+                        false, true, null));
         DeploymentProfileService deployment = mock(DeploymentProfileService.class);
         when(deployment.writesAllowedByTier()).thenReturn(false);
         inject(context, "roleResolver", resolver);

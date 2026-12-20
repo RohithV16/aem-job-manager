@@ -1,5 +1,5 @@
 import type { StateFilter } from '../api/types';
-import { FILTERS_KEY, SORT_DEFAULT_KEY, TAB_KEY, readRaw, readStored, writeRaw, writeStored } from './storage';
+import { FILTERS_KEY, TAB_KEY, readStored, writeStored } from './storage';
 
 export type Range = '1h' | '6h' | '24h' | '7d' | 'all';
 
@@ -8,8 +8,7 @@ export type Range = '1h' | '6h' | '24h' | '7d' | 'all';
  *
  * A saved view stores this whole object (see `views.ts`). The rule is that a dimension that can
  * change what the table shows must survive save → clear → restore; a view that silently drops a
- * filter is a lie about the rows it names. Fields added after the first release are optional in
- * storage and default to "unset", so an older view still loads.
+ * filter is a lie about the rows it names.
  */
 export interface Filters {
   scope: string;
@@ -58,11 +57,10 @@ export const defaultFilters: Filters = {
 };
 
 /**
- * Every parameter the console once owned, in the order it was written.
+ * The canonical keys of the serialised filter query string.
  *
- * Nothing here is a query parameter any more — a URL carries `job` and nothing else (`lib/route.ts`).
- * The list survives because it is the delete-and-rewrite pass for the legacy parameters found in an
- * old bookmark, and because a saved view is still stored as this string (`views.ts`).
+ * This is the storage format for saved/shared views and the value `sameFilters` compares; the
+ * address bar carries `job` and nothing else (`lib/route.ts`).
  */
 export const FILTER_KEYS = [
   'scope', 'topic', 'state', 'raw', 'q', 'range', 'from', 'to', 'vendor',
@@ -73,12 +71,7 @@ export const FILTER_KEYS = [
 export function parseFilters(params: URLSearchParams): Filters {
   const range = params.get('range');
   const order = params.get('order');
-  const requestedScope = params.get('scope') || defaultFilters.scope;
-  // The retired `vendor:<id>` scope falls back to the default scope, so an old saved view or
-  // bookmark still opens.
-  const scope = requestedScope.toLowerCase().startsWith('vendor:')
-    ? defaultFilters.scope
-    : requestedScope;
+  const scope = params.get('scope') || defaultFilters.scope;
   return {
     scope,
     topics: params.getAll('topic').filter(Boolean),
@@ -101,7 +94,6 @@ export function parseFilters(params: URLSearchParams): Filters {
 
 /**
  * Write filters into an existing parameter bag, deleting the ones that are back at their default.
- * Unrelated parameters (`mock`, `motion`, …) are left untouched on purpose: a link carries them.
  */
 export function applyFilters(params: URLSearchParams, filters: Filters): void {
   FILTER_KEYS.forEach((key) => params.delete(key));
@@ -139,10 +131,10 @@ export function filtersFromQuery(query: string): Filters {
 }
 
 /**
- * Canonicalise anything that claims to be filters — a stored object, a hand-edited value, an older
- * shape. Round-tripping through the same parameter bag the URL used means there is exactly one
- * validator (`parseFilters`): an unknown state, a bad range or a negative page size falls back to
- * its default instead of reaching the query.
+ * Canonicalise anything that claims to be filters — a stored object or a hand-edited value.
+ * Round-tripping through the same parameter bag means there is exactly one validator
+ * (`parseFilters`): an unknown state, a bad range or a negative page size falls back to its
+ * default instead of reaching the query.
  */
 export function coerceFilters(value: unknown): Filters {
   if (!value || typeof value !== 'object') {
@@ -190,19 +182,7 @@ export function coerceFilters(value: unknown): Filters {
 export function readFilters(): Filters {
   const stored = readStored<unknown>(FILTERS_KEY);
   if (stored === null) return defaultFilters;
-  const filters = coerceFilters(stored);
-  // The default sort used to be newest-first; a browser that still holds that default would keep
-  // showing a scrambled status mix after the change. Move it once, and leave any later explicit
-  // "Newest first" choice alone.
-  if (readRaw(SORT_DEFAULT_KEY) !== '1') {
-    writeRaw(SORT_DEFAULT_KEY, '1');
-    if (filters.sort === 'created' && filters.order === 'desc') {
-      const migrated = { ...filters, sort: defaultFilters.sort, order: defaultFilters.order };
-      writeFilters(migrated);
-      return migrated;
-    }
-  }
-  return filters;
+  return coerceFilters(stored);
 }
 
 /**
@@ -232,9 +212,7 @@ export function rangeStart(range: Range): string | undefined {
 /**
  * The tab the console opens on: the one this browser was last on, otherwise jobs.
  *
- * <p>The tab is console state, like the filters — the URL carries a job id and nothing else. A
- * `#/audit` fragment found in an old link is migrated into storage once, on load (`adoptStoredState`
- * in `lib/route.ts`).</p>
+ * <p>The tab is console state, like the filters — the URL carries a job id and nothing else.</p>
  */
 export function readTab(): string {
   const stored = readStored<unknown>(TAB_KEY);

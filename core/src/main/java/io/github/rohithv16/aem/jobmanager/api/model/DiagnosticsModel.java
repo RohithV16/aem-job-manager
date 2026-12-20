@@ -277,20 +277,13 @@ public class DiagnosticsModel {
         }
         body.put("split", split);
         body.put("allResolved", allResolved);
-        // Backwards-compatible fields: the audit resolver is the one the write gate depends on.
-        body.put("subservice", settings.auditSubservice());
-        body.put("mappingPid",
-                "org.apache.sling.serviceusermapping.impl.ServiceUserMapperImpl.amended~aem-job-manager");
-        body.put(RESOLVED, Boolean.TRUE.equals(split.get(2).get(RESOLVED)));
-        body.put("resolvedUser", split.get(2).get("user"));
         body.put("probes", probes(settings, opened));
         check(checks, "serviceUser", "Service user split", allResolved ? "PASS" : "FAIL",
                 allResolved
                         ? "All four subservices resolve: read, write, audit (append-only) and retention."
-                        : "At least one subservice does not resolve; the console degrades to the "
-                        + "legacy mapping and the split cannot be proven.",
-                allResolved ? null : "Fix the ServiceUserMapper amendment named in mappingPid and the "
-                        + "service users under /home/users/system/aem-job-manager.");
+                        : "At least one subservice does not resolve; the split cannot be proven.",
+                allResolved ? null : "Fix the ServiceUserMapper amendment and the service users under "
+                        + "/home/users/system/aem-job-manager.");
         return body;
     }
 
@@ -559,7 +552,7 @@ public class DiagnosticsModel {
      */
     private static final List<String> EFFECTIVE_KEYS = List.of(
             "readOnlyMode", "allowStop", "allowRetry", "allowRemove", "allowRequeue", "allowRerun",
-            "allowOotbOperations", "requireReason", "managedGroups", METRICS_ENABLED,
+            "allowOotbOperations", "requireReason", METRICS_ENABLED,
             METRICS_INTERVAL_SECONDS, "auditReadOperations", "auditExports",
             "queueBoardStaleAfterSeconds", "auditSinkTimeoutMs",
             "enableDynamicDiscovery", "defaultScope",
@@ -575,7 +568,6 @@ public class DiagnosticsModel {
         body.put("allowRerun", settings.allowRerun());
         body.put("allowOotbOperations", settings.allowOotbOperations());
         body.put("requireReason", settings.requireReason());
-        body.put("managedGroups", settings.managedGroups());
         body.put(METRICS_ENABLED, settings.metricsEnabled());
         body.put(METRICS_INTERVAL_SECONDS, settings.metricsIntervalSeconds());
         body.put("queueBoardStaleAfterSeconds", settings.queueBoardStaleAfterSeconds());

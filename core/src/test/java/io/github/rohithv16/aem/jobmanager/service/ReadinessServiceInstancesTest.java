@@ -12,7 +12,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.AdditionalAnswers;
 
 import java.lang.reflect.Field;
-import java.util.Date;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -101,7 +100,7 @@ class ReadinessServiceInstancesTest {
         context.create().resource("/var/aem-job-manager", "jcr:primaryType", "sling:Folder");
         context.create().resource(ReadinessService.INSTANCES_PATH, "jcr:primaryType", "sling:Folder");
         instance(context, "no-stamp", "not a date");
-        instance(context, "tracked", new Date(System.currentTimeMillis() - 1_000L));
+        instance(context, "tracked", System.currentTimeMillis() - 1_000L);
 
         assertEquals(Set.of("tracked"), service.activeInstances(WINDOW));
     }
@@ -110,8 +109,6 @@ class ReadinessServiceInstancesTest {
     void aHeartbeatOlderThanTheClockIsStale() {
         long now = System.currentTimeMillis();
         assertTrue(ReadinessServiceImpl.seenWithin(now - 60_000L, now, WINDOW));
-        assertTrue(ReadinessServiceImpl.seenWithin(new Date(now - 60_000L), now, WINDOW));
-        assertTrue(ReadinessServiceImpl.seenWithin(java.util.Calendar.getInstance(), now, WINDOW));
         assertFalse(ReadinessServiceImpl.seenWithin(now - 2 * WINDOW, now, WINDOW));
         assertFalse(ReadinessServiceImpl.seenWithin(null, now, WINDOW));
         assertFalse(ReadinessServiceImpl.seenWithin("yesterday", now, WINDOW));

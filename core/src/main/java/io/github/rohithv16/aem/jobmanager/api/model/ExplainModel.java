@@ -171,7 +171,7 @@ public class ExplainModel {
         }
         try {
             JobDtos.ActionRequest actionRequest = new JobDtos.ActionRequest(action,
-                    List.of(jobId), "explain");
+                    List.of(jobId), "explain", null, null);
             JobDtos.ActionPlan plan = controlService.plan(actionRequest, capabilities);
             JobDtos.ActionPlanItem item = plan.items().isEmpty() ? null : plan.items().get(0);
             boolean allowed = item != null && item.allowed();

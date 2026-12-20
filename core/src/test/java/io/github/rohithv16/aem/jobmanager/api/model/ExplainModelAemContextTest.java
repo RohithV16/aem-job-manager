@@ -184,7 +184,7 @@ class ExplainModelAemContextTest {
     void namingAnotherUserRequiresTheAuditCapability() {
         when(console.capabilities(any())).thenReturn(
                 new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                        true, true));
+                        true, true, null));
 
         ExplainModel model = request(Map.of("user", "alice")).adaptTo(ExplainModel.class);
 
@@ -383,11 +383,11 @@ class ExplainModelAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities operator() {
         return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                true, true);
+                true, true, null);
     }
 }

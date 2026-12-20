@@ -55,12 +55,13 @@ class TopicCatalogTest {
     @Test
     void mappingsAreParsedWithTheirLabelAndDefaultsAndSortedByLabel() {
         when(settings.topicMappings()).thenReturn(new String[] {
-                "com/acme/zeta|Zeta import|acme",
+                "com/acme/zeta|Zeta import",
                 "com/acme/alpha",
                 "   ",
                 "|only a label",
-                "com/acme/hidden|Hidden|acme",
-                "com/acme/nolabel||"});
+                "com/acme/hidden|Hidden",
+                "com/acme/nolabel|",
+                "com/acme/extra|Extra|unexpected"});
         when(settings.hiddenTopics()).thenReturn(Set.of("com/acme/hidden"));
 
         List<JobDtos.Topic> topics = catalog.topics();
@@ -71,7 +72,7 @@ class TopicCatalogTest {
         JobDtos.Topic zeta = topics.stream().filter(t -> "com/acme/zeta".equals(t.topic()))
                 .findFirst().orElseThrow();
         assertEquals("Zeta import", zeta.label(),
-                "a legacy third segment is ignored and the label still applies");
+                "a valid mapping keeps its label; mappings with extra segments are ignored");
         JobDtos.Topic alpha = topics.get(0);
         assertEquals(generatedLabel("com/acme/alpha"), alpha.label(),
                 "a mapping without a label gets the generated one");

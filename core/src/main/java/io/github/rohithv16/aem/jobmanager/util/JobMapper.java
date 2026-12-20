@@ -82,9 +82,8 @@ public final class JobMapper {
     /**
      * Maps one job, deriving every action affordance from {@link JobActionPolicy}.
      *
-     * <p>The four legacy booleans ({@code stoppable}, {@code retryable}, {@code removable},
-     * {@code requeueable}) are the matrix result, not a second rule set: a client that reads only
-     * them and the endpoint that enforces the write cannot disagree. A null
+     * <p>{@code allowedActions} and {@code blockedReasons} are the matrix result: a client that
+     * renders from them and the endpoint that enforces the write cannot disagree. A null
      * {@code capabilities} is treated as nobody: the policy gate fails closed with
      * {@link JobActionPolicy#ROLE_TOO_LOW}, so a caller that forgot the capabilities gets an
      * explanation rather than a permissive answer.</p>
@@ -182,10 +181,6 @@ public final class JobMapper {
                 job.getRetryCount(),
                 job.getNumberOfRetries(),
                 terminal,
-                decisions.get(JobActionPolicy.Action.STOP).allowed(),
-                decisions.get(JobActionPolicy.Action.RETRY).allowed(),
-                decisions.get(JobActionPolicy.Action.REMOVE).allowed(),
-                decisions.get(JobActionPolicy.Action.REQUEUE).allowed(),
                 phases,
                 log,
                 properties,

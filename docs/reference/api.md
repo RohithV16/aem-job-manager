@@ -150,7 +150,7 @@ validated `successCron`/`successCronValid`. For the Admin Notifications card (#1
 this-instance counters since start — `posted`, `refused`, `failed`, `sentSlack`, `sentTeams`,
 `sentEmail`, `queued`, `cap`, `remaining`, `failureRemaining` — and the last delivery facts
 `lastOutcome`, `lastErrorAt` and `lastError` (they reset on restart and are not cluster totals;
-absent on older servers). It never returns a webhook URL, a recipient address or a credential — a webhook path
+optional when not reported). It never returns a webhook URL, a recipient address or a credential — a webhook path
 carries the token. `enabled` is the master switch; a transport is
 enabled only by its own configuration (recipients or a valid webhook URL) — there are no channel
 checkboxes. Failure notifications are immediate with redacted `.txt` logs attached for all email
@@ -355,9 +355,8 @@ an exhausted retry budget and a queue drop are indistinguishable in `state` alon
 Every job also carries `slingState`, the raw `Job.JobState` (`ACTIVE`, `QUEUED`, `SUCCEEDED`,
 `STOPPED`, `ERROR`, `GIVEN_UP`, `DROPPED`), or `UNKNOWN` when `getJobState()` returns null. Filtering
 `state=GIVEN_UP` (or `state=DROPPED`) narrows the `FAILED` bucket to that one raw state; `state=FAILED`
-still returns all three. An `UNKNOWN` job is not terminal: `terminal`, `stoppable`, `retryable`,
-`removable` and `requeueable` stay `false` so no action is offered on a job whose state it could not
-read.
+still returns all three. An `UNKNOWN` job is not terminal: its `allowedActions` list is empty so no
+action is offered on a job whose state it could not read.
 `GET …/api/detail.model.json` returns the same `slingState` field.
 
 Responses are never cached by the browser: every endpoint sends `Cache-Control: no-store, private`, and the
@@ -374,10 +373,6 @@ console never has to guess and never offers a call the endpoint will refuse:
   "id": "2026/12/10/20/9/fb85589d-..._1220",
   "state": "ACTIVE",
   "slingState": "ACTIVE",
-  "stoppable": true,
-  "retryable": false,
-  "removable": false,
-  "requeueable": false,
   "allowedActions": ["STOP"],
   "blockedReasons": {
     "RETRY": "STATE_NOT_STOPPABLE",
@@ -391,11 +386,6 @@ console never has to guess and never offers a call the endpoint will refuse:
   buttons from this array only.
 - `blockedReasons` — only the blocked actions, each with a stable reason code that supplies the
   tooltip explanation.
-
-`stoppable`, `retryable`, `removable` and `requeueable` are **derived from the same matrix**: they are
-`true` exactly when the corresponding action appears in `allowedActions`. They are kept for older
-clients and for JSON shape compatibility; a new client should read `allowedActions`. They are not
-independent rules, so the two can never disagree.
 
 Reason codes (stable, do not translate them client-side — map them to text):
 
@@ -531,9 +521,6 @@ Every record also carries the F7.5 identity fields:
 | `authenticatedAs` | The principal the credential belongs to. |
 | `effectiveUser` | The repository user the request ran as. Equal to `authenticatedAs` unless a named impersonator claim identifies another principal. |
 
-Rows written by an older build may still carry `prevHash`/`recordHash`/`chainStatus` properties in
-the repository; they are not read and not returned.
-
 The response body:
 
 ```json
@@ -568,10 +555,9 @@ window is never shorter than that. The body is optional:
 {}
 ```
 
-A `days` value may still be sent for compatibility, but it cannot lower the window: the server takes
-`max(auditRetentionDays, days)`. **The console sends no `days`** and states
-`limits.auditRetentionDays` in the confirmation, so the dialog and the deletion always describe the
-same window. The response reports the number actually used and any bucket Oak refused to delete:
+The server always uses the configured `auditRetentionDays` window. **The console states
+`limits.auditRetentionDays` in the confirmation**, so the dialog and the deletion always describe
+the same window. The response reports the window and any bucket Oak refused to delete:
 
 ```json
 {

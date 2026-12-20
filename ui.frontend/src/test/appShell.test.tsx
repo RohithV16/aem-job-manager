@@ -422,24 +422,6 @@ describe('shared view deletion and save failures', () => {
     expect(within(admin).getByRole('button', { name: 'Delete view Team view' })).toBeInTheDocument();
   });
 
-  it('does not offer retired personal views in the team Views bar', async () => {
-    // #1: personal views are legacy localStorage data; the bar now shows only built-ins + shared.
-    // They stay reachable in the palette for one transition release, but the team bar never
-    // pretends a browser-local view belongs to the team.
-    window.localStorage.setItem('ajm.test-instance.views', JSON.stringify([{
-      id: 'my-desk', name: 'My desk', savedAt: 1, filters: { ...defaultFilters, q: 'import' },
-    }]));
-    renderShell();
-    await jobsReady();
-
-    openAdmin();
-    await screen.findByRole('heading', { name: 'Admin' });
-    const admin = screen.getByRole('main');
-    expect(within(admin).queryByRole('button', { name: 'My desk' })).toBeNull();
-    expect(within(admin).queryByRole('button', { name: 'Delete view My desk' })).toBeNull();
-    expect(vi.mocked(deleteSharedView)).not.toHaveBeenCalled();
-  });
-
   it('keeps the save form open with the server’s refusal when the shared store refuses', async () => {
     vi.mocked(saveSharedView).mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'The views store is down.'));
     renderShell();
@@ -816,12 +798,13 @@ describe('the command palette’s commands', () => {
   });
 
   it('applies a saved view from the palette and can be refreshed after a new one is saved', async () => {
-    window.localStorage.setItem('ajm.test-instance.views', JSON.stringify([{
-      id: 'vendor-incident', name: 'Vendor incident', savedAt: 1,
-      filters: { ...defaultFilters, states: ['FAILED'], q: 'import', range: '7d' },
-    }]));
+    const vendor = {
+      id: 'vendor-incident', name: 'Vendor incident',
+      filters: JSON.stringify({ ...defaultFilters, states: ['FAILED'], q: 'import', range: '7d' }),
+      createdBy: 'admin', savedAt: 1,
+    };
     // The second list call is the refetch after the save, which is where the new view comes from.
-    vi.mocked(listSharedViews).mockResolvedValueOnce([]).mockResolvedValue([{
+    vi.mocked(listSharedViews).mockResolvedValueOnce([vendor]).mockResolvedValue([vendor, {
       id: 'fresh-look', name: 'Fresh look', filters: JSON.stringify({ ...defaultFilters, q: 'fresh' }),
       createdBy: 'admin', savedAt: 2,
     }]);
@@ -854,21 +837,17 @@ describe('the command palette’s commands', () => {
     expect(await within(dialog).findByRole('option', { name: /View · Fresh look/ })).toBeInTheDocument();
   });
 
-  it('keeps the personal views and says so when the shared store is unreachable', async () => {
-    window.localStorage.setItem('ajm.test-instance.views', JSON.stringify([{
-      id: 'vendor-incident', name: 'Vendor incident', savedAt: 1,
-      filters: { ...defaultFilters, q: 'import' },
-    }]));
+  it('keeps the built-in views and says so when the shared store is unreachable', async () => {
     vi.mocked(listSharedViews).mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'The views store is down.'));
     renderShell();
     await jobsReady();
 
-    // Degrade, don't block: the legacy personal view stays reachable from the palette (one
-    // transition release) and the failure is named once. It is not offered as a team view.
+    // Degrade, don't block: built-in views stay available and the failure is named once.
     const dialog = await openPalette();
-    expect(await within(dialog).findByRole('option', { name: /View · Vendor incident/ })).toBeInTheDocument();
+    expect(await within(dialog).findByRole('option', { name: /View · Needs triage/ })).toBeInTheDocument();
     const toast = await screen.findByText('Shared views are unavailable');
     expect(toast).toBeInTheDocument();
+    expect(screen.getByText(/Built-in views are still available\./)).toBeInTheDocument();
     expect(screen.getByText(/The views store is down\./)).toBeInTheDocument();
   });
 

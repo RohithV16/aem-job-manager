@@ -341,12 +341,12 @@ class JobQueryServiceImplBehaviourTest {
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(stopped, givenUp));
 
         JobQuery onlyFailed = new JobQuery("all", Set.of(), Set.of("FAILED"), Set.of(), null,
-                "", null, null, 10, null, "created", "desc", false);
+                "", null, null, 10, null, "created", "desc", false, null, null);
         JobDtos.ListResponse failed = service.list(onlyFailed, admin());
         assertEquals(1, failed.jobs().size());
         assertEquals("job-2", failed.jobs().get(0).id());
 
-        JobQuery onlyGivenUp = new JobQuery("all", Set.of(), Set.of("FAILED"), Set.of("GIVEN_UP"), null, "", null, null, 10, null, "created", "desc", false);
+        JobQuery onlyGivenUp = new JobQuery("all", Set.of(), Set.of("FAILED"), Set.of("GIVEN_UP"), null, "", null, null, 10, null, "created", "desc", false, null, null);
         assertEquals(1, service.list(onlyGivenUp, admin()).jobs().size(),
                 "a raw state narrows the bucket to one Sling state");
     }
@@ -362,13 +362,13 @@ class JobQueryServiceImplBehaviourTest {
                 .thenReturn(List.of(match, otherTopic, otherQueue));
 
         JobQuery filtered = new JobQuery("all", Set.of(TOPIC), Set.of(), Set.of(), "queue", "",
-                null, null, 10, null, "created", "desc", false);
+                null, null, 10, null, "created", "desc", false, null, null);
         JobDtos.ListResponse byQueue = service.list(filtered, admin());
         assertEquals(1, byQueue.jobs().size());
         assertEquals("job-1", byQueue.jobs().get(0).id());
 
         JobQuery byTopicOnly = new JobQuery("all", Set.of(TOPIC), Set.of(), Set.of(), null, "",
-                null, null, 10, null, "created", "desc", false);
+                null, null, 10, null, "created", "desc", false, null, null);
         assertEquals(2, service.list(byTopicOnly, admin()).jobs().size(),
                 "the topic filter keeps both queues and drops the other topic");
     }
@@ -381,7 +381,7 @@ class JobQueryServiceImplBehaviourTest {
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(match, other));
 
         JobQuery search = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "503",
-                null, null, 10, null, "created", "desc", false);
+                null, null, 10, null, "created", "desc", false, null, null);
 
         JobDtos.ListResponse response = service.list(search, admin());
 
@@ -399,7 +399,7 @@ class JobQueryServiceImplBehaviourTest {
 
         JobQuery window = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "",
                 Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-11T00:00:00Z"),
-                10, null, "created", "desc", false);
+                10, null, "created", "desc", false, null, null);
 
         JobDtos.ListResponse response = service.list(window, admin());
 
@@ -418,7 +418,7 @@ class JobQueryServiceImplBehaviourTest {
                 "site:site-a")) {
             JobDtos.ListResponse response = service.list(
                     new JobQuery(scope, Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
-                            null, "created", "desc", false), admin());
+                            null, "created", "desc", false, null, null), admin());
             assertNotNull(response, scope + " must normalize instead of failing");
         }
     }
@@ -434,7 +434,7 @@ class JobQueryServiceImplBehaviourTest {
 
         JobDtos.ListResponse response = service.list(
                 new JobQuery("site:site-a", Set.of(), Set.of(), Set.of(), null, "", null, null,
-                        10, null, "created", "desc", false), admin());
+                        10, null, "created", "desc", false, null, null), admin());
 
         assertEquals(1, response.jobs().size(), "a topic nobody owns is not this site's job");
         assertEquals("job-1", response.jobs().get(0).id());
@@ -491,7 +491,7 @@ class JobQueryServiceImplBehaviourTest {
                 job("job-4", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-04T00:00:00Z")));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
         JobQuery firstPage = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "",
-                null, null, 2, null, "created", "desc", false);
+                null, null, 2, null, "created", "desc", false, null, null);
         // First page desc is job-4, job-3; the cursor names job-4 (the last returned when limit=1)
         // or job-3 for limit=2. Use job-4 with limit=2 so the next page is job-3, job-2 and hasMore.
         String cursor = CursorCodec.encode(firstPage,
@@ -499,7 +499,7 @@ class JobQueryServiceImplBehaviourTest {
 
         JobDtos.ListResponse response = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 2,
-                        cursor, "created", "desc", false), admin());
+                        cursor, "created", "desc", false, null, null), admin());
 
         assertFalse(response.pagination().cursorExpired());
         assertEquals(2, response.pagination().returned());
@@ -519,12 +519,12 @@ class JobQueryServiceImplBehaviourTest {
                 job("job-2", TOPIC, Job.JobState.ERROR, null));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
         JobQuery other = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "different",
-                null, null, 2, null, "created", "desc", false);
+                null, null, 2, null, "created", "desc", false, null, null);
         String cursor = CursorCodec.encode(other, "1", "job-2");
 
         JobDtos.ListResponse response = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 2,
-                        cursor, "created", "desc", false), admin());
+                        cursor, "created", "desc", false, null, null), admin());
 
         assertTrue(response.pagination().cursorExpired(),
                 "a cursor from another filter must never be applied to this one");
@@ -543,10 +543,10 @@ class JobQueryServiceImplBehaviourTest {
 
         JobDtos.ListResponse descending = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
-                        null, "duration", "desc", false), admin());
+                        null, "duration", "desc", false, null, null), admin());
         JobDtos.ListResponse ascending = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
-                        null, "duration", "asc", false), admin());
+                        null, "duration", "asc", false, null, null), admin());
 
         assertEquals(List.of("job-b", "job-a"),
                 descending.jobs().stream().map(JobDtos.Job::id).toList(),
@@ -568,7 +568,7 @@ class JobQueryServiceImplBehaviourTest {
 
         JobDtos.ListResponse response = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
-                        null, "state", "asc", false), admin());
+                        null, "state", "asc", false, null, null), admin());
 
         assertEquals(List.of("job-active-new", "job-active-old", "job-queued", "job-succeeded-new",
                         "job-failed-old"),
@@ -586,7 +586,7 @@ class JobQueryServiceImplBehaviourTest {
         for (String sort : List.of("topic", "state", "started", "finished", "created", "queue")) {
             JobDtos.ListResponse response = service.list(
                     new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
-                            null, sort, "desc", false), admin());
+                            null, sort, "desc", false, null, null), admin());
             assertEquals(1, response.jobs().size(), sort);
         }
     }
@@ -630,7 +630,7 @@ class JobQueryServiceImplBehaviourTest {
         when(settings.queryCacheSeconds()).thenReturn(60);
         for (int index = 0; index < 70; index++) {
             service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
-                    "search-" + index, null, null, 1, null, "created", "desc", false), admin());
+                    "search-" + index, null, null, 1, null, "created", "desc", false, null, null), admin());
         }
         long before = countFindJobs();
         service.list(query("all"), admin());
@@ -685,7 +685,7 @@ class JobQueryServiceImplBehaviourTest {
                 .thenReturn(List.of(exportJob));
 
         service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null,
-                500, null, "created", "desc", false), admin(), true);
+                500, null, "created", "desc", false, null, null), admin(), true);
 
         verify(jobManager).findJobs(eq(JobManager.QueryType.ALL), any(), eq(501L), any());
     }
@@ -699,7 +699,7 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities operator(List<String> prefixes) {
@@ -713,12 +713,12 @@ class JobQueryServiceImplBehaviourTest {
 
     private static JobQuery query(String scope) {
         return new JobQuery(scope, Set.of(), Set.of(), Set.of(), null, "", null, null, 10,
-                null, "created", "desc", false);
+                null, "created", "desc", false, null, null);
     }
 
     private static JobQuery queryWithStates(String scope, Set<String> states) {
         return new JobQuery(scope, Set.of(), states, Set.of(), null, "", null, null, 10,
-                null, "created", "desc", false);
+                null, "created", "desc", false, null, null);
     }
 
     private static JobDtos.QueueState queueState(boolean suspended) {
@@ -820,14 +820,14 @@ class JobQueryServiceImplBehaviourTest {
                 job("job-3", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-03T00:00:00Z")));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
         JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null,
-                null, 5, null, "created", "desc", false);
+                null, 5, null, "created", "desc", false, null, null);
         // In descending order the 12-02 cursor sits between job-3 (newer) and job-1 (older).
         String deletedRowCursor = CursorCodec.encode(query,
                 Long.toString(Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()), "job-gone");
 
         JobDtos.ListResponse response = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 5,
-                        deletedRowCursor, "created", "desc", false), admin());
+                        deletedRowCursor, "created", "desc", false, null, null), admin());
 
         assertFalse(response.jobs().stream().anyMatch(row -> "job-3".equals(row.id())),
                 "the page resumes after the last key that sorts before the deleted row");
@@ -843,13 +843,13 @@ class JobQueryServiceImplBehaviourTest {
                 job("job-a", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-02T00:00:00Z")));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
         JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null,
-                null, 5, null, "created", "desc", false);
+                null, 5, null, "created", "desc", false, null, null);
         String cursor = CursorCodec.encode(query,
                 Long.toString(Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()), "job-b");
 
         JobDtos.ListResponse response = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 5,
-                        cursor, "created", "desc", false), admin());
+                        cursor, "created", "desc", false, null, null), admin());
 
         assertEquals(List.of("job-a"),
                 response.jobs().stream().map(JobDtos.Job::id).toList(),
@@ -862,14 +862,14 @@ class JobQueryServiceImplBehaviourTest {
                 job("job-1", TOPIC, Job.JobState.ERROR, Instant.parse("2026-12-01T00:00:00Z")));
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(jobs);
         JobQuery query = new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null,
-                null, 5, null, "created", "desc", false);
+                null, 5, null, "created", "desc", false, null, null);
         String lateCursor = CursorCodec.encode(query,
                 // In descending order a key older than every row is past the end of the window.
                 Long.toString(Instant.parse("2020-01-01T00:00:00Z").toEpochMilli()), "job-9");
 
         JobDtos.ListResponse response = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 5,
-                        lateCursor, "created", "desc", false), admin());
+                        lateCursor, "created", "desc", false, null, null), admin());
 
         assertEquals(0, response.jobs().size());
         assertFalse(response.pagination().hasMore());
@@ -1079,13 +1079,13 @@ class JobQueryServiceImplBehaviourTest {
         when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(job));
 
         assertEquals(0, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
-                "supersecret", null, null, 10, null, "created", "desc", false), admin())
+                "supersecret", null, null, 10, null, "created", "desc", false, null, null), admin())
                 .jobs().size(), "the raw message secret must not be searchable");
         assertEquals(0, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
-                "tok-abc-123", null, null, 10, null, "created", "desc", false), admin())
+                "tok-abc-123", null, null, 10, null, "created", "desc", false, null, null), admin())
                 .jobs().size(), "a redacted property value must not be searchable");
         assertEquals(1, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
-                "password", null, null, 10, null, "created", "desc", false), admin())
+                "password", null, null, 10, null, "created", "desc", false, null, null), admin())
                 .jobs().size(), "the redacted placeholder/name remains searchable");
     }
 

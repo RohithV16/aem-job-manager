@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { jobQueryString } from '../api/client';
-import { JOB_ACTIONS, ACTION_LABEL, blockedTitle, matrixAllows, reasonLabel } from '../lib/actions';
+import { JOB_ACTIONS, ACTION_LABEL, blockedTitle, reasonLabel } from '../lib/actions';
 import type { Job } from '../api/types';
 
 /**
@@ -35,12 +35,6 @@ describe('actions', () => {
     expect(reasonLabel('QUEUE_SUSPENDED')).not.toMatch(/broken/i);
   });
 
-  it('falls back to the legacy per-action flag when allowedActions is absent', () => {
-    const legacy = { retryable: true, stoppable: false } as Job;
-    expect(matrixAllows(legacy, 'RETRY')).toBe(true);
-    expect(matrixAllows(legacy, 'STOP')).toBe(false);
-    expect(matrixAllows({ ...legacy, allowedActions: ['STOP'] } as Job, 'RETRY')).toBe(false);
-  });
 
   it('builds a tooltip naming the refused verb and its reason', () => {
     const job = { allowedActions: [], blockedReasons: {} } as unknown as Job;

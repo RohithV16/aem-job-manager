@@ -38,7 +38,6 @@ export default defineConfig({
       },
       head: [
         { tag: 'script', attrs: { src: withBase('scripts/copy-text.js'), defer: true } },
-        { tag: 'script', attrs: { src: withBase('scripts/api-legacy-redirect.js'), defer: true } },
         { tag: 'script', attrs: { src: withBase('scripts/config-lookup.js'), defer: true } },
         { tag: 'script', attrs: { src: withBase('scripts/page-actions.js'), defer: true } },
         { tag: 'meta', attrs: { property: 'og:image', content: ogImage } },

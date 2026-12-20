@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  FILTER_KEYS, defaultFilters, filtersToQuery, parseFilters, readFilters, readTab, writeFilters,
-  writeTab, type Filters,
+  defaultFilters, filtersToQuery, readFilters, readTab, writeFilters, writeTab, type Filters,
 } from './urlState';
 import { VIEW_KEY, readStored, writeStored } from './storage';
 
@@ -17,9 +16,6 @@ import { VIEW_KEY, readStored, writeStored } from './storage';
  * React state, never in the URL (not even as a `#/tab` fragment), so a pasted link means exactly one
  * thing — "open this job" — and cannot carry somebody else's screen.
  *
- * Any filter, `view` or `#/tab` found in an incoming URL is legacy (it was written by an earlier
- * release) and is folded into console state once on load rather than honoured on every navigation.
- *
  * URL contract:
  *   `?job=<encoded job id>`   the open job — the only thing in the URL
  *
@@ -34,13 +30,6 @@ export type Tab = (typeof TABS)[number];
 export const DEFAULT_TAB: Tab = 'jobs';
 
 export const JOB_PARAM = 'job';
-export const VIEW_PARAM = 'view';
-
-function trimTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.codePointAt(end - 1) === 47) end -= 1;
-  return value.slice(0, end);
-}
 
 function appendJobParam(kept: string, jobId: string | null): string {
   if (!jobId) return kept;
@@ -77,7 +66,7 @@ export const defaultRoute: RouteState = {
 /* ── normalisers ───────────────────────────────────────────────────────────── */
 
 export function normalizeTab(value: string | null | undefined): Tab {
-  const raw = (value ?? '').replace(/^#?\/?/, '').trim().toLowerCase();
+  const raw = (value ?? '').trim().toLowerCase();
   return (TABS as readonly string[]).includes(raw) ? (raw as Tab) : DEFAULT_TAB;
 }
 
@@ -102,10 +91,6 @@ export function normalizeView(value: string | null | undefined): string | null {
 }
 
 /* ── serialise / parse ─────────────────────────────────────────────────────── */
-
-function tabFromHash(hash: string): string {
-  return (hash || '').replace(/^#\/?/, '');
-}
 
 /**
  * Read a route out of the address bar. The search string contributes exactly one thing — the job id.
@@ -139,47 +124,20 @@ export function parseRoute(
 }
 
 /**
- * Normalise the incoming address bar once, on load: strip the legacy filter/`view`/`motion`
- * parameters and the `#/tab` fragment (console state now), and put the job id in its canonical
- * encoding. A tab named by the fragment is migrated into storage, so an old `#/audit` bookmark still
- * opens the trail.
- *
- * Everything happens in a single `replaceState`, so an old bookmark converges on the current contract
- * without a visible history entry. A URL that is already clean is left untouched — no redundant write.
+ * Normalise the incoming address bar once, on load: put the job id in its canonical encoding and
+ * keep the rest of the URL untouched. A clean URL is left untouched — no redundant history write.
  */
-export function adoptStoredState(search = window.location.search,
-                                 hash = window.location.hash): RouteState {
+export function adoptStoredState(search = window.location.search): RouteState {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-  // Legacy filter parameters are migrated once into console state before being stripped, so an
-  // old bookmark's filters are not silently lost.
-  const hasLegacyFilters = FILTER_KEYS.some((key) => params.has(key));
-  const legacyFilters = hasLegacyFilters ? parseFilters(params) : null;
-  FILTER_KEYS.forEach((key) => params.delete(key));
-  params.delete(VIEW_PARAM);
-  // `motion` follows the OS, not a parameter; a link written under the old contract loses it.
-  params.delete('motion');
-  const hashTab = trimTrailingSlashes(tabFromHash(hash)).trim().toLowerCase();
-  const hasLegacyTab = (TABS as readonly string[]).includes(hashTab);
-  const legacyTab = hasLegacyTab ? (hashTab as Tab) : DEFAULT_TAB;
-  // A named `#/jobs` is a deliberate migration too, not "no fragment": it has to overwrite whatever
-  // tab this browser last stored, and the caller must still land on jobs even if storage refuses.
-  if (hasLegacyTab) {
-    writeTab(legacyTab);
-  }
-  if (legacyFilters) {
-    writeFilters(legacyFilters);
-  }
   const jobId = normalizeJobId(params.get(JOB_PARAM));
   params.delete(JOB_PARAM);
   const kept = params.toString();
   const job = appendJobParam(kept, jobId);
   const nextSearch = job ? `?${job}` : '';
-  if (nextSearch !== search || hash) {
-    window.history.replaceState(null, '',
-      `${window.location.pathname}${nextSearch}`);
+  if (nextSearch !== search) {
+    window.history.replaceState(null, '', `${window.location.pathname}${nextSearch}`);
   }
-  const parsed = parseRoute(window.location.search);
-  return hasLegacyTab && parsed.jobId === null ? { ...parsed, tab: legacyTab } : parsed;
+  return parseRoute(window.location.search);
 }
 
 /** The selected triage view, or null when none is stored or the value is unreadable. */
@@ -203,18 +161,14 @@ export function encodeJobId(id: string): string {
 
 /**
  * Write a route back to a query string. The console owns exactly one parameter — `job` — so
- * everything else in `base` is preserved as-is (`mock` survives) and the legacy filter/`view`
- * parameters are dropped.
+ * everything else in `base` is preserved as-is (`mock` survives).
  *
  * Filters and the view are deliberately absent: a URL is a link to a job, and console state belongs
  * to the console (see the docblock). Returns `?…` or `''` when there is no open job.
  */
 export function serializeRoute(route: RouteState, base = ''): string {
   const params = new URLSearchParams(base.startsWith('?') ? base.slice(1) : base);
-  FILTER_KEYS.forEach((key) => params.delete(key));
   params.delete(JOB_PARAM);
-  params.delete(VIEW_PARAM);
-  params.delete('motion');
   const jobId = normalizeJobId(route.jobId);
   const kept = params.toString();
   // The job id is appended by hand so it keeps `encodeJobId`'s encoding instead of the form
@@ -310,8 +264,7 @@ export interface RouteController {
 
 /**
  * Reads the route once, then owns it: every mutation updates React state *and* the
- * address bar, and `popstate` copies the address bar back into state. `hashchange`
- * is listened to as well so a hand-edited `#/audit` is honoured.
+ * address bar, and `popstate` copies the address bar back into state.
  */
 export function useRoute(initial?: RouteState): RouteController {
   const [route, setRoute] = useState<RouteState>(
@@ -337,30 +290,6 @@ export function useRoute(initial?: RouteState): RouteController {
     if (mode === 'push') window.history.pushState({ ajmRoute: true }, '', url);
     else window.history.replaceState({ ajmRoute: true }, '', url);
   }, []);
-
-  useEffect(() => {
-    // One-time legacy migration is done by the initial state (`adoptStoredState`). A hand-edited
-    // `#/audit` after load is still honoured via `hashchange`, and the fragment is stripped.
-    const onHashChange = () => {
-      if (!window.location.hash) return;
-      const raw = trimTrailingSlashes(tabFromHash(window.location.hash)).toLowerCase();
-      if (!(TABS as readonly string[]).includes(raw)) return;
-      const legacyTab = raw as Tab;
-      const current = routeRef.current;
-      const next: RouteState = {
-        ...current,
-        tab: legacyTab,
-        jobId: legacyTab === DEFAULT_TAB ? current.jobId : null,
-      };
-      commit(next, 'replace');
-      if (window.location.hash) {
-        window.history.replaceState(null, '',
-          `${window.location.pathname}${window.location.search}`);
-      }
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, [commit]);
 
   useEffect(() => {
     const sync = () => {
@@ -400,8 +329,7 @@ export function useRoute(initial?: RouteState): RouteController {
   const setFilters = useCallback(
     (filters: Filters, options?: { replace?: boolean }) => {
       // A filter change leaves the view: its id names the preset those filters came from, so keeping
-      // it would leave `?view=` claiming a preset the list no longer shows — in the URL and in
-      // storage, where the next bare visit would read it back.
+      // it would leave the stored view id claiming a preset the list no longer shows.
       commit({ ...routeRef.current, filters, view: null }, options?.replace ? 'replace' : 'push');
     },
     [commit],

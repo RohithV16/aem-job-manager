@@ -57,7 +57,7 @@ class AuditQueryTest {
         assertTrue(query.matches(record("anything")));
         assertFalse(query.matches(new JobDtos.AuditRecord("n2", System.currentTimeMillis(),
                 "START", "someone", "someone", "job-2", "t", "FAILED", "x", "1.2.3.4", "ua", 0L,
-                null)));
+                null, "someone", "someone")));
     }
 
     @Test
@@ -65,7 +65,7 @@ class AuditQueryTest {
         AuditQuery query = new AuditQuery(null, null, null, null, null, null, "req-1", 50)
                 .normalized();
         JobDtos.AuditRecord noMetadata = new JobDtos.AuditRecord("n2", System.currentTimeMillis(),
-                "STOP", "admin", "admin", "job-1", "t", "OK", "x", "1.2.3.4", "ua", 0L, null);
+                "STOP", "admin", "admin", "job-1", "t", "OK", "x", "1.2.3.4", "ua", 0L, null, "admin", "admin");
 
         assertFalse(query.matches(noMetadata));
     }
@@ -73,6 +73,6 @@ class AuditQueryTest {
     private static JobDtos.AuditRecord record(String requestId) {
         Map<String, String> metadata = requestId == null ? Map.of() : Map.of("requestId", requestId);
         return new JobDtos.AuditRecord("n1", System.currentTimeMillis(), "STOP", "admin", "admin",
-                "job-1", "com/acme/import", "OK", "stopped", "127.0.0.1", "junit", 0L, metadata);
+                "job-1", "com/acme/import", "OK", "stopped", "127.0.0.1", "junit", 0L, metadata, "admin", "admin");
     }
 }

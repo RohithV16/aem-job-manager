@@ -439,7 +439,7 @@ class WriteServletsAemContextTest {
         auditAccepted = false;
         AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
 
-        var response = invoke(servlet, "POST", Map.of(), "application/json", "{\"days\":365}",
+        var response = invoke(servlet, "POST", Map.of(), "application/json", "{}",
                 Map.of("CSRF-Token", "token"));
 
         assertEquals(503, response.getStatus());
@@ -447,15 +447,15 @@ class WriteServletsAemContextTest {
     }
 
     @Test
-    void aPurgeNeverGoesBelowTheConfiguredRetention() throws Exception {
+    void aPurgeUsesTheConfiguredRetention() throws Exception {
         AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
 
-        var response = invoke(servlet, "POST", Map.of(), "application/json", "{\"days\":1}",
+        var response = invoke(servlet, "POST", Map.of(), "application/json", "{}",
                 Map.of("CSRF-Token", "token"));
 
         assertEquals(200, response.getStatus());
         assertEquals(90, body(response).get("olderThanDays"),
-                "a caller cannot shorten retention below the configured floor");
+                "the purge always uses the configured retention window");
         assertEquals(2, body(response).get("removedBuckets"));
         assertEquals(1, body(response).get("failedBuckets"));
     }
@@ -466,7 +466,7 @@ class WriteServletsAemContextTest {
                 .thenThrow(new AuditUnavailableException("retention store down"));
         AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
 
-        var response = invoke(servlet, "POST", Map.of(), "application/json", "{\"days\":365}",
+        var response = invoke(servlet, "POST", Map.of(), "application/json", "{}",
                 Map.of("CSRF-Token", "token"));
 
         assertEquals(503, response.getStatus());
@@ -488,7 +488,7 @@ class WriteServletsAemContextTest {
     void aPurgeWithMalformedJsonIs400Not500() throws Exception {
         AuditPurgeServlet servlet = inject(new AuditPurgeServlet());
 
-        var response = invoke(servlet, "POST", Map.of(), "application/json", "{\"days\":",
+        var response = invoke(servlet, "POST", Map.of(), "application/json", "{",
                 Map.of("CSRF-Token", "token"));
 
         assertEquals(400, response.getStatus());
@@ -659,7 +659,7 @@ class WriteServletsAemContextTest {
     @Test
     void writeOperationsNotifyTheRelayWithTheirCorrelationId() throws Exception {
         var purge = invoke(inject(new AuditPurgeServlet()), "POST", Map.of(), "application/json",
-                "{\"days\":365}",
+                "{}",
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-purge"));
         assertEquals(200, purge.getStatus());
         verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
@@ -855,22 +855,22 @@ class WriteServletsAemContextTest {
     }
 
     private static JobDtos.Capabilities admin() {
-        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true);
+        return new JobDtos.Capabilities("admin", true, true, true, true, true, true, true, false, true, null);
     }
 
     private static JobDtos.Capabilities operator() {
         return new JobDtos.Capabilities("operator", true, true, true, false, true, false, false,
-                false, true);
+                false, true, null);
     }
 
     private static JobDtos.Capabilities viewer() {
         return new JobDtos.Capabilities("viewer", true, false, false, false, false, false, false,
-                false, false);
+                false, false, null);
     }
 
     private static JobDtos.Capabilities readOnlyAdmin() {
         return new JobDtos.Capabilities("admin", true, false, false, false, false, true, true, true,
-                false);
+                false, null);
     }
 
     private static RoleResolver roleResolver() {
@@ -944,14 +944,14 @@ class WriteServletsAemContextTest {
         JobDtos.Job job = new JobDtos.Job("=cmd", "com/acme/import", "Import", "SUCCEEDED",
                 "SUCCEEDED", "2026-12-11T00:00:00Z", "2026-12-11T00:00:01Z",
                 "2026-12-11T00:01:00Z", 12L, "12 ms", 0, 0, null, null, "default", null, 0, 0,
-                true, false, false, true, false, List.of(), List.of(), Map.of(), List.of(),
+                true, List.of(), List.of(), Map.of(), List.of(),
                 Map.of(), null, null, null, null, null, null, null, null, null, null, false, false);
         return new JobDtos.ListResponse(List.of(job), new JobDtos.Summary(1, 0, 0, 1, 0, 0),
                 Map.of(), List.of(), List.of(),
-                new JobDtos.Pagination(1, 1, false, null, false, "2026-12-11T00:00:00Z", null, false,
+                new JobDtos.Pagination(1, 1, false, false, "2026-12-11T00:00:00Z", null, false,
                         1),
                 List.of(), false, List.of("SUCCEEDED"), admin(), "2026-12-11T00:00:00Z", List.of(),
-                null);
+                null, null, JobDtos.Summary.empty());
     }
 
 }

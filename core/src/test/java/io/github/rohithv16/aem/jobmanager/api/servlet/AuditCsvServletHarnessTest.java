@@ -51,7 +51,7 @@ class AuditCsvServletHarnessTest {
         when(console.settings()).thenReturn(settings);
         when(console.environment()).thenReturn(stamp);
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("admin", true,
-                true, true, true, true, true, true, false, true));
+                true, true, true, true, true, true, false, true, null));
         context.registerService(ConsoleContext.class, console);
 
         audit = mock(AuditService.class);
@@ -65,7 +65,7 @@ class AuditCsvServletHarnessTest {
     @Test
     void theCsvIsStreamedWithItsCompletenessHeaders() throws Exception {
         Resource resource = context.create().resource(
-                "/content/aem-job-manager/dashboard/jcr:content/api/audit-export",
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/audit-export",
                 "sling:resourceType", ApiResources.AUDIT);
 
         var response = ServletHarness.invoke(context, resource, "GET", "csv");
@@ -84,7 +84,7 @@ class AuditCsvServletHarnessTest {
         when(audit.query(any(AuditQuery.class)))
                 .thenReturn(new JobDtos.AuditPage(List.of(), 12_000, true));
         Resource resource = context.create().resource(
-                "/content/aem-job-manager/dashboard/jcr:content/api/audit-truncated",
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/audit-truncated",
                 "sling:resourceType", ApiResources.AUDIT);
 
         var response = ServletHarness.invoke(context, resource, "GET", "csv");
@@ -98,7 +98,7 @@ class AuditCsvServletHarnessTest {
         when(audit.query(any(AuditQuery.class)))
                 .thenThrow(new AuditUnavailableException("store down"));
         Resource resource = context.create().resource(
-                "/content/aem-job-manager/dashboard/jcr:content/api/audit-failed",
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/audit-failed",
                 "sling:resourceType", ApiResources.AUDIT);
 
         var response = ServletHarness.invoke(context, resource, "GET", "csv");
@@ -112,9 +112,9 @@ class AuditCsvServletHarnessTest {
     @Test
     void aCallerWithoutTheAuditCapabilityIsForbidden() throws Exception {
         when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("viewer", true,
-                false, false, false, false, false, false, false, false));
+                false, false, false, false, false, false, false, false, null));
         Resource resource = context.create().resource(
-                "/content/aem-job-manager/dashboard/jcr:content/api/audit-denied",
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/audit-denied",
                 "sling:resourceType", ApiResources.AUDIT);
 
         var response = ServletHarness.invoke(context, resource, "GET", "csv");

@@ -28,15 +28,6 @@
 /9003 { /type "deny" /path "/apps/*/jcr:content/api*" }
 /9004 { /type "deny" /path "/apps/*/_jcr_content/api*" }
 
-# Legacy /content mount paths, kept for a console deployed under the old structure.
-/9005 { /type "deny" /path "/content/aem-job-manager*" }
-/9006 { /type "deny" /path "/content/*/aem-job-manager*" }
-/9007 { /type "deny" /path "/content/*/jcr:content/api*" }
-/9008 { /type "deny" /path "/content/*/_jcr_content/api*" }
-
 # Application configuration and data roots are never served by the dispatcher.
-/9009 { /type "deny" /path "/conf/aem-job-manager*" }
-/9010 { /type "deny" /path "/var/aem-job-manager*" }
-
-# Any legacy or customer-specific /bin endpoint for this console.
-/9011 { /type "deny" /url "/bin/aem-job-manager/*" }
+/9005 { /type "deny" /path "/conf/aem-job-manager*" }
+/9006 { /type "deny" /path "/var/aem-job-manager*" }

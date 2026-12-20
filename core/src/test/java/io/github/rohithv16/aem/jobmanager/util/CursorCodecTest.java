@@ -23,7 +23,7 @@ class CursorCodecTest {
 
     private static JobQuery query(String scope, Set<String> states, String sort, String order) {
         return new JobQuery(scope, Set.of(), states, Set.of(), null, "", null, null, 50,
-                null, sort, order, false);
+                null, sort, order, false, null, null);
     }
 
     @Test
@@ -96,9 +96,9 @@ class CursorCodecTest {
     void theFilterSignatureIgnoresLimitButNotSearch() {
         JobQuery base = query("custom", Set.of("FAILED"), "created", "desc");
         JobQuery wider = new JobQuery("custom", Set.of(), Set.of("FAILED"), Set.of(), null, "",
-                null, null, 200, null, "created", "desc", false);
+                null, null, 200, null, "created", "desc", false, null, null);
         JobQuery searched = new JobQuery("custom", Set.of(), Set.of("FAILED"), Set.of(), null,
-                "invoice", null, null, 50, null, "created", "desc", false);
+                "invoice", null, null, 50, null, "created", "desc", false, null, null);
 
         assertEquals(CursorCodec.filterSignature(base), CursorCodec.filterSignature(wider));
         assertNotEquals(CursorCodec.filterSignature(base), CursorCodec.filterSignature(searched));
@@ -123,11 +123,11 @@ class CursorCodecTest {
     }
 
     @Test
-    void aCursorFromAnOlderVersionIsRefused() {
+    void aCursorWithTheWrongVersionIsRefused() {
         ApiException exception = assertThrows(ApiException.class,
                 () -> CursorCodec.decode(token("{\"v\":1,\"s\":\"created\",\"o\":\"desc\",\"id\":\"j\"}")));
         assertEquals(400, exception.status());
-        assertTrue(exception.getMessage().contains("older console version"));
+        assertTrue(exception.getMessage().contains("not valid"));
     }
 
     @Test
