@@ -100,6 +100,30 @@ describe('the Admin notifications card (#11a)', () => {
   });
 });
 
+describe('admin tool link safety', () => {
+  it('only renders safe relative or http(s) links', async () => {
+    renderAdmin(meta({
+      topology: {
+        profile: 'author', tier: 'author', mutableApps: false, selfServiceConfig: false,
+        installPermitted: false, packageManager: false, cloud: false, sdk: true, author: true,
+        publish: false, probeFailed: false, detail: '',
+        links: {
+          configMgr: { enabled: true, href: 'https://author.example.test/system/console' },
+          osgiConsole: { enabled: true, href: 'javascript:alert(1)' },
+          crxDe: { enabled: true, href: '//evil.example.test/crx' },
+          packageManager: { enabled: true, href: '/crx/packmgr/index.jsp' },
+        },
+      } as never,
+    }));
+    expect(await screen.findByRole('link', { name: /Configuration Manager/ }))
+      .toHaveAttribute('href', 'https://author.example.test/system/console');
+    expect(screen.queryByRole('link', { name: /OSGi Console/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /CRX DE/ })).toBeNull();
+    expect(screen.getByRole('link', { name: /Package Manager/ }))
+      .toHaveAttribute('href', '/crx/packmgr/index.jsp');
+  });
+});
+
 describe('the Admin diagnostics fallbacks', () => {
   it('retries the health probe from the error banner and names an unknown tool key', async () => {
     vi.mocked(fetchHealth)

@@ -50,6 +50,8 @@ import java.util.Map;
 )
 public class MetaModel {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(MetaModel.class);
     private static final String EMAIL_KEY = "email";
 
     @Self
@@ -99,7 +101,8 @@ public class MetaModel {
             body.put("instanceId", instanceId());
             body.put("generatedAt", java.time.Instant.now().toString());
             body.put("csrfTokenUrl", "/libs/granite/csrf/token.json");
-            body.put("user", user(ApiSupport.userId(request), capabilities));
+            String userId = ApiSupport.userId(request);
+            body.put("user", user(userId, capabilities));
             body.put("capabilities", capabilities);
             // The configured catalogue is shared, but a topic-scoped caller must not be told about
             // topics outside its prefix scope (the same predicate the list query applies).
@@ -115,7 +118,7 @@ public class MetaModel {
             // ROLE_TOO_LOW - recomputing the conjunction here was that exact bug.
             body.put("features", featureMap(settings, capabilities));
             body.put("readOnlyMode", settings.readOnlyMode());
-            body.put("elevation", elevationMap(settings, capabilities));
+            body.put("elevation", elevationMap(settings, capabilities, userId));
             // The console can render the impersonation banner for the whole session from this
             // block.
             io.github.rohithv16.aem.jobmanager.security.Identity requestIdentity =
@@ -130,6 +133,7 @@ public class MetaModel {
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
+            LOG.error("Console metadata could not be read", exception);
             fail(500, "INTERNAL_ERROR", "The console metadata could not be read.");
         }
     }
@@ -157,9 +161,7 @@ public class MetaModel {
     }
 
     private Map<String, Object> elevationMap(JobManagerSettings settings,
-                                             JobDtos.Capabilities capabilities) {
-        String caller = request.getResourceResolver() == null
-                ? null : request.getResourceResolver().getUserID();
+                                             JobDtos.Capabilities capabilities, String caller) {
         boolean admin = capabilities != null && "admin".equals(capabilities.role());
         ElevationService.State elevationState = elevation == null || caller == null || !admin
                 ? null : elevation.active(caller);
@@ -268,6 +270,7 @@ public class MetaModel {
             }
         } catch (RuntimeException exception) {
             // A group lookup failure must not take the shell metadata down.
+            LOG.warn("Unable to resolve groups for {}", userId, exception);
         }
         groups.sort(String.CASE_INSENSITIVE_ORDER);
         return List.copyOf(groups);
@@ -282,6 +285,7 @@ public class MetaModel {
             UserManager userManager = request.getResourceResolver().adaptTo(UserManager.class);
             return userManager == null ? null : userManager.getAuthorizable(userId);
         } catch (Exception exception) {
+            LOG.debug("Unable to resolve authorizable {}", userId, exception);
             return null;
         }
     }
@@ -298,6 +302,7 @@ public class MetaModel {
             String value = values[0].getString();
             return value == null || value.isBlank() ? null : value.trim();
         } catch (Exception exception) {
+            LOG.debug("Unable to read profile property {}", name, exception);
             return null;
         }
     }
@@ -351,6 +356,14 @@ public class MetaModel {
 
     private String runModes() {
         try {
+            java.util.Set<String> modes = slingSettings == null ? null : slingSettings.getRunModes();
+            if (modes != null) {
+                return String.join(",", modes);
+            }
+        } catch (RuntimeException exception) {
+            LOG.debug("Unable to read Sling run modes from SlingSettingsService", exception);
+        }
+        try {
             var bundleContext = FrameworkUtil.getBundle(MetaModel.class).getBundleContext();
             Object value = bundleContext == null ? null : bundleContext.getProperty("sling.run.modes");
             if (value instanceof String text) {
@@ -359,9 +372,9 @@ public class MetaModel {
             if (value instanceof String[] array) {
                 return String.join(",", array);
             }
-            return "";
         } catch (RuntimeException exception) {
-            return "";
+            LOG.debug("Unable to read Sling run modes from the bundle context", exception);
         }
+        return "";
     }
 }

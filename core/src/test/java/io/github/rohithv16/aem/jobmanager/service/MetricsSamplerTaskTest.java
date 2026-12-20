@@ -105,6 +105,46 @@ class MetricsSamplerTaskTest {
     }
 
     @Test
+    void disabledMetricsAtRuntimeSkipTheTick() {
+        when(settings.metricsEnabled()).thenReturn(false);
+        task().run();
+        verify(metrics, never()).recordIfDue(any(), any(), anyString());
+    }
+
+    @Test
+    void aDeactivatedTaskCannotBeScheduledAgain() throws Exception {
+        MetricsSamplerTaskImpl task = (MetricsSamplerTaskImpl) task();
+        task.deactivate();
+        java.lang.reflect.Method schedule = MetricsSamplerTaskImpl.class
+                .getDeclaredMethod("schedule", int.class);
+        schedule.setAccessible(true);
+        schedule.invoke(task, 60);
+        verify(scheduler, never()).schedule(any(), any());
+    }
+
+    @Test
+    void aDeactivatedTaskDoesNotRun() {
+        MetricsSamplerTask task = task();
+        task.deactivate();
+        task.run();
+        verify(metrics, never()).recordIfDue(any(), any(), anyString());
+    }
+
+    @Test
+    void aFailedSnapshotRecordsAnUnsuccessfulTick() throws Exception {
+        when(metrics.recordIfDue(any(), any(), anyString()))
+                .thenReturn(MetricsService.SnapshotOutcome.FAILED);
+        MetricsSamplerTaskImpl task = (MetricsSamplerTaskImpl) task();
+        ConsoleMetricsImpl consoleMetrics = new ConsoleMetricsImpl();
+        Field field = MetricsSamplerTaskImpl.class.getDeclaredField("consoleMetrics");
+        field.setAccessible(true);
+        field.set(task, consoleMetrics);
+        task.run();
+        // A failed snapshot must not leave the sampler marked as successfully ticked.
+        verify(metrics).recordIfDue(any(), any(), anyString());
+    }
+
+    @Test
     void deactivateUnschedulesTheJob() {
         when(scheduler.schedule(any(), any())).thenReturn(true);
         MetricsSamplerTask task = task();

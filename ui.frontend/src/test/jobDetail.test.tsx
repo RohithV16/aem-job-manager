@@ -79,6 +79,11 @@ describe('the states a detail can be in', () => {
     expect(onBack).toHaveBeenCalled();
   });
 
+  it('renders no missing or error state while the detail is still absent but not settled', () => {
+    const { container } = renderDetail({ job: undefined, loading: false, missing: false });
+    expect(container.querySelector('h1')).toBeNull();
+  });
+
   it('carries the server’s message into the missing state', () => {
     renderDetail({ job: undefined, missing: true, error: 'Sling returned 404' });
     expect(screen.getByText(/\(Sling returned 404\)/)).toBeInTheDocument();
@@ -89,6 +94,19 @@ describe('the states a detail can be in', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('The detail query timed out.');
     // The job itself is still on screen: a failed refresh is not a failed page.
     expect(screen.getByRole('heading', { name: 'Payments Import' })).toBeInTheDocument();
+  });
+
+  it('distinguishes a failed detail load from a removed job', () => {
+    const onBack = vi.fn();
+    const onRefresh = vi.fn();
+    renderDetail({ job: undefined, missing: false, error: 'HTTP 503', onBack, onRefresh });
+    expect(screen.getByRole('heading', { name: 'Job details could not be loaded' })).toBeInTheDocument();
+    expect(screen.getByText('HTTP 503')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: /Retry/ })[0]);
+    expect(onRefresh).toHaveBeenCalled();
+    const empty = screen.getByRole('status').closest('.ajm-empty') as HTMLElement;
+    fireEvent.click(within(empty).getByRole('button', { name: /Back to jobs/ }));
+    expect(onBack).toHaveBeenCalled();
   });
 
   it('reports a refresh in flight from the retry button', () => {

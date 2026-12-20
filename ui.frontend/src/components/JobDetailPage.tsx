@@ -145,6 +145,26 @@ function JobMissingState({
       />
     );
   }
+  if (error) {
+    return (
+      <EmptyState
+        icon={<AlertTriangle size={22} aria-hidden />}
+        title="Job details could not be loaded"
+        message={error}
+        action={
+          <>
+            <button type="button" className="ajm-button ajm-button--primary" onClick={onRefresh}
+              disabled={busy}>
+              <RefreshCcw size={14} aria-hidden /> {busy ? 'Retrying…' : 'Retry'}
+            </button>
+            <button type="button" className="ajm-button ajm-button--ghost" onClick={onBack}>
+              <ArrowLeft size={14} aria-hidden /> Back to jobs
+            </button>
+          </>
+        }
+      />
+    );
+  }
   return null;
 }
 

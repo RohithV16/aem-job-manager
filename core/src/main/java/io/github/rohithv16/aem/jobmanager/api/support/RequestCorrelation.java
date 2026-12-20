@@ -30,6 +30,7 @@ public final class RequestCorrelation {
 
     static final String HEADER = "X-AJM-Request-Id";
     static final String ATTRIBUTE = "io.github.rohithv16.aem.jobmanager.requestId";
+    static final String FILTER_OWNED = "io.github.rohithv16.aem.jobmanager.requestCorrelationFilterOwned";
     static final int MAX_LENGTH = 64;
 
     /**
@@ -141,14 +142,18 @@ public final class RequestCorrelation {
             // Logging must never fail a request. This is the only place that could throw.
             LOG.debug("Unable to write the access log line", exception);
         } finally {
-            MDC.remove(MDC_REQUEST_ID);
-            MDC.remove(MDC_ACTOR);
-            MDC.remove(MDC_OPERATION);
-            MDC.remove(MDC_OUTCOME);
-            MDC.remove(MDC_DURATION);
-            MDC.remove(MDC_INSTANCE);
-            MDC.remove(MDC_TIER);
+            clearMdc();
         }
+    }
+
+    static void clearMdc() {
+        MDC.remove(MDC_REQUEST_ID);
+        MDC.remove(MDC_ACTOR);
+        MDC.remove(MDC_OPERATION);
+        MDC.remove(MDC_OUTCOME);
+        MDC.remove(MDC_DURATION);
+        MDC.remove(MDC_INSTANCE);
+        MDC.remove(MDC_TIER);
     }
 
     static String outcome(int status) {

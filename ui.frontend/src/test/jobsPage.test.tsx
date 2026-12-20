@@ -20,7 +20,7 @@ import { capabilities } from './fixtures';
 vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/api', newRequestId: () => 'req-bulk' }));
 
 import {
-  fetchJob, fetchJobs, fetchQuarantine, fetchStats, planAction, postAction, redrive,
+  downloadCsv, fetchJob, fetchJobs, fetchQuarantine, fetchStats, planAction, postAction, redrive,
 } from '../api/client';
 
 
@@ -773,6 +773,18 @@ describe('the CSV export and related-topic links (#2/#6a)', () => {
     }
     // Under the cap: no warning dialog, the browser download proceeds.
     expect(screen.queryByText('Export a partial list?')).toBeNull();
+  });
+
+  it('reports a failed CSV export without losing the list', async () => {
+    vi.mocked(downloadCsv).mockRejectedValueOnce(new Error('Not allowed'));
+    renderPage();
+    await ready();
+    const link = screen.getByRole('link', { name: /Export CSV/ });
+    fireEvent.click(link);
+    await waitFor(() => expect(downloadCsv).toHaveBeenCalledWith(
+      expect.stringContaining('/api/list.csv?'), 'jobs.csv'));
+    await act(async () => undefined);
+    expect(link).toBeInTheDocument();
   });
 
   it('disables Export CSV when the filtered list has no rows', async () => {

@@ -55,7 +55,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     private static final class QueueState {
         final long[] sampleBuckets = new long[WINDOW_MINUTES];
         final long[] breachBuckets = new long[WINDOW_MINUTES];
-        int minuteSlot = -1;
+        long lastMinuteEpoch = Long.MIN_VALUE;
         long lastTick;
         long previousFinished = -1;
         long previousDepth = -1;
@@ -180,9 +180,11 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     private QueueRow row(Queue queue, QueueState state, long now, long sloMs,
             Map<String, Collection<Job>> sampleCache) {
         QueueFacts facts = readFacts(queue);
-        Rates rates = rates(state, facts, now);
+        Rates rates = facts.statsRead ? rates(state, facts, now) : new Rates();
         long previousTick = state.lastTick;
-        updateState(state, facts, now);
+        if (facts.statsRead) {
+            updateState(state, facts, now);
+        }
 
         List<String> sampleTopics = new ArrayList<>(facts.topics);
         sampleTopics.remove("*");
@@ -223,6 +225,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
                 facts.active = statistics.getNumberOfActiveJobs();
                 facts.finished = statistics.getNumberOfFinishedJobs();
                 facts.serviceAvg = statistics.getAverageProcessingTime();
+                facts.statsRead = true;
             }
             QueueConfiguration configuration = queue.getConfiguration();
             if (configuration != null) {
@@ -317,6 +320,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
         private long serviceAvg;
         private boolean suspended;
         private int maxParallel;
+        private boolean statsRead;
         private boolean topicsTruncated;
         private boolean allTopics;
         private final List<String> topics = new ArrayList<>();
@@ -417,11 +421,18 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     }
 
     private Slo slo(QueueState state, long[] waits, long now, long sloMs) {
-        int minute = (int) Math.floorMod(now / 60_000L, (long) WINDOW_MINUTES);
-        if (state.minuteSlot != minute) {
-            state.sampleBuckets[minute] = 0;
-            state.breachBuckets[minute] = 0;
-            state.minuteSlot = minute;
+        long minuteEpoch = Math.floorDiv(now, 60_000L);
+        int minute = (int) Math.floorMod(minuteEpoch, (long) WINDOW_MINUTES);
+        if (state.lastMinuteEpoch != minuteEpoch) {
+            long firstToClear = state.lastMinuteEpoch == Long.MIN_VALUE
+                    ? minuteEpoch : state.lastMinuteEpoch + 1;
+            long from = Math.max(firstToClear, minuteEpoch - WINDOW_MINUTES + 1);
+            for (long m = from; m <= minuteEpoch; m++) {
+                int slot = (int) Math.floorMod(m, (long) WINDOW_MINUTES);
+                state.sampleBuckets[slot] = 0;
+                state.breachBuckets[slot] = 0;
+            }
+            state.lastMinuteEpoch = minuteEpoch;
         }
         long breaches = 0;
         for (long wait : waits) {

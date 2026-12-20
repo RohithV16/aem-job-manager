@@ -135,9 +135,14 @@ export function adoptStoredState(search = window.location.search): RouteState {
   const job = appendJobParam(kept, jobId);
   const nextSearch = job ? `?${job}` : '';
   if (nextSearch !== search) {
-    window.history.replaceState(null, '', `${window.location.pathname}${nextSearch}`);
+    try {
+      window.history.replaceState(window.history.state, '',
+        `${window.location.pathname}${nextSearch}${window.location.hash}`);
+    } catch {
+      // History can be unavailable in sandboxed frames; the route still parses from `search`.
+    }
   }
-  return parseRoute(window.location.search);
+  return parseRoute(nextSearch);
 }
 
 /** The selected triage view, or null when none is stored or the value is unreadable. */

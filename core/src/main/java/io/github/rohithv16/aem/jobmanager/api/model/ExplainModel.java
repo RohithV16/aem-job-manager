@@ -52,6 +52,9 @@ import java.util.Map;
 )
 public class ExplainModel {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(ExplainModel.class);
+
     @Self
     private SlingHttpServletRequest request;
 
@@ -150,6 +153,7 @@ public class ExplainModel {
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
+            LOG.error("Explanation could not be derived", exception);
             fail(500, "INTERNAL_ERROR", "The explanation could not be derived.");
         }
     }
@@ -173,6 +177,10 @@ public class ExplainModel {
             JobDtos.ActionRequest actionRequest = new JobDtos.ActionRequest(action,
                     List.of(jobId), "explain", null, null);
             JobDtos.ActionPlan plan = controlService.plan(actionRequest, capabilities);
+            if (plan == null || plan.items() == null) {
+                return factsOnly(body, "GATE_UNAVAILABLE",
+                        "The gate returned no plan, so no verdict is stated.");
+            }
             JobDtos.ActionPlanItem item = plan.items().isEmpty() ? null : plan.items().get(0);
             boolean allowed = item != null && item.allowed();
             String reason = item == null ? null : item.reason();
@@ -192,6 +200,7 @@ public class ExplainModel {
             return factsOnly(body, "INVALID_REQUEST",
                     "The gate could not be run: " + exception.getMessage());
         } catch (RuntimeException exception) {
+            LOG.warn("Explain gate failed for action {}", action, exception);
             return factsOnly(body, "GATE_UNAVAILABLE",
                     "The gate could not be run: " + exception.getClass().getSimpleName()
                     + ". No verdict is stated.");
@@ -257,8 +266,11 @@ public class ExplainModel {
             return null;
         }
         JobActionPolicy.Action parsed = JobActionPolicy.Action.parse(action);
-        return JobActionPolicy.message(new JobActionPolicy.Decision(
-                parsed == null ? JobActionPolicy.Action.STOP : parsed, false, reason));
+        if (parsed == null) {
+            return "Action '" + (action == null ? "unknown" : action) + "' was refused (" + reason
+                    + ").";
+        }
+        return JobActionPolicy.message(new JobActionPolicy.Decision(parsed, false, reason));
     }
 
     @JsonAnyGetter

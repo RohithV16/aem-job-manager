@@ -122,6 +122,9 @@ export function ViewBar({
         }
         close();
       })
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : 'The view could not be saved.');
+      })
       .finally(() => {
         inFlight.current = false;
         setBusy(false);
@@ -139,7 +142,10 @@ export function ViewBar({
     const result = onDelete(id);
     // A saved view is removed on the server, so the bar stays busy until it settles.
     if (result && typeof (result as Promise<void>).then === 'function') {
-      void (result as Promise<void>).then(done, done);
+      void (result as Promise<void>).then(done).catch((cause: unknown) => {
+        done();
+        setError(cause instanceof Error ? cause.message : 'The view could not be deleted.');
+      });
       return;
     }
     done();
@@ -178,7 +184,7 @@ export function ViewBar({
                 className="ajm-views__delete"
                 aria-label={deleting === view.id ? `Deleting view ${view.name}` : `Delete view ${view.name}`}
                 title={`Delete view ${view.name}`}
-                disabled={deleting === view.id}
+                disabled={busy || deleting !== null}
                 onClick={() => remove(view.id)}
               >
                 <Trash2 size={12} aria-hidden="true" />

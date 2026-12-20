@@ -350,6 +350,18 @@ class ViewsServletAemContextTest {
     }
 
     @Test
+    void aDeleteWhoseOwnerReadRejectsTheIdAnswers400() throws Exception {
+        when(store.owner("bad-id")).thenThrow(new IllegalArgumentException("VIEW_ID_INVALID"));
+
+        MockSlingHttpServletResponse response = invoke("DELETE", "bob",
+                Map.of("id", "bad-id"), null, true);
+
+        assertEquals(400, response.getStatus());
+        assertEquals("VIEW_ID_INVALID", errorCode(response));
+        verify(store, never()).delete(any());
+    }
+
+    @Test
     void anOperatorCannotDeleteAnotherOperatorsView() throws Exception {
         when(console.capabilities(any())).thenReturn(operator());
         when(store.owner("commerce-failures")).thenReturn("alice");

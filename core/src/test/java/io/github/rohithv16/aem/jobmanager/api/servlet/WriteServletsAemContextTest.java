@@ -361,6 +361,17 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void anAttestationRefusesExportWhenAuditAppendReturnsFalse() throws Exception {
+        auditAccepted = false;
+        AttestationServlet servlet = inject(new AttestationServlet());
+
+        var response = invoke(servlet, "GET", Map.of(), null, null, null);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+    }
+
+    @Test
     void attestationRequiresTheAuditRole() throws Exception {
         when(console.capabilities(any())).thenReturn(operator());
         AttestationServlet servlet = inject(new AttestationServlet());
@@ -388,6 +399,42 @@ class WriteServletsAemContextTest {
         assertEquals(200, response.getStatus());
         assertTrue(body(response).get("count").toString().equals("2"));
         verify(serviceResolver).close();
+    }
+
+    @Test
+    void theAttestationFallsBackToThePrincipalNameWhenTheProfileHasNoEmail() throws Exception {
+        when(settings.readSubservice()).thenReturn("read");
+        User bob = mock(User.class);
+        when(bob.getID()).thenReturn("bob");
+        when(bob.hasProperty("profile/email")).thenReturn(false);
+        when(bob.hasProperty("rep:principalName")).thenReturn(true);
+        Value principal = mock(Value.class);
+        when(principal.getString()).thenReturn("bob@acme.com");
+        when(bob.getProperty("rep:principalName")).thenReturn(new Value[] { principal });
+        Group admins = mock(Group.class);
+        when(admins.getID()).thenReturn("admins");
+        when(admins.getDeclaredMembers()).thenReturn(List.<Authorizable>of(bob).iterator());
+        when(bob.memberOf()).thenReturn(List.<Group>of(admins).iterator());
+        UserManager serviceManager = mock(UserManager.class);
+        when(serviceManager.getAuthorizable("admins")).thenReturn(admins);
+        when(serviceManager.getAuthorizable("bob")).thenReturn(bob);
+        when(serviceManager.getAuthorizable("operators")).thenReturn(null);
+        when(serviceManager.getAuthorizable("viewers")).thenReturn(null);
+        ResourceResolver serviceResolver = mock(ResourceResolver.class);
+        when(serviceResolver.adaptTo(UserManager.class)).thenReturn(serviceManager);
+        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
+        when(factory.getServiceResourceResolver(
+                Map.of(ResourceResolverFactory.SUBSERVICE, "read"))).thenReturn(serviceResolver);
+        AttestationServlet servlet = inject(new AttestationServlet());
+        set(servlet, "resolverFactory", factory);
+
+        var response = invoke(servlet, "GET", Map.of(), null, null, null);
+
+        assertEquals(200, response.getStatus());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> users = (List<Map<String, Object>>) body(response).get("users");
+        assertEquals("bob@acme.com", users.stream().filter(row -> "bob".equals(row.get("user")))
+                .findFirst().orElseThrow().get("email"));
     }
 
     @Test
@@ -531,6 +578,18 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void elevationMinutesMustBeAnIntegralNumberWithinIntRange() throws Exception {
+        ElevationServlet servlet = inject(new ElevationServlet());
+        for (String minutes : List.of("\"30\"", "1.5", "99999999999999999999", "true")) {
+            var response = invoke(servlet, "POST", Map.of(), "application/json",
+                    "{\"reason\":\"incident\",\"minutes\":" + minutes + "}",
+                    Map.of("CSRF-Token", "token"));
+            assertEquals(400, response.getStatus(), minutes);
+            assertEquals("BAD_REQUEST", errorCode(response), minutes);
+        }
+    }
+
+    @Test
     void aTicketThatDoesNotMatchTheConfiguredPatternIsA400() throws Exception {
         when(elevation.grant(any(), any(), any(), any(Integer.class).intValue()))
                 .thenThrow(new IllegalArgumentException("TICKET_INVALID"));
@@ -569,16 +628,15 @@ class WriteServletsAemContextTest {
     }
 
     @Test
-    void revocationIsRefusedWhenBreakGlassIsDisabled() throws Exception {
+    void revocationStillWorksWhenBreakGlassIsDisabled() throws Exception {
         when(settings.allowElevation()).thenReturn(false);
         ElevationServlet servlet = inject(new ElevationServlet());
 
         var response = invoke(servlet, "DELETE", Map.of(), null, null,
                 Map.of("CSRF-Token", "token"));
 
-        assertEquals(403, response.getStatus());
-        assertEquals("ELEVATION_DISABLED", errorCode(response));
-        verify(elevation, never()).revoke(any());
+        assertEquals(200, response.getStatus());
+        verify(elevation).revoke("admin");
     }
 
     @Test

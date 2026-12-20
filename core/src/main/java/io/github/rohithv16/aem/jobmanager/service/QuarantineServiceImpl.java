@@ -72,7 +72,7 @@ public class QuarantineServiceImpl implements QuarantineService {
     private static final String STORE_UNAVAILABLE = "The quarantine store is not available.";
     private static final String RECORD_NOT_FOUND = "The quarantine record does not exist.";
     private static final String QUARANTINE_PATH = AemRepositoryPaths.QUARANTINE_PATH;
-    private static final String IDEMPOTENCY_PATH = AemRepositoryPaths.REQUESTS_PATH;
+    private static final String IDEMPOTENCY_PATH = AemRepositoryPaths.REDRIVE_REQUESTS_PATH;
 
     /** A crashed in-progress redrive claim is reclaimable after this long. */
     private static final long STALE_CLAIM_MS = 120_000L;
@@ -528,6 +528,7 @@ public class QuarantineServiceImpl implements QuarantineService {
      * the same record returns the original outcome without creating a second job; reusing the key
      * for a different record is refused.
      */
+    @Override
     public JobDtos.RedriveResponse redrive(String id, String actor, String requestId) {
         JobDtos.QuarantineRecord entry = read(id);
         String key = normalizeRequestId(requestId);
@@ -581,8 +582,11 @@ public class QuarantineServiceImpl implements QuarantineService {
                 entry.topic(), "REDRIVEN", "A new job was created from the quarantined payload.");
         // Persist the created job id before the secondary quarantine marker, shrinking the window
         // in which a crash could leave an in-progress claim without a replayable job id.
-        if (key != null) {
-            completeIdempotent(key, id, response);
+        if (key != null && !completeIdempotent(key, id, response)) {
+            throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                    "The job was created (" + created.getId() + ") but its progress could not be "
+                            + "recorded. Retry with the same requestId: it will return this job "
+                            + "instead of creating another.");
         }
         markRedriven(id, created.getId());
         return response;
@@ -706,21 +710,21 @@ public class QuarantineServiceImpl implements QuarantineService {
         }
     }
 
-    private void completeIdempotent(String requestId, String id,
-                                    JobDtos.RedriveResponse response) {
+    private boolean completeIdempotent(String requestId, String id,
+                                       JobDtos.RedriveResponse response) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return;
+            return false;
         }
         try {
             Resource node = resolver.getResource(idempotencyPath() + "/"
                     + idempotencyName(requestId));
             if (node == null) {
-                return;
+                return false;
             }
             ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
             if (values == null) {
-                return;
+                return false;
             }
             values.put("status", "COMPLETED");
             values.put("quarantineId", id);
@@ -729,9 +733,11 @@ public class QuarantineServiceImpl implements QuarantineService {
             values.put("outcome", response.outcome());
             values.put("message", response.message());
             resolver.commit();
+            return true;
         } catch (Exception exception) {
             LOG.warn("Unable to complete redrive request {}", requestId, exception);
             resolver.revert();
+            return false;
         } finally {
             resolver.close();
         }

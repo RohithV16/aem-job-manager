@@ -120,6 +120,11 @@ function Toast({
     return () => window.clearTimeout(timer);
   }, [leaving]);
 
+  // A tone upgrade (same toast, longer TTL) restarts the clock with the longer budget.
+  useEffect(() => {
+    remaining.current = ttl;
+  }, [ttl]);
+
   useEffect(() => {
     // Errors (ttl 0) have no timer: they stay until the operator dismisses them.
     if (ttl <= 0 || paused || leaving) return undefined;
@@ -130,11 +135,6 @@ function Toast({
       remaining.current = Math.max(0, remaining.current - (Date.now() - startedAt.current));
     };
   }, [paused, leaving, requestDismiss, ttl]);
-
-  // A tone upgrade (same toast, longer TTL) restarts the clock with the longer budget.
-  useEffect(() => {
-    remaining.current = ttl;
-  }, [ttl]);
 
   const content = (
     <>

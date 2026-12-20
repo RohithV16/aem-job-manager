@@ -41,6 +41,9 @@ import java.util.Map;
 )
 public class MetricsModel {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(MetricsModel.class);
+
     @Self
     private SlingHttpServletRequest request;
 
@@ -93,6 +96,7 @@ public class MetricsModel {
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
+            LOG.error("Console metrics could not be read", exception);
             fail(500, "INTERNAL_ERROR", "The console metrics could not be read.");
         }
     }

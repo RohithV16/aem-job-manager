@@ -34,7 +34,14 @@ public abstract class ApiServlet extends SlingAllMethodsServlet {
         // this begin stays as an idempotent fallback for direct dispatches (and tests) so every
         // write audit row and the response header carry it even when a guard refuses the request.
         RequestCorrelation.begin(request, response);
-        super.service(request, response);
+        try {
+            super.service(request, response);
+        } finally {
+            if (!Boolean.TRUE.equals(request.getAttribute(RequestCorrelation.FILTER_OWNED))) {
+                // Direct dispatch / tests: the filter did not own the cleanup, so clear here.
+                RequestCorrelation.clearMdc();
+            }
+        }
     }
 
     protected JobDtos.Capabilities requireView(SlingHttpServletRequest request, ConsoleContext context) {

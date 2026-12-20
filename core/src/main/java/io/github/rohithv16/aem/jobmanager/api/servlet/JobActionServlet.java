@@ -57,7 +57,7 @@ public class JobActionServlet extends ApiServlet {
      * applied batch's answer, it is not part of the transaction, and it has no route back into the
      * control service (no inbound command can be expressed by this type).
      */
-    @Reference
+    @Reference(cardinality = org.osgi.service.component.annotations.ReferenceCardinality.OPTIONAL)
     private transient ChatOpsRelay relay;
 
     @Override

@@ -251,18 +251,38 @@ public class SuccessDigestJobConsumer implements JobConsumer {
         if (existing != null) {
             return existing;
         }
-        int slash = path.lastIndexOf('/');
-        Resource parent = ensurePath(resolver, path.substring(0, slash));
-        String name = path.substring(slash + 1);
-        try {
-            return resolver.create(parent, name, Map.of(JcrConstants.JCR_PRIMARYTYPE,
-                    JcrConstants.NT_UNSTRUCTURED));
-        } catch (org.apache.sling.api.resource.PersistenceException exception) {
-            Resource created = resolver.getResource(path);
-            if (created != null) {
-                return created;
+        java.util.Deque<String> missing = new java.util.ArrayDeque<>();
+        String parentPath = path;
+        Resource parent;
+        while (true) {
+            int slash = parentPath.lastIndexOf('/');
+            if (slash <= 0) {
+                throw new IllegalArgumentException("No readable ancestor for " + path);
             }
-            throw exception;
+            missing.addFirst(parentPath.substring(slash + 1));
+            parentPath = parentPath.substring(0, slash);
+            parent = resolver.getResource(parentPath);
+            if (parent != null) {
+                break;
+            }
         }
+        for (String name : missing) {
+            String childPath = String.join("/", parentPath, name);
+            Resource next = resolver.getResource(childPath);
+            if (next == null) {
+                try {
+                    next = resolver.create(parent, name, Map.of(JcrConstants.JCR_PRIMARYTYPE,
+                            JcrConstants.NT_UNSTRUCTURED));
+                } catch (org.apache.sling.api.resource.PersistenceException exception) {
+                    next = resolver.getResource(childPath);
+                    if (next == null) {
+                        throw exception;
+                    }
+                }
+            }
+            parent = next;
+            parentPath = childPath;
+        }
+        return parent;
     }
 }

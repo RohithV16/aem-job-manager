@@ -9,6 +9,7 @@ import {
   loadMoreLabel,
   nextToken,
   refetchLoadedPages,
+  refetchSelectedPages,
   remainingAvailable,
 } from '../lib/cursor';
 
@@ -170,6 +171,16 @@ describe('H3 — a poll refreshes every held page', () => {
     expect(result.expired).toBe(true);
     expect(result.pages).toHaveLength(1);
     expect(result.pages[0].jobs.map((job) => job.id)).toEqual(['a']);
+  });
+
+  it('keeps the fresh head page when page 0 itself reports an expired cursor', async () => {
+    const fresh = page([makeJob('a', '2026-12-11T09:00:00Z')], { cursorExpired: true });
+    const loaded = await refetchLoadedPages([undefined], async () => fresh);
+    expect(loaded.expired).toBe(true);
+    expect(loaded.pages).toEqual([fresh]);
+    const selected = await refetchSelectedPages([undefined], [page([])], async () => fresh, [0]);
+    expect(selected.expired).toBe(true);
+    expect(selected.pages).toEqual([fresh]);
   });
 });
 

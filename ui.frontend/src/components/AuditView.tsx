@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Copy, Download, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import type { AuditRecord, Meta } from '../api/types';
-import { auditCsvUrl } from '../api/client';
+import { auditCsvUrl, downloadCsv } from '../api/client';
 import { useAudit, usePurgeAudit } from '../hooks';
 import { formatDate, formatDateZoned, formatDuration } from '../lib/format';
 import { copyText } from '../lib/clipboard';
@@ -59,15 +59,26 @@ export function AuditView({
   const [limit, setLimit] = useState(500);
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [purgeError, setPurgeError] = useState<string | undefined>();
+  const [debouncedActor, setDebouncedActor] = useState('');
+  const [debouncedJobId, setDebouncedJobId] = useState('');
+  const [debouncedRequestId, setDebouncedRequestId] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedActor(actor.trim());
+      setDebouncedJobId(jobIdFilter.trim());
+      setDebouncedRequestId(requestIdFilter.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [actor, jobIdFilter, requestIdFilter]);
 
   const params = {
     from,
     to,
     action: action === 'ALL' ? undefined : action,
     outcome: outcome === 'ALL' ? undefined : outcome,
-    actor: actor || undefined,
-    jobId: jobIdFilter.trim() || undefined,
-    requestId: requestIdFilter.trim() || undefined,
+    actor: debouncedActor || undefined,
+    jobId: debouncedJobId || undefined,
+    requestId: debouncedRequestId || undefined,
     limit,
   };
 
@@ -157,7 +168,19 @@ export function AuditView({
             <RefreshCw size={14} className={audit.isFetching ? 'ajm-spin' : undefined} /> Refresh
           </button>
           <a className="ajm-button ajm-button--secondary"
-             href={auditCsvUrl({ from, to, action: params.action, outcome: params.outcome, actor: params.actor, jobId: params.jobId, requestId: params.requestId })}>
+             href={auditCsvUrl({ from, to, action: params.action, outcome: params.outcome, actor: params.actor, jobId: params.jobId, requestId: params.requestId })}
+             onClick={(event) => {
+               event.preventDefault();
+               const url = auditCsvUrl({
+                 from, to, action: params.action, outcome: params.outcome,
+                 actor: params.actor, jobId: params.jobId, requestId: params.requestId,
+               });
+               void Promise.resolve(downloadCsv(url, 'audit.csv')).catch((error: unknown) => {
+                 notify('error', 'Export failed',
+                   error instanceof Error ? error.message : 'The CSV could not be exported.');
+               });
+             }}
+          >
             <Download size={14} /> Export CSV
           </a>
           {canPurge ? (

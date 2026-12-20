@@ -18,7 +18,6 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -87,9 +86,6 @@ public final class ApiSupport {
             return;
         }
         String category = rateCategory(request);
-        if (category == null) {
-            return;
-        }
         int limit = switch (category) {
             case EXPORT_CATEGORY -> EXPORT_LIMIT;
             case "write" -> WRITE_LIMIT;
@@ -132,11 +128,9 @@ public final class ApiSupport {
         if (EXPORT_CATEGORY.equals(operation)) {
             return EXPORT_CATEGORY;
         }
-        if (List.of("list", "detail", "stats", "metrics", "audit", "queue", "diagnostics",
-                "explain", "meta", "health", "readiness", "views").contains(operation)) {
-            return "scan";
-        }
-        return null;
+        // Every console API read is bounded per user, including quarantine, attestation, trigger
+        // templates and saved views. A new endpoint must not silently bypass the guard.
+        return "scan";
     }
 
     /** Explicit administrator predicate; do not use canViewAudit as a proxy for admin actions. */
@@ -244,8 +238,12 @@ public final class ApiSupport {
             if (raw == null || raw.isBlank()) {
                 return Map.of();
             }
-            return Json.MAPPER.readValue(raw,
+            Map<String, Object> payload = Json.MAPPER.readValue(raw,
                     new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+            if (payload == null) {
+                throw ApiException.badRequest("The request body must be a JSON object.");
+            }
+            return payload;
         } catch (IOException exception) {
             throw ApiException.badRequest("The request body is not valid JSON.");
         }

@@ -45,11 +45,17 @@ import java.util.UUID;
 public class AuditServiceImpl implements AuditService {
 
     private static final Logger LOG = LoggerFactory.getLogger(AuditServiceImpl.class);
+    private static final String KEY_ACTION = "action";
     private static final String KEY_CREATED = "created";
     private static final String KEY_ACTOR = "actor";
+    private static final String KEY_JOB_ID = "jobId";
+    private static final String KEY_OUTCOME = "outcome";
+    private static final String KEY_REQUEST_ID = "requestId";
     private static final String KEY_AUTHENTICATED_AS = "authenticatedAs";
     private static final String KEY_EFFECTIVE_USER = "effectiveUser";
     private static final String PATH_SEPARATOR = "/";
+    private static final String UNKNOWN_LOWER = "unknown";
+    private static final String UNKNOWN_UPPER = "UNKNOWN";
 
     @Reference
     private ResourceResolverFactory resolverFactory;
@@ -93,7 +99,18 @@ public class AuditServiceImpl implements AuditService {
         }
         event = withEnvironment(event);
         AuditSinkService fanout = sinks;
-        boolean jcrEnabled = fanout == null || fanout.jcrEnabled();
+        boolean jcrEnabled;
+        if (fanout != null) {
+            jcrEnabled = fanout.jcrEnabled();
+        } else {
+            // The dispatcher can be unbound dynamically while JCR is still configured. In a
+            // sink-only deployment an unbound dispatcher must not flip the write path back to JCR.
+            try {
+                jcrEnabled = settings.auditSinks().contains(AuditSinkService.JCR_SINK_ID);
+            } catch (RuntimeException exception) {
+                jcrEnabled = true;
+            }
+        }
         SinkRecord sinkRecord = SinkRecord.of(event, tier(event));
         if (!jcrEnabled) {
             // Sink-only deployment: the sink acknowledgement is the only record there is.
@@ -137,12 +154,12 @@ public class AuditServiceImpl implements AuditService {
             Map<String, Object> properties = new LinkedHashMap<>();
             properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
             properties.put(KEY_CREATED, java.util.Date.from(Instant.ofEpochMilli(created)));
-            put(properties, "action", event.action());
+            put(properties, KEY_ACTION, event.action());
             put(properties, KEY_ACTOR, event.actor());
             put(properties, "role", event.role());
-            put(properties, "jobId", event.jobId());
+            put(properties, KEY_JOB_ID, event.jobId());
             put(properties, "topic", event.topic());
-            put(properties, "outcome", event.outcome());
+            put(properties, KEY_OUTCOME, event.outcome());
             put(properties, "message", event.message());
             put(properties, "remoteIp", event.remoteIp());
             put(properties, "userAgent", event.userAgent());
@@ -153,9 +170,9 @@ public class AuditServiceImpl implements AuditService {
             put(properties, KEY_EFFECTIVE_USER, metadata.get(KEY_EFFECTIVE_USER));
             if (!metadata.isEmpty()) {
                 properties.put("metadata", Json.MAPPER.writeValueAsString(metadata));
-                String requestId = metadata.get("requestId");
+                String requestId = metadata.get(KEY_REQUEST_ID);
                 if (requestId != null && !requestId.isBlank()) {
-                    properties.put("requestId", limit(requestId));
+                    properties.put(KEY_REQUEST_ID, limit(requestId));
                 }
             }
             resolver.create(bucket, name, properties);
@@ -172,7 +189,7 @@ public class AuditServiceImpl implements AuditService {
 
     private static String tier(AuditEvent event) {
         String value = event.metadata() == null ? null : event.metadata().get("tier");
-        return value == null || value.isBlank() ? "unknown" : value;
+        return value == null || value.isBlank() ? UNKNOWN_LOWER : value;
     }
 
     /**
@@ -243,8 +260,7 @@ public class AuditServiceImpl implements AuditService {
             return found;
         }
         for (Resource child : bucket.getChildren()) {
-            if (normalized.requestId() == null
-                    && !matchesRaw(child.getValueMap(), normalized)) {
+            if (!matchesRaw(child.getValueMap(), normalized)) {
                 continue;
             }
             JobDtos.AuditRecord entry = map(child);
@@ -258,21 +274,29 @@ public class AuditServiceImpl implements AuditService {
     /** Cheap property prefilter before parsing the metadata JSON blob for a record. */
     private static boolean matchesRaw(ValueMap values, AuditQuery query) {
         if (query.action() != null
-                && !query.action().equalsIgnoreCase(text(values, "action", "UNKNOWN"))) {
+                && !query.action().equalsIgnoreCase(text(values, KEY_ACTION, UNKNOWN_UPPER))) {
             return false;
         }
         if (query.actor() != null) {
-            String actor = text(values, KEY_ACTOR, "unknown");
+            String actor = text(values, KEY_ACTOR, UNKNOWN_LOWER);
             if (actor == null || !actor.toLowerCase(java.util.Locale.ROOT)
                     .contains(query.actor().toLowerCase(java.util.Locale.ROOT))) {
                 return false;
             }
         }
-        if (query.jobId() != null && !query.jobId().equals(text(values, "jobId", null))) {
+        if (query.jobId() != null && !query.jobId().equals(text(values, KEY_JOB_ID, null))) {
             return false;
         }
+        if (query.requestId() != null) {
+            String storedRequestId = text(values, KEY_REQUEST_ID, null);
+            // Pre-upgrade rows only carry requestId inside the metadata JSON blob, so fall through
+            // to AuditQuery.matches(entry) when the top-level property is absent.
+            if (storedRequestId != null && !query.requestId().equals(storedRequestId)) {
+                return false;
+            }
+        }
         return query.outcome() == null
-                || query.outcome().equalsIgnoreCase(text(values, "outcome", "UNKNOWN"));
+                || query.outcome().equalsIgnoreCase(text(values, KEY_OUTCOME, UNKNOWN_UPPER));
     }
 
     // --- purge -----------------------------------------------------------------------------------
@@ -301,7 +325,8 @@ public class AuditServiceImpl implements AuditService {
             pruneEmptyParents(resolver, base);
             resolver.commit();
             LOG.info("Audit retention removed {} day bucket(s) / {} record(s) older than {}; {} "
-                    + "bucket(s) failed", counts.deleted, counts.records, cutoff, counts.failed);
+                    + "bucket(s) failed; requested by {}", counts.deleted, counts.records, cutoff,
+                    counts.failed, actor == null ? "unknown" : actor);
             return new JobDtos.PurgeOutcome(counts.deleted, counts.records, counts.failed);
         } catch (AuditUnavailableException exception) {
             resolver.revert();
@@ -459,7 +484,8 @@ public class AuditServiceImpl implements AuditService {
     public long count() {
         ResourceResolver resolver = auditResolver();
         if (resolver == null) {
-            return 0;
+            throw new AuditUnavailableException(
+                    "The audit trail is unavailable, so the audit record count could not be read.");
         }
         long count = 0;
         try {
@@ -481,7 +507,9 @@ public class AuditServiceImpl implements AuditService {
 
     private static long countChildren(Resource bucket) {
         long count = 0;
-        for (Resource child : bucket.getChildren()) {
+        java.util.Iterator<Resource> children = bucket.getChildren().iterator();
+        while (children.hasNext()) {
+            children.next();
             count++;
         }
         return count;
@@ -491,16 +519,16 @@ public class AuditServiceImpl implements AuditService {
         ValueMap values = resource.getValueMap();
         java.util.Date created = values.get(KEY_CREATED, java.util.Date.class);
         long createdMs = created == null ? nameTimestamp(resource.getName()) : created.getTime();
-        String actor = text(values, KEY_ACTOR, "unknown");
+        String actor = text(values, KEY_ACTOR, UNKNOWN_LOWER);
         return new JobDtos.AuditRecord(
                 resource.getName(),
                 createdMs,
-                text(values, "action", "UNKNOWN"),
+                text(values, KEY_ACTION, UNKNOWN_UPPER),
                 actor,
                 text(values, "role", "none"),
-                text(values, "jobId", null),
+                text(values, KEY_JOB_ID, null),
                 text(values, "topic", null),
-                text(values, "outcome", "UNKNOWN"),
+                text(values, KEY_OUTCOME, UNKNOWN_UPPER),
                 text(values, "message", null),
                 text(values, "remoteIp", null),
                 text(values, "userAgent", null),

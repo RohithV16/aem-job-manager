@@ -59,6 +59,7 @@ class AuditServiceImplErrorPathsTest {
         when(settings.auditSubservice()).thenReturn("audit");
         when(settings.retentionSubservice()).thenReturn("retention");
         when(settings.auditRetentionDays()).thenReturn(30);
+        when(settings.auditSinks()).thenReturn(Set.of("jcr"));
 
         environment = mock(EnvironmentIdentity.class);
         when(environment.current()).thenReturn(EnvironmentIdentity.of("Production"));
@@ -91,7 +92,7 @@ class AuditServiceImplErrorPathsTest {
         assertTrue(unavailable.getMessage().contains("unavailable"),
                 "an unavailable audit store is fail-closed: " + unavailable.getMessage());
         assertEquals("AUDIT_UNAVAILABLE", AuditUnavailableException.CODE);
-        assertEquals(0, service.count());
+        assertThrows(AuditUnavailableException.class, () -> service.count());
         assertThrows(AuditUnavailableException.class,
                 () -> service.lastActivity(Set.of("admin"), 7));
         assertThrows(AuditUnavailableException.class, () -> service.purge(30, "admin"));

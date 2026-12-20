@@ -125,6 +125,23 @@ class SuccessDigestSchedulerTest {
     }
 
     @Test
+    void deactivateKeepsAValidEnabledDigestScheduled() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        SuccessDigestScheduler scheduler = new SuccessDigestScheduler();
+        inject(scheduler, "jobManager", jobManager);
+        io.github.rohithv16.aem.jobmanager.config.JobManagerSettings settings =
+                mock(io.github.rohithv16.aem.jobmanager.config.JobManagerSettings.class);
+        when(settings.relayEnabled()).thenReturn(true);
+        when(settings.relayNotifySuccesses()).thenReturn(true);
+        when(settings.relaySuccessCron()).thenReturn("0 0 8 * * ?");
+        inject(scheduler, "settings", settings);
+
+        scheduler.deactivate();
+
+        verify(jobManager, never()).getScheduledJobs(anyString(), anyLong(), any());
+    }
+
+    @Test
     void slingRejectingTheCronViaNullAddDoesNotThrowOrClaimSuccess() throws Exception {
         JobManager jobManager = mock(JobManager.class);
         JobBuilder builder = mock(JobBuilder.class);

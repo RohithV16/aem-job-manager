@@ -181,6 +181,20 @@ class JobApiExportModelTest {
     }
 
     @Test
+    void aBooleanParameterMustBeTrueOrFalse() {
+        JobApiExportModel model = request(JobApiExportModel.RESOURCE_TYPE_LIST,
+                Map.of("includeDetails", "yes")).adaptTo(JobApiExportModel.class);
+        assertEquals(400, context.response().getStatus());
+        assertTrue(String.valueOf(((Map<?, ?>) model.getData().get("error")).get("message"))
+                .contains("must be true or false"));
+
+        JobApiExportModel accepted = request(JobApiExportModel.RESOURCE_TYPE_LIST,
+                Map.of("includeDetails", "false")).adaptTo(JobApiExportModel.class);
+        assertEquals(200, context.response().getStatus());
+        assertNull(errorCode(accepted.getData()));
+    }
+
+    @Test
     void anInstantThatIsNotIsoIsRefused() {
         JobApiExportModel model = request(JobApiExportModel.RESOURCE_TYPE_LIST,
                 Map.of("from", "yesterday")).adaptTo(JobApiExportModel.class);
@@ -191,14 +205,14 @@ class JobApiExportModelTest {
     }
 
     @Test
-    void anIdParameterSelectsTheDetailPathOnTheListResourceType() {
+    void anIdParameterDoesNotTurnTheListResourceTypeIntoTheDetailPath() {
         JobApiExportModel model = request(JobApiExportModel.RESOURCE_TYPE_LIST, Map.of("id", "job-1"))
                 .adaptTo(JobApiExportModel.class);
 
         assertEquals(200, context.response().getStatus());
-        verify(queryService).detail("job-1", admin());
-        assertEquals("job-1", model.getData().get("id"));
-        verify(queryService, never()).list(any(), any());
+        verify(queryService).list(any(), any());
+        verify(queryService, never()).detail(any(), any());
+        assertTrue(model.getData() != null);
     }
 
     @Test
@@ -257,7 +271,7 @@ class JobApiExportModelTest {
     void anEnabledReadAuditRecordsTheOpenedJob() {
         when(settings.auditReadOperations()).thenReturn(true);
 
-        request(JobApiExportModel.RESOURCE_TYPE_LIST, Map.of("id", "job-1"))
+        request(JobApiExportModel.RESOURCE_TYPE_DETAIL, Map.of("id", "job-1"))
                 .adaptTo(JobApiExportModel.class);
 
         ArgumentCaptor<AuditEvent> captor = ArgumentCaptor.forClass(AuditEvent.class);

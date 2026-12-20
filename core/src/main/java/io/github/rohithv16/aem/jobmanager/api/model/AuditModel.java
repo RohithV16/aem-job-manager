@@ -38,6 +38,9 @@ import java.util.Map;
 )
 public class AuditModel {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(AuditModel.class);
+
     @Self
     private SlingHttpServletRequest request;
 
@@ -73,6 +76,7 @@ public class AuditModel {
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
+            LOG.error("Audit trail could not be read", exception);
             fail(500, "INTERNAL_ERROR", "The audit trail could not be read.");
         }
     }

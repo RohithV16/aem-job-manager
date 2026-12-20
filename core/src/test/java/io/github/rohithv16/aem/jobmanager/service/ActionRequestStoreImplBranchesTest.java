@@ -188,17 +188,14 @@ class ActionRequestStoreImplBranchesTest {
     }
 
     @Test
-    void aReusedIdWithADifferentFingerprintDropsTheOldMarkers() throws Exception {
-        Resource node = existing(ActionRequestStore.STATUS_IN_PROGRESS,
+    void aReusedIdWithADifferentFingerprintIsRefusedInsteadOfDroppingTheOldMarkers() throws Exception {
+        existing(ActionRequestStore.STATUS_IN_PROGRESS,
                 new Date(System.currentTimeMillis() - ActionRequestStoreImpl.STALE_CLAIM_MS - 1_000L),
                 "other-fingerprint");
-        Resource requests = mock(Resource.class);
-        when(resolver.getResource(ActionRequestStore.BASE_PATH)).thenReturn(requests);
 
-        assertTrue(store.claim(ID, "fp", "STOP", "admin", 1));
-
-        verify(resolver).delete(node);
-        verify(resolver).create(eq(requests), eq(ID), any());
+        assertFalse(store.claim(ID, "fp", "STOP", "admin", 1));
+        verify(resolver, never()).delete(any());
+        verify(resolver, never()).create(any(), any(), any());
     }
 
     @Test

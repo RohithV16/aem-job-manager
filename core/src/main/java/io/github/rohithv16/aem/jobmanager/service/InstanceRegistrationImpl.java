@@ -98,9 +98,10 @@ public class InstanceRegistrationImpl implements InstanceRegistration {
             if (resolver == null) {
                 return;
             }
-            Resource root = resolver.getResource(ReadinessService.INSTANCES_PATH);
+            Resource root = resolver.getResource(io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths.INSTANCES_PATH);
             if (root == null) {
-                Resource parent = resolver.getResource("/var/aem-job-manager");
+                Resource parent = resolver.getResource(
+                        io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths.JOB_MANAGER_VAR_ROOT);
                 if (parent == null) {
                     return;
                 }

@@ -24,7 +24,7 @@ import {
 // module is imported dynamically.
 vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/apps/content/jcr:content/api' }));
 
-import { fetchAudit, fetchDiagnostics, fetchHealth, fetchQueue, purgeAudit } from '../api/client';
+import { downloadCsv, fetchAudit, fetchDiagnostics, fetchHealth, fetchQueue, purgeAudit } from '../api/client';
 
 const capabilities = {
   role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
@@ -413,10 +413,31 @@ describe('Audit: the trail itself', () => {
 
     await waitFor(() => expect(vi.mocked(fetchAudit)).toHaveBeenCalledWith(expect.objectContaining({
       from: '2026-12-01', to: '2026-12-11', action: 'STOP', outcome: 'STOPPED', actor: 'admin', limit: 100,
-    })));
+    }), expect.anything()));
     // The export link carries the same filters.
     expect(screen.getByRole('link', { name: /Export CSV/ }).getAttribute('href'))
       .toContain('action=STOP');
+  });
+
+  it('exports the audit CSV through fetch and reports a failed export', async () => {
+    vi.mocked(downloadCsv).mockRejectedValueOnce(new Error('Not allowed'));
+    renderAudit();
+    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('link', { name: /Export CSV/ }));
+    await waitFor(() => expect(downloadCsv).toHaveBeenCalledWith(
+      expect.stringContaining('/api/audit.csv?'), 'audit.csv'));
+    await waitFor(() => expect(notified).toContainEqual({
+      tone: 'error', title: 'Export failed', detail: 'Not allowed',
+    }));
+  });
+
+  it('cancels a retention purge without reporting success', async () => {
+    renderAudit();
+    await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /Purge retention/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('refreshes on demand and reports a failed read', async () => {

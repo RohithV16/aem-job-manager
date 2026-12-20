@@ -51,7 +51,14 @@ public class SuccessDigestScheduler {
 
     @Deactivate
     void deactivate() {
-        unscheduleJobs();
+        // A rolling pod restart must not remove the cluster-wide scheduled job while the digest
+        // remains enabled and valid. Only an explicitly disabled or invalid configuration clears it.
+        boolean stillEnabled = settings != null && settings.relayEnabled()
+                && settings.relayNotifySuccesses()
+                && JobManagerSettings.validCron(settings.relaySuccessCron());
+        if (!stillEnabled) {
+            unscheduleJobs();
+        }
     }
 
     private void scheduleFromProperties(Map<String, Object> properties) {

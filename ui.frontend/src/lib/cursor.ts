@@ -68,13 +68,16 @@ export async function refetchLoadedPages(
   for (let index = 0; index < pageParams.length; index += 1) {
     const page = await fetchPage(pageParams[index], index);
     if (page.pagination?.cursorExpired) {
+      if (index === 0) {
+        // The fresh head page itself is still the most honest answer available.
+        return { pages: [page], pageParams: [pageParams[0]], expired: true };
+      }
       // A later page refused its cursor: keep only the head, which is honest on its own.
       return { pages: pages.slice(0, 1), pageParams: kept.slice(0, 1), expired: true };
     }
     pages.push(page);
     kept.push(pageParams[index]);
   }
-  if (!pages.length) return { pages, pageParams: kept, expired: false };
   return { pages, pageParams: kept, expired: false };
 }
 
@@ -102,6 +105,9 @@ export async function refetchSelectedPages(
     if (index < 0 || index >= previous.length || index >= pageParams.length) continue;
     const page = await fetchPage(pageParams[index], index);
     if (page.pagination?.cursorExpired) {
+      if (index === 0) {
+        return { pages: [page], pageParams: [pageParams[0]], expired: true };
+      }
       return { pages: pages.slice(0, 1), pageParams: kept.slice(0, 1), expired: true };
     }
     pages[index] = page;

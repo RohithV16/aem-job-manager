@@ -130,7 +130,7 @@ public class RoleResolver {
             return factory.getServiceResourceResolver(
                     java.util.Map.of(ResourceResolverFactory.SUBSERVICE, subservice));
         } catch (Exception exception) {
-            LOG.debug("Membership lookup via '{}' failed", subservice, exception);
+            LOG.warn("Membership lookup via '{}' failed", subservice, exception);
             return null;
         }
     }
@@ -482,15 +482,41 @@ public class RoleResolver {
         return groups != null && groupId != null && groups.contains(groupId);
     }
 
+    private static final int MAX_GROUP_DEPTH = 64;
+
     private boolean isMember(Authorizable authorizable, Group group, Set<String> visited)
             throws RepositoryException {
+        if (authorizable == null || group == null) {
+            return false;
+        }
+        String start = authorizable.getID();
+        if (start != null) {
+            visited.add(start);
+        }
+        return isMember(authorizable, group, visited, 0);
+    }
+
+    private boolean isMember(Authorizable authorizable, Group group, Set<String> visited, int depth)
+            throws RepositoryException {
+        if (authorizable == null || depth > MAX_GROUP_DEPTH || visited.size() > 1000) {
+            return false;
+        }
         if (group.isMember(authorizable)) {
             return true;
         }
+        String groupId = group.getID();
         Iterator<Group> parents = authorizable.memberOf();
         while (parents.hasNext()) {
             Group parent = parents.next();
-            if (group.isMember(parent) || (visited.add(parent.getID()) && isMember(parent, group, visited))) {
+            if (parent == null) {
+                continue;
+            }
+            String parentId = parent.getID();
+            if (group.isMember(parent) || (groupId != null && groupId.equals(parentId))) {
+                return true;
+            }
+            if (parentId != null && visited.add(parentId)
+                    && isMember(parent, group, visited, depth + 1)) {
                 return true;
             }
         }

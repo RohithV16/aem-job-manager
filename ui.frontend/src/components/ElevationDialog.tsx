@@ -103,10 +103,12 @@ export function ElevationDialog({
       }
       const first = nodes[0];
       const last = nodes.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
+      const active = document.activeElement;
+      const outside = !root.contains(active);
+      if (event.shiftKey && (active === first || outside)) {
         event.preventDefault();
         last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (active === last || outside)) {
         event.preventDefault();
         first.focus();
       }

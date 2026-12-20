@@ -17,7 +17,7 @@ import type {
   Summary,
   Topic,
 } from '../api/types';
-import { listCsvUrl, newRequestId } from '../api/client';
+import { ApiError, downloadCsv, listCsvUrl, newRequestId } from '../api/client';
 import { defaultFilters, type Filters } from '../lib/urlState';
 import { jobQueryFor } from '../lib/query';
 import { formatDate, shortId, stateLabel } from '../lib/format';
@@ -906,8 +906,9 @@ export const JobsPage = memo(function JobsPage({
       return;
     }
     if (feed.hasMore && !feed.isLoadingMore) {
-      feed.fetchNextPage();
-      setPageIndex(page + 1);
+      feed.fetchNextPage((succeeded) => {
+        if (succeeded) setPageIndex(page + 1);
+      });
     }
   };
   const previousPage = () => setPageIndex(Math.max(0, page - 1));
@@ -1042,6 +1043,8 @@ export const JobsPage = memo(function JobsPage({
    * Submit the single job action. One job id and one requestId minted when the dialog opened: a
    * second click or a retry replays the stored result instead of running the action twice.
    */
+  const jobIdRef = useRef(jobId);
+  jobIdRef.current = jobId;
   const runAction = () => {
     if (!pending) return;
     setActionError(undefined);
@@ -1058,7 +1061,7 @@ export const JobsPage = memo(function JobsPage({
           handleActionSuccess(response, {
             actionJobId,
             pendingAction: pending,
-            jobId,
+            jobId: jobIdRef.current,
             notify,
             onCloseJob,
             onFinish: () => {
@@ -1198,6 +1201,9 @@ export const JobsPage = memo(function JobsPage({
   );
 
   const pageRangeText = jobsPageRange(Boolean(data), pageJobs.length, firstRow, lastRow, matching);
+  const detailNotFound = detailQuery.error instanceof ApiError && detailQuery.error.status === 404;
+  const detailMissing = !detailQuery.isLoading && !detailQuery.data && !detailQuery.error
+    || detailNotFound;
 
   if (jobId && detailMode === 'page') {
     return (
@@ -1207,7 +1213,7 @@ export const JobsPage = memo(function JobsPage({
         job={detailQuery.data}
         loading={detailQuery.isLoading}
         busy={detailQuery.isFetching}
-        missing={!detailQuery.isLoading && !detailQuery.data}
+        missing={detailMissing}
         error={detailQuery.error?.message}
         capabilities={capabilities}
         onBack={onCloseJob}
@@ -1289,10 +1295,19 @@ export const JobsPage = memo(function JobsPage({
                     href={exportHref}
                     download=""
                     onClick={(event) => {
+                      event.preventDefault();
                       if (exportAvailable > meta.limits.maxExportRows) {
-                        event.preventDefault();
                         setExportWarn(true);
+                        return;
                       }
+                      const url = listCsvUrl({
+                        ...jobQueryFor(filters, meta.limits.maxExportRows),
+                        limit: meta.limits.maxExportRows,
+                      });
+                      void Promise.resolve(downloadCsv(url, 'jobs.csv')).catch((error: unknown) => {
+                        notify('error', 'Export failed',
+                          error instanceof Error ? error.message : 'The CSV could not be exported.');
+                      });
                     }}
                   >
                     <Download size={14} aria-hidden="true" /> Export CSV
@@ -1396,7 +1411,7 @@ export const JobsPage = memo(function JobsPage({
             job={detailQuery.data}
             loading={detailQuery.isLoading}
             busy={detailQuery.isFetching}
-            missing={!detailQuery.isLoading && !detailQuery.data}
+            missing={detailMissing}
             error={detailQuery.error?.message}
             capabilities={capabilities}
             onBack={onCloseJob}

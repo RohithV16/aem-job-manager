@@ -34,9 +34,10 @@ public class ReadinessServiceImpl implements ReadinessService {
     /** Heartbeat registry cache: active instances change on a minutes scale. */
     private static final long ACTIVE_INSTANCES_CACHE_MS = 30_000L;
 
-    private volatile Set<String> activeInstancesCache;
-    private volatile long activeInstancesCacheAt;
-    private volatile long activeInstancesCacheWindow = Long.MIN_VALUE;
+    private record ActiveInstancesCache(long at, long window, Set<String> instances) {
+    }
+
+    private volatile ActiveInstancesCache activeInstancesCache;
 
     private static final Logger LOG = LoggerFactory.getLogger(ReadinessServiceImpl.class);
     private static final String UNKNOWN = "unknown";
@@ -77,6 +78,10 @@ public class ReadinessServiceImpl implements ReadinessService {
     @Reference
     private ResourceResolverFactory resolverFactory;
 
+    /**
+     * The parameter is ignored: the doctor always opens its own read-only service resolver so a
+     * caller's request resolver (with the caller's permissions) can never widen the probe.
+     */
     @Override
     public Report report(ResourceResolver ignored) {
         List<Check> checks = new ArrayList<>();
@@ -538,11 +543,11 @@ public class ReadinessServiceImpl implements ReadinessService {
     public Set<String> activeInstances(long withinMillis) {
         long requestNow = System.currentTimeMillis();
         long window = Math.max(0L, withinMillis);
-        Set<String> cached = activeInstancesCache;
-        if (cached != null && activeInstancesCacheWindow == window
-                && requestNow >= activeInstancesCacheAt
-                && requestNow - activeInstancesCacheAt < ACTIVE_INSTANCES_CACHE_MS) {
-            return cached;
+        ActiveInstancesCache cached = activeInstancesCache;
+        if (cached != null && cached.window() == window
+                && requestNow >= cached.at()
+                && requestNow - cached.at() < ACTIVE_INSTANCES_CACHE_MS) {
+            return cached.instances();
         }
         Optional<ResourceResolver> opened =
                 ServiceResolvers.tryOpen(resolverFactory, settings.readSubservice());
@@ -563,9 +568,7 @@ public class ReadinessServiceImpl implements ReadinessService {
                 }
             }
             Set<String> result = Set.copyOf(active);
-            activeInstancesCache = result;
-            activeInstancesCacheAt = now;
-            activeInstancesCacheWindow = window;
+            activeInstancesCache = new ActiveInstancesCache(now, window, result);
             return result;
         } catch (RuntimeException exception) {
             LOG.debug("Unable to read the instance registry", exception);

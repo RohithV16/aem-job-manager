@@ -7,7 +7,7 @@ public final class AemRepositoryPaths {
 
     private static final String JOB_MANAGER_NAME = "aem-job-manager";
 
-    private static final String JOB_MANAGER_VAR_ROOT =
+    public static final String JOB_MANAGER_VAR_ROOT =
             String.join("/", "/var", JOB_MANAGER_NAME);
     private static final String JOB_MANAGER_CONF_ROOT =
             String.join("/", "/conf", JOB_MANAGER_NAME);
@@ -18,6 +18,8 @@ public final class AemRepositoryPaths {
             String.join("/", JOB_MANAGER_VAR_ROOT, "elevation");
     public static final String REQUESTS_PATH =
             String.join("/", JOB_MANAGER_VAR_ROOT, "requests");
+    public static final String REDRIVE_REQUESTS_PATH =
+            String.join("/", JOB_MANAGER_VAR_ROOT, "redrive-requests");
     public static final String QUARANTINE_PATH =
             String.join("/", JOB_MANAGER_VAR_ROOT, "quarantine");
     public static final String METRICS_PATH =

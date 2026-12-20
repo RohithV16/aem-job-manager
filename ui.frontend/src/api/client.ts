@@ -189,12 +189,10 @@ function sessionExpiredError(): ApiError {
 }
 
 let csrf: { value: string; at: number } | null = null;
+let csrfInFlight: Promise<string> | null = null;
 
-async function csrfToken(): Promise<string> {
-  if (csrf && Date.now() - csrf.at < 10 * 60_000) {
-    return csrf.value;
-  }
-  const timeout = timeoutContext();
+async function fetchCsrfToken(signal?: AbortSignal): Promise<string> {
+  const timeout = timeoutContext(signal);
   try {
     const response = await Promise.race([
       fetch('/libs/granite/csrf/token.json', {
@@ -202,6 +200,7 @@ async function csrfToken(): Promise<string> {
         signal: timeout.signal,
       }),
       timeout.timedOut,
+      timeout.aborted,
     ]);
     // The timeout and caller abort stay alive until the body has been read and parsed: a proxy
     // that sends headers and then stalls the body would otherwise wedge the request forever.
@@ -234,6 +233,18 @@ async function csrfToken(): Promise<string> {
   }
 }
 
+async function csrfToken(signal?: AbortSignal): Promise<string> {
+  if (csrf && Date.now() - csrf.at < 10 * 60_000) {
+    return csrf.value;
+  }
+  if (!csrfInFlight) {
+    csrfInFlight = fetchCsrfToken(signal).finally(() => {
+      csrfInFlight = null;
+    });
+  }
+  return csrfInFlight;
+}
+
 async function request<T>(path: string, init: RequestInit = {}, retry = true, base = resolveApiBase()): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
   const headers = new Headers(init.headers);
@@ -242,7 +253,7 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true, ba
     headers.set('Content-Type', 'application/json');
   }
   if (method !== 'GET') {
-    headers.set('CSRF-Token', await csrfToken());
+    headers.set('CSRF-Token', await csrfToken(init.signal ?? undefined));
   }
   const timeout = timeoutContext(init.signal ?? undefined);
   try {
@@ -271,19 +282,21 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true, ba
     }
     const error = (payload as { error?: { code?: string; message?: string } } | undefined)?.error;
     const errorMessage = error?.message ?? '';
-    // Retry only a CSRF rejection. A JSON 403 for ROLE_TOO_LOW/READ_ONLY/TOPIC_NOT_PERMITTED is
-    // an authorization decision and must not be replayed.
+    // Retry only an explicit CSRF rejection. A JSON 403 for ROLE_TOO_LOW/READ_ONLY/TOPIC_NOT_PERMITTED
+    // is an authorization decision, and a non-JSON 403 may come from a proxy: neither may replay a
+    // non-idempotent mutation.
     const csrfRejected = response.status === 403 && method !== 'GET'
       && (error?.code === 'CSRF_INVALID' || error?.code === 'CSRF_UNAVAILABLE'
-        || /csrf/i.test(errorMessage) || payload == null
-        || parseFailed || !type.includes('json'));
+        || /csrf/i.test(errorMessage));
     if (csrfRejected && retry) {
       csrf = null;
       return request<T>(path, init, false, base);
     }
     // An expired AEM session is a 200 HTML login page, not a JSON error: the console used to accept it
-    // as an empty body and simply stop updating. One login URL is the only thing that means "sign in".
-    if (response.status === 401 || response.redirected || (response.ok && !type.includes('json'))) {
+    // as an empty body and simply stop updating. A 204 or other empty/JSON response is not a login page.
+    const htmlLoginPage = response.ok && response.status !== 204
+      && /text\/html/i.test(type) && /<html|login/i.test(text);
+    if (response.status === 401 || response.redirected || htmlLoginPage) {
       throw sessionExpiredError();
     }
     if (parseFailed) {
@@ -373,7 +386,7 @@ export async function fetchStats(params: Pick<JobQueryParams, 'scope' | 'topics'
   return request<Stats>(`/stats.model.json?${search.toString()}`);
 }
 
-export async function fetchAudit(params: AuditParams): Promise<AuditPage> {
+export async function fetchAudit(params: AuditParams, signal?: AbortSignal): Promise<AuditPage> {
   if (mockMode) {
     return (await import('./mock')).mockAudit(params);
   }
@@ -383,7 +396,7 @@ export async function fetchAudit(params: AuditParams): Promise<AuditPage> {
       search.set(key, String(value));
     }
   });
-  return request<AuditPage>(`/audit.model.json?${search.toString()}`);
+  return request<AuditPage>(`/audit.model.json?${search.toString()}`, { signal });
 }
 
 /**
@@ -408,6 +421,34 @@ export function auditCsvUrl(params: AuditParams): string {
   return `${resolveApiBase()}/audit.csv?${search.toString()}`;
 }
 
+/** Downloads a same-origin CSV through fetch so session and error responses stay visible. */
+export async function downloadCsv(url: string, filename: string): Promise<void> {
+  const response = await fetch(url, { credentials: 'same-origin' });
+  const type = response.headers.get('content-type') ?? '';
+  if (!response.ok) {
+    let detail = response.statusText || `The export failed (HTTP ${response.status}).`;
+    try {
+      const body = await response.json() as { error?: { message?: string } };
+      if (body?.error?.message) detail = body.error.message;
+    } catch {
+      // Non-JSON error body: keep the HTTP message.
+    }
+    throw new Error(detail);
+  }
+  if (!type.includes('csv')) {
+    throw new Error('The export returned an unexpected response; your session may have expired.');
+  }
+  const blob = await response.blob();
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
 /**
  * A fresh UUID for one submission. Generated once per dialog opening, so a retry after a timeout
  * reuses the same id and replays instead of executing the batch twice (F1.5).
@@ -415,6 +456,14 @@ export function auditCsvUrl(params: AuditParams): string {
 export function newRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   }
   // Non-secure-context fallback: still a valid UUID v4 shape, which is what the server validates.
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {

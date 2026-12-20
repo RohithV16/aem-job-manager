@@ -64,6 +64,10 @@ public class AttestationServlet extends ApiServlet {
 
     private static final Logger LOG = LoggerFactory.getLogger(AttestationServlet.class);
     private static final int LAST_ACTIVITY_DAYS = 30;
+    private static final int MAX_PRINCIPALS = 10_000;
+
+    private record Table(List<Row> rows, boolean truncated) {
+    }
 
     @Reference
     private transient ConsoleContext context;
@@ -100,17 +104,30 @@ public class AttestationServlet extends ApiServlet {
             }
             Set<String> canonicalGroups = groups.stream().filter(java.util.Objects::nonNull)
                     .collect(java.util.stream.Collectors.toCollection(TreeSet::new));
-            List<Row> rows = rows(request, canonicalGroups);
+            long started = System.currentTimeMillis();
+            Table table = rows(request, canonicalGroups);
+            List<Row> rows = table.rows();
             String generatedAt = Instant.now().toString();
             String configHash = configHash(settings);
             noStore(response);
-            String extension = request.getRequestPathInfo() == null ? null
-                    : request.getRequestPathInfo().getExtension();
-            if ("csv".equalsIgnoreCase(extension) || "csv".equalsIgnoreCase(
-                    param(request, "format", ""))) {
-                writeCsv(response, rows, generatedAt, configHash);
+            boolean csvFormat = "csv".equalsIgnoreCase(
+                    request.getRequestPathInfo() == null ? null : request.getRequestPathInfo().getExtension())
+                    || "csv".equalsIgnoreCase(param(request, "format", ""));
+            boolean audited = audit(new io.github.rohithv16.aem.jobmanager.api.support.ApiSupport.AuditParameters(
+                    request, context, capabilities, "ATTESTATION_EXPORT", null, null, "OK",
+                    "Access attestation exported.", started,
+                    Map.of("rows", Integer.toString(rows.size()),
+                            "truncated", Boolean.toString(table.truncated()),
+                            "format", csvFormat ? "csv" : "json")));
+            if (!audited) {
+                throw new AuditUnavailableException(
+                        "The audit trail is unavailable, so the attestation was not exported.");
+            }
+            if (csvFormat) {
+                writeCsv(response, rows, generatedAt, configHash, table.truncated());
             } else {
-                writeJson(response, 200, body(rows, generatedAt, configHash, canonicalGroups));
+                writeJson(response, 200, body(rows, generatedAt, configHash, canonicalGroups,
+                        table.truncated()));
             }
         } catch (AuditUnavailableException exception) {
             writeError(response, new ApiException(503, AuditUnavailableException.CODE,
@@ -129,8 +146,9 @@ public class AttestationServlet extends ApiServlet {
                String path, String lastActivity) {
     }
 
-    private List<Row> rows(SlingHttpServletRequest request, Set<String> groups) {
+    private Table rows(SlingHttpServletRequest request, Set<String> groups) {
         List<Row> rows = new ArrayList<>();
+        boolean truncated = false;
         ResourceResolver requestResolver = request.getResourceResolver();
         ResourceResolver service = openReadResolver();
         try {
@@ -140,23 +158,29 @@ public class AttestationServlet extends ApiServlet {
             }
             UserManager userManager = resolver.adaptTo(UserManager.class);
             if (userManager == null) {
-                return rows;
+                return new Table(rows, false);
             }
             Set<String> seenUsers = new LinkedHashSet<>();
             Set<String> seenGroups = new LinkedHashSet<>(groups);
             List<String> users = new ArrayList<>();
             List<String> nested = new ArrayList<>();
+            int[] budget = {MAX_PRINCIPALS};
             for (String groupId : groups) {
-                collectMembers(userManager, groupId, seenUsers, seenGroups, users, nested);
+                if (budget[0] <= 0) {
+                    truncated = true;
+                    break;
+                }
+                collectMembers(userManager, groupId, seenUsers, seenGroups, users, nested, budget);
             }
+            truncated = truncated || budget[0] <= 0;
             users.sort(String::compareTo);
             nested.sort(String::compareTo);
             Map<String, Long> activity = auditService.lastActivity(
                     new LinkedHashSet<>(users), LAST_ACTIVITY_DAYS);
             for (String userId : users) {
                 List<RoleResolver.MembershipPath> paths =
-                        roleResolver.groupPaths(requestResolver, userId);
-                String role = roleResolver.roleOf(requestResolver, userId).id();
+                        roleResolver.groupPaths(resolver, userId);
+                String role = roleResolver.roleOf(resolver, userId).id();
                 String path = paths.stream().map(RoleResolver.MembershipPath::describe)
                         .findFirst().orElse("none");
                 List<String> reachable = paths.stream().map(RoleResolver.MembershipPath::group)
@@ -171,14 +195,18 @@ public class AttestationServlet extends ApiServlet {
             // real access.
             for (String groupId : nested) {
                 List<RoleResolver.MembershipPath> paths =
-                        roleResolver.groupPaths(requestResolver, groupId);
-                String role = roleResolver.roleOf(requestResolver, groupId).id();
+                        roleResolver.groupPaths(resolver, groupId);
+                String role = roleResolver.roleOf(resolver, groupId).id();
                 String path = paths.stream().map(RoleResolver.MembershipPath::describe)
                         .findFirst().orElse("none");
                 rows.add(new Row("group", groupId, null, role, "", path, null));
             }
+            if (rows.size() > MAX_PRINCIPALS) {
+                rows = new ArrayList<>(rows.subList(0, MAX_PRINCIPALS));
+                truncated = true;
+            }
             rows.sort(Comparator.comparing(Row::principalType).thenComparing(Row::user));
-            return rows;
+            return new Table(rows, truncated);
         } finally {
             if (service != null) {
                 try {
@@ -212,7 +240,11 @@ public class AttestationServlet extends ApiServlet {
      * visited sets break cycles, so no fixed depth cap is needed.
      */
     private void collectMembers(UserManager userManager, String groupId, Set<String> seenUsers,
-                                Set<String> seenGroups, List<String> users, List<String> nested) {
+                                Set<String> seenGroups, List<String> users, List<String> nested,
+                                int[] budget) {
+        if (budget[0] <= 0) {
+            return;
+        }
         try {
             Authorizable group = userManager.getAuthorizable(groupId);
             if (!(group instanceof Group jcrGroup)) {
@@ -220,19 +252,26 @@ public class AttestationServlet extends ApiServlet {
             }
             Iterator<Authorizable> members = jcrGroup.getDeclaredMembers();
             while (members.hasNext()) {
+                if (budget[0] <= 0) {
+                    return;
+                }
                 Authorizable member = members.next();
                 if (member instanceof User user) {
                     if (seenUsers.add(user.getID())) {
                         users.add(user.getID());
+                        budget[0]--;
                     }
                 } else if (member instanceof Group child && seenGroups.add(child.getID())) {
                     nested.add(child.getID());
-                    collectMembers(userManager, child.getID(), seenUsers, seenGroups, users, nested);
+                    budget[0]--;
+                    collectMembers(userManager, child.getID(), seenUsers, seenGroups, users, nested,
+                            budget);
                 }
             }
         } catch (Exception exception) {
             // One unreadable group must not lose the whole attestation, but do not hide the fault.
-            LOG.debug("Unable to read members of attestation group {}", groupId, exception);
+            LOG.warn("Unable to read members of attestation group {}; the export is partial",
+                    groupId, exception);
         }
     }
 
@@ -249,7 +288,10 @@ public class AttestationServlet extends ApiServlet {
                 }
             }
             if (authorizable.hasProperty("rep:principalName")) {
-                return authorizable.getProperty("rep:principalName")[0].getString();
+                var names = authorizable.getProperty("rep:principalName");
+                if (names != null && names.length > 0 && names[0] != null) {
+                    return names[0].getString();
+                }
             }
         } catch (Exception exception) {
             return null;
@@ -258,10 +300,11 @@ public class AttestationServlet extends ApiServlet {
     }
 
     private Map<String, Object> body(List<Row> rows, String generatedAt, String configHash,
-                                     Set<String> groups) {
+                                     Set<String> groups, boolean truncated) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("generatedAt", generatedAt);
         body.put("snapshot", true);
+        body.put("truncated", truncated);
         body.put("note", "Point-in-time snapshot: group membership and effective configuration were "
                 + "read at generatedAt. A later export can differ. This file is not signed - the "
                 + "console holds no signing key - but it is deterministic and carries a configHash, "
@@ -287,10 +330,10 @@ public class AttestationServlet extends ApiServlet {
     }
 
     private void writeCsv(SlingHttpServletResponse response, List<Row> rows, String generatedAt,
-                          String configHash) throws IOException {
+                          String configHash, boolean truncated) throws IOException {
         response.setStatus(200);
         response.setCharacterEncoding("UTF-8");
-        response.setContentType("text/csv");
+        response.setContentType("text/csv; charset=utf-8");
         response.setHeader("Content-Disposition", "attachment; filename=\"access-attestation.csv\"");
         // Comments carry the snapshot facts; a parser that ignores them still gets the header row.
         StringBuilder builder = new StringBuilder();
@@ -299,6 +342,7 @@ public class AttestationServlet extends ApiServlet {
         builder.append("# configHash=").append(configHash).append('\n');
         builder.append("# snapshot=point-in-time; not signed; lastActivityWindowDays=")
                 .append(LAST_ACTIVITY_DAYS).append('\n');
+        builder.append("# truncated=").append(truncated).append('\n');
         builder.append("principalType,user,email,role,groups,path,lastActivity\n");
         for (Row row : rows) {
             builder.append(csv(row.principalType())).append(',')

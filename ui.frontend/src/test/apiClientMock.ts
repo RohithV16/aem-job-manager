@@ -60,6 +60,7 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
     newRequestId: options.newRequestId ?? (() => 'req-1'),
     onSessionExpired: vi.fn(() => () => undefined),
     REQUEST_TIMEOUT_MS: 25_000,
+    downloadCsv: vi.fn(() => Promise.resolve()),
     auditCsvUrl:
       options.auditCsvUrl ??
       ((params: Record<string, unknown>) =>

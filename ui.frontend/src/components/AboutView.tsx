@@ -340,7 +340,10 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
         {meta.capabilities.role === 'admin' ? (
           <DiagnosticsSection
             diagnostics={diagnostics}
-            onRun={() => setDiagnosticsRequested(true)}
+            onRun={() => {
+              if (diagnosticsRequested) void diagnostics.refetch();
+              else setDiagnosticsRequested(true);
+            }}
           />
         ) : null}
 

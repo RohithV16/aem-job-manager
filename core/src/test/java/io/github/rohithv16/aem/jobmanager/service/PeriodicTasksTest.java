@@ -121,7 +121,6 @@ class PeriodicTasksTest {
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.requestRetentionHours()).thenReturn(24);
-        when(settings.auditRetentionDays()).thenReturn(90);
         when(audit.append(any())).thenReturn(true);
         when(store.purgeOlderThan(anyLong())).thenReturn(3);
         inject(task, "store", store);
@@ -132,18 +131,18 @@ class PeriodicTasksTest {
 
         ArgumentCaptor<AuditEvent> event = ArgumentCaptor.forClass(AuditEvent.class);
         verify(audit).append(event.capture());
-        assertEquals("INTENT", event.getValue().outcome());
+        assertEquals("OK", event.getValue().outcome());
+        assertEquals("3", event.getValue().metadata().get("removed"));
         verify(store).purgeOlderThan(24L * 3_600_000L);
     }
 
     @Test
-    void theRequestRetentionTaskSwallowsAStoreFailure() throws Exception {
+    void theRequestRetentionTaskSwallowsAStoreFailureAndAuditsIt() throws Exception {
         RequestRetentionTask task = new RequestRetentionTask();
         ActionRequestStore store = mock(ActionRequestStore.class);
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.requestRetentionHours()).thenReturn(24);
-        when(settings.auditRetentionDays()).thenReturn(90);
         when(audit.append(any())).thenReturn(true);
         when(store.purgeOlderThan(anyLong())).thenThrow(new IllegalStateException("store down"));
         inject(task, "store", store);
@@ -151,24 +150,70 @@ class PeriodicTasksTest {
         inject(task, "settings", settings);
 
         assertDoesNotThrow(task::run, "the hourly sweep must not take the bundle down");
+        ArgumentCaptor<AuditEvent> event = ArgumentCaptor.forClass(AuditEvent.class);
+        verify(audit).append(event.capture());
+        assertEquals("ERROR", event.getValue().outcome());
     }
 
     @Test
-    void theRequestRetentionTaskFailsClosedWhenTheIntentCannotBeAudited() throws Exception {
+    void theRequestRetentionTaskToleratesAMissingAuditService() throws Exception {
+        RequestRetentionTask task = new RequestRetentionTask();
+        ActionRequestStore store = mock(ActionRequestStore.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(store.purgeOlderThan(anyLong())).thenReturn(3);
+        inject(task, "store", store);
+        inject(task, "audit", null);
+        inject(task, "settings", settings);
+
+        assertDoesNotThrow(task::run);
+        verify(store).purgeOlderThan(24L * 3_600_000L);
+    }
+
+    @Test
+    void theRequestRetentionTaskSkipsWhenSettingsCannotBeRead() throws Exception {
+        RequestRetentionTask task = new RequestRetentionTask();
+        ActionRequestStore store = mock(ActionRequestStore.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.requestRetentionHours()).thenThrow(new IllegalStateException("no config"));
+        inject(task, "store", store);
+        inject(task, "settings", settings);
+
+        assertDoesNotThrow(task::run);
+        verify(store, never()).purgeOlderThan(anyLong());
+    }
+
+    @Test
+    void theRequestRetentionTaskSurvivesAnAuditFailureWhenReportingTheOutcome() throws Exception {
         RequestRetentionTask task = new RequestRetentionTask();
         ActionRequestStore store = mock(ActionRequestStore.class);
         AuditService audit = mock(AuditService.class);
         JobManagerSettings settings = mock(JobManagerSettings.class);
         when(settings.requestRetentionHours()).thenReturn(24);
-        when(settings.auditRetentionDays()).thenReturn(90);
-        when(audit.append(any())).thenReturn(false);
+        when(store.purgeOlderThan(anyLong())).thenReturn(3);
+        when(audit.append(any())).thenThrow(new IllegalStateException("audit down"));
+        inject(task, "store", store);
+        inject(task, "audit", audit);
+        inject(task, "settings", settings);
+
+        assertDoesNotThrow(task::run);
+    }
+
+    @Test
+    void theRequestRetentionTaskDoesNotLogAnIntentEveryHourWhenNothingChanges() throws Exception {
+        RequestRetentionTask task = new RequestRetentionTask();
+        ActionRequestStore store = mock(ActionRequestStore.class);
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(store.purgeOlderThan(anyLong())).thenReturn(0);
         inject(task, "store", store);
         inject(task, "audit", audit);
         inject(task, "settings", settings);
 
         task.run();
 
-        verify(store, never()).purgeOlderThan(anyLong());
+        verify(audit, never()).append(any());
     }
 
     private static void inject(Object target, String field, Object value) throws Exception {

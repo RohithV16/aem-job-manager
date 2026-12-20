@@ -112,7 +112,7 @@ export interface JobsFeed {
   /** Jobs that arrived after the operator opened the list, not yet acknowledged. */
   newSinceStart: number;
   /** Stable for the life of the list: safe as an observer dependency (H1). */
-  fetchNextPage: () => void;
+  fetchNextPage: (onSettled?: (succeeded: boolean) => void) => void;
   refetch: () => void;
   /** Drop everything below page 0 (used when the server rejects the cursor). */
   resetPages: () => void;
@@ -285,12 +285,21 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
   // "N new since you started": the baseline is page 0 as it looked when the list opened.
   const startedAt = useRef(Date.now());
   const [baseline, setBaseline] = useState<Set<string> | null>(null);
-  const headJobs = data?.jobs;
-  useEffect(() => {
-    if (baseline || !headJobs?.length) return;
-    setBaseline(new Set(headJobs.map((job) => job.id)));
-  }, [baseline, headJobs]);
   const [seenAt, setSeenAt] = useState(0);
+  const baselineQueryKey = useRef('');
+  const headJobs = data?.jobs;
+  const queryKeyToken = JSON.stringify(queryKey);
+  useEffect(() => {
+    if (baselineQueryKey.current === queryKeyToken) return;
+    baselineQueryKey.current = queryKeyToken;
+    setBaseline(null);
+    setSeenAt(0);
+    startedAt.current = Date.now();
+  }, [queryKeyToken]);
+  useEffect(() => {
+    if (baseline || !headJobs?.length || query.isPlaceholderData) return;
+    setBaseline(new Set(headJobs.map((job) => job.id)));
+  }, [baseline, headJobs, query.isPlaceholderData]);
   const newSinceStart = useMemo(
     () => jobsNewSinceStart(jobs, baseline, seenAt > 0 ? Math.max(startedAt.current, seenAt) : startedAt.current).length,
     [jobs, baseline, seenAt],
@@ -304,15 +313,22 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
     fetching: Boolean(query.isFetchingNextPage),
     run: query.fetchNextPage,
   };
-  const fetchNextPage = useCallback(() => {
+  const fetchNextPage = useCallback((onSettled?: (succeeded: boolean) => void) => {
     const state = nextRef.current;
-    if (!guard.current.fire(state.hasNext && !state.fetching)) return;
+    if (!guard.current.fire(state.hasNext && !state.fetching)) {
+      onSettled?.(false);
+      return;
+    }
     // Started inside a resolved promise so a SYNCHRONOUS throw becomes a rejection: the guard is
     // released on every path, and there is no try/catch around a promise whose rejection would
-    // otherwise escape. The query client surfaces the failure; here it is only swallowed.
-    Promise.resolve()
+    // otherwise escape.
+    void Promise.resolve()
       .then(() => state.run())
-      .catch(() => undefined)
+      .then(() => true, () => false)
+      .then((succeeded) => {
+        onSettled?.(succeeded);
+        return succeeded;
+      })
       .finally(() => guard.current.release());
   }, []);
 
@@ -420,7 +436,7 @@ export function useTriggerJob() {
 export function useAudit(params: AuditParams, enabled: boolean) {
   return useQuery({
     queryKey: ['audit', params],
-    queryFn: () => fetchAudit(params),
+    queryFn: ({ signal }) => fetchAudit(params, signal),
     enabled,
     placeholderData: keepPreviousData,
   });

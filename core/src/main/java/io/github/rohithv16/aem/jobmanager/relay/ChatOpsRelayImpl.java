@@ -1013,12 +1013,35 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             return false;
         }
         int first = bytes[0] & 0xff;
+        int second = bytes[1] & 0xff;
         // Unique local IPv6 (fc00::/7) and deprecated site-local (fec0::/10) are not public.
         if ((first & 0xfe) == 0xfc || (first == 0xfe && (bytes[1] & 0xc0) == 0xc0)) {
             return true;
         }
         if (isIpv4MappedIpv6(bytes)) {
             return isBlockedIpv4(new byte[] {bytes[12], bytes[13], bytes[14], bytes[15]});
+        }
+        // IPv4-compatible (::/96) and the unspecified/loopback range.
+        boolean leadingZero = true;
+        for (int index = 0; index < 12; index++) {
+            if (bytes[index] != 0) {
+                leadingZero = false;
+                break;
+            }
+        }
+        if (leadingZero) {
+            return true;
+        }
+        // 6to4 (2002::/16) and Teredo (2001::/32) embed IPv4 or tunnel addresses.
+        if (first == 0x20 && second == 0x02) {
+            return true;
+        }
+        if (first == 0x20 && second == 0x01 && bytes[2] == 0 && bytes[3] == 0) {
+            return true;
+        }
+        // NAT64 well-known prefix (64:ff9b::/96) and local-use NAT64 (64:ff9b:1::/48).
+        if (first == 0x00 && second == 0x64 && (bytes[2] & 0xff) == 0xff && (bytes[3] & 0xff) == 0x9b) {
+            return true;
         }
         return false;
     }

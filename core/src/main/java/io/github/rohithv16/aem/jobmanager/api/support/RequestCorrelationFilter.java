@@ -102,6 +102,7 @@ public class RequestCorrelationFilter implements Filter {
         }
         long started = System.currentTimeMillis();
         String operation = RequestCorrelation.operationFor(request);
+        request.setAttribute(RequestCorrelation.FILTER_OWNED, Boolean.TRUE);
         RequestCorrelation.begin(request, response);
         try {
             try {

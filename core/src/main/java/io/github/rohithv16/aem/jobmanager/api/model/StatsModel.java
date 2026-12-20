@@ -35,6 +35,9 @@ import java.util.Map;
 )
 public class StatsModel {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(StatsModel.class);
+
     @Self
     private SlingHttpServletRequest request;
 
@@ -63,6 +66,7 @@ public class StatsModel {
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
+            LOG.error("Statistics could not be read", exception);
             fail(500, "INTERNAL_ERROR", "The statistics could not be read.");
         }
     }

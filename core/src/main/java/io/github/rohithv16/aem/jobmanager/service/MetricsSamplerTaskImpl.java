@@ -59,17 +59,17 @@ public class MetricsSamplerTaskImpl implements MetricsSamplerTask {
 
     private volatile boolean scheduled;
     private volatile int scheduledPeriod;
+    private volatile boolean active = true;
 
     @Override
     @Activate
-    public void activate() {
+    public synchronized void activate() {
         // Nothing in here may throw: a configuration or scheduler problem must not take the
         // bundle down during activation.
         try {
-            // F1.7: disabled metrics mean no timer at all. Enabling the sampler again therefore
-            // needs the bundle to restart; until it does, the health check says UNKNOWN freshness
-            // rather than pretending the sampler is merely stale.
+            active = true;
             if (!settings.metricsEnabled()) {
+                active = false;
                 LOG.info("Metrics sampler not scheduled: metrics snapshots are disabled");
                 return;
             }
@@ -82,7 +82,8 @@ public class MetricsSamplerTaskImpl implements MetricsSamplerTask {
 
     @Override
     @Deactivate
-    public void deactivate() {
+    public synchronized void deactivate() {
+        active = false;
         if (!scheduled) {
             return;
         }
@@ -95,7 +96,10 @@ public class MetricsSamplerTaskImpl implements MetricsSamplerTask {
         }
     }
 
-    private void schedule(int intervalSeconds) {
+    private synchronized void schedule(int intervalSeconds) {
+        if (!active) {
+            return;
+        }
         int period = Math.max(1, intervalSeconds);
         boolean accepted;
         try {
@@ -119,6 +123,9 @@ public class MetricsSamplerTaskImpl implements MetricsSamplerTask {
 
     @Override
     public void run() {
+        if (!active || !settings.metricsEnabled()) {
+            return;
+        }
         try {
             int configured = Math.max(1, settings.metricsIntervalSeconds());
             if (configured != scheduledPeriod) {
@@ -128,9 +135,14 @@ public class MetricsSamplerTaskImpl implements MetricsSamplerTask {
                         scheduledPeriod, configured);
                 schedule(configured);
             }
-            metrics.recordIfDue(jobManager.getStatistics(), jobManager.getTopicStatistics(), instanceId());
+            if (!active) {
+                return;
+            }
+            MetricsService.SnapshotOutcome outcome = metrics.recordIfDue(
+                    jobManager.getStatistics(), jobManager.getTopicStatistics(), instanceId());
             sampleQueueHealth();
-            consoleMetrics.samplerTick(true, System.currentTimeMillis());
+            consoleMetrics.samplerTick(outcome != MetricsService.SnapshotOutcome.FAILED,
+                    System.currentTimeMillis());
         } catch (RuntimeException exception) {
             consoleMetrics.samplerTick(false, System.currentTimeMillis());
             LOG.warn("Metrics sampler run failed", exception);

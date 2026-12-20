@@ -37,6 +37,9 @@ import java.util.Map;
 )
 public class QueueModel {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(QueueModel.class);
+
     @Self
     private SlingHttpServletRequest request;
 
@@ -61,6 +64,10 @@ public class QueueModel {
             JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
             QueueHealthService.Board board = QueueBoardScoping.scope(queues.board(), capabilities,
                     catalog);
+            if (board == null) {
+                throw new ApiException(503, "QUEUE_UNAVAILABLE",
+                        "The queue board is unavailable.");
+            }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("generatedAt", board.generatedAt());
             body.put("sloMs", board.sloMs());
@@ -83,6 +90,7 @@ public class QueueModel {
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
+            LOG.error("Queue board could not be read", exception);
             fail(500, "INTERNAL_ERROR", "The queue board could not be read.");
         }
     }

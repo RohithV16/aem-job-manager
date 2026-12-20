@@ -165,6 +165,22 @@ class ActionRequestStoreImplTest {
         verify(resolver, never()).commit();
     }
 
+    @Test
+    void purgeOlderThanSweepsRedriveRequestRecordsToo() throws Exception {
+        Resource redriveBase = mock(Resource.class);
+        String redrivePath = io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths.REDRIVE_REQUESTS_PATH;
+        when(resolver.getResource(redrivePath)).thenReturn(redriveBase);
+        String expiredPath = redrivePath + "/expired-redrive";
+        Resource expired = recorded(expiredPath, "COMPLETED",
+                new java.util.Date(System.currentTimeMillis() - 2 * 3_600_000L));
+        when(redriveBase.getChildren()).thenReturn(List.of(expired));
+        when(resolver.getResource(expiredPath)).thenReturn(expired);
+
+        assertEquals(1, store.purgeOlderThan(3_600_000L));
+        verify(resolver).delete(expired);
+        verify(resolver).commit();
+    }
+
     private static Resource recorded(String path, String status, java.util.Date created) {
         Resource node = mock(Resource.class);
         when(node.getPath()).thenReturn(path);

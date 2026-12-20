@@ -218,9 +218,24 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
         appendApiDuration(out);
         appendSinkEvents(out);
         appendAuditWrites(out);
+        appendNamedCounters(out);
         appendSamplerAndSnapshot(out);
         appendInfo(out, version, tier, instanceId);
         return out.toString();
+    }
+
+    private void appendNamedCounters(StringBuilder out) {
+        for (Named counter : Named.values()) {
+            if (counter == Named.AUDIT_WRITE_OK || counter == Named.AUDIT_WRITE_FAILED) {
+                continue;
+            }
+            String name = "aem_jobmanager_" + counter.name().toLowerCase(java.util.Locale.ROOT)
+                    + "_total";
+            out.append("# HELP ").append(name).append(" Console counter ")
+                    .append(counter.name().toLowerCase(java.util.Locale.ROOT)).append(".\n");
+            out.append("# TYPE ").append(name).append(" counter\n");
+            out.append(name).append(' ').append(count(counter)).append('\n');
+        }
     }
 
     private void appendApiCalls(StringBuilder out) {
@@ -257,6 +272,27 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
                 }
             }
         }
+        appendMaxDuration(out);
+    }
+
+    private void appendMaxDuration(StringBuilder out) {
+        out.append("# HELP aem_jobmanager_api_duration_seconds_max Maximum API request duration.\n");
+        out.append("# TYPE aem_jobmanager_api_duration_seconds_max gauge\n");
+        for (int t = 0; t < ConsoleMetricsLabels.TIERS.size(); t++) {
+            for (int o = 0; o < ConsoleMetricsLabels.OUTCOMES.size(); o++) {
+                for (int op = 0; op < ConsoleMetricsLabels.OPERATIONS.size(); op++) {
+                    int index = cell(op, o, t);
+                    if (apiCalls.get(index) == 0) {
+                        continue;
+                    }
+                    String labels = labels(ConsoleMetricsLabels.OPERATIONS.get(op),
+                            ConsoleMetricsLabels.OUTCOMES.get(o),
+                            ConsoleMetricsLabels.TIERS.get(t));
+                    out.append("aem_jobmanager_api_duration_seconds_max").append(labels).append(' ')
+                            .append(format(apiMaxMs.get(index) / 1000.0d)).append('\n');
+                }
+            }
+        }
     }
 
     private void appendDuration(StringBuilder out, int op, int o, int t, int index, long calls) {
@@ -268,8 +304,6 @@ public class ConsoleMetricsImpl implements ConsoleMetrics {
                 .append(format(sum)).append('\n');
         out.append("aem_jobmanager_api_duration_seconds_count").append(labels).append(' ')
                 .append(calls).append('\n');
-        out.append("aem_jobmanager_api_duration_seconds_max").append(labels).append(' ')
-                .append(format(apiMaxMs.get(index) / 1000.0d)).append('\n');
     }
 
     private void appendSinkEvents(StringBuilder out) {
