@@ -341,6 +341,25 @@ class ExplainModelAemContextTest {
     }
 
     @Test
+    void aNullPlanFromTheGateIsReportedAsUnavailableRatherThanCrashing() {
+        when(controlService.plan(any(), any())).thenReturn(null);
+        ExplainModel model = request(Map.of("action", "STOP", "jobId", "job-1"))
+                .adaptTo(ExplainModel.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> verdict = (Map<String, Object>) model.getData().get("verdict");
+        assertEquals("GATE_UNAVAILABLE", verdict.get("failingCheck"));
+        assertEquals(Boolean.TRUE, verdict.get("factsOnly"));
+    }
+
+    @Test
+    void aRoleLookupFailureBecomesA500Envelope() {
+        when(roleResolver.groupPaths(any(), any())).thenThrow(new IllegalStateException("lookup down"));
+        ExplainModel model = request(Map.of()).adaptTo(ExplainModel.class);
+        assertEquals(500, context.response().getStatus());
+        assertEquals("INTERNAL_ERROR", errorCode(model.getData()));
+    }
+
+    @Test
     void theUserFacingMessageNamesTheUnknownActionInsteadOfAnotherVerb() {
         assertNull(ExplainModel.message(null, "STOP"));
         String message = ExplainModel.message(JobActionPolicy.TERMINAL, "EXPLODE");

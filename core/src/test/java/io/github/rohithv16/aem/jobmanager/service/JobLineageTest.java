@@ -128,6 +128,23 @@ class JobLineageTest {
     }
 
     @Test
+    void aScanThatReachesTheCapStillReturnsTheMatchItFound() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        List<Job> candidates = new ArrayList<>();
+        for (int i = 0; i < 24; i++) {
+            candidates.add(job("other-" + i, "com/acme/x"));
+        }
+        Job match = job("clone-1", "com/acme/x");
+        candidates.add(match);
+        when(jobManager.getJob(any(), anyMap())).thenReturn(null);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenReturn(candidates);
+        when(match.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("job-1");
+
+        assertSame(match, lineage(jobManager).cloneOf(original));
+    }
+
+    @Test
     void aDisplayLookupIsCachedAndTheFreshGuardLookupBypassesTheCache() throws Exception {
         JobManager jobManager = mock(JobManager.class);
         Job original = job("job-1", "com/acme/x");

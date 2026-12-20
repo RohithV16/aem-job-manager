@@ -187,6 +187,11 @@ class JobApiExportModelTest {
         assertEquals(400, context.response().getStatus());
         assertTrue(String.valueOf(((Map<?, ?>) model.getData().get("error")).get("message"))
                 .contains("must be true or false"));
+
+        JobApiExportModel accepted = request(JobApiExportModel.RESOURCE_TYPE_LIST,
+                Map.of("includeDetails", "false")).adaptTo(JobApiExportModel.class);
+        assertEquals(200, context.response().getStatus());
+        assertNull(errorCode(accepted.getData()));
     }
 
     @Test

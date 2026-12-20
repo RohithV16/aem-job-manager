@@ -568,6 +568,56 @@ class ReadModelsAemContextTest {
         }
     }
 
+    @Test
+    void readModelsTurnUnexpectedBackingFailuresInto500Envelopes() {
+        when(auditService.query(any())).thenThrow(new IllegalStateException("audit down"));
+        AuditModel audit = request(ApiResources.AUDIT, Map.of()).adaptTo(AuditModel.class);
+        assertEquals(500, context.response().getStatus());
+        assertEquals("INTERNAL_ERROR", errorCode(audit.getData()));
+
+        when(metrics.snapshot()).thenThrow(new IllegalStateException("metrics down"));
+        MetricsModel metricsModel = request(ApiResources.METRICS, Map.of()).adaptTo(MetricsModel.class);
+        assertEquals(500, context.response().getStatus());
+        assertEquals("INTERNAL_ERROR", errorCode(metricsModel.getData()));
+
+        when(queues.board()).thenThrow(new IllegalStateException("queue down"));
+        QueueModel queue = request(ApiResources.QUEUE, Map.of()).adaptTo(QueueModel.class);
+        assertEquals(500, context.response().getStatus());
+        assertEquals("INTERNAL_ERROR", errorCode(queue.getData()));
+
+        when(health.report()).thenThrow(new IllegalStateException("health down"));
+        HealthModel healthModel = request(ApiResources.HEALTH, Map.of()).adaptTo(HealthModel.class);
+        assertEquals(500, context.response().getStatus());
+        assertEquals("INTERNAL_ERROR", errorCode(healthModel.getData()));
+    }
+
+    @Test
+    void aMissingQueueBoardIs503() {
+        when(queues.board()).thenReturn(null);
+        QueueModel model = request(ApiResources.QUEUE, Map.of()).adaptTo(QueueModel.class);
+        assertEquals(503, context.response().getStatus());
+        assertEquals("QUEUE_UNAVAILABLE", errorCode(model.getData()));
+    }
+
+    @Test
+    void aHealthyConsoleWithAJobManagerReportsAllChecksPassed() {
+        context.registerService(org.apache.sling.event.jobs.JobManager.class,
+                mock(org.apache.sling.event.jobs.JobManager.class));
+        HealthModel model = request(ApiResources.HEALTH, Map.of()).adaptTo(HealthModel.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> monitor = (Map<String, Object>) model.getData().get("monitor");
+        assertEquals("all console checks passed", monitor.get("reason"));
+    }
+
+    @Test
+    void metaToleratesGroupAndRunModeLookupFailures() {
+        when(roleResolver.groupsOf(any(), any())).thenThrow(new IllegalStateException("groups down"));
+        when(slingSettings.getRunModes()).thenThrow(new IllegalStateException("modes down"));
+        MetaModel model = request(ApiResources.META, Map.of()).adaptTo(MetaModel.class);
+        assertEquals(200, context.response().getStatus());
+        assertNotNull(model.getData().get("runModes"));
+    }
+
     private static Object call(Object target, String method) throws Exception {
         java.lang.reflect.Method declared = target.getClass().getDeclaredMethod(method);
         declared.setAccessible(true);

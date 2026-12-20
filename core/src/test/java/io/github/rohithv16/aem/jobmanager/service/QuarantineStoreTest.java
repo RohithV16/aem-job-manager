@@ -717,6 +717,13 @@ class QuarantineStoreTest {
     }
 
     @Test
+    void theDefaultThreeArgumentRedriveDelegatesToTheTwoArgumentForm() {
+        QuarantineService defaulted = mock(QuarantineService.class,
+                org.mockito.Mockito.CALLS_REAL_METHODS);
+        assertNull(defaulted.redrive("id", "actor", "req"));
+    }
+
+    @Test
     void quarantineIdsWithDotSegmentsAreRejected() {
         for (String bad : List.of("abcdef012345/..", "abcdef012345/.", "short/job")) {
             assertEquals(400, assertThrows(ApiException.class,

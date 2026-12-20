@@ -156,6 +156,19 @@ class PeriodicTasksTest {
     }
 
     @Test
+    void theRequestRetentionTaskSkipsWhenSettingsCannotBeRead() throws Exception {
+        RequestRetentionTask task = new RequestRetentionTask();
+        ActionRequestStore store = mock(ActionRequestStore.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.requestRetentionHours()).thenThrow(new IllegalStateException("no config"));
+        inject(task, "store", store);
+        inject(task, "settings", settings);
+
+        assertDoesNotThrow(task::run);
+        verify(store, never()).purgeOlderThan(anyLong());
+    }
+
+    @Test
     void theRequestRetentionTaskSurvivesAnAuditFailureWhenReportingTheOutcome() throws Exception {
         RequestRetentionTask task = new RequestRetentionTask();
         ActionRequestStore store = mock(ActionRequestStore.class);
