@@ -53,7 +53,7 @@ The console is usable without a pointer. These are the shortcuts wired in the cu
 | `⌘K` or `Ctrl+K` | Anywhere in the console, except an open confirmation or elevation dialog | Open or close the command palette. It can open over the job popup. |
 | `↑` / `↓` or `Home` / `End` | Command palette | Move between ranked views, commands and jobs. |
 | `Enter` | Command palette | Run the selected view, command or job. |
-| `Esc` | Command palette | Close the palette and return focus. `Tab` also dismisses the palette. |
+| `Esc` | Command palette | Close the palette and return focus. `Tab` cycles focus within the palette instead of closing or leaving it. |
 | `/` | Jobs view, when not typing in a field and no dialog is open | Focus the job search box. |
 | `↑` / `↓`, `Home` / `End`, `PageUp` / `PageDown` | A focused job row in the table | Move row focus, scrolling the virtualized table as needed. |
 | `Enter` | A focused job row | Open the job popup. |
@@ -70,7 +70,9 @@ behavior; dialog focus returns to the control that opened it.
 
 - **Views (left rail):** **Jobs**, **Trigger job** pinned directly under it, and **Parked** when the
   current identity can read audit data. **System** holds **Audit**, **About** and **Admin** when the
-  role allows them. The sidebar toggle collapses the rail; a narrow viewport starts collapsed.
+  role allows them. The sidebar toggle collapses the rail; a narrow viewport starts collapsed. At
+  ≤720 px the expanded rail is a drawer with a scrim; it closes on outside click, `Esc`, or after
+  navigation and returns focus to the toggle.
 - **Breadcrumb:** `Tools · <console title> · <page>` keeps the current page named even with the rail
   collapsed.
 - **Writes status:** the topbar shows whether writes are off (read-only mode), live for the current
@@ -79,7 +81,8 @@ behavior; dialog focus returns to the control that opened it.
   window is live. See [Break-glass elevation](../security/break-glass-elevation.md).
 - **Role and impersonation:** the role chip names the effective role. When an administrator is
   impersonating another user, a banner names both identities; every audit row keeps both.
-- **Views, Preferences and Refresh:** **Views** applies built-in or shared filter presets. **Preferences**
+- **Views, Preferences and Refresh:** **Views** applies built-in or shared filter presets; creating
+  and deleting saved views lives in **Admin** (administrator plus effective writes). **Preferences**
   stores theme, Local/UTC time zone, auto-refresh cadence (Off / 5 / 10 / 30 / 60 seconds, default 30)
   and screen-reader change announcements per browser. The refresh button forces a refresh now; the
   job list also shows its next refresh countdown. Preferences are stored under `localStorage` keys
@@ -110,9 +113,9 @@ behavior; dialog focus returns to the control that opened it.
   <figcaption><b>Filtering the queue (24s).</b> Switch Scope from <b>Platform jobs</b> (built-in OOTB platform topics) to <b>Application jobs</b> (custom bundle topics) and back, multi-select <b>Active</b> and <b>Succeeded</b> status chips, then narrow with the <b>Failed</b> preset and Search <code>payments</code> before resetting; finish with <b>Compact</b> / <b>Comfortable</b> density in <b>Columns &amp; density</b> and an <b>Export CSV</b> peek.</figcaption>
 </figure>
 
-- **State strip:** the five counts (Active, Queued, Succeeded, Failed, Stopped) are facet counts for
-  the current window before the status filter. Clicking a cell toggles that state filter, matching
-  the status chips below the filter row.
+- **State strip:** the five counts (Active, Queued, Succeeded, Failed, Stopped) are read-only facet
+  counts for the current window before the status filter. The strip stays mounted with zero counts
+  when a filter matches nothing; use the status chips below the filter row to filter.
 - **Filters:** Scope (`Application jobs` for custom/application topics such as `com/…`, `Platform
   jobs` for built-in OOTB Sling/platform topics such as `org/apache/sling/…`, and `All jobs` for
   both), searchable multi-select Topics, Search (debounced, matches id/topic/queue/result), Window
@@ -123,8 +126,10 @@ behavior; dialog focus returns to the control that opened it.
   filters are stored per browser and are not in the URL.
 - **Liveness:** the heading names what is filtered and the liveness line shows the refresh
   countdown. Polling pauses while the tab is hidden and stops when auto-refresh is Off. While active
-  or queued work exists, list polling shortens to at most 5 seconds. An **N new since you started**
-  pill jumps to the top and acknowledges arrivals once.
+  or queued work exists, list polling shortens to at most 5 seconds; an open job detail polls a
+  non-terminal job at 5–10 seconds scaled by the preference, and pinned jobs follow
+  `max(10 seconds, auto-refresh)`. An **N new since you started** pill jumps to the top and
+  acknowledges arrivals once.
 - **Table:** columns can be shown, hidden or moved up/down under **Columns & density**, and column
   headers can be dragged to reorder them; rows switch between **Compact** and **Comfortable** density.
   Required columns stay visible. The **Status** and other sortable headers write the same sort state as
@@ -138,33 +143,35 @@ behavior; dialog focus returns to the control that opened it.
   written a heartbeat in the last 30 minutes and that Sling will reassign the job; the flag is an
   observation, not an action.
 - **Exports:** **Export CSV** downloads the current filter set through `api/list.csv`, capped by
-  `limits.maxExportRows`. If the matching count exceeds the cap, a confirmation shows the cap and
-  available count before downloading the truncated file; the response headers carry
-  `X-Jobs-Returned` / `X-Jobs-Available`. See [Operations](../operations/operations.md#performance)
-  and the [HTTP API](../reference/api.md).
+  `limits.maxExportRows`, and is disabled when there are no matching rows. If the matching count
+  exceeds the cap, a confirmation shows the cap and available count before downloading the truncated
+  file; the response headers carry `X-Jobs-Returned` / `X-Jobs-Available`. See
+  [Operations](../operations/operations.md#performance) and the [HTTP API](../reference/api.md).
 - **Paging:** the footer shows the loaded range and **Previous** / **Next**; scrolling to the end
   loads more pages. A refused or expired cursor shows a banner and resets the list to page one
   rather than mixing pages.
-- **Views:** the **Views** menu offers the built-in presets **Needs triage** (failed jobs, last 7 days,
-  newest first), **Running now** (active and queued, last 6 hours) and **Today's failures** (last 24
-  hours). Shared team views are saved in `/conf/aem-job-manager/views`; every console member can apply
-  them, only an administrator can create, replace or remove them (and only while writes are enabled).
-  A shared view restores every saved filter dimension and respects each recipient's own role and
-  topic scope. The applied view chip appears in the topbar next to the **Views** and **Preferences**
-  controls and its `×` clears back to the default view. See
+- **Views:** the topbar **Views** menu applies the built-in presets **Needs triage** (failed jobs,
+  last 7 days, newest first), **Running now** (active and queued, last 6 hours) and **Today's
+  failures** (last 24 hours), plus shared team views stored in `/conf/aem-job-manager/views`. Every
+  console member can apply views from the topbar or command palette; creating, replacing or removing
+  shared views lives in **Admin** for an administrator with effective writes. A shared view restores
+  every saved filter dimension and respects each recipient's own role and topic scope. The applied
+  view chip appears in the topbar next to the **Views** and **Preferences** controls and its `×`
+  clears back to the default view. See
   [Shared views and job links](../architecture/frontend.md#shared-views-and-job-links).
 - **Pins:** the pin button on a job detail adds the job to the sidebar **Pinned** section for this
-  browser and instance (up to 20). Pinned jobs keep their state snapshot and live state poll while
-  non-terminal and auto-refresh is on; state changes use the same screen-reader announcements.
-  Pins are local to the browser, not shared team state.
+  browser and instance (up to 20). Pinned jobs keep their state snapshot and poll live state while
+  non-terminal and auto-refresh is on, at `max(10 seconds, auto-refresh)`; state changes use the
+  same screen-reader announcements. Pins are local to the browser, not shared team state.
 
 ## Job popup and full page
 
 Clicking a row or pressing `Enter` on a focused row opens the same job detail in a **popup over the
 Jobs list**. Arriving with a `?job=<id>` URL (from an audit row, a shared link or a bookmark) opens
-the **full page** directly, because a link requests the page rather than a dialog. The popup's
-**Open full page** button switches to the full-page view, and **Back to jobs** or `Esc` returns to
-the list with its scroll position and row focus restored.
+the **full page** directly, because a link requests the page rather than a dialog. The popup has
+one primary **Open full page** action and **Close** (also `Esc` or the backdrop), returning to the
+list with its scroll position and row focus restored. On the full page, **Back to jobs** or `Esc`
+returns to the list the same way.
 
 <figure class="ajm-demo">
   <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-job-share-poster.webp" aria-label="Job popup and share link demo: open the orphaned Catalog Sync job in the popup to see its ORPHAN warning banner, point at Copy log and Download log in Logs, view Properties, expand to full page, pin the job to the sidebar, then use Copy link to this job from the command palette with command-K or Ctrl-K and confirm Link copied">
@@ -190,17 +197,18 @@ the list with its scroll position and row focus restored.
   suspended state, retry/max-parallel metadata and assignment.
 - **Progress and metadata:** the progress bar and step count come from Sling's job context; an active
   job without a step count shows **No step count reported by this job**, while terminal jobs show
-  their state label, and ETA appears when supplied. The **Metadata** side panel
-  lists State, Queue, Created/Started/Finished (zoned timestamps on hover), Duration, Retries,
-  Progress and Job id. **Result** shows the job's result message. **Related** links jump to recent
-  jobs on the topic and the last successful run on the topic within the retained window.
+  their state label, and ETA appears as a relative time when supplied (the full zoned timestamp is
+  in its tooltip). The **Metadata** side panel lists State, Queue, Created/Started/Finished (zoned
+  timestamps on hover), Duration (compact format matching the list), Retries and Progress; the job
+  id is in the header copy control. **Result** shows the job's result message. **Related** links jump
+  to recent jobs on the topic and the last successful run on the topic within the retained window.
 - **Tabs:** **Phases** renders the parsed phase cards and their statuses; **Logs** shows the raw
   progress log with **Copy log** and **Download log** (a `.txt` file named from the short job id);
   **Properties** lists sorted readable properties. Empty states name what is missing. Use the
   arrow/Home/End keys while a tab has focus. Phase card derivation is specified in
   [Phase log format](../architecture/phase-log-format.md).
 - **Missing job:** a job that fell out of retention or was removed shows a clear empty state with
-  **Back to jobs** and **Retry**, not a blank panel.
+  **Retry** and, on the full page, **Back to jobs** rather than a blank panel.
 
 ## Job actions
 
@@ -226,14 +234,18 @@ actions unavailable** or **No actions available for this job**; it never renders
 **Confirmation and proof.** Choosing an action opens a confirmation dialog. The console sends a
 server dry-run plan before you submit: the dialog shows how many jobs will be affected, lists
 blocked rows with the refusal clause, and requires a reason when `requireReason` is enabled (minimum
-length from `minReasonLength`, 3 by default, 500 characters maximum in the dialog). A fresh
-`requestId` is minted when the dialog opens, so a repeated click or retry returns the stored result
-and reports **Replayed** rather than running the action twice. The applied outcome is shown in a
-toast; refused or skipped outcomes include the reason and message. Every applied action writes
-write-ahead `INTENT` and outcome audit records, and an **Audit incomplete** warning appears if the
-action succeeded without its audit row. Write gates, role rules, dry-run/idempotency fields and
-outcome codes are defined in [Access control](../security/access-control.md),
-[Audit trail](../security/audit-trail.md) and [HTTP API](../reference/api.md#post-apiaction).
+length from `minReasonLength`, 3 by default, 500 characters maximum in the dialog). The reason field
+has one field-level hint (no repeated requirement copy), the plan summary uses the action's own
+icon, and destructive submit buttons keep danger styling while blocked. Plan-loading status and
+server refusals are announced to assistive technology. A fresh `requestId` is minted when the
+dialog opens, so a repeated click or retry returns the stored result and reports **Replayed**
+rather than running the action twice. Applied outcomes use plain-language toast titles (for
+example **Job stopped**, **Retry skipped**); errors stay until dismissed while routine toasts
+pause on hover/focus and auto-dismiss. Every applied action writes write-ahead `INTENT` and outcome
+audit records, and an **Audit incomplete** warning appears if the action succeeded without its
+audit row. Write gates, role rules, dry-run/idempotency fields and outcome codes are defined in
+[Access control](../security/access-control.md), [Audit trail](../security/audit-trail.md) and
+[HTTP API](../reference/api.md#post-apiaction).
 
 ## Trigger a job and retrigger with the same parameters
 
@@ -269,11 +281,13 @@ schedules future work.
   has **Trigger new job with same params**, which opens this page with the current job already
   loaded as the template.
 - **Parameters:** edit text, number or true/false typed rows, add new rows, rename keys or remove
-  template rows. Redacted and size-truncated template values are display-only placeholders; their
-  real server-side values stay in the template unless you replace or remove them, so secrets never
-  need to be shown. Platform-owned keys (`event.job.*`, `slingevent:`, `sling:`, `jcr:`, `rep:`,
-  `ajm:requeued*`, `ajm:rootJobId`) cannot be set. Only edited/added rows travel as overrides;
-  untouched template rows keep their raw server values and removed rows are sent in `removeKeys`.
+  template rows. A newly added blank row does not emit a validation alert until you edit or leave
+  its fields, while submit stays disabled until required values are present. Redacted and
+  size-truncated template values are display-only placeholders; their real server-side values stay
+  in the template unless you replace or remove them, so secrets never need to be shown.
+  Platform-owned keys (`event.job.*`, `slingevent:`, `sling:`, `jcr:`, `rep:`, `ajm:requeued*`,
+  `ajm:rootJobId`) cannot be set. Only edited/added rows travel as overrides; untouched template
+  rows keep their raw server values and removed rows are sent in `removeKeys`.
 - **Reason, idempotency and audit:** the form requires a reason under the same `requireReason` /
   `minReasonLength` rule, then **Trigger job now** submits one `POST …/api/trigger.json` with a
   `requestId` that rotates whenever the form changes. A repeated submission with the same request
@@ -339,25 +353,32 @@ Use the **System** section in the left rail to switch between **Audit**, **About
 
 - **Audit** (administrator / `canViewAudit`): the append-only trail of writes, refusals, elevation,
   read rows when read auditing is enabled, exports, redrives and purge, with columns Time, Action,
-  Actor, Job, Outcome, Message, Duration and Request. Filter by presets **Today**, **Last 24 hours**,
-  **Last 7 days**, **My actions**, or exact From/To dates, Action, Outcome, Actor, Job id and Request
-  id; choose limit 100/500/2000. **Refresh**, **Export CSV** (same filters, capped by
-  `maxExportRows`) and **Purge retention** (administrator plus effective writes, confirmed against
-  the configured retention days) sit in the heading. Job ids open the job detail; request ids copy to
-  the clipboard; the table is a keyboard-focusable scroll region. See
-  [Audit trail](../security/audit-trail.md).
-- **About:** the readiness doctor (same checks as the `AEM Job Manager readiness` Sling health
-  check, with a fix line on failures), console health rows, the queue board with SLO state, depth,
-  p95/oldest wait, completion rate, drain ETA and stalled detail, a queue CSV link, the
-  administrator-only **Diagnostics** report, and the **Query limits**, **Edge protection** and
-  **API surface** panels. See [Operations](../operations/operations.md).
+  Actor, Job, Outcome, Message, Duration and Request. Filters and rows use plain-language labels
+  for actions and outcomes (for example **List jobs**, **Stop requested**, **Cancelled (other)**,
+  **Vanished**, **Expired**, **Elevation**) with matching outcome tone colors. Filter by the
+  segmented quick-range presets **Today**, **Last 24 hours**, **Last 7 days**, **My actions**, or
+  exact From/To dates, Action, Outcome, Actor, Job id and Request id; choose limit 100/500/2000.
+  **Refresh**, **Export CSV** (same filters, capped by `maxExportRows`) and **Purge retention**
+  (administrator plus effective writes, confirmed against the configured retention days) sit in the
+  heading. Job ids open the job detail; request ids copy to the clipboard; the table is a
+  keyboard-focusable scroll region, and the footer count/truncation status is announced. Date inputs
+  use local calendar days while timestamps use the display time zone, with a hint in the filter
+  card. See [Audit trail](../security/audit-trail.md).
+- **About:** a read-only **Your access** summary, the readiness doctor (same checks as the
+  `AEM Job Manager readiness` Sling health check, with a fix line on failures), console health
+  rows, the queue board with SLO state, depth, p95/oldest wait, completion rate, drain ETA and
+  stalled detail, a queue CSV link, the administrator-only **Diagnostics** report (results and
+  errors announced), and the **Query limits**, **Edge protection** and **API surface** panels. See
+  [Operations](../operations/operations.md).
 - **Admin** (administrator / `canViewAudit`): instance facts (instance id, version, profile, tier,
-  run modes, environment), **Your access** (identity, role, writes, per-action capabilities, topic
-  scope, audit and elevation statement), the **Notifications** status card (configured channels,
-  failure/operation toggles, success digest, last outcome/error and per-instance counters, with no
-  recipients or webhook URLs), shared view management, readiness rows, AEM tool links and limits
-  (page cap, export cap, minimum reason length, audit retention). See
-  [Notifications](../operations/notifications.md) and [Configuration](./configuration.md).
+  run modes, environment), **Your access** (identity, role, writes, per-action capabilities with
+  screen-reader labels, topic scope, audit and elevation statement), the **Notifications** status
+  card (configured channels, failure/operation toggles, success digest, last outcome/error and
+  per-instance counters, with no recipients or webhook URLs), **Saved views** management (the
+  single home for creating, applying and deleting shared views), a readiness summary pointing to
+  About for full check rows, AEM tool links and limits (page cap, export cap, minimum reason length,
+  audit retention). See [Notifications](../operations/notifications.md) and
+  [Configuration](./configuration.md).
 
 ## Reset local console state
 
