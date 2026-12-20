@@ -1,15 +1,11 @@
 name: SonarQube
 
-# Pull requests, plus `main` (and a manual dispatch). A merge to `main` used to start a second full
-# build of the same code the PR already built, so PR-only analysis was tried — but Sonar's
-# main-branch status only advances when `main` itself is analysed, so the default branch's quality
-# gate froze at the last push analysis and stayed red after the findings behind it had been fixed.
-# One analysis per merge keeps the branch you ship from honest; the PR run is still the gate.
+# Pull requests and manual dispatch. The PR run is the quality gate; merging no longer starts a
+# second full build on `main`. Note: Sonar's main-branch status only advances when `main` is
+# analysed, so the default-branch quality gate will not refresh after merges.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-  push:
-    branches: [main]
   workflow_dispatch:
 jobs:
   build:
