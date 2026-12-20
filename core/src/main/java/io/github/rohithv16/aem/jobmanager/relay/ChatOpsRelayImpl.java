@@ -446,8 +446,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
             log.append("(none)\n");
         } else {
             for (Map.Entry<String, Object> entry : properties.entrySet()) {
+                boolean sensitive = JobMapper.isSensitiveName(entry.getKey(),
+                        settings == null ? null : settings.redactPropertyPatterns());
                 log.append(redact(entry.getKey())).append(" = ")
-                        .append(redact(String.valueOf(entry.getValue()))).append('\n');
+                        .append(sensitive ? JobMapper.REDACTED
+                                : redact(String.valueOf(entry.getValue()))).append('\n');
             }
         }
         return truncate(redact(log.toString()), MAX_ATTACHMENT_BYTES);
@@ -579,8 +582,11 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         }
         for (Map.Entry<String, String> entry : notification.details().entrySet()) {
             if (entry.getKey() != null && entry.getValue() != null && !entry.getValue().isBlank()) {
+                boolean sensitive = JobMapper.isSensitiveName(entry.getKey(),
+                        settings == null ? null : settings.redactPropertyPatterns());
                 text.append(redact(entry.getKey())).append(": ")
-                        .append(redact(entry.getValue())).append('\n');
+                        .append(sensitive ? JobMapper.REDACTED : redact(entry.getValue()))
+                        .append('\n');
             }
         }
         if (notification.summary() != null && !notification.summary().isBlank()) {
@@ -770,7 +776,7 @@ public class ChatOpsRelayImpl implements ChatOpsRelay {
         private ByteArrayOutputStream outputStream;
 
         private AttachmentDataSource(String content, String contentType) {
-            this.bytes = content.getBytes(StandardCharsets.ISO_8859_1);
+            this.bytes = content.getBytes(StandardCharsets.UTF_8);
             this.contentType = contentType;
         }
 

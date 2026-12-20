@@ -108,7 +108,8 @@ public class RequestCorrelationFilter implements Filter {
                 ApiSupport.enforceRateLimit(request, context.get());
                 request.setAttribute(ApiSupport.RATE_CHECKED_ATTRIBUTE, Boolean.TRUE);
             } catch (ApiException exception) {
-                response.setHeader("Retry-After", "60");
+                long retryAfter = retryAfterSeconds(exception);
+                response.setHeader("Retry-After", Long.toString(retryAfter));
                 ApiSupport.writeError(response, exception);
                 return;
             }
@@ -138,6 +139,22 @@ public class RequestCorrelationFilter implements Filter {
                 // Metrics are best effort and must never fail a request.
             }
         }
+    }
+
+    private static long retryAfterSeconds(ApiException exception) {
+        String message = exception == null ? null : exception.getMessage();
+        if (message != null) {
+            java.util.regex.Matcher matcher = java.util.regex.Pattern
+                    .compile("retry after\\s+(\\d+)\\s+seconds").matcher(message);
+            if (matcher.find()) {
+                try {
+                    return Math.max(1L, Long.parseLong(matcher.group(1)));
+                } catch (NumberFormatException ignored) {
+                    // Fall through to the conservative default.
+                }
+            }
+        }
+        return 60L;
     }
 
     /** The console's tier name, or null when the context cannot be read. */

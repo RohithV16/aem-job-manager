@@ -195,8 +195,7 @@ public class ViewsServlet extends ApiServlet {
      * whole team while the set itself is curated in one place.
      */
     private static void requireAdmin(JobDtos.Capabilities capabilities) {
-        String role = capabilities == null ? null : capabilities.role();
-        if (!"admin".equals(role) && (capabilities == null || !capabilities.canViewAudit())) {
+        if (!io.github.rohithv16.aem.jobmanager.api.support.ApiSupport.isAdmin(capabilities)) {
             throw new ApiException(403, "ROLE_TOO_LOW",
                     "Saving or removing a shared view requires the administrator role.");
         }

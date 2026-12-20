@@ -57,7 +57,7 @@ stores. It creates **no groups**.
 5. **Add the dispatcher deny fragment.** The API is ordinary `.model.json` under the page and the
    stock AEMaaCS filters allow that shape. Copy
    [`docs/dispatcher/ajm_filters.any`](../dispatcher/ajm_filters.any) into your dispatcher
-   configuration and `$include` it **before** `default_filters.any`. See
+   configuration and `$include` it **after** `default_filters.any` (Dispatcher uses last-match-wins). See
    [dispatcher/README.md](../dispatcher/README.md) for ordering and the external verification check.
 6. **Optional:** set `environmentLabel` per environment, add `logger`
    to `auditSinks` for SIEM forwarding, and configure `relayEmailRecipients` (or Slack/Teams

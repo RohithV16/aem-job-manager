@@ -21,7 +21,9 @@ public final class RequestGuard {
 
     public static void requirePost(SlingHttpServletRequest request) {
         String contentType = request.getContentType();
-        if (contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith("application/json")) {
+        String mediaType = contentType == null ? null
+                : contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        if (!"application/json".equals(mediaType)) {
             throw ApiException.badRequest("POST bodies must use application/json.");
         }
         requireWrite(request);
@@ -33,7 +35,8 @@ public final class RequestGuard {
      */
     public static void requireWrite(SlingHttpServletRequest request) {
         if (request.getHeader(CSRF_HEADER) == null || request.getHeader(CSRF_HEADER).isBlank()) {
-            throw ApiException.forbidden("A CSRF token is required for write operations.");
+            throw new ApiException(403, "CSRF_INVALID",
+                    "A CSRF token is required for write operations.");
         }
         requireSameOrigin(request);
     }
@@ -158,20 +161,18 @@ public final class RequestGuard {
         }
         String scheme = request.getScheme();
         if (scheme == null || scheme.isBlank()) {
-            String forwardedProto = request.getHeader("X-Forwarded-Proto");
-            if (forwardedProto != null && !forwardedProto.isBlank()) {
-                scheme = forwardedProto.split(",")[0].trim();
-            }
-        }
-        if (scheme == null || scheme.isBlank()) {
-            scheme = originScheme;
+            // Never synthesize the scheme from the attacker-controlled Origin header.
+            scheme = null;
         }
         int effectivePort;
-        if (port == null || port <= 0) {
+        if (port != null && port > 0) {
+            effectivePort = port;
+        } else if (authority != null && defaultPort(scheme) > 0) {
+            // A Host header without a port carries the scheme's default port.
+            effectivePort = defaultPort(scheme);
+        } else {
             int serverPort = request.getServerPort();
             effectivePort = serverPort > 0 ? serverPort : defaultPort(scheme);
-        } else {
-            effectivePort = port;
         }
         return new RequestInfo(scheme, host, effectivePort);
     }
@@ -207,9 +208,13 @@ public final class RequestGuard {
 
     private static Integer parsePort(String value) {
         try {
-            return Integer.parseInt(value);
+            int port = Integer.parseInt(value.trim());
+            if (port < 1 || port > 65535) {
+                throw new NumberFormatException("port out of range");
+            }
+            return port;
         } catch (NumberFormatException exception) {
-            return null;
+            throw ApiException.forbidden("The request host is not valid.");
         }
     }
 

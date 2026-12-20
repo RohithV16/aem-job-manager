@@ -89,12 +89,14 @@ public abstract class ApiServlet extends SlingAllMethodsServlet {
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
             throws ServletException, IOException {
+        ApiSupport.noStore(response);
         response.sendError(405);
     }
 
     @Override
     protected void doPost(SlingHttpServletRequest request, SlingHttpServletResponse response)
             throws ServletException, IOException {
+        ApiSupport.noStore(response);
         response.sendError(405);
     }
 }

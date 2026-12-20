@@ -435,7 +435,7 @@ describe('dispatcher filters', () => {
   });
 
   it('never allows anything', () => {
-    // This fragment is include-first, so a single `allow` here would shadow every stock rule.
+    // This fragment is include-last, so it must contain only denies.
     expectNone(
       filterRules.filter((rule) => rule.type !== 'deny').map((rule) => `/${rule.id} (${rule.type})`),
       'ajm_filters.any must only contain /type "deny" rules',
@@ -443,14 +443,14 @@ describe('dispatcher filters', () => {
   });
 
   it.each([
-    '/apps/aem-job-manager/**',
-    '/apps/*/aem-job-manager/**',
-    '/apps/**/jcr:content/api/**',
-    '/apps/**/_jcr_content/api/**',
-    '/content/aem-job-manager/**',
-    '/content/*/aem-job-manager/**',
-    '/content/**/jcr:content/api/**',
-    '/content/**/_jcr_content/api/**',
+    '/apps/aem-job-manager*',
+    '/apps/*/aem-job-manager*',
+    '/apps/*/jcr:content/api*',
+    '/apps/*/_jcr_content/api*',
+    '/content/aem-job-manager*',
+    '/content/*/aem-job-manager*',
+    '/content/*/jcr:content/api*',
+    '/content/*/_jcr_content/api*',
     '/conf/aem-job-manager*',
     '/var/aem-job-manager*',
   ])('denies %s', (path) => {

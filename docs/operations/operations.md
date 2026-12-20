@@ -387,7 +387,7 @@ shape:
 
 A dispatcher not told otherwise will serve job data through the CDN. Copy
 [`docs/dispatcher/ajm_filters.any`](../dispatcher/ajm_filters.any) into your dispatcher configuration
-and include it **before** `default_filters.any`; see [docs/dispatcher/README.md](../dispatcher/README.md)
+and include it **after** `default_filters.any` (Dispatcher uses last-match-wins); see [docs/dispatcher/README.md](../dispatcher/README.md)
 for the exact order and verification. Every API response also sets `Cache-Control: no-store, private`
 and `X-Content-Type-Options: nosniff`; headers are not a substitute for the deny rules.
 

@@ -105,7 +105,8 @@ public final class FailureFingerprint {
             }
             return hex.substring(0, 12);
         } catch (Exception exception) {
-            return Integer.toHexString(canonical.hashCode());
+            // Keep the documented 12-hex shape even on the impossible JDK digest failure.
+            return String.format(Locale.ROOT, "%012x", canonical.hashCode() & 0xffffffffL);
         }
     }
 }

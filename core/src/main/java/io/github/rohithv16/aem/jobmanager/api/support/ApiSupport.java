@@ -133,10 +133,15 @@ public final class ApiSupport {
             return EXPORT_CATEGORY;
         }
         if (List.of("list", "detail", "stats", "metrics", "audit", "queue", "diagnostics",
-                "explain").contains(operation)) {
+                "explain", "meta", "health", "readiness", "views").contains(operation)) {
             return "scan";
         }
         return null;
+    }
+
+    /** Explicit administrator predicate; do not use canViewAudit as a proxy for admin actions. */
+    public static boolean isAdmin(JobDtos.Capabilities capabilities) {
+        return capabilities != null && "admin".equals(capabilities.role());
     }
 
     public static JobDtos.Capabilities requireView(SlingHttpServletRequest request, ConsoleContext context) {
@@ -270,6 +275,7 @@ public final class ApiSupport {
      * read for the session user, never for "whoever holds one".
      */
     private static Map<String, String> withElevation(String userId, ConsoleContext context,
+                                                     JobDtos.Capabilities capabilities,
                                                      Map<String, String> metadata) {
         Map<String, String> copy = metadata == null
                 ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(metadata);
@@ -278,7 +284,8 @@ public final class ApiSupport {
             copy.putIfAbsent("tier", context.tierName());
         }
         ElevationService elevation = context == null ? null : context.elevation();
-        ElevationService.State state = elevation == null || userId == null || userId.isBlank()
+        boolean admin = capabilities != null && "admin".equals(capabilities.role());
+        ElevationService.State state = elevation == null || userId == null || userId.isBlank() || !admin
                 ? null : elevation.active(userId);
         if (state != null) {
             if (state.id() != null && !state.id().isBlank()) {
@@ -368,7 +375,7 @@ public final class ApiSupport {
             // correlates with the other. Stamped here so every write path gets it for free.
             String sessionUser = request == null ? null : request.getResourceResolver().getUserID();
             Map<String, String> stamped = RequestCorrelation.stamp(request,
-                    withElevation(sessionUser, context, stampedMetadata));
+                    withElevation(sessionUser, context, capabilities, stampedMetadata));
             return context.audit(new AuditEvent(action, identity.actor(),
                     capabilities == null ? "none" : capabilities.role(),
                     jobId, topic, outcome, message, remoteIp(request), userAgent(request),

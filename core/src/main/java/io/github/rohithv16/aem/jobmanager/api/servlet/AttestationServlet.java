@@ -16,8 +16,12 @@ import org.apache.jackrabbit.api.security.user.User;
 import org.apache.jackrabbit.api.security.user.UserManager;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.api.resource.ResourceResolver;
+import org.apache.sling.api.resource.ResourceResolverFactory;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.servlet.Servlet;
 import javax.servlet.ServletException;
@@ -32,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * F7.4: {@code GET …/api/attestation.model.json} (or {@code ….csv}) — who has which role, and from
@@ -57,6 +62,7 @@ import java.util.TreeMap;
 })
 public class AttestationServlet extends ApiServlet {
 
+    private static final Logger LOG = LoggerFactory.getLogger(AttestationServlet.class);
     private static final int LAST_ACTIVITY_DAYS = 30;
 
     @Reference
@@ -68,12 +74,15 @@ public class AttestationServlet extends ApiServlet {
     @Reference
     private transient AuditService auditService;
 
+    @Reference
+    private transient ResourceResolverFactory resolverFactory;
+
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
             throws ServletException, IOException {
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
-            if (!capabilities.canViewAudit()) {
+            if (!io.github.rohithv16.aem.jobmanager.api.support.ApiSupport.isAdmin(capabilities)) {
                 throw ApiException.forbidden("The attestation export requires the administrator role.");
             }
             JobManagerSettings settings = context.settings();
@@ -81,7 +90,17 @@ public class AttestationServlet extends ApiServlet {
             groups.addAll(settings.adminGroups());
             groups.addAll(settings.operatorGroups());
             groups.addAll(settings.viewerGroups());
-            List<Row> rows = rows(request, groups);
+            Map<String, Set<String>> topicRules = settings.topicOperatorGroups();
+            if (topicRules != null) {
+                for (Set<String> topicGroups : topicRules.values()) {
+                    if (topicGroups != null) {
+                        groups.addAll(topicGroups);
+                    }
+                }
+            }
+            Set<String> canonicalGroups = groups.stream().filter(java.util.Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toCollection(TreeSet::new));
+            List<Row> rows = rows(request, canonicalGroups);
             String generatedAt = Instant.now().toString();
             String configHash = configHash(settings);
             noStore(response);
@@ -91,7 +110,7 @@ public class AttestationServlet extends ApiServlet {
                     param(request, "format", ""))) {
                 writeCsv(response, rows, generatedAt, configHash);
             } else {
-                writeJson(response, 200, body(rows, generatedAt, configHash, groups));
+                writeJson(response, 200, body(rows, generatedAt, configHash, canonicalGroups));
             }
         } catch (AuditUnavailableException exception) {
             writeError(response, new ApiException(503, AuditUnavailableException.CODE,
@@ -112,59 +131,88 @@ public class AttestationServlet extends ApiServlet {
 
     private List<Row> rows(SlingHttpServletRequest request, Set<String> groups) {
         List<Row> rows = new ArrayList<>();
-        UserManager userManager = request.getResourceResolver().adaptTo(UserManager.class);
-        if (userManager == null) {
+        ResourceResolver requestResolver = request.getResourceResolver();
+        ResourceResolver service = openReadResolver();
+        try {
+            ResourceResolver resolver = requestResolver;
+            if (service != null && service.adaptTo(UserManager.class) != null) {
+                resolver = service;
+            }
+            UserManager userManager = resolver.adaptTo(UserManager.class);
+            if (userManager == null) {
+                return rows;
+            }
+            Set<String> seenUsers = new LinkedHashSet<>();
+            Set<String> seenGroups = new LinkedHashSet<>(groups);
+            List<String> users = new ArrayList<>();
+            List<String> nested = new ArrayList<>();
+            for (String groupId : groups) {
+                collectMembers(userManager, groupId, seenUsers, seenGroups, users, nested);
+            }
+            users.sort(String::compareTo);
+            nested.sort(String::compareTo);
+            Map<String, Long> activity = auditService.lastActivity(
+                    new LinkedHashSet<>(users), LAST_ACTIVITY_DAYS);
+            for (String userId : users) {
+                List<RoleResolver.MembershipPath> paths =
+                        roleResolver.groupPaths(requestResolver, userId);
+                String role = roleResolver.roleOf(requestResolver, userId).id();
+                String path = paths.stream().map(RoleResolver.MembershipPath::describe)
+                        .findFirst().orElse("none");
+                List<String> reachable = paths.stream().map(RoleResolver.MembershipPath::group)
+                        .distinct().toList();
+                Long last = activity.get(userId);
+                rows.add(new Row("user", userId, email(userManager, userId), role,
+                        String.join(",", reachable.isEmpty() ? List.of("none") : reachable), path,
+                        last == null ? null : Instant.ofEpochMilli(last).toString()));
+            }
+            // A nested group is itself a grant: its members inherit the role without appearing as a
+            // direct member of the configured group, so an attestation that omitted it would under-report
+            // real access.
+            for (String groupId : nested) {
+                List<RoleResolver.MembershipPath> paths =
+                        roleResolver.groupPaths(requestResolver, groupId);
+                String role = roleResolver.roleOf(requestResolver, groupId).id();
+                String path = paths.stream().map(RoleResolver.MembershipPath::describe)
+                        .findFirst().orElse("none");
+                rows.add(new Row("group", groupId, null, role, "", path, null));
+            }
+            rows.sort(Comparator.comparing(Row::principalType).thenComparing(Row::user));
             return rows;
+        } finally {
+            if (service != null) {
+                try {
+                    service.close();
+                } catch (RuntimeException ignored) {
+                    // Closing the read resolver must not fail the export.
+                }
+            }
         }
-        Set<String> seenUsers = new LinkedHashSet<>();
-        Set<String> seenGroups = new LinkedHashSet<>();
-        List<String> users = new ArrayList<>();
-        List<String> nested = new ArrayList<>();
-        for (String groupId : groups) {
-            collectMembers(userManager, groupId, seenUsers, seenGroups, users, nested, 0);
+    }
+
+    private ResourceResolver openReadResolver() {
+        if (resolverFactory == null || context == null || context.settings() == null) {
+            return null;
         }
-        users.sort(String::compareTo);
-        nested.sort(String::compareTo);
-        Map<String, Long> activity = auditService.lastActivity(
-                new LinkedHashSet<>(users), LAST_ACTIVITY_DAYS);
-        for (String userId : users) {
-            List<RoleResolver.MembershipPath> paths =
-                    roleResolver.groupPaths(request.getResourceResolver(), userId);
-            String role = roleResolver.roleOf(request.getResourceResolver(), userId).id();
-            String path = paths.stream().map(RoleResolver.MembershipPath::describe)
-                    .findFirst().orElse("none");
-            List<String> reachable = paths.stream().map(RoleResolver.MembershipPath::group)
-                    .distinct().toList();
-            Long last = activity.get(userId);
-            rows.add(new Row("user", userId, email(userManager, userId), role,
-                    String.join(",", reachable.isEmpty() ? List.of("none") : reachable), path,
-                    last == null ? null : Instant.ofEpochMilli(last).toString()));
+        String subservice = context.settings().readSubservice();
+        if (subservice == null || subservice.isBlank()) {
+            return null;
         }
-        // A nested group is itself a grant: its members inherit the role without appearing as a
-        // direct member of the configured group, so an attestation that omitted it would under-report
-        // real access.
-        for (String groupId : nested) {
-            List<RoleResolver.MembershipPath> paths =
-                    roleResolver.groupPaths(request.getResourceResolver(), groupId);
-            String role = roleResolver.roleOf(request.getResourceResolver(), groupId).id();
-            String path = paths.stream().map(RoleResolver.MembershipPath::describe)
-                    .findFirst().orElse("none");
-            rows.add(new Row("group", groupId, null, role, "", path, null));
+        try {
+            return resolverFactory.getServiceResourceResolver(
+                    Map.of(ResourceResolverFactory.SUBSERVICE, subservice));
+        } catch (Exception exception) {
+            LOG.debug("Attestation membership scan falling back to the request resolver", exception);
+            return null;
         }
-        rows.sort(Comparator.comparing(Row::principalType).thenComparing(Row::user));
-        return rows;
     }
 
     /**
-     * Walks the declared members of a configured group, following nested groups (bounded) so the
-     * export reports the members that actually inherit the role.
+     * Walks the declared members of a configured group, following nested groups. The shared
+     * visited sets break cycles, so no fixed depth cap is needed.
      */
     private void collectMembers(UserManager userManager, String groupId, Set<String> seenUsers,
-                                Set<String> seenGroups, List<String> users, List<String> nested,
-                                int depth) {
-        if (depth > 8) {
-            return;
-        }
+                                Set<String> seenGroups, List<String> users, List<String> nested) {
         try {
             Authorizable group = userManager.getAuthorizable(groupId);
             if (!(group instanceof Group jcrGroup)) {
@@ -179,12 +227,12 @@ public class AttestationServlet extends ApiServlet {
                     }
                 } else if (member instanceof Group child && seenGroups.add(child.getID())) {
                     nested.add(child.getID());
-                    collectMembers(userManager, child.getID(), seenUsers, seenGroups, users,
-                            nested, depth + 1);
+                    collectMembers(userManager, child.getID(), seenUsers, seenGroups, users, nested);
                 }
             }
         } catch (Exception exception) {
-            // One unreadable group must not lose the whole attestation.
+            // One unreadable group must not lose the whole attestation, but do not hide the fault.
+            LOG.debug("Unable to read members of attestation group {}", groupId, exception);
         }
     }
 
@@ -288,14 +336,45 @@ public class AttestationServlet extends ApiServlet {
         values.put("allowOotbOperations", Boolean.toString(settings.allowOotbOperations()));
         values.put("requireReason", Boolean.toString(settings.requireReason()));
         values.put("auditRetentionDays", Integer.toString(settings.auditRetentionDays()));
-        values.put("adminGroups", String.join(",", settings.adminGroups()));
-        values.put("operatorGroups", String.join(",", settings.operatorGroups()));
-        values.put("viewerGroups", String.join(",", settings.viewerGroups()));
+        values.put("adminGroups", sortedCsv(settings.adminGroups()));
+        values.put("operatorGroups", sortedCsv(settings.operatorGroups()));
+        values.put("viewerGroups", sortedCsv(settings.viewerGroups()));
+        values.put("topicOperatorGroups", canonicalTopicRules(settings.topicOperatorGroups()));
+        values.put("topicOperatorGroupsConfigured",
+                Boolean.toString(settings.topicOperatorGroupsConfigured()));
+        values.put("invalidTopicOperatorGroups", sortedLines(settings.invalidTopicOperatorGroups()));
         values.put("managedGroups", Boolean.toString(settings.managedGroups()));
         StringBuilder canonical = new StringBuilder();
         values.forEach((key, value) -> canonical.append(key).append('=')
                 .append(value == null ? "" : value).append('\n'));
         return sha256(canonical.toString());
+    }
+
+    private static String sortedCsv(Set<String> values) {
+        if (values == null || values.isEmpty()) {
+            return "";
+        }
+        return values.stream().filter(java.util.Objects::nonNull).sorted()
+                .collect(java.util.stream.Collectors.joining(","));
+    }
+
+    private static String sortedLines(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return "";
+        }
+        return values.stream().filter(java.util.Objects::nonNull).sorted()
+                .collect(java.util.stream.Collectors.joining("\n"));
+    }
+
+    private static String canonicalTopicRules(Map<String, Set<String>> rules) {
+        if (rules == null || rules.isEmpty()) {
+            return "";
+        }
+        return rules.entrySet().stream()
+                .sorted(Comparator.comparing(entry -> entry.getKey() == null ? "" : entry.getKey()))
+                .map(entry -> (entry.getKey() == null ? "" : entry.getKey()) + "="
+                        + sortedCsv(entry.getValue()))
+                .collect(java.util.stream.Collectors.joining(";"));
     }
 
     /** Full lowercase SHA-256 hex, so a reviewer can recompute the digest from the CSV. */

@@ -88,7 +88,13 @@ public final class Identity {
         if (settings == null) {
             return of(effective, null, sudo);
         }
-        return of(effective, header(request, settings.impersonatorHeader()), sudo);
+        try {
+            return of(effective, header(request, settings.impersonatorHeader()), sudo);
+        } catch (RuntimeException exception) {
+            // If the header cannot be read we cannot prove this is not an impersonated session;
+            // fail closed and treat it as impersonating (writes stay blocked).
+            return of(effective, null, true);
+        }
     }
 
     /**
@@ -151,24 +157,36 @@ public final class Identity {
         if (name == null || name.isBlank()) {
             return null;
         }
-        try {
-            return request.getHeader(name);
-        } catch (RuntimeException exception) {
-            return null;
-        }
+        return request.getHeader(name);
     }
 
     private static boolean hasSudoCookie(SlingHttpServletRequest request) {
         try {
-            javax.servlet.http.Cookie cookie = request.getCookie(SUDO_COOKIE);
-            if (cookie == null) {
-                return false;
+            javax.servlet.http.Cookie[] cookies = request.getCookies();
+            if (cookies == null || cookies.length == 0) {
+                // Some containers/mock requests expose only the single lookup; fall back to it.
+                javax.servlet.http.Cookie cookie = request.getCookie(SUDO_COOKIE);
+                if (cookie == null) {
+                    return false;
+                }
+                String value = cookie.getValue();
+                return value != null && !value.isBlank() && !"-".equals(value.trim());
             }
-            String value = cookie.getValue();
-            // Sling keeps the cookie around when clearing sudo, using an empty value or "-".
-            return value != null && !value.isBlank() && !"-".equals(value.trim());
-        } catch (RuntimeException exception) {
+            for (javax.servlet.http.Cookie cookie : cookies) {
+                if (cookie == null || !SUDO_COOKIE.equals(cookie.getName())) {
+                    continue;
+                }
+                String value = cookie.getValue();
+                // Sling keeps the cookie around when clearing sudo, using an empty value or "-".
+                // A duplicate active cookie anywhere in the request must still block writes.
+                if (value != null && !value.isBlank() && !"-".equals(value.trim())) {
+                    return true;
+                }
+            }
             return false;
+        } catch (RuntimeException exception) {
+            // An unreadable cookie set is indistinguishable from an active sudo session.
+            return true;
         }
     }
 
