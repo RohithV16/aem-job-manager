@@ -377,7 +377,7 @@ describe('useMeta — the elevation clock', () => {
     vi.useFakeTimers();
     vi.mocked(fetchMeta).mockResolvedValue(meta({
       elevation: {
-        allowElevation: true, maxMinutes: 120, active: true, actor: 'admin',
+        allowElevation: true, maxMinutes: 120, active: true, userId: 'admin',
         reason: 'incident', ticket: 'INC-1', expiresAt: '2026-12-12T12:00:00Z',
       },
     }));
@@ -395,7 +395,7 @@ describe('useMeta — the elevation clock', () => {
     vi.useFakeTimers();
     vi.mocked(fetchMeta).mockResolvedValue(meta({
       elevation: {
-        allowElevation: true, maxMinutes: 120, active: true, actor: 'admin',
+        allowElevation: true, maxMinutes: 120, active: true, userId: 'admin',
         reason: 'incident', ticket: 'INC-1', expiresAt: '2026-12-12T12:00:00Z',
       },
     }));

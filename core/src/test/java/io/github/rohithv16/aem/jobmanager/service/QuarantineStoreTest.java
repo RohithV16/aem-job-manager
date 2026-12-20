@@ -627,6 +627,103 @@ class QuarantineStoreTest {
                 .createJob("com/acme/import");
     }
 
+    @Test
+    void aRefusedRedactedRedriveDoesNotPoisonTheRequestId() {
+        Job redacted = failedJob("instance_1", "com/acme/import", "boom");
+        when(redacted.getPropertyNames()).thenReturn(java.util.Set.of("path", "secretToken"));
+        when(redacted.getProperty("secretToken")).thenReturn("super-secret");
+        service.capture(redacted);
+        String redactedId = recordId(records());
+
+        JobDtos.RedriveResponse refused = service.redrive(redactedId, "admin", "req-reuse");
+
+        assertEquals("REFUSED", refused.outcome());
+        assertNull(resolver.getResource("/var/aem-job-manager/requests/req-reuse"),
+                "a refusal must not claim the idempotency key");
+
+        stubCreateJob("com/acme/import", "job-2");
+        service.capture(failedJob("instance_2", "com/acme/import", "boom"));
+        String otherId = records().stream()
+                .filter(record -> "instance_2".equals(record.jobId()))
+                .findFirst().orElseThrow().id();
+        assertEquals("REDRIVEN", service.redrive(otherId, "admin", "req-reuse").outcome());
+    }
+
+    @Test
+    void aFailedRedriveReleasesItsClaimSoTheSameKeyCanRetry() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn("job-2");
+        org.apache.sling.event.jobs.JobBuilder builder =
+                mock(org.apache.sling.event.jobs.JobBuilder.class);
+        when(builder.properties(any())).thenReturn(builder);
+        when(builder.add()).thenReturn(created);
+        when(jobManager.createJob("com/acme/import"))
+                .thenThrow(new IllegalStateException("down"))
+                .thenReturn(builder);
+
+        assertEquals("ERROR", service.redrive(id, "admin", "req-retry").outcome());
+        assertNull(resolver.getResource("/var/aem-job-manager/requests/req-retry"));
+        JobDtos.RedriveResponse retried = service.redrive(id, "admin", "req-retry");
+
+        assertEquals("REDRIVEN", retried.outcome());
+        assertEquals("job-2", retried.jobId());
+    }
+
+    @Test
+    void aStaleInProgressClaimIsReclaimedAndCompleted() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        context.create().resource("/var/aem-job-manager/requests/req-stale",
+                "status", "IN_PROGRESS", "quarantineId", id,
+                "created", Date.from(Instant.now().minusSeconds(300)));
+        stubCreateJob("com/acme/import", "job-2");
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-stale");
+
+        assertEquals("REDRIVEN", response.outcome());
+        Resource claim = resolver.getResource("/var/aem-job-manager/requests/req-stale");
+        assertNotNull(claim);
+        assertEquals("COMPLETED", claim.getValueMap().get("status", String.class));
+        assertEquals("job-2", claim.getValueMap().get("jobId", String.class));
+    }
+
+    @Test
+    void anActiveInProgressClaimRefusesWithoutCreatingAJob() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        context.create().resource("/var/aem-job-manager/requests/req-active",
+                "status", "IN_PROGRESS", "quarantineId", id, "created", new Date());
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-active");
+
+        assertEquals("REFUSED", response.outcome());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void aClaimForADifferentQuarantineIdIsNotOverwritten() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        context.create().resource("/var/aem-job-manager/requests/req-other",
+                "status", "IN_PROGRESS", "quarantineId", "abcdef012345/other",
+                "created", Date.from(Instant.now().minusSeconds(300)));
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-other");
+
+        assertEquals("REFUSED", response.outcome());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void quarantineIdsWithDotSegmentsAreRejected() {
+        for (String bad : List.of("abcdef012345/..", "abcdef012345/.", "short/job")) {
+            assertEquals(400, assertThrows(ApiException.class,
+                    () -> service.read(bad)).status(), bad);
+        }
+    }
+
     // --- redaction -----------------------------------------------------------------------------
 
     @Test

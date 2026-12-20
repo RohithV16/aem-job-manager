@@ -459,6 +459,102 @@ class RoleResolverTest {
         assertEquals("admin", paths.get(0).role(), "admin wins when a group is in several lists");
     }
 
+    @Test
+    void roleOfFallsBackWhenTheRequestSessionHasNoUserManager() throws Exception {
+        UserManager serviceManager = UserManager("jm-admins");
+        ResourceResolver service = mock(ResourceResolver.class);
+        when(service.adaptTo(UserManager.class)).thenReturn(serviceManager);
+        when(factory.getServiceResourceResolver(
+                java.util.Map.of(ResourceResolverFactory.SUBSERVICE, "read"))).thenReturn(service);
+        ResourceResolver session = mock(ResourceResolver.class);
+        when(session.getUserID()).thenReturn("alice");
+        when(session.adaptTo(UserManager.class)).thenReturn(null);
+
+        assertEquals(Role.ADMIN, resolver.resolveRole(session));
+        verify(service).close();
+    }
+
+    @Test
+    void groupIdsAreMatchedExactlyWithoutCaseNormalisation() {
+        when(settings.adminGroups()).thenReturn(Set.of("JM-ADMINS"));
+
+        assertEquals(Role.NONE, resolver.roleOf(
+                sessionFor("alice", UserManager("jm-admins")), "alice"));
+    }
+
+    @Test
+    void groupsOfMergesRequestAndServiceUserVisibility() throws Exception {
+        Group visible = mock(Group.class);
+        when(visible.getID()).thenReturn("visible");
+        when(visible.memberOf()).thenReturn(iterator(List.of()));
+        Authorizable user = mock(Authorizable.class);
+        when(user.memberOf()).thenReturn(iterator(List.of(visible)));
+        UserManager requestManager = mock(UserManager.class);
+        when(requestManager.getAuthorizable("alice")).thenReturn(user);
+
+        Group hidden = mock(Group.class);
+        when(hidden.getID()).thenReturn("hidden");
+        when(hidden.memberOf()).thenReturn(iterator(List.of()));
+        Authorizable serviceUser = mock(Authorizable.class);
+        when(serviceUser.memberOf()).thenReturn(iterator(List.of(hidden)));
+        UserManager serviceManager = mock(UserManager.class);
+        when(serviceManager.getAuthorizable("alice")).thenReturn(serviceUser);
+        ResourceResolver service = mock(ResourceResolver.class);
+        when(service.adaptTo(UserManager.class)).thenReturn(serviceManager);
+        when(factory.getServiceResourceResolver(
+                java.util.Map.of(ResourceResolverFactory.SUBSERVICE, "read"))).thenReturn(service);
+
+        Set<String> groups = resolver.groupsOf(
+                sessionFor("alice", requestManager), "alice");
+
+        assertTrue(groups.contains("visible"));
+        assertTrue(groups.contains("hidden"));
+        verify(service).close();
+    }
+
+    @Test
+    void groupPathsReportHigherRoleFirstAcrossResolvers() throws Exception {
+        Group viewer = mock(Group.class);
+        when(viewer.getID()).thenReturn("jm-viewers");
+        when(viewer.memberOf()).thenReturn(iterator(List.of()));
+        Authorizable user = mock(Authorizable.class);
+        when(user.memberOf()).thenReturn(iterator(List.of(viewer)));
+        UserManager requestManager = mock(UserManager.class);
+        when(requestManager.getAuthorizable("alice")).thenReturn(user);
+
+        Group admin = mock(Group.class);
+        when(admin.getID()).thenReturn("jm-admins");
+        when(admin.memberOf()).thenReturn(iterator(List.of()));
+        Authorizable serviceUser = mock(Authorizable.class);
+        when(serviceUser.memberOf()).thenReturn(iterator(List.of(admin)));
+        UserManager serviceManager = mock(UserManager.class);
+        when(serviceManager.getAuthorizable("alice")).thenReturn(serviceUser);
+        ResourceResolver service = mock(ResourceResolver.class);
+        when(service.adaptTo(UserManager.class)).thenReturn(serviceManager);
+        when(factory.getServiceResourceResolver(
+                java.util.Map.of(ResourceResolverFactory.SUBSERVICE, "read"))).thenReturn(service);
+
+        List<RoleResolver.MembershipPath> paths =
+                resolver.groupPaths(sessionFor("alice", requestManager), "alice");
+
+        assertEquals(2, paths.size());
+        assertEquals("jm-admins", paths.get(0).group());
+        assertEquals("admin", paths.get(0).role());
+        assertEquals("jm-viewers", paths.get(1).group());
+    }
+
+    @Test
+    void malformedTopicRulesDenyAllTopicsInsteadOfWideningToUnrestricted() {
+        when(settings.topicOperatorGroups()).thenReturn(java.util.Map.of());
+        when(settings.topicOperatorGroupsConfigured()).thenReturn(true);
+
+        JobDtos.Capabilities capabilities = resolver.capabilitiesFor(
+                sessionFor("alice", UserManager("jm-operators")), "alice");
+
+        assertEquals(List.of(), capabilities.topicPrefixes(),
+                "configured-but-unparseable rules must fail closed");
+    }
+
     // --- fixtures -------------------------------------------------------------------------------
 
     private static ResourceResolver sessionFor(String userId, UserManager userManager) {

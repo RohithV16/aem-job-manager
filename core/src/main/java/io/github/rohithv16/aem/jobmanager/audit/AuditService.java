@@ -26,11 +26,6 @@ public interface AuditService {
     /** Deletes expired day buckets. */
     JobDtos.PurgeOutcome purge(int olderThanDays, String actor);
 
-    /** Backwards-compatible form: the actor is {@code system}. */
-    default int purge(int olderThanDays) {
-        return purge(olderThanDays, "system").buckets();
-    }
-
     long count();
 
     /** Newest audit timestamp per user, over at most {@code maxDays} day buckets. */

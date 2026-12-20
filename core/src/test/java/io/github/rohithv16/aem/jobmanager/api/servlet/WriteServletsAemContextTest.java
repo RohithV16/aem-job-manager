@@ -29,6 +29,7 @@ import org.apache.jackrabbit.api.security.user.User;
 import org.apache.jackrabbit.api.security.user.UserManager;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
+import org.apache.sling.api.resource.ResourceResolverFactory;
 import org.apache.sling.settings.SlingSettingsService;
 import org.apache.sling.testing.mock.sling.servlet.MockRequestPathInfo;
 import org.apache.sling.testing.mock.sling.servlet.MockSlingHttpServletRequest;
@@ -46,6 +47,8 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -366,6 +369,67 @@ class WriteServletsAemContextTest {
 
         assertEquals(403, response.getStatus());
         assertEquals("FORBIDDEN", errorCode(response));
+    }
+
+    @Test
+    void theAttestationScansThroughTheReadServiceResolverAndClosesIt() throws Exception {
+        when(settings.readSubservice()).thenReturn("read");
+        UserManager serviceManager = userManager();
+        ResourceResolver serviceResolver = mock(ResourceResolver.class);
+        when(serviceResolver.adaptTo(UserManager.class)).thenReturn(serviceManager);
+        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
+        when(factory.getServiceResourceResolver(
+                Map.of(ResourceResolverFactory.SUBSERVICE, "read"))).thenReturn(serviceResolver);
+        AttestationServlet servlet = inject(new AttestationServlet());
+        set(servlet, "resolverFactory", factory);
+
+        var response = invoke(servlet, "GET", Map.of(), null, null, null);
+
+        assertEquals(200, response.getStatus());
+        assertTrue(body(response).get("count").toString().equals("2"));
+        verify(serviceResolver).close();
+    }
+
+    @Test
+    void theAttestationIncludesTopicGroupsAndHashesMalformedRulesDistinctly() throws Exception {
+        when(settings.topicOperatorGroups()).thenReturn(
+                Map.of("com/acme", Set.of("team-b", "team-a")));
+        when(settings.invalidTopicOperatorGroups()).thenReturn(List.of("malformed"));
+        when(settings.topicOperatorGroupsConfigured()).thenReturn(true);
+        AttestationServlet servlet = inject(new AttestationServlet());
+
+        var response = invoke(servlet, "GET", Map.of(), null, null, null);
+
+        assertEquals(200, response.getStatus());
+        @SuppressWarnings("unchecked")
+        List<String> groups = (List<String>) body(response).get("groups");
+        assertTrue(groups.contains("team-a"));
+        assertTrue(groups.contains("team-b"));
+        String configuredHash = AttestationServlet.configHash(settings);
+
+        when(settings.topicOperatorGroups()).thenReturn(Map.of());
+        when(settings.invalidTopicOperatorGroups()).thenReturn(List.of());
+        when(settings.topicOperatorGroupsConfigured()).thenReturn(false);
+        String emptyHash = AttestationServlet.configHash(settings);
+        assertNotEquals(configuredHash, emptyHash);
+
+        when(settings.topicOperatorGroupsConfigured()).thenReturn(true);
+        when(settings.invalidTopicOperatorGroups()).thenReturn(List.of("malformed"));
+        assertNotEquals(emptyHash, AttestationServlet.configHash(settings));
+    }
+
+    @Test
+    void theAttestationFiltersNullConfiguredGroupNames() throws Exception {
+        when(settings.adminGroups()).thenReturn(new java.util.LinkedHashSet<>(
+                java.util.Arrays.asList("admins", null)));
+        AttestationServlet servlet = inject(new AttestationServlet());
+
+        var response = invoke(servlet, "GET", Map.of(), null, null, null);
+
+        assertEquals(200, response.getStatus());
+        @SuppressWarnings("unchecked")
+        List<String> groups = (List<String>) body(response).get("groups");
+        assertFalse(groups.contains(null));
     }
 
     // --- audit purge ---------------------------------------------------------------------------

@@ -54,8 +54,6 @@ export interface Elevation {
   id?: string | null;
   /** The grant holder. Elevation is per user, so this is always the caller. */
   userId?: string | null;
-  /** @deprecated the server no longer sends this; kept so an older server still type-checks. */
-  actor?: string | null;
   reason?: string | null;
   ticket?: string | null;
   /** The configured ticket rule (`elevationTicketPattern`), or null when it is not enforced. */
