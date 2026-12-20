@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added — console feature guide and demo tour videos
+
+- Added a user-facing console guide covering navigation, keyboard shortcuts, Jobs filters and
+  custom-vs-OOTB scopes, job popup/full page, actions and lineage, Trigger job and retrigger flows,
+  saved views, pins, exports, Parked failures and redrive, Audit/About/Admin, and promoting
+  `JobExecutor` for richer phase/log detail.
+- Added an eight-chapter console video tour plus focused clips and posters for jobs/filters, job
+  inspection/sharing, writes and preferences, triggering, retriggering, stop/requeue, Parked
+  redrive, and Audit/About/Admin, embedded with native controls, reduced-motion playback behavior
+  and soft-ring click feedback.
+- Updated the site docs pipeline to sync/rewrite console media assets and expanded Phase log and
+  library-consumer guidance with a `JobExecutor` example.
+
 ### Fixed — Trigger job page hardening
 
 - Hardened the Trigger job form: blank numeric values are rejected instead of submitting `0`,

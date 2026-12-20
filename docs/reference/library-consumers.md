@@ -98,31 +98,38 @@ bnd generates the import from the package version (no `Import-Package` is writte
 package yields `[1.1,2)`. Either range accepts later 1.x releases but not 2.0. If you override the
 default consumer policy, keep the range explicit.
 
-## Worked example: write a phase line and parse one back
+## Worked example: a JobExecutor with phase lines
 
-`PhaseLog.line` produces the string `JobExecutionContext.log` must receive; `PhaseLog.parse` applies
-the console's own rules.
+New job code should implement Sling's `JobExecutor`: its `process(Job, JobExecutionContext)` receives
+the execution context that owns progress and log calls. `PhaseLog.line` produces the string
+`JobExecutionContext.log` must receive; `PhaseLog.parse` applies the console's own rules.
 
 ```java
 import io.github.rohithv16.aem.jobmanager.api.PhaseLog;
+import org.apache.sling.event.jobs.Job;
+import org.apache.sling.event.jobs.consumer.JobExecutionResult;
 import org.apache.sling.event.jobs.consumer.JobExecutionContext;
+import org.apache.sling.event.jobs.consumer.JobExecutor;
+import org.osgi.service.component.annotations.Component;
 
-public final class ImportStages {
+@Component(
+    service = JobExecutor.class,
+    property = JobExecutor.PROPERTY_TOPICS + "=com/acme/import")
+public final class ImportExecutor implements JobExecutor {
 
-    /** Writes stage 2 of 4 and reads it back the way the console will. */
-    public static void report(JobExecutionContext context, int records) {
-        String line = PhaseLog.line(2, "PROCESSING — loading " + records + " records\r\ninto the delta");
-
+    @Override
+    public JobExecutionResult process(Job job, JobExecutionContext context) {
+        context.initProgress(4, 0);
+        String line = PhaseLog.line(2, "PROCESSING — loading 42 records\r\ninto the delta");
         context.log(line);                       // the only writer; see phase-log-format.md
         context.incrementProgressCount(1);
 
+        // The console parses the same line with PhaseLog.parse:
         PhaseLog.Parsed parsed = PhaseLog.parse(line).orElseThrow();
-        int stage = parsed.number();             // 2
-        String detail = parsed.text();           // "PROCESSING — loading 42 records into the delta"
-        String message = parsed.line();          // the whole line, trimmed: what the card shows
-        if (PhaseLog.isPhaseLine("Step " + stage + " of 4")) {
-            throw new IllegalStateException("that line must not become a card");
+        if (parsed.text().isBlank()) {
+            return context.result().message("Import stage needs a detail").failed();
         }
+        return context.result().message("Imported 42 records").succeeded();
     }
 }
 ```

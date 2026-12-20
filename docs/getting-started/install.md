@@ -63,6 +63,10 @@ stores. It creates **no groups**.
    to `auditSinks` for SIEM forwarding, and configure `relayEmailRecipients` (or Slack/Teams
    webhooks) for write notifications. See [configuration.md](./configuration.md).
 
+Next, take the console tour in [Using the console](./console.md) for keyboard shortcuts, the job
+popup and full page, safe write confirmations, requeue and **Trigger new job with same params**, and
+how to make your own job details richer with `JobExecutor` progress and `PhaseLog` lines.
+
 ## If the table is empty
 
 The list endpoint is the page's Sling Models exporter; there is no `/jobs` or `/bin` servlet:

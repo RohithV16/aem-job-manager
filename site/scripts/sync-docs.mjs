@@ -138,6 +138,7 @@ for (const meta of Object.values(diagramAssets)) {
 }
 fs.mkdirSync(path.join(assetsRoot, 'dispatcher'), { recursive: true });
 fs.copyFileSync(path.join(docsRoot, 'dispatcher/ajm_filters.any'), path.join(assetsRoot, 'dispatcher/ajm_filters.any'));
+copyDir(path.join(docsRoot, 'website-assets/console'), path.join(assetsRoot, 'website-assets/console'));
 fs.mkdirSync(path.join(siteRoot, 'src/assets'), { recursive: true });
 fs.copyFileSync(path.join(docsRoot, 'website-assets/brand/icon.svg'), path.join(siteRoot, 'src/assets/icon.svg'));
 fs.mkdirSync(publicRoot, { recursive: true });
@@ -365,7 +366,13 @@ function rewriteInline(text, sourceRel) {
     const next = rewriteTarget(target, sourceRel, pre.startsWith('!'));
     return `${pre}${next}${title})`;
   });
-  return rewritten.replace(/\u0000(\d+)\u0000/g, (_, index) => codeSpans[Number(index)]);
+  const rewrittenHtml = rewritten.replace(/<(?:img|video|source|audio)\b[^>]*>/gi, (tag) =>
+    tag.replace(
+      /(\s(?:src|poster)=["'])([^"']+)(["'])/gi,
+      (match, before, target, after) => `${before}${rewriteTarget(target, sourceRel, true)}${after}`,
+    ),
+  );
+  return rewrittenHtml.replace(/\u0000(\d+)\u0000/g, (_, index) => codeSpans[Number(index)]);
 }
 function rewriteMarkdown(md, sourceRel) {
   const lines = md.split('\n');

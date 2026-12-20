@@ -52,6 +52,54 @@ const pathname = Astro.url.pathname;
     }
   }
 
+  // Console demo videos: autoplay inline only when motion is allowed and the video is visible.
+  // Native controls stay available so anyone can pause, seek or replay. Programmatic pauses are
+  // counted so the async pause event they fire is not mistaken for a user pause.
+  const demoVideos = Array.from(document.querySelectorAll<HTMLVideoElement>('video[data-ajm-demo]'));
+  if (demoVideos.length) {
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    for (const video of demoVideos) {
+      let userPaused = false;
+      let visible = false;
+      let pendingProgrammaticPauses = 0;
+      video.addEventListener('pause', () => {
+        if (pendingProgrammaticPauses > 0) {
+          pendingProgrammaticPauses -= 1;
+          return;
+        }
+        if (!video.ended) userPaused = true;
+      });
+      video.addEventListener('play', () => {
+        userPaused = false;
+      });
+      const pauseForCode = () => {
+        if (video.paused) return;
+        pendingProgrammaticPauses += 1;
+        video.pause();
+      };
+      const applyPlayback = () => {
+        if (visible && !reduceMotion.matches && !userPaused) {
+          void video.play().catch(() => undefined);
+        } else {
+          pauseForCode();
+        }
+      };
+      if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            visible = entry.isIntersecting;
+            applyPlayback();
+          }
+        }, { threshold: 0.35 });
+        observer.observe(video);
+      } else {
+        visible = true;
+        applyPlayback();
+      }
+      reduceMotion.addEventListener?.('change', applyPlayback);
+    }
+  }
+
   // Wrap data tables in named, keyboard-focusable scroll regions.
   const pageHeading = document.querySelector('h1')?.textContent?.replace(/\s+/g, ' ').trim() || 'Documentation';
   const tables = Array.from(document.querySelectorAll<HTMLTableElement>('.sl-markdown-content table'));

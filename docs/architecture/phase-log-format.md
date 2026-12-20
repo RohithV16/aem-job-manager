@@ -3,6 +3,11 @@ title: "Phase log format"
 description: "The progress-log grammar the console renders as phase cards and other bundles can write and parse."
 category: "Architecture"
 order: 4
+landing:
+  - group: build
+    order: 3
+    title: "Richer job logs with PhaseLog"
+    blurb: "Implement JobExecutor and write PhaseLog lines plus progress steps so Phases, Logs, progress and exports show what the job is doing."
 ---
 # Phase log format
 
@@ -20,6 +25,74 @@ implementation the console parses them with.
 | Quick test | `PhaseLog.isPhaseLine(String)` |
 | Console-side parsing | `JobMapper.phases(...)` calls `PhaseLog.parse(...)` |
 | Cards as JSON | `GET …/api/detail.model.json?id=<job>` → `phases[]`, `progressLog[]` |
+
+## Prefer JobExecutor for new job code
+
+**New job code should implement Sling's `JobExecutor`, not `JobConsumer`.** `JobExecutor.process(Job,
+JobExecutionContext)` receives the execution context directly, so the job can report every source of
+console detail from one component: initial progress and step increments, `PhaseLog` lines, a
+cooperative stop check, and a success/failure/cancel result with a message. `JobConsumer` remains
+supported for existing jobs (and is still discovered), but its `process(Job)` has no
+`JobExecutionContext` parameter, so it cannot write progress or job-log lines through the context.
+On AEMaaCS, register the executor with `JobExecutor.PROPERTY_TOPICS`:
+
+```java
+import io.github.rohithv16.aem.jobmanager.api.PhaseLog;
+import org.apache.sling.event.jobs.Job;
+import org.apache.sling.event.jobs.consumer.JobExecutionResult;
+import org.apache.sling.event.jobs.consumer.JobExecutionContext;
+import org.apache.sling.event.jobs.consumer.JobExecutor;
+import org.osgi.service.component.annotations.Component;
+
+@Component(
+    service = JobExecutor.class,
+    property = JobExecutor.PROPERTY_TOPICS + "=com/acme/import")
+public class ImportExecutor implements JobExecutor {
+
+    @Override
+    public JobExecutionResult process(Job job, JobExecutionContext context) {
+        context.initProgress(3, 0);
+
+        context.log(PhaseLog.line(1, "PREPROCESSING — reading source records"));
+        context.incrementProgressCount(1);
+        if (context.isStopped()) {
+            return context.result().cancelled();
+        }
+
+        context.log(PhaseLog.line(2, "IMPORTING — 250 records"));
+        context.incrementProgressCount(1);
+
+        context.log(PhaseLog.line(3, "FINALIZING — refreshing indexes"));
+        context.incrementProgressCount(1);
+        return context.result().message("Imported 250 records").succeeded();
+    }
+}
+```
+
+`TopicCatalog` discovers both `JobConsumer` and `JobExecutor` service registrations when
+`enableDynamicDiscovery=true`; a discovered topic is added only when it starts with one of the
+configured `topicPrefixes` values (`topicMappings` adds mapped topics independently), and the console
+then filters the catalog to the caller's topic scope. A registered executor's topic therefore appears
+in the console's topic filters and the **Trigger job** page only when discovery or a mapping adds it;
+see [Configuration](../getting-started/configuration.md). The richer contract pays off directly in the
+console:
+
+- `initProgress(...)` and `incrementProgressCount(...)` drive the progress bar, step count, ETA and
+  the derived phase-card statuses.
+- `context.log(PhaseLog.line(n, ...))` lines populate the **Phases** cards and remain in the **Logs**
+  tab, where they can be copied or downloaded; non-matching lines still appear in **Logs**.
+- `context.result().message(...)` fills the **Result** block, and failures feed **Parked**
+  quarantine capture and failure notifications (with a redacted log excerpt or `.txt` attachment).
+- `context.isStopped()` between batches keeps the console's **Stop** action responsive instead of
+  waiting for the whole job to finish.
+- Progress logs are visible to console viewers and the notification relay and are **not** name-redacted
+  by the property rules, so scrub secrets before logging and log phase milestones rather than every
+  record.
+
+The same `phases[]` and `progressLog[]` data is returned by the detail endpoint and by list rows with
+`includeDetails=true`; the full endpoint shape is in [HTTP API](../reference/api.md). For a worked
+`JobExecutor` example using `PhaseLog` plus parsing facts, see
+[Library consumers](../reference/library-consumers.md#worked-example-a-jobexecutor-with-phase-lines).
 
 ## Where the cards come from
 
@@ -89,7 +162,7 @@ computed from steps (a succeeded job still reports 100%), and card statuses come
 state and finished step count. Call `initProgress(steps, 0)` and `incrementProgressCount(1)` per
 stage to get both.
 
-## Writing a line from a consumer bundle
+## Writing a line from a JobExecutor
 
 The only writer is `JobExecutionContext.log(String, Object...)`. A line written with SLF4J goes to
 the instance log and never reaches the console — that is the usual reason a Logs tab is empty.
