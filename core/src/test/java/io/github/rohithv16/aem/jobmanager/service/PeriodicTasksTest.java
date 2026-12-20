@@ -156,6 +156,21 @@ class PeriodicTasksTest {
     }
 
     @Test
+    void theRequestRetentionTaskToleratesAMissingAuditService() throws Exception {
+        RequestRetentionTask task = new RequestRetentionTask();
+        ActionRequestStore store = mock(ActionRequestStore.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(store.purgeOlderThan(anyLong())).thenReturn(3);
+        inject(task, "store", store);
+        inject(task, "audit", null);
+        inject(task, "settings", settings);
+
+        assertDoesNotThrow(task::run);
+        verify(store).purgeOlderThan(24L * 3_600_000L);
+    }
+
+    @Test
     void theRequestRetentionTaskSkipsWhenSettingsCannotBeRead() throws Exception {
         RequestRetentionTask task = new RequestRetentionTask();
         ActionRequestStore store = mock(ActionRequestStore.class);

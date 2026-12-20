@@ -112,6 +112,17 @@ class MetricsSamplerTaskTest {
     }
 
     @Test
+    void aDeactivatedTaskCannotBeScheduledAgain() throws Exception {
+        MetricsSamplerTaskImpl task = (MetricsSamplerTaskImpl) task();
+        task.deactivate();
+        java.lang.reflect.Method schedule = MetricsSamplerTaskImpl.class
+                .getDeclaredMethod("schedule", int.class);
+        schedule.setAccessible(true);
+        schedule.invoke(task, 60);
+        verify(scheduler, never()).schedule(any(), any());
+    }
+
+    @Test
     void aDeactivatedTaskDoesNotRun() {
         MetricsSamplerTask task = task();
         task.deactivate();
