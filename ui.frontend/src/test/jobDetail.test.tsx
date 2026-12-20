@@ -104,7 +104,8 @@ describe('the states a detail can be in', () => {
     expect(screen.getByText('HTTP 503')).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: /Retry/ })[0]);
     expect(onRefresh).toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: /Back to jobs/ }));
+    const empty = screen.getByRole('status').closest('.ajm-empty') as HTMLElement;
+    fireEvent.click(within(empty).getByRole('button', { name: /Back to jobs/ }));
     expect(onBack).toHaveBeenCalled();
   });
 

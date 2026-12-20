@@ -402,6 +402,42 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void theAttestationFallsBackToThePrincipalNameWhenTheProfileHasNoEmail() throws Exception {
+        when(settings.readSubservice()).thenReturn("read");
+        User bob = mock(User.class);
+        when(bob.getID()).thenReturn("bob");
+        when(bob.hasProperty("profile/email")).thenReturn(false);
+        when(bob.hasProperty("rep:principalName")).thenReturn(true);
+        Value principal = mock(Value.class);
+        when(principal.getString()).thenReturn("bob@acme.com");
+        when(bob.getProperty("rep:principalName")).thenReturn(new Value[] { principal });
+        Group admins = mock(Group.class);
+        when(admins.getID()).thenReturn("admins");
+        when(admins.getDeclaredMembers()).thenReturn(List.<Authorizable>of(bob).iterator());
+        when(bob.memberOf()).thenReturn(List.<Group>of(admins).iterator());
+        UserManager serviceManager = mock(UserManager.class);
+        when(serviceManager.getAuthorizable("admins")).thenReturn(admins);
+        when(serviceManager.getAuthorizable("bob")).thenReturn(bob);
+        when(serviceManager.getAuthorizable("operators")).thenReturn(null);
+        when(serviceManager.getAuthorizable("viewers")).thenReturn(null);
+        ResourceResolver serviceResolver = mock(ResourceResolver.class);
+        when(serviceResolver.adaptTo(UserManager.class)).thenReturn(serviceManager);
+        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
+        when(factory.getServiceResourceResolver(
+                Map.of(ResourceResolverFactory.SUBSERVICE, "read"))).thenReturn(serviceResolver);
+        AttestationServlet servlet = inject(new AttestationServlet());
+        set(servlet, "resolverFactory", factory);
+
+        var response = invoke(servlet, "GET", Map.of(), null, null, null);
+
+        assertEquals(200, response.getStatus());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> users = (List<Map<String, Object>>) body(response).get("users");
+        assertEquals("bob@acme.com", users.stream().filter(row -> "bob".equals(row.get("user")))
+                .findFirst().orElseThrow().get("email"));
+    }
+
+    @Test
     void theAttestationIncludesTopicGroupsAndHashesMalformedRulesDistinctly() throws Exception {
         when(settings.topicOperatorGroups()).thenReturn(
                 Map.of("com/acme", Set.of("team-b", "team-a")));
