@@ -173,6 +173,13 @@ const tourCards = [
               </a>
               <a class="btn-text" href={docHome}>Read the developer docs <Icon name="arrowRight" size={16} /></a>
             </div>
+            <div class="hero-code">
+              <span class="hero-code-prompt mono" aria-hidden="true">$</span>
+              <code class="hero-code-text">{quickInstall}</code>
+              <button class="copy-btn copy-btn--dark" type="button" data-copy-text={quickInstall} data-copy-announce="Quick-install command copied to clipboard" aria-label="Copy quick-install command">
+                <Icon name="copy" size={14} /><span data-copy-label>Copy</span>
+              </button>
+            </div>
             <div class="hero-proof">
               {heroFeatures.map((item) => (
                 <div class="hero-proof-item">
