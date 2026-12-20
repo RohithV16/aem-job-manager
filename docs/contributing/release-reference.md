@@ -59,14 +59,19 @@ What a new release run does, in order (and why in that order):
    and the three deployables *embedded* (not merely referenced); the core jar is copied to
    `all/target/aem-job-manager.core-<version>.jar` and `SHA256SUMS` is written over both the zip
    and the jar.
-7. **Point docs and homepage at the release tag** — rewrites the Maven Central `<version>`
-   snippets (`X.Y.Z`) in `README.md`, `docs/reference/library-consumers.md` and
-   `site/src/pages/index.astro` to the release version so the docs and homepage name the newly cut
-   release. If any expected snippet is missing, the step fails before committing.
+7. **Point docs and homepage at the release tag** — cuts the `## Unreleased` entries in
+   `CHANGELOG.md` under the new `## X.Y.Z — YYYY-MM-DD` release heading (leaving an empty
+   `## Unreleased` section), rewrites the Maven Central `<version>` snippets (`X.Y.Z`) in
+   `README.md`, `docs/reference/library-consumers.md` and `site/src/pages/index.astro`, and
+   refreshes the current tagged-release references in the docs. If any expected snippet is
+   missing, the step fails before committing.
 8. **Commit and tag** — a `release: vX.Y.Z` commit and annotated tag are pushed to `main`.
 9. **GitHub Release** — only when `github_release` is selected: attaches the `all` zip, core jar and
    `SHA256SUMS` (`--verify-tag`, `--generate-notes`).
-10. **Next snapshot** — a `chore: begin X.Y.Z+1-SNAPSHOT` commit is pushed to `main`.
+10. **Refresh the docs website** — dispatches the `site` workflow on `main` so the GitHub Pages
+    site reflects the release commit and updated changelog even when the release push was made with
+    the workflow token (which does not trigger push workflows automatically).
+11. **Next snapshot** — a `chore: begin X.Y.Z+1-SNAPSHOT` commit is pushed to `main`.
 
 Nothing lands on `main`, a tag or GitHub before step 8, so a failure in steps 1–7 leaves all three
 untouched. A failed Central upload is recoverable: `autoPublish` is `false`, so nothing is public

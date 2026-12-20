@@ -67,7 +67,9 @@ it here and in `CHANGELOG.md` first.
 
 ## Depending on it
 
-Maven Central carries the artifact. Add the core module to your `pom.xml` with `provided` scope:
+Maven Central carries the artifact. You can browse it on
+[Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager).
+Add the core module to your `pom.xml` with `provided` scope:
 
 ```xml
 <dependency>
@@ -168,7 +170,7 @@ the SCR-registered services and their collaborators. Build-time details (`-noext
 | Runtime | AEM as a Cloud Service, SDK `2026.3.25194.20260330T181734Z-260300` | Author tier; the console is an author-side tool |
 | Java | Build toolchain 21+ (25 accepted), bytecode 21 | `maven.compiler.release` is 21 |
 | OSGi | R7 bundle (`Bundle-ManifestVersion: 2`) | Installed by the `all` package, not by Maven |
-| Maven Central | `1.x` published | `core`, `all` and the parent POM; `1.0.2` is the latest verified Central release and `1.1.0` is tagged — see [release.md](../contributing/release.md) |
+| Maven Central | `1.x` published | `core`, `all` and the parent POM; `1.0.2` is the latest verified Central release and `1.1.1` is the current tagged release — see [release.md](../contributing/release.md) |
 
 ## Rules for a consumer
 

@@ -38,7 +38,7 @@ Or run it from a clone:
 ./scripts/install-job-manager-package.sh
 ```
 
-The script resolves the latest GitHub release tag (or accepts `-v 1.1.0` / `-v v1.1.0` for a
+The script resolves the latest GitHub release tag (or accepts `-v 1.1.1` / `-v v1.1.1` for a
 specific release), downloads `aem-job-manager.all-<version>.zip` into an OS temp directory
 (`TMPDIR` on macOS/Linux, or `TEMP`/`TMP` through `cygpath` on Windows Git Bash), installs it into
 the local AEM instance, and deletes the downloaded package when the script exits, whether
@@ -85,7 +85,9 @@ SIEM.
 ## Add it as a Maven dependency
 
 Maven Central carries the installable **`all`** package (core bundle, UI apps and author
-configuration). Depend on it with `<type>zip</type>`:
+configuration). Browse the artifact on [Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager)
+or [Maven Central](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all).
+Depend on it with `<type>zip</type>`:
 
 ```xml
 <dependency>
