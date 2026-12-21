@@ -132,8 +132,7 @@ public class ExplainModel {
             Map<String, Object> contextBody = new LinkedHashMap<>();
             contextBody.put("tier", context.tierName());
             contextBody.put("readOnlyMode", settings.readOnlyMode());
-            boolean elevated = userId != null
-                    && capabilities != null && "admin".equals(capabilities.role())
+            boolean elevated = "admin".equals(capabilities.role())
                     && context.elevation().active(userId) != null;
             contextBody.put("elevationActive", elevated);
             contextBody.put("writable", capabilities.writable());
