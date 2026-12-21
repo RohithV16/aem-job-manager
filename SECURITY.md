@@ -64,8 +64,8 @@ something is a vulnerability.
   this build — `maxElevationMinutes` is not an OSGi setting). The request requires a reason and an
   optional ticket; grant, revoke and expiry are audited, and the grant id is copied into the audit
   metadata of every write made while it is live. Early revoke writes `revokedAt` (the audit row
-  names the revoking user) and audits `ELEVATION` INTENT/OK. `allowElevation: false` makes read-only
-  a hard lock.
+  names the revoking user) and audits `ELEVATION` INTENT/OK. There is no global elevation switch;
+  a hard freeze removes administrator eligibility and revokes live grants.
 - **Every write is guarded twice.** AEM's Granite CSRF filter is the enforcing control; each write
   endpoint additionally calls `RequestGuard`, which rejects a request without a `CSRF-Token` header,
   enforces same-origin, requires `application/json` on POST and caps the body at 16 KB. Roles are

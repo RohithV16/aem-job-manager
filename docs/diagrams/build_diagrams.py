@@ -387,7 +387,7 @@ def elevation():
 
     idle = step("No grant for this user\nif readOnlyMode is on, writes stay read-only FOR THEM",
                 INGRESS, 54)
-    post = step("POST /api/elevation\nrole admin · allowElevation on · write tier", BOX, 60)
+    post = step("POST /api/elevation\nrole admin · write tier", BOX, 60)
     reason = step("Reason long enough? (minReasonLength when required)", DECISION, 80)
     ticket = step("Ticket matches elevationTicketPattern?\n(empty pattern = not enforced)",
                   DECISION, 90)

@@ -18,7 +18,7 @@
       "paths": ["…/api/meta.model.json"],
       "formats": ["JSON"],
       "summary": "Role, capabilities, effective write mode, elevation state and limits for the console shell.",
-      "relatedConfigKeys": ["viewerGroups", "operatorGroups", "adminGroups", "topicOperatorGroups", "readOnlyMode", "allowElevation"]
+      "relatedConfigKeys": ["viewerGroups", "operatorGroups", "adminGroups", "topicOperatorGroups", "readOnlyMode"]
     },
     {
       "sourceHeading": "`GET …/api/health.model.json`",
@@ -148,7 +148,7 @@
       "paths": ["…/api/action"],
       "formats": ["JSON"],
       "summary": "Stop, retry, remove or requeue a job; supports dry-run and idempotent requestId replay.",
-      "relatedConfigKeys": ["readOnlyMode", "allowElevation", "allowOotbOperations", "allowRerun"]
+      "relatedConfigKeys": ["readOnlyMode", "allowOotbOperations", "allowRerun"]
     },
     {
       "sourceHeading": "`POST …/api/elevation` and `DELETE …/api/elevation`",
@@ -161,7 +161,7 @@
       "paths": ["…/api/elevation"],
       "formats": ["JSON"],
       "summary": "Administrator grant and early revocation of a per-user, time-boxed write window.",
-      "relatedConfigKeys": ["readOnlyMode", "allowElevation", "elevationTicketPattern"]
+      "relatedConfigKeys": ["readOnlyMode", "elevationTicketPattern"]
     },
     {
       "sourceHeading": "`GET …/api/quarantine` and `POST …/api/quarantine`",

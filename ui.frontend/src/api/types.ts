@@ -45,7 +45,6 @@ export interface Capabilities {
 }
 
 export interface Elevation {
-  allowElevation: boolean;
   maxMinutes: number;
   active: boolean;
   /** Stable id of the grant; every write made under it records this id in the audit metadata. */

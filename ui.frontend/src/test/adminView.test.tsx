@@ -169,7 +169,7 @@ describe('Admin instance and access characterization', () => {
         readOnlyMode: true,
         topicPrefixes: ['com/acme/a', 'com/acme/b'],
       },
-      elevation: { allowElevation: true, maxMinutes: 30, active: true, expiresAt: '2026-12-11T10:30:00Z' },
+      elevation: { maxMinutes: 30, active: true, expiresAt: '2026-12-11T10:30:00Z' },
       relay: {
         enabled: true,
         slack: false,
@@ -199,7 +199,7 @@ describe('Admin instance and access characterization', () => {
     expect(screen.getByText(/1 warning/)).toBeInTheDocument();
   });
 
-  it('characterizes SDK/author, empty and unrestricted scopes, disabled elevation, and alert fallbacks', async () => {
+  it('characterizes SDK/author, empty and unrestricted scopes, elevation text, and alert fallbacks', async () => {
     vi.mocked(fetchHealth).mockResolvedValue({
       ...health,
       readiness: { status: 'PASS', warn: 0, fail: 0, checks: [] },
@@ -217,7 +217,7 @@ describe('Admin instance and access characterization', () => {
         readOnlyMode: true,
         topicPrefixes: [],
       },
-      elevation: { allowElevation: false, maxMinutes: 0, active: false },
+      elevation: { maxMinutes: 0, active: false },
       relay: {
         enabled: false,
         slack: false,
@@ -233,7 +233,7 @@ describe('Admin instance and access characterization', () => {
     expect(screen.getByText(/SDK/)).toBeInTheDocument();
     expect(screen.getByText('off (read-only mode)')).toBeInTheDocument();
     expect(screen.getByText('none — no topic is in scope')).toBeInTheDocument();
-    expect(screen.getByText(/Elevation is disabled/)).toBeInTheDocument();
+    expect(screen.getByText(/Elevation is available.*no grant right now/)).toBeInTheDocument();
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
     expect(await screen.findByText(/PASS/)).toBeInTheDocument();
 
@@ -252,7 +252,7 @@ describe('Admin instance and access characterization', () => {
             readOnlyMode: false,
             topicPrefixes: null,
           },
-          elevation: { allowElevation: true, maxMinutes: 0, active: false, expiresAt: null },
+          elevation: { maxMinutes: 0, active: false, expiresAt: null },
           relay: { enabled: true, slack: false, teams: false, email: false, notifySuccesses: false, successCron: '' },
         })} />
       </QueryClientProvider>,

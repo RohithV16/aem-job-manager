@@ -375,7 +375,6 @@ public class AttestationServlet extends ApiServlet {
         values.put("allowRemove", Boolean.toString(settings.allowRemove()));
         values.put("allowRequeue", Boolean.toString(settings.allowRequeue()));
         values.put("allowRerun", Boolean.toString(settings.allowRerun()));
-        values.put("allowElevation", Boolean.toString(settings.allowElevation()));
         values.put("maxElevationMinutes", Integer.toString(settings.maxElevationMinutes()));
         values.put("allowOotbOperations", Boolean.toString(settings.allowOotbOperations()));
         values.put("requireReason", Boolean.toString(settings.requireReason()));

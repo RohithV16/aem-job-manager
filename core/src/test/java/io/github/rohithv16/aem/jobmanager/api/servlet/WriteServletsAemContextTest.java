@@ -93,7 +93,6 @@ class WriteServletsAemContextTest {
         when(settings.requireReason()).thenReturn(true);
         when(settings.minReasonLength()).thenReturn(3);
         when(settings.auditRetentionDays()).thenReturn(90);
-        when(settings.allowElevation()).thenReturn(true);
         when(settings.maxElevationMinutes()).thenReturn(120);
         when(settings.readOnlyMode()).thenReturn(false);
         when(settings.auditExports()).thenReturn(true);
@@ -535,15 +534,16 @@ class WriteServletsAemContextTest {
     }
 
     @Test
-    void elevationIsRefusedWhenTheConfigurationDisablesIt() throws Exception {
-        when(settings.allowElevation()).thenReturn(false);
+    void elevationIsRefusedForANonAdministrator() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
         ElevationServlet servlet = inject(new ElevationServlet());
 
         var response = invoke(servlet, "POST", Map.of(), "application/json",
                 "{\"reason\":\"incident\"}", Map.of("CSRF-Token", "token"));
 
         assertEquals(403, response.getStatus());
-        assertEquals("ELEVATION_DISABLED", errorCode(response));
+        assertEquals("FORBIDDEN", errorCode(response));
+        verify(elevation, never()).grant(any(), any(), any(), any(Integer.class).intValue());
     }
 
     @Test
@@ -560,15 +560,23 @@ class WriteServletsAemContextTest {
     }
 
     @Test
-    void revocationStillWorksWhenBreakGlassIsDisabled() throws Exception {
-        when(settings.allowElevation()).thenReturn(false);
+    void aNonAdministratorMayCancelTheirOwnGrantButNotAnotherUsers() throws Exception {
+        when(console.capabilities(any())).thenReturn(operator());
         ElevationServlet servlet = inject(new ElevationServlet());
 
-        var response = invoke(servlet, "DELETE", Map.of(), null, null,
+        var own = invoke(servlet, "DELETE", Map.of(), null, null,
                 Map.of("CSRF-Token", "token"));
 
-        assertEquals(200, response.getStatus());
+        assertEquals(200, own.getStatus());
         verify(elevation).revoke("admin");
+
+        context.response().reset();
+        var other = invoke(servlet, "DELETE", Map.of("user", "bob"), null, null,
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(403, other.getStatus());
+        assertEquals("FORBIDDEN", errorCode(other));
+        verify(elevation, never()).revoke("bob");
     }
 
     @Test

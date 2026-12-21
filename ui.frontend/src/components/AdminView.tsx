@@ -146,8 +146,8 @@ function topicScopeText(meta: Meta): string {
 }
 
 function elevationText(meta: Meta): string {
-  if (!meta.elevation?.allowElevation) {
-    return 'Elevation is disabled on this instance; writes require a writable role.';
+  if (!meta.elevation) {
+    return 'Elevation is available to administrators. A grant applies to your user only, never to the whole instance.';
   }
   let text = 'Elevation is available';
   if (meta.elevation.maxMinutes) text += ` for up to ${meta.elevation.maxMinutes} minutes`;

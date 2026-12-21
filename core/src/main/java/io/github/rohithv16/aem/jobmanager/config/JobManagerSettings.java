@@ -81,7 +81,6 @@ public class JobManagerSettings {
     // not scale past a handful of operators.
     private volatile boolean auditReadOperations;
     private volatile boolean auditExports = true;
-    private volatile boolean allowElevation = true;
     private volatile int maxElevationMinutes = 120;
     /**
      * Null when no pattern is configured. A configured pattern that does not compile is replaced by
@@ -156,7 +155,6 @@ public class JobManagerSettings {
         auditRetentionDays = Math.clamp(config.auditRetentionDays(),
                 MIN_AUDIT_RETENTION_DAYS, 3650);
         auditReadOperations = config.auditReadOperations();
-        allowElevation = config.allowElevation();
         elevationTicketPatternRaw = trim(config.elevationTicketPattern());
         elevationTicketPattern.set(ticketPattern(elevationTicketPatternRaw));
         auditSinks.set(set(config.auditSinks()));
@@ -568,7 +566,6 @@ public class JobManagerSettings {
     public int auditRetentionDays() { return auditRetentionDays; }
     public boolean auditReadOperations() { return auditReadOperations; }
     public boolean auditExports() { return auditExports; }
-    public boolean allowElevation() { return allowElevation; }
     public int maxElevationMinutes() { return maxElevationMinutes; }
     /** The optional ticket pattern a grant must match, or null when the check is off. */
     public java.util.regex.Pattern elevationTicketPattern() { return elevationTicketPattern.get(); }

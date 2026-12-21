@@ -702,13 +702,13 @@ describe('portalled notifications', () => {
 describe('the break-glass dialog', () => {
   const frozen = meta({
     capabilities: { ...capabilities, writable: false, readOnlyMode: true },
-    elevation: { allowElevation: true, maxMinutes: 120, active: false },
+    elevation: { maxMinutes: 120, active: false },
   });
 
   const elevated = meta({
     capabilities: { ...capabilities, writable: false, readOnlyMode: true },
     elevation: {
-      allowElevation: true, maxMinutes: 120, active: true, id: 'grant-1',
+      maxMinutes: 120, active: true, id: 'grant-1',
       userId: 'admin', ticket: 'CHG-7', expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
     },
   });
@@ -853,15 +853,14 @@ describe('the topbar chrome (F20, F26)', () => {
     expect(onClearView).toHaveBeenCalledTimes(1);
   });
 
-  it('offers Enable writes only to an administrator with elevation access', () => {
+  it('offers Enable writes only to an administrator', () => {
     const base = meta();
-    expect(canOfferEnableWrites({ ...base, capabilities: { ...base.capabilities, writable: false, role: 'admin' }, elevation: { allowElevation: true, maxMinutes: 120, active: false } })).toBe(true);
-    expect(canOfferEnableWrites({ ...base, capabilities: { ...base.capabilities, writable: false, role: 'operator' }, elevation: { allowElevation: true, maxMinutes: 120, active: false } })).toBe(false);
-    expect(canOfferEnableWrites({ ...base, capabilities: { ...base.capabilities, writable: false, role: 'admin' }, elevation: { allowElevation: false, maxMinutes: 120, active: false } })).toBe(false);
+    expect(canOfferEnableWrites({ ...base, capabilities: { ...base.capabilities, writable: false, role: 'admin' }, elevation: { maxMinutes: 120, active: false } })).toBe(true);
+    expect(canOfferEnableWrites({ ...base, capabilities: { ...base.capabilities, writable: false, role: 'operator' }, elevation: { maxMinutes: 120, active: false } })).toBe(false);
     expect(canOfferEnableWrites({
       ...base,
       capabilities: { ...base.capabilities, writable: false, role: 'admin' },
-      elevation: { allowElevation: true, maxMinutes: 120, active: false },
+      elevation: { maxMinutes: 120, active: false },
       impersonation: { effectiveUser: 'author', authenticatedAs: 'alice', impersonator: 'alice', impersonating: true },
     })).toBe(false);
   });

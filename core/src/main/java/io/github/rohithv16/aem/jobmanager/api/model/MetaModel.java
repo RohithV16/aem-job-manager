@@ -165,7 +165,6 @@ public class MetaModel {
         ElevationService.State elevationState = elevation == null || caller == null || !admin
                 ? null : elevation.active(caller);
         Map<String, Object> elevationBody = new LinkedHashMap<>();
-        elevationBody.put("allowElevation", settings.allowElevation());
         elevationBody.put("maxMinutes", settings.maxElevationMinutes());
         elevationBody.put("active", elevationState != null);
         elevationBody.put("id", elevationState == null ? null : elevationState.id());

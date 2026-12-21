@@ -730,10 +730,11 @@ With `elevationTicketPattern` configured, a ticket that does not match is refuse
 `400 TICKET_INVALID` and writes stay off.
 
 `DELETE` answers `{"changed": true|false, "elevation": null, "capabilities": {…}}` and revokes the
-**caller's** grant; an administrator revokes a colleague's window with `DELETE …?user=<id>`.
-`POST` requires the administrator role; all elevation changes are audited as `ELEVATION` with
-`INTENT` and `OK` records. With
-`allowElevation=false` both answer `403 ELEVATION_DISABLED`.
+**caller's** grant; a grant holder of any role may cancel their own grant, and an administrator
+revokes a colleague's window with `DELETE …?user=<id>`. `POST` requires the administrator role; all
+elevation changes are audited as `ELEVATION` with `INTENT` and `OK` records. There is no global
+elevation switch: eligibility follows the administrator role (`admin` or a configured administrator
+group).
 
 The grant belongs to the caller: while it is live **that user** may write, and no other session
 becomes writable. Every write made in the window carries the grant's `id` as `elevation` and the

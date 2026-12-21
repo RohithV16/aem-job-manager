@@ -25,9 +25,9 @@ claim, is always read-only: writes answer `403 IMPERSONATED_WRITE_BLOCKED` with 
 `canRemove`, `canRequeue`, `canViewAudit`, `readOnlyMode` and `writable`.
 `writable` is the effective write mode: true when read-only is off **or** a live elevation is
 active for that user, and every write path consults it rather than `readOnlyMode` alone. `/meta`
-also returns an `elevation` block for the caller's **own** state (plus `allowElevation`,
-`maxMinutes` and `ticketPattern`). The UI hides controls from the capability set; the servlet
-re-checks each one before acting.
+also returns an `elevation` block for the caller's **own** state (plus `maxMinutes` and
+`ticketPattern`). The UI hides controls from the capability set; the servlet re-checks each one
+before acting.
 
 ```mermaid
 flowchart TD

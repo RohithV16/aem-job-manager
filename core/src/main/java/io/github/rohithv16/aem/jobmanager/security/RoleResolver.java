@@ -166,12 +166,10 @@ public class RoleResolver {
             return JobDtos.Capabilities.none();
         }
         // A live break-glass elevation is the only thing that can lift the read-only switch from
-        // inside the console; a config-level lock (allowElevation=false) makes it impossible.
-        // The grant is read for *this* user: a colleague's elevation must not make this session
-        // writable.
-        // Elevation is an administrator-only break-glass action. A grant left behind after the
-        // holder is demoted must not keep lifting read-only mode for a lower role.
-        boolean elevated = settings.allowElevation() && role.atLeast(Role.ADMIN) && userId != null
+        // inside the console. The grant is read for *this* user: a colleague's elevation must not
+        // make this session writable. Elevation is an administrator action, so a grant left behind
+        // after the holder is demoted must not keep lifting read-only mode for a lower role.
+        boolean elevated = role.atLeast(Role.ADMIN) && userId != null
                 && elevation.active(userId) != null;
         boolean writable = !settings.readOnlyMode() || elevated;
         return new JobDtos.Capabilities(
