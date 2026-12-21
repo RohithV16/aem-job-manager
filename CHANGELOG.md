@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+### Fixed — quarantine redrive idempotency recovery
+
+- Quarantine redrive now stamps each created job with `ajm:redriveRequestId` and
+  `ajm:redriveQuarantineId`. If the idempotency completion write fails after the job was created,
+  retrying with the same `requestId` recovers that job from the job lineage instead of refusing
+  forever or creating a duplicate after the 120-second stale-claim window (`#92`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
