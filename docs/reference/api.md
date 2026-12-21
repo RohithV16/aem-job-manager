@@ -771,7 +771,11 @@ batches, not on a timer, so expired records can remain until the next capture or
   redacted or omitted properties answers `200` with `outcome: "REFUSED"` and never creates a job; a
   failed create answers `200` with `outcome: "ERROR"`. If the write-ahead INTENT row cannot be
   recorded the call fails with `503 AUDIT_UNAVAILABLE` and nothing is redriven.
-  The answer is `{quarantineId, jobId, topic, outcome, message}`.
+  The answer is `{quarantineId, jobId, topic, outcome, message}`. Supplying `requestId` makes the
+  call idempotent: replaying it for the same record returns the stored outcome, reusing it for
+  another record is refused, and a retry after a failed completion write recovers the created job
+  from its `ajm:redriveRequestId` / `ajm:redriveQuarantineId` lineage instead of creating a second
+  job.
 - `POST {"id":"...","action":"redact","reason":"..."}` (F7.3) blanks the free text of one record:
   `resultMessage`, `stack`, `logTail` and the allowlisted `properties` map. Administrator only, reason
   required, INTENT written before the payload is touched, outcome audited as `REDACTED`. The answer

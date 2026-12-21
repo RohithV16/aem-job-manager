@@ -22,6 +22,7 @@ import java.lang.reflect.Field;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -670,6 +671,87 @@ class QuarantineStoreTest {
 
         assertEquals("REDRIVEN", retried.outcome());
         assertEquals("job-2", retried.jobId());
+    }
+
+    @Test
+    void aRetryRecoversTheCreatedJobAfterTheCompletionWriteFails() throws Exception {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        Job created = mock(Job.class);
+        Map<String, Object> createdProperties = new java.util.HashMap<>();
+        when(created.getId()).thenReturn("job-2");
+        when(created.getProperty(anyString()))
+                .thenAnswer(invocation -> createdProperties.get(invocation.getArgument(0)));
+        org.apache.sling.event.jobs.JobBuilder builder =
+                mock(org.apache.sling.event.jobs.JobBuilder.class);
+        when(builder.properties(any())).thenAnswer(invocation -> {
+            createdProperties.putAll(invocation.getArgument(0));
+            return builder;
+        });
+        when(builder.add()).thenReturn(created);
+        when(jobManager.createJob("com/acme/import")).thenReturn(builder);
+        when(jobManager.getJob(eq("com/acme/import"), any())).thenReturn(created);
+        // The claim commit succeeds; the completion commit after job creation fails once, then
+        // the recovery attempt's completion write succeeds again.
+        ResourceResolver delegate = context.resourceResolver();
+        doAnswer(invocation -> {
+            delegate.commit();
+            return null;
+        }).doThrow(new org.apache.sling.api.resource.PersistenceException("store down"))
+                .doAnswer(invocation -> {
+                    delegate.commit();
+                    return null;
+                }).when(resolver).commit();
+
+        assertEquals(503, assertThrows(ApiException.class,
+                () -> service.redrive(id, "admin", "req-lost")).status());
+        JobDtos.RedriveResponse retried = service.redrive(id, "admin", "req-lost");
+
+        assertEquals("REDRIVEN", retried.outcome());
+        assertEquals("job-2", retried.jobId());
+        verify(jobManager, times(1)).createJob("com/acme/import");
+        Resource claim = resolver.getResource("/var/aem-job-manager/redrive-requests/req-lost");
+        assertNotNull(claim);
+        assertEquals("COMPLETED", claim.getValueMap().get("status", String.class));
+        assertEquals("job-2", claim.getValueMap().get("jobId", String.class));
+    }
+
+    @Test
+    void aStaleClaimRecoversTheCreatedJobByScanningWhenTheTemplateLookupFails() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-scan",
+                "status", "IN_PROGRESS", "quarantineId", id,
+                "created", Date.from(Instant.now().minusSeconds(300)));
+        Job created = mock(Job.class);
+        when(created.getId()).thenReturn("job-2");
+        when(created.getProperty("ajm:redriveRequestId")).thenReturn("req-scan");
+        when(created.getProperty("ajm:redriveQuarantineId")).thenReturn(id);
+        when(jobManager.getJob(anyString(), any())).thenThrow(new IllegalStateException("no filter"));
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any()))
+                .thenReturn(List.of(created));
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-scan");
+
+        assertEquals("REDRIVEN", response.outcome());
+        assertEquals("job-2", response.jobId());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void aStaleClaimWithoutACreatedJobStillCreatesOne() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        context.create().resource("/var/aem-job-manager/redrive-requests/req-empty",
+                "status", "IN_PROGRESS", "quarantineId", id,
+                "created", Date.from(Instant.now().minusSeconds(300)));
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenReturn((Collection<Job>) null);
+        stubCreateJob("com/acme/import", "job-2");
+
+        JobDtos.RedriveResponse response = service.redrive(id, "admin", "req-empty");
+
+        assertEquals("REDRIVEN", response.outcome());
+        assertEquals("job-2", response.jobId());
     }
 
     @Test
