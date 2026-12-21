@@ -42,6 +42,9 @@ public class JobTriggerServiceImpl implements JobTriggerService {
     private static final Logger LOG = LoggerFactory.getLogger(JobTriggerServiceImpl.class);
     private static final String JOB_TRIGGER = "JOB_TRIGGER";
     private static final String PARAMETER_PREFIX = "Parameter '";
+    static final String KEY_TRIGGER_REQUEST_ID = "ajm:triggerRequestId";
+    static final String KEY_TRIGGER_FINGERPRINT = "ajm:triggerFingerprint";
+    private static final int RECOVERY_SCAN_LIMIT = 1000;
 
     /** Same display budget the job detail uses (32 KiB of sanitized property text). */
     private static final int MAX_PROPERTY_BYTES = 32 * 1024;
@@ -120,11 +123,14 @@ public class JobTriggerServiceImpl implements JobTriggerService {
 
         Map<String, Object> params = validateParams(command.params());
         List<String> removeKeys = validateRemoveKeys(command.removeKeys());
-        Map<String, Object> payload = buildPayload(command, topic, params, removeKeys);
-
         String requestId = requestId(command.requestId());
         String fingerprint = fingerprint(command, topic, params, removeKeys);
+        Map<String, Object> payload = buildPayload(command, topic, params, removeKeys);
         if (requestId != null) {
+            // Stamp the created job with the request identity so a retry after a failed applied
+            // marker or completion write can recover it instead of creating a duplicate.
+            payload.put(KEY_TRIGGER_REQUEST_ID, requestId);
+            payload.put(KEY_TRIGGER_FINGERPRINT, fingerprint);
             ClaimOutcome claim = claimTrigger(requestId, fingerprint, topic, command.actor());
             if (!claim.proceed()) {
                 return claim.result();
@@ -176,6 +182,7 @@ public class JobTriggerServiceImpl implements JobTriggerService {
     }
 
     private ClaimOutcome claimTrigger(String requestId, String fingerprint, String topic, String actor) {
+        ActionRequestStore.Entry prior = requestStore.find(requestId);
         boolean claimed;
         try {
             claimed = requestStore.claim(requestId, fingerprint, JOB_TRIGGER, actor, 1);
@@ -204,7 +211,58 @@ public class JobTriggerServiceImpl implements JobTriggerService {
             completeOrFail(requestId, topic, createdJobId);
             return new ClaimOutcome(false, new TriggerResult(createdJobId, topic, true));
         }
+        Job recovered = findTriggeredJob(requestId, fingerprint, topic, prior != null);
+        if (recovered != null) {
+            // The earlier attempt created the job but failed to record its marker (or the claim
+            // was reclaimed after going stale). Recover by lineage instead of creating a duplicate.
+            String createdJobId = recovered.getId();
+            completeOrFail(requestId, topic, createdJobId);
+            return new ClaimOutcome(false, new TriggerResult(createdJobId, topic, true));
+        }
         return new ClaimOutcome(true, null);
+    }
+
+    private Job findTriggeredJob(String requestId, String fingerprint, String topic,
+                                 boolean reclaimed) {
+        try {
+            Job direct = jobManager.getJob(topic,
+                    Map.of(KEY_TRIGGER_REQUEST_ID, requestId, KEY_TRIGGER_FINGERPRINT, fingerprint));
+            if (direct != null && matchesTrigger(direct, requestId, fingerprint)) {
+                return direct;
+            }
+        } catch (RuntimeException exception) {
+            LOG.debug("Trigger recovery template lookup failed for {}", requestId, exception);
+        }
+        if (!reclaimed) {
+            return null;
+        }
+        for (JobManager.QueryType type : List.of(JobManager.QueryType.ALL,
+                JobManager.QueryType.ACTIVE, JobManager.QueryType.QUEUED,
+                JobManager.QueryType.HISTORY, JobManager.QueryType.SUCCEEDED,
+                JobManager.QueryType.ERROR, JobManager.QueryType.STOPPED,
+                JobManager.QueryType.GIVEN_UP, JobManager.QueryType.DROPPED)) {
+            try {
+                java.util.Collection<Job> candidates = jobManager.findJobs(type, topic,
+                        RECOVERY_SCAN_LIMIT, (Map<String, Object>[]) null);
+                if (candidates == null) {
+                    continue;
+                }
+                for (Job candidate : candidates) {
+                    if (matchesTrigger(candidate, requestId, fingerprint)) {
+                        return candidate;
+                    }
+                }
+            } catch (RuntimeException exception) {
+                LOG.debug("Trigger recovery scan failed for {} in {}", requestId, type, exception);
+            }
+        }
+        return null;
+    }
+
+    private static boolean matchesTrigger(Job job, String requestId, String fingerprint) {
+        return job != null && job.getId() != null
+                && requestId.equals(String.valueOf(job.getProperty(KEY_TRIGGER_REQUEST_ID)))
+                && fingerprint.equals(String.valueOf(job.getProperty(KEY_TRIGGER_FINGERPRINT)));
     }
 
     private Job createTriggerJob(String topic, Map<String, Object> payload) {

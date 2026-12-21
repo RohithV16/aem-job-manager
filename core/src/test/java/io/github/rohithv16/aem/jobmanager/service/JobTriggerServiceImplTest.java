@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -692,6 +693,64 @@ class JobTriggerServiceImplTest {
         assertEquals(503, error.status());
         assertEquals("REQUEST_STORE_UNAVAILABLE", error.code());
         verify(requestStore).markIncomplete(requestId);
+    }
+
+    @Test
+    void aReclaimedIncompleteRequestRecoversTheCreatedJobByLineage() {
+        String requestId = "00000000-0000-4000-8000-00000000000a";
+        when(requestStore.find(requestId)).thenReturn(new ActionRequestStore.Entry(
+                ActionRequestStore.STATUS_INCOMPLETE, null, 1L, null));
+        // Capture the exact fingerprint passed to claim and expose it through the recovered job.
+        java.util.concurrent.atomic.AtomicReference<String> fingerprint =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(requestStore.claim(eq(requestId), anyString(), anyString(), anyString(), anyInt()))
+                .thenAnswer(invocation -> {
+                    fingerprint.set(invocation.getArgument(1));
+                    return true;
+                });
+        Job recovered = mock(Job.class);
+        when(recovered.getId()).thenReturn("recovered-job");
+        when(recovered.getProperty("ajm:triggerRequestId")).thenReturn(requestId);
+        when(recovered.getProperty("ajm:triggerFingerprint"))
+                .thenAnswer(invocation -> fingerprint.get());
+        when(jobManager.getJob(eq("com/acme/import"), any())).thenReturn(recovered);
+
+        JobTriggerService.TriggerResult result = service.trigger(command("com/acme/import",
+                Map.of(), List.of(), null, "r", requestId, unrestricted()));
+
+        assertEquals("recovered-job", result.jobId());
+        assertTrue(result.replayed());
+        verify(jobManager, never()).createJob(anyString());
+        verify(requestStore).complete(eq(requestId), any());
+    }
+
+    @Test
+    void aStaleReclaimFallsBackToScanningWhenTheTemplateLookupFails() {
+        String requestId = "00000000-0000-4000-8000-00000000000b";
+        when(requestStore.find(requestId)).thenReturn(new ActionRequestStore.Entry(
+                ActionRequestStore.STATUS_IN_PROGRESS, null, 1L, null));
+        java.util.concurrent.atomic.AtomicReference<String> fingerprint =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(requestStore.claim(eq(requestId), anyString(), anyString(), anyString(), anyInt()))
+                .thenAnswer(invocation -> {
+                    fingerprint.set(invocation.getArgument(1));
+                    return true;
+                });
+        Job recovered = mock(Job.class);
+        when(recovered.getId()).thenReturn("recovered-job");
+        when(recovered.getProperty("ajm:triggerRequestId")).thenReturn(requestId);
+        when(recovered.getProperty("ajm:triggerFingerprint"))
+                .thenAnswer(invocation -> fingerprint.get());
+        when(jobManager.getJob(anyString(), any())).thenThrow(new IllegalStateException("no filter"));
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any()))
+                .thenReturn(List.of(recovered));
+
+        JobTriggerService.TriggerResult result = service.trigger(command("com/acme/import",
+                Map.of(), List.of(), null, "r", requestId, unrestricted()));
+
+        assertEquals("recovered-job", result.jobId());
+        assertTrue(result.replayed());
+        verify(jobManager, never()).createJob(anyString());
     }
 
     @Test
