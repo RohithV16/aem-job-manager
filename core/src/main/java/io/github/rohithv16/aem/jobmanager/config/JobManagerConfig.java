@@ -111,13 +111,6 @@ public @interface JobManagerConfig {
     boolean readOnlyMode() default true;
 
     @AttributeDefinition(
-            name = "Allow break-glass elevation",
-            description = "Whether a time-boxed break-glass elevation can turn writes on while readOnlyMode is on.",
-            type = AttributeType.BOOLEAN
-    )
-    boolean allowElevation() default true;
-
-    @AttributeDefinition(
             name = "Elevation ticket pattern",
             description = "Optional regular expression the grant ticket must match (for example "
                     + "^(INC|CHG)-[0-9]+$). Empty disables the check."

@@ -228,10 +228,13 @@ reads are capped at 90 days per query. See
 
 ## Freeze procedure
 
-1. Set `readOnlyMode` to `true` in the OSGi config. For a hard freeze, also set `allowElevation` to
-   `false`; otherwise an administrator can still open a break-glass window (or continue an active
-   one). With `allowElevation` false, existing grants are ignored immediately.
-2. Confirm `/meta` returns `"readOnlyMode": true` and all write capabilities are `false`.
+1. Set `readOnlyMode` to `true` in the OSGi config and revoke any live elevation grants. An
+   administrator can otherwise still open a break-glass window (or continue an active one).
+   There is no separate elevation kill-switch: for a hard freeze, also make sure no console user
+   has administrator eligibility (remove console users from configured administrator groups, and
+   do not use the built-in `admin` user for the console).
+2. Confirm `/meta` returns `"readOnlyMode": true` and all write capabilities are `false` (with no
+   live grant).
 3. Viewers and operators can still inspect jobs; administrators can still read the audit trail.
 4. Revert after the freeze; no restart is required.
 

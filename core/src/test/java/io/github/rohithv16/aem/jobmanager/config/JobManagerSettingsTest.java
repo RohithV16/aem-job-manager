@@ -192,7 +192,6 @@ class JobManagerSettingsTest {
         assertEquals(3, settings.minReasonLength());
         assertFalse(settings.auditReadOperations());
         assertTrue(settings.auditExports());
-        assertTrue(settings.allowElevation());
         assertEquals(120, settings.maxElevationMinutes());
         assertEquals(null, settings.elevationTicketPattern());
         assertEquals("", settings.elevationTicketPatternRaw());
@@ -338,15 +337,13 @@ class JobManagerSettingsTest {
                 "allowRerun", Boolean.TRUE,
                 "auditReadOperations", Boolean.TRUE,
                 "enableDynamicDiscovery", Boolean.FALSE,
-                "relayEnabled", Boolean.TRUE,
-                "allowElevation", Boolean.FALSE));
+                "relayEnabled", Boolean.TRUE));
 
         assertFalse(settings.readOnlyMode());
         assertTrue(settings.allowRerun());
         assertTrue(settings.auditReadOperations());
         assertFalse(settings.dynamicDiscovery());
         assertTrue(settings.relayEnabled());
-        assertFalse(settings.allowElevation());
     }
 
     @Test

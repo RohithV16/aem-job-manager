@@ -57,11 +57,10 @@ function Menu({ label, ariaLabel, icon, children, className }: Readonly<{
   );
 }
 
-/** Elevation is offered only to an administrator who actually has elevation access. */
+/** Elevation is offered to an administrator who is not impersonating. */
 export function canOfferEnableWrites(meta: Meta): boolean {
   return !meta.capabilities.writable
     && meta.capabilities.role === 'admin'
-    && Boolean(meta.elevation?.allowElevation)
     && !meta.impersonation?.impersonating;
 }
 

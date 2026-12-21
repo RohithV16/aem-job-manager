@@ -56,7 +56,6 @@ class ExplainModelAemContextTest {
     @BeforeEach
     void setUp() {
         settings = mock(JobManagerSettings.class);
-        when(settings.allowElevation()).thenReturn(true);
         when(settings.readOnlyMode()).thenReturn(true);
 
         roleResolver = mock(RoleResolver.class);
@@ -250,15 +249,16 @@ class ExplainModelAemContextTest {
         Map<String, Object> body = (Map<String, Object>) model.getData().get("context");
         assertEquals("author", body.get("tier"));
         assertEquals(Boolean.TRUE, body.get("readOnlyMode"));
-        assertEquals(Boolean.TRUE, body.get("allowElevation"));
+        assertFalse(body.containsKey("allowElevation"),
+                "the removed global elevation switch is no longer reported");
         assertEquals(Boolean.TRUE, body.get("elevationActive"),
                 "a live grant is what lifts read-only mode, and the answer must show it");
         assertEquals(Boolean.FALSE, body.get("impersonating"));
     }
 
     @Test
-    void anElevationThatIsConfiguredOffIsNotReportedAsActive() {
-        when(settings.allowElevation()).thenReturn(false);
+    void aNonAdministratorsGrantIsNotReportedAsActive() {
+        when(console.capabilities(any())).thenReturn(operator());
         when(elevation.active(any())).thenReturn(new ElevationService.State("grant-1", "admin", "incident",
                 null, java.time.Instant.now(), java.time.Instant.now().plusSeconds(600)));
 
@@ -267,7 +267,7 @@ class ExplainModelAemContextTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> body = (Map<String, Object>) model.getData().get("context");
         assertEquals(Boolean.FALSE, body.get("elevationActive"),
-                "a config-level lock makes elevation impossible, whatever the record says");
+                "elevation belongs to administrators; a lower role cannot be elevated");
     }
 
     /**

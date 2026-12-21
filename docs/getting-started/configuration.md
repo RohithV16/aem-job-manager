@@ -74,8 +74,7 @@ key. A missing `allowOotbOperations` logs INFO and keeps the `false` default.
 
 | Key | Default | What it does / when to change |
 | --- | --- | --- |
-| `readOnlyMode` | `true` | Disables every write action regardless of role. Leave on except during an approved change window; prefer per-user elevation. Turn back on for change freezes (no restart needed). |
-| `allowElevation` | `true` | Whether an administrator can open a time-boxed break-glass write window while `readOnlyMode` is on. `false` makes read-only a hard lock (`403 ELEVATION_DISABLED`). |
+| `readOnlyMode` | `true` | Disables every write action regardless of role. Leave on except during an approved change window; administrators can still open a time-boxed, per-user break-glass window. Turn back on for change freezes (no restart needed); for a hard freeze, also remove administrator eligibility and revoke live grants. |
 | `elevationTicketPattern` | `""` | Optional regex an elevation ticket must match (for example `^(INC\|CHG)-[0-9]+$`). Empty disables the check. An invalid regex fails closed. |
 | `allowOotbOperations` | `false` | When false, stop/retry/remove/requeue are restricted to custom topics (`topicPrefixes` or `topicMappings`). Set true only if support explicitly owns Adobe platform jobs. |
 | `allowRerun` | `false` | When false, requeueing a `SUCCEEDED` job is refused with `RERUN_NOT_ALLOWED`. |

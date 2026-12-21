@@ -73,7 +73,7 @@ export async function mockGrantElevation(): Promise<{ changed: boolean; elevatio
   return {
     changed: true,
     elevation: {
-      allowElevation: true, maxMinutes: 120, active: true, userId: user.id,
+      maxMinutes: 120, active: true, userId: user.id,
       reason: 'e2e grant', ticket: null, expiresAt: new Date(Date.now() + 120 * 60_000).toISOString(),
     },
     capabilities: variantCapabilities(),
@@ -199,7 +199,7 @@ export async function mockMeta(): Promise<Meta> {
     },
     features: { stop: true, retry: true, remove: true, requeue: true, audit: true, quarantine: true },
     readOnlyMode: variantCapabilities().readOnlyMode,
-    elevation: { allowElevation: true, maxMinutes: 120, active: elevationGranted,
+    elevation: { maxMinutes: 120, active: elevationGranted,
       userId: elevationGranted ? variantUser().id : null,
       reason: null, ticket: null,
       expiresAt: elevationGranted ? new Date(Date.now() + 120 * 60_000).toISOString() : null },

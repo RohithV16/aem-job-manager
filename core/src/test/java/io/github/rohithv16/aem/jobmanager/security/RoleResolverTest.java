@@ -53,7 +53,6 @@ class RoleResolverTest {
         when(settings.allowRemove()).thenReturn(true);
         when(settings.allowRequeue()).thenReturn(true);
         when(settings.readOnlyMode()).thenReturn(false);
-        when(settings.allowElevation()).thenReturn(true);
 
         elevation = mock(ElevationService.class);
         factory = mock(ResourceResolverFactory.class);

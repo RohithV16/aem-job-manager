@@ -1,8 +1,15 @@
 # Changelog
 
 ## Unreleased
+### Removed — global elevation switch (`allowElevation`)
 
-_No unreleased changes yet._
+- Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
+  eligibility is group-driven: any resolved administrator (`admin` or a member of a configured
+  administrator group) may enable time-boxed writes for their own session, and any grant holder may
+  cancel their own grant; an administrator may still revoke another user's grant. Existing configs
+  that still set `allowElevation` have the key ignored. `/meta`, `/explain` and the attestation
+  config hash no longer report it; for a hard freeze, remove administrator eligibility and revoke
+  live grants.
 
 ## 1.1.2 — 2026-12-20
 ### Removed — metrics, health checks, instance registration and manual audit purge

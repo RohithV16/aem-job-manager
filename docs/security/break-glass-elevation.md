@@ -32,14 +32,15 @@ enabling writes for an incident never enables writes for every operator.
 | Action | Endpoint | Who |
 | --- | --- | --- |
 | Enable writes for yourself | `POST …/api/elevation` with `{reason, ticket, minutes}` (`ticket` optional; `minutes` defaults to `30`) | Administrator |
-| Disable your own grant early | `DELETE …/api/elevation` | Administrator |
+| Disable your own grant early | `DELETE …/api/elevation` | Grant holder (any role) |
 | Disable another user's grant | `DELETE …/api/elevation?user=<id>` | Administrator |
 
-Both `POST` and `DELETE` require the administrator role; `DELETE` defaults to the caller's own
-grant and accepts `?user=<id>` to end another user's. Elevation is the one write path allowed
-**while read-only mode is on**, so these endpoints are gated by role, CSRF, the write tier and
-`allowElevation`, not by `writable`. `allowElevation=false` is a hard ceiling: the endpoints answer
-`403 ELEVATION_DISABLED` and `capabilities.writable` stays false.
+`POST` requires the administrator role (the built-in `admin` user or a member of a configured
+administrator group). `DELETE` defaults to the caller's own grant, so a grant holder can always end
+their own window; `?user=<id>` for another user requires an administrator. Elevation is the one
+write path allowed **while read-only mode is on**, so these endpoints are gated by role, CSRF and
+the write tier, not by `writable`. There is no separate global elevation switch: eligibility is the
+administrator role alone.
 
 ## The record
 
@@ -109,8 +110,8 @@ There is no separate `ELEVATION_REVOKE` audit action: the revoke row is `ELEVATI
 
 | Symptom | Cause |
 | --- | --- |
-| `403 ELEVATION_DISABLED` | `allowElevation=false` |
-| `403` "Enabling writes requires the administrator role" | Caller lacks the administrator role (`admin` or a configured admin group) |
+| `403` FORBIDDEN "Enabling writes requires the administrator role" | Caller lacks the administrator role (`admin` or a configured admin group) |
+| `403` FORBIDDEN on `DELETE ?user=<id>` | A non-administrator tried to revoke another user's grant |
 | `503 ELEVATION_UNAVAILABLE` | The record could not be written — writes stay disabled (fail closed) |
 | Writes still refused after a grant | The action needs a higher role, is disabled in config, or is outside topic scope — check `blockedReasons` |
 | Another operator is not elevated | The grant belongs to the user who requested it; grants are not shared |

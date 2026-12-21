@@ -18,8 +18,8 @@ import java.util.List;
  * {@link #BASE_PATH}, and every read verifies the id stored on the record against the id it was
  * asked about, so a grant for one person can never elevate another.</p>
  *
- * <p>The config remains the ceiling: elevation is only possible when {@code allowElevation} is on,
- * and it never overrides a config-level lock.</p>
+ * <p>Eligibility is role-based: any resolved administrator can elevate their own session, while
+ * the ceiling on the window is fixed by configuration rather than a separate global switch.</p>
  */
 public interface ElevationService {
 

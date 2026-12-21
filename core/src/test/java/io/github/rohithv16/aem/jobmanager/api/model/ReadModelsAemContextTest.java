@@ -354,6 +354,8 @@ class ReadModelsAemContextTest {
         Map<String, Object> elevation = (Map<String, Object>) model.getData().get("elevation");
         assertEquals(Boolean.FALSE, elevation.get("active"));
         assertEquals(120, elevation.get("maxMinutes"));
+        assertFalse(elevation.containsKey("allowElevation"),
+                "the removed global elevation switch is no longer reported");
         assertTrue(elevation.containsKey("ticketPattern"),
                 "the dialog needs the rule to hint at a valid ticket");
         assertNull(elevation.get("ticketPattern"), "no pattern means no client-side rule");

@@ -32,8 +32,10 @@ import java.util.Map;
  * resource type.
  *
  * <p>This is the one write endpoint that must work <em>while read-only mode is on</em>, because
- * turning read-only mode off is exactly what it replaces. It is therefore gated by role, CSRF and
- * {@code allowElevation}, and it is audited before and after like every other write.</p>
+ * turning read-only mode off is exactly what it replaces. It is therefore gated by role and CSRF,
+ * and it is audited before and after like every other write. Any resolved administrator — the
+ * built-in {@code admin} or a member of a configured administrator group — may enable their own
+ * time-boxed writes and cancel their own grant.</p>
  *
  * <p>Grant and revoke are registered as <em>one</em> component on the {@code elevation} resource type
  * with one {@code @SlingServletResourceTypes} method entry per verb: one class per resource type is
@@ -73,10 +75,6 @@ public class ElevationServlet extends ApiServlet {
             if (!ApiSupport.isAdmin(capabilities)) {
                 // Only an administrator may change the write mode of a production console.
                 throw ApiException.forbidden("Enabling writes requires the administrator role.");
-            }
-            if (!settings(context).allowElevation()) {
-                throw new ApiException(403, "ELEVATION_DISABLED",
-                        "Break-glass elevation is disabled in the AEM Job Manager configuration.");
             }
             RequestGuard.requirePost(request);
             Map<String, Object> payload = ApiSupport.readPayload(request);
@@ -204,8 +202,6 @@ public class ElevationServlet extends ApiServlet {
             if (!target.equals(actor) && !ApiSupport.isAdmin(capabilities)) {
                 throw ApiException.forbidden("Only an administrator may revoke another user's elevation.");
             }
-            // Revoking an existing grant must stay possible even after break-glass elevation has
-            // been disabled in configuration; only granting requires allowElevation.
             RequestGuard.requireWrite(request);
             boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "INTENT",
