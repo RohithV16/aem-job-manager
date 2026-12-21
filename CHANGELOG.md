@@ -365,6 +365,12 @@
   built-in `admin` user is always an administrator, instead of claiming the removed
   `aem-job-manager-*` groups are defaults (`#102`).
 
+### Fixed — trigger idempotency recovery
+
+- Trigger now stamps each created job with `ajm:triggerRequestId` and `ajm:triggerFingerprint`.
+  When the applied marker or result write fails after job creation, retrying with the same
+  `requestId` recovers that job from the job lineage instead of creating a duplicate (`#101`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

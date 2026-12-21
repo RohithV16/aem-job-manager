@@ -873,8 +873,10 @@ keys are audit/relay metadata; **parameter values are never written to the audit
 relay**. `503 JOB_CREATE_FAILED` / `503 AUDIT_UNAVAILABLE` leave nothing created; a repeated `requestId`
 with the same payload replays the created job instead of creating a second one (`requestId`
 reused with a different payload is `409 REQUEST_ID_REUSED`; an identical in-flight request is
-`409 REQUEST_IN_PROGRESS`; request-store failures are `503 REQUEST_STORE_UNAVAILABLE`). Replays do
-not notify the relay again. Unknown/out-of-catalog topics are `400 UNKNOWN_TOPIC`. The response is
+`409 REQUEST_IN_PROGRESS`; request-store failures are `503 REQUEST_STORE_UNAVAILABLE`). A retry
+after the job was created but its applied marker or result could not be stored recovers that job
+from its `ajm:triggerRequestId` / `ajm:triggerFingerprint` lineage instead of creating a duplicate.
+Replays do not notify the relay again. Unknown/out-of-catalog topics are `400 UNKNOWN_TOPIC`. The response is
 `{"jobId","topic","replayed","message"}`.
 
 ## `GET …/api/queue.model.json` and `…/api/queue.csv`
