@@ -129,10 +129,15 @@ public class ElevationServlet extends ApiServlet {
                     ACTION_ELEVATION, null, null, "OK",
                     "Write mode enabled for " + actor + " until " + state.expiresAt() + ".", started, metadata));
             if (relay != null) {
+                long grantedMinutes = state.grantedAt() != null && state.expiresAt() != null
+                        ? Math.max(0L, java.time.Duration.between(state.grantedAt(), state.expiresAt())
+                        .toMinutes())
+                        : minutes;
                 relay.afterOperation(new ChatOpsRelay.OperationParameters(ACTION_ELEVATION,
                         actor, capabilities.role(), reason,
-                        "Write mode enabled for " + actor + " for " + minutes + " minutes, until "
-                                + state.expiresAt() + ".", List.of(), ApiSupport.consoleUrl(context),
+                        "Write mode enabled for " + actor + " for " + grantedMinutes
+                                + " minutes, until " + state.expiresAt() + ".", List.of(),
+                        ApiSupport.consoleUrl(context),
                         io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request)));
             }
             noStore(response);

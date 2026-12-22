@@ -246,6 +246,11 @@
   serialized size rather than the display-truncated `format(...)` text, so nested payloads cannot
   bypass the 32 KiB property cap (`#111`).
 
+### Fixed — elevation notification reports the clamped window
+
+- `ElevationServlet`'s relay notification now derives the granted minutes from the returned
+  state's `grantedAt`/`expiresAt` instead of echoing the unclamped requested `minutes` (`#189`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

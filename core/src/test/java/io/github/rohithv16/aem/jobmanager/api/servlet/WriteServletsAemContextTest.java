@@ -565,6 +565,23 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void theGrantNotificationReportsTheClampedGrantedMinutes() throws Exception {
+        Instant now = Instant.now();
+        when(elevation.grant(any(), any(), any(), any(Integer.class).intValue()))
+                .thenReturn(new ElevationService.State("18", "admin", "incident", "INC-1",
+                        now, now.plusSeconds(120 * 60)));
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\",\"minutes\":999}", Map.of("CSRF-Token", "token"));
+
+        assertEquals(200, response.getStatus());
+        verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
+                parameters.summary().contains("for 120 minutes")
+                        && !parameters.summary().contains("999")));
+    }
+
+    @Test
     void aGrantRefusesToRunWhenTheIntentCannotBeAudited() throws Exception {
         auditAccepted = false;
         ElevationServlet servlet = inject(new ElevationServlet());
