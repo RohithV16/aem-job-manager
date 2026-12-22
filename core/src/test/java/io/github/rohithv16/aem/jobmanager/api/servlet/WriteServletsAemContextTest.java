@@ -638,6 +638,18 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void aRevokeFailureIs503NotChangedFalse() throws Exception {
+        when(elevation.revoke("admin")).thenThrow(new IllegalStateException("store down"));
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "DELETE", Map.of(), null, null,
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("ELEVATION_UNAVAILABLE", errorCode(response));
+    }
+
+    @Test
     void aRevokeRefusesToRunWhenTheIntentCannotBeAudited() throws Exception {
         auditAccepted = false;
         ElevationServlet servlet = inject(new ElevationServlet());

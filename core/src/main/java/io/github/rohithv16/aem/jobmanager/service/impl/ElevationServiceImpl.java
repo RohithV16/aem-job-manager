@@ -217,7 +217,7 @@ public class ElevationServiceImpl implements ElevationService {
         }
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return false;
+            throw new IllegalStateException("No service resolver for the elevation record.");
         }
         try {
             synchronized (cacheLockFor(userId)) {
@@ -232,7 +232,7 @@ public class ElevationServiceImpl implements ElevationService {
                 }
                 ModifiableValueMap values = node.adaptTo(ModifiableValueMap.class);
                 if (values == null) {
-                    return false;
+                    throw new IllegalStateException("The elevation record is not modifiable.");
                 }
                 // Marked rather than wiped: the record is the evidence that a window existed, and
                 // the nightly retention task clears it later. The revoking principal is named in the
@@ -245,7 +245,7 @@ public class ElevationServiceImpl implements ElevationService {
         } catch (PersistenceException exception) {
             resolver.revert();
             LOG.warn("Unable to revoke the elevation for {}", userId, exception);
-            return false;
+            throw new IllegalStateException("Unable to revoke the elevation.", exception);
         } finally {
             resolver.close();
         }

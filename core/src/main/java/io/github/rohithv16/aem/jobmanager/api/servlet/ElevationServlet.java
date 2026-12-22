@@ -168,6 +168,15 @@ public class ElevationServlet extends ApiServlet {
         }
     }
 
+    private boolean revoke(String target) {
+        try {
+            return elevation.revoke(target);
+        } catch (IllegalStateException exception) {
+            throw new ApiException(503, "ELEVATION_UNAVAILABLE",
+                    "The elevation could not be revoked, so writes remain as they were.");
+        }
+    }
+
     private static String text(Object value) {
         return value == null ? "" : value.toString();
     }
@@ -226,7 +235,7 @@ public class ElevationServlet extends ApiServlet {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so write mode was not disabled.");
             }
-            boolean revoked = elevation.revoke(target);
+            boolean revoked = revoke(target);
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "OK",
                     revoked ? "Write mode disabled early for " + target + " by " + actor + "."

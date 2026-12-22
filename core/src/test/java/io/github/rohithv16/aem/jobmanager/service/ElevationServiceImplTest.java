@@ -108,7 +108,8 @@ class ElevationServiceImplTest {
         assertFalse(service.clearLapsed(new ElevationService.State("grant-1", "alice", "r", null,
                 Instant.now().minusSeconds(60), Instant.now().minusSeconds(10))));
         assertEquals(0, service.clearRevoked());
-        assertFalse(service.revoke("alice"));
+        assertThrows(IllegalStateException.class, () -> service.revoke("alice"),
+                "a store outage is an error, not 'nothing to revoke'");
     }
 
     @Test
@@ -382,13 +383,14 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void aRevocationThatCannotBeCommittedIsReportedAsNotRevoked() throws Exception {
+    void aRevocationThatCannotBeCommittedFailsLoudly() throws Exception {
         store();
         storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), null);
         doThrow(new PersistenceException("locked")).when(resolver).commit();
 
-        assertFalse(service.revoke("alice"));
+        assertThrows(IllegalStateException.class, () -> service.revoke("alice"),
+                "a failed revoke must not look like nothing was revoked");
         verify(resolver).revert();
     }
 

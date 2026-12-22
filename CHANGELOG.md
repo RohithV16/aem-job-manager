@@ -38,6 +38,12 @@
   without a match; requeue returns `ERROR` without creating a clone instead of silently creating a
   duplicate beyond the old 25-job window (`#127`).
 
+### Fixed — elevation DELETE reports revocation failures
+
+- `ElevationService.revoke` now throws on resolver/write/modifiability failures instead of
+  returning false, and `DELETE …/api/elevation` maps that to `503 ELEVATION_UNAVAILABLE` rather than
+  reporting `changed: false` (`#124`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

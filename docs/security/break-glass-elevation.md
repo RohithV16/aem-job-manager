@@ -108,7 +108,7 @@ is cleared on the next nightly retention run and is not reported as an `EXPIRED`
 | Code | When |
 | --- | --- |
 | `ELEVATION` / `INTENT` | Before a grant or early revoke; a grant carries requested `minutes` and, when supplied, `ticket` in metadata |
-| `ELEVATION` / `OK` | After the grant record is written (naming expiry) or after an early revoke (naming target user) |
+| `ELEVATION` / `OK` | After the grant record is written (naming expiry) or after an early revoke (naming target user); a revoke that fails to write returns `503 ELEVATION_UNAVAILABLE` instead of `changed: false` |
 | `ELEVATION` / `EXPIRED` | The nightly retention task recorded one row per lapsed holder, then cleared the audited record |
 
 There is no separate `ELEVATION_REVOKE` audit action: the revoke row is `ELEVATION` with outcome
