@@ -155,12 +155,9 @@ public class QueueHealthServiceImpl implements QueueHealthService {
         }
         long age = Math.max(0L, now - cachedAt);
         boolean stale = age > staleAfter;
-        if (!stale) {
-            return current;
-        }
         return new Board(current.generatedAt(), current.sloState(), current.sloMs(),
                 current.sampleLimitPerTopic(), current.truncated(), current.queues(),
-                current.notes(), true, age, staleAfter, current.sampleDurationMs());
+                current.notes(), stale, age, staleAfter, current.sampleDurationMs());
     }
 
     private long staleAfterMs() {

@@ -132,6 +132,21 @@ class QueueHealthServiceTest {
     }
 
     @Test
+    void aCachedBoardReportsTheAgeSinceItWasSampled() {
+        when(statistics.getNumberOfQueuedJobs()).thenReturn(0L);
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of());
+        ((QueueHealthServiceImpl) service).sample();
+        assertEquals(0L, service.board().ageMs());
+        clock.addAndGet(30_000L);
+
+        QueueHealthService.Board cached = service.board();
+
+        assertEquals(30_000L, cached.ageMs(),
+                "a fresh cached sample must report its age, not a permanent 0");
+        assertFalse(cached.stale());
+    }
+
+    @Test
     void aWaitingJobPastTheTargetIsABreachWithARealWait() {
         when(statistics.getNumberOfQueuedJobs()).thenReturn(3L);
         when(statistics.getNumberOfActiveJobs()).thenReturn(0L);

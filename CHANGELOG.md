@@ -274,6 +274,12 @@
   queue whose row is being built, so a shared topic no longer pulls another queue's waits into the
   first queue's SLO sample (`#207`).
 
+### Fixed — cached queue board reports its real age
+
+- `QueueHealthServiceImpl.board()` now rebuilds the returned board with `now - cachedAt` as
+  `ageMs` even while the cached sample is still fresh, instead of returning the sampled board's
+  hardcoded `0` age (`#98`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
