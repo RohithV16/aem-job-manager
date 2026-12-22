@@ -967,7 +967,10 @@ including `400`/`401`/`403`/`500` — carries the id in `X-AJM-Request-Id`. The 
 the request MDC (`ajmRequestId`, `ajmOperation`, with actor/outcome/duration/tier/instance stamped at
 completion), to audit metadata, and to one JSON access-log line (`msg=api.request`, logged at
 DEBUG) on `io.github.rohithv16.aem.jobmanager.access` with `requestId`, `actor`, `operation`, `outcome`,
-`status`, `durationMs`, `tier`, `instanceId` and `path`. The filter clears the MDC in `finally`.
+`status`, `durationMs`, `tier`, `instanceId` and `path`. The `operation` label is a fixed allowlist
+(`meta`, `health`, `stats`, `audit`, `list`, `detail`, `explain`, `action`, `elevation`, `quarantine`,
+`queue`, `diagnostics`, `attestation`, `views`, `trigger`, `export`, `other`); an unrecognized path
+segment maps to `other` rather than echoing arbitrary input. The filter clears the MDC in `finally`.
 `ApiServlet.service` and `ApiSupport.requireView` keep idempotent
 `begin` calls as fallbacks for direct (non-filter) dispatches, so no request gets a second header or
 line. A caller that sends an unsafe `X-AJM-Request-Id` gets a fresh UUID instead.

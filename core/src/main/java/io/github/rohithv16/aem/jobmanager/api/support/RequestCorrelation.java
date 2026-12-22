@@ -49,8 +49,9 @@ public final class RequestCorrelation {
     private static final String OTHER = "other";
     /** Fixed endpoint operation allowlist for the access log's operation label. */
     private static final Set<String> OPERATIONS = Set.of(
-            "meta", "health", "stats", "audit", "list", "detail", "action", "elevation",
-            "quarantine", "queue", "diagnostics", EXPORT, OTHER);
+            "meta", "health", "stats", "audit", "list", "detail", "explain", "action",
+            "elevation", "quarantine", "queue", "diagnostics", "attestation", "views",
+            "trigger", EXPORT, OTHER);
 
     static final String MDC_REQUEST_ID = "ajmRequestId";
     static final String MDC_ACTOR = "ajmActor";

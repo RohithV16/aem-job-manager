@@ -85,6 +85,14 @@ class RequestCorrelationTest {
         assertEquals("other", RequestCorrelation.operation(
                 "/apps/aem-job-manager/content/dashboard/jcr:content/api/../../etc"));
         assertEquals("other", RequestCorrelation.operation(null));
+        assertEquals("explain", RequestCorrelation.operation(
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/explain.model.json"));
+        assertEquals("attestation", RequestCorrelation.operation(
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/attestation.model.json"));
+        assertEquals("views", RequestCorrelation.operation(
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/views.json"));
+        assertEquals("trigger", RequestCorrelation.operation(
+                "/apps/aem-job-manager/content/dashboard/jcr:content/api/trigger.json"));
     }
 
     @Test
