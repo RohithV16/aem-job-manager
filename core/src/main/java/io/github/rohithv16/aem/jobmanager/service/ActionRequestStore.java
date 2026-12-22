@@ -93,8 +93,9 @@ public interface ActionRequestStore {
      * the instance. Records exist to replay a retry of the same request id; once that window has
      * passed they are dead weight.
      *
-     * @return the number of records removed; a failure is logged and reported as partial work, never
-     *         as a reason to skip the write path
+     * @return the number of records removed
+     * @throws IllegalStateException when the store is unavailable, a delete or the commit fails;
+     *         the caller records the retention outcome as an error
      */
     int purgeOlderThan(long maxAgeMillis);
 }

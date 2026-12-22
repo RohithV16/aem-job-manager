@@ -323,7 +323,10 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
     public int purgeOlderThan(long maxAgeMillis) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return 0;
+            // Fail loud so the nightly retention run records RETENTION / ERROR instead of
+            // mistaking an unavailable store for "nothing to remove".
+            LOG.warn("Unable to purge old action request records: the store resolver is unavailable");
+            throw new IllegalStateException("The action request store is unavailable.");
         }
         try {
             long cutoff = System.currentTimeMillis() - Math.max(60_000L, maxAgeMillis);
@@ -367,7 +370,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
         } catch (Exception exception) {
             resolver.revert();
             LOG.warn("Unable to purge old action request records", exception);
-            return 0;
+            throw new IllegalStateException("Unable to purge old action request records.", exception);
         } finally {
             resolver.close();
         }

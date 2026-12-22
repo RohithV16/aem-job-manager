@@ -213,6 +213,66 @@ class AuditJobsAndSinkTest {
     }
 
     @Test
+    void aRequestRetentionFailureIsAuditedAsRetentionError() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(elevation.lapsed()).thenReturn(List.of());
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(audit.append(any())).thenReturn(true);
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
+        when(requests.purgeOlderThan(anyLong()))
+                .thenThrow(new IllegalStateException("request store down"));
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "settings", settings);
+
+        run(task);
+
+        org.mockito.ArgumentCaptor<AuditEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(audit, times(3)).append(captor.capture());
+        AuditEvent event = captor.getAllValues().get(2);
+        assertEquals("RETENTION", event.action());
+        assertEquals("ERROR", event.outcome());
+        assertTrue(event.message().contains("Idempotency retention failed"));
+        assertEquals("24", event.metadata().get("requestRetentionHours"));
+    }
+
+    @Test
+    void unreadableRequestRetentionSettingsAreAuditedAsRetentionError() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        when(elevation.lapsed()).thenReturn(List.of());
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenThrow(new IllegalStateException("config bad"));
+        when(audit.append(any())).thenReturn(true);
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "settings", settings);
+
+        run(task);
+
+        org.mockito.ArgumentCaptor<AuditEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(audit, times(3)).append(captor.capture());
+        AuditEvent event = captor.getAllValues().get(2);
+        assertEquals("RETENTION", event.action());
+        assertEquals("ERROR", event.outcome());
+        assertTrue(event.message().contains("settings could not be read"));
+        assertEquals("-1", event.metadata().get("requestRetentionHours"));
+    }
+
+    @Test
     void retentionExpiresLapsedElevationsAndAuditsOneRowPerHolder() throws Exception {
         AuditRetentionJobExecutor task = task();
         AuditService audit = mock(AuditService.class);

@@ -101,7 +101,8 @@ Sling JobManager scheduled job (`AuditRetentionScheduler`, cron `0 30 3 * * ?`) 
   `90`, minimum `7` — lower values clamp to `7`) is customer configuration.
 - Also deletes console idempotency request records older than `requestRetentionHours` (fixed `24`)
   and calls `ElevationService.lapsed()` in the same run. Request cleanup is recorded separately as
-  `RETENTION`; each lapsed holder gets one `ELEVATION` / `EXPIRED` row, and only an audited record is
+  `RETENTION` (`OK` when records are removed, `ERROR` when the settings cannot be read or the
+  store sweep fails); each lapsed holder gets one `ELEVATION` / `EXPIRED` row, and only an audited record is
   then cleared with `clearLapsed(state)` so a failed audit leaves it for the next run (active
   elevations are untouched, revoked records are cleared by `clearRevoked()` without an `EXPIRED`
   row). The three sweeps are isolated: a failure in audit, request cleanup or elevation expiry never

@@ -19,6 +19,12 @@
 - `AuditServiceImpl.append` now refreshes and retries once when a concurrent writer created the
   same day bucket first, instead of reverting and dropping the audit record (`#184`).
 
+### Fixed — request-retention failures recorded as RETENTION ERROR
+
+- `ActionRequestStore.purgeOlderThan` now throws when the resolver, a delete or the commit fails
+  instead of swallowing the failure and returning 0, and the nightly executor records a
+  `RETENTION` / `ERROR` row when the sweep fails or `requestRetentionHours` cannot be read (`#105`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

@@ -140,7 +140,7 @@ K bucket(s) failed`. A bucket Oak refuses to delete is counted in `K`; the rest 
 run independently deletes console idempotency records older than `requestRetentionHours` (fixed 24)
 and calls `ElevationService.lapsed()` to read lapsed elevation records, audits one `ELEVATION` /
 `EXPIRED` row per lapsed holder, and clears each record with `clearLapsed(state)` only after its
-row is stored (revoked records are cleared by `clearRevoked()` without an `EXPIRED` row). Request cleanup records its own `RETENTION` outcome;
+row is stored (revoked records are cleared by `clearRevoked()` without an `EXPIRED` row). Request cleanup records its own `RETENTION` outcome, including `ERROR` when the retention setting cannot be read or the store sweep fails;
 a failure in any sweep never skips the others. There is no manual purge endpoint, console control or
 relay path: the Audit and Admin views only display the configured retention window. Tamper evidence
 is the external NDJSON copy, not the JCR store.

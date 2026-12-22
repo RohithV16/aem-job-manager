@@ -95,6 +95,8 @@ public class AuditRetentionJobExecutor implements JobExecutor {
             requestHours = settings.requestRetentionHours();
         } catch (RuntimeException exception) {
             LOG.warn("Request retention skipped: settings could not be read", exception);
+            auditRequestOutcome("ERROR", "Idempotency retention skipped: settings could not be read",
+                    -1, 0, System.currentTimeMillis());
             return;
         }
         long started = System.currentTimeMillis();
