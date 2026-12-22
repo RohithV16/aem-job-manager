@@ -223,6 +223,12 @@
   pressed when loaded from a saved/URL filter, counts them in the status summary, and clears them
   together with `states` from **All states** (`#195`).
 
+### Fixed — job detail notice shows alongside Trigger similar
+
+- `JobDetailPage` now bases the action bar's `hasActions` on `actions.length > 0` only, so the
+  read-only/no-actions notice renders even when `onTriggerSimilar` supplies the separate Trigger
+  new job button (`#93`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
