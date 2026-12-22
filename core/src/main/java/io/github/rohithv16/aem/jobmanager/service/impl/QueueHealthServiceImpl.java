@@ -238,16 +238,27 @@ public class QueueHealthServiceImpl implements QueueHealthService {
             if (topic == null || topic.isBlank()) {
                 continue;
             }
-            if ("*".equals(topic.trim())) {
-                // Sling's default queue subscribes with "*"; there is no topic to query.
+            String trimmed = topic.trim();
+            if (isWildcardTopic(trimmed)) {
+                // Sling queue topics accept "*", a trailing "*" (subpackages) or a trailing "."
+                // (package). findJobs compares topics literally, so query all topics instead and
+                // let the queue-name filter keep only this queue's jobs.
                 facts.allTopics = true;
-                facts.topics.add("*");
+                if (facts.topics.size() < TOPICS_PER_QUEUE) {
+                    facts.topics.add("*".equals(trimmed) ? "*" : trimmed);
+                } else {
+                    facts.topicsTruncated = true;
+                }
             } else if (facts.topics.size() < TOPICS_PER_QUEUE) {
                 facts.topics.add(topic);
             } else {
                 facts.topicsTruncated = true;
             }
         }
+    }
+
+    private static boolean isWildcardTopic(String topic) {
+        return "*".equals(topic) || topic.endsWith("*") || topic.endsWith(".");
     }
 
     private static Rates rates(QueueState state, QueueFacts facts, long now) {

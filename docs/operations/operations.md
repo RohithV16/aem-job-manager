@@ -100,6 +100,10 @@ sample per cache window (50 waiting jobs per topic, 16 topics per queue). The bo
 `ageMs`, `staleAfterMs` and `sampleDurationMs`; a failed sample records an `UNKNOWN`, `stale:true`
 board that is reused until the cache window passes, and the health row is UNKNOWN.
 
+Queue topics configured with Sling wildcards (`*`, a trailing `*` such as `com/acme/*`, or a trailing
+`.` package matcher) are never passed to `JobManager.findJobs` literally: the board samples all topics
+with a null topic and keeps only jobs whose queue name matches, just like the default `*` queue.
+
 `queueWaitSloMs` is fixed at 300000 ms (5 min) in `JobManagerSettings` and floored at 1000 ms. It is
 the target for **created → processing start, per queue**, over jobs waiting at sample time: wait so
 far for queued jobs and served wait for active jobs. The board reports `PASS`, `BREACH`, `NO_DATA`

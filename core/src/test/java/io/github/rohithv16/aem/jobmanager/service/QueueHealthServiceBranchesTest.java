@@ -117,6 +117,30 @@ class QueueHealthServiceBranchesTest {
     }
 
     @Test
+    void aWildcardTopicIsSampledAsAllTopicsInsteadOfQueriedLiterally() {
+        QueueConfiguration configuration = mock(QueueConfiguration.class);
+        when(configuration.getTopics()).thenReturn(new String[] { "com/acme/*" });
+        when(configuration.getMaxParallel()).thenReturn(2);
+        when(queue.getConfiguration()).thenReturn(configuration);
+        when(queue.getName()).thenReturn("wildcard");
+        when(statistics.getNumberOfQueuedJobs()).thenReturn(1L);
+        Job mine = waiting(7_000L);
+        when(mine.getQueueName()).thenReturn("wildcard");
+        when(jobManager.findJobs(eq(JobManager.QueryType.QUEUED), eq((String) null), anyLong(),
+                any())).thenReturn(List.of(mine));
+        when(jobManager.findJobs(eq(JobManager.QueryType.ACTIVE), eq((String) null), anyLong(),
+                any())).thenReturn(List.of());
+
+        ((QueueHealthServiceImpl) service).sample();
+
+        QueueHealthService.QueueRow row = service.board().queues().get(0);
+        assertEquals(List.of("com/acme/*"), row.topics());
+        assertEquals(7_000L, row.oldestWaitMs(),
+                "a trailing wildcard is queried as all topics, not as a literal topic name");
+        verify(jobManager, never()).findJobs(any(), eq("com/acme/*"), anyLong(), any());
+    }
+
+    @Test
     void moreTopicsThanTheCapAreTruncatedAndTheRowSaysSo() {
         String[] topics = new String[QueueHealthService.TOPICS_PER_QUEUE + 3];
         for (int index = 0; index < topics.length; index++) {
