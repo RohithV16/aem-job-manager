@@ -114,6 +114,12 @@
   selects console API requests by resource type/path inside `isConsoleApi`, so a custom-mounted
   console API still gets the correlation header, rate limit, MDC and access log (`#144`).
 
+### Fixed — readiness prefixes check honours topicMappings
+
+- The readiness `prefixes` row no longer warns that `scope=custom` is empty when no
+  `topicPrefixes` are set but `topicMappings` populate the custom catalog; it passes and names the
+  mapped topics (`#182`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

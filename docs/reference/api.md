@@ -193,7 +193,7 @@ console `PASS`; a console `WARN` or `UNKNOWN` (no check could decide) yields `20
 `readiness` (F5.1) is the readiness doctor: one row per thing that can break the console —
 `groups` (FAIL when `viewerGroups` is empty on author, naming `viewerGroups`/`operatorGroups`/
 `adminGroups`, or when a configured group does not exist; SKIP on the read-only publish tier), `serviceUser` (the ServiceUserMapper mapping), `audit` (the service user can write
-`/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic), `ownership`
+`/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic; empty `topicPrefixes` still passes when `topicMappings` populate the custom scope), `ownership`
 (two rules claim the topic), `environment` (an unresolved placeholder), `ticketPattern` (an invalid
 elevation ticket regex), `relayLinks` (a blank `relayConsoleUrl` while notifications are enabled),
 `relaySuccessCron` (the success digest is enabled with a blank or invalid cron) and `topology` (the
