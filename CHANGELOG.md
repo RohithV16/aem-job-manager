@@ -217,6 +217,12 @@
   absolute window or another persisted dimension can no longer leave the list empty after reset
   (`#167`).
 
+### Fixed — filters bar tracks and clears persisted rawStates
+
+- `FiltersBar` now reads/writes `filters.rawStates` for the Given up/Dropped chips, keeps them
+  pressed when loaded from a saved/URL filter, counts them in the status summary, and clears them
+  together with `states` from **All states** (`#195`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

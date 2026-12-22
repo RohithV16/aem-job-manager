@@ -62,10 +62,25 @@ describe('the status chips', () => {
     expect(query.getAll('state')).toEqual(['FAILED', 'QUEUED']);
   });
 
-  it('sends a raw Sling state through the same list as the buckets', () => {
-    render(<Harness initial={{ ...defaultFilters, states: ['FAILED'] }} />);
+  it('tracks raw Sling states in rawStates and renders persisted ones as pressed', () => {
+    render(<Harness initial={{ ...defaultFilters, rawStates: ['DROPPED'] }} />);
+    expect(screen.getByRole('button', { name: 'Filter by the raw Sling state Dropped' }))
+      .toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /All states/ })).toHaveAttribute('aria-pressed',
+      'false');
+    expect(screen.getByText(/state filter/)).toHaveTextContent('1 state filter applied');
+
     fireEvent.click(screen.getByRole('button', { name: 'Filter by the raw Sling state Given up' }));
-    expect(new URLSearchParams(state()).getAll('state')).toEqual(['FAILED', 'GIVEN_UP']);
+    expect(new URLSearchParams(state()).getAll('raw')).toEqual(['DROPPED', 'GIVEN_UP']);
+    expect(new URLSearchParams(state()).getAll('state')).toEqual([]);
+  });
+
+  it('clears persisted rawStates from All states', () => {
+    render(<Harness initial={{ ...defaultFilters, rawStates: ['GIVEN_UP'] }} />);
+    fireEvent.click(screen.getByRole('button', { name: /All states/ }));
+    expect(new URLSearchParams(state()).getAll('raw')).toEqual([]);
+    expect(screen.getByRole('button', { name: /All states/ })).toHaveAttribute('aria-pressed',
+      'true');
   });
 
   it('marks the row as the status control with a visible legend, not an aria-only name', () => {
