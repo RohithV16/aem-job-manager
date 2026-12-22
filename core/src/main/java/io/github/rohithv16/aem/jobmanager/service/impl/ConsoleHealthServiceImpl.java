@@ -158,9 +158,9 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
                             "The durable JCR store is enabled; its commit is what gates a write.",
                             null, SCOPE_CONSOLE)
                     : new Row("sink-jcr", "Audit store: jcr", "FAIL",
-                            "jcr is not in auditSinks, so there is no durable audit store. "
-                                    + "Every audited write is refused or, with a sink-only "
-                                    + "configuration, only as durable as that sink.",
+                            "jcr is not in auditSinks, so there is no durable audit store; "
+                                    + "sink-only writes are accepted only while a configured side "
+                                    + "sink acknowledges each record.",
                             "Add 'jcr' to auditSinks; a side sink is not a durable record.",
                             SCOPE_CONSOLE));
         } else if (enabled) {

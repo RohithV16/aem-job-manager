@@ -292,6 +292,12 @@
   `Showing N of total captured failures` notice from `total`/`truncated` when the list is still
   capped, instead of silently dropping records past 100 (`#152`).
 
+### Fixed — sink health no longer says every write is refused in sink-only mode
+
+- `AuditSinkService.health` and `ConsoleHealthServiceImpl` now describe a missing `jcr` sink as
+  having no durable store while sink-only writes are accepted when a configured side sink
+  acknowledges each record, instead of claiming every audited write is refused (`#231`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

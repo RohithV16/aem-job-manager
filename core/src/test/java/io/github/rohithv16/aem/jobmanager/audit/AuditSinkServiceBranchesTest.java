@@ -152,6 +152,10 @@ class AuditSinkServiceBranchesTest {
         assertEquals(Boolean.FALSE, jcr.get("enabled"));
         assertTrue(String.valueOf(jcr.get("detail")).contains("no durable audit store"),
                 String.valueOf(jcr.get("detail")));
+        assertTrue(String.valueOf(jcr.get("detail")).contains("sink-only writes are accepted"),
+                String.valueOf(jcr.get("detail")));
+        assertFalse(String.valueOf(jcr.get("detail")).contains("every audited write is refused"),
+                "a sink-only deployment accepts writes when a side sink acknowledges");
     }
 
     @Test
