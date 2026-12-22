@@ -467,7 +467,7 @@ export function useJobPlan() {
 export function useQuarantine(enabled: boolean) {
   return useQuery({
     queryKey: ['quarantine'],
-    queryFn: () => fetchQuarantine(),
+    queryFn: () => fetchQuarantine(undefined, 200),
     enabled,
   });
 }

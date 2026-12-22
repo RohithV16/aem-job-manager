@@ -286,6 +286,12 @@
   an empty topic filter, so a selected `topics[]` no longer reduces the response `topics[]` to only
   the selected topic(s) and breaks the TopicPicker (`#197`).
 
+### Fixed — parked failures list no longer truncates silently
+
+- The console requests the backend maximum (`limit=200`) for Parked failures and renders a
+  `Showing N of total captured failures` notice from `total`/`truncated` when the list is still
+  capped, instead of silently dropping records past 100 (`#152`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

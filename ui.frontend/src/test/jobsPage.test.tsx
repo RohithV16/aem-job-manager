@@ -608,6 +608,18 @@ describe('the parked segment', () => {
     expect(await screen.findByRole('heading', { name: 'No parked failures' })).toBeInTheDocument();
   });
 
+  it('says when the parked list is capped instead of silently truncating', async () => {
+    vi.mocked(fetchQuarantine).mockResolvedValue({
+      records: [parked], total: 250, truncated: true, fingerprints: [],
+    } as never);
+    renderPage();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Parked' }));
+
+    const notice = await screen.findByText(/Showing 1 of 250 captured failures/);
+    expect(notice).toHaveAttribute('data-parked-truncated', 'true');
+  });
+
   it('redrives a parked failure, and shows one that was already redriven', async () => {
     vi.mocked(fetchQuarantine).mockResolvedValue({
       records: [parked, { ...parked, id: 'q-2', redriveJobId: 'job-77' } as QuarantineRecord],

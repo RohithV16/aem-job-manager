@@ -774,7 +774,9 @@ batches, not on a timer, so expired records can remain until the next capture or
   only, and the list fetch is audited as `QUARANTINE_READ` too. The list carries `canRedrive`: true
   only when the caller's role may requeue **and** the console is writable (read-only mode off, or a
   live elevation). It is the same pair of checks the `POST` applies, so a client must render the
-  Redrive control from this field rather than infer it.
+  Redrive control from this field rather than infer it. `limit` defaults to 100 and is capped at
+  200; `total` and `truncated` report when more records exist, and the console requests 200 and shows
+  an explicit `Showing N of total` notice when the list is capped.
 - `POST {"id":"...","reason":"..."}` redrives: a **new** job from the stored properties with
   `ajm:requeuedFrom` lineage, audited `REDRIVE` as `INTENT` then `REDRIVEN` on success (`ERROR` if
   creation fails; a refused record is audited only as `REFUSED` with no `INTENT` row). `reason` is required when

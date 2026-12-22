@@ -453,6 +453,8 @@ function ParkedFailures({
 }: Readonly<{
   data: {
     records: readonly QuarantineRecord[];
+    total?: number;
+    truncated?: boolean;
     filteredOut?: number;
     canRedrive?: boolean;
   } | undefined;
@@ -471,6 +473,12 @@ function ParkedFailures({
             <p className="ajm-hint" data-parked-filtered-out={data?.filteredOut}>
               {data?.filteredOut} captured failure
               {data?.filteredOut === 1 ? ' is' : 's are'} on topics outside this console's scope and not listed here.
+            </p>
+          ) : null}
+          {(data?.truncated || (data?.total ?? 0) > (data?.records.length ?? 0)) ? (
+            <p className="ajm-hint" data-parked-truncated="true">
+              Showing {data?.records.length ?? 0} of {data?.total ?? data?.records.length ?? 0}{' '}
+              captured failures; the list is capped at 200 records.
             </p>
           ) : null}
         </div>
