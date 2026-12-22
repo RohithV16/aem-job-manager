@@ -117,34 +117,47 @@ public class AuditRetentionJobExecutor implements JobExecutor {
     private void expireElevations() {
         java.util.List<ElevationService.State> lapsed;
         try {
-            lapsed = elevation.expireIfDue();
+            lapsed = elevation.lapsed();
         } catch (RuntimeException exception) {
             LOG.warn("Elevation expiry run failed", exception);
             return;
         }
-        if (lapsed == null || lapsed.isEmpty()) {
-            return;
-        }
-        for (ElevationService.State state : lapsed) {
-            if (state == null) {
-                continue;
-            }
-            try {
-                LOG.info("Write mode elevation for {} lapsed at {}", state.userId(), state.expiresAt());
-                // One row per holder: the audit trail names who lost the window, not "someone did".
-                // A false return is as much a lost audit row as an exception, so both are logged and
-                // isolated per holder so one failure cannot suppress the remaining rows.
-                boolean recorded = auditService.append(new AuditEvent("ELEVATION", state.userId(),
-                        "system", null, null, "EXPIRED",
-                        "Write mode elevation lapsed at " + state.expiresAt() + ".", null, null, 0,
-                        java.util.Map.of(), System.currentTimeMillis()));
-                if (!recorded) {
-                    LOG.warn("Unable to audit the expired write mode elevation for {}", state.userId());
+        if (lapsed != null && !lapsed.isEmpty()) {
+            for (ElevationService.State state : lapsed) {
+                if (state == null) {
+                    continue;
                 }
-            } catch (RuntimeException exception) {
-                LOG.warn("Unable to audit the expired write mode elevation for {}", state.userId(),
-                        exception);
+                try {
+                    LOG.info("Write mode elevation for {} lapsed at {}", state.userId(),
+                            state.expiresAt());
+                    // One row per holder: the audit trail names who lost the window, not "someone
+                    // did". A false return is as much a lost audit row as an exception, so both are
+                    // logged and isolated per holder so one failure cannot suppress the remaining
+                    // rows. The record is cleared only after its EXPIRED row is stored, so a failed
+                    // audit leaves the lapse on record for the next run instead of losing it.
+                    boolean recorded = auditService.append(new AuditEvent("ELEVATION", state.userId(),
+                            "system", null, null, "EXPIRED",
+                            "Write mode elevation lapsed at " + state.expiresAt() + ".", null, null, 0,
+                            java.util.Map.of(), System.currentTimeMillis()));
+                    if (!recorded) {
+                        LOG.warn("Unable to audit the expired write mode elevation for {}; "
+                                + "leaving its record for the next run", state.userId());
+                        continue;
+                    }
+                    if (!elevation.clearLapsed(state)) {
+                        LOG.warn("The expired elevation for {} was audited but its record could not "
+                                + "be cleared", state.userId());
+                    }
+                } catch (RuntimeException exception) {
+                    LOG.warn("Unable to audit the expired write mode elevation for {}", state.userId(),
+                            exception);
+                }
             }
+        }
+        try {
+            elevation.clearRevoked();
+        } catch (RuntimeException exception) {
+            LOG.warn("Revoked elevation cleanup failed", exception);
         }
     }
 

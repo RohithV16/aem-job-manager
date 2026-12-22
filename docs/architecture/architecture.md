@@ -175,7 +175,7 @@ CSRF, reason required, optional ticket pattern) records `userId`, `reason`, `tic
 sha256(userId)>`; `userId` is compared on every read, and `DELETE` marks `revokedAt` to revoke early
 (an administrator can also target `?user=<id>`). Lapsed and revoked records are refused on read
 immediately; the nightly `AuditRetentionJobExecutor` clears their properties (keeping the node) and audits
-one `ELEVATION` / `EXPIRED` row per lapsed holder. Full detail:
+one `ELEVATION` / `EXPIRED` row per lapsed holder, clearing each record only after its audit row is stored. Full detail:
 [break-glass-elevation.md — Break-glass elevation](../security/break-glass-elevation.md).
 
 ## Why reads and writes use different resolvers
@@ -246,7 +246,7 @@ It runs daily at 03:30 (`0 30 3 * * ?`) on a single cluster member, writes a fai
 `INTENT` row first, and removes day buckets older than `auditRetentionDays`, counting any bucket Oak
 refuses to delete. The same run independently deletes console idempotency records older than
 `requestRetentionHours` (recording its own `RETENTION` outcome) and calls
-`ElevationService.expireIfDue()` to clear lapsed/revoked elevation records and audit one `EXPIRED`
+`ElevationService.lapsed()` and, after auditing each lapse, `clearLapsed(state)` / `clearRevoked()`
 row per lapsed holder. A failure in one sweep never skips the others. No HTTP endpoint, console
 control or relay path can purge audit records on demand.
 

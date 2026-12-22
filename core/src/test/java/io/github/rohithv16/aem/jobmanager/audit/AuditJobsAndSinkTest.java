@@ -79,7 +79,7 @@ class AuditJobsAndSinkTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         ActionRequestStore requests = mock(ActionRequestStore.class);
         ElevationService elevation = mock(ElevationService.class);
-        when(elevation.expireIfDue()).thenReturn(List.of());
+        when(elevation.lapsed()).thenReturn(List.of());
         when(settings.auditRetentionDays()).thenReturn(90);
         when(settings.requestRetentionHours()).thenReturn(24);
         when(audit.append(any())).thenReturn(true);
@@ -103,7 +103,7 @@ class AuditJobsAndSinkTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         ActionRequestStore requests = mock(ActionRequestStore.class);
         ElevationService elevation = mock(ElevationService.class);
-        when(elevation.expireIfDue()).thenReturn(List.of());
+        when(elevation.lapsed()).thenReturn(List.of());
         when(settings.auditRetentionDays()).thenReturn(90);
         when(settings.requestRetentionHours()).thenReturn(24);
         when(audit.append(any())).thenReturn(false);
@@ -130,7 +130,7 @@ class AuditJobsAndSinkTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         ActionRequestStore requests = mock(ActionRequestStore.class);
         ElevationService elevation = mock(ElevationService.class);
-        when(elevation.expireIfDue()).thenReturn(List.of());
+        when(elevation.lapsed()).thenReturn(List.of());
         when(settings.auditRetentionDays()).thenReturn(90);
         when(settings.requestRetentionHours()).thenReturn(24);
         when(audit.append(any())).thenReturn(true);
@@ -164,7 +164,7 @@ class AuditJobsAndSinkTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         ActionRequestStore requests = mock(ActionRequestStore.class);
         ElevationService elevation = mock(ElevationService.class);
-        when(elevation.expireIfDue()).thenReturn(List.of());
+        when(elevation.lapsed()).thenReturn(List.of());
         when(settings.auditRetentionDays()).thenReturn(90);
         when(settings.requestRetentionHours()).thenReturn(24);
         when(audit.append(any())).thenReturn(true);
@@ -195,7 +195,7 @@ class AuditJobsAndSinkTest {
         JobManagerSettings settings = mock(JobManagerSettings.class);
         ActionRequestStore requests = mock(ActionRequestStore.class);
         ElevationService elevation = mock(ElevationService.class);
-        when(elevation.expireIfDue()).thenReturn(List.of());
+        when(elevation.lapsed()).thenReturn(List.of());
         when(settings.auditRetentionDays()).thenReturn(30);
         when(settings.requestRetentionHours()).thenReturn(24);
         when(audit.append(any())).thenReturn(true);
@@ -229,7 +229,8 @@ class AuditJobsAndSinkTest {
                 null, now.minusSeconds(3600), now.minusSeconds(60));
         ElevationService.State bob = new ElevationService.State("grant-2", "bob", "incident",
                 null, now.minusSeconds(1800), now.minusSeconds(30));
-        when(elevation.expireIfDue()).thenReturn(List.of(alice, bob));
+        when(elevation.lapsed()).thenReturn(List.of(alice, bob));
+        when(elevation.clearLapsed(any())).thenReturn(true);
         inject(task, "auditService", audit);
         inject(task, "requestStore", requests);
         inject(task, "elevation", elevation);
@@ -247,6 +248,9 @@ class AuditJobsAndSinkTest {
         assertEquals("alice", expired.get(0).actor());
         assertEquals("bob", expired.get(1).actor());
         assertTrue(expired.get(0).message().contains("lapsed at"), expired.get(0).message());
+        verify(elevation).clearLapsed(alice);
+        verify(elevation).clearLapsed(bob);
+        verify(elevation).clearRevoked();
     }
 
     @Test
@@ -261,7 +265,7 @@ class AuditJobsAndSinkTest {
         when(audit.append(any())).thenReturn(true);
         when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
         when(requests.purgeOlderThan(anyLong())).thenReturn(0);
-        when(elevation.expireIfDue()).thenThrow(new IllegalStateException("store unavailable"));
+        when(elevation.lapsed()).thenThrow(new IllegalStateException("store unavailable"));
         inject(task, "auditService", audit);
         inject(task, "requestStore", requests);
         inject(task, "elevation", elevation);
@@ -291,7 +295,8 @@ class AuditJobsAndSinkTest {
                 null, now.minusSeconds(1800), now.minusSeconds(30));
         ElevationService.State carol = new ElevationService.State("grant-3", "carol", "incident",
                 null, now.minusSeconds(1200), now.minusSeconds(10));
-        when(elevation.expireIfDue()).thenReturn(Arrays.asList(null, alice, bob, carol));
+        when(elevation.lapsed()).thenReturn(Arrays.asList(null, alice, bob, carol));
+        when(elevation.clearLapsed(any())).thenReturn(true);
         when(audit.append(any())).thenAnswer(invocation -> {
             AuditEvent event = invocation.getArgument(0);
             if ("ELEVATION".equals(event.action())) {
@@ -311,8 +316,11 @@ class AuditJobsAndSinkTest {
 
         run(task);
 
-        verify(elevation).expireIfDue();
+        verify(elevation).lapsed();
         verify(audit, times(5)).append(any());
+        verify(elevation, never()).clearLapsed(alice);
+        verify(elevation, never()).clearLapsed(bob);
+        verify(elevation).clearLapsed(carol);
     }
 
     @Test
@@ -327,7 +335,7 @@ class AuditJobsAndSinkTest {
         when(audit.append(any())).thenReturn(true);
         when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
         when(requests.purgeOlderThan(anyLong())).thenReturn(0);
-        when(elevation.expireIfDue()).thenReturn(null);
+        when(elevation.lapsed()).thenReturn(null);
         inject(task, "auditService", audit);
         inject(task, "requestStore", requests);
         inject(task, "elevation", elevation);
@@ -335,7 +343,7 @@ class AuditJobsAndSinkTest {
 
         run(task);
 
-        verify(elevation).expireIfDue();
+        verify(elevation).lapsed();
     }
 
     private static AuditRetentionJobExecutor task() {

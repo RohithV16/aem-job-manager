@@ -55,7 +55,7 @@ class ArchitectureRulesTest {
      * {@code service -> util} from the cycle set.</p>
      *
      * <p>{@code audit -> security} is the nightly {@code AuditRetentionJobExecutor} orchestrating
-     * {@code ElevationService.expireIfDue()} beside the audit and request retention sweeps. The
+     * {@code ElevationService.lapsed()} / {@code clearLapsed} beside the audit and request retention sweeps. The
      * task owns the schedule and the audit rows; it does not write elevation records directly.</p>
      */
     private static final Set<String> ALLOWED_LAYER_DEPENDENCIES = Set.of(

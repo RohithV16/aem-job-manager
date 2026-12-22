@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+### Fixed — elevation expiry audits before clearing
+
+- The nightly retention run now reads lapsed records with `ElevationService.lapsed()`, writes the
+  `ELEVATION` / `EXPIRED` row for each holder, and only then clears that record via
+  `clearLapsed(state)`. A failed audit returns false or throws and leaves the lapsed record intact
+  for the next run; revoked records are cleared separately by `clearRevoked()` (`#202`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

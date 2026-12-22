@@ -94,7 +94,8 @@ class ElevationServiceImplTest {
     @Test
     void noRecordMeansNoGrant() {
         assertNull(service.active("alice"));
-        assertEquals(List.of(), service.expireIfDue());
+        assertEquals(List.of(), service.lapsed());
+        assertEquals(0, service.clearRevoked());
         assertFalse(service.revoke("alice"));
     }
 
@@ -103,7 +104,10 @@ class ElevationServiceImplTest {
         when(factory.getServiceResourceResolver(any())).thenThrow(new LoginException("no mapping"));
 
         assertNull(service.active("alice"));
-        assertEquals(List.of(), service.expireIfDue());
+        assertEquals(List.of(), service.lapsed());
+        assertFalse(service.clearLapsed(new ElevationService.State("grant-1", "alice", "r", null,
+                Instant.now().minusSeconds(60), Instant.now().minusSeconds(10))));
+        assertEquals(0, service.clearRevoked());
         assertFalse(service.revoke("alice"));
     }
 
@@ -391,16 +395,22 @@ class ElevationServiceImplTest {
     // --- expiry ---------------------------------------------------------------------------------
 
     @Test
-    void aLapsedRecordIsReturnedAndCleared() throws Exception {
+    void aLapsedRecordIsReportedWithoutClearingUntilCleared() throws Exception {
         store();
         storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().minusSeconds(60)), null);
 
-        List<ElevationService.State> lapsed = service.expireIfDue();
+        List<ElevationService.State> lapsed = service.lapsed();
 
         assertEquals(1, lapsed.size());
         assertEquals("alice", lapsed.get(0).userId());
         assertFalse(lapsed.get(0).active());
+        assertTrue(data.get(STORE + "/" + ElevationServiceImpl.nodeName("alice"))
+                        .containsKey("expiresAt"),
+                "reading the lapse must not remove the evidence before it is audited");
+        verify(resolver, never()).commit();
+
+        assertTrue(service.clearLapsed(lapsed.get(0)));
         verify(resolver).commit();
         Map<String, Object> cleared = data.get(STORE + "/" + ElevationServiceImpl.nodeName("alice"));
         assertFalse(cleared.containsKey("expiresAt"), "the properties are cleared: no expiry remains");
@@ -413,28 +423,32 @@ class ElevationServiceImplTest {
     }
 
     @Test
-    void everyLapsedRecordIsExpiredWhileALiveOneIsLeftAlone() {
+    void everyLapsedRecordIsReportedWhileALiveOneIsLeftAlone() {
         store();
         storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().minusSeconds(60)), null);
         storedRecord(ElevationServiceImpl.nodeName("bob"), "bob",
                 Date.from(Instant.now().plusSeconds(600)), null);
 
-        List<ElevationService.State> lapsed = service.expireIfDue();
+        List<ElevationService.State> lapsed = service.lapsed();
 
         assertEquals(1, lapsed.size());
         assertEquals("alice", lapsed.get(0).userId());
         assertNull(service.active("alice"));
         assertNotNull(service.active("bob"), "a live grant is untouched by the sweep");
+        assertFalse(service.clearLapsed(new ElevationService.State("grant-1", "bob", "r", null,
+                Instant.now().minusSeconds(30), Instant.now().plusSeconds(600))),
+                "a live grant is never cleared");
     }
 
     @Test
-    void aRevokedRecordIsClearedWithoutBeingReportedAsLapsed() throws Exception {
+    void aRevokedRecordIsClearedByTheRevokedSweepAndNeverReportedAsLapsed() throws Exception {
         store();
         storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
 
-        assertEquals(List.of(), service.expireIfDue(), "a revocation is not a lapse");
+        assertEquals(List.of(), service.lapsed(), "a revocation is not a lapse");
+        assertEquals(1, service.clearRevoked());
         Map<String, Object> cleared = data.get(STORE + "/" + ElevationServiceImpl.nodeName("alice"));
         assertFalse(cleared.containsKey("revokedAt"), "the revoked record is emptied");
         verify(resolver, never()).delete(any());
@@ -446,19 +460,69 @@ class ElevationServiceImplTest {
         storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
                 Date.from(Instant.now().plusSeconds(600)), null);
 
-        assertEquals(List.of(), service.expireIfDue());
+        assertEquals(List.of(), service.lapsed());
+        verify(resolver, never()).commit();
+        assertEquals(0, service.clearRevoked());
+    }
+
+    @Test
+    void aFailedClearRevertsAndReportsTheRecordAsNotCleared() throws Exception {
+        store();
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().minusSeconds(60)), null);
+        ElevationService.State lapsed = service.lapsed().get(0);
+        doThrow(new PersistenceException("locked")).when(resolver).commit();
+
+        assertFalse(service.clearLapsed(lapsed));
+        verify(resolver).revert();
+    }
+
+    @Test
+    void clearLapsedRefusesMissingMismatchedRevokedAndBlankRecords() throws Exception {
+        store();
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(Instant.now().minusSeconds(60)), null);
+        storedRecord(ElevationServiceImpl.nodeName("bob"), "carol",
+                Date.from(Instant.now().minusSeconds(60)), null);
+        storedRecord(ElevationServiceImpl.nodeName("dave"), "dave",
+                Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
+
+        assertFalse(service.clearLapsed(null));
+        assertFalse(service.clearLapsed(new ElevationService.State("grant-1", " ", "r", null,
+                Instant.now().minusSeconds(60), Instant.now().minusSeconds(10))));
+        assertFalse(service.clearLapsed(new ElevationService.State("grant-1", "nobody", "r", null,
+                Instant.now().minusSeconds(60), Instant.now().minusSeconds(10))));
+        assertFalse(service.clearLapsed(new ElevationService.State("grant-1", "carol", "r", null,
+                Instant.now().minusSeconds(60), Instant.now().minusSeconds(10))),
+                "the node at carol's hash belongs to bob");
+        assertFalse(service.clearLapsed(new ElevationService.State("other-grant", "alice", "r", null,
+                Instant.now().minusSeconds(60), Instant.now().minusSeconds(10))),
+                "a newer grant id must not be cleared");
+        assertFalse(service.clearLapsed(new ElevationService.State("grant-1", "dave", "r", null,
+                Instant.now().minusSeconds(60), Instant.now().minusSeconds(10))),
+                "a revoked record is not cleared as a lapse");
+        assertFalse(service.clearLapsed(new ElevationService.State(null, "alice", "r", null,
+                Instant.now().minusSeconds(60), Instant.now().minusSeconds(10))));
         verify(resolver, never()).commit();
     }
 
     @Test
-    void aFailedExpiryRevertsAndReportsNothingCleared() throws Exception {
+    void aFailedRevokedClearRevertsAndReportsNothingCleared() throws Exception {
         store();
         storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
-                Date.from(Instant.now().minusSeconds(60)), null);
+                Date.from(Instant.now().plusSeconds(600)), Date.from(Instant.now()));
         doThrow(new PersistenceException("locked")).when(resolver).commit();
 
-        assertEquals(List.of(), service.expireIfDue());
+        assertEquals(0, service.clearRevoked());
         verify(resolver).revert();
+    }
+
+    @Test
+    void lapsedReportsNothingWhenTheStoreCannotBeRead() {
+        store();
+        when(resolver.getResource(anyString())).thenThrow(new IllegalStateException("repo down"));
+
+        assertEquals(List.of(), service.lapsed());
     }
 
     @Test

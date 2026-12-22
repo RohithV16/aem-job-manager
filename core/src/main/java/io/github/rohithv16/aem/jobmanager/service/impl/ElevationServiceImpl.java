@@ -251,9 +251,8 @@ public class ElevationServiceImpl implements ElevationService {
         }
     }
 
-    /** Expires every due elevation record in the store, clearing lapsed and revoked records. */
     @Override
-    public List<State> expireIfDue() {
+    public List<State> lapsed() {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
             return List.of();
@@ -264,12 +263,96 @@ public class ElevationServiceImpl implements ElevationService {
                 return List.of();
             }
             List<State> lapsed = new ArrayList<>();
+            for (Resource node : store.getChildren()) {
+                ValueMap values = node.getValueMap();
+                String owner = values.get(KEY_USER_ID, String.class);
+                if (owner == null || owner.isBlank()) {
+                    // A node this service did not write, or one already cleared. Never touch it.
+                    continue;
+                }
+                if (values.get(KEY_REVOKED_AT, java.util.Date.class) != null) {
+                    continue;
+                }
+                java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
+                if (expiresAt != null && !expiresAt.toInstant().isAfter(Instant.now())) {
+                    lapsed.add(state(values, owner, expiresAt.toInstant()));
+                }
+            }
+            return lapsed;
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to read the lapsed elevation records", exception);
+            return List.of();
+        } finally {
+            resolver.close();
+        }
+    }
+
+    @Override
+    public boolean clearLapsed(State state) {
+        if (state == null || isBlank(state.userId())) {
+            return false;
+        }
+        ResourceResolver resolver = serviceResolver();
+        if (resolver == null) {
+            return false;
+        }
+        try {
+            Resource node = resolver.getResource(path(state.userId()));
+            if (node == null || !belongsTo(node, state.userId())) {
+                return false;
+            }
+            ValueMap values = node.getValueMap();
+            if (values.get(KEY_REVOKED_AT, java.util.Date.class) != null) {
+                return false;
+            }
+            java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
+            if (expiresAt == null || expiresAt.toInstant().isAfter(Instant.now())) {
+                return false;
+            }
+            String storedId = values.get("id", String.class);
+            if (!java.util.Objects.equals(state.id(), storedId)) {
+                // A newer grant replaced the lapsed one; never clear a live window.
+                return false;
+            }
+            clearRecord(node);
+            resolver.commit();
+            synchronized (cacheLockFor(state.userId())) {
+                remember(state.userId(), null);
+            }
+            return true;
+        } catch (PersistenceException exception) {
+            resolver.revert();
+            LOG.warn("Unable to clear the lapsed elevation for {}", state.userId(), exception);
+            return false;
+        } finally {
+            resolver.close();
+        }
+    }
+
+    @Override
+    public int clearRevoked() {
+        ResourceResolver resolver = serviceResolver();
+        if (resolver == null) {
+            return 0;
+        }
+        try {
+            Resource store = resolver.getResource(BASE_PATH);
+            if (store == null) {
+                return 0;
+            }
             List<String> cleared = new ArrayList<>();
             for (Resource node : store.getChildren()) {
-                expireNode(node, lapsed, cleared);
+                ValueMap values = node.getValueMap();
+                String owner = values.get(KEY_USER_ID, String.class);
+                if (owner == null || owner.isBlank()
+                        || values.get(KEY_REVOKED_AT, java.util.Date.class) == null) {
+                    continue;
+                }
+                clearRecord(node);
+                cleared.add(owner);
             }
             if (cleared.isEmpty()) {
-                return lapsed;
+                return 0;
             }
             resolver.commit();
             for (String owner : cleared) {
@@ -277,36 +360,14 @@ public class ElevationServiceImpl implements ElevationService {
                     remember(owner, null);
                 }
             }
-            return lapsed;
+            return cleared.size();
         } catch (PersistenceException exception) {
             resolver.revert();
-            LOG.warn("Unable to expire the elevation records", exception);
-            return List.of();
+            LOG.warn("Unable to clear the revoked elevation records", exception);
+            return 0;
         } finally {
             resolver.close();
         }
-    }
-
-    private void expireNode(Resource node, List<State> lapsed, List<String> cleared)
-            throws PersistenceException {
-        ValueMap values = node.getValueMap();
-        String owner = values.get(KEY_USER_ID, String.class);
-        if (owner == null || owner.isBlank()) {
-            // A node this service did not write, or one already cleared. Never touch it.
-            return;
-        }
-        java.util.Date revokedAt = values.get(KEY_REVOKED_AT, java.util.Date.class);
-        java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
-        boolean revoked = revokedAt != null;
-        boolean due = expiresAt != null && !expiresAt.toInstant().isAfter(Instant.now());
-        if (!revoked && !due) {
-            return;
-        }
-        if (!revoked) {
-            lapsed.add(state(values, owner, expiresAt.toInstant()));
-        }
-        clearRecord(node);
-        cleared.add(owner);
     }
 
     private State read(String userId) {

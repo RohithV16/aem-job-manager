@@ -59,7 +59,7 @@ sweep/eviction.
   job is dispatched; correctness still comes from making the write idempotent in the **service**, not
   from a lock in the task. `AuditService.purge(int)` deletes whole day buckets and reports
   per-bucket failures; `AuditRetentionJobExecutor` also calls `ActionRequestStore.purgeOlderThan` and
-  `ElevationService.expireIfDue()` in isolated sweeps; `QuarantineService.capture()` names the record
+  `ElevationService.lapsed()` / `clearLapsed(state)` / `clearRevoked()` in isolated sweeps (clearing only after the `EXPIRED` audit row is stored); `QuarantineService.capture()` names the record
   after the job id, so concurrent pods write one record (and a duplicate create is treated as already
   captured).
 - The task reads settings from `JobManagerSettings` at run time; it does **not** get its own

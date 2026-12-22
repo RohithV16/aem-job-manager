@@ -550,7 +550,7 @@ Audit purging is **scheduled-only**: `AuditRetentionJobExecutor` is the sole cal
 path. The nightly run writes a `PURGE` `INTENT` row, deletes day buckets older than
 `auditRetentionDays` (default `90`, minimum `7`), records `OK`/`PARTIAL`/`ERROR`, independently sweeps
 request idempotency records older than `requestRetentionHours` with a separate `RETENTION` row, and
-clears lapsed elevation records with one `ELEVATION` / `EXPIRED` row per lapsed holder. See
+audits one `ELEVATION` / `EXPIRED` row per lapsed holder before clearing each lapsed record. See
 [operations.md](../operations/operations.md#scheduled-components).
 
 ## `GET …/api/explain.model.json`
