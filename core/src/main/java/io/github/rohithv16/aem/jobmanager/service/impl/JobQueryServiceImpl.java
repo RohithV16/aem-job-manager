@@ -234,14 +234,30 @@ public class JobQueryServiceImpl implements JobQueryService {
         if (topicStatistics == null) {
             return;
         }
+        String site = siteScope(normalizedScope);
         for (TopicStatistics statistics : topicStatistics) {
             if (statistics != null && statistics.getTopic() != null
                     && inScope(statistics.getTopic(), normalizedScope, topics)
+                    && (site == null || ownedBySite(statistics.getTopic(), site))
                     && visible(statistics.getTopic(), capabilities)) {
                 visibleStatistics.add(statistics);
                 topicsList.add(topicRow(statistics));
             }
         }
+    }
+
+    private static String siteScope(String scope) {
+        String value = scope == null ? "" : scope.trim();
+        if (!value.regionMatches(true, 0, "site:", 0, "site:".length())) {
+            return null;
+        }
+        String site = value.substring("site:".length()).trim();
+        return site.isEmpty() ? null : site;
+    }
+
+    private boolean ownedBySite(String topic, String site) {
+        OwnershipRegistry.Ownership owner = ownershipFor(topic);
+        return owner != null && owner.site() != null && site.equalsIgnoreCase(owner.site());
     }
 
     private Map<String, Object> topicRow(TopicStatistics statistics) {
@@ -728,11 +744,8 @@ public class JobQueryServiceImpl implements JobQueryService {
             return false;
         }
         String site = query.siteScope();
-        if (site != null) {
-            OwnershipRegistry.Ownership owner = ownershipFor(topic);
-            if (owner == null || !site.equalsIgnoreCase(owner.site())) {
-                return false;
-            }
+        if (site != null && !site.isEmpty() && !ownedBySite(topic, site)) {
+            return false;
         }
         return true;
     }

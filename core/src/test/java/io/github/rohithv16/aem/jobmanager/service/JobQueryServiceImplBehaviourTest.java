@@ -202,6 +202,26 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals(0, stats.topics().size(), "scope=custom must not report platform topics");
     }
 
+    @Test
+    void statisticsScopeSiteOnlyReportsTopicsOwnedByThatSite() {
+        org.apache.sling.event.jobs.TopicStatistics kept =
+                mock(org.apache.sling.event.jobs.TopicStatistics.class);
+        when(kept.getTopic()).thenReturn("com/acme/a");
+        org.apache.sling.event.jobs.TopicStatistics other =
+                mock(org.apache.sling.event.jobs.TopicStatistics.class);
+        when(other.getTopic()).thenReturn("com/acme/b");
+        when(jobManager.getTopicStatistics()).thenReturn(List.of(kept, other));
+        when(ownership.forTopic(eq("com/acme/a"), anyBoolean())).thenReturn(
+                new OwnershipRegistry.Ownership("site-a", "Team A", "", "", "", 0, null, false));
+        when(ownership.forTopic(eq("com/acme/b"), anyBoolean())).thenReturn(
+                new OwnershipRegistry.Ownership("site-b", "Team B", "", "", "", 0, null, false));
+
+        JobDtos.Stats stats = service.statistics("site:site-a", Set.of(), admin());
+
+        assertEquals(1, stats.topics().size());
+        assertEquals("com/acme/a", stats.topics().get(0).get("topic"));
+    }
+
     // --- failures and truncation ----------------------------------------------------------------
 
     @Test

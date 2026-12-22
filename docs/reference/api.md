@@ -500,7 +500,8 @@ non-null), `overall` is `{"scope": "filtered", "note": "…"}` plus only the cou
 the caller's visible topics (`finished`, `failed`, `cancelled`, `processed`, `averageWaitingTime`,
 `averageProcessingTime`, `lastActivated`, `lastFinished`); `active`, `queued`, `jobs` and `startTime`
 are omitted because Sling's instance-wide snapshot cannot be split by topic. The list response's
-`summary`/`stateCounts` are the filtered view.
+`summary`/`stateCounts` are the filtered view. `topics[]` is filtered by `scope`, including
+`scope=site:<id>` which keeps only topics whose ownership rule assigns that site.
 
 ## `GET …/api/audit.model.json`
 

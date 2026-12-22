@@ -172,6 +172,11 @@
   truncation flag rather than also treating `hasMore` as truncation, so grouped pages with a next
   cursor no longer report a truncated scan (`#190`).
 
+### Fixed — stats topic rows honour scope=site:<id>
+
+- `JobQueryServiceImpl.statistics` now filters `topics[]` by the ownership site when `scope` is
+  `site:<id>`, instead of treating the site scope as unrestricted (`#173`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
