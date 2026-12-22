@@ -131,6 +131,10 @@ class TopicCatalogTest {
         assertEquals(List.of(), catalog.resolveTopics("all", Set.of()));
         assertEquals(List.of("com/acme/import"), catalog.resolveTopics("custom", Set.of()));
         assertEquals(List.of("com/acme/import"), catalog.resolveTopics("", Set.of()));
+        assertEquals(List.of(), catalog.resolveTopics("site:site-a", Set.of()),
+                "site scope scans all topics and filters by ownership per job");
+        assertEquals(List.of("requested/topic"),
+                catalog.resolveTopics("site:site-a", Set.of("requested/topic")));
     }
 
     @Test

@@ -120,7 +120,11 @@ public class TopicCatalogImpl implements TopicCatalog {
         if (requested != null && !requested.isEmpty()) {
             return new ArrayList<>(requested);
         }
-        if ("ootb".equalsIgnoreCase(scope) || "all_system".equalsIgnoreCase(scope) || "all".equalsIgnoreCase(scope)) {
+        String normalized = scope == null ? "" : scope.trim().toLowerCase(java.util.Locale.ROOT);
+        if ("ootb".equals(normalized) || "all_system".equals(normalized)
+                || "all".equals(normalized) || normalized.startsWith("site:")) {
+            // A site scope is resolved per job by the ownership registry, not by the console's
+            // catalog: platform topics owned by the site must be scanned too.
             return List.of();
         }
         return allCustomTopics();

@@ -177,6 +177,12 @@
 - `JobQueryServiceImpl.statistics` now filters `topics[]` by the ownership site when `scope` is
   `site:<id>`, instead of treating the site scope as unrestricted (`#173`).
 
+### Fixed — site scope scans beyond the custom topic catalog
+
+- `TopicCatalogImpl.resolveTopics` now returns the unrestricted scan sentinel for `scope=site:<id>`,
+  like `all`, so site-scoped queries still reach platform or unmapped topics owned by that site when
+  any custom topics are configured (`#156`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
