@@ -143,6 +143,12 @@
   configured `topicPrefixes` / `topicMappings` application scope, so the relay no longer reports
   hidden or out-of-scope jobs (`#118`).
 
+### Fixed — scoped queue board recomputes SLO state
+
+- `QueueBoardScoping.scope` now derives the top-level `sloState` from the visible rows after topic
+  scoping instead of copying the unscoped board state, so hidden/out-of-scope queue breaches do not
+  leak (`#131`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

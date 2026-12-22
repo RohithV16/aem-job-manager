@@ -872,7 +872,9 @@ not notify the relay again. Unknown/out-of-catalog topics are `400 UNKNOWN_TOPIC
 ## `GET …/api/queue.model.json` and `…/api/queue.csv`
 
 The queue health board, viewer role, topic-scoped when topic rules are configured and sorted
-worst-first (stalled, then longest drain ETA).
+worst-first (stalled, then longest drain ETA). Rows on hidden or out-of-scope topics are removed
+first, and the top-level `sloState` is recomputed from the remaining scoped rows so a hidden queue's
+`BREACH` never leaks into the caller's board.
 
 ```json
 {
