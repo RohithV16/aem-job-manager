@@ -375,12 +375,12 @@ public class DiagnosticsModel {
                 + java.time.LocalDate.now(java.time.ZoneId.systemDefault()).getYear();
         probe(rows, "read", opened.get("read"), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
-                new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, "deny" },
+                new String[] { "/var/aem-job-manager/quarantine/probe", ADD_NODE, "deny" },
                 new String[] { "/conf/aem-job-manager/ownership", "read", ALLOW }));
         probe(rows, WRITE, opened.get(WRITE), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { auditYear, ADD_NODE, "deny" },
-                new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, ALLOW },
+                new String[] { "/var/aem-job-manager/quarantine/probe", ADD_NODE, ALLOW },
                 new String[] { "/var/aem-job-manager/elevation", SET_PROPERTY, ALLOW }));
         probe(rows, AUDIT, opened.get(AUDIT), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", ALLOW },

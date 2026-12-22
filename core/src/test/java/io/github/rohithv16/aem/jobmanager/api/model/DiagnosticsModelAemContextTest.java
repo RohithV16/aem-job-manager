@@ -229,6 +229,12 @@ class DiagnosticsModelAemContextTest {
                 "repoinit allows read on ownership; everyone is denied read on the /conf root");
         assertTrue(probes.stream().noneMatch(row -> "/conf/aem-job-manager".equals(row.get("path"))),
                 "no probe may expect a grant on the denied /conf/aem-job-manager root");
+        Map<String, Object> quarantine = probes.stream()
+                .filter(row -> "write".equals(row.get("role")) && "add_node".equals(row.get("action"))
+                        && "allow".equals(row.get("expected")))
+                .findFirst().orElseThrow();
+        assertEquals("/var/aem-job-manager/quarantine/probe", quarantine.get("path"),
+                "add_node on the parent path would test /var/aem-job-manager instead of quarantine");
         assertTrue(probes.stream().allMatch(row -> Boolean.TRUE.equals(row.get("ok"))),
                 "every probe must match repoinit: " + probes);
         @SuppressWarnings("unchecked")
@@ -251,7 +257,7 @@ class DiagnosticsModelAemContextTest {
             return switch (subservice) {
                 case "read" -> read && "/conf/aem-job-manager/ownership".equals(path);
                 case "write" -> (Session.ACTION_ADD_NODE.equals(action)
-                        && "/var/aem-job-manager/quarantine".equals(path))
+                        && path.startsWith("/var/aem-job-manager/quarantine/"))
                         || (Session.ACTION_SET_PROPERTY.equals(action)
                         && "/var/aem-job-manager/elevation".equals(path));
                 case "audit" -> !Session.ACTION_REMOVE.equals(action) && auditTree;

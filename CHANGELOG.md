@@ -320,6 +320,10 @@
 - The `read` subservice probe now expects `jcr:read` on `/conf/aem-job-manager/ownership`, the
   path repoinit actually grants, instead of the `/conf/aem-job-manager` root that `everyone` is
   denied; the diagnostics `serviceUser` check no longer reports a permanent false FAIL.
+- The quarantine `add_node` probes now target a child path (`/var/aem-job-manager/quarantine/probe`),
+  because Oak evaluates `add_node` against the parent path; probing `quarantine` itself tested
+  `/var/aem-job-manager`, which the write service user is not granted, and made the `serviceUser`
+  check FAIL on a correctly configured instance.
 
 ### Fixed — About copy no longer calls removed legacy groups role defaults\n\n- The About **Your access** panel now says roles come from the configured `viewerGroups`,\n  `operatorGroups` and `adminGroups`, that the add-on creates no groups by default, and that the\n  built-in `admin` user is always an administrator, instead of claiming the removed\n  `aem-job-manager-*` groups are defaults (`#102`).\n\n### Removed — global elevation switch (`allowElevation`)
 
