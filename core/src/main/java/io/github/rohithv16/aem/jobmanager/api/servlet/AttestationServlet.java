@@ -386,6 +386,10 @@ public class AttestationServlet extends ApiServlet {
         values.put("topicOperatorGroupsConfigured",
                 Boolean.toString(settings.topicOperatorGroupsConfigured()));
         values.put("invalidTopicOperatorGroups", sortedLines(settings.invalidTopicOperatorGroups()));
+        values.put("topicPrefixes", sortedCsv(settings.topicPrefixes()));
+        values.put("topicMappings", sortedLines(settings.topicMappings()));
+        values.put("hiddenTopics", sortedCsv(settings.hiddenTopics()));
+        values.put("dynamicDiscovery", Boolean.toString(settings.dynamicDiscovery()));
         StringBuilder canonical = new StringBuilder();
         values.forEach((key, value) -> canonical.append(key).append('=')
                 .append(value == null ? "" : value).append('\n'));
@@ -406,6 +410,13 @@ public class AttestationServlet extends ApiServlet {
         }
         return values.stream().filter(java.util.Objects::nonNull).sorted()
                 .collect(java.util.stream.Collectors.joining("\n"));
+    }
+
+    private static String sortedLines(String[] values) {
+        if (values == null || values.length == 0) {
+            return "";
+        }
+        return sortedLines(java.util.Arrays.asList(values));
     }
 
     private static String canonicalTopicRules(Map<String, Set<String>> rules) {

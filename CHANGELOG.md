@@ -67,6 +67,11 @@
 - `TriggerJobServlet` now records a supplied `requestId` as `metadata.idempotencyKey` on the
   `JOB_TRIGGER` INTENT and outcome audit rows, matching the action and redrive endpoints (`#192`).
 
+### Fixed — attestation configHash covers topic scope settings
+
+- `AttestationServlet.configHash` now includes canonical `topicPrefixes`, `topicMappings`,
+  `hiddenTopics` and `dynamicDiscovery`, so drift in those scope settings changes the hash (`#119`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

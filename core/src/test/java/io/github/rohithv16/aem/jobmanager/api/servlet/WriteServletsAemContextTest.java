@@ -465,6 +465,27 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void theAttestationConfigHashCoversTopicScopeAndDiscoverySettings() {
+        String base = AttestationServlet.configHash(settings);
+
+        when(settings.topicPrefixes()).thenReturn(Set.of("com/acme/"));
+        String prefixes = AttestationServlet.configHash(settings);
+        assertNotEquals(base, prefixes);
+
+        when(settings.topicMappings()).thenReturn(new String[] {"com/acme/=com/acme/import"});
+        String mappings = AttestationServlet.configHash(settings);
+        assertNotEquals(prefixes, mappings);
+
+        when(settings.hiddenTopics()).thenReturn(Set.of("com/acme/hidden"));
+        String hidden = AttestationServlet.configHash(settings);
+        assertNotEquals(mappings, hidden);
+
+        when(settings.dynamicDiscovery()).thenReturn(true);
+        String dynamic = AttestationServlet.configHash(settings);
+        assertNotEquals(hidden, dynamic);
+    }
+
+    @Test
     void theAttestationFiltersNullConfiguredGroupNames() throws Exception {
         when(settings.adminGroups()).thenReturn(new java.util.LinkedHashSet<>(
                 java.util.Arrays.asList("admins", null)));

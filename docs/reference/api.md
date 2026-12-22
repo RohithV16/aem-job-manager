@@ -593,8 +593,9 @@ effective one, or `none`.
 Administrator only. A point-in-time access attestation: every user and nested group that inherits a
 console role, the IMS email (falling back to `rep:principalName` when no profile email exists), the membership path, and last activity from
 the audit trail (bounded to 30 day buckets). The payload carries `generatedAt`, `snapshot:true`, the
-note that it is **not signed**, and a `configHash` over the effective non-secret settings so two
-exports can be compared for drift.
+note that it is **not signed**, and a `configHash` over the effective non-secret settings (including
+topic prefixes, topic mappings, hidden topics, dynamic discovery, role/topic groups and action
+switches) so two exports can be compared for drift.
 
 ```json
 { "generatedAt": "…", "snapshot": true, "configHash": "5f431b8df5b4c522…",
