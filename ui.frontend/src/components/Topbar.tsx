@@ -200,11 +200,12 @@ function WritesStatus({ meta, remainingMinutes, elevationBusy, onEnableWrites, o
 }
 
 function ImpersonationNotice({ meta, effectiveUser }: Readonly<{ meta: Meta; effectiveUser: string }>) {
-  const impersonator = meta.impersonation?.impersonator ?? null;
-  if (!impersonator) return null;
+  const impersonation = meta.impersonation;
+  if (!impersonation?.impersonating) return null;
+  const impersonator = impersonation.impersonator ?? null;
   return (
     <output className="ajm-banner ajm-banner--warning ajm-impersonation" aria-live="polite" data-impersonating="true">
-      {impersonator} impersonating {effectiveUser}
+      {impersonator ? `${impersonator} impersonating ${effectiveUser}` : `Impersonation session active for ${effectiveUser}`}
     </output>
   );
 }

@@ -84,6 +84,12 @@
   action flags false) and `ExplainModel` applies the same clamp to named subjects, so `/meta`,
   job `allowedActions` and explain verdicts match the write gate (`#151`).
 
+### Fixed — impersonation banner for sudo-only sessions
+
+- `ImpersonationNotice` now renders whenever `impersonation.impersonating` is true even when no
+  named `impersonator` is present (`sling.sudo` cookie alone), showing "Impersonation session active
+  for <effectiveUser>" (`#223`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

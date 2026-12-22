@@ -913,6 +913,23 @@ describe('the topbar chrome (F20, F26)', () => {
     expect(banner).toHaveTextContent('alice@example.com impersonating content-author');
     expect(banner).not.toHaveTextContent(/Impersonating content-author as/);
   });
+
+  it('shows the impersonation banner for a sling.sudo-only session without a named impersonator', () => {
+    render(
+      <Topbar
+        {...chrome}
+        meta={meta({
+          impersonation: {
+            effectiveUser: 'content-author', authenticatedAs: 'content-author',
+            impersonator: null, impersonating: true,
+          },
+        })}
+      />,
+    );
+    const banner = document.querySelector('[data-impersonating="true"]');
+    expect(banner).not.toBeNull();
+    expect(banner).toHaveTextContent('Impersonation session active for content-author');
+  });
 });
 
 describe('the command palette’s commands', () => {

@@ -79,8 +79,10 @@ behavior; dialog focus returns to the control that opened it.
   user, or available through **Enable writes** / **Disable**. An administrator eligible for
   break-glass can open the elevation dialog; the countdown and ticket appear in the status while the
   window is live. See [Break-glass elevation](../security/break-glass-elevation.md).
-- **Role and impersonation:** the role chip names the effective role. When an administrator is
-  impersonating another user, a banner names both identities; every audit row keeps both.
+- **Role and impersonation:** the role chip names the effective role. When a session is
+  impersonating (named `x-ims-impersonator` claim or the `sling.sudo` cookie alone), the topbar
+  shows an impersonation banner; with a named impersonator it names both identities, and every
+  audit row keeps both.
 - **Views, Preferences and Refresh:** **Views** applies built-in or shared filter presets;
   administrators with effective writes can create, edit (rename and optionally replace its stored
   filters) and delete saved views from the Views menu and from the **Admin** saved-views panel. When
