@@ -790,7 +790,11 @@ batches, not on a timer, so expired records can remain until the next capture or
   recorded the call fails with `503 AUDIT_UNAVAILABLE` and nothing is redriven.
   If the idempotency request store fails while claiming a supplied `requestId`, the call answers
   `503 REQUEST_STORE_UNAVAILABLE` rather than a `200` `REFUSED` outcome.
-  The answer is `{quarantineId, jobId, topic, outcome, message}`.
+  The answer is `{quarantineId, jobId, topic, outcome, message}`. Supplying `requestId` makes the
+  call idempotent: replaying it for the same record returns the stored outcome, reusing it for
+  another record is refused, and a retry after a failed completion write recovers the created job
+  from its `ajm:redriveRequestId` / `ajm:redriveQuarantineId` lineage instead of creating a second
+  job.
 - `POST {"id":"...","action":"redact","reason":"..."}` (F7.3) blanks the free text of one record:
   `resultMessage`, `stack`, `logTail` and the allowlisted `properties` map. Administrator only, reason
   required, INTENT written before the payload is touched, outcome audited as `REDACTED`. Redaction

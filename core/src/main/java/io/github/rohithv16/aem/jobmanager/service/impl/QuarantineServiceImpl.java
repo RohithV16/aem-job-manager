@@ -70,6 +70,8 @@ public class QuarantineServiceImpl implements QuarantineService {
     private static final String KEY_PROPERTY_TYPES = "propertyTypes";
     private static final String KEY_PROPERTIES_OMITTED = "propertiesOmitted";
     private static final String KEY_REDACTED_AT = "redactedAt";
+    private static final String KEY_REDRIVE_REQUEST_ID = "ajm:redriveRequestId";
+    private static final String KEY_REDRIVE_QUARANTINE_ID = "ajm:redriveQuarantineId";
     private static final String TRUNCATION_SUFFIX = "…[truncated]";
     private static final String UNKNOWN = "unknown";
     private static final String STORE_UNAVAILABLE = "The quarantine store is not available.";
@@ -576,6 +578,12 @@ public class QuarantineServiceImpl implements QuarantineService {
         properties.put("ajm:requeuedBy", actor == null ? UNKNOWN : actor);
         properties.put("ajm:requeuedAt", Instant.now().toString());
         properties.put("ajm:rootJobId", entry.jobId());
+        if (key != null) {
+            // Stamp the job with the request identity so a retry can recover it even when the
+            // idempotency completion write below fails and the claim node has no jobId yet.
+            properties.put(KEY_REDRIVE_REQUEST_ID, key);
+            properties.put(KEY_REDRIVE_QUARANTINE_ID, id);
+        }
         Job created;
         try {
             created = jobManager.createJob(entry.topic()).properties(properties).add();
@@ -657,7 +665,19 @@ public class QuarantineServiceImpl implements QuarantineService {
             }
             String jobId = values.get(KEY_JOB_ID, String.class);
             if (jobId == null) {
-                return null;
+                // The claim exists but its completion write failed (or the claim is stale). A
+                // previous attempt may already have created the job: recover it by the lineage
+                // stamped on the created job instead of creating a second one.
+                Job recovered = findRedrivenJob(requestId, id, topic);
+                if (recovered == null) {
+                    return null;
+                }
+                JobDtos.RedriveResponse response = new JobDtos.RedriveResponse(id, recovered.getId(),
+                        topic, "REDRIVEN", "A new job was created from the quarantined payload.");
+                if (completeIdempotent(requestId, id, response)) {
+                    markRedriven(id, recovered.getId());
+                }
+                return response;
             }
             return new JobDtos.RedriveResponse(id, jobId,
                     values.get(KEY_TOPIC, topic), values.get("outcome", "REDRIVEN"),
@@ -668,6 +688,48 @@ public class QuarantineServiceImpl implements QuarantineService {
         } finally {
             resolver.close();
         }
+    }
+
+    /**
+     * Finds a job previously created for this request id and quarantine record. Looks up the
+     * stamped lineage property directly first and falls back to a bounded scan when the Sling
+     * template filter does not match namespaced properties.
+     */
+    private Job findRedrivenJob(String requestId, String id, String topic) {
+        try {
+            Job direct = jobManager.getJob(topic,
+                    Map.of(KEY_REDRIVE_REQUEST_ID, requestId, KEY_REDRIVE_QUARANTINE_ID, id));
+            if (direct != null) {
+                return direct;
+            }
+        } catch (RuntimeException exception) {
+            LOG.debug("Redrive recovery template lookup failed for {}", requestId, exception);
+        }
+        for (JobManager.QueryType type : List.of(JobManager.QueryType.ALL,
+                JobManager.QueryType.ACTIVE, JobManager.QueryType.QUEUED,
+                JobManager.QueryType.HISTORY, JobManager.QueryType.SUCCEEDED,
+                JobManager.QueryType.ERROR, JobManager.QueryType.STOPPED,
+                JobManager.QueryType.GIVEN_UP, JobManager.QueryType.DROPPED)) {
+            try {
+                java.util.Collection<Job> candidates = jobManager.findJobs(type, topic,
+                        SWEEP_LIMIT, (Map<String, Object>[]) null);
+                if (candidates == null) {
+                    continue;
+                }
+                for (Job candidate : candidates) {
+                    if (candidate != null && candidate.getId() != null
+                            && requestId.equals(String.valueOf(
+                            candidate.getProperty(KEY_REDRIVE_REQUEST_ID)))
+                            && id.equals(String.valueOf(
+                            candidate.getProperty(KEY_REDRIVE_QUARANTINE_ID)))) {
+                        return candidate;
+                    }
+                }
+            } catch (RuntimeException exception) {
+                LOG.debug("Redrive recovery scan failed for {} in {}", requestId, type, exception);
+            }
+        }
+        return null;
     }
 
     /** Atomically claims the idempotency node before a job is created, closing the TOCTOU window. */

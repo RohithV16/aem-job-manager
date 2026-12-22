@@ -327,8 +327,10 @@ topic, short job id, fingerprint, captured time and a result snippet, with **Ref
 - **Redrive:** when the caller can requeue and writes are enabled, a record without a prior redrive
   shows **Redrive**. Confirming sends `POST …/api/quarantine` with the record `id` and `reason`; the
   action is audited `REDRIVE` with `INTENT` then `REDRIVEN` on success (`ERROR` if creation fails),
-  creates a new job from the stored properties with `ajm:requeuedFrom` lineage, and marks the record as
-  redriven. Repeating work is intentional and audited.
+  creates a new job from the stored properties with `ajm:requeuedFrom` lineage (and
+  `ajm:redriveRequestId` / `ajm:redriveQuarantineId` when a `requestId` is supplied), and marks the
+  record as redriven. Repeating work is intentional and audited; a retry with the same `requestId`
+  recovers the job already created rather than creating a duplicate.
 - **Refusals:** a record with redacted or omitted properties (`propertiesOmitted` or a property
   containing `[REDACTED]`) answers `outcome: "REFUSED"`, is audited only as `REFUSED` without an
   `INTENT` row, and never creates a job; the console shows the refusal message. Redrive requires an
