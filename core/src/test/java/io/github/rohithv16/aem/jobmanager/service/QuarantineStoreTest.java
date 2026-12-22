@@ -978,6 +978,26 @@ class QuarantineStoreTest {
     }
 
     @Test
+    void requestIdsThatDifferOnlyByAnEscapedCharacterDoNotCollide() {
+        stubCreateJob("com/acme/import", "job-2");
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String firstId = recordId(records());
+        service.capture(failedJob("instance_2", "com/acme/import", "pow"));
+        String secondId = records().stream().filter(record -> "instance_2".equals(record.jobId()))
+                .findFirst().orElseThrow().id();
+
+        JobDtos.RedriveResponse space = service.redrive(firstId, "admin", "a b");
+        JobDtos.RedriveResponse literal = service.redrive(secondId, "admin", "a_20b");
+
+        assertEquals("REDRIVEN", space.outcome());
+        assertEquals("REDRIVEN", literal.outcome(),
+                "a literal underscore sequence must not alias an encoded character");
+        assertNotNull(resolver.getResource("/var/aem-job-manager/redrive-requests/a_0020b"));
+        assertNotNull(resolver.getResource("/var/aem-job-manager/redrive-requests/a__20b"));
+        verify(jobManager, times(2)).createJob("com/acme/import");
+    }
+
+    @Test
     void reusingARequestIdForADifferentRecordIsRefused() {
         stubCreateJob("com/acme/import", "job-2");
         service.capture(failedJob("instance_1", "com/acme/import", "boom"));

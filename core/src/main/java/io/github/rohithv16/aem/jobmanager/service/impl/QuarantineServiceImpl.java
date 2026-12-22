@@ -614,11 +614,16 @@ public class QuarantineServiceImpl implements QuarantineService {
         for (int index = 0; index < requestId.length(); index++) {
             char character = requestId.charAt(index);
             if ((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
-                    || (character >= '0' && character <= '9') || character == '.' || character == '-'
-                    || character == '_') {
+                    || (character >= '0' && character <= '9') || character == '.' || character == '-') {
                 builder.append(character);
+            } else if (character == '_') {
+                // Escape the escape character too, so a literal "_20" cannot collide with an
+                // encoded space and "a__b" cannot collide with "a_b".
+                builder.append("__");
             } else {
-                builder.append('_').append(Integer.toHexString(character));
+                // Fixed-width hex: "_1" + "0" must not collide with the single character 0x10.
+                builder.append('_').append(String.format(java.util.Locale.ROOT, "%04x",
+                        (int) character));
             }
         }
         return builder.toString();

@@ -25,6 +25,12 @@
   instead of swallowing the failure and returning 0, and the nightly executor records a
   `RETENTION` / `ERROR` row when the sweep fails or `requestRetentionHours` cannot be read (`#105`).
 
+### Fixed — redrive requestId encoding collisions
+
+- Quarantine redrive idempotency node names now escape literal underscores and encode other
+  characters as fixed-width 4-digit hex, so distinct `requestId` values such as `a b` and `a_20b`
+  no longer alias the same key (`#110`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
