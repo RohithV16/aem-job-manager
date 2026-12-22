@@ -108,6 +108,12 @@
   `Matcher.matches()` semantics so an unanchored pattern cannot accept a ticket with extra prefix or
   suffix text in the dialog (`#162`).
 
+### Fixed — correlation filter covers custom-mounted API paths
+
+- `RequestCorrelationFilter` no longer declares a fixed `@SlingServletFilter` path `pattern` and
+  selects console API requests by resource type/path inside `isConsoleApi`, so a custom-mounted
+  console API still gets the correlation header, rate limit, MDC and access log (`#144`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

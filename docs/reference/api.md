@@ -946,7 +946,8 @@ client's idempotency key is recorded alongside it as `metadata.idempotencyKey`.
 
 A Sling `REQUEST` filter (`RequestCorrelationFilter`, `api.support`) owns the lifecycle for the
 console API tree (`aem-job-manager/components/api` resource types and the dashboard's `jcr:content/api`
-path): it calls `RequestCorrelation.begin(request, response)` before dispatch and
+path), selected inside the filter by resource type rather than a fixed `@SlingServletFilter` path
+pattern so the console API still works when the dashboard is mounted at a custom path: it calls `RequestCorrelation.begin(request, response)` before dispatch and
 `RequestCorrelation.complete(...)` in `finally`, so every servlet and Sling Model exporter response —
 including `400`/`401`/`403`/`500` — carries the id in `X-AJM-Request-Id`. The id is also written to
 the request MDC (`ajmRequestId`, `ajmOperation`, with actor/outcome/duration/tier/instance stamped at
