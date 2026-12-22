@@ -181,7 +181,9 @@ an earlier JCR version can still hold the original). Property redaction is cover
 A present `sling.sudo` cookie marks the session as impersonating; a fixed `x-ims-impersonator`
 header naming a different principal also marks the session as impersonating and names the
 impersonator for attribution. In both cases the session may read but cannot perform write actions
-(`403 IMPERSONATED_WRITE_BLOCKED`). The header is only sound if the edge strips client-supplied
+(`403 IMPERSONATED_WRITE_BLOCKED`); `/meta` capabilities, job `allowedActions` and `/explain`
+verdicts are narrowed to the same read-only shape (`writable: false`, action flags false) so the UI
+never advertises an action the session cannot perform. The header is only sound if the edge strips client-supplied
 copies; a request reaching AEM directly can set it.
 
 ## Read-only mode and out-of-the-box topics

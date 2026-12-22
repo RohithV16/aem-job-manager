@@ -78,6 +78,12 @@
   `JobMapper.redactProperties`, so nested map/collection keys matched by `redactPropertyPatterns`
   are redacted before they enter the searchable text (`#112`).
 
+### Fixed — impersonated sessions receive read-only capabilities
+
+- `ApiSupport.requireView` now clamps capabilities for impersonated sessions (`writable=false`,
+  action flags false) and `ExplainModel` applies the same clamp to named subjects, so `/meta`,
+  job `allowedActions` and explain verdicts match the write gate (`#151`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

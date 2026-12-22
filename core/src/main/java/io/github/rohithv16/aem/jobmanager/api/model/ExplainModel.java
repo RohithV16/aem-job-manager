@@ -97,6 +97,9 @@ public class ExplainModel {
                     : caller;
             String userId = named ? subject : callerId;
             Identity identity = Identity.resolve(request, settings);
+            if (identity.impersonating()) {
+                capabilities = ApiSupport.readOnly(capabilities);
+            }
 
             List<Map<String, Object>> paths = new ArrayList<>();
             for (RoleResolver.MembershipPath path

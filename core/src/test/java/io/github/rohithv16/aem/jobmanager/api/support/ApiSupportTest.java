@@ -112,6 +112,11 @@ class ApiSupportTest {
 
         JobDtos.Capabilities allowed = ApiSupport.requireView(request, context);
         assertTrue(allowed.canView(), "a GET is unaffected by the write block");
+        assertFalse(allowed.writable(), "an impersonated session must not see writable capabilities");
+        assertFalse(allowed.canStop());
+        assertFalse(allowed.canRetry());
+        assertFalse(allowed.canRemove());
+        assertFalse(allowed.canRequeue());
 
         when(request.getMethod()).thenReturn("POST");
         ApiException refused = assertThrows(ApiException.class, () -> ApiSupport.requireView(request, context));

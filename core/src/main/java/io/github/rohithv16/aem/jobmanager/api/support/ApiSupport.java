@@ -167,7 +167,25 @@ public final class ApiSupport {
                     "Writes are disabled while impersonating '" + identity.effectiveUser()
                             + "'. End the impersonation to resume writes.");
         }
+        if (identity.impersonating()) {
+            // Capabilities/actions/explain answers must tell the UI and API callers the same
+            // read-only truth the write gate enforces, not just block the POST itself.
+            capabilities = readOnly(capabilities);
+        }
         return capabilities;
+    }
+
+    /** Narrows capabilities to the view-only shape an impersonated session is allowed. */
+    public static JobDtos.Capabilities readOnly(JobDtos.Capabilities capabilities) {
+        if (capabilities == null) {
+            return JobDtos.Capabilities.none();
+        }
+        if (!capabilities.canView()) {
+            return capabilities;
+        }
+        return new JobDtos.Capabilities(capabilities.role(), true,
+                false, false, false, false, capabilities.canViewAudit(),
+                capabilities.readOnlyMode(), false, capabilities.topicPrefixes());
     }
 
     private static boolean isReadMethod(String method) {

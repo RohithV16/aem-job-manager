@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -177,6 +178,23 @@ class ExplainModelAemContextTest {
         assertEquals("GATE_UNAVAILABLE", verdict.get("failingCheck"));
         assertEquals(Boolean.TRUE, verdict.get("factsOnly"));
         assertTrue(verdict.get("message").toString().contains("IllegalStateException"));
+    }
+
+    @Test
+    void anImpersonatedCallerGetsReadOnlyCapabilitiesAndTheGateSeesThem() {
+        when(settings.impersonatorHeader()).thenReturn("x-ims-impersonator");
+        MockSlingHttpServletRequest request = request(Map.of("action", "STOP", "jobId", "job-1"));
+        request.setHeader("x-ims-impersonator", "support@adobe.com");
+
+        ExplainModel model = request.adaptTo(ExplainModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> subject = (Map<String, Object>) model.getData().get("subject");
+        JobDtos.Capabilities capabilities = (JobDtos.Capabilities) subject.get("capabilities");
+        assertFalse(capabilities.writable());
+        assertFalse(capabilities.canStop());
+        verify(controlService).plan(any(), org.mockito.ArgumentMatchers.argThat(
+                seen -> !seen.writable() && !seen.canStop()));
     }
 
     @Test
