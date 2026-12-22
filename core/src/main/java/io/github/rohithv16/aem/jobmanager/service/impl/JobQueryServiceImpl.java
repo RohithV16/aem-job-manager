@@ -983,7 +983,8 @@ public class JobQueryServiceImpl implements JobQueryService {
         // The configured catalogue is instance-wide; a scoped request is only offered what that
         // scope scans.
         for (JobDtos.Topic topic : catalog.topics()) {
-            if (inScope(topic.topic(), scope, requestedTopics)
+            // The picker offers the whole scope, never only the currently selected topics[] filter.
+            if (inScope(topic.topic(), scope, Set.of())
                     && visible(topic.topic(), capabilities)) {
                 byTopic.put(topic.topic(), topic);
             }
@@ -999,7 +1000,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
         for (TopicStatistics item : statistics) {
             if (item != null && item.getTopic() != null
-                    && inScope(item.getTopic(), scope, requestedTopics)
+                    && inScope(item.getTopic(), scope, Set.of())
                     && visible(item.getTopic(), capabilities)) {
                 extras.add(item.getTopic());
             }

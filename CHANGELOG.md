@@ -280,6 +280,12 @@
   `ageMs` even while the cached sample is still fresh, instead of returning the sampled board's
   hardcoded `0` age (`#98`).
 
+### Fixed — topic picker keeps all in-scope choices when a topic is selected
+
+- `JobQueryServiceImpl.topicsToOffer` now checks configured/statistic topics against the scope with
+  an empty topic filter, so a selected `topics[]` no longer reduces the response `topics[]` to only
+  the selected topic(s) and breaks the TopicPicker (`#197`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

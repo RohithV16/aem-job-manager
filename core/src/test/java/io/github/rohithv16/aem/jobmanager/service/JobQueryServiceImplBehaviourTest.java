@@ -296,6 +296,25 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     @Test
+    void aSelectedTopicFilterDoesNotShrinkTheTopicPickerChoices() {
+        when(catalog.topics()).thenReturn(List.of(
+                new JobDtos.Topic("com/acme/import", "Import"),
+                new JobDtos.Topic("com/acme/catalog", "Catalog")));
+        when(catalog.resolveTopics(eq("custom"), any())).thenReturn(List.of("com/acme/import"));
+        Job own = job("job-1", "com/acme/import", Job.JobState.SUCCEEDED, null);
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(own));
+
+        JobDtos.ListResponse response = service.list(new JobQuery("custom",
+                Set.of("com/acme/import"), Set.of(), Set.of(), null, "", null, null, 10, null,
+                "created", "desc", false, null, null), admin());
+
+        assertTrue(response.topics().stream().map(JobDtos.Topic::topic)
+                        .toList().containsAll(List.of("com/acme/import", "com/acme/catalog")),
+                "selecting a topic must not remove the other choices from the picker");
+        assertEquals(1, response.jobs().size());
+    }
+
+    @Test
     void anApplicationScopeOffersOnlyTheApplicationTopics() {
         when(catalog.topics()).thenReturn(List.of(
                 new JobDtos.Topic("com/acme/import", "Payments import")));
