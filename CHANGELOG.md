@@ -137,6 +137,12 @@
 - The readiness `audit` check's remediation now recommends the real JCR privilege
   `jcr:modifyProperties` instead of the nonexistent `jcr:setProperties` (`#203`).
 
+### Fixed — success digest respects hidden topics and console scope
+
+- `SuccessDigestJobExecutor` now excludes succeeded jobs on `hiddenTopics` and outside the
+  configured `topicPrefixes` / `topicMappings` application scope, so the relay no longer reports
+  hidden or out-of-scope jobs (`#118`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

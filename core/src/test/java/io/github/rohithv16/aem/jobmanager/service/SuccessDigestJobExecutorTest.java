@@ -73,6 +73,33 @@ class SuccessDigestJobExecutorTest {
     }
 
     @Test
+    void hiddenAndOutOfScopeSucceededJobsAreNotIncluded() throws Exception {
+        SuccessDigestJobExecutor executor = new SuccessDigestJobExecutor();
+        JobManagerSettings settings = settings();
+        when(settings.hiddenTopics()).thenReturn(java.util.Set.of("com/acme/hidden"));
+        when(settings.topicMappings()).thenReturn(new String[] {"com/mapped/job|Mapped"});
+        JobManager jobManager = mock(JobManager.class);
+        stubSucceeded(jobManager,
+                job("job-in", "com/acme/import"),
+                job("job-hidden", "com/acme/hidden"),
+                job("job-other", "com/other/import"),
+                job("job-mapped", "com/mapped/job"));
+        ChatOpsRelay relay = mock(ChatOpsRelay.class);
+        when(relay.afterSuccessDigest(any(), any()))
+                .thenReturn(new ChatOpsRelay.Delivery(ChatOpsRelay.Outcome.QUEUED, "queued", 29));
+        inject(executor, "jobManager", jobManager);
+        inject(executor, "settings", settings);
+        inject(executor, "relay", relay);
+
+        executor.process(mock(Job.class), jobContext());
+
+        ArgumentCaptor<List<ChatOpsRelay.Item>> items = ArgumentCaptor.captor();
+        verify(relay).afterSuccessDigest(items.capture(), any());
+        assertEquals(List.of("job-in", "job-mapped"),
+                items.getValue().stream().map(ChatOpsRelay.Item::jobId).sorted().toList());
+    }
+
+    @Test
     void blankCronOrDisabledSwitchRunsNothing() throws Exception {
         SuccessDigestJobExecutor executor = new SuccessDigestJobExecutor();
         JobManagerSettings settings = settings();
@@ -491,6 +518,9 @@ class SuccessDigestJobExecutorTest {
         when(settings.relayNotifySuccesses()).thenReturn(true);
         when(settings.relaySuccessCron()).thenReturn("0 0 8 * * ?");
         when(settings.writeSubservice()).thenReturn("write");
+        when(settings.topicPrefixes()).thenReturn(java.util.Set.of("com/acme/"));
+        when(settings.topicMappings()).thenReturn(new String[0]);
+        when(settings.hiddenTopics()).thenReturn(java.util.Set.of());
         return settings;
     }
 

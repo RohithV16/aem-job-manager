@@ -141,13 +141,47 @@ public class SuccessDigestJobExecutor implements JobExecutor {
                         && !JOB_TOPIC.equals(job.getTopic())
                         && !AuditRetentionJobExecutor.JOB_TOPIC.equals(job.getTopic())) {
                     long finished = finishedMillis(job);
-                    if (finished > cursor && finished <= queryStart) {
+                    if (finished > cursor && finished <= queryStart
+                            && inDigestScope(job.getTopic())) {
                         fresh.add(job);
                     }
                 }
             }
         }
         return fresh;
+    }
+
+    /**
+     * Same topic scope the console shows: a job on a hidden topic, or outside the configured
+     * application prefixes/exact topic mappings, is not a console success and is not relayed.
+     */
+    private boolean inDigestScope(String topic) {
+        if (topic == null || topic.isBlank()) {
+            return false;
+        }
+        java.util.Set<String> hidden = settings.hiddenTopics();
+        if (hidden != null && hidden.contains(topic)) {
+            return false;
+        }
+        java.util.Set<String> prefixes = settings.topicPrefixes();
+        if (prefixes != null && !prefixes.isEmpty()
+                && io.github.rohithv16.aem.jobmanager.security.TopicPolicy.allows(
+                new ArrayList<>(prefixes), topic)) {
+            return true;
+        }
+        String[] mappings = settings.topicMappings();
+        if (mappings != null) {
+            for (String mapping : mappings) {
+                if (mapping == null) {
+                    continue;
+                }
+                String mapped = mapping.split("\\|", -1)[0].trim();
+                if (!mapped.isEmpty() && mapped.equals(topic)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private boolean capJobs(List<Job> fresh) {
