@@ -210,6 +210,60 @@ class DiagnosticsModelAemContextTest {
     }
 
     @Test
+    void theReadServiceProbeChecksOwnershipNotTheDeniedConfRoot() throws Exception {
+        when(resolverFactory.getServiceResourceResolver(any())).thenAnswer(invocation -> {
+            Map<String, Object> auth = invocation.getArgument(0);
+            return repoinitResolver(String.valueOf(auth.get(ResourceResolverFactory.SUBSERVICE)));
+        });
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> serviceUser = (Map<String, Object>) model.getData().get("serviceUser");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> probes = (List<Map<String, Object>>) serviceUser.get("probes");
+        Map<String, Object> ownership = probes.stream()
+                .filter(row -> "read".equals(row.get("role")) && "allow".equals(row.get("expected")))
+                .findFirst().orElseThrow();
+        assertEquals("/conf/aem-job-manager/ownership", ownership.get("path"),
+                "repoinit allows read on ownership; everyone is denied read on the /conf root");
+        assertTrue(probes.stream().noneMatch(row -> "/conf/aem-job-manager".equals(row.get("path"))),
+                "no probe may expect a grant on the denied /conf/aem-job-manager root");
+        assertTrue(probes.stream().allMatch(row -> Boolean.TRUE.equals(row.get("ok"))),
+                "every probe must match repoinit: " + probes);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) model.getData().get("checks");
+        Map<String, Object> serviceUserCheck = checks.stream()
+                .filter(row -> "serviceUser".equals(row.get("id"))).findFirst().orElseThrow();
+        assertEquals("PASS", serviceUserCheck.get("status"));
+    }
+
+    /** The effective repoinit ACLs for each subservice, so all probes can agree. */
+    private static ResourceResolver repoinitResolver(String subservice) throws Exception {
+        ResourceResolver resolver = mock(ResourceResolver.class);
+        when(resolver.getUserID()).thenReturn("user-" + subservice);
+        Session session = mock(Session.class);
+        when(session.hasPermission(anyString(), anyString())).thenAnswer(invocation -> {
+            String path = invocation.getArgument(0);
+            String action = invocation.getArgument(1);
+            boolean read = Session.ACTION_READ.equals(action);
+            boolean auditTree = path.startsWith(ReadinessService.AUDIT_PATH);
+            return switch (subservice) {
+                case "read" -> read && "/conf/aem-job-manager/ownership".equals(path);
+                case "write" -> (Session.ACTION_ADD_NODE.equals(action)
+                        && "/var/aem-job-manager/quarantine".equals(path))
+                        || (Session.ACTION_SET_PROPERTY.equals(action)
+                        && "/var/aem-job-manager/elevation".equals(path));
+                case "audit" -> !Session.ACTION_REMOVE.equals(action) && auditTree;
+                case "retention" -> Session.ACTION_REMOVE.equals(action) && auditTree;
+                default -> false;
+            };
+        });
+        when(resolver.adaptTo(Session.class)).thenReturn(session);
+        return resolver;
+    }
+
+    @Test
     void aNonAdministratorIsRefusedWith403AndNoSections() throws Exception {
         when(console.capabilities(any())).thenReturn(
                 new JobDtos.Capabilities("viewer", true, false, false, false, false, false,

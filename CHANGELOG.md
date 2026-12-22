@@ -315,7 +315,13 @@
   anchor click, so an HTTP failure or expired session surfaces as an `Export failed` notification
   rather than being hidden by a browser navigation (`#138`).\n\n### Fixed — access-log operation allowlist covers every console endpoint\n\n- `RequestCorrelation` now labels `explain`, `attestation`, `views` and `trigger` requests with
   their own operation instead of collapsing all four to `other` in the access log and `ajmOperation`
-  MDC (`#94`).\n\n### Removed — global elevation switch (`allowElevation`)
+  MDC (`#94`).\n\n### Fixed — diagnostics read-service probe targets the allowed ownership path (#95, #99)
+
+- The `read` subservice probe now expects `jcr:read` on `/conf/aem-job-manager/ownership`, the
+  path repoinit actually grants, instead of the `/conf/aem-job-manager` root that `everyone` is
+  denied; the diagnostics `serviceUser` check no longer reports a permanent false FAIL.
+
+### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
   eligibility is group-driven: any resolved administrator (`admin` or a member of a configured

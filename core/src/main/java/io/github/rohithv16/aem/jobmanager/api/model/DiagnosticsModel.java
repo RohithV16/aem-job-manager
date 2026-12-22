@@ -282,7 +282,7 @@ public class DiagnosticsModel {
             detail = "All four subservices resolve, but at least one effective-permission probe "
                     + "failed; the split's ACLs are not proven.";
             fix = "Fix the ACLs for the failed probe rows under /var/aem-job-manager, "
-                    + "/conf/aem-job-manager and the audit tree.";
+                    + "/conf/aem-job-manager/ownership and the audit tree.";
         } else {
             detail = "All four subservices resolve and every effective-permission probe passed.";
             fix = null;
@@ -376,7 +376,7 @@ public class DiagnosticsModel {
         probe(rows, "read", opened.get("read"), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, "deny" },
-                new String[] { "/conf/aem-job-manager", "read", ALLOW }));
+                new String[] { "/conf/aem-job-manager/ownership", "read", ALLOW }));
         probe(rows, WRITE, opened.get(WRITE), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { auditYear, ADD_NODE, "deny" },

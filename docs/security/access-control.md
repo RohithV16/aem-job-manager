@@ -141,8 +141,10 @@ Four mappings ship in `ServiceUserMapperImpl.amended~aem-job-manager`:
 The fourth user exists because ACLs cannot express "append a record but delete a whole expired
 day": the append-only user must not hold `jcr:removeNode`, and retention must. `GET
 …/api/diagnostics.model.json` opens each resolver and runs `Session.hasPermission` probes for
-paths that must be allowed and must be denied (`serviceUser.probes[]`); the diagnostics check fails
-if any of the four does not resolve.
+paths that must be allowed and must be denied (`serviceUser.probes[]`): read probes
+`/conf/aem-job-manager/ownership` (the allowed path), never the `/conf/aem-job-manager` root that
+`everyone` denies; the diagnostics check fails if any of the four does not resolve or any probe
+returns `ok: false`.
 
 The old `aem-job-manager-service` user no longer exists: repoinit does not create it, the mapping
 does not list it, and the resolver layer fails closed rather than falling back.
