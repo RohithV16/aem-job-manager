@@ -306,6 +306,21 @@ describe('About: a probe that could not decide', () => {
     expect(screen.getByText('unconfigured')).toBeInTheDocument();
   });
 
+  it('never renders the raw placeholder label as the environment name', async () => {
+    renderAbout(meta({
+      environment: {
+        label: '${env:AJM_ENV}'.replace('${env:AJM_ENV}', '$' + '{env:AJM_ENV}'),
+        configured: true, unresolved: true,
+        detail: 'Placeholder was not substituted.',
+      },
+    }));
+
+    expect(await screen.findByText(/Placeholder was not substituted/)).toBeInTheDocument();
+    expect(screen.queryByText(/\$\{env:AJM_ENV\}/)).toBeNull();
+    expect(screen.getAllByText(/environment unresolved/).length).toBeGreaterThan(0);
+    expect(screen.getByText('unresolved')).toBeInTheDocument();
+  });
+
   it('uses its own copy when the banner has no detail', async () => {
     renderAbout(meta({
       environment: { label: '', configured: false, unresolved: true, detail: '' },

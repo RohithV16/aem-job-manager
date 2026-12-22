@@ -45,7 +45,7 @@ function ReadinessSection({
         </div>
         <div><dt>Deployment</dt><dd>{profileLabel(meta)} · tier {meta.topology?.tier ?? 'unknown'}</dd></div>
         <div><dt>Instance</dt><dd>{meta.topology?.detail ?? 'not reported'}</dd></div>
-        <div><dt>Environment</dt><dd className="ajm-mono">{meta.environment?.label || 'unconfigured'}</dd></div>
+        <div><dt>Environment</dt><dd className="ajm-mono">{environmentLabel(meta.environment)}</dd></div>
       </dl>
       {report ? (
         <ul className="ajm-api-list ajm-readiness">
@@ -265,9 +265,16 @@ function ConfigurationSection({ meta }: Readonly<{ meta: Meta }>) {
   );
 }
 
-function environmentLabelSuffix(label: string | null | undefined): string {
-  if (label) return ` · ${label}`;
-  return '';
+function environmentLabel(environment: Meta['environment']): string {
+  const label = environment?.label?.trim();
+  if (!label) return 'unconfigured';
+  return environment?.unresolved ? 'unresolved' : label;
+}
+
+function environmentLabelSuffix(environment: Meta['environment']): string {
+  if (environment?.unresolved) return ' · environment unresolved';
+  const label = environment?.label?.trim();
+  return label ? ` · ${label}` : '';
 }
 
 export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
@@ -278,7 +285,7 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
   const [diagnosticsRequested, setDiagnosticsRequested] = useState(false);
   const diagnostics = useDiagnostics(diagnosticsRequested && meta.capabilities.role === 'admin');
   const banner = environmentBanner(meta);
-  const environmentSuffix = environmentLabelSuffix(meta.environment?.label);
+  const environmentSuffix = environmentLabelSuffix(meta.environment);
   return (
     <main className="ajm-main" id="ajm-main" tabIndex={-1}>
       <div className="ajm-page-heading">

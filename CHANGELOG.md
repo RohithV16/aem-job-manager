@@ -262,6 +262,12 @@
 - The omitted-template notice now says cap-omitted parameters are carried over unchanged and cannot
   be edited or removed here, matching the UI which renders no row/control for them (`#198`).
 
+### Fixed — About page never shows an unresolved environment placeholder as the name
+
+- `AboutView` now renders an unresolved environment label as `unresolved` (and `environment
+  unresolved` in the header suffix) instead of printing the literal `${env:…}` placeholder; an
+  absent label still reads `unconfigured` (`#145`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
