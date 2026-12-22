@@ -198,6 +198,12 @@
 - `AboutView`'s `yesNo` helper now renders `Yes`/`No`, so `Read-only mode: true` reads `Yes`
   instead of the misleading `Allowed` (`Writes` still renders `Allowed`/`Not allowed`) (`#226`).
 
+### Fixed — active views search stays visible when the list shrinks
+
+- `ViewBar` keeps the search input rendered whenever a query is active (`views.length > 6 ||
+  query.length > 0`), so deleting views below the threshold no longer hides the still-filtering
+  input (`#187`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

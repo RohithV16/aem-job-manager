@@ -226,7 +226,7 @@ export function ViewBar({
   const builtinViews = views.filter((view) => view.builtin && matchesQuery(view));
   const sharedViews = views.filter((view) => !view.builtin && matchesQuery(view));
   const hasMatches = builtinViews.length > 0 || sharedViews.length > 0;
-  const showSearch = views.length > SEARCH_THRESHOLD;
+  const showSearch = views.length > SEARCH_THRESHOLD || query.length > 0;
 
   const renderView = (view: ViewDef) => {
     const caller = { canSave, currentUserId, isAdmin };
