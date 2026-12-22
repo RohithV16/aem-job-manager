@@ -118,6 +118,7 @@ class WriteServletsAemContextTest {
         quarantine = mock(QuarantineService.class);
         when(quarantine.list(any(), any(Integer.class).intValue())).thenReturn(page());
         when(quarantine.read(anyString())).thenReturn(quarantineRecord());
+        when(quarantine.readForRedaction(anyString())).thenReturn(quarantineRecord());
         when(quarantine.redrive(anyString(), any())).thenReturn(
                 new JobDtos.RedriveResponse("abcdef012345/instance_1", "job-2", "com/acme/import",
                         "REDRIVEN", "A new job was created from the quarantined payload."));
@@ -235,7 +236,7 @@ class WriteServletsAemContextTest {
 
     @Test
     void redactingAParkedFailureClearsFieldsAndReportsTheBeforeAfterCounts() throws Exception {
-        when(quarantine.read(anyString())).thenReturn(quarantineRecord(), redactedRecord());
+        when(quarantine.readForRedaction(anyString())).thenReturn(quarantineRecord(), redactedRecord());
         QuarantineServlet servlet = inject(new QuarantineServlet());
 
         var response = invoke(servlet, "POST", Map.of(), "application/json",
@@ -835,7 +836,7 @@ class WriteServletsAemContextTest {
                         && parameters.items() != null
                         && "trace-redrive".equals(parameters.requestId())));
 
-        when(quarantine.read(anyString())).thenReturn(quarantineRecord(), redactedRecord());
+        when(quarantine.readForRedaction(anyString())).thenReturn(quarantineRecord(), redactedRecord());
         var redact = invoke(inject(new QuarantineServlet()), "POST", Map.of(), "application/json",
                 "{\"id\":\"abcdef012345/instance_1\",\"action\":\"redact\",\"reason\":\"PII\"}",
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-redact"));

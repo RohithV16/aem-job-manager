@@ -293,7 +293,7 @@ public class QuarantineServlet extends ApiServlet {
             throw ApiException.badRequest("A reason of at least " + settings(context).minReasonLength()
                     + " characters is required to redact.");
         }
-        JobDtos.QuarantineRecord before = quarantine.read(id);
+        JobDtos.QuarantineRecord before = quarantine.readForRedaction(id);
         boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
                 "REDACT", before.jobId(), before.topic(), "INTENT",
                 "Redaction requested for quarantine record " + id + ".", started,
@@ -329,7 +329,7 @@ public class QuarantineServlet extends ApiServlet {
                 "stackPresent", before.stack() != null,
                 "logTailPresent", before.logTail() != null,
                 "properties", before.properties().size()));
-        JobDtos.QuarantineRecord after = quarantine.read(id);
+        JobDtos.QuarantineRecord after = quarantine.readForRedaction(id);
         body.put("after", Map.of(
                 "messagePresent", after.resultMessage() != null && !after.resultMessage().isBlank(),
                 "stackPresent", after.stack() != null,

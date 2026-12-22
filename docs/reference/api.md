@@ -783,7 +783,8 @@ batches, not on a timer, so expired records can remain until the next capture or
   The answer is `{quarantineId, jobId, topic, outcome, message}`.
 - `POST {"id":"...","action":"redact","reason":"..."}` (F7.3) blanks the free text of one record:
   `resultMessage`, `stack`, `logTail` and the allowlisted `properties` map. Administrator only, reason
-  required, INTENT written before the payload is touched, outcome audited as `REDACTED`. The answer
+  required, INTENT written before the payload is touched, outcome audited as `REDACTED`. Redaction
+  resolves the record by id even when its topic is now hidden, so stored evidence can still be blanked. The answer
   is the before/after counts plus the **irreversibility caveat**:
 
   ```json

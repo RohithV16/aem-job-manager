@@ -765,6 +765,20 @@ class QuarantineStoreTest {
     }
 
     @Test
+    void aHiddenTopicRecordCanBeReadForRedactionButNotByNormalRead() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        when(catalog.isHidden("com/acme/import")).thenReturn(true);
+
+        assertEquals(404, assertThrows(ApiException.class, () -> service.read(id)).status());
+        assertEquals(id, service.readForRedaction(id).id());
+        JobDtos.RedactionResult result = service.redact(id, "admin", "PII");
+
+        assertTrue(result.clearedFields().contains("resultMessage"));
+        assertNull(service.readForRedaction(id).resultMessage());
+    }
+
+    @Test
     void redactingAnUnknownIdIs404AndAnUnsafeIdIs400() {
         assertEquals(400, assertThrows(ApiException.class,
                 () -> service.redact("../x", "admin", "PII")).status());

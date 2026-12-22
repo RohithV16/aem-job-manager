@@ -485,6 +485,15 @@ public class QuarantineServiceImpl implements QuarantineService {
 
     @Override
     public JobDtos.QuarantineRecord read(String id) {
+        return readRecord(id, false);
+    }
+
+    @Override
+    public JobDtos.QuarantineRecord readForRedaction(String id) {
+        return readRecord(id, true);
+    }
+
+    private JobDtos.QuarantineRecord readRecord(String id, boolean includeHidden) {
         requireId(id);
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
@@ -502,9 +511,9 @@ public class QuarantineServiceImpl implements QuarantineService {
             // Same rule as the list: a hidden topic's failure is not in this console, so neither a
             // direct read nor the redrive that starts with one may reach it. The answer is the one
             // the action path gives for a hidden job - not found, not forbidden - because the
-            // console was told the topic does not exist here. Redaction does not come through
-            // here (it resolves the node itself), so evidence can still be blanked by id.
-            if (isHidden(entry.topic())) {
+            // console was told the topic does not exist here. Redaction uses readForRedaction so
+            // evidence captured before a topic was hidden can still be blanked by id.
+            if (!includeHidden && isHidden(entry.topic())) {
                 throw ApiException.notFound(RECORD_NOT_FOUND);
             }
             return entry;

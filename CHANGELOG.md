@@ -120,6 +120,12 @@
   `topicPrefixes` are set but `topicMappings` populate the custom catalog; it passes and names the
   mapped topics (`#182`).
 
+### Fixed — redact works for hidden-topic quarantine records
+
+- `QuarantineServlet` now reads before/after records for redaction through
+  `QuarantineService.readForRedaction`, which resolves an administrator redaction by id even when the
+  record's topic is hidden, instead of returning `404` (`#125`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
