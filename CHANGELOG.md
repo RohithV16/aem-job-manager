@@ -188,6 +188,11 @@
 - Running a `View · …` command from the command palette now calls `changeTab('jobs')` after applying
   the view, so the view is visible instead of the shell staying on Audit/About/Admin/Trigger (`#209`).
 
+### Fixed — Trigger job breadcrumb label
+
+- `Topbar` now maps the `trigger` tab to `Trigger job` in the breadcrumb instead of falling back
+  to the console title (`Jobs`), so the trail reads `Tools · Jobs · Trigger job` (`#225`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

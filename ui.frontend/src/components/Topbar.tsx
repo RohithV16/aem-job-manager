@@ -75,6 +75,7 @@ export interface ActiveView {
 /** What each tab is called in the rail, so the breadcrumb and the rail use one vocabulary. */
 const TAB_LABEL: Record<string, string> = {
   jobs: 'Jobs',
+  trigger: 'Trigger job',
   audit: 'Audit',
   about: 'About',
   admin: 'Admin',
