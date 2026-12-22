@@ -674,7 +674,8 @@ public class QuarantineServiceImpl implements QuarantineService {
     private boolean claimIdempotent(String requestId, String id) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return false;
+            throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                    "The redrive request could not be recorded, so nothing was redriven.");
         }
         try {
             Resource parent = ensurePath(resolver, idempotencyPath());
@@ -698,7 +699,8 @@ public class QuarantineServiceImpl implements QuarantineService {
                 }
                 ModifiableValueMap reclaim = existing.adaptTo(ModifiableValueMap.class);
                 if (reclaim == null) {
-                    return false;
+                    throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                            "The redrive request could not be recorded, so nothing was redriven.");
                 }
                 reclaim.put("status", "IN_PROGRESS");
                 reclaim.put("created", java.util.Date.from(Instant.now()));
@@ -719,9 +721,10 @@ public class QuarantineServiceImpl implements QuarantineService {
             try {
                 resolver.revert();
             } catch (RuntimeException ignored) {
-                // Best effort revert; the request remains unclaimed.
+                // Best effort revert; the store outage is still reported below.
             }
-            return false;
+            throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                    "The redrive request could not be recorded, so nothing was redriven.");
         } finally {
             resolver.close();
         }

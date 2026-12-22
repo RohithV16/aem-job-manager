@@ -780,6 +780,8 @@ batches, not on a timer, so expired records can remain until the next capture or
   redacted or omitted properties answers `200` with `outcome: "REFUSED"` and never creates a job; a
   failed create answers `200` with `outcome: "ERROR"`. If the write-ahead INTENT row cannot be
   recorded the call fails with `503 AUDIT_UNAVAILABLE` and nothing is redriven.
+  If the idempotency request store fails while claiming a supplied `requestId`, the call answers
+  `503 REQUEST_STORE_UNAVAILABLE` rather than a `200` `REFUSED` outcome.
   The answer is `{quarantineId, jobId, topic, outcome, message}`.
 - `POST {"id":"...","action":"redact","reason":"..."}` (F7.3) blanks the free text of one record:
   `resultMessage`, `stack`, `logTail` and the allowlisted `properties` map. Administrator only, reason

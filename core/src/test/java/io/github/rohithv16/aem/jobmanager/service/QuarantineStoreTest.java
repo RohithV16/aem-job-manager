@@ -691,6 +691,22 @@ class QuarantineStoreTest {
     }
 
     @Test
+    void aRequestStoreFailureWhileClaimingARequestIdIs503() throws Exception {
+        stubCreateJob("com/acme/import", "job-2");
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        doThrow(new org.apache.sling.api.resource.PersistenceException("store down"))
+                .when(resolver).commit();
+
+        ApiException failure = assertThrows(ApiException.class,
+                () -> service.redrive(id, "admin", "req-store-down"));
+
+        assertEquals(503, failure.status());
+        assertEquals("REQUEST_STORE_UNAVAILABLE", failure.code());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
     void anActiveInProgressClaimRefusesWithoutCreatingAJob() {
         service.capture(failedJob("instance_1", "com/acme/import", "boom"));
         String id = recordId(records());

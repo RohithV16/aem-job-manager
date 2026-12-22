@@ -126,6 +126,12 @@
   `QuarantineService.readForRedaction`, which resolves an administrator redaction by id even when the
   record's topic is hidden, instead of returning `404` (`#125`).
 
+### Fixed — redrive request-store failures answer 503
+
+- `QuarantineServiceImpl.claimIdempotent` now throws `503 REQUEST_STORE_UNAVAILABLE` on a
+  missing resolver, unmodifiable reclaim node or persistence failure instead of returning false and
+  making the endpoint answer `200` with `outcome: REFUSED` (`#214`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
