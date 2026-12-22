@@ -62,6 +62,11 @@
   fresh claim (so a retry is not blocked behind `IN_PROGRESS` for 120 s) and marks a reclaimed claim
   incomplete to keep its evidence (`#165`).
 
+### Fixed — JOB_TRIGGER audit metadata idempotencyKey
+
+- `TriggerJobServlet` now records a supplied `requestId` as `metadata.idempotencyKey` on the
+  `JOB_TRIGGER` INTENT and outcome audit rows, matching the action and redrive endpoints (`#192`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

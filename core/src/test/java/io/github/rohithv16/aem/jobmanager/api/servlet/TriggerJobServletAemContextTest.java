@@ -246,6 +246,24 @@ class TriggerJobServletAemContextTest {
     }
 
     @Test
+    void theTriggerIdempotencyKeyIsCarriedInTheAuditMetadata() throws Exception {
+        String requestId = "00000000-0000-4000-8000-000000000001";
+        when(triggerService.trigger(any())).thenReturn(
+                new JobTriggerService.TriggerResult("new-job-1", "com/acme/import", false));
+
+        MockSlingHttpServletResponse response = invoke("POST", "admin", Map.of(),
+                "{\"topic\":\"com/acme/import\",\"reason\":\"incident\",\"requestId\":\""
+                        + requestId + "\"}", true);
+
+        assertEquals(200, response.getStatus());
+        ArgumentCaptor<AuditEvent> audits = ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).audit(audits.capture());
+        assertEquals(requestId, audits.getAllValues().get(0).metadata().get("idempotencyKey"));
+        assertEquals(requestId, audits.getAllValues().get(1).metadata().get("idempotencyKey"),
+                "both the INTENT and outcome rows must name the idempotency key");
+    }
+
+    @Test
     void aServiceRefusalIsAuditedAsAnErrorAndReturnedVerbatim() throws Exception {
         when(triggerService.trigger(any()))
                 .thenThrow(new ApiException(400, "UNKNOWN_TOPIC", "Topic is not in the catalog."));

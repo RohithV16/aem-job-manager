@@ -853,7 +853,8 @@ Read one of `jobId`/`topic`, never both (both or neither is `400 BAD_REQUEST`). 
 drop template keys; `params` (strings, finite numbers, booleans only) override. Template keys the
 operator left untouched are absent from `params` and keep their raw server values — the display
 form's redaction sentinel never reaches the created job (a param whose string value equals
-`[REDACTED]`, case-insensitive, is refused `400 BAD_REQUEST`). Platform keys (`event.job.*`,
+`[REDACTED]`, case-insensitive, is refused `400 BAD_REQUEST`). A supplied `requestId` is recorded
+as `metadata.idempotencyKey` on the `JOB_TRIGGER` INTENT and outcome rows. Platform keys (`event.job.*`,
 `slingevent:`, `sling:`, `jcr:`, `rep:`, `ajm:requeued*`, `ajm:rootJobId`) are refused; parameter
 keys are audit/relay metadata; **parameter values are never written to the audit trail or the
 relay**. `503 JOB_CREATE_FAILED` / `503 AUDIT_UNAVAILABLE` leave nothing created; a repeated `requestId`

@@ -139,6 +139,9 @@ public class TriggerJobServlet extends ApiServlet {
             if (templateJobId != null) {
                 metadata.put("templateJobId", templateJobId);
             }
+            if (requestId != null) {
+                metadata.put("idempotencyKey", requestId);
+            }
             boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_TRIGGER, null, topic, "INTENT",
                     "Job trigger accepted for execution.", started, metadata));
