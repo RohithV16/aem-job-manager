@@ -1011,6 +1011,24 @@ describe('the command palette’s commands', () => {
     expect(window.localStorage.getItem('aem.jobmanager.view')).toContain('needs-triage');
   });
 
+  it('labels a shared view matching a preset by the applied route.view id', async () => {
+    const rival = {
+      id: 'vendor-triage', name: 'Vendor triage',
+      filters: JSON.stringify({ ...defaultFilters, states: ['FAILED'], range: '7d', sort: 'created', order: 'desc' }),
+      createdBy: 'admin', savedAt: 1,
+    };
+    vi.mocked(listSharedViews).mockResolvedValue([rival]);
+    renderShell();
+    await jobsReady();
+
+    const dialog = await openPalette();
+    await runPaletteEntry(dialog, /View · Vendor triage/);
+
+    await waitFor(() => expect(document.querySelector('.ajm-view-chip'))
+      .toHaveTextContent('View: Vendor triage'));
+    expect(document.querySelector('.ajm-view-chip')).toHaveAttribute('data-active-view', 'vendor-triage');
+  });
+
   it('keeps the built-in views and says so when the shared store is unreachable', async () => {
     vi.mocked(listSharedViews).mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'The views store is down.'));
     renderShell();

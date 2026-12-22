@@ -204,6 +204,12 @@
   query.length > 0`), so deleting views below the threshold no longer hides the still-filtering
   input (`#187`).
 
+### Fixed — active view honours route.view and shared view labels
+
+- `App`'s active-view resolution now prefers the matching view whose id equals the applied
+  `route.view`, so a shared view with the same filters as a built-in preset keeps its own name in
+  the chip and menu instead of being relabelled as the preset (`#208`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

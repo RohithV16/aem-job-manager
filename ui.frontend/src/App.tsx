@@ -445,10 +445,14 @@ export default function App() {
     setPins(readPins(instanceId));
   }, [instanceId]);
 
-  const activeView = useMemo(
-    () => views.find((view) => viewIsActive(view, filters)) ?? null,
-    [filters, views],
-  );
+  const activeView = useMemo(() => {
+    const matching = views.filter((view) => viewIsActive(view, filters));
+    if (matching.length === 0) return null;
+    // The route's stored id is the view the operator actually applied; a preset with identical
+    // filters must not relabel that shared view.
+    const named = route.view ? matching.find((view) => view.id === route.view) : undefined;
+    return named ?? matching[0] ?? null;
+  }, [filters, route.view, views]);
 
   const applySavedView = useCallback((view: ViewDef) => {
     applyView(applyViewFilters(view, filters), view.id);
