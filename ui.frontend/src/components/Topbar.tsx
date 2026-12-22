@@ -57,11 +57,13 @@ function Menu({ label, ariaLabel, icon, children, className }: Readonly<{
   );
 }
 
-/** Elevation is offered to an administrator who is not impersonating. */
+/** Elevation is offered to an administrator on a writable tier who is not impersonating. */
 export function canOfferEnableWrites(meta: Meta): boolean {
   return !meta.capabilities.writable
     && meta.capabilities.role === 'admin'
-    && !meta.impersonation?.impersonating;
+    && !meta.impersonation?.impersonating
+    && meta.topology?.tier !== 'publish'
+    && !meta.topology?.publish;
 }
 
 /** The view filtering the list, as the chrome names it (F26). */

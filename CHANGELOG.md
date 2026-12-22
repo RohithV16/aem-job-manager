@@ -96,6 +96,12 @@
   detail, stats and quarantine queries in addition to refetching `/meta`, so action affordances and
   `canRedrive` update immediately instead of waiting for the next poll (`#178`).
 
+### Fixed — publish-tier console hides Enable writes
+
+- `canOfferEnableWrites` now requires a non-publish topology (`tier !== 'publish'` and
+  `publish !== true`), so the console no longer offers a break-glass button on a tier-read-only
+  publish instance (`#158`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

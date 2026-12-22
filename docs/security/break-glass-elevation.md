@@ -79,6 +79,8 @@ carries no `metadata.elevation` attribution; re-grant the user to restore attrib
   invalid regex fails closed (matches nothing). `/meta` reports the effective pattern as
   `elevation.ticketPattern`; the server remains authoritative.
 - `requireReason` / `minReasonLength` apply to a grant request, as to other operator writes.
+- A publish-tier instance (`topology.tier: publish`) is tier-read-only: the console does not offer
+  **Enable writes**, and `POST …/api/elevation` answers `403 TIER_READ_ONLY`.
 
 ## What it does not do
 

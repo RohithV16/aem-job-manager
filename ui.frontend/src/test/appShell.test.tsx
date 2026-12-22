@@ -867,6 +867,12 @@ describe('the topbar chrome (F20, F26)', () => {
       elevation: { maxMinutes: 120, active: false },
       impersonation: { effectiveUser: 'author', authenticatedAs: 'alice', impersonator: 'alice', impersonating: true },
     })).toBe(false);
+    expect(canOfferEnableWrites({
+      ...base,
+      capabilities: { ...base.capabilities, writable: false, role: 'admin' },
+      elevation: { maxMinutes: 120, active: false },
+      topology: { tier: 'publish', publish: true } as never,
+    })).toBe(false);
   });
 
   it('falls back to the stored tab when the shell passes none', () => {
