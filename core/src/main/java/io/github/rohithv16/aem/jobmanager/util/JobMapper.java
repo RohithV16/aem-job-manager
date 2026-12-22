@@ -336,9 +336,7 @@ public final class JobMapper {
         List<java.util.regex.Pattern> patterns =
                 settings == null ? null : settings.redactPropertyPatterns();
         for (String name : names) {
-            if (name == null || values.size() >= MAX_PROPERTIES
-                    || name.startsWith("event.job.") || name.startsWith("slingevent:")
-                    || name.startsWith("jcr:") || name.startsWith("rep:")) {
+            if (values.size() >= MAX_PROPERTIES || isPlatformKey(name)) {
                 continue;
             }
             Object value = job.getProperty(name);

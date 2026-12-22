@@ -234,6 +234,12 @@
 - `JobControlServiceImpl.payloadProperties` now filters `sling:` keys alongside `event.job.*`,
   `slingevent:`, `jcr:` and `rep:`, so a requeued clone never inherits platform bookkeeping (`#139`).
 
+### Fixed — job detail properties omit sling:* platform keys
+
+- `JobMapper.properties` now uses `isPlatformKey`, which includes `sling:` alongside `event.job.*`,
+  `slingevent:`, `jcr:` and `rep:`, so detail property maps no longer expose platform-owned
+  `sling:*` keys (`#146`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

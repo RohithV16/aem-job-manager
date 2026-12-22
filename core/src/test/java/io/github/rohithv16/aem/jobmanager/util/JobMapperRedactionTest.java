@@ -76,6 +76,16 @@ class JobMapperRedactionTest {
     }
 
     @Test
+    void platformSlingPropertiesAreDroppedFromTheDetailMap() {
+        Map<String, Object> properties = properties(Map.of(
+                "sling:resourceType", "x", "sling:jobTopic", "com/acme/import", "path", "/content/x"),
+                DEFAULT_PATTERNS);
+
+        assertEquals(Set.of("path"), properties.keySet());
+        assertEquals("/content/x", properties.get("path"));
+    }
+
+    @Test
     void matchIsCaseInsensitiveAndCoversEveryShippedDefault() {
         Map<String, Object> properties = properties(Map.of(
                 "API_TOKEN", "a", "clientSecret", "b", "dbPassword", "c", "passwd", "d",

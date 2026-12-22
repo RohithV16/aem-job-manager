@@ -62,7 +62,9 @@ scrubbing of `key=value` fragments and `Bearer` tokens in free text uses lowerca
 | List search (`q`) | `JobQueryServiceImpl.matchesSearch(...)` redacts raw property values (including nested keys) before building the searchable text |
 
 The mapper is the only producer of the job property map, so a new JSON or UI surface that reads the
-DTO inherits redaction; re-reading `job.getPropertyNames()` directly would bypass it.
+DTO inherits redaction; re-reading `job.getPropertyNames()` directly would bypass it. Platform
+bookkeeping (`event.job.*`, `slingevent:`, `sling:`, `jcr:`, `rep:`) is dropped from the detail
+property map entirely.
 
 ## Nested values
 
