@@ -390,5 +390,5 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
 }
 
 function yesNo(value: boolean): string {
-  return value ? 'Allowed' : 'Not allowed';
+  return value ? 'Yes' : 'No';
 }

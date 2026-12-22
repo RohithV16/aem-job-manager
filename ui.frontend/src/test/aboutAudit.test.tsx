@@ -161,6 +161,20 @@ function renderAudit(metaProp: Meta = meta(), onOpenJob?: (id: string) => void) 
   );
 }
 
+describe('About: read-only mode wording', () => {
+  it('renders Read-only mode true as Yes/No rather than Allowed/Not allowed', () => {
+    const { unmount } = renderAbout(meta({ readOnlyMode: true }));
+    let row = screen.getByText('Read-only mode').closest('div');
+    expect(row).toHaveTextContent('Read-only modeYes');
+    expect(row).not.toHaveTextContent('Allowed');
+    unmount();
+
+    renderAbout(meta({ readOnlyMode: false }));
+    row = screen.getByText('Read-only mode').closest('div');
+    expect(row).toHaveTextContent('Read-only modeNo');
+  });
+});
+
 describe('About: a fully reported instance', () => {
   const topology = {
     profile: 'aemaacs', tier: 'author', mutableApps: true, selfServiceConfig: true,

@@ -193,6 +193,11 @@
 - `Topbar` now maps the `trigger` tab to `Trigger job` in the breadcrumb instead of falling back
   to the console title (`Jobs`), so the trail reads `Tools · Jobs · Trigger job` (`#225`).
 
+### Fixed — About read-only mode label no longer inverted
+
+- `AboutView`'s `yesNo` helper now renders `Yes`/`No`, so `Read-only mode: true` reads `Yes`
+  instead of the misleading `Allowed` (`Writes` still renders `Allowed`/`Not allowed`) (`#226`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
