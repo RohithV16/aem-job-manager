@@ -529,7 +529,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                 ? CursorCodec.encode(query, String.valueOf(to), "issue-" + to)
                 : null;
         JobDtos.Pagination pagination = new JobDtos.Pagination(samples.size(), available, to < available,
-                truncated || to < available, Instant.now().toString(), nextToken, cursorExpired,
+                truncated, Instant.now().toString(), nextToken, cursorExpired,
                 windowSize);
         return new JobDtos.ListResponse(
                 samples,

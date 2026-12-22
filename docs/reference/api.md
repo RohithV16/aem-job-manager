@@ -301,6 +301,9 @@ created or removed between requests cannot shift the page and make it repeat or 
 - Integer offsets are rejected with `400` and a readable message - never reinterpreted.
 - `pagination.available` is the number of rows that matched the filters; `windowSize` is how many
   jobs were pulled from Sling before in-memory filtering. They are reported separately.
+- `pagination.truncated` is true only when the Sling scan window itself was truncated, never merely
+  because a next page exists (`hasMore` / `nextCursorToken` express that), including under
+  `group=fingerprint`.
 
 ### Failure clustering
 

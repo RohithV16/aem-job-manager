@@ -166,6 +166,12 @@
   uses `max(5000, maxExportRows)` for it, while page parsing still caps `limit` at 5,000, so an
   export configured above 5,000 rows is no longer truncated (`#97`).
 
+### Fixed — grouped pagination no longer marks every page truncated
+
+- `JobQueryServiceImpl.groupedResponse` now sets `pagination.truncated` from the scan's
+  truncation flag rather than also treating `hasMore` as truncation, so grouped pages with a next
+  cursor no longer report a truncated scan (`#190`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

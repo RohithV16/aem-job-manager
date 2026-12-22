@@ -910,8 +910,8 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals(1, response.pagination().returned());
         assertTrue(response.pagination().hasMore());
         assertNotNull(response.pagination().nextCursorToken());
-        assertTrue(response.pagination().truncated(),
-                "a paged issue list reports itself as truncated for the footer");
+        assertFalse(response.pagination().truncated(),
+                "a next issue page is not a truncated scan");
     }
 
     @Test
@@ -1125,6 +1125,9 @@ class JobQueryServiceImplBehaviourTest {
         JobDtos.ListResponse page1 = service.list(page1Query, admin());
         assertEquals(3, page1.issues().size());
         assertNotNull(page1.pagination().nextCursorToken());
+        assertTrue(page1.pagination().hasMore());
+        assertFalse(page1.pagination().truncated(),
+                "a next page is pagination, not a truncated scan");
 
         JobDtos.ListResponse page2 = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 1,
@@ -1134,6 +1137,9 @@ class JobQueryServiceImplBehaviourTest {
         assertFalse(page2.pagination().cursorExpired());
         assertEquals(1, page2.pagination().returned());
         assertNotNull(page2.pagination().nextCursorToken());
+        assertTrue(page2.pagination().hasMore());
+        assertFalse(page2.pagination().truncated(),
+                "grouped page 2 also has a next page without being truncated");
         String firstSample = page1.jobs().get(0).id();
         String secondSample = page2.jobs().get(0).id();
         assertNotEquals(firstSample, secondSample,
