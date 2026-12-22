@@ -361,8 +361,8 @@ Use the **System** section in the left rail to switch between **Audit**, **About
   the heading. There is no manual purge control: retention is enforced only by the nightly scheduled
   task against `auditRetentionDays`. Job ids open the job detail; request ids copy to the clipboard;
   the table is a keyboard-focusable scroll region, and the footer count/truncation status is
-  announced. Date inputs use local calendar days while timestamps use the display time zone, with a
-  hint in the filter card. See [Audit trail](../security/audit-trail.md).
+  announced. Date inputs filter UTC calendar days to match the audit day buckets while timestamps use
+  the display time zone, with a hint in the filter card. See [Audit trail](../security/audit-trail.md).
 - **About:** a read-only **Your access** summary, the readiness doctor (same checks as
   `/api/health.model.json`, with a fix line on failures), console health rows, the queue board with
   SLO state, depth, p95/oldest wait, completion rate, drain ETA and stalled detail, a queue CSV

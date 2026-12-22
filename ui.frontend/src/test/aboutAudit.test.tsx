@@ -478,12 +478,26 @@ describe('Audit: the trail itself', () => {
 });
 
 describe('Audit: actionable rows and presets (#3a)', () => {
-  const iso = (date: Date) => {
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${date.getFullYear()}-${month}-${day}`;
-  };
+  const iso = (date: Date) => date.toISOString().slice(0, 10);
   const latest = () => vi.mocked(fetchAudit).mock.calls.at(-1)?.[0] as Record<string, unknown>;
+
+  it('queries UTC calendar days matching the audit buckets regardless of local zone', async () => {
+    const previousTz = process.env.TZ;
+    process.env.TZ = 'Asia/Kolkata';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-22T20:00:00Z')); // Dec 23 01:30 in IST, Dec 22 UTC
+    try {
+      renderAudit();
+      await waitFor(() => expect(latest()).toMatchObject({
+        from: '2026-12-16', to: '2026-12-22',
+      }));
+      expect(screen.getByText(/Dates filter UTC calendar days/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
+  });
 
   it('sets the date window or actor from the one-click presets', async () => {
     renderAudit();

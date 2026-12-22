@@ -246,7 +246,7 @@ export function AuditView({
           </label>
         </div>
         <p className="ajm-hint ajm-audit-date-hint" id="ajm-audit-date-hint">
-          Dates are local calendar days; timestamps below use your display time zone.
+          Dates filter UTC calendar days to match the audit buckets; timestamps below use your display time zone.
         </p>
       </section>
 
@@ -365,9 +365,7 @@ function AuditRow({ record, onOpenJob, onCopyRequestId }: Readonly<{
 }
 
 function isoDate(date: Date): string {
-  // Local calendar date: toISOString() is UTC and lands on "yesterday" for IST before 05:30.
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  // UTC calendar date: the audit trail buckets every row by its creation day in UTC
+  // (AuditDates.zone()). Local dates in IST can be a day ahead of the bucket being queried.
+  return date.toISOString().slice(0, 10);
 }

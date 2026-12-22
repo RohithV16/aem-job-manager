@@ -510,7 +510,7 @@ Administrator only.
 
 | Parameter | Meaning |
 | --- | --- |
-| `from`, `to` | `yyyy-MM-dd`; defaults to the last 7 days |
+| `from`, `to` | `yyyy-MM-dd` UTC calendar days matching the audit day buckets; defaults to the last 7 days |
 | `action` | Case-insensitive exact match; current values include `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `REDACT`, `REDACTED`, `REDRIVE`, `QUARANTINE_READ`, `ELEVATION`, `JOB_TRIGGER`, `VIEW_SAVE`, `VIEW_DELETE` |
 | `actor` | Case-insensitive substring of the actor id |
 | `jobId` | Exact job id |

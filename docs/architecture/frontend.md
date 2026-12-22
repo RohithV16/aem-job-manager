@@ -406,7 +406,8 @@ Trigger dashboard is the only way to start work from the console.
   human labels and tone classes from `lib/auditVocabulary.ts` (`List jobs`, `Stop requested`,
   `Cancelled (other)`, `Vanished`, `Expired`, `Elevation`, ...) instead of raw API enums; the
   responsive filter grid keeps Limit with the other fields, the footer is a live status, and a
-  date hint explains local calendar dates vs display-zone timestamps.
+  date hint explains that dates filter UTC calendar days (matching the audit day buckets) while
+  timestamps render in the display time zone.
 - **Notifications.** the Admin Notifications card renders `meta.relay` (channels configured,
   switches, cron validity, per-instance counters and last outcome; optional when not reported →
   "not reported"); no URLs or recipients are ever shown.
