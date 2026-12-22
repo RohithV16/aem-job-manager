@@ -584,7 +584,18 @@ export interface Diagnostics {
     groups?: Record<string, Array<{ group: string; member: boolean }>>;
     capabilities?: Capabilities;
   };
-  serviceUser: { subservice: string; mappingPid: string; resolved: boolean; resolvedUser?: string | null };
+  serviceUser: {
+    allResolved?: boolean;
+    split: Array<{
+      role: string;
+      subservice: string;
+      expectation?: string;
+      resolved?: boolean;
+      user?: string | null;
+      error?: string;
+    }>;
+    probes?: Array<Record<string, unknown>>;
+  };
   csrf: { tokenUrl: string; enforcedBy: string; probe: string };
   jobManager: { available: boolean; bounds?: Record<string, number> };
   topics: { catalogSize: number; handlersKnown: boolean; hiddenTopics?: number };

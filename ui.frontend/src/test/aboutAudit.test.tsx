@@ -86,7 +86,13 @@ const board: QueueBoard = {
 const diagnostics: Diagnostics = {
   generatedAt: '2026-12-11T09:00:00Z', instanceId: 'instance-1', version: '1.2.3',
   user: { id: 'admin', role: 'admin', derivation: ['adminGroups'] },
-  serviceUser: { subservice: 'aem-job-manager', mappingPid: 'com.acme.Service', resolved: false },
+  serviceUser: {
+    allResolved: false,
+    split: [
+      { role: 'read', subservice: 'aem-job-manager', resolved: false, user: null, error: 'LoginException' },
+    ],
+    probes: [],
+  },
   csrf: { tokenUrl: '/libs/granite/csrf/token.json', enforcedBy: 'granite', probe: 'ok' },
   jobManager: { available: true },
   topics: { catalogSize: 12, handlersKnown: true },
@@ -241,7 +247,8 @@ describe('About: a fully reported instance', () => {
 
     const mapping = await screen.findByText('Service mapping');
     expect(mapping.closest('li')).toHaveTextContent('Fix: Map a subservice.');
-    expect(screen.getByText(/unresolved \(aem-job-manager\)/)).toBeInTheDocument();
+    expect(screen.getByText(/unresolved \(0\/1 subservices resolved: aem-job-manager\)/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('undefined');
     expect(screen.getByText(/PASS · residue null/)).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('groups.viewers, groups.admins')).toBeInTheDocument();

@@ -26,6 +26,24 @@ function diagnosticsButtonLabel(isFetching: boolean, hasData: boolean): string {
   return 'Run diagnostics';
 }
 
+function serviceUserLabel(serviceUser: {
+  allResolved?: boolean;
+  split?: Array<{ role: string; subservice: string; resolved?: boolean; user?: string | null; error?: string }>;
+} | undefined): string {
+  const split = serviceUser?.split ?? [];
+  if (split.length === 0) {
+    return serviceUser?.allResolved === false ? 'unresolved' : 'resolved';
+  }
+  const resolved = split.filter((row) => row.resolved && row.user);
+  if (resolved.length === split.length) {
+    const users = [...new Set(resolved.map((row) => row.user))].filter(Boolean).join(', ');
+    return `${users || 'resolved'} (${resolved.length}/${split.length} subservices resolved)`;
+  }
+  const missing = split.filter((row) => !row.resolved)
+    .map((row) => row.subservice || row.role || 'unknown subservice');
+  return `unresolved (${resolved.length}/${split.length} subservices resolved: ${missing.join(', ')})`;
+}
+
 function ReadinessSection({
   meta,
   report,
@@ -190,7 +208,7 @@ function DiagnosticsSection({
             ))}
           </ul>
           <dl className="ajm-kv">
-            <div><dt>Service user</dt><dd className="ajm-mono">{diagnostics.data.serviceUser.resolvedUser ?? 'unresolved'} ({diagnostics.data.serviceUser.subservice})</dd></div>
+            <div><dt>Service user</dt><dd className="ajm-mono">{serviceUserLabel(diagnostics.data.serviceUser)}</dd></div>
             <div><dt>Audit probe</dt><dd>{diagnostics.data.audit.probe.status} · residue {String(diagnostics.data.audit.probe.residue)}</dd></div>
             <div><dt>Topic catalog</dt><dd>{diagnostics.data.topics.catalogSize}</dd></div>
             <div><dt>Emitted config keys</dt><dd className="ajm-mono">{diagnostics.data.settingsKeys.join(', ')}</dd></div>

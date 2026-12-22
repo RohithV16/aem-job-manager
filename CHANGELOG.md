@@ -304,6 +304,13 @@
   effective-permission probe row has `ok: true`; a failing probe now turns the check `FAIL` with an
   ACL remediation (`#215`).
 
+### Fixed — About diagnostics service user no longer shows undefined
+
+- `AboutView` now renders the `serviceUser.split[]` rows (`role`, `subservice`, `resolved`, `user`)
+  as resolved users or unresolved subservice names instead of reading obsolete `resolvedUser` /
+  `subservice` fields and printing `unresolved (undefined)`; the frontend `Diagnostics` type matches
+  the server shape (`#104`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
