@@ -398,8 +398,8 @@ Trigger dashboard is the only way to start work from the console.
   Status filters live in the filter bar's chip row; the KPI strip is read-only context.
 - **Jobs CSV.** Export CSV in the jobs list header calls `…/api/list.csv` with the same filter
   query and is disabled when there are zero rows; over `limits.maxExportRows` it confirms with the
-  cap and the available count before downloading the server-truncated file. Both paths share one
-  download helper.
+  cap and the available count before downloading the server-truncated file. Both paths fetch through
+  `downloadCsv`, so HTTP/session/error responses are reported as an export failure notification.
 - **Audit.** job id links open `?job=`; request id has a copy control; exact Job id /
   Request id inputs and Today / Last 24 hours / Last 7 days / My actions presets (a segmented
   control) set the existing filters; the CSV URL carries the same params. Filters and rows show

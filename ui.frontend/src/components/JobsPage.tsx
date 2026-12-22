@@ -1163,6 +1163,12 @@ export const JobsPage = memo(function JobsPage({
   const exportHref = listCsvUrl({ ...exportParams, limit: meta.limits.maxExportRows });
   const exportAvailable = data?.pagination.available ?? 0;
   const exportDisabled = !data || exportAvailable === 0;
+  const exportJobsCsv = (href: string) => {
+    void downloadCsv(href, 'jobs.csv').catch((error: unknown) => {
+      notify('error', 'Export failed',
+        error instanceof Error ? error.message : 'The CSV could not be exported.');
+    });
+  };
 
   /** The confirm dialogs render with the detail page too: an action taken from the full
    *  page opens them, and they used to live only in the list branch. */
@@ -1203,7 +1209,7 @@ export const JobsPage = memo(function JobsPage({
       onCancelExport={() => setExportWarn(false)}
       onConfirmExport={() => {
         setExportWarn(false);
-        startCsvDownload(exportHref);
+        exportJobsCsv(exportHref);
       }}
     />
   );
@@ -1308,14 +1314,7 @@ export const JobsPage = memo(function JobsPage({
                         setExportWarn(true);
                         return;
                       }
-                      const url = listCsvUrl({
-                        ...jobQueryFor(filters, meta.limits.maxExportRows),
-                        limit: meta.limits.maxExportRows,
-                      });
-                      void Promise.resolve(downloadCsv(url, 'jobs.csv')).catch((error: unknown) => {
-                        notify('error', 'Export failed',
-                          error instanceof Error ? error.message : 'The CSV could not be exported.');
-                      });
+                      exportJobsCsv(exportHref);
                     }}
                   >
                     <Download size={14} aria-hidden="true" /> Export CSV
@@ -1438,16 +1437,6 @@ export const JobsPage = memo(function JobsPage({
     </>
   );
 });
-
-/** One download path for the filtered list: the in-page link and the over-cap confirm share it. */
-function startCsvDownload(href: string): void {
-  const link = document.createElement('a');
-  link.href = href;
-  link.download = '';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-}
 
 /* ── the list heading, its liveness line, and its empty state ────────────────
  *
