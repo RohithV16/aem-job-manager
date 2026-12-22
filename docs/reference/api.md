@@ -694,6 +694,7 @@ executes nothing.
 | Store not writable or unavailable | `503` `REQUEST_STORE_UNAVAILABLE` (nothing executed) |
 | Applied-marker read fails after claiming | `503` `REQUEST_STORE_UNAVAILABLE` (nothing executed): a fresh claim is released so the retry proceeds, a reclaimed claim is marked incomplete and fails closed |
 | The action ran but the result could not be stored | `503` `REQUEST_STORE_UNAVAILABLE`; the claim is kept, and a retry re-runs nothing — the job already applied comes back as `ALREADY_APPLIED` |
+| The action ran but its applied marker could not be recorded | `503` `REQUEST_STORE_UNAVAILABLE`; a retry with the same UUID is `409` `REQUEST_APPLIED_UNRECORDED` and executes nothing |
 | `requestId` is not a UUID | `400` |
 | The pod died mid-request | after 120 s the claim is reclaimable; the retry **skips** the job already marked applied and reports it as `ALREADY_APPLIED` |
 

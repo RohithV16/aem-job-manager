@@ -31,7 +31,9 @@ public interface ActionRequestStore {
     /**
      * Applied, but the result could not be stored. The claim is kept — with its per-job markers —
      * so a retry of the same id skips the jobs that already ran instead of executing the batch a
-     * second time. Abandoning it would delete exactly the evidence the retry needs.
+     * second time. Abandoning it would delete exactly the evidence the retry needs. A claim marked
+     * INCOMPLETE before any applied marker was stored is refused on reclaim: the executed item is
+     * unknown, so it must never run again.
      */
     String STATUS_INCOMPLETE = "INCOMPLETE";
 

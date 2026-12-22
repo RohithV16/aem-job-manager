@@ -121,11 +121,16 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 java.util.Date created = properties.get(KEY_CREATED, java.util.Date.class);
                 boolean stale = created == null
                         || System.currentTimeMillis() - created.getTime() > STALE_CLAIM_MS;
-                // INCOMPLETE is reclaimable at once: it means the batch ran but its result was
-                // not stored, so the retry must skip the marked jobs rather than wait for a stale
-                // window or start over.
+                // INCOMPLETE is reclaimable at once only when an applied marker exists: it means
+                // the batch ran and its result was not stored, so the retry must skip the marked
+                // jobs rather than wait for a stale window or start over. INCOMPLETE with no
+                // applied marker means the marker write itself failed: which item ran is unknown,
+                // so the claim must never be reclaimed and the action must not run again.
+                boolean incomplete = STATUS_INCOMPLETE.equals(status);
+                boolean hasApplied = !readApplied(properties).isEmpty();
                 if (STATUS_COMPLETED.equals(status)
-                        || (!stale && !STATUS_INCOMPLETE.equals(status))) {
+                        || (incomplete && !hasApplied)
+                        || (!stale && !incomplete)) {
                     return false;
                 }
                 // Recover in place: keep the applied markers and restart the clock. A different

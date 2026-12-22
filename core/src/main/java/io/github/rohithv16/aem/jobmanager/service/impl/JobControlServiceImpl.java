@@ -245,6 +245,14 @@ public class JobControlServiceImpl implements JobControlService {
             return new JobDtos.ActionResponse(stored.results(), stored.success(), stored.message(),
                     stored.summary(), true);
         }
+        if (entry != null && ActionRequestStore.STATUS_INCOMPLETE.equals(entry.status())) {
+            // The action ran, but its applied marker could not be recorded, so there is no proof
+            // of what executed. Fail closed: never replay, never execute the action a second time.
+            throw new ApiException(409, "REQUEST_APPLIED_UNRECORDED",
+                    "This request already ran, but its progress could not be recorded, so it cannot "
+                            + "be replayed safely and the action will not be executed again. Check "
+                            + "the job state, then use a new requestId to apply the action again.");
+        }
         if (entry == null) {
             // claim() returned false without leaving a record: the store is unavailable, not busy.
             throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
@@ -339,8 +347,9 @@ public class JobControlServiceImpl implements JobControlService {
         }
         requestStore.markIncomplete(requestId);
         throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
-                "The action was applied but its progress could not be recorded. Retry with the "
-                        + "same requestId: jobs that already ran will be skipped, not repeated.");
+                "The action was applied but its progress could not be recorded, so the same "
+                        + "requestId will not be replayed. Check the job state before applying the "
+                        + "action again with a new requestId.");
     }
 
     /**

@@ -8,6 +8,12 @@
   `clearLapsed(state)`. A failed audit returns false or throws and leaves the lapsed record intact
   for the next run; revoked records are cleared separately by `clearRevoked()` (`#202`).
 
+### Fixed — job action retry fails closed after a marker write failure
+
+- An `INCOMPLETE` action request is only reclaimable when at least one applied marker exists.
+  If `markApplied` failed, retrying the same `requestId` now answers `409 REQUEST_APPLIED_UNRECORDED`
+  and never re-executes the action; the first `503` message no longer promises replay (`#103`).
+
 ### Fixed — re-grant audits a pending lapse before overwriting it
 
 - `POST …/api/elevation` now checks `ElevationService.lapsedFor(actor)` and records the prior
@@ -311,11 +317,38 @@
   `subservice` fields and printing `unresolved (undefined)`; the frontend `Diagnostics` type matches
   the server shape (`#104`).
 
-### Fixed — queue health no longer queries wildcard topics literally\n\n- `QueueHealthServiceImpl` recognises Sling wildcard queue topics (`*`, trailing `*` such as\n  `com/acme/*`, and trailing `.` package matchers) and samples them through the bounded all-topics\n  query filtered by queue name, instead of passing the pattern to `JobManager.findJobs` as an exact\n  topic name and reporting `NO_DATA` (`#201`).\n\n### Fixed — About diagnostics no longer prints `residue null`\n\n- The About diagnostics audit-probe summary renders `no residue`, `residue left behind`, or\n  `read-only probe, nothing written` for the null read-only probe instead of `PASS · residue null`\n  (`#227`).\n\n### Fixed — audit date filters use UTC calendar days like the buckets\n\n- `AuditView` now derives its default/preset From and To dates in UTC (`toISOString().slice(0, 10)`)\n  instead of local calendar parts, so an operator east or west of UTC queries the same day buckets\n  the backend writes (`AuditDates.zone()`), and the filter hint says dates filter UTC days (`#137`).\n\n### Fixed — over-cap CSV export goes through the fetch helper and reports errors\n\n- The jobs over-cap confirmation now calls `downloadCsv` like the under-cap path instead of a direct
+### Fixed — queue health no longer queries wildcard topics literally
+
+- `QueueHealthServiceImpl` recognises Sling wildcard queue topics (`*`, trailing `*` such as
+  `com/acme/*`, and trailing `.` package matchers) and samples them through the bounded all-topics
+  query filtered by queue name, instead of passing the pattern to `JobManager.findJobs` as an exact
+  topic name and reporting `NO_DATA` (`#201`).
+
+### Fixed — About diagnostics no longer prints `residue null`
+
+- The About diagnostics audit-probe summary renders `no residue`, `residue left behind`, or
+  `read-only probe, nothing written` for the null read-only probe instead of `PASS · residue null`
+  (`#227`).
+
+### Fixed — audit date filters use UTC calendar days like the buckets
+
+- `AuditView` now derives its default/preset From and To dates in UTC (`toISOString().slice(0, 10)`)
+  instead of local calendar parts, so an operator east or west of UTC queries the same day buckets
+  the backend writes (`AuditDates.zone()`), and the filter hint says dates filter UTC days (`#137`).
+
+### Fixed — over-cap CSV export goes through the fetch helper and reports errors
+
+- The jobs over-cap confirmation now calls `downloadCsv` like the under-cap path instead of a direct
   anchor click, so an HTTP failure or expired session surfaces as an `Export failed` notification
-  rather than being hidden by a browser navigation (`#138`).\n\n### Fixed — access-log operation allowlist covers every console endpoint\n\n- `RequestCorrelation` now labels `explain`, `attestation`, `views` and `trigger` requests with
+  rather than being hidden by a browser navigation (`#138`).
+
+### Fixed — access-log operation allowlist covers every console endpoint
+
+- `RequestCorrelation` now labels `explain`, `attestation`, `views` and `trigger` requests with
   their own operation instead of collapsing all four to `other` in the access log and `ajmOperation`
-  MDC (`#94`).\n\n### Fixed — diagnostics read-service probe targets the allowed ownership path (#95, #99)
+  MDC (`#94`).
+
+### Fixed — diagnostics read-service probe targets the allowed ownership path (#95, #99)
 
 - The `read` subservice probe now expects `jcr:read` on `/conf/aem-job-manager/ownership`, the
   path repoinit actually grants, instead of the `/conf/aem-job-manager` root that `everyone` is
@@ -325,7 +358,14 @@
   `/var/aem-job-manager`, which the write service user is not granted, and made the `serviceUser`
   check FAIL on a correctly configured instance.
 
-### Fixed — About copy no longer calls removed legacy groups role defaults\n\n- The About **Your access** panel now says roles come from the configured `viewerGroups`,\n  `operatorGroups` and `adminGroups`, that the add-on creates no groups by default, and that the\n  built-in `admin` user is always an administrator, instead of claiming the removed\n  `aem-job-manager-*` groups are defaults (`#102`).\n\n### Removed — global elevation switch (`allowElevation`)
+### Fixed — About copy no longer calls removed legacy groups role defaults
+
+- The About **Your access** panel now says roles come from the configured `viewerGroups`,
+  `operatorGroups` and `adminGroups`, that the add-on creates no groups by default, and that the
+  built-in `admin` user is always an administrator, instead of claiming the removed
+  `aem-job-manager-*` groups are defaults (`#102`).
+
+### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
   eligibility is group-driven: any resolved administrator (`admin` or a member of a configured
