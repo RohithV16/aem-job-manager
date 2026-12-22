@@ -144,9 +144,11 @@ and reschedules it. Each run:
 3. Offers one `SUCCESS_DIGEST` notification to the relay. The cursor advances when the relay accepts
    the batch (`QUEUED`), so a cap, queue or configuration refusal is retried on the next run.
 
-`/var` is per-pod and author pods recycle, so the stored cursor is best-effort. The Sling
-JobManager executes one job per scheduled firing; existing schedules for the digest topic are
-replaced when the configuration changes.
+The success-digest cursor is stored in JCR at `/var/aem-job-manager/notify/success-cursor` by the
+write service user, so it is shared across the cluster and survives pod restarts. If the repository
+read/write fails, `SuccessDigestJobExecutor` falls back to its per-JVM `memoryCursor` until the
+repository is writable again. The Sling JobManager executes one job per scheduled firing; existing
+schedules for the digest topic are replaced when the configuration changes.
 
 </details>
 
@@ -211,11 +213,12 @@ transport in the audit metadata.
 
 ### Alert delivery status
 
-`ChatOpsRelay.status()` returns the full status map; `/meta` exposes a subset under `relay`:
+`/meta.relay` exposes the configured channels, event switches, counters and last delivery facts;
+it uses boolean channel flags `slack`, `teams` and `email` and never includes recipient addresses:
 
 ```json
-{ "enabled": true, "slackConfigured": false, "teamsConfigured": true,
-  "emailConfigured": true, "emailDefault": true, "emailRecipients": 2,
+{ "enabled": true, "slack": false, "teams": true,
+  "email": true, "emailDefault": true,
   "notifyFailures": true, "notifyOperations": true, "notifySuccesses": false,
   "successCron": "0 0 8 * * ?", "successCronValid": true,
   "posted": 12, "refused": 0, "failed": 1,

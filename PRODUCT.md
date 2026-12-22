@@ -56,7 +56,7 @@ Confirmed capabilities that the site should surface truthfully:
 - **Notifications**: one outbound pipeline with three classes — immediate failures (redacted `.txt` attachment by email, bounded inline excerpt in chat), immediate write operations, and cron-batched success digest; Slack, Teams, and email transports; caps and refusal codes.
 - **Developer surface**: 15 HTTP API resource types under the dashboard API tree (split into generated endpoint pages), exported `core` packages, supported API is effectively `PhaseLog`, `library-consumers` guide, extension recipes, test layers and gates.
 - **Documentation set**: 20 Markdown guides across Start here, Configuration and operations, Architecture and security, Reference, and Contributing; 5 drawio/PNG/SVG architecture diagrams; inline Mermaid figures; brand assets and console screenshots.
-- **Current release context**: README references version `1.1.0`; the repository version is `1.1.1-SNAPSHOT`. The site must not present unreleased features as shipped unless the content is updated.
+- **Current release context**: README references version `1.1.2`; the repository version is `1.1.3-SNAPSHOT`. The site must not present unreleased features as shipped unless the content is updated.
 
 Constraints:
 

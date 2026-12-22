@@ -43,7 +43,8 @@ flowchart TB
 Supporting services sit behind the same bundle boundary: `QueueHealthService` samples queue depth, wait SLO and drain ETA on
 demand when its cache is missing or stale, `TopicCatalog` merges configured and discovered topics,
 `SharedViewStore` reads/writes `/conf/aem-job-manager/views`, `QuarantineService` owns
-`/var/aem-job-manager/quarantine`, `ActionRequestStore` owns `/var/aem-job-manager/requests`, and
+`/var/aem-job-manager/quarantine`, `ActionRequestStore` owns both `/var/aem-job-manager/requests` and
+`/var/aem-job-manager/redrive-requests`, and
 `ServiceResolvers` opens resolvers for the split read/write/audit/retention subservices.
 
 ## Diagrams
@@ -149,7 +150,8 @@ The full parameter and payload contract is in [api.md](../reference/api.md).
    elevation state and limits.
 3. `ApiSupport.requireView` answers `401` for an anonymous caller and `403` when the user is not in a
    viewer, operator or administrator group. It never elevates to the service user.
-4. The client calls `list.model.json` and `stats.model.json`. Each job carries `allowedActions[]` and
+4. The client calls `list.model.json`; `stats.model.json` remains available to external callers but
+   is not part of the console request loop. Each job carries `allowedActions[]` and
    `blockedReasons{}` from `JobActionPolicy`, so the UI cannot render a button the write endpoint
    would refuse; the write path re-evaluates the same policy.
 5. A write sends `POST …/api/action` as `application/json` with a Granite `CSRF-Token` header and a

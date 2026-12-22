@@ -21,8 +21,11 @@ covers:
 - the `aemanalyser` `project-analyse` goal;
 - frontend dependency audit, build, typecheck, Vitest coverage thresholds and the DTO contract test.
 
-`.github/workflows/e2e-mock.yml` runs the hermetic Playwright mock suite (`@visual` excluded) on every
-pull request and push to `main`; the live axe and visual specs still need a local AEM SDK.
+`.github/workflows/e2e-mock.yml` runs the hermetic `mock` Playwright project (console, flows,
+journeys, axe, responsive and `@visual` specs) on every pull request and push to `main`, with both
+`-mock-darwin` and `-mock-linux` baselines committed so mock visual regression gates in CI; only
+the live `normal`/`api`/`visual`/`webkit`/`firefox` specs need a local AEM SDK and remain outside
+CI.
 `scripts/release-gate.sh` is the stricter release script: `--stage build` fails on any analyser
 warning, `--stage verify` adds the frontend coverage and fixture checks, and `--stage publish`
 prepares checksums (uploading only when `AJM_PUBLISH=1`). It is a release tool, not a development
@@ -81,9 +84,10 @@ independent copy; regenerating it from the thing it checks turns the test into a
   the default suite excludes the group and the release gate lists it.
 - Frontend: Vitest + Testing Library, `src/**/*.test.ts(x)`. A component change needs a test at the
   level the user operates it, not a snapshot of internals.
-- The Playwright suite (`ui.frontend/e2e`) needs a running instance and is not in the main reactor. If
-  your change affects layout, keyboard behaviour or accessibility, exercise it against a local SDK
-  and say so in the pull request.
+- The hermetic Playwright `mock` suite (`ui.frontend/e2e/mock`) needs no running instance and runs
+  in CI (`e2e-mock.yml`); the live projects under `ui.frontend/e2e` need a local SDK and remain
+  outside the main Maven reactor. If your change affects layout, keyboard behaviour or
+  accessibility, exercise it against a local SDK and say so in the pull request.
 
 ## Documentation and the changelog
 
@@ -144,8 +148,9 @@ entries; fill it in rather than deleting the sections.
 
 CI on a pull request: `.github/workflows/sonarcloud.yml` runs on pull requests, pushes to `main` and
 manual dispatches, executes the Maven `verify` lifecycle with the Sonar analysis, and uploads the
-`all` package as an artifact. `.github/workflows/e2e-mock.yml` runs the hermetic Playwright mock
-suite (`@visual` excluded); the live Playwright, axe and visual specs still need a real SDK.
+`all` package as an artifact. `.github/workflows/e2e-mock.yml` runs the hermetic Playwright `mock`
+project including the `@visual` specs with both darwin and linux mock baselines committed; only the
+live Playwright, axe and visual specs still need a real SDK.
 `.github/workflows/release.yml` is manual (`workflow_dispatch` with `bump` and the `github_release` /
 `maven_central` target checkboxes); `.github/workflows/beta.yml` cuts branch prereleases. The `main`
 branch is analysed after a merge so the Sonar main-branch quality gate stays current; do not add a

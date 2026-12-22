@@ -31,7 +31,8 @@ Set at least `viewerGroups` and `topicPrefixes` for a usable non-admin console:
 }
 ```
 
-Without `viewerGroups`, only the `admin` user and configured admin-group members can read data; see
+Without `viewerGroups`, the `admin` user and members of configured `operatorGroups` or
+`adminGroups` can still read data; when all three role lists are empty, only `admin` can read. See
 [Groups](#groups-start-here) and [Scope and topics](#scope-and-topics) below.
 
 > The package creates **no groups** and ships **no principals**. Roles come only from the group lists
@@ -42,7 +43,7 @@ Without `viewerGroups`, only the `admin` user and configured admin-group members
 
 | Key | Default | What it grants / when to change |
 | --- | --- | --- |
-| `viewerGroups` | `[]` | Grants console access, job listing and job details. **Required for any read.** While empty, only `admin` and members of configured `adminGroups` can read; everyone else gets `403 FORBIDDEN`, and the readiness doctor FAILs naming the key. |
+| `viewerGroups` | `[]` | Grants the read-only Viewer role (console access, job listing and job details). Operator and administrator groups also grant read access, so leaving this empty does not block them; leaving it empty while another role list is configured produces a readiness WARN naming `viewerGroups`, and readiness FAILs only when all three role lists are empty (publish tier SKIPs empty lists). |
 | `operatorGroups` | `[]` | Viewer access plus stop, retry and requeue. |
 | `adminGroups` | `[]` | Operator access plus remove history, read/export audit, manage shared views and open/close break-glass elevation. |
 | `topicOperatorGroups` | `[]` | Scopes operators by topic prefix: one entry per prefix, `prefix\|group1,group2`. Once at least one entry parses, operators may act only on matching topics, and reads (lists, details, exports) are scoped to the caller's prefixes for non-admins. Administrators are unrestricted. Empty keeps global behavior. Malformed entries are ignored at runtime and reported as a readiness FAIL; if no valid rule remains, every non-admin topic is denied. |
@@ -102,12 +103,13 @@ never printed as a name and never used as a download file name.
 | `auditRetentionDays` | `90` | Nightly retention deletes audit day buckets older than this. Minimum 7; lower values are clamped to 7. |
 | `auditReadOperations` | `false` | Records a `LIST`/`VIEW` audit event for every successful read. Leave off unless you need read auditing: with many operators those rows bury the writes. |
 | `auditSinks` | `["jcr"]` | Audit sinks: `jcr` (durable store) and `logger` (one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink`, for SIEM forwarding). Omitting `jcr` leaves no durable store; sink-only writes are accepted only while at least one configured sink acknowledges. Set `["jcr","logger"]` to forward to your log platform. |
-| `redactPropertyPatterns` | `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]` | Case-insensitive globs (`*` only) matched against top-level property names; matching values are replaced with `[REDACTED]` in detail, JSON and CSV exports, and in quarantine captures. Setting this key **replaces** the list; the built-in credential floor always applies and cannot be disabled. |
+| `redactPropertyPatterns` | `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]` | Case-insensitive whole-name globs (`*` only) matched against top-level property names **and recursively against nested map keys**; matching values are replaced with `[REDACTED]` before values are formatted for detail, JSON/CSV exports, triggers and quarantine captures. Setting this key **replaces** the list; the built-in credential floor always applies and cannot be disabled. |
 | `quarantineRetentionDays` | `14` | Captured terminal failures older than this are evicted (oldest first). Minimum 1. |
 
-Quarantine (`/var/aem-job-manager/quarantine`) and redrive idempotency records
-(`/var/aem-job-manager/requests`) use fixed JCR paths created and granted to the write service user
-by the shipped repoinit; they are not OSGi settings.
+Quarantine (`/var/aem-job-manager/quarantine`), action/trigger idempotency records
+(`/var/aem-job-manager/requests`) and quarantine redrive idempotency records
+(`/var/aem-job-manager/redrive-requests`) use fixed JCR paths created and granted to the write
+service user by the shipped repoinit; they are not OSGi settings.
 
 The audit store and the NDJSON sink are covered in [audit-trail.md](../security/audit-trail.md).
 Retention and the nightly task are in [operations.md](../operations/operations.md).

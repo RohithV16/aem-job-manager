@@ -30,9 +30,13 @@ $include "./default_filters.any"
 $include "./ajm_filters.any"
 ```
 
-3. If your console is mounted at another path, adjust rule `/9001` to cover it. The other rules are
-   path-independent safety nets covering `/apps/*/aem-job-manager*`, the API paths under both
-   `jcr:content` and `_jcr_content`, `/conf/aem-job-manager*` and `/var/aem-job-manager*`.
+3. If your console is mounted at another path, adjust rule `/9001` to cover it. Rules `/9002`–`/9004`
+   only cover mounts under `/apps/*` (`/apps/*/aem-job-manager*`, `/apps/*/jcr:content/api*` and
+   `/apps/*/_jcr_content/api*`); `/9005` and `/9006` cover `/conf/aem-job-manager*` and
+   `/var/aem-job-manager*`. For a custom mount outside `/apps/*` (for example
+   `/content/acme/jobs/dashboard`), add an explicit deny rule covering the custom page path **and**
+   its `jcr:content/api` and `_jcr_content/api` subtrees, for example:
+   `/9007 { /type "deny" /path "/content/acme/jobs/dashboard*" }`.
 
 ## How to verify it
 

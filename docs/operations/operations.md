@@ -185,12 +185,15 @@ The package logs under `io.github.rohithv16.aem.jobmanager`:
 
 ### Known log messages
 
-**`Unable to write audit event VIEW` with `No readable ancestor for /var/aem-job-manager/...`** — the
-audit service user cannot read the parent path. Re-apply `ui.config` (repoinit ACLs) or check
-`/var/aem-job-manager` is readable by `aem-job-manager-audit`.
+**`Unable to write audit event <action>` with `No readable ancestor for /var/aem-job-manager/...`** —
+the audit service user cannot read the audit path. Check that `/var/aem-job-manager/audit` exists
+and that `aem-job-manager-audit` can `jcr:read` and `jcr:addChildNodes` on it (the repoinit creates
+the `/var/aem-job-manager` ancestors and intentionally denies `jcr:read` on the root), then re-apply
+`ui.config` if the ACLs are missing.
 
-**`Unable to create node at /var/aem-job-manager/audit/<year>`** — the audit service user lacks
-`jcr:nodeTypeManagement`; the repoinit grants it.
+**`Unable to write audit event <action>` on a missing day/year node** — the audit service user
+lacks `jcr:nodeTypeManagement` or `jcr:addChildNodes` on `/var/aem-job-manager/audit`; the repoinit
+grants both.
 
 **`JSC_PARSE_ERROR` / `GCCScriptProcessor ... 1 error(s)`** — AEM's GCC minifier cannot parse the
 modern React bundle. The client library sets `jsProcessor="[min:none]"`; keep it.
@@ -353,7 +356,7 @@ default; the success digest is opt-in and creates **zero** schedules in the ship
 
 | Task | Registration | Period | What it does |
 | --- | --- | --- | --- |
-| `audit.AuditRetentionScheduler` + `audit.AuditRetentionJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron("0 30 3 * * ?")`) + `JobExecutor` | `0 30 3 * * ?` (always scheduled) | The only caller of `AuditService.purge(int)`: purges audit day buckets older than `auditRetentionDays`, independently deletes action idempotency records older than `requestRetentionHours` (fixed default 24), and expires lapsed elevation records (`expiresAt <= now`), auditing one `EXPIRED` row per lapsed holder |
+| `audit.AuditRetentionScheduler` + `audit.AuditRetentionJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron("0 30 3 * * ?")`) + `JobExecutor` | `0 30 3 * * ?` (always scheduled) | The only caller of `AuditService.purge(int)`: purges audit day buckets older than `auditRetentionDays`, independently deletes action/trigger and redrive idempotency records older than `requestRetentionHours` (fixed default 24) from both request trees, and expires lapsed elevation records (`expiresAt <= now`), auditing one `EXPIRED` row per lapsed holder |
 | `service.SuccessDigestScheduler` + `service.SuccessDigestJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron(relaySuccessCron)`) + `JobExecutor` | cron, only when configured | Sends the batched digest of newly succeeded jobs when `relayEnabled` and `relayNotifySuccesses` are on and `relaySuccessCron` is non-blank and valid |
 
 No other tasks exist: there is no metrics sampler, separate elevation expiry task, instance
@@ -394,7 +397,8 @@ Stores under `/var/aem-job-manager`, written only by service users:
 
 | Path | Purpose |
 | --- | --- |
-| `/var/aem-job-manager/requests/<requestId>` | Idempotency records for `POST …/api/action` and `POST …/api/trigger` (redrive `requestId` records share this tree). Claimed `IN_PROGRESS` before the call, completed with the serialized response; a replay returns the stored result, and a claim older than 120 s is abandoned. The nightly `AuditRetentionJobExecutor` deletes records older than `requestRetentionHours` (fixed 24), independently of the audit purge. |
+| `/var/aem-job-manager/requests/<requestId>` | Idempotency records for `POST …/api/action` and `POST …/api/trigger`. Claimed `IN_PROGRESS` before the call, completed with the serialized response; a replay returns the stored result, and a claim older than 120 s is abandoned. The nightly `AuditRetentionJobExecutor` deletes records older than `requestRetentionHours` (fixed 24) from this tree and the redrive tree, independently of the audit purge. |
+| `/var/aem-job-manager/redrive-requests/<requestId>` | Quarantine redrive (`POST …/api/quarantine`) idempotency records, claimed and completed the same way; the nightly `AuditRetentionJobExecutor` sweeps this tree with `/var/aem-job-manager/requests`. |
 | `/var/aem-job-manager/elevation/<first 40 hex chars of sha256(userId)>` | One break-glass record per user (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is a property compared on every read. Lapsed and revoked records are refused on read immediately; the nightly `AuditRetentionJobExecutor` lists lapsed records with `ElevationService.lapsed()`, audits one `ELEVATION` / `EXPIRED` row per lapsed holder, then clears audited properties with `clearLapsed(state)` (keeping the node, because deleting them needs `jcr:removeChildNodes`, which the service users do not hold); a failed audit leaves the record for retry, active elevations are untouched and `clearRevoked()` clears revoked records without an `EXPIRED` row. |
 | `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence. `QuarantineJobChangeListener` captures a failure from Sling's `/var/eventing/jobs/cancelled` persistence within seconds, with one reconciliation `sweep()` at activation (and one-shot resyncs after overflow/unresolved events). `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records after sweeps and throttled capture batches, not on a timer (best effort on a quiet instance). Granted to the write service user by repoinit. |
 

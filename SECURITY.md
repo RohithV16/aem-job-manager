@@ -9,11 +9,11 @@ security issue.
 
 | Version | Supported |
 | --- | --- |
-| `1.0.x` | yes |
-| anything older | no |
+| `1.1.x` (`1.1.2` is the current release) | yes |
+| `1.0.x` and older | no |
 
-Only `1.0.x` is supported. Fixes are released as a patch on the latest minor (`1.0.x`); earlier
-lines are not maintained. `CHANGELOG.md` records what each release changed, and
+Only the `1.1.x` line is supported; fixes are released as a patch on the current minor. `1.0.x`
+and earlier lines are not maintained. `CHANGELOG.md` records what each release changed, and
 [release.md](docs/contributing/release.md) explains how releases are cut.
 
 ## Reporting a vulnerability
@@ -70,8 +70,11 @@ something is a vulnerability.
   endpoint additionally calls `RequestGuard`, which rejects a request without a `CSRF-Token` header,
   enforces same-origin, requires `application/json` on POST and caps the body at 16 KB. Roles are
   re-checked in the servlet — the UI hiding a button is not the control.
-- **The audit trail is append-only, not tamper-proof.** Every write, refusal and purge appends one
-  row under `/var/aem-job-manager/audit`, and only the retention user can delete a whole expired day
+- **The audit trail is append-only, not tamper-proof.** Successful writes that pass the write gates
+  and reach an endpoint's audit stage append rows under `/var/aem-job-manager/audit`; job-action
+  gate/policy refusals and post-intent outcomes are recorded. Request-level refusals rejected
+  before an endpoint's audit stage (role, tier, CSRF, read-only and impersonation gateway guards) do
+  not write an audit row, and only the retention user can delete a whole expired day
   bucket. JCR is not WORM: a principal with write access to that tree can edit a row in place, and no
   in-repo hash chain changes that. Tamper evidence comes from the NDJSON `logger` audit sink
   forwarded to your log platform — only an external copy (SIEM, object lock) makes an edit

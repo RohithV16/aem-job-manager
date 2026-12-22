@@ -113,10 +113,12 @@ upgrade and can be removed manually if you no longer need them. See
 [operations.md — Upgrading and manual cleanup](../operations/operations.md#upgrading-and-manual-cleanup).
 
 The script is idempotent and does not grant `jcr:read` on the repository root or `/apps/cq`.
-`RoleResolver` first tries the request resolver and, only when it cannot name a role, reads
-membership through the `aem-job-manager-read` service user (`jcr:read` on `/home/groups`). That
-lookup only names the role; the caller gains no content permission, and the user id always comes
-from the request resolver.
+`RoleResolver` tries the request resolver first. For every non-admin caller whose direct role is
+not already `admin`, it also reads membership through the `aem-job-manager-read` service user
+(`jcr:read` on `/home/groups`), because a member's request session may be unable to read a
+configured group node; the higher of the two resolved roles wins, and `groupsOf`/`groupPaths` merge
+the results from both resolvers. That lookup only names the role; the caller gains no content
+permission, and the user id always comes from the request resolver.
 
 ### Upgrading from a release that shipped groups
 
@@ -151,7 +153,7 @@ does not list it, and the resolver layer fails closed rather than falling back.
 
 ## Triage and scheduling endpoints
 
-- `GET …/api/quarantine` and `GET …/api/quarantine?id=…` require `canViewAudit` (administrator).
+- `GET …/api/quarantine` and `GET …/api/quarantine?id=…` are administrator-only (`ApiSupport.isAdmin`; `canViewAudit` is the audit-read capability, not the admin predicate).
   Both the list fetch and a stored-payload read are disclosures and are audited as
   `QUARANTINE_READ`.
 - `POST …/api/quarantine` redrives a stored failure (`REDRIVE`); it requires operator role,

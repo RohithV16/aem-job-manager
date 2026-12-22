@@ -15,7 +15,7 @@ writes. The shared authorization order, error envelope and test harnesses live i
 Append one constant to `api/ApiResources.java`:
 
 ```java
-public static final String STATS = BASE + "/stats";
+public static final String EXAMPLE = BASE + "/example";
 ```
 
 `BASE` (`aem-job-manager/components/api`) never changes. The last segment must be **exactly** the
@@ -30,8 +30,8 @@ Add one child under `<api>` in `content/dashboard/.content.xml`:
 
 ```xml
 <api jcr:primaryType="nt:unstructured">
-    <stats jcr:primaryType="nt:unstructured"
-           sling:resourceType="aem-job-manager/components/api/stats"/>
+    <example jcr:primaryType="nt:unstructured"
+           sling:resourceType="aem-job-manager/components/api/example"/>
 </api>
 ```
 
@@ -47,13 +47,13 @@ A read is a request-scoped Jackson exporter; the `jackson` exporter serves
 `…/api/<name>.model.json`.
 
 ```java
-@Model(adaptables = SlingHttpServletRequest.class, resourceType = ApiResources.STATS)
+@Model(adaptables = SlingHttpServletRequest.class, resourceType = ApiResources.EXAMPLE)
 @Exporter(name = "jackson", extensions = "json")
 @JsonAutoDetect(
         fieldVisibility = JsonAutoDetect.Visibility.NONE,
         getterVisibility = JsonAutoDetect.Visibility.NONE,
         isGetterVisibility = JsonAutoDetect.Visibility.NONE)
-public class StatsModel {
+public class ExampleModel {
 
     @Self private SlingHttpServletRequest request;
     @ScriptVariable private SlingHttpServletResponse response;
@@ -72,7 +72,7 @@ public class StatsModel {
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
-            fail(500, "INTERNAL_ERROR", "The statistics could not be read.");
+            fail(500, "INTERNAL_ERROR", "The example could not be read.");
         }
     }
 
@@ -128,7 +128,10 @@ public class JobActionServlet extends ApiServlet {
   a comma-joined `methods = "POST,DELETE"` is one verb literal that Sling never splits, so the
   servlet registers for none of the verbs.
   `ArchitectureRulesTest.servlet_methods_are_one_array_entry_per_verb` fails the build on the comma
-  form. The same rule rejects raw `sling.servlet.*`/`sling.filter.*` registration properties.
+  form. Raw routing/registration properties (`sling.servlet.resourceTypes`, `resourceSuperType`,
+  `methods`, `extensions`, `selectors` and `sling.filter.*`) are rejected by
+  `ArchitectureRulesTest.servlets_have_a_resource_type`; `sling.servlet.description` is allowed in
+  `@Component(property = ...)` because the Sling annotation has no description attribute.
 - `sling.servlet.description` stays in `@Component(property = ...)` because the Sling annotation has
   no description attribute; it is the Felix console label, so keep the `AEM Job Manager - ` prefix.
 - Extend `ApiServlet`. Its `doGet`/`doPost` answer `405`, so a POST-only endpoint returns `405` for

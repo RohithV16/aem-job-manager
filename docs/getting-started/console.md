@@ -122,7 +122,7 @@ behavior; dialog focus returns to the control that opened it.
   when a filter matches nothing; use the status chips below the filter row to filter.
 - **Filters:** Scope (`Application jobs` for custom/application topics such as `com/…`, `Platform
   jobs` for built-in OOTB Sling/platform topics such as `org/apache/sling/…`, and `All jobs` for
-  both), searchable multi-select Topics, Search (debounced, matches id/topic/queue/result), Window
+  both), searchable multi-select Topics, Search (debounced; case-insensitive substring over id, topic, label, queue, redacted result message, and property names plus redacted property values), Window
   (`Last hour` through `All retained`), Sort (newest, oldest, longest, status, topic) and
   multi-select status chips (for example `Active` + `Succeeded` together, with the applied state
   count shown beside **Reset filters**). `Given up` and `Dropped` live under **Failed family** and
@@ -155,8 +155,9 @@ behavior; dialog focus returns to the control that opened it.
 - **Views:** the topbar **Views** menu applies the built-in presets **Needs triage** (failed jobs,
   last 7 days, newest first), **Running now** (active and queued, last 6 hours) and **Today's
   failures** (last 24 hours), plus shared team views stored in `/conf/aem-job-manager/views`. Every
-  console member can apply views from the topbar or command palette; creating, replacing or removing
-  shared views lives in **Admin** for an administrator with effective writes. A shared view restores
+  console member can apply views from the topbar or command palette; administrators with effective
+  writes can create, edit (rename and optionally replace stored filters) and delete shared views
+  from both the topbar **Views** menu and the **Admin** saved-views panel. A shared view restores
   every saved filter dimension and respects each recipient's own role and topic scope. The applied
   view chip appears in the topbar next to the **Views** and **Preferences** controls and its `×`
   clears back to the default view. See
@@ -379,8 +380,9 @@ Use the **System** section in the left rail to switch between **Audit**, **About
   run modes, environment), **Your access** (identity, role, writes, per-action capabilities with
   screen-reader labels, topic scope, audit and elevation statement), the **Notifications** status
   card (configured channels, failure/operation toggles, success digest, last outcome/error and
-  per-instance counters, with no recipients or webhook URLs), **Saved views** management (the
-  single home for creating, applying and deleting shared views), a readiness summary pointing to
+  per-instance counters, with no recipients or webhook URLs), **Saved views** management panel (the
+  same create, edit and delete controls are available to administrators with effective writes from
+  the topbar **Views** menu), a readiness summary pointing to
   About for full check rows, AEM tool links and limits (page cap, export cap, minimum reason length,
   audit retention). See [Notifications](../operations/notifications.md) and
   [Configuration](./configuration.md).

@@ -98,8 +98,9 @@ variable, and the console preserves `mock` across navigation.
 The mock Playwright project is hermetic: it starts Vite and needs no AEM instance. The live projects
 need the `all` package installed and **throw instead of skipping** when the instance is unreachable
 or has no jobs. They remain outside the Maven build; a green reactor does not prove the deployed UI
-rendered. `.github/workflows/e2e-mock.yml` runs the hermetic suite on every pull request and push to
-`main` (the `@visual` specs run locally until the Linux mock baselines are committed).
+rendered. `.github/workflows/e2e-mock.yml` runs the hermetic suite, including the `@visual` specs,
+on every pull request and push to `main`; both `-mock-darwin` and `-mock-linux` baselines are
+committed so mock visual regression gates in CI (see [testing.md](../contributing/testing.md)).
 
 ## Tests
 

@@ -19,12 +19,15 @@
 # The installed console tree: page, exporters, clientlibs and the write servlets under /apps.
 /9001 { /type "deny" /path "/apps/aem-job-manager*" }
 
-# A console mounted somewhere else under /apps keeps the same protection by path convention.
+# The /apps/* rules only cover conventional mounts under /apps. A console mounted at a
+# custom path (for example /content/acme/jobs/dashboard) needs an explicit deny rule
+# covering that page path and its jcr:content/api and _jcr_content/api subtrees;
+# /9002-/9004 do not match a custom mount.
 /9002 { /type "deny" /path "/apps/*/aem-job-manager*" }
 
-# The console's API, by path, in case the page is moved outside the conventional path.
-# Both the stored form (jcr:content) and the encoded Sling form (_jcr_content) are covered,
-# without narrowing to a selector/extension shape.
+# The console's API, by path, for /apps/* mounts. Both the stored form (jcr:content) and
+# the encoded Sling form (_jcr_content) are covered, without narrowing to a
+# selector/extension shape.
 /9003 { /type "deny" /path "/apps/*/jcr:content/api*" }
 /9004 { /type "deny" /path "/apps/*/_jcr_content/api*" }
 

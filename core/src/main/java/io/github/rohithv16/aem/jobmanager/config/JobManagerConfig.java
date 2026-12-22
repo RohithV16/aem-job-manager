@@ -199,7 +199,7 @@ public @interface JobManagerConfig {
 
     @AttributeDefinition(
             name = "Console URL for notification links",
-            description = "Absolute URL of the console used in notification links. Derived from request when empty.",
+            description = "Absolute URL of the console used in notification links. When empty, notification links are omitted and readiness reports WARN; the request Host header is never used as a fallback.",
             type = AttributeType.STRING
     )
     String relayConsoleUrl() default "";
@@ -251,7 +251,7 @@ public @interface JobManagerConfig {
 
     @AttributeDefinition(
             name = "Max export rows",
-            description = "Upper bound for CSV/JSON list exports. Defaults to 5000.",
+            description = "Upper bound for CSV exports (job-list list.csv and audit audit.csv). Defaults to 5000; JSON list reads use the fixed maxLimit page cap instead.",
             type = AttributeType.INTEGER
     )
     int maxExportRows() default 5000;

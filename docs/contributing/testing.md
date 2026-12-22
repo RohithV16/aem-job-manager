@@ -79,8 +79,10 @@ harness `core/src/test/java/io/github/rohithv16/aem/jobmanager/api/ServletHarnes
 servlet the way Sling wires it — from the OSGi registry, by the generated `sling.servlet.resourceTypes`
 property, filtered on `sling.servlet.methods` and `sling.servlet.extensions`.
 `@SlingServletResourceTypes` and `@SlingServletFilter` are the Apache Sling R6 annotations that
-generate those properties; raw `sling.servlet.*` / `sling.filter.*` registration properties are not
-used.
+generate those properties; raw routing/registration properties (`sling.servlet.resourceTypes`,
+`resourceSuperType`, `methods`, `extensions`, `selectors` and `sling.filter.*`) are not used by
+`ArchitectureRulesTest.servlets_have_a_resource_type`; `sling.servlet.description` is allowed in
+`@Component(property = ...)` because the annotation has no description attribute.
 
 * `resolve` returns `null` when nothing matches and throws `IllegalStateException` when more than one
   servlet claims the same type+method+extension; it also applies Sling's rule that a servlet
@@ -104,7 +106,7 @@ level, so the harness and architecture test cover the two halves of the same rul
 
 | Class | What it locks down |
 | --- | --- |
-| `ArchitectureRulesTest` | Reads sources, not class files. Six rules: no `sling.servlet.paths` / `@SlingServletPaths`; every concrete servlet/filter uses `@SlingServletResourceTypes` / `@SlingServletFilter` (no raw `sling.servlet.*` / `sling.filter.*` registration properties); `methods` is one array entry per verb (never comma-joined); `JOB_TOPIC` constants use slash-separated OSGi EventAdmin topic syntax (no dots); `model`/`config`/`util` never touch a `ResourceResolver`; no new edge between the frozen layers (`api`, `audit`, `config`, `security`, `service`, `util`) beyond `ALLOWED_LAYER_DEPENDENCIES`, and a stale allowlist entry fails too |
+| `ArchitectureRulesTest` | Reads sources, not class files. Six rules: no `sling.servlet.paths` / `@SlingServletPaths`; every concrete servlet/filter uses `@SlingServletResourceTypes` / `@SlingServletFilter` (no raw routing properties: `sling.servlet.resourceTypes`, `resourceSuperType`, `methods`, `extensions`, `selectors` or `sling.filter.*`; `sling.servlet.description` is allowed); `methods` is one array entry per verb (never comma-joined); `JOB_TOPIC` constants use slash-separated OSGi EventAdmin topic syntax (no dots); `model`/`config`/`util` never touch a `ResourceResolver`; no new edge between the frozen layers (`api`, `audit`, `config`, `security`, `service`, `util`) beyond `ALLOWED_LAYER_DEPENDENCIES`, and a stale allowlist entry fails too |
 | `DeterminismTest` | The test JVM is UTC and `Locale.US`, so a date assertion cannot pass on one workstation and fail on another |
 | `DtoContractTest` | The Java side of the DTO contract (below) |
 | `QuarantineMechanismTest` | The quarantine mechanism itself, and the template for tagging a flaky test |

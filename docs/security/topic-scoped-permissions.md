@@ -73,7 +73,9 @@ the same policy. Reads use the same `TopicPolicy.allows(prefixes, topic)` predic
 or administrator), `[]` means scoped to nothing, and `["com/acme/sites"]` means those prefixes.
 On the write path, an out-of-scope job is reported as `NOT_FOUND` (no `previousState`), exactly
 like a missing job, so a scoped caller cannot use the action endpoint as an existence or state
-oracle. `TOPIC_NOT_PERMITTED` stays the per-job reason in `blockedReasons` and the explainer.
+oracle. Dry-run plans and the explainer also return `NOT_FOUND` (with no `previousState`) for an
+out-of-scope job; `TOPIC_NOT_PERMITTED` is returned as `403` by the trigger and quarantine-redrive
+topic guards (and can remain an internal policy affordance code).
 
 | Switch | Effect on scope |
 | --- | --- |
@@ -88,7 +90,8 @@ Failure modes:
 | --- | --- |
 | Every operator is denied after a config change | The rules parsed but none of the groups match — check spelling against `/home/groups` ids, not display names |
 | An operator still acts on another team's topic | They are in a group listed for that prefix, or they are an admin |
-| `topicPrefixes` is `null` for an operator | No rule parsed: check the pipe and group list in the OSGi config |
+| `topicPrefixes` is `[]` for an operator, or the operator is denied on another team's topics | `topicOperatorGroups` has configured entries that are malformed or match none of the caller's groups — check the pipe/group spelling and readiness for malformed entries; malformed entries are ignored at runtime and reported as a readiness FAIL when no valid rule remains |
+| `topicPrefixes` is `null` for an operator | No non-blank `topicOperatorGroups` rules are configured, so the operator is unrestricted (or the caller is an administrator) |
 | A non-admin viewer sees no jobs | Rules are configured and the user matches no prefix group; add them or clear `topicOperatorGroups` for global reads |
 
 See [Access control](./access-control.md) for roles and the service-user split.
