@@ -191,6 +191,23 @@ class JobMapperTypedSanitizationTest {
     }
 
     @Test
+    void nestedMapAndCollectionValuesCannotBypassTheByteBudget() {
+        Map<String, Object> nested = new LinkedHashMap<>();
+        for (int index = 0; index < 1000; index++) {
+            nested.put("key" + index, "value-" + index);
+        }
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("list", List.of("x".repeat(15_000)));
+        source.put("nested", nested);
+        source.put("small", "ok");
+
+        JobMapper.TypedSanitized sanitized = JobMapper.sanitizeTyped(source, 10_000, List.of());
+
+        assertEquals(Map.of("small", "ok"), sanitized.properties());
+        assertTrue(sanitized.omitted(), "oversized nested values must be dropped, not kept whole");
+    }
+
+    @Test
     void valuesBeyondThePropertyLimitAreDropped() {
         Map<String, Object> source = new LinkedHashMap<>();
         for (int i = 0; i < 205; i++) {

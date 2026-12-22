@@ -84,7 +84,9 @@ scrubs `key=value` fragments and `Bearer <token>` pairs in place.
 ## Limits worth stating
 
 - `data` or `payload` is not matched by default; add `*payload*`/`*data*` if your application hides
-  secrets there, accepting that a generic name also hides debug content.
+  secrets there, accepting that a generic name also hides debug content. The quarantine snapshot's
+  32 KiB property budget accounts for the full serialized size of nested maps, collections and
+  arrays, not the display-truncated text.
 - Configured globs do not reach nested map keys; only the built-in floor does.
 - Quarantine **redrive** does not replay a redacted payload: if the stored record has
   `propertiesOmitted` or any property value containing `[REDACTED]`, the endpoint refuses with

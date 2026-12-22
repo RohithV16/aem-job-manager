@@ -592,8 +592,8 @@ public final class JobMapper {
             return storedCollection(value, collection, patterns);
         }
         if (value instanceof Map<?, ?> map) {
-            String raw = format(value);
-            return new StoredValue(scrubValue(map, patterns), null, raw, false);
+            Object scrubbed = scrubValue(map, patterns);
+            return new StoredValue(scrubbed, null, budgetSize(scrubbed), false);
         }
         String rendered = redactText(format(value));
         return new StoredValue(rendered, null, rendered, rendered.length() < format(value).length());
@@ -610,7 +610,7 @@ public final class JobMapper {
             truncated = truncated || item.truncated();
         }
         return new StoredValue(items, "array:" + value.getClass().getComponentType().getName(),
-                format(value), truncated);
+                budgetSize(items), truncated);
     }
 
     private static StoredValue storedCollection(Object value,
@@ -619,7 +619,16 @@ public final class JobMapper {
         for (Object item : collection) {
             items.add(sanitizeCollectionItem(item, patterns));
         }
-        return new StoredValue(items, "list", format(value), false);
+        return new StoredValue(items, "list", budgetSize(items), false);
+    }
+
+    /** Full serialized cost of a nested value, not the display-truncated {@link #format} text. */
+    private static String budgetSize(Object value) {
+        try {
+            return Json.MAPPER.writeValueAsString(value);
+        } catch (Exception exception) {
+            return String.valueOf(value);
+        }
     }
 
     private static SanitizedItem sanitizeArrayItem(Object item,

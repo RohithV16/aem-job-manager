@@ -240,6 +240,12 @@
   `slingevent:`, `jcr:` and `rep:`, so detail property maps no longer expose platform-owned
   `sling:*` keys (`#146`).
 
+### Fixed — quarantine property budget counts nested values
+
+- `JobMapper.sanitizeTyped` now measures nested map, collection and array values by their full
+  serialized size rather than the display-truncated `format(...)` text, so nested payloads cannot
+  bypass the 32 KiB property cap (`#111`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
