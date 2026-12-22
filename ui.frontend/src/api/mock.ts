@@ -547,7 +547,16 @@ export async function mockDiagnostics(): Promise<Diagnostics> {
     instanceId: 'mock-instance',
     version: '1.0.0',
     user: { id: 'admin', role: 'admin', derivation: ['the built-in admin user always resolves to the administrator role'] },
-    serviceUser: { subservice: 'aem-job-manager-service', mappingPid: 'org.apache.sling.serviceusermapping.impl.ServiceUserMapperImpl.amended~aem-job-manager', resolved: true, resolvedUser: 'aem-job-manager-service' },
+    serviceUser: {
+      allResolved: true,
+      split: [
+        { role: 'read', subservice: 'aem-job-manager-read', resolved: true, user: 'aem-job-manager-read' },
+        { role: 'write', subservice: 'aem-job-manager-write', resolved: true, user: 'aem-job-manager-write' },
+        { role: 'audit', subservice: 'aem-job-manager-audit', resolved: true, user: 'aem-job-manager-audit' },
+        { role: 'retention', subservice: 'aem-job-manager-retention', resolved: true, user: 'aem-job-manager-retention' },
+      ],
+      probes: [],
+    },
     csrf: { tokenUrl: '/libs/granite/csrf/token.json', enforcedBy: 'Sling POST servlet', probe: 'not exercised (GET must not consume a token)' },
     jobManager: { available: true, bounds: { maxQueryLimit: 1000, maxLimit: 500 } },
     topics: { catalogSize: 6, handlersKnown: true, hiddenTopics: 0 },
