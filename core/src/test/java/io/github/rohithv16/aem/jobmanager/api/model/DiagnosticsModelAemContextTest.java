@@ -286,6 +286,12 @@ class DiagnosticsModelAemContextTest {
         assertEquals("deny", readProbe.get("actual"));
         assertEquals("deny", readProbe.get("expected"));
         assertTrue(readProbe.containsKey("ok"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) model.getData().get("checks");
+        Map<String, Object> serviceUserCheck = checks.stream()
+                .filter(row -> "serviceUser".equals(row.get("id"))).findFirst().orElseThrow();
+        assertEquals("FAIL", serviceUserCheck.get("status"),
+                "resolved subservices are not a PASS when the effective-permission probes fail");
     }
 
     @Test

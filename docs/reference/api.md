@@ -924,7 +924,8 @@ Administrator only (`403 FORBIDDEN` for every other role). Returns `generatedAt`
 
 - `user` — resolved role, the group membership rows and the derivation path that produced them.
 - `serviceUser` — the subservice, the mapping PID and the resolved service-user id (proved by
-  opening a service resolver).
+  opening a service resolver); the `serviceUser` check is `PASS` only when all four subservices
+  resolve **and** every `serviceUser.probes[]` permission check has `ok: true`.
 - `csrf` — the token URL and what enforces it. The GET never requests a token; the `csrf` row in
   `checks[]` is `SKIP` because a read-only report exercises neither the Granite filter nor
   `RequestGuard`.

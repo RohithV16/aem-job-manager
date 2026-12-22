@@ -298,6 +298,12 @@
   having no durable store while sink-only writes are accepted when a configured side sink
   acknowledges each record, instead of claiming every audited write is refused (`#231`).
 
+### Fixed — diagnostics serviceUser check requires passing probes
+
+- The `serviceUser` check row is now `PASS` only when all four subservices resolve and every
+  effective-permission probe row has `ok: true`; a failing probe now turns the check `FAIL` with an
+  ACL remediation (`#215`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

@@ -267,13 +267,27 @@ public class DiagnosticsModel {
         }
         body.put("split", split);
         body.put("allResolved", allResolved);
-        body.put("probes", probes(opened));
-        check(checks, "serviceUser", "Service user split", allResolved ? "PASS" : "FAIL",
-                allResolved
-                        ? "All four subservices resolve: read, write, audit (append-only) and retention."
-                        : "At least one subservice does not resolve; the split cannot be proven.",
-                allResolved ? null : "Fix the ServiceUserMapper amendment and the service users under "
-                        + "/home/users/system/aem-job-manager.");
+        List<Map<String, Object>> probeRows = probes(opened);
+        boolean probesOk = probeRows.stream()
+                .allMatch(row -> Boolean.TRUE.equals(row.get("ok")));
+        body.put("probes", probeRows);
+        boolean passed = allResolved && probesOk;
+        String detail;
+        String fix;
+        if (!allResolved) {
+            detail = "At least one subservice does not resolve; the split cannot be proven.";
+            fix = "Fix the ServiceUserMapper amendment and the service users under "
+                    + "/home/users/system/aem-job-manager.";
+        } else if (!probesOk) {
+            detail = "All four subservices resolve, but at least one effective-permission probe "
+                    + "failed; the split's ACLs are not proven.";
+            fix = "Fix the ACLs for the failed probe rows under /var/aem-job-manager, "
+                    + "/conf/aem-job-manager and the audit tree.";
+        } else {
+            detail = "All four subservices resolve and every effective-permission probe passed.";
+            fix = null;
+        }
+        check(checks, "serviceUser", "Service user split", passed ? "PASS" : "FAIL", detail, fix);
         return body;
     }
 
