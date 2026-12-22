@@ -90,6 +90,12 @@
   named `impersonator` is present (`sling.sudo` cookie alone), showing "Impersonation session active
   for <effectiveUser>" (`#223`).
 
+### Fixed — elevation grant/revoke refreshes capability-bearing queries
+
+- After a successful `POST`/`DELETE …/api/elevation`, the console now invalidates the jobs, job
+  detail, stats and quarantine queries in addition to refetching `/meta`, so action affordances and
+  `canRedrive` update immediately instead of waiting for the next poll (`#178`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

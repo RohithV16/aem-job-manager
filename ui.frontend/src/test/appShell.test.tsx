@@ -718,6 +718,7 @@ describe('the break-glass dialog', () => {
     renderShell();
     await jobsReady();
 
+    vi.mocked(fetchJobs).mockClear();
     fireEvent.click(screen.getByRole('button', { name: /Enable writes/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Enable writes' });
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'vendor incident' } });
@@ -731,10 +732,13 @@ describe('the break-glass dialog', () => {
     // The banner outlives the reload of meta and names the remaining window.
     expect(await screen.findByText(/min until/)).toHaveAttribute('data-elevation-minutes');
     expect(screen.getByText(/CHG-7/)).toBeInTheDocument();
+    await waitFor(() => expect(fetchJobs).toHaveBeenCalled());
 
+    vi.mocked(fetchJobs).mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
     await waitFor(() => expect(revokeElevation).toHaveBeenCalled());
     expect(await screen.findByText('Writes disabled')).toBeInTheDocument();
+    await waitFor(() => expect(fetchJobs).toHaveBeenCalled());
   });
 
   it('reports a refused grant inside the dialog and closes on cancel', async () => {

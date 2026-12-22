@@ -720,7 +720,8 @@ Break-glass: an administrator turns writes on for a bounded window; `DELETE` end
 `minutes` is clamped to 5–120 (`maxElevationMinutes` is fixed at 120 in this build and is not an
 OSGi setting; the code's absolute bounds are 5–240). The response carries the new state and the
 recomputed capabilities, because enabling writes changes `capabilities.writable` and with it every
-job's `allowedActions`:
+job's `allowedActions`; the console refetches meta and the jobs/job-detail/stats/quarantine queries
+immediately on grant or revoke so those action flags do not stay stale until the next poll:
 
 ```json
 { "changed": true,

@@ -286,13 +286,24 @@ export default function App() {
     publishStatus(next);
   }, []);
 
+  /** Refreshes every server payload whose capabilities/actions depend on the write window. */
+  const refreshAfterElevation = useCallback(async () => {
+    await metaQuery.refetch();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+      queryClient.invalidateQueries({ queryKey: ['job'] }),
+      queryClient.invalidateQueries({ queryKey: ['stats'] }),
+      queryClient.invalidateQueries({ queryKey: ['quarantine'] }),
+    ]);
+  }, [metaQuery, queryClient]);
+
   const enableWrites = useCallback(async (minutes: number, reason: string, ticket: string) => {
     setElevationBusy(true);
     setElevationError(undefined);
     try {
       const result = await grantElevation(minutes, reason, ticket);
       setElevationOpen(false);
-      await metaQuery.refetch();
+      await refreshAfterElevation();
       notify('success', 'Writes enabled', result.changed
         ? 'Recorded in the audit trail. The window lapses on its own.'
         : 'No change.');
@@ -301,20 +312,20 @@ export default function App() {
     } finally {
       setElevationBusy(false);
     }
-  }, [metaQuery, notify]);
+  }, [notify, refreshAfterElevation]);
 
   const disableWrites = useCallback(async () => {
     setElevationBusy(true);
     try {
       await revokeElevation();
-      await metaQuery.refetch();
+      await refreshAfterElevation();
       notify('success', 'Writes disabled', 'Read-only mode is in force again.');
     } catch (error) {
       notify('error', 'Could not disable writes', error instanceof ApiError ? error.message : undefined);
     } finally {
       setElevationBusy(false);
     }
-  }, [metaQuery, notify]);
+  }, [notify, refreshAfterElevation]);
 
   const changeTab = useCallback((next: string) => {
     if (!isAdmin && (next === 'audit' || next === 'admin')) return;
