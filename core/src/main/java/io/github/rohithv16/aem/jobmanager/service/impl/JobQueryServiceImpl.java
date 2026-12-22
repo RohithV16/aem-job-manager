@@ -800,13 +800,16 @@ public class JobQueryServiceImpl implements JobQueryService {
             for (String name : names) {
                 if (name != null) {
                     Object value = job.getProperty(name);
-                    properties.put(name, value == null ? "" : JobMapper.format(value));
+                    // Keep the raw value shape so redactProperties can inspect nested map and
+                    // collection keys against the configured patterns; formatting first would make
+                    // every nested value an opaque string and expose it to search.
+                    properties.put(name, value == null ? "" : value);
                 }
             }
             Map<String, Object> redacted = JobMapper.redactProperties(properties,
                     settings.redactPropertyPatterns());
             redacted.forEach((name, value) -> text.append(' ').append(name).append(' ')
-                    .append(JobMapper.redactText(String.valueOf(value))));
+                    .append(JobMapper.redactText(JobMapper.format(value))));
         }
         return text.toString().toLowerCase(Locale.ROOT).contains(needle);
     }

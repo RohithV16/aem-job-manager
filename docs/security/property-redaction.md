@@ -59,6 +59,7 @@ scrubbing of `key=value` fragments and `Bearer` tokens in free text uses lowerca
 | List JSON (`includeDetails=true`) | Same DTO — nothing to do separately |
 | Job list CSV export | Fixed columns only; no job property map is exported |
 | Quarantine capture | `QuarantineServiceImpl.snapshot(...)` calls `JobMapper.sanitizeTyped(...)` before the payload is written to `/var/aem-job-manager/quarantine` |
+| List search (`q`) | `JobQueryServiceImpl.matchesSearch(...)` redacts raw property values (including nested keys) before building the searchable text |
 
 The mapper is the only producer of the job property map, so a new JSON or UI surface that reads the
 DTO inherits redaction; re-reading `job.getPropertyNames()` directly would bypass it.

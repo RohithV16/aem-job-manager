@@ -1074,6 +1074,24 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     @Test
+    void searchRedactsNestedPropertiesMatchedByAConfiguredPattern() {
+        when(settings.redactPropertyPatterns())
+                .thenReturn(List.of(java.util.regex.Pattern.compile("secret.*")));
+        Job job = job("job-1", TOPIC, Job.JobState.ERROR, null);
+        when(job.getPropertyNames()).thenReturn(Set.of("nested"));
+        when(job.getProperty("nested")).thenReturn(Map.of(
+                "secretToken", "nested-secret-value", "keep", "visible-value"));
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(job));
+
+        assertEquals(0, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
+                "nested-secret-value", null, null, 10, null, "created", "desc", false, null, null),
+                admin()).jobs().size(), "a nested custom-redacted value must not be searchable");
+        assertEquals(1, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
+                "visible-value", null, null, 10, null, "created", "desc", false, null, null),
+                admin()).jobs().size(), "non-sensitive nested values remain searchable");
+    }
+
+    @Test
     void groupedFingerprintPaginationAdvancesWithTheCursor() {
         Job first = job("job-1", TOPIC, Job.JobState.ERROR, null);
         Job second = job("job-2", TOPIC, Job.JobState.ERROR, null);

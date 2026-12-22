@@ -72,6 +72,12 @@
 - `AttestationServlet.configHash` now includes canonical `topicPrefixes`, `topicMappings`,
   `hiddenTopics` and `dynamicDiscovery`, so drift in those scope settings changes the hash (`#119`).
 
+### Fixed — list search redacts nested custom-sensitive properties
+
+- `JobQueryServiceImpl.matchesSearch` now passes raw property values (not pre-formatted strings) to
+  `JobMapper.redactProperties`, so nested map/collection keys matched by `redactPropertyPatterns`
+  are redacted before they enter the searchable text (`#112`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
