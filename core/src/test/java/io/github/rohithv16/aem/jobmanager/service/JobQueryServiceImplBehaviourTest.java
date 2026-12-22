@@ -623,6 +623,25 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     @Test
+    void aPageAndAnExportDoNotShareACacheEntry() {
+        when(settings.queryCacheSeconds()).thenReturn(60);
+        when(settings.maxLimit()).thenReturn(2);
+        when(settings.maxExportRows()).thenReturn(5);
+        when(settings.maxQueryLimit()).thenReturn(50);
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of());
+
+        long before = countFindJobs();
+        service.list(query("all"), admin(), false);
+        long afterPage = countFindJobs();
+        service.list(query("all"), admin(), true);
+        long afterExport = countFindJobs();
+
+        assertTrue(afterPage > before);
+        assertTrue(afterExport > afterPage,
+                "the export intent changes the scan ceiling and must not reuse the page entry");
+    }
+
+    @Test
     void theCacheIsClearedRatherThanGrowingWithoutBound() {
         when(settings.queryCacheSeconds()).thenReturn(60);
         for (int index = 0; index < 70; index++) {

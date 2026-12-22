@@ -155,6 +155,11 @@
   queue board (hiding hidden/out-of-scope queues) before deriving queue health rows and console
   status, so topic-scoped viewers no longer see unscoped queue data (`#133`).
 
+### Fixed — list cache key includes the export flag
+
+- `JobQueryServiceImpl` now includes `export` in its list-query cache key, so a CSV export and a
+  page request with the same filters cannot reuse each other's scan result (`#96`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

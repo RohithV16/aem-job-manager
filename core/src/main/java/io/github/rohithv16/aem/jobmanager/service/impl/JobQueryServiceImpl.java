@@ -159,7 +159,7 @@ public class JobQueryServiceImpl implements JobQueryService {
             throw ApiException.forbidden(ACCESS_DENIED);
         }
         JobQuery query = normalize(input, export);
-        String key = cacheKey(query, capabilities);
+        String key = cacheKey(query, capabilities, export);
         if (settings.queryCacheSeconds() > 0) {
             Cached cached = cache.get(key);
             if (cached != null && System.currentTimeMillis() - cached.at < settings.queryCacheSeconds() * 1000L) {
@@ -1109,9 +1109,10 @@ public class JobQueryServiceImpl implements JobQueryService {
         };
     }
 
-    private String cacheKey(JobQuery query, JobDtos.Capabilities capabilities) {
+    private String cacheKey(JobQuery query, JobDtos.Capabilities capabilities, boolean export) {
         return String.join("|",
                 Long.toString(settings.revision()),
+                Boolean.toString(export),
                 capabilities.role(),
                 // The mode is part of the answer: a response cached before the freeze would otherwise
                 // keep offering actions the console now refuses.
