@@ -716,7 +716,7 @@ public class JobControlServiceImpl implements JobControlService {
         Map<String, Object> properties = new LinkedHashMap<>();
         for (String name : job.getPropertyNames()) {
             if (name == null || name.startsWith("event.job.") || name.startsWith("slingevent:")
-                    || name.startsWith("jcr:") || name.startsWith("rep:")
+                    || name.startsWith("sling:") || name.startsWith("jcr:") || name.startsWith("rep:")
                     || name.startsWith("ajm:requeued") || JobLineage.ROOT_JOB_ID.equals(name)) {
                 continue;
             }

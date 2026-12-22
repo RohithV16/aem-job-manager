@@ -415,7 +415,8 @@ remains the per-job affordance reason in `blockedReasons` and `dryRun` plans.
 ### Requeue lineage
 
 A clone created by `REQUEUE` carries `ajm:requeuedFrom`, `ajm:requeuedBy`, `ajm:requeuedAt` and
-`ajm:rootJobId` (the original job in the chain). The job DTO exposes them as `requeuedFrom`,
+`ajm:rootJobId` (the original job in the chain); platform bookkeeping (`event.job.*`,
+`slingevent:`, `sling:`, `jcr:`, `rep:`) is never copied to it. The job DTO exposes them as `requeuedFrom`,
 `requeuedBy`, `requeuedAt`, `rootJobId`, and the detail path adds `requeuedAs` - the clone this job
 produced, resolved with a bounded lookup so the list does not pay for it.
 
