@@ -132,6 +132,11 @@
   missing resolver, unmodifiable reclaim node or persistence failure instead of returning false and
   making the endpoint answer `200` with `outcome: REFUSED` (`#214`).
 
+### Fixed — audit readiness remediation uses jcr:modifyProperties
+
+- The readiness `audit` check's remediation now recommends the real JCR privilege
+  `jcr:modifyProperties` instead of the nonexistent `jcr:setProperties` (`#203`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

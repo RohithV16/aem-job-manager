@@ -306,7 +306,7 @@ public class ReadinessServiceImpl implements ReadinessService {
             if (!canAdd) {
                 return Check.fail(AUDIT_ID, AUDIT_LABEL,
                         "The audit service user cannot write to " + AUDIT_PATH + ".",
-                        "Grant jcr:addChildNodes,jcr:nodeTypeManagement,jcr:setProperties on "
+                        "Grant jcr:addChildNodes,jcr:nodeTypeManagement,jcr:modifyProperties on "
                                 + "/var/aem-job-manager/audit to the audit service user in the repoinit config.");
             }
             return Check.pass(AUDIT_ID, AUDIT_LABEL,
