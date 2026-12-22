@@ -16,6 +16,11 @@ public record AuditQuery(LocalDate from, LocalDate to, String action, String act
     }
 
     public AuditQuery normalized() {
+        return normalized(5000);
+    }
+
+    /** Normalizes with an explicit upper limit, used by exports configured above 5,000 rows. */
+    public AuditQuery normalized(int maxLimit) {
         LocalDate end = to == null ? AuditDates.today() : to;
         LocalDate start = from == null ? end.minusDays(6) : from;
         if (start.isAfter(end)) {
@@ -26,7 +31,7 @@ public record AuditQuery(LocalDate from, LocalDate to, String action, String act
         if (start.isBefore(end.minusDays(90))) {
             start = end.minusDays(90);
         }
-        int bounded = Math.clamp(limit <= 0 ? 500 : limit, 1, 5000);
+        int bounded = Math.clamp(limit <= 0 ? 500 : limit, 1, Math.max(1, maxLimit));
         return new AuditQuery(start, end, blankToNull(action), blankToNull(actor), blankToNull(jobId),
                 blankToNull(outcome), blankToNull(requestId), bounded);
     }

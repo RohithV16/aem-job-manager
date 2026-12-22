@@ -533,7 +533,7 @@ The response body:
 
 ## `GET …/api/audit.csv`
 
-Administrator only. Same filters as the JSON read; `limit` is ignored and the export runs up to `maxExportRows`. The response is `text/csv` with a `Content-Disposition`
+Administrator only. Same filters as the JSON read; `limit` is ignored and the export runs up to `maxExportRows` (including configured values above 5,000, while the JSON read's own `limit` stays capped at 5,000). The response is `text/csv` with a `Content-Disposition`
 attachment filename plus `X-Audit-Truncated`, `X-Audit-Total-Records` and `X-Audit-Returned-Records`
 so a partial file can be detected. Exports neutralize spreadsheet formulas and line breaks, and
 record an `EXPORT` audit event when `auditExports` is enabled.

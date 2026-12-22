@@ -160,6 +160,12 @@
 - `JobQueryServiceImpl` now includes `export` in its list-query cache key, so a CSV export and a
   page request with the same filters cannot reuse each other's scan result (`#96`).
 
+### Fixed — audit CSV honours maxExportRows above 5,000
+
+- `AuditQuery.normalized(int)` accepts an explicit export ceiling and `AuditServiceImpl.query`
+  uses `max(5000, maxExportRows)` for it, while page parsing still caps `limit` at 5,000, so an
+  export configured above 5,000 rows is no longer truncated (`#97`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

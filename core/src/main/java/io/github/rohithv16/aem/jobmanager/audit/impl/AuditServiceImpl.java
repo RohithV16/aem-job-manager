@@ -241,7 +241,9 @@ public class AuditServiceImpl implements AuditService {
 
     @Override
     public JobDtos.AuditPage query(AuditQuery query) {
-        AuditQuery normalized = (query == null ? AuditQuery.defaults() : query).normalized();
+        int exportLimit = settings == null ? 5000 : Math.max(5000, settings.maxExportRows());
+        AuditQuery normalized = (query == null ? AuditQuery.defaults() : query)
+                .normalized(exportLimit);
         ResourceResolver resolver = auditResolver();
         if (resolver == null) {
             // SEC-10: an unavailable audit store is a 503, never an empty page that looks like
