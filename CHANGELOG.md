@@ -210,6 +210,13 @@
   `route.view`, so a shared view with the same filters as a built-in preset keeps its own name in
   the chip and menu instead of being relabelled as the preset (`#208`).
 
+### Fixed — empty-state Reset filters restores every default
+
+- `JobsPage`'s empty-state `resetFilters` now applies `{ ...defaultFilters }` (24-hour window,
+  cleared absolute `from`/`to`, scope/topics/rawStates/site/owner/SLA/group/sort/pageSize), so an
+  absolute window or another persisted dimension can no longer leave the list empty after reset
+  (`#167`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

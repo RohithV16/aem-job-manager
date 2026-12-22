@@ -893,7 +893,7 @@ export const JobsPage = memo(function JobsPage({
    * guidance only appeared once a filter emptied a list that already had rows.
    */
   const empty = Boolean(data) && !feed.isLoading && !feed.error && jobs.length === 0;
-  const resetFilters = () => onFilters({ ...filters, states: [], topics: [], q: '', range: '7d' });
+  const resetFilters = () => onFilters({ ...defaultFilters });
 
   /** A filter change starts at page 1 again: page 3 of the old window means nothing in the new one. */
   useEffect(() => {

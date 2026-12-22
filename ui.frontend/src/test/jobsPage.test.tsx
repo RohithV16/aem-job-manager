@@ -337,15 +337,21 @@ describe('the list’s own controls', () => {
 
 
 
-  it('explains an empty window and offers to reset the filters', async () => {
+  it('explains an empty window and resets every filter dimension to the defaults', async () => {
     jobsMock.mockResolvedValue(listResponse({ jobs: [], summary: { ...summary, total: 0 } }));
-    renderPage();
-    const guidance = await screen.findByRole('heading', { name: 'No jobs in this window' });
-    const block = guidance.closest('.ajm-empty') as HTMLElement;
+    renderPage({
+      initialFilters: {
+        ...defaultFilters, states: ['FAILED'], rawStates: ['GIVEN_UP'], topics: ['com/acme/import'],
+        range: '7d', from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z',
+        site: 'site-a', owner: 'team-a', slaOnly: true, group: 'fingerprint', pageSize: 50,
+        sort: 'created', order: 'desc',
+      },
+    });
+    await waitFor(() => expect(document.querySelector('.ajm-table__empty .ajm-empty')).not.toBeNull());
+    const block = document.querySelector('.ajm-table__empty .ajm-empty') as HTMLElement;
 
     fireEvent.click(within(block).getByRole('button', { name: /Reset filters/ }));
-    expect(filters().range).toBe('7d');
-    expect(filters().states).toEqual([]);
+    expect(filters()).toEqual(defaultFilters);
   });
 
   it('paints the empty state inside the table slot, under the column header', async () => {
