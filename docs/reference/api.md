@@ -417,7 +417,9 @@ A clone created by `REQUEUE` carries `ajm:requeuedFrom`, `ajm:requeuedBy`, `ajm:
 produced, resolved with a bounded lookup so the list does not pay for it.
 
 Requeue is idempotent: a second `REQUEUE` of the same source returns
-`outcome: "ALREADY_REQUEUED"` with the existing clone's id instead of creating another one.
+`outcome: "ALREADY_REQUEUED"` with the existing clone's id instead of creating another one. The fresh
+guard scans up to 200 candidates per Sling query type; if the scan cap is reached without a match it
+fails closed with `outcome: "ERROR"` and creates no clone rather than risk a duplicate.
 Requeueing a job that already `SUCCEEDED` is refused with `RERUN_NOT_ALLOWED` unless
 `allowRerun=true` in the configuration - re-running repeats side effects, so it is its own switch.
 

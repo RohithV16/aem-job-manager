@@ -31,6 +31,13 @@
   characters as fixed-width 4-digit hex, so distinct `requestId` values such as `a b` and `a_20b`
   no longer alias the same key (`#110`).
 
+### Fixed — requeue duplicate guard fails closed at the scan cap
+
+- The requeue duplicate guard now scans up to 200 candidates per query type and throws
+  `JobLineage.LookupIncompleteException` for a fresh write-guard lookup when the cap is reached
+  without a match; requeue returns `ERROR` without creating a clone instead of silently creating a
+  duplicate beyond the old 25-job window (`#127`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

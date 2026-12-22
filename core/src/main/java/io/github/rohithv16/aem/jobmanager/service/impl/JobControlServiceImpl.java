@@ -657,7 +657,16 @@ public class JobControlServiceImpl implements JobControlService {
         // Check-then-create is a race: two concurrent requeues of the same job could both see no
         // clone and each create one. Serialize the whole guard + create per source job id.
         synchronized (requeueLock(job.getId())) {
-            Job existing = lineage == null ? null : lineage.cloneOfFresh(job);
+            Job existing;
+            try {
+                existing = lineage == null ? null : lineage.cloneOfFresh(job);
+            } catch (JobLineage.LookupIncompleteException exception) {
+                LOG.warn("Requeue duplicate guard could not finish for {}", job.getId(), exception);
+                return finish(ACTION_REQUEUE, job.getId(), job, OUTCOME_ERROR,
+                        "The existing requeue could not be ruled out within the lineage scan "
+                                + "limit, so no new clone was created.", null, false, reason,
+                        context, started);
+            }
             if (existing != null) {
                 return finish(ACTION_REQUEUE, job.getId(), job, "ALREADY_REQUEUED",
                         "This job was already requeued as " + existing.getId()

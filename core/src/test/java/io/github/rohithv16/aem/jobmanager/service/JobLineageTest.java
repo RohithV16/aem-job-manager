@@ -55,7 +55,7 @@ class JobLineageTest {
         Job original = job("job-1", "com/acme/x");
         Job clone = job("clone-1", "com/acme/x");
         when(jobManager.getJob(any(), anyMap())).thenThrow(new IllegalStateException("no index"));
-        when(jobManager.findJobs(JobManager.QueryType.ALL, "com/acme/x", 25, (Map<String, Object>[]) null))
+        when(jobManager.findJobs(JobManager.QueryType.ALL, "com/acme/x", 200, (Map<String, Object>[]) null))
                 .thenReturn(List.of(clone));
         when(clone.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("job-1");
         JobLineage lineage = lineage(jobManager);
@@ -133,7 +133,7 @@ class JobLineageTest {
         JobManager jobManager = mock(JobManager.class);
         Job original = job("job-1", "com/acme/x");
         List<Job> candidates = new ArrayList<>();
-        for (int i = 0; i < 24; i++) {
+        for (int i = 0; i < 199; i++) {
             candidates.add(job("other-" + i, "com/acme/x"));
         }
         Job match = job("clone-1", "com/acme/x");
@@ -143,6 +143,41 @@ class JobLineageTest {
         when(match.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("job-1");
 
         assertSame(match, lineage(jobManager).cloneOf(original));
+    }
+
+    @Test
+    void aFreshGuardFailsClosedWhenTheScanCapIsHitWithoutAMatch() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        List<Job> capped = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            capped.add(job("other-" + i, "com/acme/x"));
+        }
+        when(jobManager.getJob(any(), anyMap())).thenReturn(null);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenReturn(capped);
+        JobLineage lineage = lineage(jobManager);
+
+        assertNull(lineage.cloneOf(original), "a display lookup stays best-effort");
+        org.junit.jupiter.api.Assertions.assertThrows(JobLineage.LookupIncompleteException.class,
+                () -> lineage.cloneOfFresh(original),
+                "the requeue guard must not assume no clone exists beyond the scan cap");
+    }
+
+    @Test
+    void aFreshGuardFindsTheCloneWithinTheCappedWindow() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        Job original = job("job-1", "com/acme/x");
+        List<Job> candidates = new ArrayList<>();
+        for (int i = 0; i < 199; i++) {
+            candidates.add(job("other-" + i, "com/acme/x"));
+        }
+        Job match = job("clone-1", "com/acme/x");
+        candidates.add(match);
+        when(jobManager.getJob(any(), anyMap())).thenReturn(null);
+        when(jobManager.findJobs(any(), anyString(), anyLong(), any())).thenReturn(candidates);
+        when(match.getProperty(JobLineage.REQUEUED_FROM)).thenReturn("job-1");
+
+        assertSame(match, lineage(jobManager).cloneOfFresh(original));
     }
 
     @Test

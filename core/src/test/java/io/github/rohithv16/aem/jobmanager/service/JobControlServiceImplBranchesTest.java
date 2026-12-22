@@ -27,6 +27,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -378,6 +379,21 @@ class JobControlServiceImplBranchesTest {
         assertEquals("REQUEST_STORE_UNAVAILABLE", failure.code());
         assertTrue(store.markedIncomplete, "the claim is kept with its markers for a retry");
         verify(jobManager).removeJobById(JOB_ID);
+    }
+
+    @Test
+    void aRequeueWhoseCloneLookupHitsTheScanCapRefusesWithoutCreatingAClone() {
+        Job failed = job(JOB_ID, Job.JobState.ERROR);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
+        when(lineage.cloneOfFresh(failed))
+                .thenThrow(new JobLineage.LookupIncompleteException(JOB_ID));
+
+        JobDtos.ActionResponse response = service.execute(
+                request("REQUEUE", List.of(JOB_ID), "a reason"), admin(), context());
+
+        assertEquals("ERROR", response.results().get(0).outcome());
+        assertFalse(response.results().get(0).verified());
+        verify(jobManager, never()).createJob(anyString());
     }
 
     @Test
