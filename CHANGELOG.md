@@ -8,6 +8,12 @@
   `clearLapsed(state)`. A failed audit returns false or throws and leaves the lapsed record intact
   for the next run; revoked records are cleared separately by `clearRevoked()` (`#202`).
 
+### Fixed — re-grant audits a pending lapse before overwriting it
+
+- `POST …/api/elevation` now checks `ElevationService.lapsedFor(actor)` and records the prior
+  window's `ELEVATION` / `EXPIRED` row before writing a new grant; if that audit fails the request
+  returns `503 AUDIT_UNAVAILABLE` and leaves the lapsed record intact for the nightly sweep (`#230`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

@@ -288,6 +288,37 @@ public class ElevationServiceImpl implements ElevationService {
     }
 
     @Override
+    public State lapsedFor(String userId) {
+        if (isBlank(userId)) {
+            return null;
+        }
+        ResourceResolver resolver = serviceResolver();
+        if (resolver == null) {
+            return null;
+        }
+        try {
+            Resource node = resolver.getResource(path(userId));
+            if (node == null || !belongsTo(node, userId)) {
+                return null;
+            }
+            ValueMap values = node.getValueMap();
+            if (values.get(KEY_REVOKED_AT, java.util.Date.class) != null) {
+                return null;
+            }
+            java.util.Date expiresAt = values.get(KEY_EXPIRES_AT, java.util.Date.class);
+            if (expiresAt == null || expiresAt.toInstant().isAfter(Instant.now())) {
+                return null;
+            }
+            return state(values, userId, expiresAt.toInstant());
+        } catch (RuntimeException exception) {
+            LOG.warn("Unable to read the lapsed elevation for {}", userId, exception);
+            return null;
+        } finally {
+            resolver.close();
+        }
+    }
+
+    @Override
     public boolean clearLapsed(State state) {
         if (state == null || isBlank(state.userId())) {
             return false;

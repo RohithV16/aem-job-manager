@@ -64,6 +64,9 @@ public interface ElevationService {
      */
     List<State> lapsed();
 
+    /** This user's lapsed grant still on record, or {@code null} when none is due. */
+    State lapsedFor(String userId);
+
     /**
      * Clears one lapsed record after its expiry was audited. Refuses when the record is absent,
      * belongs to someone else, is revoked, has not lapsed, or was replaced by a newer grant.

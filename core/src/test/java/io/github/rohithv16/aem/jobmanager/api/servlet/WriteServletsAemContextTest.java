@@ -8,6 +8,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
@@ -51,9 +52,11 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -493,6 +496,49 @@ class WriteServletsAemContextTest {
         assertEquals(Boolean.TRUE, state.get("active"));
         assertEquals("admin", state.get("userId"), "the grant is written for the caller, and says so");
         verify(elevation).grant("admin", "incident", "INC-1", 30);
+    }
+
+    @Test
+    void reGrantingOverALapsedRecordAuditsTheExpiryBeforeOverwritingIt() throws Exception {
+        Instant now = Instant.now();
+        when(elevation.lapsedFor("admin")).thenReturn(new ElevationService.State("16", "admin",
+                "old incident", null, now.minusSeconds(3600), now.minusSeconds(60)));
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\",\"ticket\":\"INC-1\",\"minutes\":30}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(200, response.getStatus());
+        org.mockito.InOrder order = inOrder(console, elevation);
+        order.verify(console).audit(argThat((AuditEvent event) ->
+                "ELEVATION".equals(event.action()) && "INTENT".equals(event.outcome())));
+        order.verify(console).audit(argThat((AuditEvent event) ->
+                "ELEVATION".equals(event.action()) && "EXPIRED".equals(event.outcome())
+                        && "admin".equals(event.actor())));
+        order.verify(elevation).grant("admin", "incident", "INC-1", 30);
+        order.verify(console).audit(argThat((AuditEvent event) ->
+                "ELEVATION".equals(event.action()) && "OK".equals(event.outcome())));
+    }
+
+    @Test
+    void reGrantingRefusesToOverwriteALapsedRecordWhenItsExpiryCannotBeAudited()
+            throws Exception {
+        when(elevation.lapsedFor("admin")).thenReturn(new ElevationService.State("16", "admin",
+                "old incident", null, Instant.now().minusSeconds(3600),
+                Instant.now().minusSeconds(60)));
+        when(console.audit(any())).thenAnswer(invocation -> {
+            AuditEvent event = invocation.getArgument(0);
+            return !"EXPIRED".equals(event.outcome());
+        });
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\",\"minutes\":30}", Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+        verify(elevation, never()).grant(any(), any(), any(), any(Integer.class).intValue());
     }
 
     @Test

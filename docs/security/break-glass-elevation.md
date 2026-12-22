@@ -93,7 +93,10 @@ carries no `metadata.elevation` attribution; re-grant the user to restore attrib
 
 Expiry is time-boxed: `active(userId)` returns the stored grant only while `expiresAt` is in the
 future and `revokedAt` is absent, so the write gate refuses a lapsed or revoked record immediately.
-The nightly `AuditRetentionJobExecutor` (scheduled by `AuditRetentionScheduler` at `0 30 3 * * ?`)
+A new grant for a user whose previous grant already lapsed audits an `ELEVATION` / `EXPIRED` row for
+that older window before overwriting the record; if that audit cannot be recorded the grant is
+refused with `503 AUDIT_UNAVAILABLE` and the lapsed record stays for the nightly sweep. The nightly
+`AuditRetentionJobExecutor` (scheduled by `AuditRetentionScheduler` at `0 30 3 * * ?`)
 calls `ElevationService.lapsed()` for a read-only snapshot, writes one `ELEVATION` / `EXPIRED` row
 per lapsed holder, and only after an audit row is stored calls `clearLapsed(state)` to empty the
 record's properties (keeping the node). If the audit fails or returns false the record is left

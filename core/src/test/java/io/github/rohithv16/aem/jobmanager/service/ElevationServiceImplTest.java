@@ -545,6 +545,37 @@ class ElevationServiceImplTest {
         assertNull(state.id(), "there is no pre-upgrade fallback that derives an id from grantedAt");
     }
 
+    @Test
+    void lapsedForReturnsOnlyTheRequestedUsersLapsedGrant() {
+        store();
+        Instant now = Instant.now();
+        storedRecord(ElevationServiceImpl.nodeName("alice"), "alice",
+                Date.from(now.minusSeconds(60)), null);
+        storedRecord(ElevationServiceImpl.nodeName("bob"), "bob",
+                Date.from(now.plusSeconds(600)), null);
+        storedRecord(ElevationServiceImpl.nodeName("carol"), "carol",
+                Date.from(now.plusSeconds(600)), Date.from(now.minusSeconds(30)));
+
+        ElevationService.State alice = service.lapsedFor("alice");
+
+        assertNotNull(alice);
+        assertEquals("alice", alice.userId());
+        assertEquals("grant-1", alice.id());
+        assertNull(service.lapsedFor("bob"), "a live grant is not lapsed");
+        assertNull(service.lapsedFor("carol"), "a revoked grant is not a lapse");
+        assertNull(service.lapsedFor("nobody"));
+        assertNull(service.lapsedFor(null));
+        assertNull(service.lapsedFor(" "));
+    }
+
+    @Test
+    void lapsedForTreatsAnUnreadableRecordAsNoLapse() {
+        store();
+        when(resolver.getResource(anyString())).thenThrow(new IllegalStateException("repo down"));
+
+        assertNull(service.lapsedFor("alice"));
+    }
+
     // --- fixtures -------------------------------------------------------------------------------
 
     /** Creates the container node the records live under, as repoinit does. */

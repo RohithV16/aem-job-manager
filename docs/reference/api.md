@@ -726,6 +726,10 @@ job's `allowedActions`:
   "capabilities": { "role": "admin", "canStop": true, "writable": true, "readOnlyMode": true } }
 ```
 
+Re-granting over a record whose previous window already lapsed first audits `ELEVATION` / `EXPIRED`
+for that older grant; if that audit cannot be stored the request is `503 AUDIT_UNAVAILABLE` and the
+new grant is not written (the lapsed record stays for the nightly sweep).
+
 With `elevationTicketPattern` configured, a ticket that does not match is refused with
 `400 TICKET_INVALID` and writes stay off.
 
