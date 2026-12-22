@@ -114,6 +114,24 @@ class QueueHealthServiceTest {
     }
 
     @Test
+    void waitSamplingOnASharedTopicOnlyCountsThisQueuesJobs() {
+        when(queue.getName()).thenReturn("imports");
+        when(statistics.getNumberOfQueuedJobs()).thenReturn(1L);
+        Job otherQueue = waiting(15 * 60_000L);
+        when(otherQueue.getQueueName()).thenReturn("other-queue");
+        when(jobManager.findJobs(eq(JobManager.QueryType.QUEUED), eq("com/acme/import"),
+                anyLong(), any())).thenReturn(List.of(otherQueue));
+        when(jobManager.findJobs(eq(JobManager.QueryType.ACTIVE), eq("com/acme/import"),
+                anyLong(), any())).thenReturn(List.of());
+
+        ((QueueHealthServiceImpl) service).sample();
+
+        QueueHealthService.QueueRow row = service.board().queues().get(0);
+        assertNull(row.oldestWaitMs(), "a job on another queue sharing the topic is not ours");
+        assertEquals("NO_DATA", row.slo().state());
+    }
+
+    @Test
     void aWaitingJobPastTheTargetIsABreachWithARealWait() {
         when(statistics.getNumberOfQueuedJobs()).thenReturn(3L);
         when(statistics.getNumberOfActiveJobs()).thenReturn(0L);
@@ -275,6 +293,7 @@ class QueueHealthServiceTest {
         created.setTimeInMillis(clock.get() - ageMs);
         when(job.getCreated()).thenReturn(created);
         when(job.getProcessingStarted()).thenReturn(null);
+        when(job.getQueueName()).thenReturn("default");
         return job;
     }
 

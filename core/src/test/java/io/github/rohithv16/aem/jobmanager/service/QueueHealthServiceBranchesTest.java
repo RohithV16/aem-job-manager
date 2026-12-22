@@ -433,6 +433,7 @@ class QueueHealthServiceBranchesTest {
         created.setTimeInMillis(clock.get() - ageMs);
         when(job.getCreated()).thenReturn(created);
         when(job.getProcessingStarted()).thenReturn(null);
+        when(job.getQueueName()).thenReturn("default");
         return job;
     }
 

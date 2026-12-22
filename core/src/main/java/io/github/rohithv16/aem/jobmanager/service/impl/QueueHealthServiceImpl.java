@@ -348,7 +348,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
                 break;
             }
             for (JobManager.QueryType type : SAMPLE_TYPES) {
-                sampleTopic(waits, type, topic, now, sampleCache);
+                sampleTopic(waits, type, topic, now, queueName, sampleCache);
             }
         }
         return toArray(waits);
@@ -385,9 +385,12 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     }
 
     private void sampleTopic(List<Long> waits, JobManager.QueryType type, String topic, long now,
-            Map<String, Collection<Job>> sampleCache) {
+            String queueName, Map<String, Collection<Job>> sampleCache) {
         for (Job job : cachedJobs(sampleCache, type, topic)) {
-            addWait(waits, job, now);
+            // A shared topic appears in more than one queue: only this queue's jobs contribute.
+            if (job != null && queueName.equals(job.getQueueName())) {
+                addWait(waits, job, now);
+            }
         }
     }
 

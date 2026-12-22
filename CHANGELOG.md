@@ -268,6 +268,12 @@
   unresolved` in the header suffix) instead of printing the literal `${env:…}` placeholder; an
   absent label still reads `unconfigured` (`#145`).
 
+### Fixed — queue wait sampling ignores other queues sharing a topic
+
+- `QueueHealthServiceImpl.sampleTopic` now requires the sampled job's queue name to match the
+  queue whose row is being built, so a shared topic no longer pulls another queue's waits into the
+  first queue's SLO sample (`#207`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
