@@ -102,7 +102,7 @@ class ReadModelsAemContextTest {
         when(auditService.query(any())).thenReturn(new JobDtos.AuditPage(List.of(), 0, false));
 
         health = mock(ConsoleHealthService.class);
-        when(health.report()).thenReturn(new ConsoleHealthService.Report("PASS", 0, 0, 0,
+        when(health.report(any())).thenReturn(new ConsoleHealthService.Report("PASS", 0, 0, 0,
                 "2026-12-11T00:00:00Z", List.of()));
 
         queues = mock(QueueHealthService.class);
@@ -310,7 +310,7 @@ class ReadModelsAemContextTest {
 
     @Test
     void aConsoleFailMakesTheHealthModelDegradedAndTheBodySayWhy() {
-        when(health.report()).thenReturn(new ConsoleHealthService.Report("FAIL", 1, 0, 0,
+        when(health.report(any())).thenReturn(new ConsoleHealthService.Report("FAIL", 1, 0, 0,
                 "2026-12-11T00:00:00Z", List.of()));
         context.registerService(org.apache.sling.event.jobs.JobManager.class,
                 mock(org.apache.sling.event.jobs.JobManager.class));
@@ -552,7 +552,7 @@ class ReadModelsAemContextTest {
         assertEquals(500, context.response().getStatus());
         assertEquals("INTERNAL_ERROR", errorCode(queue.getData()));
 
-        when(health.report()).thenThrow(new IllegalStateException("health down"));
+        when(health.report(any())).thenThrow(new IllegalStateException("health down"));
         HealthModel healthModel = request(ApiResources.HEALTH, Map.of()).adaptTo(HealthModel.class);
         assertEquals(500, context.response().getStatus());
         assertEquals("INTERNAL_ERROR", errorCode(healthModel.getData()));

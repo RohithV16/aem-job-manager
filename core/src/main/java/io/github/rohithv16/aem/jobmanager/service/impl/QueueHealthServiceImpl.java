@@ -471,7 +471,14 @@ public class QueueHealthServiceImpl implements QueueHealthService {
 
     @Override
     public List<Map<String, String>> healthRows() {
-        Board current = board();
+        return healthRows(board());
+    }
+
+    @Override
+    public List<Map<String, String>> healthRows(Board current) {
+        if (current == null) {
+            return List.of();
+        }
         List<Map<String, String>> rows = new ArrayList<>();
         for (QueueRow row : current.queues()) {
             Long oldest = row.oldestWaitMs();

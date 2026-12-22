@@ -71,7 +71,9 @@ Enable DEBUG on that logger in Log Support for an access trail. The response car
 
 There are no Sling `HealthCheck` services and no metrics sampler, snapshot store or Prometheus
 endpoint. `/api/health.model.json` carries a `console` block with `status`, `fail`, `warn`, `unknown`,
-`generatedAt` and `rows[]`; About renders those rows verbatim. Each row carries a `scope`:
+`generatedAt` and `rows[]`; About renders those rows verbatim. Queue rows and the console status
+derived from them are scoped to the caller's topic prefixes, so a scoped viewer never sees hidden
+or out-of-scope queue names or wait breaches. Each row carries a `scope`:
 
 | Scope | Describes | Result |
 | --- | --- | --- |

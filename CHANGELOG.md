@@ -149,6 +149,12 @@
   scoping instead of copying the unscoped board state, so hidden/out-of-scope queue breaches do not
   leak (`#131`).
 
+### Fixed — health model scopes queue rows for scoped viewers
+
+- `/api/health.model.json` now asks `ConsoleHealthService.report(capabilities)`, which scopes the
+  queue board (hiding hidden/out-of-scope queues) before deriving queue health rows and console
+  status, so topic-scoped viewers no longer see unscoped queue data (`#133`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

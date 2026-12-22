@@ -1,5 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+
 import java.util.List;
 
 /**
@@ -36,6 +38,9 @@ public interface ConsoleHealthService {
     }
 
     Report report();
+
+    /** Same report with queue evidence narrowed to the caller's topic scope. */
+    Report report(JobDtos.Capabilities capabilities);
 
     /** Worst row wins. UNKNOWN is deliberately below WARN and above PASS. */
     static String status(List<Row> rows) {

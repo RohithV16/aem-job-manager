@@ -81,13 +81,13 @@ public class HealthModel {
     private void initialize() {
         ApiSupport.noStore(response);
         try {
-            ApiSupport.requireView(request, context);
+            JobDtos.Capabilities capabilities = ApiSupport.requireView(request, context);
             boolean available = jobManager != null;
             // The console block below can say FAIL while this endpoint stayed UP/200,
             // so an uptime probe stayed green through a total write-path failure. The top-level
             // status now reflects the console verdict: FAIL -> 503 DEGRADED, WARN -> 200 DEGRADED.
             io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService.Report report =
-                    consoleHealth.report();
+                    consoleHealth.report(capabilities);
             String consoleStatus = report.status();
             boolean consoleFailed = "FAIL".equals(consoleStatus);
             boolean consoleWarned = "WARN".equals(consoleStatus);

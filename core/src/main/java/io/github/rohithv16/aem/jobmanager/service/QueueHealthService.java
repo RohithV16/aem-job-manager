@@ -67,6 +67,11 @@ public interface QueueHealthService {
      */
     List<Map<String, String>> healthRows();
 
+    /** Health rows built from an already-scoped board. */
+    default List<Map<String, String>> healthRows(Board board) {
+        return healthRows();
+    }
+
     /** The SLO target in milliseconds: configuration, and never invented from sample data. */
     long sloMs();
 
