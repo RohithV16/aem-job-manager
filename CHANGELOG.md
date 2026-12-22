@@ -14,6 +14,11 @@
   window's `ELEVATION` / `EXPIRED` row before writing a new grant; if that audit fails the request
   returns `503 AUDIT_UNAVAILABLE` and leaves the lapsed record intact for the nightly sweep (`#230`).
 
+### Fixed — concurrent first-in-day audit append
+
+- `AuditServiceImpl.append` now refreshes and retries once when a concurrent writer created the
+  same day bucket first, instead of reverting and dropping the audit record (`#184`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

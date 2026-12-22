@@ -140,43 +140,66 @@ public class AuditServiceImpl implements AuditService {
                     event.action());
             return false;
         }
+        long created = event.created() > 0 ? event.created() : System.currentTimeMillis();
+        LocalDate day = Instant.ofEpochMilli(created).atZone(AuditDates.zone()).toLocalDate();
+        boolean retriedAfterBucketRace = false;
         try {
-            long created = event.created() > 0 ? event.created() : System.currentTimeMillis();
-            LocalDate day = Instant.ofEpochMilli(created).atZone(AuditDates.zone()).toLocalDate();
-            Resource bucket = ensurePath(resolver, dayPath(day));
-            Map<String, String> metadata = event.metadata() == null ? Map.of() : event.metadata();
-            String name = String.format("%013d-%s", created, UUID.randomUUID());
-            Map<String, Object> properties = new LinkedHashMap<>();
-            properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
-            properties.put(KEY_CREATED, java.util.Date.from(Instant.ofEpochMilli(created)));
-            put(properties, KEY_ACTION, event.action());
-            put(properties, KEY_ACTOR, event.actor());
-            put(properties, "role", event.role());
-            put(properties, KEY_JOB_ID, event.jobId());
-            put(properties, "topic", event.topic());
-            put(properties, KEY_OUTCOME, event.outcome());
-            put(properties, "message", event.message());
-            put(properties, "remoteIp", event.remoteIp());
-            put(properties, "userAgent", event.userAgent());
-            properties.put("durationMs", Math.max(0, event.durationMs()));
-            // F7.5: both identities are first-class, not only metadata, so the audit table can
-            // render an impersonated write without parsing a blob.
-            put(properties, KEY_AUTHENTICATED_AS, metadata.get(KEY_AUTHENTICATED_AS));
-            put(properties, KEY_EFFECTIVE_USER, metadata.get(KEY_EFFECTIVE_USER));
-            if (!metadata.isEmpty()) {
-                properties.put("metadata", Json.MAPPER.writeValueAsString(metadata));
-                String requestId = metadata.get(KEY_REQUEST_ID);
-                if (requestId != null && !requestId.isBlank()) {
-                    properties.put(KEY_REQUEST_ID, limit(requestId));
+            while (true) {
+                try {
+                    Resource bucket = ensurePath(resolver, dayPath(day));
+                    Map<String, String> metadata = event.metadata() == null ? Map.of()
+                            : event.metadata();
+                    String name = String.format("%013d-%s", created, UUID.randomUUID());
+                    Map<String, Object> properties = new LinkedHashMap<>();
+                    properties.put(JcrConstants.JCR_PRIMARYTYPE, JcrConstants.NT_UNSTRUCTURED);
+                    properties.put(KEY_CREATED, java.util.Date.from(Instant.ofEpochMilli(created)));
+                    put(properties, KEY_ACTION, event.action());
+                    put(properties, KEY_ACTOR, event.actor());
+                    put(properties, "role", event.role());
+                    put(properties, KEY_JOB_ID, event.jobId());
+                    put(properties, "topic", event.topic());
+                    put(properties, KEY_OUTCOME, event.outcome());
+                    put(properties, "message", event.message());
+                    put(properties, "remoteIp", event.remoteIp());
+                    put(properties, "userAgent", event.userAgent());
+                    properties.put("durationMs", Math.max(0, event.durationMs()));
+                    // F7.5: both identities are first-class, not only metadata, so the audit table
+                    // can render an impersonated write without parsing a blob.
+                    put(properties, KEY_AUTHENTICATED_AS, metadata.get(KEY_AUTHENTICATED_AS));
+                    put(properties, KEY_EFFECTIVE_USER, metadata.get(KEY_EFFECTIVE_USER));
+                    if (!metadata.isEmpty()) {
+                        properties.put("metadata", Json.MAPPER.writeValueAsString(metadata));
+                        String requestId = metadata.get(KEY_REQUEST_ID);
+                        if (requestId != null && !requestId.isBlank()) {
+                            properties.put(KEY_REQUEST_ID, limit(requestId));
+                        }
+                    }
+                    resolver.create(bucket, name, properties);
+                    resolver.commit();
+                    return true;
+                } catch (Exception exception) {
+                    resolver.revert();
+                    if (!retriedAfterBucketRace
+                            && exception instanceof org.apache.sling.api.resource.PersistenceException) {
+                        // Two writers creating the first record of a day both add the day bucket;
+                        // one commit wins and the loser sees a conflict on the bucket path. Refresh
+                        // and retry the record once against the winner's bucket instead of dropping
+                        // the event.
+                        try {
+                            resolver.refresh();
+                        } catch (RuntimeException refreshFailure) {
+                            LOG.warn("Unable to refresh the audit session after a write conflict",
+                                    refreshFailure);
+                        }
+                        if (resolver.getResource(dayPath(day)) != null) {
+                            retriedAfterBucketRace = true;
+                            continue;
+                        }
+                    }
+                    LOG.warn("Unable to write audit event {}", event.action(), exception);
+                    return false;
                 }
             }
-            resolver.create(bucket, name, properties);
-            resolver.commit();
-            return true;
-        } catch (Exception exception) {
-            resolver.revert();
-            LOG.warn("Unable to write audit event {}", event.action(), exception);
-            return false;
         } finally {
             resolver.close();
         }

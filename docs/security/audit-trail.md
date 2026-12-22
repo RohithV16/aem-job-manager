@@ -67,7 +67,9 @@ Append-only, one child node per record:
 - Deletion is a different principal (**retention**), so no code path that writes a record can also
   delete one.
 - The record is written in **one commit**. There is no chain head to advance, so two cluster nodes
-  appending in the same millisecond cannot conflict.
+  appending in the same millisecond cannot conflict. If two writers create the first record of a
+  day concurrently, the losing commit refreshes and retries the record once against the winner's
+  day bucket instead of dropping the event.
 
 ## Forwarding to a SIEM
 
