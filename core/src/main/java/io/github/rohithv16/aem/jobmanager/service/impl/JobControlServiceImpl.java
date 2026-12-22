@@ -185,13 +185,11 @@ public class JobControlServiceImpl implements JobControlService {
         // a requeue that already happened (C1).
         Set<String> alreadyApplied = Set.of();
         if (requestId != null) {
+            ActionRequestStore.Entry prior = requestStore.find(requestId);
             boolean claimed;
             try {
                 claimed = requestStore.claim(requestId, fingerprint, action.name(), context.actor(),
                         jobIds.size());
-                if (claimed) {
-                    alreadyApplied = requestStore.applied(requestId);
-                }
             } catch (RuntimeException exception) {
                 // Fail closed: without the claim we cannot prove we have not already run this batch.
                 LOG.warn("Action request store unavailable for {}", requestId, exception);
@@ -200,6 +198,23 @@ public class JobControlServiceImpl implements JobControlService {
             }
             if (!claimed) {
                 return replayOrRefuse(requestId, fingerprint);
+            }
+            try {
+                alreadyApplied = requestStore.applied(requestId);
+            } catch (RuntimeException exception) {
+                LOG.warn("Action request store unavailable while reading applied markers for {}",
+                        requestId, exception);
+                if (prior == null) {
+                    // A fresh claim has no prior execution to protect: release it so the retry does
+                    // not sit behind a dead IN_PROGRESS claim for the stale window.
+                    requestStore.abandon(requestId);
+                } else {
+                    // A reclaimed claim may already carry applied markers: keep the evidence and
+                    // let the fail-closed incomplete state refuse an unproven replay.
+                    requestStore.markIncomplete(requestId);
+                }
+                throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                        "The request progress could not be read, so the action was not executed.");
             }
         }
         JobDtos.ActionResponse response = apply(

@@ -56,6 +56,12 @@
   now write a terminal `ERROR` audit row (with `metadata.errorCode` when available) after the
   `INTENT` row, so post-INTENT exceptions no longer leave dangling intents (`#166`).
 
+### Fixed — action marker-read failure releases a fresh claim
+
+- In `JobControlServiceImpl.execute`, an applied-marker read failure after claiming now abandons a
+  fresh claim (so a retry is not blocked behind `IN_PROGRESS` for 120 s) and marks a reclaimed claim
+  incomplete to keep its evidence (`#165`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
