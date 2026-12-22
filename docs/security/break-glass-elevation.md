@@ -75,8 +75,10 @@ carries no `metadata.elevation` attribution; re-grant the user to restore attrib
   minutes in `JobManagerSettings` (not an OSGi setting). Requests are clamped to 5–120 minutes, not
   rejected.
 - `elevationTicketPattern` (optional regex, for example `^(INC|CHG)-[0-9]+$`); empty disables the
-  check. A non-matching ticket is `400 TICKET_INVALID` before the elevation record is written. An
-  invalid regex fails closed (matches nothing). `/meta` reports the effective pattern as
+  check. A non-matching ticket is `400 TICKET_INVALID` before the elevation record is written; the
+  server uses Java's full-string `Matcher.matches()` semantics and the console dialog anchors the
+  configured pattern the same way. An invalid regex fails closed (matches nothing). `/meta` reports
+  the effective pattern as
   `elevation.ticketPattern`; the server remains authoritative.
 - `requireReason` / `minReasonLength` apply to a grant request, as to other operator writes.
 - A publish-tier instance (`topology.tier: publish`) is tier-read-only: the console does not offer

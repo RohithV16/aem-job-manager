@@ -11,7 +11,9 @@ export function ticketMatches(pattern: string | null | undefined, ticket: string
     return true;
   }
   try {
-    return new RegExp(pattern).test(ticket);
+    // Java's Matcher.matches() is a full-string match; JS RegExp.test is not. Anchor the
+    // configured pattern (grouped, so a top-level alternation cannot escape the anchors).
+    return new RegExp(`^(?:${pattern})$`).test(ticket);
   } catch {
     // An unparsable pattern is a configuration problem, not an operator error: never block on it.
     return true;

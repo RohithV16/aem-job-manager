@@ -102,6 +102,12 @@
   `publish !== true`), so the console no longer offers a break-glass button on a tier-read-only
   publish instance (`#158`).
 
+### Fixed — elevation dialog ticket check is a full-string match
+
+- `ticketMatches` now wraps the configured pattern in `^(?:…)$`, matching the server's Java
+  `Matcher.matches()` semantics so an unanchored pattern cannot accept a ticket with extra prefix or
+  suffix text in the dialog (`#162`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
