@@ -312,7 +312,8 @@ diverge.
 
 A team's triage views are curated by administrators; `/conf/aem-job-manager/views` stores them and
 **every console member** sees and applies the built-ins + shared views from the topbar **Views**
-dropdown beside Preferences (available on every tab) and from the command palette. A link carries only the job id
+dropdown beside Preferences (available on every tab) and from the command palette; running a view
+command from the palette also switches the shell to the Jobs tab so the applied view is visible. A link carries only the job id
 (`?job=<id>`, percent-encoded so `+` survives; `/` stays readable because Sling job ids are date
 paths), so a shared screen means the same rows and a shared link means exactly one job.
 `serializeRoute` rewrites only console-owned parameters, so `?mock=1` survives.

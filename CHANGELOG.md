@@ -183,6 +183,11 @@
   like `all`, so site-scoped queries still reach platform or unmapped topics owned by that site when
   any custom topics are configured (`#156`).
 
+### Fixed — command palette view commands switch to Jobs
+
+- Running a `View · …` command from the command palette now calls `changeTab('jobs')` after applying
+  the view, so the view is visible instead of the shell staying on Audit/About/Admin/Trigger (`#209`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

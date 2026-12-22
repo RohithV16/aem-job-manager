@@ -998,6 +998,19 @@ describe('the command palette’s commands', () => {
     expect(await within(dialog).findByRole('option', { name: /View · Fresh look/ })).toBeInTheDocument();
   });
 
+  it('switches to Jobs when a view command runs from another tab', async () => {
+    renderShell();
+    await jobsReady();
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
+
+    const dialog = await openPalette();
+    await runPaletteEntry(dialog, /View · Needs triage/);
+
+    await screen.findByRole('heading', { name: 'Jobs' });
+    expect(window.localStorage.getItem('aem.jobmanager.view')).toContain('needs-triage');
+  });
+
   it('keeps the built-in views and says so when the shared store is unreachable', async () => {
     vi.mocked(listSharedViews).mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'The views store is down.'));
     renderShell();

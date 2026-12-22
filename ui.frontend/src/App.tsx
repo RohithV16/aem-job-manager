@@ -363,7 +363,10 @@ export default function App() {
         keywords: `view ${view.id}`,
         group: 'Views',
         kind: 'command',
-        run: () => applyView(applyViewFilters(view, filters), view.id),
+        run: () => {
+          applyView(applyViewFilters(view, filters), view.id);
+          changeTab('jobs');
+        },
       });
     });
     TABS.filter((next) => isAdmin || (next !== 'audit' && next !== 'admin')).forEach((next) => {
@@ -414,7 +417,7 @@ export default function App() {
       },
     });
     return commands;
-  }, [applyView, filters, isAdmin, metaQuery.data, notify, setTab, theme, toggleTheme, views]);
+  }, [applyView, changeTab, filters, isAdmin, metaQuery.data, notify, setTab, theme, toggleTheme, views]);
 
   const registerJobs = useCallback((jobs: Job[]) => {
     loadedJobs.current = jobs;
