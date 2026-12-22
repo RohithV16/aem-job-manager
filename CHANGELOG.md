@@ -257,6 +257,11 @@
   from those capabilities instead of hardcoding every admin flag true, and `applyVariantPolicy`
   strips `REMOVE` and marks it `ROLE_TOO_LOW` when a job list is built for an operator (`#216`).
 
+### Fixed — trigger page no longer claims omitted parameters are removable
+
+- The omitted-template notice now says cap-omitted parameters are carried over unchanged and cannot
+  be edited or removed here, matching the UI which renders no row/control for them (`#198`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

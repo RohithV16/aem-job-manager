@@ -136,6 +136,9 @@ describe('the Trigger job page (#13)', () => {
     expect(await screen.findByText(/Template: job-tpl-1234567890abcdef/)).toBeInTheDocument();
     expect(notify).toHaveBeenCalledWith('success', 'Template loaded', '4 parameters from job-tpl-1234567890abcdef.');
     expect(screen.getByText(/Some template parameters were omitted/)).toBeInTheDocument();
+    expect(screen.getByText(/Some template parameters were omitted/)).not.toHaveTextContent(
+      /removed by name/,
+    );
     expect(topicSelect().value).toBe('com/acme/import');
     // Rows: text, number, boolean and redacted template value.
     expect(screen.getByLabelText('Parameter value demo')).toHaveValue('real');

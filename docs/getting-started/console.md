@@ -281,7 +281,9 @@ schedules future work.
   template rows. A newly added blank row does not emit a validation alert until you edit or leave
   its fields, while submit stays disabled until required values are present. Redacted and
   size-truncated template values are display-only placeholders; their real server-side values stay
-  in the template unless you replace or remove them, so secrets never need to be shown.
+  in the template unless you replace or remove them, so secrets never need to be shown. Template
+  keys omitted entirely from the display by the size cap are carried over unchanged and cannot be
+  edited or removed from this page.
   Platform-owned keys (`event.job.*`, `slingevent:`, `sling:`, `jcr:`, `rep:`, `ajm:requeued*`,
   `ajm:rootJobId`) cannot be set. Only edited/added rows travel as overrides; untouched template
   rows keep their raw server values and removed rows are sent in `removeKeys`.
