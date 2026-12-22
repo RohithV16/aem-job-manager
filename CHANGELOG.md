@@ -321,7 +321,7 @@
   path repoinit actually grants, instead of the `/conf/aem-job-manager` root that `everyone` is
   denied; the diagnostics `serviceUser` check no longer reports a permanent false FAIL.
 
-### Removed — global elevation switch (`allowElevation`)
+### Fixed — About copy no longer calls removed legacy groups role defaults\n\n- The About **Your access** panel now says roles come from the configured `viewerGroups`,\n  `operatorGroups` and `adminGroups`, that the add-on creates no groups by default, and that the\n  built-in `admin` user is always an administrator, instead of claiming the removed\n  `aem-job-manager-*` groups are defaults (`#102`).\n\n### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
   eligibility is group-driven: any resolved administrator (`admin` or a member of a configured

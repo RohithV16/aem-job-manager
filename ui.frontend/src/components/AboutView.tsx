@@ -352,8 +352,9 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
             <div><dt>Read-only mode</dt><dd>{yesNo(meta.readOnlyMode)}</dd></div>
           </dl>
           <p className="ajm-muted">
-            Roles come from group membership (<code>aem-job-manager-viewers</code>,{' '}
-            <code>aem-job-manager-operators</code>, <code>aem-job-manager-admins</code> by default). The Admin
+            Roles come from the groups configured in <code>viewerGroups</code>,{' '}
+            <code>operatorGroups</code> and <code>adminGroups</code>. The add-on creates no groups by
+            default, and the built-in <code>admin</code> user is always an administrator. The Admin
             page lists every action this identity may take and the instance&apos;s elevation policy.
           </p>
         </section>

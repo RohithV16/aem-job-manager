@@ -369,8 +369,10 @@ Use the **System** section in the left rail to switch between **Audit**, **About
   `/api/health.model.json`, with a fix line on failures), console health rows, the queue board with
   SLO state, depth, p95/oldest wait, completion rate, drain ETA and stalled detail, a queue CSV
   link, the administrator-only **Diagnostics** report (results and errors announced), and the
-  **Query limits**, **Edge protection** and **API surface** panels. See
-  [Operations](../operations/operations.md).
+  **Query limits**, **Edge protection** and **API surface** panels. The access summary names the
+  configured `viewerGroups` / `operatorGroups` / `adminGroups` keys and states that no groups are
+  created by default (the built-in `admin` user is always an administrator); legacy
+  `aem-job-manager-*` groups are not role defaults. See [Operations](../operations/operations.md).
 - **Admin** (administrator / `canViewAudit`): instance facts (instance id, version, profile, tier,
   run modes, environment), **Your access** (identity, role, writes, per-action capabilities with
   screen-reader labels, topic scope, audit and elevation statement), the **Notifications** status

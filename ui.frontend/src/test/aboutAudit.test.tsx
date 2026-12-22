@@ -168,6 +168,18 @@ function renderAudit(metaProp: Meta = meta(), onOpenJob?: (id: string) => void) 
 }
 
 describe('About: read-only mode wording', () => {
+  it('names the configured role keys instead of legacy default groups', () => {
+    renderAbout();
+    const copy = screen.getByText(/Roles come from the groups configured in/).textContent ?? '';
+    expect(copy).toContain('viewerGroups');
+    expect(copy).toContain('operatorGroups');
+    expect(copy).toContain('adminGroups');
+    expect(copy).toContain('creates no groups by default');
+    expect(document.body).not.toHaveTextContent('aem-job-manager-viewers');
+    expect(document.body).not.toHaveTextContent('aem-job-manager-operators');
+    expect(document.body).not.toHaveTextContent('aem-job-manager-admins');
+  });
+
   it('renders Read-only mode true as Yes/No rather than Allowed/Not allowed', () => {
     const { unmount } = renderAbout(meta({ readOnlyMode: true }));
     let row = screen.getByText('Read-only mode').closest('div');
