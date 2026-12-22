@@ -55,7 +55,7 @@ function variantCapabilities() {
   }
   if (role === 'operator') {
     return {
-      role, canView: true, canStop: true, canRetry: true, canRemove: true, canRequeue: true,
+      role, canView: true, canStop: true, canRetry: true, canRemove: false, canRequeue: true,
       canViewAudit: false, readOnlyMode: false, writable: true,
     };
   }
@@ -183,6 +183,7 @@ const jobs: Job[] = [
 ];
 
 export async function mockMeta(): Promise<Meta> {
+  const capabilities = variantCapabilities();
   return {
     title: 'Jobs',
     version: '1.0.0-mock',
@@ -190,15 +191,19 @@ export async function mockMeta(): Promise<Meta> {
     generatedAt: new Date().toISOString(),
     csrfTokenUrl: '/libs/granite/csrf/token.json',
     user: variantUser(),
-    capabilities: variantCapabilities(),
+    capabilities,
     topics,
     defaults: { scope: 'custom', limit: 100 },
     limits: {
       maxLimit: 500, maxExportRows: 5000,
       minReasonLength: 3, auditRetentionDays: 90,
     },
-    features: { stop: true, retry: true, remove: true, requeue: true, audit: true, quarantine: true },
-    readOnlyMode: variantCapabilities().readOnlyMode,
+    features: {
+      stop: capabilities.canStop, retry: capabilities.canRetry,
+      remove: capabilities.canRemove, requeue: capabilities.canRequeue,
+      audit: capabilities.canViewAudit, quarantine: capabilities.role === 'admin',
+    },
+    readOnlyMode: capabilities.readOnlyMode,
     elevation: { maxMinutes: 120, active: elevationGranted,
       userId: elevationGranted ? variantUser().id : null,
       reason: null, ticket: null,
@@ -286,12 +291,22 @@ function countsOf(subset: Job[]): Summary {
  * would offer writes the server would refuse.
  */
 function applyVariantPolicy(job: Job): Job {
-  if (variantCapabilities().writable) return job;
-  return {
-    ...job,
-    allowedActions: [],
-    blockedReasons: { STOP: 'READ_ONLY', RETRY: 'READ_ONLY', REQUEUE: 'READ_ONLY', REMOVE: 'READ_ONLY' },
-  };
+  const capabilities = variantCapabilities();
+  if (!capabilities.writable) {
+    return {
+      ...job,
+      allowedActions: [],
+      blockedReasons: { STOP: 'READ_ONLY', RETRY: 'READ_ONLY', REQUEUE: 'READ_ONLY', REMOVE: 'READ_ONLY' },
+    };
+  }
+  if (capabilities.role !== 'admin') {
+    return {
+      ...job,
+      allowedActions: job.allowedActions.filter((action) => action !== 'REMOVE'),
+      blockedReasons: { ...job.blockedReasons, REMOVE: 'ROLE_TOO_LOW' },
+    };
+  }
+  return job;
 }
 
 export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {

@@ -251,6 +251,12 @@
 - `ElevationServlet`'s relay notification now derives the granted minutes from the returned
   state's `grantedAt`/`expiresAt` instead of echoing the unclamped requested `minutes` (`#189`).
 
+### Fixed — mock fixtures no longer grant admin capabilities to other roles
+
+- `variantCapabilities()` now gives `operator` `canRemove: false`, `mockMeta` derives `features`
+  from those capabilities instead of hardcoding every admin flag true, and `applyVariantPolicy`
+  strips `REMOVE` and marks it `ROLE_TOO_LOW` when a job list is built for an operator (`#216`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
