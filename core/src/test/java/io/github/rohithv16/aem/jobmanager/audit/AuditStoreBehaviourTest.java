@@ -208,6 +208,23 @@ class AuditStoreBehaviourTest {
     }
 
     @Test
+    void lastActivityCountsBothTheAuthenticatedAndEffectiveUserOfAnImpersonatedRow() {
+        long created = System.currentTimeMillis();
+        service.append(new AuditEvent("STOP", "support as bob", "admin", null, null, "OK", "one",
+                null, null, 0, Map.of("authenticatedAs", "support", "effectiveUser", "bob"),
+                created));
+
+        Map<String, Long> activity = service.lastActivity(
+                Set.of("support", "bob", "alice"), 7);
+
+        assertEquals(created, activity.get("support"),
+                "the impersonator's own activity is still attributed");
+        assertEquals(created, activity.get("bob"),
+                "the effective user's activity must be found");
+        assertFalse(activity.containsKey("alice"));
+    }
+
+    @Test
     void purgeDeletesEveryBucketOlderThanTheCutoffAndKeepsTheRest() {
         createDay(LocalDate.now().minusDays(40), 2);
         createDay(LocalDate.now().minusDays(41), 1);

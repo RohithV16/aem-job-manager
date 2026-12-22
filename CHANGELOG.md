@@ -44,6 +44,12 @@
   returning false, and `DELETE …/api/elevation` maps that to `503 ELEVATION_UNAVAILABLE` rather than
   reporting `changed: false` (`#124`).
 
+### Fixed — lastActivity matches impersonated effectiveUser
+
+- `AuditServiceImpl.lastActivity` now matches the top-level `effectiveUser` column as well as
+  `actor` / `authenticatedAs`, so the access attestation finds activity by the impersonated user
+  (`#164`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

@@ -484,16 +484,19 @@ public class AuditServiceImpl implements AuditService {
         java.util.Date created = values.get(KEY_CREATED, java.util.Date.class);
         String actor = values.get(KEY_ACTOR, "");
         String authenticatedAs = values.get(KEY_AUTHENTICATED_AS, "");
+        String effectiveUser = values.get(KEY_EFFECTIVE_USER, "");
         long millis = created == null ? 0L : created.getTime();
         for (String user : userIds) {
-            if (matchesUser(user, actor, authenticatedAs)) {
+            if (matchesUser(user, actor, authenticatedAs, effectiveUser)) {
                 found.merge(user, millis, Math::max);
             }
         }
     }
 
-    private static boolean matchesUser(String user, String actor, String authenticatedAs) {
+    private static boolean matchesUser(String user, String actor, String authenticatedAs,
+                                       String effectiveUser) {
         return user != null && (user.equals(actor) || user.equals(authenticatedAs)
+                || user.equals(effectiveUser)
                 || (actor != null && actor.startsWith(user + " as ")));
     }
 

@@ -125,7 +125,8 @@ repoinit; remove them manually if desired (see [operations.md](../operations/ope
 
 `lastActivity(userIds, maxDays)` clamps `maxDays` to 1–90 and reads at most that many day buckets,
 newest first, answering "when did this user last touch the console" without scanning the whole
-tree.
+tree. A row counts for its `actor` (including the impersonator prefix), `authenticatedAs` and
+`effectiveUser`, so both principals of an impersonated row are attributed.
 
 ## Failure semantics
 
