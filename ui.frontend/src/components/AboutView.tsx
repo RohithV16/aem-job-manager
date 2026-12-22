@@ -1,7 +1,7 @@
 import { AlertTriangle, BookOpen, ExternalLink, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { resolveApiBase } from '../api/client';
-import type { Health, Meta, QueueBoard } from '../api/types';
+import type { Diagnostics, Health, Meta, QueueBoard } from '../api/types';
 import { useDiagnostics, useHealth, useQueue } from '../hooks';
 import { environmentBanner, isMutable, linkEnabled, linkHref, linkReason, probeUnknown, profileLabel, readinessTone } from '../lib/topology';
 import { formatDrainEta, formatDuration, formatRate, formatRatio, healthTone, sloLabel } from '../lib/observability';
@@ -24,6 +24,12 @@ function diagnosticsButtonLabel(isFetching: boolean, hasData: boolean): string {
   if (isFetching) return 'Running…';
   if (hasData) return 'Run again';
   return 'Run diagnostics';
+}
+
+function auditProbeResidue(probe: Diagnostics['audit']['probe']): string {
+  if (probe.residue === true) return 'residue left behind';
+  if (probe.residue === false) return 'no residue';
+  return 'read-only probe, nothing written';
 }
 
 function serviceUserLabel(serviceUser: {
@@ -209,7 +215,7 @@ function DiagnosticsSection({
           </ul>
           <dl className="ajm-kv">
             <div><dt>Service user</dt><dd className="ajm-mono">{serviceUserLabel(diagnostics.data.serviceUser)}</dd></div>
-            <div><dt>Audit probe</dt><dd>{diagnostics.data.audit.probe.status} · residue {String(diagnostics.data.audit.probe.residue)}</dd></div>
+            <div><dt>Audit probe</dt><dd>{diagnostics.data.audit.probe.status} · {auditProbeResidue(diagnostics.data.audit.probe)}</dd></div>
             <div><dt>Topic catalog</dt><dd>{diagnostics.data.topics.catalogSize}</dd></div>
             <div><dt>Emitted config keys</dt><dd className="ajm-mono">{diagnostics.data.settingsKeys.join(', ')}</dd></div>
           </dl>

@@ -935,7 +935,8 @@ Administrator only (`403 FORBIDDEN` for every other role). Returns `generatedAt`
 - `audit.probe` — a permission probe identical to the readiness doctor's: `ADD_NODE` on a child
   under `/var/aem-job-manager/audit` plus `SET_PROPERTY` on the root via `session.hasPermission`.
   It writes nothing, so it reports `residue: null` (and `sandboxed: false`) instead of claiming a
-  transient commit proved writability. `method` names the check.
+  transient commit proved writability. `method` names the check. The About diagnostics panel
+  renders a null residue as `read-only probe, nothing written` rather than printing `null`.
 - `sinks[]` — per-sink health and last error (no secrets).
 - `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. Slack
   and Teams webhook URLs and notification recipient addresses are never emitted; the health rows

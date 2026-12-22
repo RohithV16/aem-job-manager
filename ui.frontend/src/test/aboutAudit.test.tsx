@@ -249,7 +249,8 @@ describe('About: a fully reported instance', () => {
     expect(mapping.closest('li')).toHaveTextContent('Fix: Map a subservice.');
     expect(screen.getByText(/unresolved \(0\/1 subservices resolved: aem-job-manager\)/)).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('undefined');
-    expect(screen.getByText(/PASS · residue null/)).toBeInTheDocument();
+    expect(screen.getByText(/PASS · read-only probe, nothing written/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('residue null');
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('groups.viewers, groups.admins')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();

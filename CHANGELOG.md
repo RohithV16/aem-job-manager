@@ -311,7 +311,7 @@
   `subservice` fields and printing `unresolved (undefined)`; the frontend `Diagnostics` type matches
   the server shape (`#104`).
 
-### Fixed — queue health no longer queries wildcard topics literally\n\n- `QueueHealthServiceImpl` recognises Sling wildcard queue topics (`*`, trailing `*` such as\n  `com/acme/*`, and trailing `.` package matchers) and samples them through the bounded all-topics\n  query filtered by queue name, instead of passing the pattern to `JobManager.findJobs` as an exact\n  topic name and reporting `NO_DATA` (`#201`).\n\n### Removed — global elevation switch (`allowElevation`)
+### Fixed — queue health no longer queries wildcard topics literally\n\n- `QueueHealthServiceImpl` recognises Sling wildcard queue topics (`*`, trailing `*` such as\n  `com/acme/*`, and trailing `.` package matchers) and samples them through the bounded all-topics\n  query filtered by queue name, instead of passing the pattern to `JobManager.findJobs` as an exact\n  topic name and reporting `NO_DATA` (`#201`).\n\n### Fixed — About diagnostics no longer prints `residue null`\n\n- The About diagnostics audit-probe summary renders `no residue`, `residue left behind`, or\n  `read-only probe, nothing written` for the null read-only probe instead of `PASS · residue null`\n  (`#227`).\n\n### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation
   eligibility is group-driven: any resolved administrator (`admin` or a member of a configured
