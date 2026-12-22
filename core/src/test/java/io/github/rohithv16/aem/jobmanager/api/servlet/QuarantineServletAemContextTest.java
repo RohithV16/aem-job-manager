@@ -351,7 +351,7 @@ class QuarantineServletAemContextTest {
 
     @Test
     void redactionClearsTheFreeTextAndReportsBeforeAndAfterWithoutTheValues() throws Exception {
-        when(quarantine.read(anyString()))
+        when(quarantine.readForRedaction(anyString()))
                 .thenReturn(quarantineRecord("boom: secret /content/dam/a.jpg", "stack trace", "log tail"))
                 .thenReturn(quarantineRecord(null, null, null));
         when(quarantine.redact(anyString(), anyString(), anyString())).thenReturn(
@@ -406,6 +406,8 @@ class QuarantineServletAemContextTest {
 
     @Test
     void aRedactionThatCannotBeAuditedIsNotExecuted() throws Exception {
+        when(quarantine.readForRedaction(anyString()))
+                .thenReturn(quarantineRecord("boom", "stack", "tail"));
         when(console.audit(any())).thenReturn(false);
 
         MockSlingHttpServletResponse response = post(
@@ -418,7 +420,8 @@ class QuarantineServletAemContextTest {
 
     @Test
     void aRecordWithNoMessageAndNoStackRedactsWithoutInventingLengths() throws Exception {
-        when(quarantine.read(anyString())).thenReturn(quarantineRecord(null, null, null));
+        when(quarantine.readForRedaction(anyString()))
+                .thenReturn(quarantineRecord(null, null, null));
         when(quarantine.redact(anyString(), anyString(), anyString())).thenReturn(
                 new JobDtos.RedactionResult(VALID_ID, "admin", "gdpr", List.of(), true, false, "n/a",
                         "Redaction cannot be undone.", "2026-12-12T00:00:00Z"));
