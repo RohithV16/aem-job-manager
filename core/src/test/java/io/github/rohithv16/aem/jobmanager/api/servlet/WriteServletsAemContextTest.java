@@ -59,6 +59,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -647,6 +648,74 @@ class WriteServletsAemContextTest {
 
         assertEquals(503, response.getStatus());
         assertEquals("ELEVATION_UNAVAILABLE", errorCode(response));
+        org.mockito.ArgumentCaptor<AuditEvent> events =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).audit(events.capture());
+        assertEquals(List.of("INTENT", "ERROR"), events.getAllValues().stream()
+                .map(AuditEvent::outcome).toList());
+        assertEquals("ELEVATION_UNAVAILABLE",
+                events.getAllValues().get(1).metadata().get("errorCode"));
+    }
+
+    @Test
+    void aQuarantineRedriveFailureClosesItsIntentRow() throws Exception {
+        when(quarantine.redrive(anyString(), any()))
+                .thenThrow(new IllegalStateException("store down"));
+        QuarantineServlet servlet = inject(new QuarantineServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"id\":\"abcdef012345/instance_1\",\"reason\":\"fixed upstream\"}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(500, response.getStatus());
+        org.mockito.ArgumentCaptor<AuditEvent> events =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).audit(events.capture());
+        assertEquals("REDRIVE", events.getAllValues().get(0).action());
+        assertEquals(List.of("INTENT", "ERROR"), events.getAllValues().stream()
+                .map(AuditEvent::outcome).toList());
+        assertEquals("IllegalStateException",
+                events.getAllValues().get(1).metadata().get("errorCode"));
+    }
+
+    @Test
+    void aQuarantineRedactFailureClosesItsIntentRow() throws Exception {
+        when(quarantine.redact(anyString(), any(), any()))
+                .thenThrow(new IllegalStateException("store down"));
+        QuarantineServlet servlet = inject(new QuarantineServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"id\":\"abcdef012345/instance_1\",\"action\":\"redact\",\"reason\":\"PII\"}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(500, response.getStatus());
+        org.mockito.ArgumentCaptor<AuditEvent> events =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).audit(events.capture());
+        assertEquals("REDACT", events.getAllValues().get(0).action());
+        assertEquals(List.of("INTENT", "ERROR"), events.getAllValues().stream()
+                .map(AuditEvent::outcome).toList());
+        assertEquals("IllegalStateException",
+                events.getAllValues().get(1).metadata().get("errorCode"));
+    }
+
+    @Test
+    void aFailedElevationGrantClosesItsIntentRow() throws Exception {
+        when(elevation.grant(any(), any(), any(), any(Integer.class).intValue()))
+                .thenThrow(new IllegalStateException("no resolver"));
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\"}", Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        org.mockito.ArgumentCaptor<AuditEvent> events =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).audit(events.capture());
+        assertEquals(List.of("INTENT", "ERROR"), events.getAllValues().stream()
+                .map(AuditEvent::outcome).toList());
+        assertEquals("ELEVATION_UNAVAILABLE",
+                events.getAllValues().get(1).metadata().get("errorCode"));
     }
 
     @Test

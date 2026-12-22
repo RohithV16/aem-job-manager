@@ -50,6 +50,12 @@
   `actor` / `authenticatedAs`, so the access attestation finds activity by the impersonated user
   (`#164`).
 
+### Fixed — write servlets close INTENT rows on failure
+
+- Quarantine redrive/redact, shared-view save/delete, elevation grant/revoke and trigger failures
+  now write a terminal `ERROR` audit row (with `metadata.errorCode` when available) after the
+  `INTENT` row, so post-INTENT exceptions no longer leave dangling intents (`#166`).
+
 ### Removed — global elevation switch (`allowElevation`)
 
 - Removed the `allowElevation` OSGi setting and the `403 ELEVATION_DISABLED` refusal. Elevation

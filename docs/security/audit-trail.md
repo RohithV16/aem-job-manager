@@ -32,6 +32,8 @@ flowchart LR
 ## What is recorded
 
 A write that proceeds records an `INTENT` row before it mutates anything and an outcome row after;
+if the write fails after its `INTENT` (a service refusal or an unexpected error), the servlet closes
+the row with an `ERROR` outcome carrying `metadata.errorCode` instead of leaving a dangling `INTENT`;
 a job-level or redrive refusal can record only its outcome row. List and detail reads are recorded
 only when `auditReadOperations` is on (default off); quarantine reads (`QUARANTINE_READ`) are
 always audited, and job/audit CSV exports (`EXPORT`) are gated by `auditExports` (default on). An

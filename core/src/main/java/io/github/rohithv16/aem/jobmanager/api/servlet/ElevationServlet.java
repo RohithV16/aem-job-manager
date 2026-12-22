@@ -102,21 +102,29 @@ public class ElevationServlet extends ApiServlet {
             // A previous grant that already lapsed is still on record until the nightly sweep.
             // Audit that lapse before the new grant overwrites it, otherwise the EXPIRED row would
             // never be written. If the audit cannot be recorded, refuse to overwrite the record.
-            ElevationService.State lapsed = elevation.lapsedFor(actor);
-            if (lapsed != null) {
-                boolean lapseAudited = audit(new ApiSupport.AuditParameters(request, context,
-                        capabilities, ACTION_ELEVATION, lapsed.userId(), null, "EXPIRED",
-                        "Write mode elevation lapsed at " + lapsed.expiresAt() + ".", started,
-                        java.util.Map.of()));
-                if (!lapseAudited) {
-                    throw new ApiException(503, "AUDIT_UNAVAILABLE",
-                            "The lapse of the previous write mode elevation could not be recorded, "
-                                    + "so write mode was not re-enabled.");
+            ElevationService.State state;
+            try {
+                ElevationService.State lapsed = elevation.lapsedFor(actor);
+                if (lapsed != null) {
+                    boolean lapseAudited = audit(new ApiSupport.AuditParameters(request, context,
+                            capabilities, ACTION_ELEVATION, lapsed.userId(), null, "EXPIRED",
+                            "Write mode elevation lapsed at " + lapsed.expiresAt() + ".", started,
+                            java.util.Map.of()));
+                    if (!lapseAudited) {
+                        throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                                "The lapse of the previous write mode elevation could not be "
+                                        + "recorded, so write mode was not re-enabled.");
+                    }
                 }
+                // The grant is written for the caller only: elevation is per user, so this request
+                // can never lift the read-only switch for anybody else.
+                state = grant(actor, reason, ticket, minutes);
+            } catch (RuntimeException exception) {
+                auditFailure(request, context, capabilities, ACTION_ELEVATION, null, null,
+                        "Write mode elevation failed: " + exception.getMessage(), started, metadata,
+                        exception);
+                throw exception;
             }
-            // The grant is written for the caller only: elevation is per user, so this request
-            // can never lift the read-only switch for anybody else.
-            ElevationService.State state = grant(actor, reason, ticket, minutes);
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "OK",
                     "Write mode enabled for " + actor + " until " + state.expiresAt() + ".", started, metadata));
@@ -235,7 +243,15 @@ public class ElevationServlet extends ApiServlet {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so write mode was not disabled.");
             }
-            boolean revoked = revoke(target);
+            boolean revoked;
+            try {
+                revoked = revoke(target);
+            } catch (RuntimeException exception) {
+                auditFailure(request, context, capabilities, ACTION_ELEVATION, null, null,
+                        "Write mode disable failed: " + exception.getMessage(), started,
+                        java.util.Map.of(), exception);
+                throw exception;
+            }
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "OK",
                     revoked ? "Write mode disabled early for " + target + " by " + actor + "."

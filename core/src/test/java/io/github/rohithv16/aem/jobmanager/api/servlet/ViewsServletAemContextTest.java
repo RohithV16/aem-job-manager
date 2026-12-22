@@ -226,6 +226,37 @@ class ViewsServletAemContextTest {
     }
 
     @Test
+    void aSaveStoreFailureClosesItsIntentRow() throws Exception {
+        when(store.save(any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("store down"));
+
+        MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
+                saveBody("commerce-failures", "Commerce failures", "{}"), true);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("VIEW_STORE_UNAVAILABLE", errorCode(response));
+        List<AuditEvent> events = audits();
+        assertEquals(List.of("INTENT", "ERROR"), events.stream().map(AuditEvent::outcome).toList());
+        assertEquals("VIEW_STORE_UNAVAILABLE", events.get(1).metadata().get("errorCode"));
+    }
+
+    @Test
+    void aDeleteStoreFailureClosesItsIntentRow() throws Exception {
+        when(store.owner("commerce-failures")).thenReturn("alice");
+        when(store.delete("commerce-failures"))
+                .thenThrow(new IllegalStateException("store down"));
+
+        MockSlingHttpServletResponse response = invoke("DELETE", "alice",
+                Map.of("id", "commerce-failures"), null, true);
+
+        assertEquals(503, response.getStatus());
+        assertEquals("VIEW_STORE_UNAVAILABLE", errorCode(response));
+        List<AuditEvent> events = audits();
+        assertEquals(List.of("INTENT", "ERROR"), events.stream().map(AuditEvent::outcome).toList());
+        assertEquals("VIEW_DELETE", events.get(1).action());
+    }
+
+    @Test
     void aFilterPayloadPastTheCapIsRefusedBeforeTheStoreIsTouched() throws Exception {
         MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
                 saveBody("commerce-failures", "Commerce failures",

@@ -312,6 +312,12 @@ class TriggerJobServletAemContextTest {
 
         assertEquals(500, response.getStatus());
         assertEquals("INTERNAL_ERROR", errorCode(response));
+        ArgumentCaptor<AuditEvent> audits = ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).audit(audits.capture());
+        assertEquals("INTENT", audits.getAllValues().get(0).outcome());
+        assertEquals("ERROR", audits.getAllValues().get(1).outcome());
+        assertEquals("IllegalStateException",
+                audits.getAllValues().get(1).metadata().get("errorCode"));
     }
 
     @Test

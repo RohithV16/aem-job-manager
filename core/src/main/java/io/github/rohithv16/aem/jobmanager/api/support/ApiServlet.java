@@ -9,6 +9,7 @@ import org.apache.sling.api.servlets.SlingAllMethodsServlet;
 
 import javax.servlet.ServletException;
 import java.io.IOException;
+import java.util.Map;
 
 /**
  * Shared base for the resource-type-bound API servlets, covering writes and the non-JSON exports.
@@ -74,6 +75,28 @@ public abstract class ApiServlet extends SlingAllMethodsServlet {
 
     protected boolean audit(ApiSupport.AuditParameters parameters) {
         return ApiSupport.recordAudit(parameters);
+    }
+
+    /**
+     * Closes an already-written INTENT row when the operation fails after it. The failure is still
+     * rethrown by the caller; this only records its terminal ERROR outcome so the trail never has a
+     * dangling INTENT.
+     */
+    protected void auditFailure(SlingHttpServletRequest request, ConsoleContext context,
+                                JobDtos.Capabilities capabilities, String action, String jobId,
+                                String topic, String message, long started,
+                                Map<String, String> metadata, RuntimeException failure) {
+        Map<String, String> values = new java.util.LinkedHashMap<>();
+        if (metadata != null) {
+            values.putAll(metadata);
+        }
+        if (failure instanceof ApiException api) {
+            values.put("errorCode", api.code());
+        } else if (failure != null) {
+            values.put("errorCode", failure.getClass().getSimpleName());
+        }
+        audit(new ApiSupport.AuditParameters(request, context, capabilities, action, jobId, topic,
+                "ERROR", message, started, values));
     }
 
     protected String remoteIp(SlingHttpServletRequest request) {
