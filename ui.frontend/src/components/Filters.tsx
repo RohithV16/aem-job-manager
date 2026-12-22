@@ -51,6 +51,10 @@ export function FiltersBar({
   const toggleState = (state: StateFilter) => {
     set({ states: toggle(filters.states, state) });
   };
+  const toggleRawState = (state: StateFilter) => {
+    set({ rawStates: toggle(filters.rawStates, state) });
+  };
+  const stateFilterCount = filters.states.length + filters.rawStates.length;
 
   // The canonical serialisation omits every dimension at its default, so an empty query is the
   // one honest "nothing to reset" test. It covers hidden dimensions a hand-written condition missed.
@@ -166,10 +170,10 @@ export function FiltersBar({
                 clears; its click empties the state set and touches no other filter. */}
             <button
               type="button"
-              className={`ajm-chip ${filters.states.length === 0 ? 'ajm-chip--active' : ''}`}
-              aria-pressed={filters.states.length === 0}
+              className={`ajm-chip ${stateFilterCount === 0 ? 'ajm-chip--active' : ''}`}
+              aria-pressed={stateFilterCount === 0}
               aria-label="All states (clears the status filter)"
-              onClick={() => set({ states: [] })}
+              onClick={() => set({ states: [], rawStates: [] })}
             >
               All
             </button>
@@ -194,10 +198,10 @@ export function FiltersBar({
                 <button
                   key={state}
                   type="button"
-                  className={`ajm-chip ajm-chip--raw ${filters.states.includes(state) ? 'ajm-chip--active' : ''}`}
-                  aria-pressed={filters.states.includes(state)}
+                  className={`ajm-chip ajm-chip--raw ${filters.rawStates.includes(state) ? 'ajm-chip--active' : ''}`}
+                  aria-pressed={filters.rawStates.includes(state)}
                   aria-label={`Filter by the raw Sling state ${stateLabel(state)}`}
-                  onClick={() => toggleState(state)}
+                  onClick={() => toggleRawState(state)}
                 >
                   {stateLabel(state)}
                 </button>
@@ -209,9 +213,9 @@ export function FiltersBar({
           {/* The matching total is printed by the KPI strip and the table footer; repeating it here
               made three different "133"s on one screen. Only the state-filter count, which neither
               of those shows, stays. */}
-          {filters.states.length > 0 ? (
+          {stateFilterCount > 0 ? (
             <span>
-              {filters.states.length} state filter{filters.states.length === 1 ? '' : 's'} applied
+              {stateFilterCount} state filter{stateFilterCount === 1 ? '' : 's'} applied
             </span>
           ) : null}
           <button

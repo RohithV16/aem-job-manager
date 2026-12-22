@@ -25,7 +25,7 @@ public final class AuditRequest {
 
     public static AuditQuery parse(SlingHttpServletRequest request) {
         Integer requested = ApiParams.strictInt(request, "limit");
-        return parse(request, requested == null ? 500 : requested);
+        return parse(request, requested == null ? 500 : Math.min(requested, 5000));
     }
 
     /**

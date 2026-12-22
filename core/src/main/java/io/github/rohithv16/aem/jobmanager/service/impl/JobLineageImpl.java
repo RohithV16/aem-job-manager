@@ -27,8 +27,8 @@ import java.util.Map;
 public class JobLineageImpl implements JobLineage {
 
     private static final Logger LOG = LoggerFactory.getLogger(JobLineageImpl.class);
-    /** Bounded: the guard only has to find a clone that was made from this exact job. */
-    private static final int SCAN = 25;
+    /** Bounded scan per query type; hitting the cap without a match fails a write guard closed. */
+    private static final int SCAN = 200;
     /** Avoid repeating the six-type fallback on every detail poll for the same unchanged job. */
     private static final long CACHE_MS = 2_000L;
     private static final int CACHE_MAX = 128;
@@ -59,7 +59,7 @@ public class JobLineageImpl implements JobLineage {
                 && now - cached.at() < CACHE_MS) {
             return cached.cloneJob();
         }
-        Job resolved = resolveClone(job);
+        Job resolved = resolveClone(job, false);
         cache.put(job.getId(), new CachedClone(now, state, resolved));
         return resolved;
     }
@@ -69,13 +69,13 @@ public class JobLineageImpl implements JobLineage {
         if (job == null || job.getId() == null || job.getTopic() == null) {
             return null;
         }
-        Job resolved = resolveClone(job);
+        Job resolved = resolveClone(job, true);
         long state = job.getJobState() == null ? -1L : job.getJobState().ordinal();
         cache.put(job.getId(), new CachedClone(System.currentTimeMillis(), state, resolved));
         return resolved;
     }
 
-    private Job resolveClone(Job job) {
+    private Job resolveClone(Job job, boolean strict) {
         try {
             Job direct = jobManager.getJob(job.getTopic(),
                     Map.of(REQUEUED_FROM, job.getId()));
@@ -85,27 +85,38 @@ public class JobLineageImpl implements JobLineage {
         } catch (RuntimeException exception) {
             LOG.debug("getJob template lookup failed for {}", job.getId(), exception);
         }
+        boolean capped = false;
         for (JobManager.QueryType type : List.of(JobManager.QueryType.ALL,
                 JobManager.QueryType.SUCCEEDED, JobManager.QueryType.ERROR,
                 JobManager.QueryType.STOPPED, JobManager.QueryType.GIVEN_UP,
                 JobManager.QueryType.DROPPED)) {
-            Job match = scan(type, job);
-            if (match != null) {
-                return match;
+            ScanMatch match = scan(type, job);
+            if (match.job() != null) {
+                return match.job();
             }
+            capped |= match.capped();
+        }
+        if (strict && capped) {
+            // The scan window contained only unrelated jobs: an older clone may exist beyond it,
+            // so a write guard must refuse rather than create a second clone.
+            throw new LookupIncompleteException(job.getId());
         }
         return null;
     }
 
-    private Job scan(JobManager.QueryType type, Job job) {
+    private record ScanMatch(Job job, boolean capped) {
+    }
+
+    private ScanMatch scan(JobManager.QueryType type, Job job) {
         try {
             Collection<Job> candidates = jobManager.findJobs(type, job.getTopic(), SCAN,
                     (Map<String, Object>[]) null);
             if (candidates == null) {
-                return null;
+                return new ScanMatch(null, false);
             }
-            if (candidates.size() >= SCAN) {
-                LOG.warn("Clone lookup for {} stopped at the {}-job scan cap on {}; a clone older "
+            boolean capped = candidates.size() >= SCAN;
+            if (capped) {
+                LOG.warn("Clone lookup for {} reached the {}-job scan cap on {}; a clone older "
                         + "than the cap may not be found", job.getId(), SCAN, type);
             }
             for (Job candidate : candidates) {
@@ -113,12 +124,13 @@ public class JobLineageImpl implements JobLineage {
                     continue;
                 }
                 if (job.getId().equals(String.valueOf(candidate.getProperty(REQUEUED_FROM)))) {
-                    return candidate;
+                    return new ScanMatch(candidate, capped);
                 }
             }
+            return new ScanMatch(null, capped);
         } catch (RuntimeException exception) {
             LOG.debug("Clone scan failed for {} in {}", job.getId(), type, exception);
+            return new ScanMatch(null, false);
         }
-        return null;
     }
 }

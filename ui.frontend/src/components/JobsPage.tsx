@@ -453,6 +453,8 @@ function ParkedFailures({
 }: Readonly<{
   data: {
     records: readonly QuarantineRecord[];
+    total?: number;
+    truncated?: boolean;
     filteredOut?: number;
     canRedrive?: boolean;
   } | undefined;
@@ -471,6 +473,12 @@ function ParkedFailures({
             <p className="ajm-hint" data-parked-filtered-out={data?.filteredOut}>
               {data?.filteredOut} captured failure
               {data?.filteredOut === 1 ? ' is' : 's are'} on topics outside this console's scope and not listed here.
+            </p>
+          ) : null}
+          {(data?.truncated || (data?.total ?? 0) > (data?.records.length ?? 0)) ? (
+            <p className="ajm-hint" data-parked-truncated="true">
+              Showing {data?.records.length ?? 0} of {data?.total ?? data?.records.length ?? 0}{' '}
+              captured failures; the list is capped at 200 records.
             </p>
           ) : null}
         </div>
@@ -893,7 +901,7 @@ export const JobsPage = memo(function JobsPage({
    * guidance only appeared once a filter emptied a list that already had rows.
    */
   const empty = Boolean(data) && !feed.isLoading && !feed.error && jobs.length === 0;
-  const resetFilters = () => onFilters({ ...filters, states: [], topics: [], q: '', range: '7d' });
+  const resetFilters = () => onFilters({ ...defaultFilters });
 
   /** A filter change starts at page 1 again: page 3 of the old window means nothing in the new one. */
   useEffect(() => {
@@ -1155,6 +1163,12 @@ export const JobsPage = memo(function JobsPage({
   const exportHref = listCsvUrl({ ...exportParams, limit: meta.limits.maxExportRows });
   const exportAvailable = data?.pagination.available ?? 0;
   const exportDisabled = !data || exportAvailable === 0;
+  const exportJobsCsv = (href: string) => {
+    void downloadCsv(href, 'jobs.csv').catch((error: unknown) => {
+      notify('error', 'Export failed',
+        error instanceof Error ? error.message : 'The CSV could not be exported.');
+    });
+  };
 
   /** The confirm dialogs render with the detail page too: an action taken from the full
    *  page opens them, and they used to live only in the list branch. */
@@ -1195,7 +1209,7 @@ export const JobsPage = memo(function JobsPage({
       onCancelExport={() => setExportWarn(false)}
       onConfirmExport={() => {
         setExportWarn(false);
-        startCsvDownload(exportHref);
+        exportJobsCsv(exportHref);
       }}
     />
   );
@@ -1300,14 +1314,7 @@ export const JobsPage = memo(function JobsPage({
                         setExportWarn(true);
                         return;
                       }
-                      const url = listCsvUrl({
-                        ...jobQueryFor(filters, meta.limits.maxExportRows),
-                        limit: meta.limits.maxExportRows,
-                      });
-                      void Promise.resolve(downloadCsv(url, 'jobs.csv')).catch((error: unknown) => {
-                        notify('error', 'Export failed',
-                          error instanceof Error ? error.message : 'The CSV could not be exported.');
-                      });
+                      exportJobsCsv(exportHref);
                     }}
                   >
                     <Download size={14} aria-hidden="true" /> Export CSV
@@ -1430,16 +1437,6 @@ export const JobsPage = memo(function JobsPage({
     </>
   );
 });
-
-/** One download path for the filtered list: the in-page link and the over-cap confirm share it. */
-function startCsvDownload(href: string): void {
-  const link = document.createElement('a');
-  link.href = href;
-  link.download = '';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-}
 
 /* ── the list heading, its liveness line, and its empty state ────────────────
  *

@@ -136,7 +136,8 @@ and reschedules it. Each run:
 1. Reads the cursor from `/var/aem-job-manager/notify/success-cursor`; the first run without a
    cursor looks back 24 hours.
 2. Queries recent `SUCCEEDED` jobs with an adaptive limit (100 up to a 5,001-job probe), excludes
-   the digest's own Sling job topic, filters those finished after the cursor and up to the query
+   the digest's own Sling job topic and jobs on hidden topics or outside the configured
+   `topicPrefixes`/`topicMappings` scope, filters those finished after the cursor and up to the query
    start, and builds one batch. If more than 5,000 jobs succeeded since the cursor, the newest
    5,000 are reported, a warning logs that the oldest successes were omitted, and the cursor
    advances; use a more frequent cron to avoid hitting the ceiling.

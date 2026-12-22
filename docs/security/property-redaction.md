@@ -59,9 +59,12 @@ scrubbing of `key=value` fragments and `Bearer` tokens in free text uses lowerca
 | List JSON (`includeDetails=true`) | Same DTO — nothing to do separately |
 | Job list CSV export | Fixed columns only; no job property map is exported |
 | Quarantine capture | `QuarantineServiceImpl.snapshot(...)` calls `JobMapper.sanitizeTyped(...)` before the payload is written to `/var/aem-job-manager/quarantine` |
+| List search (`q`) | `JobQueryServiceImpl.matchesSearch(...)` redacts raw property values (including nested keys) before building the searchable text |
 
 The mapper is the only producer of the job property map, so a new JSON or UI surface that reads the
-DTO inherits redaction; re-reading `job.getPropertyNames()` directly would bypass it.
+DTO inherits redaction; re-reading `job.getPropertyNames()` directly would bypass it. Platform
+bookkeeping (`event.job.*`, `slingevent:`, `sling:`, `jcr:`, `rep:`) is dropped from the detail
+property map entirely.
 
 ## Nested values
 
@@ -81,7 +84,9 @@ scrubs `key=value` fragments and `Bearer <token>` pairs in place.
 ## Limits worth stating
 
 - `data` or `payload` is not matched by default; add `*payload*`/`*data*` if your application hides
-  secrets there, accepting that a generic name also hides debug content.
+  secrets there, accepting that a generic name also hides debug content. The quarantine snapshot's
+  32 KiB property budget accounts for the full serialized size of nested maps, collections and
+  arrays, not the display-truncated text.
 - Configured globs do not reach nested map keys; only the built-in floor does.
 - Quarantine **redrive** does not replay a redacted payload: if the stored record has
   `propertiesOmitted` or any property value containing `[REDACTED]`, the endpoint refuses with

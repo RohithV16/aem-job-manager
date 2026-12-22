@@ -26,8 +26,19 @@ public interface JobLineage {
     /**
      * Fresh lookup for write guards (requeue duplicate check): bypasses the display cache so a clone
      * created a moment ago cannot be missed.
+     *
+     * @throws LookupIncompleteException when the source topic has at least the scan cap's worth of
+     *         candidates and no clone matched, so the guard cannot prove that none exists
      */
     default Job cloneOfFresh(Job job) {
         return cloneOf(job);
+    }
+
+    /** The bounded scan could not prove whether a clone exists; a write guard must not guess. */
+    final class LookupIncompleteException extends RuntimeException {
+        public LookupIncompleteException(String jobId) {
+            super("The clone lookup for " + jobId + " reached the scan limit without a conclusive "
+                    + "answer.");
+        }
     }
 }

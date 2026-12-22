@@ -312,7 +312,8 @@ diverge.
 
 A team's triage views are curated by administrators; `/conf/aem-job-manager/views` stores them and
 **every console member** sees and applies the built-ins + shared views from the topbar **Views**
-dropdown beside Preferences (available on every tab) and from the command palette. A link carries only the job id
+dropdown beside Preferences (available on every tab) and from the command palette; running a view
+command from the palette also switches the shell to the Jobs tab so the applied view is visible. A link carries only the job id
 (`?job=<id>`, percent-encoded so `+` survives; `/` stays readable because Sling job ids are date
 paths), so a shared screen means the same rows and a shared link means exactly one job.
 `serializeRoute` rewrites only console-owned parameters, so `?mock=1` survives.
@@ -397,15 +398,16 @@ Trigger dashboard is the only way to start work from the console.
   Status filters live in the filter bar's chip row; the KPI strip is read-only context.
 - **Jobs CSV.** Export CSV in the jobs list header calls `…/api/list.csv` with the same filter
   query and is disabled when there are zero rows; over `limits.maxExportRows` it confirms with the
-  cap and the available count before downloading the server-truncated file. Both paths share one
-  download helper.
+  cap and the available count before downloading the server-truncated file. Both paths fetch through
+  `downloadCsv`, so HTTP/session/error responses are reported as an export failure notification.
 - **Audit.** job id links open `?job=`; request id has a copy control; exact Job id /
   Request id inputs and Today / Last 24 hours / Last 7 days / My actions presets (a segmented
   control) set the existing filters; the CSV URL carries the same params. Filters and rows show
   human labels and tone classes from `lib/auditVocabulary.ts` (`List jobs`, `Stop requested`,
   `Cancelled (other)`, `Vanished`, `Expired`, `Elevation`, ...) instead of raw API enums; the
   responsive filter grid keeps Limit with the other fields, the footer is a live status, and a
-  date hint explains local calendar dates vs display-zone timestamps.
+  date hint explains that dates filter UTC calendar days (matching the audit day buckets) while
+  timestamps render in the display time zone.
 - **Notifications.** the Admin Notifications card renders `meta.relay` (channels configured,
   switches, cron validity, per-instance counters and last outcome; optional when not reported →
   "not reported"); no URLs or recipients are ever shown.

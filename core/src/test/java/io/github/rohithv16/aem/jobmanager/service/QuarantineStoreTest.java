@@ -773,6 +773,22 @@ class QuarantineStoreTest {
     }
 
     @Test
+    void aRequestStoreFailureWhileClaimingARequestIdIs503() throws Exception {
+        stubCreateJob("com/acme/import", "job-2");
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        doThrow(new org.apache.sling.api.resource.PersistenceException("store down"))
+                .when(resolver).commit();
+
+        ApiException failure = assertThrows(ApiException.class,
+                () -> service.redrive(id, "admin", "req-store-down"));
+
+        assertEquals(503, failure.status());
+        assertEquals("REQUEST_STORE_UNAVAILABLE", failure.code());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
     void anActiveInProgressClaimRefusesWithoutCreatingAJob() {
         service.capture(failedJob("instance_1", "com/acme/import", "boom"));
         String id = recordId(records());
@@ -844,6 +860,20 @@ class QuarantineStoreTest {
 
         assertTrue(again.alreadyRedacted());
         assertFalse(again.clearedFields().isEmpty(), "the earlier fields are still reported");
+    }
+
+    @Test
+    void aHiddenTopicRecordCanBeReadForRedactionButNotByNormalRead() {
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String id = recordId(records());
+        when(catalog.isHidden("com/acme/import")).thenReturn(true);
+
+        assertEquals(404, assertThrows(ApiException.class, () -> service.read(id)).status());
+        assertEquals(id, service.readForRedaction(id).id());
+        JobDtos.RedactionResult result = service.redact(id, "admin", "PII");
+
+        assertTrue(result.clearedFields().contains("resultMessage"));
+        assertNull(service.readForRedaction(id).resultMessage());
     }
 
     @Test
@@ -1057,6 +1087,26 @@ class QuarantineStoreTest {
         assertEquals("REDRIVEN", first.outcome());
         assertEquals("job-2", second.jobId());
         verify(jobManager, times(1)).createJob("com/acme/import");
+    }
+
+    @Test
+    void requestIdsThatDifferOnlyByAnEscapedCharacterDoNotCollide() {
+        stubCreateJob("com/acme/import", "job-2");
+        service.capture(failedJob("instance_1", "com/acme/import", "boom"));
+        String firstId = recordId(records());
+        service.capture(failedJob("instance_2", "com/acme/import", "pow"));
+        String secondId = records().stream().filter(record -> "instance_2".equals(record.jobId()))
+                .findFirst().orElseThrow().id();
+
+        JobDtos.RedriveResponse space = service.redrive(firstId, "admin", "a b");
+        JobDtos.RedriveResponse literal = service.redrive(secondId, "admin", "a_20b");
+
+        assertEquals("REDRIVEN", space.outcome());
+        assertEquals("REDRIVEN", literal.outcome(),
+                "a literal underscore sequence must not alias an encoded character");
+        assertNotNull(resolver.getResource("/var/aem-job-manager/redrive-requests/a_0020b"));
+        assertNotNull(resolver.getResource("/var/aem-job-manager/redrive-requests/a__20b"));
+        verify(jobManager, times(2)).createJob("com/acme/import");
     }
 
     @Test

@@ -43,4 +43,12 @@ class ReadinessServicePrefixesTest {
                 Set.of("com/acme/x"));
         assertEquals("PASS", check.status());
     }
+
+    @Test
+    void topicMappingsMakeTheCustomScopeNonEmptyWithoutPrefixes() {
+        ReadinessService.Check check = ReadinessServiceImpl.prefixes(false, Set.of(),
+                Set.of("com/acme/import"), true);
+        assertEquals("PASS", check.status());
+        assertTrue(check.detail().contains("topicMappings"), check.detail());
+    }
 }

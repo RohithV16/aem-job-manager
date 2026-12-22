@@ -41,9 +41,7 @@ import java.util.concurrent.atomic.AtomicReference;
         "service.ranking=1000",
         "sling.filter.description=AEM Job Manager - request correlation and access log"
 })
-@SlingServletFilter(
-        scope = SlingServletFilterScope.REQUEST,
-        pattern = "/apps/aem-job-manager/content/dashboard/(jcr:content|_jcr_content)/api(/.*)?")
+@SlingServletFilter(scope = SlingServletFilterScope.REQUEST)
 public class RequestCorrelationFilter implements Filter {
 
     /** The endpoint resource tree under the console page. */

@@ -1,7 +1,7 @@
 import { AlertTriangle, BookOpen, ExternalLink, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { resolveApiBase } from '../api/client';
-import type { Health, Meta, QueueBoard } from '../api/types';
+import type { Diagnostics, Health, Meta, QueueBoard } from '../api/types';
 import { useDiagnostics, useHealth, useQueue } from '../hooks';
 import { environmentBanner, isMutable, linkEnabled, linkHref, linkReason, probeUnknown, profileLabel, readinessTone } from '../lib/topology';
 import { formatDrainEta, formatDuration, formatRate, formatRatio, healthTone, sloLabel } from '../lib/observability';
@@ -26,6 +26,30 @@ function diagnosticsButtonLabel(isFetching: boolean, hasData: boolean): string {
   return 'Run diagnostics';
 }
 
+function auditProbeResidue(probe: Diagnostics['audit']['probe']): string {
+  if (probe.residue === true) return 'residue left behind';
+  if (probe.residue === false) return 'no residue';
+  return 'read-only probe, nothing written';
+}
+
+function serviceUserLabel(serviceUser: {
+  allResolved?: boolean;
+  split?: Array<{ role: string; subservice: string; resolved?: boolean; user?: string | null; error?: string }>;
+} | undefined): string {
+  const split = serviceUser?.split ?? [];
+  if (split.length === 0) {
+    return serviceUser?.allResolved === false ? 'unresolved' : 'resolved';
+  }
+  const resolved = split.filter((row) => row.resolved && row.user);
+  if (resolved.length === split.length) {
+    const users = [...new Set(resolved.map((row) => row.user))].filter(Boolean).join(', ');
+    return `${users || 'resolved'} (${resolved.length}/${split.length} subservices resolved)`;
+  }
+  const missing = split.filter((row) => !row.resolved)
+    .map((row) => row.subservice || row.role || 'unknown subservice');
+  return `unresolved (${resolved.length}/${split.length} subservices resolved: ${missing.join(', ')})`;
+}
+
 function ReadinessSection({
   meta,
   report,
@@ -45,7 +69,7 @@ function ReadinessSection({
         </div>
         <div><dt>Deployment</dt><dd>{profileLabel(meta)} · tier {meta.topology?.tier ?? 'unknown'}</dd></div>
         <div><dt>Instance</dt><dd>{meta.topology?.detail ?? 'not reported'}</dd></div>
-        <div><dt>Environment</dt><dd className="ajm-mono">{meta.environment?.label || 'unconfigured'}</dd></div>
+        <div><dt>Environment</dt><dd className="ajm-mono">{environmentLabel(meta.environment)}</dd></div>
       </dl>
       {report ? (
         <ul className="ajm-api-list ajm-readiness">
@@ -190,8 +214,8 @@ function DiagnosticsSection({
             ))}
           </ul>
           <dl className="ajm-kv">
-            <div><dt>Service user</dt><dd className="ajm-mono">{diagnostics.data.serviceUser.resolvedUser ?? 'unresolved'} ({diagnostics.data.serviceUser.subservice})</dd></div>
-            <div><dt>Audit probe</dt><dd>{diagnostics.data.audit.probe.status} · residue {String(diagnostics.data.audit.probe.residue)}</dd></div>
+            <div><dt>Service user</dt><dd className="ajm-mono">{serviceUserLabel(diagnostics.data.serviceUser)}</dd></div>
+            <div><dt>Audit probe</dt><dd>{diagnostics.data.audit.probe.status} · {auditProbeResidue(diagnostics.data.audit.probe)}</dd></div>
             <div><dt>Topic catalog</dt><dd>{diagnostics.data.topics.catalogSize}</dd></div>
             <div><dt>Emitted config keys</dt><dd className="ajm-mono">{diagnostics.data.settingsKeys.join(', ')}</dd></div>
           </dl>
@@ -265,9 +289,16 @@ function ConfigurationSection({ meta }: Readonly<{ meta: Meta }>) {
   );
 }
 
-function environmentLabelSuffix(label: string | null | undefined): string {
-  if (label) return ` · ${label}`;
-  return '';
+function environmentLabel(environment: Meta['environment']): string {
+  const label = environment?.label?.trim();
+  if (!label) return 'unconfigured';
+  return environment?.unresolved ? 'unresolved' : label;
+}
+
+function environmentLabelSuffix(environment: Meta['environment']): string {
+  if (environment?.unresolved) return ' · environment unresolved';
+  const label = environment?.label?.trim();
+  return label ? ` · ${label}` : '';
 }
 
 export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
@@ -278,7 +309,7 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
   const [diagnosticsRequested, setDiagnosticsRequested] = useState(false);
   const diagnostics = useDiagnostics(diagnosticsRequested && meta.capabilities.role === 'admin');
   const banner = environmentBanner(meta);
-  const environmentSuffix = environmentLabelSuffix(meta.environment?.label);
+  const environmentSuffix = environmentLabelSuffix(meta.environment);
   return (
     <main className="ajm-main" id="ajm-main" tabIndex={-1}>
       <div className="ajm-page-heading">
@@ -321,8 +352,9 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
             <div><dt>Read-only mode</dt><dd>{yesNo(meta.readOnlyMode)}</dd></div>
           </dl>
           <p className="ajm-muted">
-            Roles come from group membership (<code>aem-job-manager-viewers</code>,{' '}
-            <code>aem-job-manager-operators</code>, <code>aem-job-manager-admins</code> by default). The Admin
+            Roles come from the groups configured in <code>viewerGroups</code>,{' '}
+            <code>operatorGroups</code> and <code>adminGroups</code>. The add-on creates no groups by
+            default, and the built-in <code>admin</code> user is always an administrator. The Admin
             page lists every action this identity may take and the instance&apos;s elevation policy.
           </p>
         </section>
@@ -390,5 +422,5 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
 }
 
 function yesNo(value: boolean): string {
-  return value ? 'Allowed' : 'Not allowed';
+  return value ? 'Yes' : 'No';
 }

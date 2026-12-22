@@ -149,11 +149,18 @@ interface HarnessProps {
   initialJobId?: string | null;
   meta?: Meta;
   autoRefresh?: number;
+  onNotify?: (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }
 
 const announcements: string[] = [];
 
-function Harness({ initialFilters = defaultFilters, initialJobId = null, meta: metaProp, autoRefresh = 0 }: HarnessProps) {
+function Harness({
+  initialFilters = defaultFilters,
+  initialJobId = null,
+  meta: metaProp,
+  autoRefresh = 0,
+  onNotify,
+}: HarnessProps) {
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [jobId, setJobId] = useState<string | null>(initialJobId);
   // The sidebar owns the segment now; the harness stands in for it. Scheduled is gone (#13).
@@ -177,7 +184,7 @@ function Harness({ initialFilters = defaultFilters, initialJobId = null, meta: m
         autoRefresh={autoRefresh}
         refreshSignal={0}
         onStatus={() => undefined}
-        notify={() => undefined}
+        notify={onNotify ?? (() => undefined)}
       />
       <output data-testid="filters">{JSON.stringify(filters)}</output>
       <output data-testid="job">{jobId ?? ''}</output>
@@ -337,15 +344,21 @@ describe('the list’s own controls', () => {
 
 
 
-  it('explains an empty window and offers to reset the filters', async () => {
+  it('explains an empty window and resets every filter dimension to the defaults', async () => {
     jobsMock.mockResolvedValue(listResponse({ jobs: [], summary: { ...summary, total: 0 } }));
-    renderPage();
-    const guidance = await screen.findByRole('heading', { name: 'No jobs in this window' });
-    const block = guidance.closest('.ajm-empty') as HTMLElement;
+    renderPage({
+      initialFilters: {
+        ...defaultFilters, states: ['FAILED'], rawStates: ['GIVEN_UP'], topics: ['com/acme/import'],
+        range: '7d', from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z',
+        site: 'site-a', owner: 'team-a', slaOnly: true, group: 'fingerprint', pageSize: 50,
+        sort: 'created', order: 'desc',
+      },
+    });
+    await waitFor(() => expect(document.querySelector('.ajm-table__empty .ajm-empty')).not.toBeNull());
+    const block = document.querySelector('.ajm-table__empty .ajm-empty') as HTMLElement;
 
     fireEvent.click(within(block).getByRole('button', { name: /Reset filters/ }));
-    expect(filters().range).toBe('7d');
-    expect(filters().states).toEqual([]);
+    expect(filters()).toEqual(defaultFilters);
   });
 
   it('paints the empty state inside the table slot, under the column header', async () => {
@@ -602,6 +615,18 @@ describe('the parked segment', () => {
     expect(await screen.findByRole('heading', { name: 'No parked failures' })).toBeInTheDocument();
   });
 
+  it('says when the parked list is capped instead of silently truncating', async () => {
+    vi.mocked(fetchQuarantine).mockResolvedValue({
+      records: [parked], total: 250, truncated: true, fingerprints: [],
+    } as never);
+    renderPage();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Parked' }));
+
+    const notice = await screen.findByText(/Showing 1 of 250 captured failures/);
+    expect(notice).toHaveAttribute('data-parked-truncated', 'true');
+  });
+
   it('redrives a parked failure, and shows one that was already redriven', async () => {
     vi.mocked(fetchQuarantine).mockResolvedValue({
       records: [parked, { ...parked, id: 'q-2', redriveJobId: 'job-77' } as QuarantineRecord],
@@ -776,14 +801,17 @@ describe('the CSV export and related-topic links (#2/#6a)', () => {
   });
 
   it('reports a failed CSV export without losing the list', async () => {
+    const notices: Array<{ tone: string; title: string; detail?: string }> = [];
     vi.mocked(downloadCsv).mockRejectedValueOnce(new Error('Not allowed'));
-    renderPage();
+    renderPage({ onNotify: (tone, title, detail) => notices.push({ tone, title, detail }) });
     await ready();
     const link = screen.getByRole('link', { name: /Export CSV/ });
     fireEvent.click(link);
     await waitFor(() => expect(downloadCsv).toHaveBeenCalledWith(
       expect.stringContaining('/api/list.csv?'), 'jobs.csv'));
-    await act(async () => undefined);
+    await waitFor(() => expect(notices).toContainEqual({
+      tone: 'error', title: 'Export failed', detail: 'Not allowed',
+    }));
     expect(link).toBeInTheDocument();
   });
 
@@ -803,16 +831,17 @@ describe('the CSV export and related-topic links (#2/#6a)', () => {
     expect(screen.getByRole('button', { name: /Export CSV/ })).toBeDisabled();
   });
 
-  it('warns before a truncated download and offers both numbers', async () => {
+  it('warns before a truncated download and sends the confirmed export through downloadCsv', async () => {
     jobsMock.mockResolvedValue(listResponse({
       pagination: {
         returned: 3, available: 5001, hasMore: false, cursorExpired: false, truncated: false,
         generatedAt: '2026-12-11T09:00:00Z',
       },
     }));
+    const notices: Array<{ tone: string; title: string; detail?: string }> = [];
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
     try {
-      renderPage();
+      renderPage({ onNotify: (tone, title, detail) => notices.push({ tone, title, detail }) });
       await ready();
       const link = screen.getByRole('link', { name: /Export CSV/ });
 
@@ -823,13 +852,28 @@ describe('the CSV export and related-topic links (#2/#6a)', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(clickSpy).not.toHaveBeenCalled();
+      expect(downloadCsv).not.toHaveBeenCalled();
 
-      // Confirming downloads the truncated CSV explicitly.
+      // Confirming downloads the truncated CSV through the same fetch-based helper so errors stay visible.
       fireEvent.click(link);
       const again = await screen.findByRole('dialog', { name: 'Export a partial list?' });
       fireEvent.click(within(again).getByRole('button', { name: 'Export first 5000' }));
-      await waitFor(() => expect(clickSpy).toHaveBeenCalled());
+      await waitFor(() => expect(downloadCsv).toHaveBeenCalledWith(
+        expect.stringContaining('/api/list.csv?'), 'jobs.csv'));
+      expect(vi.mocked(downloadCsv).mock.calls.at(-1)?.[0]).toContain('limit=5000');
+      expect(clickSpy).not.toHaveBeenCalled();
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+      // A rejected over-cap export (for example an expired session) is reported, not swallowed.
+      vi.mocked(downloadCsv).mockRejectedValueOnce(new Error(
+        'The export returned an unexpected response; your session may have expired.'));
+      fireEvent.click(link);
+      const failed = await screen.findByRole('dialog', { name: 'Export a partial list?' });
+      fireEvent.click(within(failed).getByRole('button', { name: 'Export first 5000' }));
+      await waitFor(() => expect(notices).toContainEqual({
+        tone: 'error', title: 'Export failed',
+        detail: 'The export returned an unexpected response; your session may have expired.',
+      }));
     } finally {
       clickSpy.mockRestore();
     }

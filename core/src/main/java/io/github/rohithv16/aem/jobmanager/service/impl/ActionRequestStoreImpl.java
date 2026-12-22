@@ -121,11 +121,16 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
                 java.util.Date created = properties.get(KEY_CREATED, java.util.Date.class);
                 boolean stale = created == null
                         || System.currentTimeMillis() - created.getTime() > STALE_CLAIM_MS;
-                // INCOMPLETE is reclaimable at once: it means the batch ran but its result was
-                // not stored, so the retry must skip the marked jobs rather than wait for a stale
-                // window or start over.
+                // INCOMPLETE is reclaimable at once only when an applied marker exists: it means
+                // the batch ran and its result was not stored, so the retry must skip the marked
+                // jobs rather than wait for a stale window or start over. INCOMPLETE with no
+                // applied marker means the marker write itself failed: which item ran is unknown,
+                // so the claim must never be reclaimed and the action must not run again.
+                boolean incomplete = STATUS_INCOMPLETE.equals(status);
+                boolean hasApplied = !readApplied(properties).isEmpty();
                 if (STATUS_COMPLETED.equals(status)
-                        || (!stale && !STATUS_INCOMPLETE.equals(status))) {
+                        || (incomplete && !hasApplied)
+                        || (!stale && !incomplete)) {
                     return false;
                 }
                 // Recover in place: keep the applied markers and restart the clock. A different
@@ -323,7 +328,10 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
     public int purgeOlderThan(long maxAgeMillis) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return 0;
+            // Fail loud so the nightly retention run records RETENTION / ERROR instead of
+            // mistaking an unavailable store for "nothing to remove".
+            LOG.warn("Unable to purge old action request records: the store resolver is unavailable");
+            throw new IllegalStateException("The action request store is unavailable.");
         }
         try {
             long cutoff = System.currentTimeMillis() - Math.max(60_000L, maxAgeMillis);
@@ -367,7 +375,7 @@ public class ActionRequestStoreImpl implements ActionRequestStore {
         } catch (Exception exception) {
             resolver.revert();
             LOG.warn("Unable to purge old action request records", exception);
-            return 0;
+            throw new IllegalStateException("Unable to purge old action request records.", exception);
         } finally {
             resolver.close();
         }

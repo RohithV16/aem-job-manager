@@ -151,7 +151,7 @@ class ActionRequestStoreImplTest {
     }
 
     @Test
-    void purgeOlderThanRevertsAndReportsNothingWhenADeleteFails() throws Exception {
+    void purgeOlderThanRevertsAndFailsLoudlyWhenADeleteFails() throws Exception {
         Resource base = mock(Resource.class);
         when(resolver.getResource(ActionRequestStore.BASE_PATH)).thenReturn(base);
         String expiredPath = ActionRequestStore.BASE_PATH + "/expired";
@@ -161,9 +161,22 @@ class ActionRequestStoreImplTest {
         when(resolver.getResource(expiredPath)).thenReturn(expired);
         doThrow(new PersistenceException("denied")).when(resolver).delete(expired);
 
-        assertEquals(0, store.purgeOlderThan(3_600_000L));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> store.purgeOlderThan(3_600_000L),
+                "a failed retention sweep must reach the caller as an error");
         verify(resolver).revert();
         verify(resolver, never()).commit();
+    }
+
+    @Test
+    void purgeOlderThanFailsLoudlyWhenTheResolverIsUnavailable() throws Exception {
+        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
+        when(factory.getServiceResourceResolver(any()))
+                .thenThrow(new org.apache.sling.api.resource.LoginException("no mapping"));
+        set(store, "resolverFactory", factory);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> store.purgeOlderThan(3_600_000L));
     }
 
     @Test

@@ -139,6 +139,9 @@ public class TriggerJobServlet extends ApiServlet {
             if (templateJobId != null) {
                 metadata.put("templateJobId", templateJobId);
             }
+            if (requestId != null) {
+                metadata.put("idempotencyKey", requestId);
+            }
             boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_TRIGGER, null, topic, "INTENT",
                     "Job trigger accepted for execution.", started, metadata));
@@ -181,14 +184,14 @@ public class TriggerJobServlet extends ApiServlet {
                                                        JobTriggerService.TriggerCommand command) {
         try {
             return triggerService.trigger(command);
-        } catch (ApiException refused) {
-            // INTENT is already on the trail; close it with the refusal instead of leaving
-            // an intent that reads as if the trigger happened.
-            Map<String, String> failMetadata = new LinkedHashMap<>(metadata);
-            failMetadata.put("errorCode", refused.code());
-            audit(new ApiSupport.AuditParameters(request, context, capabilities, ACTION_TRIGGER,
-                    null, topic, "ERROR", refused.getMessage(), started, failMetadata));
-            throw refused;
+        } catch (RuntimeException failure) {
+            // INTENT is already on the trail; close it with the refusal/failure instead of
+            // leaving an intent that reads as if the trigger happened.
+            String message = failure.getMessage() == null
+                    ? "The job could not be triggered." : failure.getMessage();
+            auditFailure(request, context, capabilities, ACTION_TRIGGER, null, topic, message,
+                    started, metadata, failure);
+            throw failure;
         }
     }
 

@@ -1,6 +1,376 @@
 # Changelog
 
 ## Unreleased
+### Fixed — elevation expiry audits before clearing
+
+- The nightly retention run now reads lapsed records with `ElevationService.lapsed()`, writes the
+  `ELEVATION` / `EXPIRED` row for each holder, and only then clears that record via
+  `clearLapsed(state)`. A failed audit returns false or throws and leaves the lapsed record intact
+  for the next run; revoked records are cleared separately by `clearRevoked()` (`#202`).
+
+### Fixed — job action retry fails closed after a marker write failure
+
+- An `INCOMPLETE` action request is only reclaimable when at least one applied marker exists.
+  If `markApplied` failed, retrying the same `requestId` now answers `409 REQUEST_APPLIED_UNRECORDED`
+  and never re-executes the action; the first `503` message no longer promises replay (`#103`).
+
+### Fixed — re-grant audits a pending lapse before overwriting it
+
+- `POST …/api/elevation` now checks `ElevationService.lapsedFor(actor)` and records the prior
+  window's `ELEVATION` / `EXPIRED` row before writing a new grant; if that audit fails the request
+  returns `503 AUDIT_UNAVAILABLE` and leaves the lapsed record intact for the nightly sweep (`#230`).
+
+### Fixed — concurrent first-in-day audit append
+
+- `AuditServiceImpl.append` now refreshes and retries once when a concurrent writer created the
+  same day bucket first, instead of reverting and dropping the audit record (`#184`).
+
+### Fixed — request-retention failures recorded as RETENTION ERROR
+
+- `ActionRequestStore.purgeOlderThan` now throws when the resolver, a delete or the commit fails
+  instead of swallowing the failure and returning 0, and the nightly executor records a
+  `RETENTION` / `ERROR` row when the sweep fails or `requestRetentionHours` cannot be read (`#105`).
+
+### Fixed — redrive requestId encoding collisions
+
+- Quarantine redrive idempotency node names now escape literal underscores and encode other
+  characters as fixed-width 4-digit hex, so distinct `requestId` values such as `a b` and `a_20b`
+  no longer alias the same key (`#110`).
+
+### Fixed — requeue duplicate guard fails closed at the scan cap
+
+- The requeue duplicate guard now scans up to 200 candidates per query type and throws
+  `JobLineage.LookupIncompleteException` for a fresh write-guard lookup when the cap is reached
+  without a match; requeue returns `ERROR` without creating a clone instead of silently creating a
+  duplicate beyond the old 25-job window (`#127`).
+
+### Fixed — elevation DELETE reports revocation failures
+
+- `ElevationService.revoke` now throws on resolver/write/modifiability failures instead of
+  returning false, and `DELETE …/api/elevation` maps that to `503 ELEVATION_UNAVAILABLE` rather than
+  reporting `changed: false` (`#124`).
+
+### Fixed — lastActivity matches impersonated effectiveUser
+
+- `AuditServiceImpl.lastActivity` now matches the top-level `effectiveUser` column as well as
+  `actor` / `authenticatedAs`, so the access attestation finds activity by the impersonated user
+  (`#164`).
+
+### Fixed — write servlets close INTENT rows on failure
+
+- Quarantine redrive/redact, shared-view save/delete, elevation grant/revoke and trigger failures
+  now write a terminal `ERROR` audit row (with `metadata.errorCode` when available) after the
+  `INTENT` row, so post-INTENT exceptions no longer leave dangling intents (`#166`).
+
+### Fixed — action marker-read failure releases a fresh claim
+
+- In `JobControlServiceImpl.execute`, an applied-marker read failure after claiming now abandons a
+  fresh claim (so a retry is not blocked behind `IN_PROGRESS` for 120 s) and marks a reclaimed claim
+  incomplete to keep its evidence (`#165`).
+
+### Fixed — JOB_TRIGGER audit metadata idempotencyKey
+
+- `TriggerJobServlet` now records a supplied `requestId` as `metadata.idempotencyKey` on the
+  `JOB_TRIGGER` INTENT and outcome audit rows, matching the action and redrive endpoints (`#192`).
+
+### Fixed — attestation configHash covers topic scope settings
+
+- `AttestationServlet.configHash` now includes canonical `topicPrefixes`, `topicMappings`,
+  `hiddenTopics` and `dynamicDiscovery`, so drift in those scope settings changes the hash (`#119`).
+
+### Fixed — list search redacts nested custom-sensitive properties
+
+- `JobQueryServiceImpl.matchesSearch` now passes raw property values (not pre-formatted strings) to
+  `JobMapper.redactProperties`, so nested map/collection keys matched by `redactPropertyPatterns`
+  are redacted before they enter the searchable text (`#112`).
+
+### Fixed — impersonated sessions receive read-only capabilities
+
+- `ApiSupport.requireView` now clamps capabilities for impersonated sessions (`writable=false`,
+  action flags false) and `ExplainModel` applies the same clamp to named subjects, so `/meta`,
+  job `allowedActions` and explain verdicts match the write gate (`#151`).
+
+### Fixed — impersonation banner for sudo-only sessions
+
+- `ImpersonationNotice` now renders whenever `impersonation.impersonating` is true even when no
+  named `impersonator` is present (`sling.sudo` cookie alone), showing "Impersonation session active
+  for <effectiveUser>" (`#223`).
+
+### Fixed — elevation grant/revoke refreshes capability-bearing queries
+
+- After a successful `POST`/`DELETE …/api/elevation`, the console now invalidates the jobs, job
+  detail, stats and quarantine queries in addition to refetching `/meta`, so action affordances and
+  `canRedrive` update immediately instead of waiting for the next poll (`#178`).
+
+### Fixed — publish-tier console hides Enable writes
+
+- `canOfferEnableWrites` now requires a non-publish topology (`tier !== 'publish'` and
+  `publish !== true`), so the console no longer offers a break-glass button on a tier-read-only
+  publish instance (`#158`).
+
+### Fixed — elevation dialog ticket check is a full-string match
+
+- `ticketMatches` now wraps the configured pattern in `^(?:…)$`, matching the server's Java
+  `Matcher.matches()` semantics so an unanchored pattern cannot accept a ticket with extra prefix or
+  suffix text in the dialog (`#162`).
+
+### Fixed — correlation filter covers custom-mounted API paths
+
+- `RequestCorrelationFilter` no longer declares a fixed `@SlingServletFilter` path `pattern` and
+  selects console API requests by resource type/path inside `isConsoleApi`, so a custom-mounted
+  console API still gets the correlation header, rate limit, MDC and access log (`#144`).
+
+### Fixed — readiness prefixes check honours topicMappings
+
+- The readiness `prefixes` row no longer warns that `scope=custom` is empty when no
+  `topicPrefixes` are set but `topicMappings` populate the custom catalog; it passes and names the
+  mapped topics (`#182`).
+
+### Fixed — redact works for hidden-topic quarantine records
+
+- `QuarantineServlet` now reads before/after records for redaction through
+  `QuarantineService.readForRedaction`, which resolves an administrator redaction by id even when the
+  record's topic is hidden, instead of returning `404` (`#125`).
+
+### Fixed — redrive request-store failures answer 503
+
+- `QuarantineServiceImpl.claimIdempotent` now throws `503 REQUEST_STORE_UNAVAILABLE` on a
+  missing resolver, unmodifiable reclaim node or persistence failure instead of returning false and
+  making the endpoint answer `200` with `outcome: REFUSED` (`#214`).
+
+### Fixed — audit readiness remediation uses jcr:modifyProperties
+
+- The readiness `audit` check's remediation now recommends the real JCR privilege
+  `jcr:modifyProperties` instead of the nonexistent `jcr:setProperties` (`#203`).
+
+### Fixed — success digest respects hidden topics and console scope
+
+- `SuccessDigestJobExecutor` now excludes succeeded jobs on `hiddenTopics` and outside the
+  configured `topicPrefixes` / `topicMappings` application scope, so the relay no longer reports
+  hidden or out-of-scope jobs (`#118`).
+
+### Fixed — scoped queue board recomputes SLO state
+
+- `QueueBoardScoping.scope` now derives the top-level `sloState` from the visible rows after topic
+  scoping instead of copying the unscoped board state, so hidden/out-of-scope queue breaches do not
+  leak (`#131`).
+
+### Fixed — health model scopes queue rows for scoped viewers
+
+- `/api/health.model.json` now asks `ConsoleHealthService.report(capabilities)`, which scopes the
+  queue board (hiding hidden/out-of-scope queues) before deriving queue health rows and console
+  status, so topic-scoped viewers no longer see unscoped queue data (`#133`).
+
+### Fixed — list cache key includes the export flag
+
+- `JobQueryServiceImpl` now includes `export` in its list-query cache key, so a CSV export and a
+  page request with the same filters cannot reuse each other's scan result (`#96`).
+
+### Fixed — audit CSV honours maxExportRows above 5,000
+
+- `AuditQuery.normalized(int)` accepts an explicit export ceiling and `AuditServiceImpl.query`
+  uses `max(5000, maxExportRows)` for it, while page parsing still caps `limit` at 5,000, so an
+  export configured above 5,000 rows is no longer truncated (`#97`).
+
+### Fixed — grouped pagination no longer marks every page truncated
+
+- `JobQueryServiceImpl.groupedResponse` now sets `pagination.truncated` from the scan's
+  truncation flag rather than also treating `hasMore` as truncation, so grouped pages with a next
+  cursor no longer report a truncated scan (`#190`).
+
+### Fixed — stats topic rows honour scope=site:<id>
+
+- `JobQueryServiceImpl.statistics` now filters `topics[]` by the ownership site when `scope` is
+  `site:<id>`, instead of treating the site scope as unrestricted (`#173`).
+
+### Fixed — site scope scans beyond the custom topic catalog
+
+- `TopicCatalogImpl.resolveTopics` now returns the unrestricted scan sentinel for `scope=site:<id>`,
+  like `all`, so site-scoped queries still reach platform or unmapped topics owned by that site when
+  any custom topics are configured (`#156`).
+
+### Fixed — command palette view commands switch to Jobs
+
+- Running a `View · …` command from the command palette now calls `changeTab('jobs')` after applying
+  the view, so the view is visible instead of the shell staying on Audit/About/Admin/Trigger (`#209`).
+
+### Fixed — Trigger job breadcrumb label
+
+- `Topbar` now maps the `trigger` tab to `Trigger job` in the breadcrumb instead of falling back
+  to the console title (`Jobs`), so the trail reads `Tools · Jobs · Trigger job` (`#225`).
+
+### Fixed — About read-only mode label no longer inverted
+
+- `AboutView`'s `yesNo` helper now renders `Yes`/`No`, so `Read-only mode: true` reads `Yes`
+  instead of the misleading `Allowed` (`Writes` still renders `Allowed`/`Not allowed`) (`#226`).
+
+### Fixed — active views search stays visible when the list shrinks
+
+- `ViewBar` keeps the search input rendered whenever a query is active (`views.length > 6 ||
+  query.length > 0`), so deleting views below the threshold no longer hides the still-filtering
+  input (`#187`).
+
+### Fixed — active view honours route.view and shared view labels
+
+- `App`'s active-view resolution now prefers the matching view whose id equals the applied
+  `route.view`, so a shared view with the same filters as a built-in preset keeps its own name in
+  the chip and menu instead of being relabelled as the preset (`#208`).
+
+### Fixed — empty-state Reset filters restores every default
+
+- `JobsPage`'s empty-state `resetFilters` now applies `{ ...defaultFilters }` (24-hour window,
+  cleared absolute `from`/`to`, scope/topics/rawStates/site/owner/SLA/group/sort/pageSize), so an
+  absolute window or another persisted dimension can no longer leave the list empty after reset
+  (`#167`).
+
+### Fixed — filters bar tracks and clears persisted rawStates
+
+- `FiltersBar` now reads/writes `filters.rawStates` for the Given up/Dropped chips, keeps them
+  pressed when loaded from a saved/URL filter, counts them in the status summary, and clears them
+  together with `states` from **All states** (`#195`).
+
+### Fixed — job detail notice shows alongside Trigger similar
+
+- `JobDetailPage` now bases the action bar's `hasActions` on `actions.length > 0` only, so the
+  read-only/no-actions notice renders even when `onTriggerSimilar` supplies the separate Trigger
+  new job button (`#93`).
+
+### Fixed — requeue omits platform-owned sling:* properties
+
+- `JobControlServiceImpl.payloadProperties` now filters `sling:` keys alongside `event.job.*`,
+  `slingevent:`, `jcr:` and `rep:`, so a requeued clone never inherits platform bookkeeping (`#139`).
+
+### Fixed — job detail properties omit sling:* platform keys
+
+- `JobMapper.properties` now uses `isPlatformKey`, which includes `sling:` alongside `event.job.*`,
+  `slingevent:`, `jcr:` and `rep:`, so detail property maps no longer expose platform-owned
+  `sling:*` keys (`#146`).
+
+### Fixed — quarantine property budget counts nested values
+
+- `JobMapper.sanitizeTyped` now measures nested map, collection and array values by their full
+  serialized size rather than the display-truncated `format(...)` text, so nested payloads cannot
+  bypass the 32 KiB property cap (`#111`).
+
+### Fixed — elevation notification reports the clamped window
+
+- `ElevationServlet`'s relay notification now derives the granted minutes from the returned
+  state's `grantedAt`/`expiresAt` instead of echoing the unclamped requested `minutes` (`#189`).
+
+### Fixed — mock fixtures no longer grant admin capabilities to other roles
+
+- `variantCapabilities()` now gives `operator` `canRemove: false`, `mockMeta` derives `features`
+  from those capabilities instead of hardcoding every admin flag true, and `applyVariantPolicy`
+  strips `REMOVE` and marks it `ROLE_TOO_LOW` when a job list is built for an operator (`#216`).
+
+### Fixed — trigger page no longer claims omitted parameters are removable
+
+- The omitted-template notice now says cap-omitted parameters are carried over unchanged and cannot
+  be edited or removed here, matching the UI which renders no row/control for them (`#198`).
+
+### Fixed — About page never shows an unresolved environment placeholder as the name
+
+- `AboutView` now renders an unresolved environment label as `unresolved` (and `environment
+  unresolved` in the header suffix) instead of printing the literal `${env:…}` placeholder; an
+  absent label still reads `unconfigured` (`#145`).
+
+### Fixed — queue wait sampling ignores other queues sharing a topic
+
+- `QueueHealthServiceImpl.sampleTopic` now requires the sampled job's queue name to match the
+  queue whose row is being built, so a shared topic no longer pulls another queue's waits into the
+  first queue's SLO sample (`#207`).
+
+### Fixed — cached queue board reports its real age
+
+- `QueueHealthServiceImpl.board()` now rebuilds the returned board with `now - cachedAt` as
+  `ageMs` even while the cached sample is still fresh, instead of returning the sampled board's
+  hardcoded `0` age (`#98`).
+
+### Fixed — topic picker keeps all in-scope choices when a topic is selected
+
+- `JobQueryServiceImpl.topicsToOffer` now checks configured/statistic topics against the scope with
+  an empty topic filter, so a selected `topics[]` no longer reduces the response `topics[]` to only
+  the selected topic(s) and breaks the TopicPicker (`#197`).
+
+### Fixed — parked failures list no longer truncates silently
+
+- The console requests the backend maximum (`limit=200`) for Parked failures and renders a
+  `Showing N of total captured failures` notice from `total`/`truncated` when the list is still
+  capped, instead of silently dropping records past 100 (`#152`).
+
+### Fixed — sink health no longer says every write is refused in sink-only mode
+
+- `AuditSinkService.health` and `ConsoleHealthServiceImpl` now describe a missing `jcr` sink as
+  having no durable store while sink-only writes are accepted when a configured side sink
+  acknowledges each record, instead of claiming every audited write is refused (`#231`).
+
+### Fixed — diagnostics serviceUser check requires passing probes
+
+- The `serviceUser` check row is now `PASS` only when all four subservices resolve and every
+  effective-permission probe row has `ok: true`; a failing probe now turns the check `FAIL` with an
+  ACL remediation (`#215`).
+
+### Fixed — About diagnostics service user no longer shows undefined
+
+- `AboutView` now renders the `serviceUser.split[]` rows (`role`, `subservice`, `resolved`, `user`)
+  as resolved users or unresolved subservice names instead of reading obsolete `resolvedUser` /
+  `subservice` fields and printing `unresolved (undefined)`; the frontend `Diagnostics` type matches
+  the server shape (`#104`).
+
+### Fixed — queue health no longer queries wildcard topics literally
+
+- `QueueHealthServiceImpl` recognises Sling wildcard queue topics (`*`, trailing `*` such as
+  `com/acme/*`, and trailing `.` package matchers) and samples them through the bounded all-topics
+  query filtered by queue name, instead of passing the pattern to `JobManager.findJobs` as an exact
+  topic name and reporting `NO_DATA` (`#201`).
+
+### Fixed — About diagnostics no longer prints `residue null`
+
+- The About diagnostics audit-probe summary renders `no residue`, `residue left behind`, or
+  `read-only probe, nothing written` for the null read-only probe instead of `PASS · residue null`
+  (`#227`).
+
+### Fixed — audit date filters use UTC calendar days like the buckets
+
+- `AuditView` now derives its default/preset From and To dates in UTC (`toISOString().slice(0, 10)`)
+  instead of local calendar parts, so an operator east or west of UTC queries the same day buckets
+  the backend writes (`AuditDates.zone()`), and the filter hint says dates filter UTC days (`#137`).
+
+### Fixed — over-cap CSV export goes through the fetch helper and reports errors
+
+- The jobs over-cap confirmation now calls `downloadCsv` like the under-cap path instead of a direct
+  anchor click, so an HTTP failure or expired session surfaces as an `Export failed` notification
+  rather than being hidden by a browser navigation (`#138`).
+
+### Fixed — access-log operation allowlist covers every console endpoint
+
+- `RequestCorrelation` now labels `explain`, `attestation`, `views` and `trigger` requests with
+  their own operation instead of collapsing all four to `other` in the access log and `ajmOperation`
+  MDC (`#94`).
+
+### Fixed — diagnostics read-service probe targets the allowed ownership path (#95, #99)
+
+- The `read` subservice probe now expects `jcr:read` on `/conf/aem-job-manager/ownership`, the
+  path repoinit actually grants, instead of the `/conf/aem-job-manager` root that `everyone` is
+  denied; the diagnostics `serviceUser` check no longer reports a permanent false FAIL.
+- The quarantine `add_node` probes now target a child path (`/var/aem-job-manager/quarantine/probe`),
+  because Oak evaluates `add_node` against the parent path; probing `quarantine` itself tested
+  `/var/aem-job-manager`, which the write service user is not granted, and made the `serviceUser`
+  check FAIL on a correctly configured instance.
+
+### Fixed — About copy no longer calls removed legacy groups role defaults
+
+- The About **Your access** panel now says roles come from the configured `viewerGroups`,
+  `operatorGroups` and `adminGroups`, that the add-on creates no groups by default, and that the
+  built-in `admin` user is always an administrator, instead of claiming the removed
+  `aem-job-manager-*` groups are defaults (`#102`).
+
+### Fixed — trigger idempotency recovery
+
+- Trigger now stamps each created job with `ajm:triggerRequestId` and `ajm:triggerFingerprint`.
+  When the applied marker or result write fails after job creation, retrying with the same
+  `requestId` recovers that job from the job lineage instead of creating a duplicate (`#101`).
+
 ### Fixed — quarantine redrive idempotency recovery
 
 - Quarantine redrive now stamps each created job with `ajm:redriveRequestId` and

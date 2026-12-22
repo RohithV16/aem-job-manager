@@ -37,6 +37,15 @@ public interface QuarantineService {
     JobDtos.QuarantineRecord read(String id);
 
     /**
+     * One stored record for the administrator-only redact action, including a record whose topic is
+     * now hidden. Redaction must stay possible for evidence captured before the topic was hidden.
+     *
+     * @throws io.github.rohithv16.aem.jobmanager.api.support.ApiException when the id is invalid,
+     *         the record is missing, or the store is unavailable
+     */
+    JobDtos.QuarantineRecord readForRedaction(String id);
+
+    /**
      * Creates a new job from the stored payload and records the new id on the quarantine node.
      *
      * @throws io.github.rohithv16.aem.jobmanager.api.support.ApiException when the id is invalid,

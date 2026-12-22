@@ -20,6 +20,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,6 +28,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -316,6 +319,36 @@ class JobControlServiceImplBranchesTest {
     }
 
     @Test
+    void aMarkerReadFailureOnAFreshClaimReleasesTheClaimWithoutExecuting() {
+        store.appliedFails = true;
+
+        ApiException failure = assertThrows(ApiException.class, () -> service.execute(
+                request("RETRY", List.of(JOB_ID), "a reason", UUID), admin(), context()));
+
+        assertEquals(503, failure.status());
+        assertEquals("REQUEST_STORE_UNAVAILABLE", failure.code());
+        assertTrue(store.abandoned, "a fresh claim with no executed work must not block the retry");
+        assertFalse(store.markedIncomplete);
+        verify(jobManager, never()).retryJobById(anyString());
+    }
+
+    @Test
+    void aMarkerReadFailureOnAReclaimedClaimKeepsTheEvidenceAndFailsClosed() {
+        store.entry = new ActionRequestStore.Entry(ActionRequestStore.STATUS_IN_PROGRESS, "fp", 1L,
+                null);
+        store.appliedFails = true;
+
+        ApiException failure = assertThrows(ApiException.class, () -> service.execute(
+                request("RETRY", List.of(JOB_ID), "a reason", UUID), admin(), context()));
+
+        assertEquals(503, failure.status());
+        assertEquals("REQUEST_STORE_UNAVAILABLE", failure.code());
+        assertTrue(store.markedIncomplete, "a reclaimed claim may hold markers; never abandon it");
+        assertFalse(store.abandoned);
+        verify(jobManager, never()).retryJobById(anyString());
+    }
+
+    @Test
     void aResultThatCannotBeStoredIsRefusedAndTheClaimIsKeptForADedupedRetry() {
         Job job = job(JOB_ID, Job.JobState.ERROR);
         Job retried = job("job-2", Job.JobState.QUEUED);
@@ -378,6 +411,45 @@ class JobControlServiceImplBranchesTest {
         assertEquals("REQUEST_STORE_UNAVAILABLE", failure.code());
         assertTrue(store.markedIncomplete, "the claim is kept with its markers for a retry");
         verify(jobManager).removeJobById(JOB_ID);
+    }
+
+    @Test
+    void aRequeueWhoseCloneLookupHitsTheScanCapRefusesWithoutCreatingAClone() {
+        Job failed = job(JOB_ID, Job.JobState.ERROR);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
+        when(lineage.cloneOfFresh(failed))
+                .thenThrow(new JobLineage.LookupIncompleteException(JOB_ID));
+
+        JobDtos.ActionResponse response = service.execute(
+                request("REQUEUE", List.of(JOB_ID), "a reason"), admin(), context());
+
+        assertEquals("ERROR", response.results().get(0).outcome());
+        assertFalse(response.results().get(0).verified());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void aRetryAfterAFailedAppliedMarkerIsRefusedWithoutExecutingAgain() {
+        Job failed = job(JOB_ID, Job.JobState.ERROR);
+        Job retried = job("job-2", Job.JobState.QUEUED);
+        when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
+        when(jobManager.retryJobById(JOB_ID)).thenReturn(retried);
+        store.markAppliedOk = false;
+        String requestId = "6f1e0c64-2f3e-4c62-9d6a-8a1f0f0e1235";
+        JobDtos.ActionRequest request = new JobDtos.ActionRequest("RETRY", List.of(JOB_ID),
+                "a reason", false, requestId);
+        assertThrows(ApiException.class, () -> service.execute(request, admin(), context()));
+        verify(jobManager, times(1)).retryJobById(JOB_ID);
+
+        store.claimGranted = false;
+        store.entry = new ActionRequestStore.Entry(ActionRequestStore.STATUS_INCOMPLETE,
+                store.lastFingerprint, 0L, null);
+        ApiException retry = assertThrows(ApiException.class,
+                () -> service.execute(request, admin(), context()));
+
+        assertEquals(409, retry.status());
+        assertEquals("REQUEST_APPLIED_UNRECORDED", retry.code());
+        verify(jobManager, times(1)).retryJobById(JOB_ID);
     }
 
     @Test
@@ -559,6 +631,7 @@ class JobControlServiceImplBranchesTest {
     private static final class Store implements ActionRequestStore {
         private boolean claimGranted = true;
         private boolean claimFails;
+        private boolean appliedFails;
         private boolean completeOk = true;
         private boolean markAppliedOk = true;
         private boolean markedIncomplete;
@@ -584,6 +657,9 @@ class JobControlServiceImplBranchesTest {
 
         @Override
         public Set<String> applied(String requestId) {
+            if (appliedFails) {
+                throw new IllegalStateException("marker read failed");
+            }
             return applied;
         }
 

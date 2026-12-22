@@ -34,9 +34,30 @@ public final class QueueBoardScoping {
                 }
             }
         }
-        return new QueueHealthService.Board(board.generatedAt(), board.sloState(), board.sloMs(),
+        String sloState = "NO_DATA";
+        for (QueueHealthService.QueueRow row : rows) {
+            String state = row.slo() == null ? "NO_DATA" : row.slo().state();
+            sloState = worse(sloState, state);
+        }
+        if (rows.isEmpty() && "UNKNOWN".equals(board.sloState())) {
+            sloState = "UNKNOWN";
+        }
+        return new QueueHealthService.Board(board.generatedAt(), sloState, board.sloMs(),
                 board.sampleLimitPerTopic(), board.truncated(), List.copyOf(rows), board.notes(),
                 board.stale(), board.ageMs(), board.staleAfterMs(), board.sampleDurationMs());
+    }
+
+    private static String worse(String left, String right) {
+        return rank(right) > rank(left) ? right : left;
+    }
+
+    private static int rank(String status) {
+        return switch (status) {
+            case "BREACH" -> 4;
+            case "UNKNOWN" -> 3;
+            case "PASS" -> 2;
+            default -> 1; // NO_DATA
+        };
     }
 
     private static List<String> permittedTopics(List<String> topics, List<String> prefixes,

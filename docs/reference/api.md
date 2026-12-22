@@ -193,7 +193,7 @@ console `PASS`; a console `WARN` or `UNKNOWN` (no check could decide) yields `20
 `readiness` (F5.1) is the readiness doctor: one row per thing that can break the console —
 `groups` (FAIL when `viewerGroups` is empty on author, naming `viewerGroups`/`operatorGroups`/
 `adminGroups`, or when a configured group does not exist; SKIP on the read-only publish tier), `serviceUser` (the ServiceUserMapper mapping), `audit` (the service user can write
-`/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic), `ownership`
+`/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic; empty `topicPrefixes` still passes when `topicMappings` populate the custom scope), `ownership`
 (two rules claim the topic), `environment` (an unresolved placeholder), `ticketPattern` (an invalid
 elevation ticket regex), `relayLinks` (a blank `relayConsoleUrl` while notifications are enabled),
 `relaySuccessCron` (the success digest is enabled with a blank or invalid cron) and `topology` (the
@@ -225,7 +225,7 @@ lookups answer `404 NOT_FOUND` with null state. See
 
 | Parameter | Meaning |
 | --- | --- |
-| `scope` | `custom` (default), `ootb`, `all`, `site:<id>`. `custom` means this console's configured topics only; with no `topicPrefixes` or `topicMappings` it is **empty on purpose** and says so in `notice` — it never falls through to scanning every topic. `site:<id>` keeps jobs whose ownership rule declares that site. `all` is the explicit everything scope and does scan. The `topics[]` array in the response follows the scope: under `all` it lists every topic the job manager reports (plus anything configured), so a platform row can always be selected in the filter; under `custom` it lists only the topics that scope scans. |
+| `scope` | `custom` (default), `ootb`, `all`, `site:<id>`. `custom` means this console's configured topics only; with no `topicPrefixes` or `topicMappings` it is **empty on purpose** and says so in `notice` — it never falls through to scanning every topic. `site:<id>` scans all topics and keeps jobs whose ownership rule declares that site (even when `topicPrefixes`/`topicMappings` populate a smaller custom catalog). `all` is the explicit everything scope and does scan. The `topics[]` array in the response follows the scope: under `all` it lists every topic the job manager reports (plus anything configured), so a platform row can always be selected in the filter; under `custom` it lists only the topics that scope scans. Selecting a `topic=` filter narrows `jobs[]` but never shrinks `topics[]`, so the picker keeps every choice in scope. |
 | `topic` | Exact topic; repeatable |
 | `state` | Normalized bucket: `ACTIVE`, `QUEUED`, `SUCCEEDED`, `FAILED`, `STOPPED`; repeatable. `GIVEN_UP` and `DROPPED` are accepted as **raw-state** filters that narrow the `FAILED` bucket. `states` is accepted as an alias. Any other value is a `400` listing the valid values — it is never silently dropped. |
 | `queue` | Queue name filter |
@@ -301,6 +301,9 @@ created or removed between requests cannot shift the page and make it repeat or 
 - Integer offsets are rejected with `400` and a readable message - never reinterpreted.
 - `pagination.available` is the number of rows that matched the filters; `windowSize` is how many
   jobs were pulled from Sling before in-memory filtering. They are reported separately.
+- `pagination.truncated` is true only when the Sling scan window itself was truncated, never merely
+  because a next page exists (`hasMore` / `nextCursorToken` express that), including under
+  `group=fingerprint`.
 
 ### Failure clustering
 
@@ -412,12 +415,15 @@ remains the per-job affordance reason in `blockedReasons` and `dryRun` plans.
 ### Requeue lineage
 
 A clone created by `REQUEUE` carries `ajm:requeuedFrom`, `ajm:requeuedBy`, `ajm:requeuedAt` and
-`ajm:rootJobId` (the original job in the chain). The job DTO exposes them as `requeuedFrom`,
+`ajm:rootJobId` (the original job in the chain); platform bookkeeping (`event.job.*`,
+`slingevent:`, `sling:`, `jcr:`, `rep:`) is never copied to it. The job DTO exposes them as `requeuedFrom`,
 `requeuedBy`, `requeuedAt`, `rootJobId`, and the detail path adds `requeuedAs` - the clone this job
 produced, resolved with a bounded lookup so the list does not pay for it.
 
 Requeue is idempotent: a second `REQUEUE` of the same source returns
-`outcome: "ALREADY_REQUEUED"` with the existing clone's id instead of creating another one.
+`outcome: "ALREADY_REQUEUED"` with the existing clone's id instead of creating another one. The fresh
+guard scans up to 200 candidates per Sling query type; if the scan cap is reached without a match it
+fails closed with `outcome: "ERROR"` and creates no clone rather than risk a duplicate.
 Requeueing a job that already `SUCCEEDED` is refused with `RERUN_NOT_ALLOWED` unless
 `allowRerun=true` in the configuration - re-running repeats side effects, so it is its own switch.
 
@@ -495,7 +501,8 @@ non-null), `overall` is `{"scope": "filtered", "note": "…"}` plus only the cou
 the caller's visible topics (`finished`, `failed`, `cancelled`, `processed`, `averageWaitingTime`,
 `averageProcessingTime`, `lastActivated`, `lastFinished`); `active`, `queued`, `jobs` and `startTime`
 are omitted because Sling's instance-wide snapshot cannot be split by topic. The list response's
-`summary`/`stateCounts` are the filtered view.
+`summary`/`stateCounts` are the filtered view. `topics[]` is filtered by `scope`, including
+`scope=site:<id>` which keeps only topics whose ownership rule assigns that site.
 
 ## `GET …/api/audit.model.json`
 
@@ -503,7 +510,7 @@ Administrator only.
 
 | Parameter | Meaning |
 | --- | --- |
-| `from`, `to` | `yyyy-MM-dd`; defaults to the last 7 days |
+| `from`, `to` | `yyyy-MM-dd` UTC calendar days matching the audit day buckets; defaults to the last 7 days |
 | `action` | Case-insensitive exact match; current values include `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `REDACT`, `REDACTED`, `REDRIVE`, `QUARANTINE_READ`, `ELEVATION`, `JOB_TRIGGER`, `VIEW_SAVE`, `VIEW_DELETE` |
 | `actor` | Case-insensitive substring of the actor id |
 | `jobId` | Exact job id |
@@ -531,7 +538,7 @@ The response body:
 
 ## `GET …/api/audit.csv`
 
-Administrator only. Same filters as the JSON read; `limit` is ignored and the export runs up to `maxExportRows`. The response is `text/csv` with a `Content-Disposition`
+Administrator only. Same filters as the JSON read; `limit` is ignored and the export runs up to `maxExportRows` (including configured values above 5,000, while the JSON read's own `limit` stays capped at 5,000). The response is `text/csv` with a `Content-Disposition`
 attachment filename plus `X-Audit-Truncated`, `X-Audit-Total-Records` and `X-Audit-Returned-Records`
 so a partial file can be detected. Exports neutralize spreadsheet formulas and line breaks, and
 record an `EXPORT` audit event when `auditExports` is enabled.
@@ -550,7 +557,7 @@ Audit purging is **scheduled-only**: `AuditRetentionJobExecutor` is the sole cal
 path. The nightly run writes a `PURGE` `INTENT` row, deletes day buckets older than
 `auditRetentionDays` (default `90`, minimum `7`), records `OK`/`PARTIAL`/`ERROR`, independently sweeps
 request idempotency records older than `requestRetentionHours` with a separate `RETENTION` row, and
-clears lapsed elevation records with one `ELEVATION` / `EXPIRED` row per lapsed holder. See
+audits one `ELEVATION` / `EXPIRED` row per lapsed holder before clearing each lapsed record. See
 [operations.md](../operations/operations.md#scheduled-components).
 
 ## `GET …/api/explain.model.json`
@@ -591,8 +598,9 @@ effective one, or `none`.
 Administrator only. A point-in-time access attestation: every user and nested group that inherits a
 console role, the IMS email (falling back to `rep:principalName` when no profile email exists), the membership path, and last activity from
 the audit trail (bounded to 30 day buckets). The payload carries `generatedAt`, `snapshot:true`, the
-note that it is **not signed**, and a `configHash` over the effective non-secret settings so two
-exports can be compared for drift.
+note that it is **not signed**, and a `configHash` over the effective non-secret settings (including
+topic prefixes, topic mappings, hidden topics, dynamic discovery, role/topic groups and action
+switches) so two exports can be compared for drift.
 
 ```json
 { "generatedAt": "…", "snapshot": true, "configHash": "5f431b8df5b4c522…",
@@ -684,7 +692,9 @@ executes nothing.
 | Same UUID, different action or job | `409` `REQUEST_ID_REUSED` |
 | Same UUID, still being applied | `409` `REQUEST_IN_PROGRESS` |
 | Store not writable or unavailable | `503` `REQUEST_STORE_UNAVAILABLE` (nothing executed) |
+| Applied-marker read fails after claiming | `503` `REQUEST_STORE_UNAVAILABLE` (nothing executed): a fresh claim is released so the retry proceeds, a reclaimed claim is marked incomplete and fails closed |
 | The action ran but the result could not be stored | `503` `REQUEST_STORE_UNAVAILABLE`; the claim is kept, and a retry re-runs nothing — the job already applied comes back as `ALREADY_APPLIED` |
+| The action ran but its applied marker could not be recorded | `503` `REQUEST_STORE_UNAVAILABLE`; a retry with the same UUID is `409` `REQUEST_APPLIED_UNRECORDED` and executes nothing |
 | `requestId` is not a UUID | `400` |
 | The pod died mid-request | after 120 s the claim is reclaimable; the retry **skips** the job already marked applied and reports it as `ALREADY_APPLIED` |
 
@@ -716,7 +726,8 @@ Break-glass: an administrator turns writes on for a bounded window; `DELETE` end
 `minutes` is clamped to 5–120 (`maxElevationMinutes` is fixed at 120 in this build and is not an
 OSGi setting; the code's absolute bounds are 5–240). The response carries the new state and the
 recomputed capabilities, because enabling writes changes `capabilities.writable` and with it every
-job's `allowedActions`:
+job's `allowedActions`; the console refetches meta and the jobs/job-detail/stats/quarantine queries
+immediately on grant or revoke so those action flags do not stay stale until the next poll:
 
 ```json
 { "changed": true,
@@ -726,11 +737,15 @@ job's `allowedActions`:
   "capabilities": { "role": "admin", "canStop": true, "writable": true, "readOnlyMode": true } }
 ```
 
+Re-granting over a record whose previous window already lapsed first audits `ELEVATION` / `EXPIRED`
+for that older grant; if that audit cannot be stored the request is `503 AUDIT_UNAVAILABLE` and the
+new grant is not written (the lapsed record stays for the nightly sweep).
+
 With `elevationTicketPattern` configured, a ticket that does not match is refused with
 `400 TICKET_INVALID` and writes stay off.
 
 `DELETE` answers `{"changed": true|false, "elevation": null, "capabilities": {…}}` and revokes the
-**caller's** grant; a grant holder of any role may cancel their own grant, and an administrator
+**caller's** grant; a store outage during revoke is `503 ELEVATION_UNAVAILABLE`, never `changed: false`; a grant holder of any role may cancel their own grant, and an administrator
 revokes a colleague's window with `DELETE …?user=<id>`. `POST` requires the administrator role; all
 elevation changes are audited as `ELEVATION` with `INTENT` and `OK` records. There is no global
 elevation switch: eligibility follows the administrator role (`admin` or a configured administrator
@@ -760,7 +775,9 @@ batches, not on a timer, so expired records can remain until the next capture or
   only, and the list fetch is audited as `QUARANTINE_READ` too. The list carries `canRedrive`: true
   only when the caller's role may requeue **and** the console is writable (read-only mode off, or a
   live elevation). It is the same pair of checks the `POST` applies, so a client must render the
-  Redrive control from this field rather than infer it.
+  Redrive control from this field rather than infer it. `limit` defaults to 100 and is capped at
+  200; `total` and `truncated` report when more records exist, and the console requests 200 and shows
+  an explicit `Showing N of total` notice when the list is capped.
 - `POST {"id":"...","reason":"..."}` redrives: a **new** job from the stored properties with
   `ajm:requeuedFrom` lineage, audited `REDRIVE` as `INTENT` then `REDRIVEN` on success (`ERROR` if
   creation fails; a refused record is audited only as `REFUSED` with no `INTENT` row). `reason` is required when
@@ -771,6 +788,8 @@ batches, not on a timer, so expired records can remain until the next capture or
   redacted or omitted properties answers `200` with `outcome: "REFUSED"` and never creates a job; a
   failed create answers `200` with `outcome: "ERROR"`. If the write-ahead INTENT row cannot be
   recorded the call fails with `503 AUDIT_UNAVAILABLE` and nothing is redriven.
+  If the idempotency request store fails while claiming a supplied `requestId`, the call answers
+  `503 REQUEST_STORE_UNAVAILABLE` rather than a `200` `REFUSED` outcome.
   The answer is `{quarantineId, jobId, topic, outcome, message}`. Supplying `requestId` makes the
   call idempotent: replaying it for the same record returns the stored outcome, reusing it for
   another record is refused, and a retry after a failed completion write recovers the created job
@@ -778,7 +797,8 @@ batches, not on a timer, so expired records can remain until the next capture or
   job.
 - `POST {"id":"...","action":"redact","reason":"..."}` (F7.3) blanks the free text of one record:
   `resultMessage`, `stack`, `logTail` and the allowlisted `properties` map. Administrator only, reason
-  required, INTENT written before the payload is touched, outcome audited as `REDACTED`. The answer
+  required, INTENT written before the payload is touched, outcome audited as `REDACTED`. Redaction
+  resolves the record by id even when its topic is now hidden, so stored evidence can still be blanked. The answer
   is the before/after counts plus the **irreversibility caveat**:
 
   ```json
@@ -850,20 +870,25 @@ Read one of `jobId`/`topic`, never both (both or neither is `400 BAD_REQUEST`). 
 drop template keys; `params` (strings, finite numbers, booleans only) override. Template keys the
 operator left untouched are absent from `params` and keep their raw server values — the display
 form's redaction sentinel never reaches the created job (a param whose string value equals
-`[REDACTED]`, case-insensitive, is refused `400 BAD_REQUEST`). Platform keys (`event.job.*`,
+`[REDACTED]`, case-insensitive, is refused `400 BAD_REQUEST`). A supplied `requestId` is recorded
+as `metadata.idempotencyKey` on the `JOB_TRIGGER` INTENT and outcome rows. Platform keys (`event.job.*`,
 `slingevent:`, `sling:`, `jcr:`, `rep:`, `ajm:requeued*`, `ajm:rootJobId`) are refused; parameter
 keys are audit/relay metadata; **parameter values are never written to the audit trail or the
 relay**. `503 JOB_CREATE_FAILED` / `503 AUDIT_UNAVAILABLE` leave nothing created; a repeated `requestId`
 with the same payload replays the created job instead of creating a second one (`requestId`
 reused with a different payload is `409 REQUEST_ID_REUSED`; an identical in-flight request is
-`409 REQUEST_IN_PROGRESS`; request-store failures are `503 REQUEST_STORE_UNAVAILABLE`). Replays do
-not notify the relay again. Unknown/out-of-catalog topics are `400 UNKNOWN_TOPIC`. The response is
+`409 REQUEST_IN_PROGRESS`; request-store failures are `503 REQUEST_STORE_UNAVAILABLE`). A retry
+after the job was created but its applied marker or result could not be stored recovers that job
+from its `ajm:triggerRequestId` / `ajm:triggerFingerprint` lineage instead of creating a duplicate.
+Replays do not notify the relay again. Unknown/out-of-catalog topics are `400 UNKNOWN_TOPIC`. The response is
 `{"jobId","topic","replayed","message"}`.
 
 ## `GET …/api/queue.model.json` and `…/api/queue.csv`
 
 The queue health board, viewer role, topic-scoped when topic rules are configured and sorted
-worst-first (stalled, then longest drain ETA).
+worst-first (stalled, then longest drain ETA). Rows on hidden or out-of-scope topics are removed
+first, and the top-level `sloState` is recomputed from the remaining scoped rows so a hidden queue's
+`BREACH` never leaks into the caller's board.
 
 ```json
 {
@@ -906,7 +931,8 @@ Administrator only (`403 FORBIDDEN` for every other role). Returns `generatedAt`
 
 - `user` — resolved role, the group membership rows and the derivation path that produced them.
 - `serviceUser` — the subservice, the mapping PID and the resolved service-user id (proved by
-  opening a service resolver).
+  opening a service resolver); the `serviceUser` check is `PASS` only when all four subservices
+  resolve **and** every `serviceUser.probes[]` permission check has `ok: true`.
 - `csrf` — the token URL and what enforces it. The GET never requests a token; the `csrf` row in
   `checks[]` is `SKIP` because a read-only report exercises neither the Granite filter nor
   `RequestGuard`.
@@ -916,7 +942,8 @@ Administrator only (`403 FORBIDDEN` for every other role). Returns `generatedAt`
 - `audit.probe` — a permission probe identical to the readiness doctor's: `ADD_NODE` on a child
   under `/var/aem-job-manager/audit` plus `SET_PROPERTY` on the root via `session.hasPermission`.
   It writes nothing, so it reports `residue: null` (and `sandboxed: false`) instead of claiming a
-  transient commit proved writability. `method` names the check.
+  transient commit proved writability. `method` names the check. The About diagnostics panel
+  renders a null residue as `read-only probe, nothing written` rather than printing `null`.
 - `sinks[]` — per-sink health and last error (no secrets).
 - `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. Slack
   and Teams webhook URLs and notification recipient addresses are never emitted; the health rows
@@ -940,13 +967,17 @@ client's idempotency key is recorded alongside it as `metadata.idempotencyKey`.
 
 A Sling `REQUEST` filter (`RequestCorrelationFilter`, `api.support`) owns the lifecycle for the
 console API tree (`aem-job-manager/components/api` resource types and the dashboard's `jcr:content/api`
-path): it calls `RequestCorrelation.begin(request, response)` before dispatch and
+path), selected inside the filter by resource type rather than a fixed `@SlingServletFilter` path
+pattern so the console API still works when the dashboard is mounted at a custom path: it calls `RequestCorrelation.begin(request, response)` before dispatch and
 `RequestCorrelation.complete(...)` in `finally`, so every servlet and Sling Model exporter response —
 including `400`/`401`/`403`/`500` — carries the id in `X-AJM-Request-Id`. The id is also written to
 the request MDC (`ajmRequestId`, `ajmOperation`, with actor/outcome/duration/tier/instance stamped at
 completion), to audit metadata, and to one JSON access-log line (`msg=api.request`, logged at
 DEBUG) on `io.github.rohithv16.aem.jobmanager.access` with `requestId`, `actor`, `operation`, `outcome`,
-`status`, `durationMs`, `tier`, `instanceId` and `path`. The filter clears the MDC in `finally`.
+`status`, `durationMs`, `tier`, `instanceId` and `path`. The `operation` label is a fixed allowlist
+(`meta`, `health`, `stats`, `audit`, `list`, `detail`, `explain`, `action`, `elevation`, `quarantine`,
+`queue`, `diagnostics`, `attestation`, `views`, `trigger`, `export`, `other`); an unrecognized path
+segment maps to `other` rather than echoing arbitrary input. The filter clears the MDC in `finally`.
 `ApiServlet.service` and `ApiSupport.requireView` keep idempotent
 `begin` calls as fallbacks for direct (non-filter) dispatches, so no request gets a second header or
 line. A caller that sends an unsafe `X-AJM-Request-Id` gets a fresh UUID instead.

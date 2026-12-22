@@ -21,7 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -49,6 +52,49 @@ class AuditServiceImplTest {
         boolean recorded = service.append(event());
 
         assertTrue(recorded, "the durable row exists, so the action proceeds");
+    }
+
+    @Test
+    void aDayBucketConflictRetriesTheRecordAgainstTheWinnerBucket() throws Exception {
+        long created = java.time.Instant.parse("2026-12-22T10:00:00Z").toEpochMilli();
+        AuditEvent event = new AuditEvent("STOP", "admin", "admin", "job-1", "com/acme/import",
+                "INTENT", "Action accepted for execution.", null, null, 0, Map.of(), created);
+        String dayPath = "/var/aem-job-manager/audit/2026/12/22";
+        ResourceResolver resolver = mock(ResourceResolver.class);
+        Resource auditRoot = mock(Resource.class);
+        Resource bucket = mock(Resource.class);
+        Resource recordNode = mock(Resource.class);
+        java.util.concurrent.atomic.AtomicInteger dayReads = new AtomicInteger();
+        when(resolver.getResource(anyString())).thenAnswer(invocation -> {
+            String path = invocation.getArgument(0);
+            if (dayPath.equals(path)) {
+                return dayReads.getAndIncrement() == 0 ? null : bucket;
+            }
+            return "/var/aem-job-manager/audit".equals(path) ? auditRoot : null;
+        });
+        when(resolver.create(any(), anyString(), anyMap())).thenReturn(recordNode);
+        java.util.concurrent.atomic.AtomicInteger commits = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (commits.getAndIncrement() == 0) {
+                throw new PersistenceException("day bucket already committed by another writer");
+            }
+            return null;
+        }).when(resolver).commit();
+        ResourceResolverFactory factory = mock(ResourceResolverFactory.class);
+        when(factory.getServiceResourceResolver(any())).thenReturn(resolver);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.auditSubservice()).thenReturn("aem-job-manager-audit");
+        when(settings.retentionSubservice()).thenReturn("aem-job-manager-retention");
+        when(settings.auditSinks()).thenReturn(Set.of("jcr"));
+        when(settings.auditSinkTimeoutMs()).thenReturn(250);
+        AuditServiceImpl service = new AuditServiceImpl();
+        inject(service, "resolverFactory", factory);
+        inject(service, "settings", settings);
+
+        assertTrue(service.append(event), "the lost race must not drop the audit event");
+        verify(resolver).revert();
+        verify(resolver).refresh();
+        verify(resolver, times(2)).commit();
     }
 
     // --- fixtures -------------------------------------------------------------------------------

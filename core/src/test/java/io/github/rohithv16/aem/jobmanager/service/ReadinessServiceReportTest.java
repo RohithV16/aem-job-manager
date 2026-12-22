@@ -235,6 +235,8 @@ class ReadinessServiceReportTest {
         assertEquals("FAIL", audit.status());
         assertTrue(audit.detail().contains(ReadinessService.AUDIT_PATH), audit.detail());
         assertTrue(audit.fix().contains("jcr:addChildNodes"), audit.fix());
+        assertTrue(audit.fix().contains("jcr:modifyProperties"), audit.fix());
+        assertFalse(audit.fix().contains("jcr:setProperties"), audit.fix());
     }
 
     @Test

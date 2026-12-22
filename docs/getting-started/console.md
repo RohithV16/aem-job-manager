@@ -79,8 +79,10 @@ behavior; dialog focus returns to the control that opened it.
   user, or available through **Enable writes** / **Disable**. An administrator eligible for
   break-glass can open the elevation dialog; the countdown and ticket appear in the status while the
   window is live. See [Break-glass elevation](../security/break-glass-elevation.md).
-- **Role and impersonation:** the role chip names the effective role. When an administrator is
-  impersonating another user, a banner names both identities; every audit row keeps both.
+- **Role and impersonation:** the role chip names the effective role. When a session is
+  impersonating (named `x-ims-impersonator` claim or the `sling.sudo` cookie alone), the topbar
+  shows an impersonation banner; with a named impersonator it names both identities, and every
+  audit row keeps both.
 - **Views, Preferences and Refresh:** **Views** applies built-in or shared filter presets;
   administrators with effective writes can create, edit (rename and optionally replace its stored
   filters) and delete saved views from the Views menu and from the **Admin** saved-views panel. When
@@ -143,7 +145,9 @@ behavior; dialog focus returns to the control that opened it.
 - **Exports:** **Export CSV** downloads the current filter set through `api/list.csv`, capped by
   `limits.maxExportRows`, and is disabled when there are no matching rows. If the matching count
   exceeds the cap, a confirmation shows the cap and available count before downloading the truncated
-  file; the response headers carry `X-Jobs-Returned` / `X-Jobs-Available`. See
+  file; both paths fetch the CSV through `downloadCsv`, so an error or expired session surfaces as
+  an **Export failed** notification instead of a silent browser navigation; the response headers
+  carry `X-Jobs-Returned` / `X-Jobs-Available`. See
   [Operations](../operations/operations.md#performance) and the [HTTP API](../reference/api.md).
 - **Paging:** the footer shows the loaded range and **Previous** / **Next**; scrolling to the end
   loads more pages. A refused or expired cursor shows a banner and resets the list to page one
@@ -223,7 +227,7 @@ not rendered. A job with no available actions says **Read-only mode — actions 
 | --- | --- | --- |
 | **Stop** | Asks Sling's Job Manager to stop an active or queued job, then observes the job for a short window. | Outcomes include `STOPPED`, `STOP_REQUESTED` when it is still pending, and `CANCELLED_OTHER` when the job finished another way. A pending stop is `202` and the list keeps polling. |
 | **Retry** | Asks Sling's Job Manager to queue the existing job for another attempt. | Requires an eligible state and retry budget; `RETRIES_EXHAUSTED` explains a spent budget. |
-| **Requeue** | Creates a **new** job on the same topic with the source job's payload properties and lineage. | The clone carries `ajm:requeuedFrom`, `ajm:requeuedBy`, `ajm:requeuedAt` and `ajm:rootJobId`; platform bookkeeping (`event.job.*`, `slingevent:`, `jcr:`, `rep:`) is not copied (the current filter does not strip `sling:` properties). A second requeue returns the existing clone (`ALREADY_REQUEUED`). Requeueing a `SUCCEEDED` job needs `allowRerun=true`, otherwise it is refused `RERUN_NOT_ALLOWED`; a suspended queue or non-terminal job is refused. |
+| **Requeue** | Creates a **new** job on the same topic with the source job's payload properties and lineage. | The clone carries `ajm:requeuedFrom`, `ajm:requeuedBy`, `ajm:requeuedAt` and `ajm:rootJobId`; platform bookkeeping (`event.job.*`, `slingevent:`, `sling:`, `jcr:`, `rep:`) is not copied. A second requeue returns the existing clone (`ALREADY_REQUEUED`); if the bounded lineage scan hits its per-type cap without finding one, requeue fails closed (`ERROR`) and creates no duplicate clone. Requeueing a `SUCCEEDED` job needs `allowRerun=true`, otherwise it is refused `RERUN_NOT_ALLOWED`; a suspended queue or non-terminal job is refused. |
 | **Remove** | Removes the job history entry. | This does **not** undo side effects. Removing the currently open job closes its detail. |
 
 **Confirmation and proof.** Choosing an action opens a confirmation dialog. The console sends a
@@ -279,7 +283,9 @@ schedules future work.
   template rows. A newly added blank row does not emit a validation alert until you edit or leave
   its fields, while submit stays disabled until required values are present. Redacted and
   size-truncated template values are display-only placeholders; their real server-side values stay
-  in the template unless you replace or remove them, so secrets never need to be shown.
+  in the template unless you replace or remove them, so secrets never need to be shown. Template
+  keys omitted entirely from the display by the size cap are carried over unchanged and cannot be
+  edited or removed from this page.
   Platform-owned keys (`event.job.*`, `slingevent:`, `sling:`, `jcr:`, `rep:`, `ajm:requeued*`,
   `ajm:rootJobId`) cannot be set. Only edited/added rows travel as overrides; untouched template
   rows keep their raw server values and removed rows are sent in `removeKeys`.
@@ -359,14 +365,16 @@ Use the **System** section in the left rail to switch between **Audit**, **About
   the heading. There is no manual purge control: retention is enforced only by the nightly scheduled
   task against `auditRetentionDays`. Job ids open the job detail; request ids copy to the clipboard;
   the table is a keyboard-focusable scroll region, and the footer count/truncation status is
-  announced. Date inputs use local calendar days while timestamps use the display time zone, with a
-  hint in the filter card. See [Audit trail](../security/audit-trail.md).
+  announced. Date inputs filter UTC calendar days to match the audit day buckets while timestamps use
+  the display time zone, with a hint in the filter card. See [Audit trail](../security/audit-trail.md).
 - **About:** a read-only **Your access** summary, the readiness doctor (same checks as
   `/api/health.model.json`, with a fix line on failures), console health rows, the queue board with
   SLO state, depth, p95/oldest wait, completion rate, drain ETA and stalled detail, a queue CSV
   link, the administrator-only **Diagnostics** report (results and errors announced), and the
-  **Query limits**, **Edge protection** and **API surface** panels. See
-  [Operations](../operations/operations.md).
+  **Query limits**, **Edge protection** and **API surface** panels. The access summary names the
+  configured `viewerGroups` / `operatorGroups` / `adminGroups` keys and states that no groups are
+  created by default (the built-in `admin` user is always an administrator); legacy
+  `aem-job-manager-*` groups are not role defaults. See [Operations](../operations/operations.md).
 - **Admin** (administrator / `canViewAudit`): instance facts (instance id, version, profile, tier,
   run modes, environment), **Your access** (identity, role, writes, per-action capabilities with
   screen-reader labels, topic scope, audit and elevation statement), the **Notifications** status

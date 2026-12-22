@@ -32,6 +32,8 @@ flowchart LR
 ## What is recorded
 
 A write that proceeds records an `INTENT` row before it mutates anything and an outcome row after;
+if the write fails after its `INTENT` (a service refusal or an unexpected error), the servlet closes
+the row with an `ERROR` outcome carrying `metadata.errorCode` instead of leaving a dangling `INTENT`;
 a job-level or redrive refusal can record only its outcome row. List and detail reads are recorded
 only when `auditReadOperations` is on (default off); quarantine reads (`QUARANTINE_READ`) are
 always audited, and job/audit CSV exports (`EXPORT`) are gated by `auditExports` (default on). An
@@ -67,7 +69,9 @@ Append-only, one child node per record:
 - Deletion is a different principal (**retention**), so no code path that writes a record can also
   delete one.
 - The record is written in **one commit**. There is no chain head to advance, so two cluster nodes
-  appending in the same millisecond cannot conflict.
+  appending in the same millisecond cannot conflict. If two writers create the first record of a
+  day concurrently, the losing commit refreshes and retries the record once against the winner's
+  day bucket instead of dropping the event.
 
 ## Forwarding to a SIEM
 
@@ -98,9 +102,11 @@ Sling JobManager scheduled job (`AuditRetentionScheduler`, cron `0 30 3 * * ?`) 
 - Records the outcome as `PURGE` with `OK`, `PARTIAL` or `ERROR`; `auditRetentionDays` (default
   `90`, minimum `7` — lower values clamp to `7`) is customer configuration.
 - Also deletes console idempotency request records older than `requestRetentionHours` (fixed `24`)
-  and calls `ElevationService.expireIfDue()` in the same run. Request cleanup is recorded separately
-  as `RETENTION`; lapsed elevation records are cleared and audited as one `ELEVATION` / `EXPIRED`
-  row per holder (active elevations are untouched, revoked records are cleared without an `EXPIRED`
+  and calls `ElevationService.lapsed()` in the same run. Request cleanup is recorded separately as
+  `RETENTION` (`OK` when records are removed, `ERROR` when the settings cannot be read or the
+  store sweep fails); each lapsed holder gets one `ELEVATION` / `EXPIRED` row, and only an audited record is
+  then cleared with `clearLapsed(state)` so a failed audit leaves it for the next run (active
+  elevations are untouched, revoked records are cleared by `clearRevoked()` without an `EXPIRED`
   row). The three sweeps are isolated: a failure in audit, request cleanup or elevation expiry never
   skips the others.
 
@@ -121,7 +127,8 @@ repoinit; remove them manually if desired (see [operations.md](../operations/ope
 
 `lastActivity(userIds, maxDays)` clamps `maxDays` to 1–90 and reads at most that many day buckets,
 newest first, answering "when did this user last touch the console" without scanning the whole
-tree.
+tree. A row counts for its `actor` (including the impersonator prefix), `authenticatedAs` and
+`effectiveUser`, so both principals of an impersonated row are attributed.
 
 ## Failure semantics
 

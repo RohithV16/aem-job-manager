@@ -505,11 +505,14 @@ export async function planAction(
   return request<ActionPlan>('/action', { method: 'POST', body: JSON.stringify(body) });
 }
 
-export async function fetchQuarantine(fingerprint?: string): Promise<QuarantinePage> {
+export async function fetchQuarantine(fingerprint?: string, limit?: number): Promise<QuarantinePage> {
   if (mockMode) {
     return (await import('./mock')).mockQuarantine(fingerprint);
   }
-  const query = fingerprint ? `?fingerprint=${encodeURIComponent(fingerprint)}` : '';
+  const parts: string[] = [];
+  if (fingerprint) parts.push(`fingerprint=${encodeURIComponent(fingerprint)}`);
+  if (limit && limit > 0) parts.push(`limit=${limit}`);
+  const query = parts.length > 0 ? `?${parts.join('&')}` : '';
   return request<QuarantinePage>(`/quarantine${query}`);
 }
 

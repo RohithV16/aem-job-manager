@@ -56,10 +56,29 @@ public interface ElevationService {
     boolean revoke(String userId);
 
     /**
-     * Expires every lapsed record, so the end of a write window is a fact in the audit trail rather
-     * than something inferred from a timestamp. Called by the nightly retention task.
+     * Every lapsed grant still on record, without clearing anything, so the caller can audit each
+     * holder before the evidence is removed. Called by the nightly retention task and followed by
+     * {@link #clearLapsed(State)} once the audit row is recorded.
      *
-     * @return the grants that lapsed in this run, empty when none did
+     * @return the grants that have lapsed, empty when none have
      */
-    List<State> expireIfDue();
+    List<State> lapsed();
+
+    /** This user's lapsed grant still on record, or {@code null} when none is due. */
+    State lapsedFor(String userId);
+
+    /**
+     * Clears one lapsed record after its expiry was audited. Refuses when the record is absent,
+     * belongs to someone else, is revoked, has not lapsed, or was replaced by a newer grant.
+     *
+     * @return true when the record was cleared and committed
+     */
+    boolean clearLapsed(State state);
+
+    /**
+     * Clears every revoked record. A revocation is not a lapse, so no expiry audit is recorded.
+     *
+     * @return the number of revoked records cleared
+     */
+    int clearRevoked();
 }

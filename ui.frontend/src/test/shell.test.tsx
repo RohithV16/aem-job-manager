@@ -303,6 +303,19 @@ describe('the mounted console', () => {
     }
   });
 
+  it('names Trigger job rather than Jobs in the breadcrumb on the trigger tab', async () => {
+    renderShell();
+    await screen.findByRole('grid', { name: 'Jobs' });
+    const rail = screen.getByRole('navigation', { name: 'Views' });
+
+    fireEvent.click(within(rail).getByRole('button', { name: /Trigger job/ }));
+    await screen.findByRole('heading', { name: 'Trigger job' });
+
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(crumbs).toHaveTextContent('Tools · Jobs · Trigger job');
+    expect(within(crumbs).getByText('Trigger job')).toHaveAttribute('aria-current', 'page');
+  });
+
   it('offers team views from a Views dropdown beside Preferences on every tab (#1)', async () => {
     renderShell();
     await screen.findByRole('grid', { name: 'Jobs' });

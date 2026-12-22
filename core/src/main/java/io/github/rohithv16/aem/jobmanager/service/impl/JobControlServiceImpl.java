@@ -185,13 +185,11 @@ public class JobControlServiceImpl implements JobControlService {
         // a requeue that already happened (C1).
         Set<String> alreadyApplied = Set.of();
         if (requestId != null) {
+            ActionRequestStore.Entry prior = requestStore.find(requestId);
             boolean claimed;
             try {
                 claimed = requestStore.claim(requestId, fingerprint, action.name(), context.actor(),
                         jobIds.size());
-                if (claimed) {
-                    alreadyApplied = requestStore.applied(requestId);
-                }
             } catch (RuntimeException exception) {
                 // Fail closed: without the claim we cannot prove we have not already run this batch.
                 LOG.warn("Action request store unavailable for {}", requestId, exception);
@@ -200,6 +198,23 @@ public class JobControlServiceImpl implements JobControlService {
             }
             if (!claimed) {
                 return replayOrRefuse(requestId, fingerprint);
+            }
+            try {
+                alreadyApplied = requestStore.applied(requestId);
+            } catch (RuntimeException exception) {
+                LOG.warn("Action request store unavailable while reading applied markers for {}",
+                        requestId, exception);
+                if (prior == null) {
+                    // A fresh claim has no prior execution to protect: release it so the retry does
+                    // not sit behind a dead IN_PROGRESS claim for the stale window.
+                    requestStore.abandon(requestId);
+                } else {
+                    // A reclaimed claim may already carry applied markers: keep the evidence and
+                    // let the fail-closed incomplete state refuse an unproven replay.
+                    requestStore.markIncomplete(requestId);
+                }
+                throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                        "The request progress could not be read, so the action was not executed.");
             }
         }
         JobDtos.ActionResponse response = apply(
@@ -229,6 +244,14 @@ public class JobControlServiceImpl implements JobControlService {
             JobDtos.ActionResponse stored = entry.response();
             return new JobDtos.ActionResponse(stored.results(), stored.success(), stored.message(),
                     stored.summary(), true);
+        }
+        if (entry != null && ActionRequestStore.STATUS_INCOMPLETE.equals(entry.status())) {
+            // The action ran, but its applied marker could not be recorded, so there is no proof
+            // of what executed. Fail closed: never replay, never execute the action a second time.
+            throw new ApiException(409, "REQUEST_APPLIED_UNRECORDED",
+                    "This request already ran, but its progress could not be recorded, so it cannot "
+                            + "be replayed safely and the action will not be executed again. Check "
+                            + "the job state, then use a new requestId to apply the action again.");
         }
         if (entry == null) {
             // claim() returned false without leaving a record: the store is unavailable, not busy.
@@ -324,8 +347,9 @@ public class JobControlServiceImpl implements JobControlService {
         }
         requestStore.markIncomplete(requestId);
         throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
-                "The action was applied but its progress could not be recorded. Retry with the "
-                        + "same requestId: jobs that already ran will be skipped, not repeated.");
+                "The action was applied but its progress could not be recorded, so the same "
+                        + "requestId will not be replayed. Check the job state before applying the "
+                        + "action again with a new requestId.");
     }
 
     /**
@@ -657,7 +681,16 @@ public class JobControlServiceImpl implements JobControlService {
         // Check-then-create is a race: two concurrent requeues of the same job could both see no
         // clone and each create one. Serialize the whole guard + create per source job id.
         synchronized (requeueLock(job.getId())) {
-            Job existing = lineage == null ? null : lineage.cloneOfFresh(job);
+            Job existing;
+            try {
+                existing = lineage == null ? null : lineage.cloneOfFresh(job);
+            } catch (JobLineage.LookupIncompleteException exception) {
+                LOG.warn("Requeue duplicate guard could not finish for {}", job.getId(), exception);
+                return finish(ACTION_REQUEUE, job.getId(), job, OUTCOME_ERROR,
+                        "The existing requeue could not be ruled out within the lineage scan "
+                                + "limit, so no new clone was created.", null, false, reason,
+                        context, started);
+            }
             if (existing != null) {
                 return finish(ACTION_REQUEUE, job.getId(), job, "ALREADY_REQUEUED",
                         "This job was already requeued as " + existing.getId()
@@ -692,7 +725,7 @@ public class JobControlServiceImpl implements JobControlService {
         Map<String, Object> properties = new LinkedHashMap<>();
         for (String name : job.getPropertyNames()) {
             if (name == null || name.startsWith("event.job.") || name.startsWith("slingevent:")
-                    || name.startsWith("jcr:") || name.startsWith("rep:")
+                    || name.startsWith("sling:") || name.startsWith("jcr:") || name.startsWith("rep:")
                     || name.startsWith("ajm:requeued") || JobLineage.ROOT_JOB_ID.equals(name)) {
                 continue;
             }

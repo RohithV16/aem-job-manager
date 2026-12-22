@@ -718,6 +718,7 @@ describe('the break-glass dialog', () => {
     renderShell();
     await jobsReady();
 
+    vi.mocked(fetchJobs).mockClear();
     fireEvent.click(screen.getByRole('button', { name: /Enable writes/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Enable writes' });
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'vendor incident' } });
@@ -731,10 +732,13 @@ describe('the break-glass dialog', () => {
     // The banner outlives the reload of meta and names the remaining window.
     expect(await screen.findByText(/min until/)).toHaveAttribute('data-elevation-minutes');
     expect(screen.getByText(/CHG-7/)).toBeInTheDocument();
+    await waitFor(() => expect(fetchJobs).toHaveBeenCalled());
 
+    vi.mocked(fetchJobs).mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
     await waitFor(() => expect(revokeElevation).toHaveBeenCalled());
     expect(await screen.findByText('Writes disabled')).toBeInTheDocument();
+    await waitFor(() => expect(fetchJobs).toHaveBeenCalled());
   });
 
   it('reports a refused grant inside the dialog and closes on cancel', async () => {
@@ -863,6 +867,12 @@ describe('the topbar chrome (F20, F26)', () => {
       elevation: { maxMinutes: 120, active: false },
       impersonation: { effectiveUser: 'author', authenticatedAs: 'alice', impersonator: 'alice', impersonating: true },
     })).toBe(false);
+    expect(canOfferEnableWrites({
+      ...base,
+      capabilities: { ...base.capabilities, writable: false, role: 'admin' },
+      elevation: { maxMinutes: 120, active: false },
+      topology: { tier: 'publish', publish: true } as never,
+    })).toBe(false);
   });
 
   it('falls back to the stored tab when the shell passes none', () => {
@@ -912,6 +922,23 @@ describe('the topbar chrome (F20, F26)', () => {
     // The actor notation is "<impersonator> as <effectiveUser>", not the other way round.
     expect(banner).toHaveTextContent('alice@example.com impersonating content-author');
     expect(banner).not.toHaveTextContent(/Impersonating content-author as/);
+  });
+
+  it('shows the impersonation banner for a sling.sudo-only session without a named impersonator', () => {
+    render(
+      <Topbar
+        {...chrome}
+        meta={meta({
+          impersonation: {
+            effectiveUser: 'content-author', authenticatedAs: 'content-author',
+            impersonator: null, impersonating: true,
+          },
+        })}
+      />,
+    );
+    const banner = document.querySelector('[data-impersonating="true"]');
+    expect(banner).not.toBeNull();
+    expect(banner).toHaveTextContent('Impersonation session active for content-author');
   });
 });
 
@@ -969,6 +996,37 @@ describe('the command palette’s commands', () => {
 
     dialog = await openPalette();
     expect(await within(dialog).findByRole('option', { name: /View · Fresh look/ })).toBeInTheDocument();
+  });
+
+  it('switches to Jobs when a view command runs from another tab', async () => {
+    renderShell();
+    await jobsReady();
+    openAdmin();
+    await screen.findByRole('heading', { name: 'Admin' });
+
+    const dialog = await openPalette();
+    await runPaletteEntry(dialog, /View · Needs triage/);
+
+    await screen.findByRole('heading', { name: 'Jobs' });
+    expect(window.localStorage.getItem('aem.jobmanager.view')).toContain('needs-triage');
+  });
+
+  it('labels a shared view matching a preset by the applied route.view id', async () => {
+    const rival = {
+      id: 'vendor-triage', name: 'Vendor triage',
+      filters: JSON.stringify({ ...defaultFilters, states: ['FAILED'], range: '7d', sort: 'created', order: 'desc' }),
+      createdBy: 'admin', savedAt: 1,
+    };
+    vi.mocked(listSharedViews).mockResolvedValue([rival]);
+    renderShell();
+    await jobsReady();
+
+    const dialog = await openPalette();
+    await runPaletteEntry(dialog, /View · Vendor triage/);
+
+    await waitFor(() => expect(document.querySelector('.ajm-view-chip'))
+      .toHaveTextContent('View: Vendor triage'));
+    expect(document.querySelector('.ajm-view-chip')).toHaveAttribute('data-active-view', 'vendor-triage');
   });
 
   it('keeps the built-in views and says so when the shared store is unreachable', async () => {

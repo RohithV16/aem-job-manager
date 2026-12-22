@@ -71,7 +71,9 @@ Enable DEBUG on that logger in Log Support for an access trail. The response car
 
 There are no Sling `HealthCheck` services and no metrics sampler, snapshot store or Prometheus
 endpoint. `/api/health.model.json` carries a `console` block with `status`, `fail`, `warn`, `unknown`,
-`generatedAt` and `rows[]`; About renders those rows verbatim. Each row carries a `scope`:
+`generatedAt` and `rows[]`; About renders those rows verbatim. Queue rows and the console status
+derived from them are scoped to the caller's topic prefixes, so a scoped viewer never sees hidden
+or out-of-scope queue names or wait breaches. Each row carries a `scope`:
 
 | Scope | Describes | Result |
 | --- | --- | --- |
@@ -97,6 +99,10 @@ the CSV, console health rows and diagnostics all read the board, so a request at
 sample per cache window (50 waiting jobs per topic, 16 topics per queue). The board carries `stale`,
 `ageMs`, `staleAfterMs` and `sampleDurationMs`; a failed sample records an `UNKNOWN`, `stale:true`
 board that is reused until the cache window passes, and the health row is UNKNOWN.
+
+Queue topics configured with Sling wildcards (`*`, a trailing `*` such as `com/acme/*`, or a trailing
+`.` package matcher) are never passed to `JobManager.findJobs` literally: the board samples all topics
+with a null topic and keeps only jobs whose queue name matches, just like the default `*` queue.
 
 `queueWaitSloMs` is fixed at 300000 ms (5 min) in `JobManagerSettings` and floored at 1000 ms. It is
 the target for **created → processing start, per queue**, over jobs waiting at sample time: wait so
@@ -138,8 +144,9 @@ single cluster member. It writes a fail-closed `PURGE` `INTENT` row, removes day
 `auditRetentionDays`, and logs `Audit retention complete: N day bucket(s), M record(s) removed;
 K bucket(s) failed`. A bucket Oak refuses to delete is counted in `K`; the rest still runs. The same
 run independently deletes console idempotency records older than `requestRetentionHours` (fixed 24)
-and calls `ElevationService.expireIfDue()` to clear lapsed/revoked elevation records, auditing one
-`ELEVATION` / `EXPIRED` row per lapsed holder. Request cleanup records its own `RETENTION` outcome;
+and calls `ElevationService.lapsed()` to read lapsed elevation records, audits one `ELEVATION` /
+`EXPIRED` row per lapsed holder, and clears each record with `clearLapsed(state)` only after its
+row is stored (revoked records are cleared by `clearRevoked()` without an `EXPIRED` row). Request cleanup records its own `RETENTION` outcome, including `ERROR` when the retention setting cannot be read or the store sweep fails;
 a failure in any sweep never skips the others. There is no manual purge endpoint, console control or
 relay path: the Audit and Admin views only display the configured retention window. Tamper evidence
 is the external NDJSON copy, not the JCR store.
@@ -388,7 +395,7 @@ Stores under `/var/aem-job-manager`, written only by service users:
 | Path | Purpose |
 | --- | --- |
 | `/var/aem-job-manager/requests/<requestId>` | Idempotency records for `POST …/api/action` and `POST …/api/trigger` (redrive `requestId` records share this tree). Claimed `IN_PROGRESS` before the call, completed with the serialized response; a replay returns the stored result, and a claim older than 120 s is abandoned. The nightly `AuditRetentionJobExecutor` deletes records older than `requestRetentionHours` (fixed 24), independently of the audit purge. |
-| `/var/aem-job-manager/elevation/<first 40 hex chars of sha256(userId)>` | One break-glass record per user (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is a property compared on every read. Lapsed and revoked records are refused on read immediately; the nightly `AuditRetentionJobExecutor` calls `ElevationService.expireIfDue()` to clear their properties (keeping the node, because deleting them needs `jcr:removeChildNodes`, which the service users do not hold) and audits one `ELEVATION` / `EXPIRED` row per lapsed holder; active elevations are untouched and revoked records are cleared without an `EXPIRED` row. |
+| `/var/aem-job-manager/elevation/<first 40 hex chars of sha256(userId)>` | One break-glass record per user (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is a property compared on every read. Lapsed and revoked records are refused on read immediately; the nightly `AuditRetentionJobExecutor` lists lapsed records with `ElevationService.lapsed()`, audits one `ELEVATION` / `EXPIRED` row per lapsed holder, then clears audited properties with `clearLapsed(state)` (keeping the node, because deleting them needs `jcr:removeChildNodes`, which the service users do not hold); a failed audit leaves the record for retry, active elevations are untouched and `clearRevoked()` clears revoked records without an `EXPIRED` row. |
 | `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence. `QuarantineJobChangeListener` captures a failure from Sling's `/var/eventing/jobs/cancelled` persistence within seconds, with one reconciliation `sweep()` at activation (and one-shot resyncs after overflow/unresolved events). `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records after sweeps and throttled capture batches, not on a timer (best effort on a quiet instance). Granted to the write service user by repoinit. |
 
 A reused request id for a different action or job is refused with `409 REQUEST_ID_REUSED`; a live

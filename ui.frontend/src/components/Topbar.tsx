@@ -57,11 +57,13 @@ function Menu({ label, ariaLabel, icon, children, className }: Readonly<{
   );
 }
 
-/** Elevation is offered to an administrator who is not impersonating. */
+/** Elevation is offered to an administrator on a writable tier who is not impersonating. */
 export function canOfferEnableWrites(meta: Meta): boolean {
   return !meta.capabilities.writable
     && meta.capabilities.role === 'admin'
-    && !meta.impersonation?.impersonating;
+    && !meta.impersonation?.impersonating
+    && meta.topology?.tier !== 'publish'
+    && !meta.topology?.publish;
 }
 
 /** The view filtering the list, as the chrome names it (F26). */
@@ -73,6 +75,7 @@ export interface ActiveView {
 /** What each tab is called in the rail, so the breadcrumb and the rail use one vocabulary. */
 const TAB_LABEL: Record<string, string> = {
   jobs: 'Jobs',
+  trigger: 'Trigger job',
   audit: 'Audit',
   about: 'About',
   admin: 'Admin',
@@ -200,11 +203,12 @@ function WritesStatus({ meta, remainingMinutes, elevationBusy, onEnableWrites, o
 }
 
 function ImpersonationNotice({ meta, effectiveUser }: Readonly<{ meta: Meta; effectiveUser: string }>) {
-  const impersonator = meta.impersonation?.impersonator ?? null;
-  if (!impersonator) return null;
+  const impersonation = meta.impersonation;
+  if (!impersonation?.impersonating) return null;
+  const impersonator = impersonation.impersonator ?? null;
   return (
     <output className="ajm-banner ajm-banner--warning ajm-impersonation" aria-live="polite" data-impersonating="true">
-      {impersonator} impersonating {effectiveUser}
+      {impersonator ? `${impersonator} impersonating ${effectiveUser}` : `Impersonation session active for ${effectiveUser}`}
     </output>
   );
 }

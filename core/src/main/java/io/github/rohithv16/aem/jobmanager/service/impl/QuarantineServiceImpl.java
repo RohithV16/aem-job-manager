@@ -487,6 +487,15 @@ public class QuarantineServiceImpl implements QuarantineService {
 
     @Override
     public JobDtos.QuarantineRecord read(String id) {
+        return readRecord(id, false);
+    }
+
+    @Override
+    public JobDtos.QuarantineRecord readForRedaction(String id) {
+        return readRecord(id, true);
+    }
+
+    private JobDtos.QuarantineRecord readRecord(String id, boolean includeHidden) {
         requireId(id);
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
@@ -504,9 +513,9 @@ public class QuarantineServiceImpl implements QuarantineService {
             // Same rule as the list: a hidden topic's failure is not in this console, so neither a
             // direct read nor the redrive that starts with one may reach it. The answer is the one
             // the action path gives for a hidden job - not found, not forbidden - because the
-            // console was told the topic does not exist here. Redaction does not come through
-            // here (it resolves the node itself), so evidence can still be blanked by id.
-            if (isHidden(entry.topic())) {
+            // console was told the topic does not exist here. Redaction uses readForRedaction so
+            // evidence captured before a topic was hidden can still be blanked by id.
+            if (!includeHidden && isHidden(entry.topic())) {
                 throw ApiException.notFound(RECORD_NOT_FOUND);
             }
             return entry;
@@ -622,11 +631,16 @@ public class QuarantineServiceImpl implements QuarantineService {
         for (int index = 0; index < requestId.length(); index++) {
             char character = requestId.charAt(index);
             if ((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
-                    || (character >= '0' && character <= '9') || character == '.' || character == '-'
-                    || character == '_') {
+                    || (character >= '0' && character <= '9') || character == '.' || character == '-') {
                 builder.append(character);
+            } else if (character == '_') {
+                // Escape the escape character too, so a literal "_20" cannot collide with an
+                // encoded space and "a__b" cannot collide with "a_b".
+                builder.append("__");
             } else {
-                builder.append('_').append(Integer.toHexString(character));
+                // Fixed-width hex: "_1" + "0" must not collide with the single character 0x10.
+                builder.append('_').append(String.format(java.util.Locale.ROOT, "%04x",
+                        (int) character));
             }
         }
         return builder.toString();
@@ -722,7 +736,8 @@ public class QuarantineServiceImpl implements QuarantineService {
     private boolean claimIdempotent(String requestId, String id) {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return false;
+            throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                    "The redrive request could not be recorded, so nothing was redriven.");
         }
         try {
             Resource parent = ensurePath(resolver, idempotencyPath());
@@ -746,7 +761,8 @@ public class QuarantineServiceImpl implements QuarantineService {
                 }
                 ModifiableValueMap reclaim = existing.adaptTo(ModifiableValueMap.class);
                 if (reclaim == null) {
-                    return false;
+                    throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                            "The redrive request could not be recorded, so nothing was redriven.");
                 }
                 reclaim.put("status", "IN_PROGRESS");
                 reclaim.put("created", java.util.Date.from(Instant.now()));
@@ -767,9 +783,10 @@ public class QuarantineServiceImpl implements QuarantineService {
             try {
                 resolver.revert();
             } catch (RuntimeException ignored) {
-                // Best effort revert; the request remains unclaimed.
+                // Best effort revert; the store outage is still reported below.
             }
-            return false;
+            throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
+                    "The redrive request could not be recorded, so nothing was redriven.");
         } finally {
             resolver.close();
         }

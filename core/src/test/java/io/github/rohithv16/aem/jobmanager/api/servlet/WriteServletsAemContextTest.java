@@ -8,6 +8,7 @@ import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import io.github.rohithv16.aem.jobmanager.audit.AuditEvent;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
@@ -51,11 +52,14 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -114,6 +118,7 @@ class WriteServletsAemContextTest {
         quarantine = mock(QuarantineService.class);
         when(quarantine.list(any(), any(Integer.class).intValue())).thenReturn(page());
         when(quarantine.read(anyString())).thenReturn(quarantineRecord());
+        when(quarantine.readForRedaction(anyString())).thenReturn(quarantineRecord());
         when(quarantine.redrive(anyString(), any())).thenReturn(
                 new JobDtos.RedriveResponse("abcdef012345/instance_1", "job-2", "com/acme/import",
                         "REDRIVEN", "A new job was created from the quarantined payload."));
@@ -231,7 +236,7 @@ class WriteServletsAemContextTest {
 
     @Test
     void redactingAParkedFailureClearsFieldsAndReportsTheBeforeAfterCounts() throws Exception {
-        when(quarantine.read(anyString())).thenReturn(quarantineRecord(), redactedRecord());
+        when(quarantine.readForRedaction(anyString())).thenReturn(quarantineRecord(), redactedRecord());
         QuarantineServlet servlet = inject(new QuarantineServlet());
 
         var response = invoke(servlet, "POST", Map.of(), "application/json",
@@ -461,6 +466,27 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void theAttestationConfigHashCoversTopicScopeAndDiscoverySettings() {
+        String base = AttestationServlet.configHash(settings);
+
+        when(settings.topicPrefixes()).thenReturn(Set.of("com/acme/"));
+        String prefixes = AttestationServlet.configHash(settings);
+        assertNotEquals(base, prefixes);
+
+        when(settings.topicMappings()).thenReturn(new String[] {"com/acme/=com/acme/import"});
+        String mappings = AttestationServlet.configHash(settings);
+        assertNotEquals(prefixes, mappings);
+
+        when(settings.hiddenTopics()).thenReturn(Set.of("com/acme/hidden"));
+        String hidden = AttestationServlet.configHash(settings);
+        assertNotEquals(mappings, hidden);
+
+        when(settings.dynamicDiscovery()).thenReturn(true);
+        String dynamic = AttestationServlet.configHash(settings);
+        assertNotEquals(hidden, dynamic);
+    }
+
+    @Test
     void theAttestationFiltersNullConfiguredGroupNames() throws Exception {
         when(settings.adminGroups()).thenReturn(new java.util.LinkedHashSet<>(
                 java.util.Arrays.asList("admins", null)));
@@ -493,6 +519,66 @@ class WriteServletsAemContextTest {
         assertEquals(Boolean.TRUE, state.get("active"));
         assertEquals("admin", state.get("userId"), "the grant is written for the caller, and says so");
         verify(elevation).grant("admin", "incident", "INC-1", 30);
+    }
+
+    @Test
+    void reGrantingOverALapsedRecordAuditsTheExpiryBeforeOverwritingIt() throws Exception {
+        Instant now = Instant.now();
+        when(elevation.lapsedFor("admin")).thenReturn(new ElevationService.State("16", "admin",
+                "old incident", null, now.minusSeconds(3600), now.minusSeconds(60)));
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\",\"ticket\":\"INC-1\",\"minutes\":30}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(200, response.getStatus());
+        org.mockito.InOrder order = inOrder(console, elevation);
+        order.verify(console).audit(argThat((AuditEvent event) ->
+                "ELEVATION".equals(event.action()) && "INTENT".equals(event.outcome())));
+        order.verify(console).audit(argThat((AuditEvent event) ->
+                "ELEVATION".equals(event.action()) && "EXPIRED".equals(event.outcome())
+                        && "admin".equals(event.actor())));
+        order.verify(elevation).grant("admin", "incident", "INC-1", 30);
+        order.verify(console).audit(argThat((AuditEvent event) ->
+                "ELEVATION".equals(event.action()) && "OK".equals(event.outcome())));
+    }
+
+    @Test
+    void reGrantingRefusesToOverwriteALapsedRecordWhenItsExpiryCannotBeAudited()
+            throws Exception {
+        when(elevation.lapsedFor("admin")).thenReturn(new ElevationService.State("16", "admin",
+                "old incident", null, Instant.now().minusSeconds(3600),
+                Instant.now().minusSeconds(60)));
+        when(console.audit(any())).thenAnswer(invocation -> {
+            AuditEvent event = invocation.getArgument(0);
+            return !"EXPIRED".equals(event.outcome());
+        });
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\",\"minutes\":30}", Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("AUDIT_UNAVAILABLE", errorCode(response));
+        verify(elevation, never()).grant(any(), any(), any(), any(Integer.class).intValue());
+    }
+
+    @Test
+    void theGrantNotificationReportsTheClampedGrantedMinutes() throws Exception {
+        Instant now = Instant.now();
+        when(elevation.grant(any(), any(), any(), any(Integer.class).intValue()))
+                .thenReturn(new ElevationService.State("18", "admin", "incident", "INC-1",
+                        now, now.plusSeconds(120 * 60)));
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\",\"minutes\":999}", Map.of("CSRF-Token", "token"));
+
+        assertEquals(200, response.getStatus());
+        verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
+                parameters.summary().contains("for 120 minutes")
+                        && !parameters.summary().contains("999")));
     }
 
     @Test
@@ -592,6 +678,86 @@ class WriteServletsAemContextTest {
     }
 
     @Test
+    void aRevokeFailureIs503NotChangedFalse() throws Exception {
+        when(elevation.revoke("admin")).thenThrow(new IllegalStateException("store down"));
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "DELETE", Map.of(), null, null,
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        assertEquals("ELEVATION_UNAVAILABLE", errorCode(response));
+        org.mockito.ArgumentCaptor<AuditEvent> events =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).audit(events.capture());
+        assertEquals(List.of("INTENT", "ERROR"), events.getAllValues().stream()
+                .map(AuditEvent::outcome).toList());
+        assertEquals("ELEVATION_UNAVAILABLE",
+                events.getAllValues().get(1).metadata().get("errorCode"));
+    }
+
+    @Test
+    void aQuarantineRedriveFailureClosesItsIntentRow() throws Exception {
+        when(quarantine.redrive(anyString(), any()))
+                .thenThrow(new IllegalStateException("store down"));
+        QuarantineServlet servlet = inject(new QuarantineServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"id\":\"abcdef012345/instance_1\",\"reason\":\"fixed upstream\"}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(500, response.getStatus());
+        org.mockito.ArgumentCaptor<AuditEvent> events =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).audit(events.capture());
+        assertEquals("REDRIVE", events.getAllValues().get(0).action());
+        assertEquals(List.of("INTENT", "ERROR"), events.getAllValues().stream()
+                .map(AuditEvent::outcome).toList());
+        assertEquals("IllegalStateException",
+                events.getAllValues().get(1).metadata().get("errorCode"));
+    }
+
+    @Test
+    void aQuarantineRedactFailureClosesItsIntentRow() throws Exception {
+        when(quarantine.redact(anyString(), any(), any()))
+                .thenThrow(new IllegalStateException("store down"));
+        QuarantineServlet servlet = inject(new QuarantineServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"id\":\"abcdef012345/instance_1\",\"action\":\"redact\",\"reason\":\"PII\"}",
+                Map.of("CSRF-Token", "token"));
+
+        assertEquals(500, response.getStatus());
+        org.mockito.ArgumentCaptor<AuditEvent> events =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).audit(events.capture());
+        assertEquals("REDACT", events.getAllValues().get(0).action());
+        assertEquals(List.of("INTENT", "ERROR"), events.getAllValues().stream()
+                .map(AuditEvent::outcome).toList());
+        assertEquals("IllegalStateException",
+                events.getAllValues().get(1).metadata().get("errorCode"));
+    }
+
+    @Test
+    void aFailedElevationGrantClosesItsIntentRow() throws Exception {
+        when(elevation.grant(any(), any(), any(), any(Integer.class).intValue()))
+                .thenThrow(new IllegalStateException("no resolver"));
+        ElevationServlet servlet = inject(new ElevationServlet());
+
+        var response = invoke(servlet, "POST", Map.of(), "application/json",
+                "{\"reason\":\"incident\"}", Map.of("CSRF-Token", "token"));
+
+        assertEquals(503, response.getStatus());
+        org.mockito.ArgumentCaptor<AuditEvent> events =
+                org.mockito.ArgumentCaptor.forClass(AuditEvent.class);
+        verify(console, times(2)).audit(events.capture());
+        assertEquals(List.of("INTENT", "ERROR"), events.getAllValues().stream()
+                .map(AuditEvent::outcome).toList());
+        assertEquals("ELEVATION_UNAVAILABLE",
+                events.getAllValues().get(1).metadata().get("errorCode"));
+    }
+
+    @Test
     void aRevokeRefusesToRunWhenTheIntentCannotBeAudited() throws Exception {
         auditAccepted = false;
         ElevationServlet servlet = inject(new ElevationServlet());
@@ -687,7 +853,7 @@ class WriteServletsAemContextTest {
                         && parameters.items() != null
                         && "trace-redrive".equals(parameters.requestId())));
 
-        when(quarantine.read(anyString())).thenReturn(quarantineRecord(), redactedRecord());
+        when(quarantine.readForRedaction(anyString())).thenReturn(quarantineRecord(), redactedRecord());
         var redact = invoke(inject(new QuarantineServlet()), "POST", Map.of(), "application/json",
                 "{\"id\":\"abcdef012345/instance_1\",\"action\":\"redact\",\"reason\":\"PII\"}",
                 Map.of("CSRF-Token", "token", "X-AJM-Request-Id", "trace-redact"));

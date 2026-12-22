@@ -202,6 +202,26 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals(0, stats.topics().size(), "scope=custom must not report platform topics");
     }
 
+    @Test
+    void statisticsScopeSiteOnlyReportsTopicsOwnedByThatSite() {
+        org.apache.sling.event.jobs.TopicStatistics kept =
+                mock(org.apache.sling.event.jobs.TopicStatistics.class);
+        when(kept.getTopic()).thenReturn("com/acme/a");
+        org.apache.sling.event.jobs.TopicStatistics other =
+                mock(org.apache.sling.event.jobs.TopicStatistics.class);
+        when(other.getTopic()).thenReturn("com/acme/b");
+        when(jobManager.getTopicStatistics()).thenReturn(List.of(kept, other));
+        when(ownership.forTopic(eq("com/acme/a"), anyBoolean())).thenReturn(
+                new OwnershipRegistry.Ownership("site-a", "Team A", "", "", "", 0, null, false));
+        when(ownership.forTopic(eq("com/acme/b"), anyBoolean())).thenReturn(
+                new OwnershipRegistry.Ownership("site-b", "Team B", "", "", "", 0, null, false));
+
+        JobDtos.Stats stats = service.statistics("site:site-a", Set.of(), admin());
+
+        assertEquals(1, stats.topics().size());
+        assertEquals("com/acme/a", stats.topics().get(0).get("topic"));
+    }
+
     // --- failures and truncation ----------------------------------------------------------------
 
     @Test
@@ -273,6 +293,25 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals("Delete", response.topics().stream()
                 .filter(topic -> "ref-updater/delete".equals(topic.topic()))
                 .findFirst().orElseThrow().label());
+    }
+
+    @Test
+    void aSelectedTopicFilterDoesNotShrinkTheTopicPickerChoices() {
+        when(catalog.topics()).thenReturn(List.of(
+                new JobDtos.Topic("com/acme/import", "Import"),
+                new JobDtos.Topic("com/acme/catalog", "Catalog")));
+        when(catalog.resolveTopics(eq("custom"), any())).thenReturn(List.of("com/acme/import"));
+        Job own = job("job-1", "com/acme/import", Job.JobState.SUCCEEDED, null);
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(own));
+
+        JobDtos.ListResponse response = service.list(new JobQuery("custom",
+                Set.of("com/acme/import"), Set.of(), Set.of(), null, "", null, null, 10, null,
+                "created", "desc", false, null, null), admin());
+
+        assertTrue(response.topics().stream().map(JobDtos.Topic::topic)
+                        .toList().containsAll(List.of("com/acme/import", "com/acme/catalog")),
+                "selecting a topic must not remove the other choices from the picker");
+        assertEquals(1, response.jobs().size());
     }
 
     @Test
@@ -623,6 +662,25 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     @Test
+    void aPageAndAnExportDoNotShareACacheEntry() {
+        when(settings.queryCacheSeconds()).thenReturn(60);
+        when(settings.maxLimit()).thenReturn(2);
+        when(settings.maxExportRows()).thenReturn(5);
+        when(settings.maxQueryLimit()).thenReturn(50);
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of());
+
+        long before = countFindJobs();
+        service.list(query("all"), admin(), false);
+        long afterPage = countFindJobs();
+        service.list(query("all"), admin(), true);
+        long afterExport = countFindJobs();
+
+        assertTrue(afterPage > before);
+        assertTrue(afterExport > afterPage,
+                "the export intent changes the scan ceiling and must not reuse the page entry");
+    }
+
+    @Test
     void theCacheIsClearedRatherThanGrowingWithoutBound() {
         when(settings.queryCacheSeconds()).thenReturn(60);
         for (int index = 0; index < 70; index++) {
@@ -891,8 +949,8 @@ class JobQueryServiceImplBehaviourTest {
         assertEquals(1, response.pagination().returned());
         assertTrue(response.pagination().hasMore());
         assertNotNull(response.pagination().nextCursorToken());
-        assertTrue(response.pagination().truncated(),
-                "a paged issue list reports itself as truncated for the footer");
+        assertFalse(response.pagination().truncated(),
+                "a next issue page is not a truncated scan");
     }
 
     @Test
@@ -1074,6 +1132,24 @@ class JobQueryServiceImplBehaviourTest {
     }
 
     @Test
+    void searchRedactsNestedPropertiesMatchedByAConfiguredPattern() {
+        when(settings.redactPropertyPatterns())
+                .thenReturn(List.of(java.util.regex.Pattern.compile("secret.*")));
+        Job job = job("job-1", TOPIC, Job.JobState.ERROR, null);
+        when(job.getPropertyNames()).thenReturn(Set.of("nested"));
+        when(job.getProperty("nested")).thenReturn(Map.of(
+                "secretToken", "nested-secret-value", "keep", "visible-value"));
+        when(jobManager.findJobs(any(), any(), anyLong(), any())).thenReturn(List.of(job));
+
+        assertEquals(0, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
+                "nested-secret-value", null, null, 10, null, "created", "desc", false, null, null),
+                admin()).jobs().size(), "a nested custom-redacted value must not be searchable");
+        assertEquals(1, service.list(new JobQuery("all", Set.of(), Set.of(), Set.of(), null,
+                "visible-value", null, null, 10, null, "created", "desc", false, null, null),
+                admin()).jobs().size(), "non-sensitive nested values remain searchable");
+    }
+
+    @Test
     void groupedFingerprintPaginationAdvancesWithTheCursor() {
         Job first = job("job-1", TOPIC, Job.JobState.ERROR, null);
         Job second = job("job-2", TOPIC, Job.JobState.ERROR, null);
@@ -1088,6 +1164,9 @@ class JobQueryServiceImplBehaviourTest {
         JobDtos.ListResponse page1 = service.list(page1Query, admin());
         assertEquals(3, page1.issues().size());
         assertNotNull(page1.pagination().nextCursorToken());
+        assertTrue(page1.pagination().hasMore());
+        assertFalse(page1.pagination().truncated(),
+                "a next page is pagination, not a truncated scan");
 
         JobDtos.ListResponse page2 = service.list(
                 new JobQuery("all", Set.of(), Set.of(), Set.of(), null, "", null, null, 1,
@@ -1097,6 +1176,9 @@ class JobQueryServiceImplBehaviourTest {
         assertFalse(page2.pagination().cursorExpired());
         assertEquals(1, page2.pagination().returned());
         assertNotNull(page2.pagination().nextCursorToken());
+        assertTrue(page2.pagination().hasMore());
+        assertFalse(page2.pagination().truncated(),
+                "grouped page 2 also has a next page without being truncated");
         String firstSample = page1.jobs().get(0).id();
         String secondSample = page2.jobs().get(0).id();
         assertNotEquals(firstSample, secondSample,

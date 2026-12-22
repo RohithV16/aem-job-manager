@@ -3,6 +3,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleHealthServiceImpl;
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.event.jobs.JobManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -213,6 +214,38 @@ class ConsoleHealthServiceReportTest {
 
         assertEquals("UNKNOWN", row.status());
         assertTrue(row.detail().contains("empty board is not a passing SLO"), row.detail());
+    }
+
+    @Test
+    void scopedHealthReportOnlyIncludesQueuesInTheCallersTopicScope() throws Exception {
+        TopicCatalog catalog = mock(TopicCatalog.class);
+        when(catalog.isHidden("com/acme/hidden")).thenReturn(true);
+        QueueHealthService.Slo breach = new QueueHealthService.Slo(300_000L, "BREACH", 1, 1,
+                null, null, 1, 1);
+        QueueHealthService.QueueRow hidden = new QueueHealthService.QueueRow("hidden-q", 1, 0,
+                List.of("com/acme/hidden"), false, null, null, null, null, null, 0L, null, false,
+                false, null, null, breach, true);
+        QueueHealthService.QueueRow visible = new QueueHealthService.QueueRow("visible-q", 1, 0,
+                List.of("com/acme/import"), false, null, null, null, null, null, 0L, null, false,
+                false, null, null, breach, true);
+        when(queueHealth.board()).thenReturn(new QueueHealthService.Board("now", "BREACH",
+                300_000L, 50, false, List.of(hidden, visible), List.of(), false, 0L, 180_000L, 1L));
+        when(queueHealth.healthRows(any(QueueHealthService.Board.class))).thenAnswer(invocation -> {
+            QueueHealthService.Board board = invocation.getArgument(0);
+            return board.queues().stream()
+                    .map(queue -> Map.of("id", "queue-" + queue.name(), "queue", queue.name(),
+                            "detail", "waiting", "fix", "scale"))
+                    .toList();
+        });
+        set("catalog", catalog);
+        JobDtos.Capabilities scoped = new JobDtos.Capabilities("viewer", true, false, false, false,
+                false, false, false, false, List.of("com/acme"));
+
+        ConsoleHealthService.Report report = service.report(scoped);
+
+        assertNotNull(row(report, "queue-visible-q"));
+        assertTrue(report.rows().stream().noneMatch(row -> "queue-hidden-q".equals(row.id())),
+                "a hidden queue must not be described to a topic-scoped caller");
     }
 
     @Test

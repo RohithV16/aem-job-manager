@@ -31,7 +31,9 @@ public interface ActionRequestStore {
     /**
      * Applied, but the result could not be stored. The claim is kept — with its per-job markers —
      * so a retry of the same id skips the jobs that already ran instead of executing the batch a
-     * second time. Abandoning it would delete exactly the evidence the retry needs.
+     * second time. Abandoning it would delete exactly the evidence the retry needs. A claim marked
+     * INCOMPLETE before any applied marker was stored is refused on reclaim: the executed item is
+     * unknown, so it must never run again.
      */
     String STATUS_INCOMPLETE = "INCOMPLETE";
 
@@ -93,8 +95,9 @@ public interface ActionRequestStore {
      * the instance. Records exist to replay a retry of the same request id; once that window has
      * passed they are dead weight.
      *
-     * @return the number of records removed; a failure is logged and reported as partial work, never
-     *         as a reason to skip the write path
+     * @return the number of records removed
+     * @throws IllegalStateException when the store is unavailable, a delete or the commit fails;
+     *         the caller records the retention outcome as an error
      */
     int purgeOlderThan(long maxAgeMillis);
 }

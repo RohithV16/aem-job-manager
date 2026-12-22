@@ -120,7 +120,15 @@ public class ViewsServlet extends ApiServlet {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so the shared view was not saved.");
             }
-            SharedViewStore.View saved = saveView(id, name, filters, actor);
+            SharedViewStore.View saved;
+            try {
+                saved = saveView(id, name, filters, actor);
+            } catch (RuntimeException exception) {
+                auditFailure(request, context, capabilities, "VIEW_SAVE", null, null,
+                        "Shared view save failed: " + exception.getMessage(), started, metadata,
+                        exception);
+                throw exception;
+            }
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     "VIEW_SAVE", null, null, "OK",
                     "Shared view '" + saved.name() + "' saved as " + saved.id() + ".", started,
@@ -168,7 +176,15 @@ public class ViewsServlet extends ApiServlet {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so the shared view was not removed.");
             }
-            boolean removed = deleteView(viewId);
+            boolean removed;
+            try {
+                removed = deleteView(viewId);
+            } catch (RuntimeException exception) {
+                auditFailure(request, context, capabilities, "VIEW_DELETE", null, null,
+                        "Shared view removal failed: " + exception.getMessage(), started, metadata,
+                        exception);
+                throw exception;
+            }
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     "VIEW_DELETE", null, null, removed ? "OK" : "NOT_FOUND",
                     removed ? SHARED_VIEW_PREFIX + viewId + " removed."

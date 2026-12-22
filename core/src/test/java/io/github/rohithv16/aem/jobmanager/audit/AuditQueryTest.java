@@ -47,6 +47,11 @@ class AuditQueryTest {
                 99999).normalized();
         assertEquals(end.minusDays(90), wide.from());
         assertEquals(5000, wide.limit());
+
+        AuditQuery export = new AuditQuery(end, end, null, null, null, null, null, 8000)
+                .normalized(8000);
+        assertEquals(8000, export.limit(),
+                "an explicit export ceiling above 5,000 must not be clamped to 5,000");
     }
 
     @Test

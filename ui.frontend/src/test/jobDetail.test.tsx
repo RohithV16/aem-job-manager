@@ -584,6 +584,22 @@ describe('the actions the server allows', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
     expect(document.querySelector('.ajm-jobdetail__more')).toBeNull();
   });
+
+  it('still shows the read-only notice when Trigger new job with same params is wired', () => {
+    renderDetail({
+      onTriggerSimilar: vi.fn(),
+      capabilities: {
+        ...capabilities,
+        canStop: false, canRetry: false, canRequeue: false, canRemove: false,
+        writable: false, readOnlyMode: true,
+      },
+    });
+
+    expect(document.querySelector('[data-actions-unavailable]'))
+      .toHaveTextContent('Read-only mode — actions unavailable');
+    expect(screen.getByRole('button', { name: /Trigger new job with same params/ }))
+      .toBeInTheDocument();
+  });
 });
 
 describe('leaving the page', () => {

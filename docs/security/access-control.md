@@ -141,8 +141,10 @@ Four mappings ship in `ServiceUserMapperImpl.amended~aem-job-manager`:
 The fourth user exists because ACLs cannot express "append a record but delete a whole expired
 day": the append-only user must not hold `jcr:removeNode`, and retention must. `GET
 …/api/diagnostics.model.json` opens each resolver and runs `Session.hasPermission` probes for
-paths that must be allowed and must be denied (`serviceUser.probes[]`); the diagnostics check fails
-if any of the four does not resolve.
+paths that must be allowed and must be denied (`serviceUser.probes[]`): read probes
+`/conf/aem-job-manager/ownership` (the allowed path), never the `/conf/aem-job-manager` root that
+`everyone` denies; the diagnostics check fails if any of the four does not resolve or any probe
+returns `ok: false`.
 
 The old `aem-job-manager-service` user no longer exists: repoinit does not create it, the mapping
 does not list it, and the resolver layer fails closed rather than falling back.
@@ -181,7 +183,9 @@ an earlier JCR version can still hold the original). Property redaction is cover
 A present `sling.sudo` cookie marks the session as impersonating; a fixed `x-ims-impersonator`
 header naming a different principal also marks the session as impersonating and names the
 impersonator for attribution. In both cases the session may read but cannot perform write actions
-(`403 IMPERSONATED_WRITE_BLOCKED`). The header is only sound if the edge strips client-supplied
+(`403 IMPERSONATED_WRITE_BLOCKED`); `/meta` capabilities, job `allowedActions` and `/explain`
+verdicts are narrowed to the same read-only shape (`writable: false`, action flags false) so the UI
+never advertises an action the session cannot perform. The header is only sound if the edge strips client-supplied
 copies; a request reaching AEM directly can set it.
 
 ## Read-only mode and out-of-the-box topics

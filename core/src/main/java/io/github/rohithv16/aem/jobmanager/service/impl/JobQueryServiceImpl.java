@@ -159,7 +159,7 @@ public class JobQueryServiceImpl implements JobQueryService {
             throw ApiException.forbidden(ACCESS_DENIED);
         }
         JobQuery query = normalize(input, export);
-        String key = cacheKey(query, capabilities);
+        String key = cacheKey(query, capabilities, export);
         if (settings.queryCacheSeconds() > 0) {
             Cached cached = cache.get(key);
             if (cached != null && System.currentTimeMillis() - cached.at < settings.queryCacheSeconds() * 1000L) {
@@ -234,14 +234,30 @@ public class JobQueryServiceImpl implements JobQueryService {
         if (topicStatistics == null) {
             return;
         }
+        String site = siteScope(normalizedScope);
         for (TopicStatistics statistics : topicStatistics) {
             if (statistics != null && statistics.getTopic() != null
                     && inScope(statistics.getTopic(), normalizedScope, topics)
+                    && (site == null || ownedBySite(statistics.getTopic(), site))
                     && visible(statistics.getTopic(), capabilities)) {
                 visibleStatistics.add(statistics);
                 topicsList.add(topicRow(statistics));
             }
         }
+    }
+
+    private static String siteScope(String scope) {
+        String value = scope == null ? "" : scope.trim();
+        if (!value.regionMatches(true, 0, "site:", 0, "site:".length())) {
+            return null;
+        }
+        String site = value.substring("site:".length()).trim();
+        return site.isEmpty() ? null : site;
+    }
+
+    private boolean ownedBySite(String topic, String site) {
+        OwnershipRegistry.Ownership owner = ownershipFor(topic);
+        return owner != null && owner.site() != null && site.equalsIgnoreCase(owner.site());
     }
 
     private Map<String, Object> topicRow(TopicStatistics statistics) {
@@ -529,7 +545,7 @@ public class JobQueryServiceImpl implements JobQueryService {
                 ? CursorCodec.encode(query, String.valueOf(to), "issue-" + to)
                 : null;
         JobDtos.Pagination pagination = new JobDtos.Pagination(samples.size(), available, to < available,
-                truncated || to < available, Instant.now().toString(), nextToken, cursorExpired,
+                truncated, Instant.now().toString(), nextToken, cursorExpired,
                 windowSize);
         return new JobDtos.ListResponse(
                 samples,
@@ -728,11 +744,8 @@ public class JobQueryServiceImpl implements JobQueryService {
             return false;
         }
         String site = query.siteScope();
-        if (site != null) {
-            OwnershipRegistry.Ownership owner = ownershipFor(topic);
-            if (owner == null || !site.equalsIgnoreCase(owner.site())) {
-                return false;
-            }
+        if (site != null && !site.isEmpty() && !ownedBySite(topic, site)) {
+            return false;
         }
         return true;
     }
@@ -800,13 +813,16 @@ public class JobQueryServiceImpl implements JobQueryService {
             for (String name : names) {
                 if (name != null) {
                     Object value = job.getProperty(name);
-                    properties.put(name, value == null ? "" : JobMapper.format(value));
+                    // Keep the raw value shape so redactProperties can inspect nested map and
+                    // collection keys against the configured patterns; formatting first would make
+                    // every nested value an opaque string and expose it to search.
+                    properties.put(name, value == null ? "" : value);
                 }
             }
             Map<String, Object> redacted = JobMapper.redactProperties(properties,
                     settings.redactPropertyPatterns());
             redacted.forEach((name, value) -> text.append(' ').append(name).append(' ')
-                    .append(JobMapper.redactText(String.valueOf(value))));
+                    .append(JobMapper.redactText(JobMapper.format(value))));
         }
         return text.toString().toLowerCase(Locale.ROOT).contains(needle);
     }
@@ -967,7 +983,8 @@ public class JobQueryServiceImpl implements JobQueryService {
         // The configured catalogue is instance-wide; a scoped request is only offered what that
         // scope scans.
         for (JobDtos.Topic topic : catalog.topics()) {
-            if (inScope(topic.topic(), scope, requestedTopics)
+            // The picker offers the whole scope, never only the currently selected topics[] filter.
+            if (inScope(topic.topic(), scope, Set.of())
                     && visible(topic.topic(), capabilities)) {
                 byTopic.put(topic.topic(), topic);
             }
@@ -983,7 +1000,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         }
         for (TopicStatistics item : statistics) {
             if (item != null && item.getTopic() != null
-                    && inScope(item.getTopic(), scope, requestedTopics)
+                    && inScope(item.getTopic(), scope, Set.of())
                     && visible(item.getTopic(), capabilities)) {
                 extras.add(item.getTopic());
             }
@@ -1106,9 +1123,10 @@ public class JobQueryServiceImpl implements JobQueryService {
         };
     }
 
-    private String cacheKey(JobQuery query, JobDtos.Capabilities capabilities) {
+    private String cacheKey(JobQuery query, JobDtos.Capabilities capabilities, boolean export) {
         return String.join("|",
                 Long.toString(settings.revision()),
+                Boolean.toString(export),
                 capabilities.role(),
                 // The mode is part of the answer: a response cached before the freeze would otherwise
                 // keep offering actions the console now refuses.

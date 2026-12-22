@@ -306,7 +306,7 @@ public class ReadinessServiceImpl implements ReadinessService {
             if (!canAdd) {
                 return Check.fail(AUDIT_ID, AUDIT_LABEL,
                         "The audit service user cannot write to " + AUDIT_PATH + ".",
-                        "Grant jcr:addChildNodes,jcr:nodeTypeManagement,jcr:setProperties on "
+                        "Grant jcr:addChildNodes,jcr:nodeTypeManagement,jcr:modifyProperties on "
                                 + "/var/aem-job-manager/audit to the audit service user in the repoinit config.");
             }
             return Check.pass(AUDIT_ID, AUDIT_LABEL,
@@ -320,11 +320,19 @@ public class ReadinessServiceImpl implements ReadinessService {
         if (catalog.handlersKnown()) {
             known.addAll(catalog.handlerTopics());
         }
-        return prefixes(settings.topicPrefixesAbsent(), settings.topicPrefixes(), known);
+        boolean mappedTopics = !catalog.allCustomTopics().isEmpty();
+        return prefixes(settings.topicPrefixesAbsent(), settings.topicPrefixes(), known,
+                mappedTopics);
     }
 
     /** Pure, so the "absent key is a WARN naming the key" rule is a unit test. */
     public static Check prefixes(boolean absent, Set<String> configured, Set<String> known) {
+        return prefixes(absent, configured, known, false);
+    }
+
+    /** Pure overload that accounts for scope=custom topics populated by topicMappings. */
+    public static Check prefixes(boolean absent, Set<String> configured, Set<String> known,
+                                 boolean mappedTopics) {
         if (absent) {
             // H3: an absent key is not "everything is custom". Say which key is missing and what
             // the console does without it, instead of silently changing which jobs are in scope.
@@ -335,6 +343,11 @@ public class ReadinessServiceImpl implements ReadinessService {
                             + "empty; scope=all still lists every topic).");
         }
         if (configured.isEmpty()) {
+            if (mappedTopics) {
+                return Check.pass(PREFIXES_ID, PREFIXES_LABEL,
+                        "No topic prefixes are configured; scope=custom is populated by topicMappings "
+                                + "(" + known.size() + " known topic(s)).");
+            }
             return Check.warn(PREFIXES_ID, PREFIXES_LABEL,
                     "No topic prefixes are configured, so the application-jobs scope (scope=custom) is "
                             + "empty and says so. Only scope=all lists jobs on this instance.",

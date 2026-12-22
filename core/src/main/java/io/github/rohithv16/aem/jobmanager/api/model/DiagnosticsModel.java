@@ -267,13 +267,27 @@ public class DiagnosticsModel {
         }
         body.put("split", split);
         body.put("allResolved", allResolved);
-        body.put("probes", probes(opened));
-        check(checks, "serviceUser", "Service user split", allResolved ? "PASS" : "FAIL",
-                allResolved
-                        ? "All four subservices resolve: read, write, audit (append-only) and retention."
-                        : "At least one subservice does not resolve; the split cannot be proven.",
-                allResolved ? null : "Fix the ServiceUserMapper amendment and the service users under "
-                        + "/home/users/system/aem-job-manager.");
+        List<Map<String, Object>> probeRows = probes(opened);
+        boolean probesOk = probeRows.stream()
+                .allMatch(row -> Boolean.TRUE.equals(row.get("ok")));
+        body.put("probes", probeRows);
+        boolean passed = allResolved && probesOk;
+        String detail;
+        String fix;
+        if (!allResolved) {
+            detail = "At least one subservice does not resolve; the split cannot be proven.";
+            fix = "Fix the ServiceUserMapper amendment and the service users under "
+                    + "/home/users/system/aem-job-manager.";
+        } else if (!probesOk) {
+            detail = "All four subservices resolve, but at least one effective-permission probe "
+                    + "failed; the split's ACLs are not proven.";
+            fix = "Fix the ACLs for the failed probe rows under /var/aem-job-manager, "
+                    + "/conf/aem-job-manager/ownership and the audit tree.";
+        } else {
+            detail = "All four subservices resolve and every effective-permission probe passed.";
+            fix = null;
+        }
+        check(checks, "serviceUser", "Service user split", passed ? "PASS" : "FAIL", detail, fix);
         return body;
     }
 
@@ -361,12 +375,12 @@ public class DiagnosticsModel {
                 + java.time.LocalDate.now(java.time.ZoneId.systemDefault()).getYear();
         probe(rows, "read", opened.get("read"), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
-                new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, "deny" },
-                new String[] { "/conf/aem-job-manager", "read", ALLOW }));
+                new String[] { "/var/aem-job-manager/quarantine/probe", ADD_NODE, "deny" },
+                new String[] { "/conf/aem-job-manager/ownership", "read", ALLOW }));
         probe(rows, WRITE, opened.get(WRITE), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
                 new String[] { auditYear, ADD_NODE, "deny" },
-                new String[] { "/var/aem-job-manager/quarantine", ADD_NODE, ALLOW },
+                new String[] { "/var/aem-job-manager/quarantine/probe", ADD_NODE, ALLOW },
                 new String[] { "/var/aem-job-manager/elevation", SET_PROPERTY, ALLOW }));
         probe(rows, AUDIT, opened.get(AUDIT), List.of(
                 new String[] { ReadinessService.AUDIT_PATH, "read", ALLOW },

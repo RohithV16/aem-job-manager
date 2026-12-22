@@ -286,13 +286,24 @@ export default function App() {
     publishStatus(next);
   }, []);
 
+  /** Refreshes every server payload whose capabilities/actions depend on the write window. */
+  const refreshAfterElevation = useCallback(async () => {
+    await metaQuery.refetch();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+      queryClient.invalidateQueries({ queryKey: ['job'] }),
+      queryClient.invalidateQueries({ queryKey: ['stats'] }),
+      queryClient.invalidateQueries({ queryKey: ['quarantine'] }),
+    ]);
+  }, [metaQuery, queryClient]);
+
   const enableWrites = useCallback(async (minutes: number, reason: string, ticket: string) => {
     setElevationBusy(true);
     setElevationError(undefined);
     try {
       const result = await grantElevation(minutes, reason, ticket);
       setElevationOpen(false);
-      await metaQuery.refetch();
+      await refreshAfterElevation();
       notify('success', 'Writes enabled', result.changed
         ? 'Recorded in the audit trail. The window lapses on its own.'
         : 'No change.');
@@ -301,20 +312,20 @@ export default function App() {
     } finally {
       setElevationBusy(false);
     }
-  }, [metaQuery, notify]);
+  }, [notify, refreshAfterElevation]);
 
   const disableWrites = useCallback(async () => {
     setElevationBusy(true);
     try {
       await revokeElevation();
-      await metaQuery.refetch();
+      await refreshAfterElevation();
       notify('success', 'Writes disabled', 'Read-only mode is in force again.');
     } catch (error) {
       notify('error', 'Could not disable writes', error instanceof ApiError ? error.message : undefined);
     } finally {
       setElevationBusy(false);
     }
-  }, [metaQuery, notify]);
+  }, [notify, refreshAfterElevation]);
 
   const changeTab = useCallback((next: string) => {
     if (!isAdmin && (next === 'audit' || next === 'admin')) return;
@@ -352,7 +363,10 @@ export default function App() {
         keywords: `view ${view.id}`,
         group: 'Views',
         kind: 'command',
-        run: () => applyView(applyViewFilters(view, filters), view.id),
+        run: () => {
+          applyView(applyViewFilters(view, filters), view.id);
+          changeTab('jobs');
+        },
       });
     });
     TABS.filter((next) => isAdmin || (next !== 'audit' && next !== 'admin')).forEach((next) => {
@@ -403,7 +417,7 @@ export default function App() {
       },
     });
     return commands;
-  }, [applyView, filters, isAdmin, metaQuery.data, notify, setTab, theme, toggleTheme, views]);
+  }, [applyView, changeTab, filters, isAdmin, metaQuery.data, notify, setTab, theme, toggleTheme, views]);
 
   const registerJobs = useCallback((jobs: Job[]) => {
     loadedJobs.current = jobs;
@@ -431,10 +445,14 @@ export default function App() {
     setPins(readPins(instanceId));
   }, [instanceId]);
 
-  const activeView = useMemo(
-    () => views.find((view) => viewIsActive(view, filters)) ?? null,
-    [filters, views],
-  );
+  const activeView = useMemo(() => {
+    const matching = views.filter((view) => viewIsActive(view, filters));
+    if (matching.length === 0) return null;
+    // The route's stored id is the view the operator actually applied; a preset with identical
+    // filters must not relabel that shared view.
+    const named = route.view ? matching.find((view) => view.id === route.view) : undefined;
+    return named ?? matching[0] ?? null;
+  }, [filters, route.view, views]);
 
   const applySavedView = useCallback((view: ViewDef) => {
     applyView(applyViewFilters(view, filters), view.id);

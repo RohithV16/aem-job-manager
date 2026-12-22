@@ -201,7 +201,15 @@ public class QuarantineServlet extends ApiServlet {
                     "The audit trail is unavailable, so nothing was redriven.");
         }
         String actor = ApiSupport.userId(request);
-        JobDtos.RedriveResponse result = runRedrive(id, actor, requestId);
+        JobDtos.RedriveResponse result;
+        try {
+            result = runRedrive(id, actor, requestId);
+        } catch (RuntimeException exception) {
+            auditFailure(request, context, capabilities, ACTION_REDRIVE, entry.jobId(),
+                    entry.topic(), "Redrive failed: " + exception.getMessage(), started, metadata,
+                    exception);
+            throw exception;
+        }
         audit(new ApiSupport.AuditParameters(request, context, capabilities, ACTION_REDRIVE,
                 entry.jobId(), entry.topic(), result.outcome(), result.message(), started,
                 outcomeMetadata(entry, reason, result)));
@@ -285,7 +293,7 @@ public class QuarantineServlet extends ApiServlet {
             throw ApiException.badRequest("A reason of at least " + settings(context).minReasonLength()
                     + " characters is required to redact.");
         }
-        JobDtos.QuarantineRecord before = quarantine.read(id);
+        JobDtos.QuarantineRecord before = quarantine.readForRedaction(id);
         boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
                 "REDACT", before.jobId(), before.topic(), "INTENT",
                 "Redaction requested for quarantine record " + id + ".", started,
@@ -294,7 +302,16 @@ public class QuarantineServlet extends ApiServlet {
             throw new ApiException(503, "AUDIT_UNAVAILABLE",
                     "The audit trail is unavailable, so the redaction was not executed.");
         }
-        JobDtos.RedactionResult result = quarantine.redact(id, ApiSupport.userId(request), reason);
+        JobDtos.RedactionResult result;
+        try {
+            result = quarantine.redact(id, ApiSupport.userId(request), reason);
+        } catch (RuntimeException exception) {
+            auditFailure(request, context, capabilities, "REDACT", before.jobId(), before.topic(),
+                    "Redaction failed: " + exception.getMessage(), started,
+                    Map.of(KEY_QUARANTINE_ID, id, KEY_REASON, reason == null ? "" : reason),
+                    exception);
+            throw exception;
+        }
         audit(new ApiSupport.AuditParameters(request, context, capabilities, "REDACTED",
                 before.jobId(), before.topic(), "OK",
                 "Cleared " + result.clearedFields().size() + " free-text field(s) from quarantine "
@@ -312,7 +329,7 @@ public class QuarantineServlet extends ApiServlet {
                 "stackPresent", before.stack() != null,
                 "logTailPresent", before.logTail() != null,
                 "properties", before.properties().size()));
-        JobDtos.QuarantineRecord after = quarantine.read(id);
+        JobDtos.QuarantineRecord after = quarantine.readForRedaction(id);
         body.put("after", Map.of(
                 "messagePresent", after.resultMessage() != null && !after.resultMessage().isBlank(),
                 "stackPresent", after.stack() != null,

@@ -181,11 +181,23 @@ class ActionRequestStoreImplBranchesTest {
     @Test
     void anIncompleteClaimIsReclaimableAtOnce() {
         Resource node = existing(ActionRequestStore.STATUS_INCOMPLETE, new Date(), "fp");
+        when(node.getValueMap().get(ActionRequestStoreImpl.APPLIED_PROPERTY))
+                .thenReturn(new String[] {"job-1"});
         ModifiableValueMap adaptedMap = mock(ModifiableValueMap.class);
         when(node.adaptTo(ModifiableValueMap.class)).thenReturn(adaptedMap);
 
         assertTrue(store.claim(ID, "fp", "STOP", "admin", 1),
-                "INCOMPLETE means the retry must run now, not after a stale window");
+                "INCOMPLETE with a marker means the retry must run now, not after a stale window");
+    }
+
+    @Test
+    void anIncompleteClaimWithoutAppliedMarkersIsRefusedEvenWhenStale() {
+        existing(ActionRequestStore.STATUS_INCOMPLETE,
+                new Date(System.currentTimeMillis() - ActionRequestStoreImpl.STALE_CLAIM_MS - 1_000L),
+                "fp");
+
+        assertFalse(store.claim(ID, "fp", "STOP", "admin", 1),
+                "a marker write that failed must never be reclaimed and re-executed");
     }
 
     @Test

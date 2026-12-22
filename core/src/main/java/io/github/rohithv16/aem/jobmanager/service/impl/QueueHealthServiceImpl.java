@@ -155,12 +155,9 @@ public class QueueHealthServiceImpl implements QueueHealthService {
         }
         long age = Math.max(0L, now - cachedAt);
         boolean stale = age > staleAfter;
-        if (!stale) {
-            return current;
-        }
         return new Board(current.generatedAt(), current.sloState(), current.sloMs(),
                 current.sampleLimitPerTopic(), current.truncated(), current.queues(),
-                current.notes(), true, age, staleAfter, current.sampleDurationMs());
+                current.notes(), stale, age, staleAfter, current.sampleDurationMs());
     }
 
     private long staleAfterMs() {
@@ -241,16 +238,27 @@ public class QueueHealthServiceImpl implements QueueHealthService {
             if (topic == null || topic.isBlank()) {
                 continue;
             }
-            if ("*".equals(topic.trim())) {
-                // Sling's default queue subscribes with "*"; there is no topic to query.
+            String trimmed = topic.trim();
+            if (isWildcardTopic(trimmed)) {
+                // Sling queue topics accept "*", a trailing "*" (subpackages) or a trailing "."
+                // (package). findJobs compares topics literally, so query all topics instead and
+                // let the queue-name filter keep only this queue's jobs.
                 facts.allTopics = true;
-                facts.topics.add("*");
+                if (facts.topics.size() < TOPICS_PER_QUEUE) {
+                    facts.topics.add("*".equals(trimmed) ? "*" : trimmed);
+                } else {
+                    facts.topicsTruncated = true;
+                }
             } else if (facts.topics.size() < TOPICS_PER_QUEUE) {
                 facts.topics.add(topic);
             } else {
                 facts.topicsTruncated = true;
             }
         }
+    }
+
+    private static boolean isWildcardTopic(String topic) {
+        return "*".equals(topic) || topic.endsWith("*") || topic.endsWith(".");
     }
 
     private static Rates rates(QueueState state, QueueFacts facts, long now) {
@@ -348,7 +356,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
                 break;
             }
             for (JobManager.QueryType type : SAMPLE_TYPES) {
-                sampleTopic(waits, type, topic, now, sampleCache);
+                sampleTopic(waits, type, topic, now, queueName, sampleCache);
             }
         }
         return toArray(waits);
@@ -385,9 +393,12 @@ public class QueueHealthServiceImpl implements QueueHealthService {
     }
 
     private void sampleTopic(List<Long> waits, JobManager.QueryType type, String topic, long now,
-            Map<String, Collection<Job>> sampleCache) {
+            String queueName, Map<String, Collection<Job>> sampleCache) {
         for (Job job : cachedJobs(sampleCache, type, topic)) {
-            addWait(waits, job, now);
+            // A shared topic appears in more than one queue: only this queue's jobs contribute.
+            if (job != null && queueName.equals(job.getQueueName())) {
+                addWait(waits, job, now);
+            }
         }
     }
 
@@ -471,7 +482,14 @@ public class QueueHealthServiceImpl implements QueueHealthService {
 
     @Override
     public List<Map<String, String>> healthRows() {
-        Board current = board();
+        return healthRows(board());
+    }
+
+    @Override
+    public List<Map<String, String>> healthRows(Board current) {
+        if (current == null) {
+            return List.of();
+        }
         List<Map<String, String>> rows = new ArrayList<>();
         for (QueueRow row : current.queues()) {
             Long oldest = row.oldestWaitMs();

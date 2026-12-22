@@ -95,6 +95,28 @@ class RequestCorrelationFilterTest {
     }
 
     @Test
+    void aConsoleApiMountedAtACustomPathStillGetsTheCorrelationLifecycle() throws Exception {
+        String resourcePath = "/content/custom-console/jcr:content/api/meta";
+        Resource resource = context.create().resource(resourcePath,
+                "sling:resourceType", ApiResources.META);
+        ResourceResolver resolver = mock(ResourceResolver.class);
+        when(resolver.getUserID()).thenReturn("alice");
+        MockSlingHttpServletRequest request =
+                new MockSlingHttpServletRequest(resolver, context.bundleContext());
+        request.setResource(resource);
+        ((MockRequestPathInfo) request.getRequestPathInfo()).setResourcePath(resourcePath);
+        request.setHeader("X-AJM-Request-Id", "custom-mount-trace");
+        MockSlingHttpServletResponse response = new MockSlingHttpServletResponse();
+        AtomicReference<String> during = new AtomicReference<>();
+
+        filter.doFilter(request, response, (req, res) -> during.set(MDC.get("ajmRequestId")));
+
+        assertEquals("custom-mount-trace", response.getHeader("X-AJM-Request-Id"));
+        assertEquals("custom-mount-trace", during.get());
+        assertNull(MDC.get("ajmRequestId"));
+    }
+
+    @Test
     void aRateLimitedRequestGets429AndAComputedRetryAfterHeader() throws Exception {
         String resourcePath = "/apps/aem-job-manager/content/dashboard/jcr:content/api/action";
         Resource resource = context.create().resource(resourcePath,

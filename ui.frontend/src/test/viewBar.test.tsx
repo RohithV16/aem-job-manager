@@ -377,6 +377,19 @@ describe('the compact view list search', () => {
     render(bar());
     expect(screen.queryByLabelText('Search views')).toBeNull();
   });
+
+  it('keeps the active search input when the list shrinks below the threshold', () => {
+    const { rerender } = render(bar({ views }));
+    fireEvent.change(screen.getByLabelText('Search views'), { target: { value: 'bob' } });
+    expect(screen.queryByRole('button', { name: 'Needs triage' })).toBeNull();
+
+    const shortViews = allViews(sharedViewDefs(shared.slice(0, 1)));
+    rerender(bar({ views: shortViews }));
+    const search = screen.getByLabelText('Search views');
+    expect(search).toHaveValue('bob');
+    expect(screen.queryByRole('button', { name: 'Needs triage' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Clear view search' })).toBeInTheDocument();
+  });
 });
 
 describe('async shared-view deletion failures', () => {

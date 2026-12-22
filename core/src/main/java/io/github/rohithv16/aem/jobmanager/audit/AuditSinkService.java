@@ -179,7 +179,8 @@ public class AuditSinkService {
         durable.put("durable", true);
         durable.put("detail", jcrEnabled()
                 ? "Durable JCR store under /var/aem-job-manager/audit."
-                : "Not in auditSinks: there is no durable audit store, so every audited write is refused.");
+                : "Not in auditSinks: there is no durable audit store; sink-only writes are "
+                        + "accepted only while a configured side sink acknowledges each record.");
         rows.add(durable);
         for (AuditSink sink : sinks()) {
             if (sink == null) {

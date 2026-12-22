@@ -788,7 +788,7 @@ export function JobDetailPage({
         loading={loading}
         pinned={pinned}
         actions={actions}
-        hasActions={actions.length > 0 || Boolean(job && onTriggerSimilar)}
+        hasActions={actions.length > 0}
         readOnlyOnly={readOnlyOnly}
         primary={primary}
         onBack={onBack}

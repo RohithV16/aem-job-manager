@@ -222,6 +222,7 @@ class JobControlServiceImplErrorPathsTest {
         Set<String> names = new LinkedHashSet<>();
         names.add("event.job.id");
         names.add("slingevent:created");
+        names.add("sling:resourceType");
         names.add("jcr:path");
         names.add("rep:user");
         names.add(JobLineage.REQUEUED_FROM);
@@ -251,6 +252,7 @@ class JobControlServiceImplErrorPathsTest {
         assertEquals("value", carried.get("payload"));
         assertFalse(carried.containsKey("event.job.id"));
         assertFalse(carried.containsKey("slingevent:created"));
+        assertFalse(carried.containsKey("sling:resourceType"));
         assertFalse(carried.containsKey("jcr:path"));
         assertFalse(carried.containsKey("rep:user"));
         assertFalse(carried.containsKey("nothing"));

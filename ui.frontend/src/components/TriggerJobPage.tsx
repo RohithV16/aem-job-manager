@@ -471,7 +471,7 @@ export function TriggerJobPage({
               {templateOmitted ? (
                 <output className="ajm-muted ajm-trigger__template-omitted">
                   Some template parameters were omitted from the display by the size cap and will be
-                  carried over unchanged unless removed by name.
+                  carried over unchanged; they cannot be edited or removed here.
                 </output>
               ) : null}
             </div>

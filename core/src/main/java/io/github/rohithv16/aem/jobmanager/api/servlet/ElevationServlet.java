@@ -99,17 +99,45 @@ public class ElevationServlet extends ApiServlet {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so write mode was not enabled.");
             }
-            // The grant is written for the caller only: elevation is per user, so this request
-            // can never lift the read-only switch for anybody else.
-            ElevationService.State state = grant(actor, reason, ticket, minutes);
+            // A previous grant that already lapsed is still on record until the nightly sweep.
+            // Audit that lapse before the new grant overwrites it, otherwise the EXPIRED row would
+            // never be written. If the audit cannot be recorded, refuse to overwrite the record.
+            ElevationService.State state;
+            try {
+                ElevationService.State lapsed = elevation.lapsedFor(actor);
+                if (lapsed != null) {
+                    boolean lapseAudited = audit(new ApiSupport.AuditParameters(request, context,
+                            capabilities, ACTION_ELEVATION, lapsed.userId(), null, "EXPIRED",
+                            "Write mode elevation lapsed at " + lapsed.expiresAt() + ".", started,
+                            java.util.Map.of()));
+                    if (!lapseAudited) {
+                        throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                                "The lapse of the previous write mode elevation could not be "
+                                        + "recorded, so write mode was not re-enabled.");
+                    }
+                }
+                // The grant is written for the caller only: elevation is per user, so this request
+                // can never lift the read-only switch for anybody else.
+                state = grant(actor, reason, ticket, minutes);
+            } catch (RuntimeException exception) {
+                auditFailure(request, context, capabilities, ACTION_ELEVATION, null, null,
+                        "Write mode elevation failed: " + exception.getMessage(), started, metadata,
+                        exception);
+                throw exception;
+            }
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "OK",
                     "Write mode enabled for " + actor + " until " + state.expiresAt() + ".", started, metadata));
             if (relay != null) {
+                long grantedMinutes = state.grantedAt() != null && state.expiresAt() != null
+                        ? Math.max(0L, java.time.Duration.between(state.grantedAt(), state.expiresAt())
+                        .toMinutes())
+                        : minutes;
                 relay.afterOperation(new ChatOpsRelay.OperationParameters(ACTION_ELEVATION,
                         actor, capabilities.role(), reason,
-                        "Write mode enabled for " + actor + " for " + minutes + " minutes, until "
-                                + state.expiresAt() + ".", List.of(), ApiSupport.consoleUrl(context),
+                        "Write mode enabled for " + actor + " for " + grantedMinutes
+                                + " minutes, until " + state.expiresAt() + ".", List.of(),
+                        ApiSupport.consoleUrl(context),
                         io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelation.id(request)));
             }
             noStore(response);
@@ -150,6 +178,15 @@ public class ElevationServlet extends ApiServlet {
         } catch (IllegalStateException exception) {
             throw new ApiException(503, "ELEVATION_UNAVAILABLE",
                     "The elevation could not be recorded, so writes stay disabled.");
+        }
+    }
+
+    private boolean revoke(String target) {
+        try {
+            return elevation.revoke(target);
+        } catch (IllegalStateException exception) {
+            throw new ApiException(503, "ELEVATION_UNAVAILABLE",
+                    "The elevation could not be revoked, so writes remain as they were.");
         }
     }
 
@@ -211,7 +248,15 @@ public class ElevationServlet extends ApiServlet {
                 throw new ApiException(503, "AUDIT_UNAVAILABLE",
                         "The audit trail is unavailable, so write mode was not disabled.");
             }
-            boolean revoked = elevation.revoke(target);
+            boolean revoked;
+            try {
+                revoked = revoke(target);
+            } catch (RuntimeException exception) {
+                auditFailure(request, context, capabilities, ACTION_ELEVATION, null, null,
+                        "Write mode disable failed: " + exception.getMessage(), started,
+                        java.util.Map.of(), exception);
+                throw exception;
+            }
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "OK",
                     revoked ? "Write mode disabled early for " + target + " by " + actor + "."

@@ -1,8 +1,11 @@
 package io.github.rohithv16.aem.jobmanager.service.impl;
 
+import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService;
+import io.github.rohithv16.aem.jobmanager.service.QueueBoardScoping;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
 import io.github.rohithv16.aem.jobmanager.service.ReadinessService;
+import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
@@ -57,6 +60,10 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
 
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
     @SuppressWarnings("java:S3077")
+    private volatile TopicCatalog catalog;
+
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    @SuppressWarnings("java:S3077")
     private volatile AuditSinkService sinks;
 
     /** Optional on purpose: its absence is itself a FAIL row, not a model-creation exception. */
@@ -66,11 +73,16 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
 
     @Override
     public Report report() {
+        return report(null);
+    }
+
+    @Override
+    public Report report(JobDtos.Capabilities capabilities) {
         List<Row> rows = new ArrayList<>();
         rows.add(jobManagerRow());
         rows.addAll(sinkRows());
         rows.add(readinessRow());
-        rows.addAll(queueRows());
+        rows.addAll(queueRows(capabilities));
         int fail = count(rows, "FAIL");
         int warn = count(rows, "WARN");
         int unknown = count(rows, STATUS_UNKNOWN);
@@ -146,9 +158,9 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
                             "The durable JCR store is enabled; its commit is what gates a write.",
                             null, SCOPE_CONSOLE)
                     : new Row("sink-jcr", "Audit store: jcr", "FAIL",
-                            "jcr is not in auditSinks, so there is no durable audit store. "
-                                    + "Every audited write is refused or, with a sink-only "
-                                    + "configuration, only as durable as that sink.",
+                            "jcr is not in auditSinks, so there is no durable audit store; "
+                                    + "sink-only writes are accepted only while a configured side "
+                                    + "sink acknowledges each record.",
                             "Add 'jcr' to auditSinks; a side sink is not a durable record.",
                             SCOPE_CONSOLE));
         } else if (enabled) {
@@ -234,14 +246,21 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
         }
     }
 
-    private List<Row> queueRows() {
+    private List<Row> queueRows(JobDtos.Capabilities capabilities) {
         QueueHealthService.Board board;
         try {
             board = queueHealth.board();
+            if (capabilities != null) {
+                board = QueueBoardScoping.scope(board, capabilities, catalog);
+            }
         } catch (RuntimeException exception) {
             return List.of(new Row(QUEUES_ID, QUEUES_LABEL, STATUS_UNKNOWN,
                     "The queue board could not be sampled: " + exception.getClass().getSimpleName(),
                     "Inspect the AEM error log.", SCOPE_PLATFORM));
+        }
+        if (board == null) {
+            return List.of(new Row(QUEUES_ID, QUEUES_LABEL, STATUS_UNKNOWN,
+                    "The queue board is unavailable.", "Inspect the AEM error log.", SCOPE_PLATFORM));
         }
         List<Row> rows = new ArrayList<>();
         if (board.stale()) {
@@ -254,7 +273,8 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
                             + Math.max(0, board.staleAfterMs()) / 1000L + " s.",
                     SCOPE_PLATFORM));
         }
-        for (Map<String, String> row : queueHealth.healthRows()) {
+        for (Map<String, String> row : capabilities == null
+                ? queueHealth.healthRows() : queueHealth.healthRows(board)) {
             rows.add(new Row(row.get("id"), "Queue " + row.get("queue"), "WARN",
                     row.get("detail"), row.get("fix"), SCOPE_PLATFORM));
         }
