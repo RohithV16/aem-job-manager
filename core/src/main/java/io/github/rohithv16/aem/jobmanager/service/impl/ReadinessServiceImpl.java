@@ -7,14 +7,21 @@ import io.github.rohithv16.aem.jobmanager.service.ReadinessService;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.audit.AuditRetentionJobExecutor;
+import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
+import io.github.rohithv16.aem.jobmanager.audit.RetentionSchedule;
+import io.github.rohithv16.aem.jobmanager.audit.RetentionStatus;
 import org.apache.jackrabbit.api.security.user.Authorizable;
 import org.apache.jackrabbit.api.security.user.Group;
 import org.apache.jackrabbit.api.security.user.UserManager;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
+import org.apache.sling.event.jobs.JobManager;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
+import org.osgi.service.component.annotations.ReferenceCardinality;
+import org.osgi.service.component.annotations.ReferencePolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -55,6 +62,10 @@ public class ReadinessServiceImpl implements ReadinessService {
     private static final String RELAY_LABEL = "Notification console URL";
     private static final String RELAY_CRON_ID = "relaySuccessCron";
     private static final String RELAY_CRON_LABEL = "Success digest schedule";
+    private static final String SINKS_ID = "auditSinks";
+    private static final String SINKS_LABEL = "Audit sinks";
+    private static final String RETENTION_ID = "retention";
+    private static final String RETENTION_LABEL = "Nightly retention";
 
     @Reference
     private JobManagerSettings settings;
@@ -75,6 +86,19 @@ public class ReadinessServiceImpl implements ReadinessService {
     private ResourceResolverFactory resolverFactory;
 
     /**
+     * Optional on purpose: a missing sink dispatcher or JobManager is a named SKIP/FAIL row, not a
+     * reason to fail activation of the readiness service (and with it console health).
+     */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    private volatile AuditSinkService auditSinks;
+
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    private volatile JobManager jobManager;
+
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    private volatile RetentionStatus retentionStatus;
+
+    /**
      * The parameter is ignored: the doctor always opens its own read-only service resolver so a
      * caller's request resolver (with the caller's permissions) can never widen the probe.
      */
@@ -86,6 +110,7 @@ public class ReadinessServiceImpl implements ReadinessService {
             checks.add(groups(service));
             checks.add(serviceUser(service));
             checks.add(audit());
+            checks.add(auditSinks());
             checks.add(prefixes());
             checks.add(topicMappings());
             checks.add(ownership());
@@ -93,6 +118,7 @@ public class ReadinessServiceImpl implements ReadinessService {
             checks.add(ticketPattern());
             checks.add(relayLinks());
             checks.add(relaySuccessCron());
+            checks.add(retention());
             checks.add(topology(service));
         } catch (RuntimeException exception) {
             LOG.debug("Readiness report degraded", exception);
@@ -490,6 +516,124 @@ public class ReadinessServiceImpl implements ReadinessService {
         }
         return Check.pass(RELAY_CRON_ID, RELAY_CRON_LABEL,
                 "Success digest is scheduled with cron '" + cron + "'.");
+    }
+
+    private Check retention() {
+        String cron = settings.auditRetentionCron();
+        if (!settings.auditRetentionCronValid()) {
+            return Check.fail(RETENTION_ID, RETENTION_LABEL,
+                    "auditRetentionCron ('" + cron + "') is not a valid 6 or 7 field cron expression, "
+                            + "so the nightly retention job is not scheduled.",
+                    "Set auditRetentionCron to a valid Quartz/Sling cron expression such as 0 30 3 * * ?.");
+        }
+        JobManager manager = jobManager;
+        RetentionSchedule.State schedule =
+                RetentionSchedule.inspect(manager, AuditRetentionJobExecutor.JOB_TOPIC);
+        if (manager == null) {
+            return Check.skip(RETENTION_ID, RETENTION_LABEL,
+                    "The JobManager is unavailable, so the retention schedule cannot be verified.");
+        }
+        if (schedule.present() == null) {
+            return Check.warn(RETENTION_ID, RETENTION_LABEL,
+                    "The retention schedule could not be read: " + schedule.error() + ".",
+                    "Check the Sling Jobs bundle and the AEM error log.");
+        }
+        if (!Boolean.TRUE.equals(schedule.present())) {
+            return Check.fail(RETENTION_ID, RETENTION_LABEL,
+                    "No scheduled job exists for topic " + AuditRetentionJobExecutor.JOB_TOPIC
+                            + ", so audit purge, request cleanup, elevation expiry and quarantine "
+                            + "eviction never run.",
+                    "Check that the Sling Jobs bundle is active and auditRetentionCron is valid; "
+                            + "the scheduler re-adds the job on activation.");
+        }
+        if (Boolean.TRUE.equals(schedule.suspended())) {
+            return Check.fail(RETENTION_ID, RETENTION_LABEL,
+                    "The scheduled retention job for " + AuditRetentionJobExecutor.JOB_TOPIC
+                            + " is suspended, so it never runs.",
+                    "Resume it in the Sling JobManager console or re-save the configuration to "
+                            + "replace the schedule.");
+        }
+        if (schedule.cron() != null && !schedule.cron().equals(cron)) {
+            return Check.warn(RETENTION_ID, RETENTION_LABEL,
+                    "The scheduled retention job runs '" + schedule.cron() + "' but "
+                            + "auditRetentionCron is '" + cron + "'; the old schedule still fires "
+                            + "until it is replaced.",
+                    "Re-save the configuration or restart the bundle to reschedule with the "
+                            + "configured cron.");
+        }
+        String next = schedule.nextExecution() == null
+                ? ""
+                : " Next run: " + schedule.nextExecution() + ".";
+        RetentionStatus.Run last = retentionStatus == null ? null : retentionStatus.lastRun();
+        if (last == null) {
+            return Check.pass(RETENTION_ID, RETENTION_LABEL,
+                    "Scheduled with cron '" + cron + "'." + next
+                            + " No run has been recorded since this instance started.");
+        }
+        if ("OK".equals(last.outcome())) {
+            return Check.pass(RETENTION_ID, RETENTION_LABEL,
+                    "Scheduled with cron '" + cron + "'." + next + " The last run finished at "
+                            + last.finishedAt() + ".");
+        }
+        if ("RUNNING".equals(last.outcome())) {
+            if (olderThanHours(last.startedAt(), 24)) {
+                return Check.warn(RETENTION_ID, RETENTION_LABEL,
+                        "A retention run started at " + last.startedAt() + " is still marked "
+                                + "running; it may have been interrupted.",
+                        "Check the AEM error log and the Sling JobManager queue; the next run retries.");
+            }
+            return Check.pass(RETENTION_ID, RETENTION_LABEL,
+                    "Scheduled with cron '" + cron + "'; a run is in progress since "
+                            + last.startedAt() + ".");
+        }
+        return Check.warn(RETENTION_ID, RETENTION_LABEL,
+                "Scheduled with cron '" + cron + "' but the last run finished with "
+                        + last.outcome() + ": " + last.message(),
+                "Check the AEM error log and the RETENTION audit rows; the next nightly run retries.");
+    }
+
+    private static boolean olderThanHours(String iso, long hours) {
+        if (iso == null) {
+            return false;
+        }
+        try {
+            return Instant.parse(iso).isBefore(Instant.now().minusSeconds(hours * 3_600L));
+        } catch (RuntimeException exception) {
+            return false;
+        }
+    }
+
+    private Check auditSinks() {
+        AuditSinkService sinks = auditSinks;
+        if (sinks == null) {
+            return Check.skip(SINKS_ID, SINKS_LABEL,
+                    "The audit sink dispatcher is unavailable, so the configured sinks cannot be judged.");
+        }
+        Set<String> configured = sinks.configuredSinkIds();
+        Set<String> unknown = sinks.unregisteredSinkIds();
+        boolean jcr = sinks.jcrEnabled();
+        boolean sideSink = sinks.anyEnabledSideSink();
+        String list = configured.isEmpty() ? "[]" : String.join(", ", configured);
+        if (configured.isEmpty() || (!jcr && !sideSink)) {
+            return Check.fail(SINKS_ID, SINKS_LABEL,
+                    "auditSinks=[" + list + "] enables no sink that could accept a record, so every "
+                            + "audited write is refused.",
+                    "Set auditSinks to at least ['jcr'] or name a registered, enabled sink id.");
+        }
+        if (!unknown.isEmpty()) {
+            return Check.warn(SINKS_ID, SINKS_LABEL,
+                    "auditSinks names unregistered id(s): " + String.join(", ", unknown)
+                            + " (ids are case-sensitive: jcr, logger).",
+                    "Correct or remove the unknown id(s); they receive no record.");
+        }
+        if (!jcr) {
+            return Check.warn(SINKS_ID, SINKS_LABEL,
+                    "Sink-only deployment: jcr is not configured, so there is no durable audit "
+                            + "record; writes are accepted only while a side sink acknowledges each record.",
+                    "Add 'jcr' unless sink-only auditing is intentional.");
+        }
+        return Check.pass(SINKS_ID, SINKS_LABEL,
+                "auditSinks=[" + list + "] includes the durable JCR store.");
     }
 
     private Check topology(ResourceResolver service) {

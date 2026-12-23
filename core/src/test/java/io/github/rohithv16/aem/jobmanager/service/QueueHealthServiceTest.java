@@ -40,13 +40,14 @@ class QueueHealthServiceTest {
     private JobManager jobManager;
     private Queue queue;
     private Statistics statistics;
+    private JobManagerSettings settings;
 
     @BeforeEach
     void setUp() {
         jobManager = mock(JobManager.class);
         queue = mock(Queue.class);
         statistics = mock(Statistics.class);
-        JobManagerSettings settings = mock(JobManagerSettings.class);
+        settings = mock(JobManagerSettings.class);
         when(settings.queueWaitSloMs()).thenReturn(300_000L);
         when(settings.queueBoardStaleAfterSeconds()).thenReturn(180);
 
@@ -251,6 +252,32 @@ class QueueHealthServiceTest {
         assertEquals(0L, board.ageMs());
         assertEquals(180_000L, board.staleAfterMs());
         assertFalse(board.queues().isEmpty());
+    }
+
+    @Test
+    void theConfiguredSloAndStalenessAreUsedWithTheirFloors() {
+        stubNone();
+        when(settings.queueWaitSloMs()).thenReturn(60_000L);
+        when(settings.queueBoardStaleAfterSeconds()).thenReturn(60);
+
+        QueueHealthService.Board board = service.board();
+        assertEquals(60_000L, board.sloMs());
+        assertEquals(60_000L, board.staleAfterMs());
+
+        when(settings.queueWaitSloMs()).thenReturn(0L);
+        when(settings.queueBoardStaleAfterSeconds()).thenReturn(0);
+        assertEquals(1_000L, service.sloMs());
+        assertEquals(30_000L, service.board().staleAfterMs());
+    }
+
+    @Test
+    void unreadableSettingsFallBackToTheDefaults() {
+        stubNone();
+        when(settings.queueWaitSloMs()).thenThrow(new IllegalStateException("config gone"));
+        when(settings.queueBoardStaleAfterSeconds()).thenThrow(new IllegalStateException("config gone"));
+
+        assertEquals(300_000L, service.sloMs());
+        assertEquals(180_000L, service.board().staleAfterMs());
     }
 
     @Test

@@ -32,7 +32,7 @@ constraints (on `model` and `org.osgi.framework` where applicable).
 | --- | --- | --- |
 | `…jobmanager.api` | 2 | `PhaseLog` (the progress-log contract) and `ApiResources` (the resource-type constants) |
 | `…jobmanager.model` | 1 | `JobDtos` — every nested record the API serializes |
-| `…jobmanager.audit` | 10 | Audit service contracts, retention scheduler/executor, sink service and supporting records |
+| `…jobmanager.audit` | 12 | Audit service contracts, retention scheduler/executor and schedule/status records, sink service and supporting records |
 | `…jobmanager.config` | 4 | `InstanceId`, `JobManagerConfig` (the OSGi configuration interface), `JobManagerSettings`, `AemRepositoryPaths` |
 | `…jobmanager.security` | 5 | `Identity`, `Role`, `RoleResolver`, `ElevationService`, `TopicPolicy` |
 | `…jobmanager.service` | 20 | Service interfaces and shared value types (job query, control, queue health, readiness, quarantine, ...) |

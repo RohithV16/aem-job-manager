@@ -166,6 +166,23 @@ public class AuditSinkService {
         return unknown;
     }
 
+    /** True when a registered non-JCR sink is currently enabled. */
+    public boolean anyEnabledSideSink() {
+        for (AuditSink sink : sinks()) {
+            if (sink == null || JCR_SINK_ID.equals(sink.id())) {
+                continue;
+            }
+            try {
+                if (sink.enabled()) {
+                    return true;
+                }
+            } catch (RuntimeException exception) {
+                // A broken sink is not an enabled one.
+            }
+        }
+        return false;
+    }
+
     /**
      * P6-05: the durable JCR row is emitted from {@link #jcrEnabled()} rather than from a
      * registered sink, because no {@link AuditSink} has the id {@code jcr}. Without it the health

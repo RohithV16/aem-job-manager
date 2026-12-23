@@ -11,7 +11,7 @@ jobs use Sling JobManager scheduled jobs, and repository state changes use a
 `ResourceChangeListener`. Database writes stay idempotent because there is no leader election.
 
 Shipped scheduled work is deliberately small: `AuditRetentionScheduler` + `AuditRetentionJobExecutor` (the
-always-scheduled nightly retention job at `0 30 3 * * ?`) and the opt-in `SuccessDigestScheduler` +
+nightly retention job on `auditRetentionCron`, default `0 30 3 * * ?`) and the opt-in `SuccessDigestScheduler` +
 `SuccessDigestJobExecutor` (a Sling JobManager scheduled job created only when configured). The
 shipped configuration creates zero successful-digest schedules. Do not add a metrics sampler or
 heartbeat task; queue health samples on demand.
@@ -24,7 +24,9 @@ heartbeat task; queue health samples on demand.
   `jobManager.getScheduledJobs(topic, ...)` before adding a replacement. On `@Deactivate`, a
   configuration-driven scheduler clears the schedule only when configuration disables or
   invalidates it; a fixed always-on schedule stays in Sling's scheduled-job store.
-- `AuditRetentionScheduler` always schedules the fixed nightly cron `0 30 3 * * ?`. The success
+- `AuditRetentionScheduler` schedules the nightly cron from `auditRetentionCron` (default
+  `0 30 3 * * ?`) and reschedules on configuration change; an invalid or blank expression fails
+  closed (no schedule) and readiness reports `FAIL`. The success
   digest's shipped default creates no schedule: only schedule when the feature switch, a non-blank
   cron and a valid 6- or 7-field cron expression all agree; an invalid expression fails closed and
   readiness reports `FAIL`.
@@ -69,9 +71,9 @@ sweep/eviction.
 
 ## Uninstall cleanup
 
-The audit-retention schedule always survives deactivation, and the success-digest schedule survives
-while the digest stays enabled and valid; both are deliberately left in place so a rolling restart
-cannot remove them. That means uninstalling the package does not clear them:
+The audit-retention schedule survives deactivation while its cron is valid, and the success-digest
+schedule survives while the digest stays enabled and valid; both are deliberately left in place so a
+rolling restart cannot remove them. That means uninstalling the package does not clear them:
 `io/github/rohithv16/aem/jobmanager/audit-retention` and
 `io/github/rohithv16/aem/jobmanager/success-digest` can remain as `event.job.topic` values under
 `/var/eventing/scheduled-jobs` with no `JobExecutor` left to consume them. On uninstall, after the

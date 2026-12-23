@@ -53,6 +53,20 @@ class AuditSinkServiceTest {
     }
 
     @Test
+    void anyEnabledSideSinkReflectsRegisteredSinkState() {
+        assertFalse(service(List.of(), Set.of("jcr")).anyEnabledSideSink(),
+                "the durable JCR store is not a side sink");
+        assertTrue(service(List.of(new GoodSink()), Set.of("jcr")).anyEnabledSideSink());
+        assertFalse(service(List.of(new CountingSink(false)), Set.of("jcr")).anyEnabledSideSink());
+
+        AuditSink broken = mock(AuditSink.class);
+        when(broken.id()).thenReturn("broken");
+        when(broken.enabled()).thenThrow(new IllegalStateException("bad sink"));
+        assertFalse(service(List.of(broken), Set.of("jcr")).anyEnabledSideSink(),
+                "a sink whose enabled() throws is not enabled");
+    }
+
+    @Test
     void theJcrSinkIsTheDurableDefault() {
         AuditSinkService service = service(List.of(), Set.of("jcr"));
         assertTrue(service.jcrEnabled());

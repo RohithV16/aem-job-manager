@@ -1,23 +1,24 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
+import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.JobBuilder;
 import org.apache.sling.event.jobs.JobManager;
 import org.apache.sling.event.jobs.ScheduledJobInfo;
 import org.junit.jupiter.api.Test;
-import org.osgi.service.component.annotations.Deactivate;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -72,12 +73,123 @@ class AuditRetentionSchedulerTest {
     }
 
     @Test
-    void deactivationLeavesTheClusterWideScheduleIntact() {
-        boolean hasDeactivate = Arrays.stream(AuditRetentionScheduler.class.getDeclaredMethods())
-                .anyMatch(method -> method.isAnnotationPresent(Deactivate.class));
+    void deactivationKeepsTheClusterWideSchedule() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        ScheduledJobInfo existing = mock(ScheduledJobInfo.class);
+        when(jobManager.getScheduledJobs(eq(AuditRetentionJobExecutor.JOB_TOPIC), anyLong(), any()))
+                .thenReturn(List.of(existing));
+        AuditRetentionScheduler scheduler = new AuditRetentionScheduler();
+        inject(scheduler, "jobManager", jobManager);
 
-        assertTrue(!hasDeactivate,
-                "a fixed nightly schedule must survive rolling deactivation; only activation replaces it");
+        scheduler.deactivate();
+
+        // Another cluster member may already run the corrected configuration: never clear it here.
+        verify(jobManager, never()).getScheduledJobs(anyString(), anyLong(), any());
+        verify(existing, never()).unschedule();
+    }
+
+    @Test
+    void activateWithConfigUsesTheConfiguredCron() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        JobBuilder builder = mock(JobBuilder.class);
+        JobBuilder.ScheduleBuilder schedule = mock(JobBuilder.ScheduleBuilder.class);
+        when(jobManager.getScheduledJobs(eq(AuditRetentionJobExecutor.JOB_TOPIC), anyLong(), any()))
+                .thenReturn(List.of());
+        when(jobManager.createJob(AuditRetentionJobExecutor.JOB_TOPIC)).thenReturn(builder);
+        when(builder.schedule()).thenReturn(schedule);
+        when(schedule.cron(anyString())).thenReturn(schedule);
+        when(schedule.add()).thenReturn(mock(ScheduledJobInfo.class));
+        AuditRetentionScheduler scheduler = new AuditRetentionScheduler();
+        inject(scheduler, "jobManager", jobManager);
+
+        scheduler.activateWithConfig(Map.of("auditRetentionCron", "0 5 4 * * ?"));
+
+        verify(schedule).cron("0 5 4 * * ?");
+    }
+
+    @Test
+    void anAbsentPropertyFallsBackToSettings() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        JobBuilder builder = mock(JobBuilder.class);
+        JobBuilder.ScheduleBuilder schedule = mock(JobBuilder.ScheduleBuilder.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        when(settings.auditRetentionCron()).thenReturn("0 0 1 * * ?");
+        when(jobManager.getScheduledJobs(eq(AuditRetentionJobExecutor.JOB_TOPIC), anyLong(), any()))
+                .thenReturn(List.of());
+        when(jobManager.createJob(AuditRetentionJobExecutor.JOB_TOPIC)).thenReturn(builder);
+        when(builder.schedule()).thenReturn(schedule);
+        when(schedule.cron(anyString())).thenReturn(schedule);
+        when(schedule.add()).thenReturn(mock(ScheduledJobInfo.class));
+        AuditRetentionScheduler scheduler = new AuditRetentionScheduler();
+        inject(scheduler, "jobManager", jobManager);
+        inject(scheduler, "settings", settings);
+
+        scheduler.activateWithConfig(Map.of());
+
+        verify(schedule).cron("0 0 1 * * ?");
+    }
+
+    @Test
+    void aBlankCronFailsClosed() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        when(jobManager.getScheduledJobs(eq(AuditRetentionJobExecutor.JOB_TOPIC), anyLong(), any()))
+                .thenReturn(List.of());
+        AuditRetentionScheduler scheduler = new AuditRetentionScheduler();
+        inject(scheduler, "jobManager", jobManager);
+
+        scheduler.modified(Map.of("auditRetentionCron", " "));
+
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void anInvalidModifiedCronClearsAnExistingSchedule() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        ScheduledJobInfo existing = mock(ScheduledJobInfo.class);
+        when(jobManager.getScheduledJobs(eq(AuditRetentionJobExecutor.JOB_TOPIC), anyLong(), any()))
+                .thenReturn(List.of(existing));
+        AuditRetentionScheduler scheduler = new AuditRetentionScheduler();
+        inject(scheduler, "jobManager", jobManager);
+
+        scheduler.modified(Map.of("auditRetentionCron", "not a cron"));
+
+        verify(existing).unschedule();
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void aModifiedCronReplacesTheExistingSchedule() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        ScheduledJobInfo existing = mock(ScheduledJobInfo.class);
+        JobBuilder builder = mock(JobBuilder.class);
+        JobBuilder.ScheduleBuilder schedule = mock(JobBuilder.ScheduleBuilder.class);
+        when(jobManager.getScheduledJobs(eq(AuditRetentionJobExecutor.JOB_TOPIC), anyLong(), any()))
+                .thenReturn(List.of(existing));
+        when(jobManager.createJob(AuditRetentionJobExecutor.JOB_TOPIC)).thenReturn(builder);
+        when(builder.schedule()).thenReturn(schedule);
+        when(schedule.cron(anyString())).thenReturn(schedule);
+        when(schedule.add()).thenReturn(mock(ScheduledJobInfo.class));
+        AuditRetentionScheduler scheduler = new AuditRetentionScheduler();
+        inject(scheduler, "jobManager", jobManager);
+
+        scheduler.modified(Map.of("auditRetentionCron", "0 15 2 * * ?"));
+
+        verify(existing).unschedule();
+        verify(schedule).cron("0 15 2 * * ?");
+        verify(schedule).add();
+    }
+
+    @Test
+    void anInvalidCronFailsClosedWithoutScheduling() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        when(jobManager.getScheduledJobs(eq(AuditRetentionJobExecutor.JOB_TOPIC), anyLong(), any()))
+                .thenReturn(List.of());
+        AuditRetentionScheduler scheduler = new AuditRetentionScheduler();
+        inject(scheduler, "jobManager", jobManager);
+
+        scheduler.modified(Map.of("auditRetentionCron", "not a cron"));
+
+        verify(jobManager, never()).createJob(anyString());
     }
 
     @Test

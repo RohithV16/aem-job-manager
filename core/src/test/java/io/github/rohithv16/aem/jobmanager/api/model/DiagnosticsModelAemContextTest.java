@@ -6,7 +6,9 @@ import io.github.rohithv16.aem.jobmanager.service.impl.EnvironmentIdentityImpl;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 
+import io.github.rohithv16.aem.jobmanager.audit.AuditRetentionJobExecutor;
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
+import io.github.rohithv16.aem.jobmanager.audit.RetentionStatus;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
@@ -27,6 +29,8 @@ import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
 import org.apache.sling.event.jobs.JobManager;
+import org.apache.sling.event.jobs.ScheduleInfo;
+import org.apache.sling.event.jobs.ScheduledJobInfo;
 import org.apache.sling.settings.SlingSettingsService;
 import org.apache.sling.testing.mock.sling.servlet.MockSlingHttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -72,6 +77,7 @@ class DiagnosticsModelAemContextTest {
     private SlingSettingsService slingSettings;
     private AuditSinkService sinks;
     private JobManager jobManager;
+    private RetentionStatus retentionStatus;
 
     private UserManager userManager;
     private Group adminGroup;
@@ -95,6 +101,8 @@ class DiagnosticsModelAemContextTest {
         when(settings.maxElevationMinutes()).thenReturn(120);
         when(settings.queueWaitSloMs()).thenReturn(300_000L);
         when(settings.queueBoardStaleAfterSeconds()).thenReturn(180);
+        when(settings.auditRetentionCron()).thenReturn("0 30 3 * * ?");
+        when(settings.auditRetentionCronValid()).thenReturn(true);
         when(settings.auditSinks()).thenReturn(Set.of("jcr"));
         when(settings.defaultScope()).thenReturn("custom");
 
@@ -127,6 +135,8 @@ class DiagnosticsModelAemContextTest {
         sinks = mock(AuditSinkService.class);
         when(sinks.health()).thenReturn(List.of(Map.of("name", "jcr", "status", "PASS")));
         jobManager = mock(JobManager.class);
+        when(jobManager.getScheduledJobs(anyString(), anyLong(), any())).thenReturn(List.of());
+        retentionStatus = mock(RetentionStatus.class);
 
         // The service resolver answer for both the split probes and the audit probe.
         resolverFactory = mock(ResourceResolverFactory.class);
@@ -153,6 +163,7 @@ class DiagnosticsModelAemContextTest {
         context.registerService(SlingSettingsService.class, slingSettings, Map.of("service.ranking", 1000));
         context.registerService(AuditSinkService.class, sinks);
         context.registerService(JobManager.class, jobManager);
+        context.registerService(RetentionStatus.class, retentionStatus);
         context.addModelsForClasses(DiagnosticsModel.class);
     }
 
@@ -167,7 +178,7 @@ class DiagnosticsModelAemContextTest {
         assertEquals(200, context.response().getStatus());
         Map<String, Object> data = model.getData();
         assertEquals(Set.of("generatedAt", "instanceId", "version", "user", "serviceUser", "csrf",
-                        "jobManager", "topics", "audit", "sinks", "health", "queue",
+                        "jobManager", "topics", "audit", "sinks", "health", "queue", "retention",
                         "settings", "settingsKeys", "redaction", "queryHints", "checks"),
                 data.keySet());
         assertEquals("instance-1", data.get("instanceId"));
@@ -195,6 +206,14 @@ class DiagnosticsModelAemContextTest {
         assertEquals(0, queue.get("queues"));
         assertEquals(Boolean.TRUE, queue.get("stale"));
         assertEquals(5_000L, queue.get("ageMs"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> retention = (Map<String, Object>) data.get("retention");
+        assertEquals("0 30 3 * * ?", retention.get("cron"));
+        assertEquals(Boolean.TRUE, retention.get("cronValid"));
+        assertEquals(Boolean.FALSE, retention.get("schedulePresent"));
+        assertEquals(AuditRetentionJobExecutor.JOB_TOPIC, retention.get("topic"));
+        assertTrue(((List<?>) data.get("settingsKeys")).contains("auditRetentionCron"));
 
         @SuppressWarnings("unchecked")
         Map<String, Object> settingsBody = (Map<String, Object>) data.get("settings");
@@ -242,6 +261,69 @@ class DiagnosticsModelAemContextTest {
         Map<String, Object> serviceUserCheck = checks.stream()
                 .filter(row -> "serviceUser".equals(row.get("id"))).findFirst().orElseThrow();
         assertEquals("PASS", serviceUserCheck.get("status"));
+    }
+
+    @Test
+    void theRetentionSectionCoversSuspendedMismatchedAndLastRunStates() {
+        ScheduledJobInfo job = mock(ScheduledJobInfo.class);
+        ScheduleInfo schedule = mock(ScheduleInfo.class);
+        when(schedule.getExpression()).thenReturn("0 30 3 * * ?");
+        when(job.getSchedules()).thenReturn(List.of(schedule));
+        when(job.isSuspended()).thenReturn(false);
+        when(job.getNextScheduledExecution()).thenReturn(new java.util.Date(1_800_000_000_000L));
+        when(jobManager.getScheduledJobs(anyString(), anyLong(), any())).thenReturn(List.of(job));
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+        Map<String, Object> retention = retentionOf(model);
+        assertEquals(Boolean.TRUE, retention.get("schedulePresent"));
+        assertEquals("0 30 3 * * ?", retention.get("scheduledCron"));
+        assertEquals("2027-01-15T08:00:00Z", retention.get("nextScheduledExecution"));
+        assertEquals("PASS", retentionStatusOf(model));
+
+        when(retentionStatus.lastRun()).thenReturn(new RetentionStatus.Run(
+                "RUNNING", "running", java.time.Instant.now().toString(), null));
+        model = request().adaptTo(DiagnosticsModel.class);
+        assertEquals("PASS", retentionStatusOf(model));
+        assertTrue(String.valueOf(retentionDetailOf(model)).contains("in progress"));
+
+        when(retentionStatus.lastRun()).thenReturn(
+                new RetentionStatus.Run("PARTIAL", "sweep failed", "a", "b"));
+        model = request().adaptTo(DiagnosticsModel.class);
+        assertEquals("WARN", retentionStatusOf(model), "a partial run must not claim success");
+        assertEquals("sweep failed", retentionOf(model).get("lastMessage"));
+
+        when(job.isSuspended()).thenReturn(true);
+        model = request().adaptTo(DiagnosticsModel.class);
+        assertEquals("FAIL", retentionStatusOf(model));
+
+        when(job.isSuspended()).thenReturn(false);
+        when(schedule.getExpression()).thenReturn("0 0 1 * * ?");
+        model = request().adaptTo(DiagnosticsModel.class);
+        assertEquals("WARN", retentionStatusOf(model));
+
+        when(jobManager.getScheduledJobs(anyString(), anyLong(), any())).thenReturn(List.of());
+        model = request().adaptTo(DiagnosticsModel.class);
+        assertEquals("FAIL", retentionStatusOf(model));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> retentionOf(DiagnosticsModel model) {
+        return (Map<String, Object>) model.getData().get("retention");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> retentionCheck(DiagnosticsModel model) {
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) model.getData().get("checks");
+        return checks.stream().filter(row -> "retention".equals(row.get("id")))
+                .findFirst().orElseThrow();
+    }
+
+    private static String retentionStatusOf(DiagnosticsModel model) {
+        return String.valueOf(retentionCheck(model).get("status"));
+    }
+
+    private static Object retentionDetailOf(DiagnosticsModel model) {
+        return retentionCheck(model).get("detail");
     }
 
     /** The effective repoinit ACLs for each subservice, so all probes can agree. */

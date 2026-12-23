@@ -93,7 +93,7 @@ retries and queue.
 ## Retention
 
 `AuditRetentionJobExecutor` is the **only** caller of `AuditService.purge(int)`. It runs nightly through a
-Sling JobManager scheduled job (`AuditRetentionScheduler`, cron `0 30 3 * * ?`) and:
+Sling JobManager scheduled job (`AuditRetentionScheduler`, cron `auditRetentionCron`, default `0 30 3 * * ?`) and:
 
 - Writes a fail-closed `PURGE` `INTENT` row before touching any bucket; if that row cannot be
   written it skips the audit purge (request cleanup still runs).

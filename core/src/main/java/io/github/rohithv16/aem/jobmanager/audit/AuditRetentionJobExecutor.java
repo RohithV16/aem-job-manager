@@ -50,27 +50,47 @@ public class AuditRetentionJobExecutor implements JobExecutor {
     @Reference
     private JobManagerSettings settings;
 
+    @Reference
+    private RetentionStatus retentionStatus;
+
     @Override
     public JobExecutionResult process(Job job, JobExecutionContext context) {
+        if (retentionStatus != null) {
+            retentionStatus.recordStarted();
+        }
         try {
-            purgeAudit();
-            purgeRequests();
-            expireElevations();
-            evictQuarantine();
+            boolean audit = purgeAudit();
+            boolean requests = purgeRequests();
+            boolean elevations = expireElevations();
+            boolean quarantineEvicted = evictQuarantine();
+            int failures = (audit ? 0 : 1) + (requests ? 0 : 1) + (elevations ? 0 : 1)
+                    + (quarantineEvicted ? 0 : 1);
+            if (retentionStatus != null) {
+                retentionStatus.recordFinished(failures == 0 ? "OK" : "PARTIAL",
+                        failures == 0
+                                ? "The nightly retention job completed."
+                                : failures + " retention sweep(s) reported a failure; see the audit "
+                                        + "trail and the AEM error log.");
+            }
             return context.result().succeeded();
         } catch (RuntimeException exception) {
             LOG.warn("Audit retention job failed", exception);
+            if (retentionStatus != null) {
+                retentionStatus.recordFinished("ERROR", "The nightly retention job failed: "
+                        + exception.getClass().getSimpleName()
+                        + (exception.getMessage() == null ? "" : ": " + exception.getMessage()));
+            }
             return context.result().failed();
         }
     }
 
-    private void purgeAudit() {
+    private boolean purgeAudit() {
         int days;
         try {
             days = settings.auditRetentionDays();
         } catch (RuntimeException exception) {
             LOG.warn("Audit retention skipped: settings could not be read", exception);
-            return;
+            return false;
         }
         // Write-ahead fail-closed: if the INTENT row cannot be durably recorded, do not purge
         // evidence. This matches the INTENT-first rule every other destructive write follows.
@@ -79,7 +99,7 @@ public class AuditRetentionJobExecutor implements JobExecutor {
                 days, 0, 0L, 0);
         if (!intent) {
             LOG.warn("Audit retention skipped because the PURGE INTENT audit record could not be written");
-            return;
+            return false;
         }
         try {
             JobDtos.PurgeOutcome outcome = auditService.purge(days);
@@ -90,13 +110,15 @@ public class AuditRetentionJobExecutor implements JobExecutor {
                             + outcome.records() + " record(s) older than " + days + " day(s); "
                             + outcome.failed() + " bucket(s) failed.",
                     days, outcome.buckets(), outcome.records(), outcome.failed());
+            return outcome.failed() == 0;
         } catch (RuntimeException exception) {
             LOG.warn("Audit retention failed", exception);
             recordPurge("ERROR", "Audit retention failed: " + exception.getMessage(), days, 0, 0L, 0);
+            return false;
         }
     }
 
-    private void purgeRequests() {
+    private boolean purgeRequests() {
         int requestHours;
         try {
             requestHours = settings.requestRetentionHours();
@@ -104,7 +126,7 @@ public class AuditRetentionJobExecutor implements JobExecutor {
             LOG.warn("Request retention skipped: settings could not be read", exception);
             auditRequestOutcome("ERROR", "Idempotency retention skipped: settings could not be read",
                     -1, 0, System.currentTimeMillis());
-            return;
+            return false;
         }
         long started = System.currentTimeMillis();
         try {
@@ -116,21 +138,24 @@ public class AuditRetentionJobExecutor implements JobExecutor {
                 auditRequestOutcome("OK", "Removed " + removed + " idempotency record(s) older than "
                         + requestHours + " hour(s).", requestHours, removed, started);
             }
+            return true;
         } catch (RuntimeException exception) {
             LOG.warn("Idempotency retention failed", exception);
             auditRequestOutcome("ERROR", "Idempotency retention failed: "
                     + exception.getClass().getSimpleName(), requestHours, 0, started);
+            return false;
         }
     }
 
-    private void expireElevations() {
+    private boolean expireElevations() {
         java.util.List<ElevationService.State> lapsed;
         try {
             lapsed = elevation.lapsed();
         } catch (RuntimeException exception) {
             LOG.warn("Elevation expiry run failed", exception);
-            return;
+            return false;
         }
+        boolean ok = true;
         if (lapsed != null && !lapsed.isEmpty()) {
             for (ElevationService.State state : lapsed) {
                 if (state == null) {
@@ -149,15 +174,18 @@ public class AuditRetentionJobExecutor implements JobExecutor {
                             "Write mode elevation lapsed at " + state.expiresAt() + ".", null, null, 0,
                             java.util.Map.of(), System.currentTimeMillis()));
                     if (!recorded) {
+                        ok = false;
                         LOG.warn("Unable to audit the expired write mode elevation for {}; "
                                 + "leaving its record for the next run", state.userId());
                         continue;
                     }
                     if (!elevation.clearLapsed(state)) {
+                        ok = false;
                         LOG.warn("The expired elevation for {} was audited but its record could not "
                                 + "be cleared", state.userId());
                     }
                 } catch (RuntimeException exception) {
+                    ok = false;
                     LOG.warn("Unable to audit the expired write mode elevation for {}", state.userId(),
                             exception);
                 }
@@ -166,22 +194,26 @@ public class AuditRetentionJobExecutor implements JobExecutor {
         try {
             elevation.clearRevoked();
         } catch (RuntimeException exception) {
+            ok = false;
             LOG.warn("Revoked elevation cleanup failed", exception);
         }
+        return ok;
     }
 
     /**
      * Nightly quarantine TTL/ceiling enforcement, isolated so a failure never skips or fails the
      * audit, request and elevation sweeps. Capture-time eviction still runs for prompt cleanup.
      */
-    private void evictQuarantine() {
+    private boolean evictQuarantine() {
         if (quarantine == null) {
-            return;
+            return true;
         }
         try {
             quarantine.evict();
+            return true;
         } catch (RuntimeException exception) {
             LOG.warn("Quarantine retention failed", exception);
+            return false;
         }
     }
 

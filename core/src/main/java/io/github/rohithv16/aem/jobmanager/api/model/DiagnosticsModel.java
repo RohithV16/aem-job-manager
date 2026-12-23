@@ -6,6 +6,9 @@ import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
+import io.github.rohithv16.aem.jobmanager.audit.AuditRetentionJobExecutor;
+import io.github.rohithv16.aem.jobmanager.audit.RetentionSchedule;
+import io.github.rohithv16.aem.jobmanager.audit.RetentionStatus;
 import io.github.rohithv16.aem.jobmanager.config.InstanceId;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
@@ -22,6 +25,7 @@ import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
 import org.apache.sling.event.jobs.JobManager;
+import org.apache.sling.event.jobs.ScheduledJobInfo;
 import org.apache.sling.models.annotations.Exporter;
 import org.apache.sling.models.annotations.Model;
 import org.apache.sling.models.annotations.injectorspecific.OSGiService;
@@ -33,6 +37,7 @@ import org.osgi.framework.FrameworkUtil;
 import javax.annotation.PostConstruct;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -116,6 +121,9 @@ public class DiagnosticsModel {
     @OSGiService(injectionStrategy = org.apache.sling.models.annotations.injectorspecific.InjectionStrategy.OPTIONAL)
     private JobManager jobManager;
 
+    @OSGiService(injectionStrategy = org.apache.sling.models.annotations.injectorspecific.InjectionStrategy.OPTIONAL)
+    private RetentionStatus retentionStatus;
+
     private Map<String, Object> data = Map.of();
 
     @PostConstruct
@@ -140,6 +148,7 @@ public class DiagnosticsModel {
             body.put(SINKS_KEY, sinks == null ? List.of() : sinks.health());
             body.put("health", health.report());
             body.put("queue", queueSummary());
+            body.put("retention", retention(settings, checks));
             body.put("settings", effectiveSettings(settings));
             body.put("settingsKeys", List.copyOf(EFFECTIVE_KEYS));
             body.put("redaction",
@@ -512,14 +521,102 @@ public class DiagnosticsModel {
         }
     }
 
+    private Map<String, Object> retention(JobManagerSettings settings,
+                                          List<Map<String, Object>> checks) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        String cron = settings.auditRetentionCron();
+        boolean valid = settings.auditRetentionCronValid();
+        body.put("cron", cron);
+        body.put("cronValid", valid);
+        body.put("topic", AuditRetentionJobExecutor.JOB_TOPIC);
+        RetentionSchedule.State schedule =
+                RetentionSchedule.inspect(jobManager, AuditRetentionJobExecutor.JOB_TOPIC);
+        boolean managerMissing = jobManager == null;
+        body.put("schedulePresent", schedule.present());
+        if (schedule.suspended() != null) {
+            body.put("scheduleSuspended", schedule.suspended());
+        }
+        if (schedule.cron() != null) {
+            body.put("scheduledCron", schedule.cron());
+        }
+        if (schedule.nextExecution() != null) {
+            body.put("nextScheduledExecution", schedule.nextExecution());
+        }
+        if (schedule.error() != null) {
+            body.put("scheduleError", schedule.error());
+        }
+        RetentionStatus.Run last = retentionStatus == null ? null : retentionStatus.lastRun();
+        if (last != null) {
+            body.put("lastOutcome", last.outcome());
+            body.put("lastStartedAt", last.startedAt());
+            body.put("lastFinishedAt", last.finishedAt());
+            // Same redaction as the checks[] text: an exception message can carry paths or ids.
+            body.put("lastMessage", redact(last.message()));
+        }
+        String status;
+        String detail;
+        String fix = null;
+        if (!valid) {
+            status = "FAIL";
+            detail = "auditRetentionCron ('" + cron + "') is not a valid 6 or 7 field cron "
+                    + "expression, so the nightly retention job is not scheduled.";
+            fix = "Set auditRetentionCron to a valid Quartz/Sling cron expression such as 0 30 3 * * ?.";
+        } else if (managerMissing) {
+            status = "SKIP";
+            detail = "The JobManager is unavailable, so the retention schedule cannot be verified.";
+        } else if (schedule.present() == null) {
+            status = "WARN";
+            detail = "The retention schedule could not be read (" + schedule.error() + ").";
+            fix = "Check the Sling Jobs bundle and the AEM error log.";
+        } else if (!Boolean.TRUE.equals(schedule.present())) {
+            status = "FAIL";
+            detail = "No scheduled job exists for topic " + AuditRetentionJobExecutor.JOB_TOPIC
+                    + ", so audit purge, request cleanup, elevation expiry and quarantine eviction "
+                    + "never run.";
+            fix = "Check that the Sling Jobs bundle is active and auditRetentionCron is valid; the "
+                    + "scheduler re-adds the job on activation.";
+        } else if (Boolean.TRUE.equals(schedule.suspended())) {
+            status = "FAIL";
+            detail = "The scheduled retention job is suspended, so it never runs.";
+            fix = "Resume it in the Sling JobManager console or re-save the configuration.";
+        } else if (schedule.cron() != null && !schedule.cron().equals(cron)) {
+            status = "WARN";
+            detail = "The scheduled retention job runs '" + schedule.cron() + "' but "
+                    + "auditRetentionCron is '" + cron + "'.";
+            fix = "Re-save the configuration or restart the bundle to reschedule.";
+        } else if (last == null) {
+            status = "PASS";
+            detail = "Scheduled with cron '" + cron + "'; no run has been recorded since this "
+                    + "instance started.";
+        } else if ("OK".equals(last.outcome())) {
+            status = "PASS";
+            detail = "Scheduled with cron '" + cron + "'; the last run finished at "
+                    + last.finishedAt() + ".";
+        } else if ("RUNNING".equals(last.outcome())) {
+            status = "PASS";
+            detail = "Scheduled with cron '" + cron + "'; a run is in progress since "
+                    + last.startedAt() + ".";
+        } else {
+            // PARTIAL, ERROR or an outcome a future version adds: never claim success.
+            status = "WARN";
+            detail = "Scheduled with cron '" + cron + "' but the last run finished with "
+                    + last.outcome() + ": " + redact(last.message());
+            fix = "Check the AEM error log and the RETENTION audit rows; the next nightly run retries.";
+        }
+        check(checks, "retention", "Nightly retention", status, detail, fix);
+        return body;
+    }
+
     /**
-     * The complete set of configuration values this endpoint may emit. Anything not named here is
-     * not emitted - including every credential-bearing property.
+     * The complete set of effective settings emitted in the {@code settings} map. Anything not
+     * named here is not emitted there - including every credential-bearing property. Bounds that
+     * are emitted elsewhere (for example {@code queueWaitSloMs} in {@code jobManager.bounds}) are
+     * not part of this map.
      */
     private static final List<String> EFFECTIVE_KEYS = List.of(
             "readOnlyMode", "allowStop", "allowRetry", "allowRemove", "allowRequeue", "allowRerun",
             "allowOotbOperations", "requireReason", "auditReadOperations", "auditExports",
-            "queueBoardStaleAfterSeconds", "auditSinkTimeoutMs",
+            "queueBoardStaleAfterSeconds", "auditSinkTimeoutMs", "auditRetentionCron",
             "enableDynamicDiscovery", "defaultScope",
             "environment.configured", "topology.profile", "tier.name", SINKS_KEY);
 
@@ -535,6 +632,7 @@ public class DiagnosticsModel {
         body.put("requireReason", settings.requireReason());
         body.put("queueBoardStaleAfterSeconds", settings.queueBoardStaleAfterSeconds());
         body.put("auditSinkTimeoutMs", settings.auditSinkTimeoutMs());
+        body.put("auditRetentionCron", settings.auditRetentionCron());
         body.put("auditReadOperations", settings.auditReadOperations());
         body.put("auditExports", settings.auditExports());
         body.put("enableDynamicDiscovery", settings.dynamicDiscovery());
@@ -560,11 +658,11 @@ public class DiagnosticsModel {
         hints.add("The queue board samples at most 50 waiting jobs per topic and 16 topics per "
                 + "queue. A cached sample is reused for " + settings.queueBoardStaleAfterSeconds()
                 + " s; after that the next board read takes a fresh bounded sample.");
-        hints.add("OSGi-configurable tuning keys include maxQueryLimit, maxExportRows and "
-                + "quarantineMaxMegabytes. Values such as defaultLimit, "
-                + "maxLimit, queryCacheSeconds, maxElevationMinutes, requireReason, " +
-                "queueWaitSloMs and queueBoardStaleAfterSeconds are fixed build defaults, not OSGi "
-                + "settings; see the configuration reference for the full list.");
+        hints.add("OSGi-configurable tuning keys include maxQueryLimit, maxExportRows, "
+                + "quarantineMaxMegabytes, queueWaitSloMs, queueBoardStaleAfterSeconds and "
+                + "auditRetentionCron. Values such as defaultLimit, "
+                + "maxLimit, queryCacheSeconds, maxElevationMinutes and requireReason are fixed "
+                + "build defaults, not OSGi settings; see the configuration reference for the full list.");
         return hints;
     }
 

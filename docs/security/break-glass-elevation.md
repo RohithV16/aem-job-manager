@@ -100,7 +100,7 @@ future and `revokedAt` is absent, so the write gate refuses a lapsed or revoked 
 A new grant for a user whose previous grant already lapsed audits an `ELEVATION` / `EXPIRED` row for
 that older window before overwriting the record; if that audit cannot be recorded the grant is
 refused with `503 AUDIT_UNAVAILABLE` and the lapsed record stays for the nightly sweep. The nightly
-`AuditRetentionJobExecutor` (scheduled by `AuditRetentionScheduler` at `0 30 3 * * ?`)
+`AuditRetentionJobExecutor` (scheduled by `AuditRetentionScheduler` on `auditRetentionCron`, default `0 30 3 * * ?`)
 calls `ElevationService.lapsed()` for a read-only snapshot, writes one `ELEVATION` / `EXPIRED` row
 per lapsed holder, and only after an audit row is stored calls `clearLapsed(state)` to empty the
 record's properties (keeping the node). If the audit fails or returns false the record is left

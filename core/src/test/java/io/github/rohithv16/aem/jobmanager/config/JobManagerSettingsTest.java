@@ -76,6 +76,46 @@ class JobManagerSettingsTest {
     }
 
     @Test
+    void queueSloAndStalenessAreConfigurableWithFloorsAndCeilings() {
+        JobManagerSettings defaults = settings(EXPLICIT);
+        assertEquals(300_000L, defaults.queueWaitSloMs());
+        assertEquals(180, defaults.queueBoardStaleAfterSeconds());
+
+        JobManagerSettings custom = settings(cfg(
+                "queueWaitSloMs", 120_000L, "queueBoardStaleAfterSeconds", 60));
+        assertEquals(120_000L, custom.queueWaitSloMs());
+        assertEquals(60, custom.queueBoardStaleAfterSeconds());
+
+        JobManagerSettings floored = settings(cfg(
+                "queueWaitSloMs", 0L, "queueBoardStaleAfterSeconds", 0));
+        assertEquals(1_000L, floored.queueWaitSloMs());
+        assertEquals(30, floored.queueBoardStaleAfterSeconds());
+
+        JobManagerSettings capped = settings(cfg(
+                "queueWaitSloMs", Long.MAX_VALUE, "queueBoardStaleAfterSeconds", Integer.MAX_VALUE));
+        assertEquals(86_400_000L, capped.queueWaitSloMs());
+        assertEquals(86_400, capped.queueBoardStaleAfterSeconds());
+    }
+
+    @Test
+    void theRetentionCronIsValidatedAndFailsClosed() {
+        JobManagerSettings defaults = settings(EXPLICIT);
+        assertEquals("0 30 3 * * ?", defaults.auditRetentionCron());
+        assertTrue(defaults.auditRetentionCronValid());
+
+        JobManagerSettings custom = settings(cfg("auditRetentionCron", " 0 15 2 * * ? "));
+        assertEquals("0 15 2 * * ?", custom.auditRetentionCron());
+        assertTrue(custom.auditRetentionCronValid());
+
+        JobManagerSettings invalid = settings(cfg("auditRetentionCron", "not a cron"));
+        assertFalse(invalid.auditRetentionCronValid());
+
+        JobManagerSettings blank = settings(cfg("auditRetentionCron", " "));
+        assertEquals("", blank.auditRetentionCron());
+        assertFalse(blank.auditRetentionCronValid(), "a blank cron is not schedulable");
+    }
+
+    @Test
     void cronExpressionsAreValidatedAndFailClosed() {
         assertTrue(JobManagerSettings.validCron("0 0 8 * * ?"));
         assertTrue(JobManagerSettings.validCron("0 0 8 ? * MON-FRI *"));
