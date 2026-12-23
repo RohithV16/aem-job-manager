@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## 1.1.3 — 2026-12-23
 ### 2026-12-22
 
 - **Job detail notice shows alongside Trigger similar** — `JobDetailPage` now bases the action bar's `hasActions` on `actions.length > 0` only, so the read-only/no-actions notice renders even when `onTriggerSimilar` supplies the separate Trigger new job button (`#93`).
