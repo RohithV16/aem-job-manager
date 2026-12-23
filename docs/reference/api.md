@@ -197,7 +197,7 @@ WARN; empty lists are SKIPped on the read-only publish tier), `serviceUser` (the
 `/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic; empty `topicPrefixes` still passes when `topicMappings` populate the custom scope), `topicMappings` (malformed `topicMappings` entries with an extra `|` or a blank topic part are ignored at runtime with a WARN and reported here as a WARN naming each raw entry and the `topic|Label` fix hint; an empty list is SKIP, valid entries are PASS), `ownership`
 (two rules claim the topic), `environment` (an unresolved placeholder), `ticketPattern` (an invalid
 elevation ticket regex), `relayLinks` (a blank `relayConsoleUrl` while notifications are enabled),
-`relaySuccessCron` (the success digest is enabled with a blank or invalid cron) and `topology` (the
+`relaySuccessCron` (the success digest is enabled with a blank or invalid cron), `auditSinks` (FAIL when the configured sinks could accept no record, WARN for unregistered ids or a sink-only setup with no durable store), `retention` (FAIL when `auditRetentionCron` is invalid or no scheduled retention job exists, WARN when the schedule cannot be read or the last run failed, SKIP when the JobManager is unavailable, PASS when scheduled) and `topology` (the
 probe could not prove the platform). Each row is `PASS`, `WARN`, `FAIL` or `SKIP`, with a fix for
 anything that is not `PASS`. The same rows are exposed by `/api/health.model.json`.
 
@@ -948,7 +948,7 @@ collapsed to spaces and bounded to 512 characters. A successful `queue.csv` expo
 CSV bytes/error envelopes are unchanged.
 
 The board reuses its cached sample while younger than `staleAfterMs` (`queueBoardStaleAfterSeconds`,
-fixed `180` s) and takes one fresh bounded synchronous sample when the cache is missing or older than
+default `180` s, clamped to 30 s–1 day) and takes one fresh bounded synchronous sample when the cache is missing or older than
 that bound. `stale: true` with `ageMs` means the sample could not be refreshed, and console health
 rows report that queue board as UNKNOWN. `waitP95Ms` is `null` below 20 observations, and
 `burnRate5m`/`burnRate60m` are `null` below 20 samples in their window — they are breach *shares*,
@@ -974,9 +974,13 @@ Administrator only (`403 FORBIDDEN` for every other role). Returns `generatedAt`
 - `csrf` — the token URL and what enforces it. The GET never requests a token; the `csrf` row in
   `checks[]` is `SKIP` because a read-only report exercises neither the Granite filter nor
   `RequestGuard`.
-- `jobManager.bounds` — the effective query/action ceilings.
+- `jobManager.bounds` — the effective query/action ceilings, including `queueWaitSloMs`.
 - `topics` — catalog size and whether dynamic handler discovery completed.
 - `health` and `queue` — the console health report and a queue summary.
+- `retention` — `cron`/`cronValid` for `auditRetentionCron`, `topic`, `schedulePresent` (null with
+  `scheduleError` when the JobManager is unavailable or the read failed) and, when this instance ran
+  retention since it started, `lastOutcome`/`lastStartedAt`/`lastFinishedAt`/`lastMessage`. A matching
+  `retention` row in `checks[]` carries the PASS/WARN/FAIL/SKIP verdict.
 - `audit.probe` — a permission probe identical to the readiness doctor's: `ADD_NODE` on a child
   under `/var/aem-job-manager/audit` plus `SET_PROPERTY` on the root via `session.hasPermission`.
   It writes nothing, so it reports `residue: null` (and `sandboxed: false`) instead of claiming a
@@ -985,10 +989,10 @@ Administrator only (`403 FORBIDDEN` for every other role). Returns `generatedAt`
 - `sinks[]` — per-sink health and last error (no secrets).
 - `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. Slack
   and Teams webhook URLs and notification recipient addresses are never emitted; the health rows
-  report presence only. `maxQueryLimit`, `maxExportRows` and `quarantineMaxMegabytes` are
+  report presence only. `maxQueryLimit`, `maxExportRows`, `quarantineMaxMegabytes`,
+  `queueWaitSloMs`, `queueBoardStaleAfterSeconds` and `auditRetentionCron` are
   OSGi-configurable; values such as `defaultLimit`, `maxLimit`,
-  `queryCacheSeconds`, `maxElevationMinutes`, `requireReason`, `queueWaitSloMs` and
-  `queueBoardStaleAfterSeconds` are fixed build defaults (see
+  `queryCacheSeconds`, `maxElevationMinutes` and `requireReason` are fixed build defaults (see
   [configuration.md](../getting-started/configuration.md#tuning-and-storage-limits)). `queryHints`
   repeats that distinction inline.
 - `redaction` — user/group/service-user identifiers and check detail/fix strings go through the

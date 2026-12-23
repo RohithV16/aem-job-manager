@@ -142,6 +142,16 @@ public @interface JobManagerConfig {
     int auditRetentionDays() default 90;
 
     @AttributeDefinition(
+            name = "Audit retention cron expression",
+            description = "Quartz/Sling cron for the nightly retention job (audit purge, request "
+                    + "cleanup, elevation expiry, quarantine eviction). Default 0 30 3 * * ? (03:30 "
+                    + "daily in the instance timezone). An invalid expression fails closed: nothing "
+                    + "is scheduled and readiness reports FAIL.",
+            type = AttributeType.STRING
+    )
+    String auditRetentionCron() default JobManagerSettings.DEFAULT_AUDIT_RETENTION_CRON;
+
+    @AttributeDefinition(
             name = "Quarantine retention (days)",
             description = "A captured failure older than this is evicted, oldest first.",
             type = AttributeType.INTEGER
@@ -263,4 +273,21 @@ public @interface JobManagerConfig {
             type = AttributeType.INTEGER
     )
     int quarantineMaxMegabytes() default 64;
+
+    @AttributeDefinition(
+            name = "Queue wait SLO (ms)",
+            description = "created-to-started wait target per queue used by the queue board, About "
+                    + "panel, queue CSV and console health. Defaults to 300000 (5 minutes); values "
+                    + "below 1000 are clamped to 1000 and above 86400000 to one day.",
+            type = AttributeType.LONG
+    )
+    long queueWaitSloMs() default 300000L;
+
+    @AttributeDefinition(
+            name = "Queue board staleness (seconds)",
+            description = "How long a sampled queue board is reused before a fresh sample is taken. "
+                    + "Defaults to 180; values below 30 are clamped to 30 and above 86400 to one day.",
+            type = AttributeType.INTEGER
+    )
+    int queueBoardStaleAfterSeconds() default 180;
 }

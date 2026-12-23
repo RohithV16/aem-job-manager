@@ -167,7 +167,7 @@ public class QueueHealthServiceImpl implements QueueHealthService {
         } catch (RuntimeException exception) {
             configured = 180;
         }
-        return Math.max(30, configured) * 1000L;
+        return Math.clamp(configured, 30, 86_400) * 1000L;
     }
 
     private QueueRow row(Queue queue, QueueState state, long now, long sloMs,
@@ -511,7 +511,13 @@ public class QueueHealthServiceImpl implements QueueHealthService {
 
     @Override
     public long sloMs() {
-        return Math.max(1_000L, settings.queueWaitSloMs());
+        long configured;
+        try {
+            configured = settings.queueWaitSloMs();
+        } catch (RuntimeException exception) {
+            configured = 300_000L;
+        }
+        return Math.clamp(configured, 1_000L, 86_400_000L);
     }
 
     @Override

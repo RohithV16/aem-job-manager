@@ -1,6 +1,9 @@
 package io.github.rohithv16.aem.jobmanager.service;
 
 import io.github.rohithv16.aem.jobmanager.service.impl.ReadinessServiceImpl;
+import io.github.rohithv16.aem.jobmanager.audit.AuditRetentionJobExecutor;
+import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
+import io.github.rohithv16.aem.jobmanager.audit.RetentionStatus;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.jackrabbit.api.security.user.Authorizable;
 import org.apache.jackrabbit.api.security.user.Group;
@@ -10,6 +13,9 @@ import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
 import org.apache.sling.api.resource.ValueMap;
+import org.apache.sling.event.jobs.JobManager;
+import org.apache.sling.event.jobs.ScheduleInfo;
+import org.apache.sling.event.jobs.ScheduledJobInfo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -25,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -52,6 +59,8 @@ class ReadinessServiceReportTest {
         when(settings.auditSubservice()).thenReturn("audit");
         when(settings.topicPrefixes()).thenReturn(Set.of("com/acme"));
         when(settings.topicPrefixesAbsent()).thenReturn(false);
+        when(settings.auditRetentionCron()).thenReturn("0 30 3 * * ?");
+        when(settings.auditRetentionCronValid()).thenReturn(true);
 
         environment = mock(EnvironmentIdentity.class);
         when(environment.current()).thenReturn(EnvironmentIdentity.of("Production"));
@@ -492,6 +501,106 @@ class ReadinessServiceReportTest {
         ReadinessService.Check masterOff = check(service.report(null), "relaySuccessCron");
         assertEquals("SKIP", masterOff.status());
         assertTrue(masterOff.detail().contains("relayEnabled"), masterOff.detail());
+    }
+
+    @Test
+    void auditSinkConfigurationIsJudgedFromTheDispatcher() throws Exception {
+        AuditSinkService sinks = mock(AuditSinkService.class);
+        set("auditSinks", sinks);
+
+        when(sinks.configuredSinkIds()).thenReturn(Set.of());
+        ReadinessService.Check empty = check(service.report(null), "auditSinks");
+        assertEquals("FAIL", empty.status());
+        assertTrue(empty.fix().contains("jcr"), empty.fix());
+
+        when(sinks.configuredSinkIds()).thenReturn(Set.of("loger"));
+        assertEquals("FAIL", check(service.report(null), "auditSinks").status(),
+                "a typo with no valid sink must fail, not pass");
+
+        when(sinks.configuredSinkIds()).thenReturn(Set.of("jcr", "loger"));
+        when(sinks.unregisteredSinkIds()).thenReturn(Set.of("loger"));
+        when(sinks.jcrEnabled()).thenReturn(true);
+        ReadinessService.Check unknown = check(service.report(null), "auditSinks");
+        assertEquals("WARN", unknown.status());
+        assertTrue(unknown.detail().contains("loger"), unknown.detail());
+
+        when(sinks.unregisteredSinkIds()).thenReturn(Set.of());
+        assertEquals("PASS", check(service.report(null), "auditSinks").status());
+
+        when(sinks.configuredSinkIds()).thenReturn(Set.of("logger"));
+        when(sinks.jcrEnabled()).thenReturn(false);
+        when(sinks.anyEnabledSideSink()).thenReturn(true);
+        ReadinessService.Check sideOnly = check(service.report(null), "auditSinks");
+        assertEquals("WARN", sideOnly.status(), "sink-only is supported but has no durable record");
+        assertTrue(sideOnly.detail().contains("durable"), sideOnly.detail());
+
+        when(sinks.anyEnabledSideSink()).thenReturn(false);
+        assertEquals("FAIL", check(service.report(null), "auditSinks").status(),
+                "a disabled side sink leaves every write refused");
+    }
+
+    @Test
+    void theRetentionScheduleAndLastRunAreReported() throws Exception {
+        JobManager jobManager = mock(JobManager.class);
+        RetentionStatus status = mock(RetentionStatus.class);
+        ScheduledJobInfo scheduled = mock(ScheduledJobInfo.class);
+        ScheduleInfo schedule = mock(ScheduleInfo.class);
+        when(schedule.getExpression()).thenReturn("0 30 3 * * ?");
+        when(scheduled.getSchedules()).thenReturn(List.of(schedule));
+        when(scheduled.isSuspended()).thenReturn(false);
+        when(scheduled.getNextScheduledExecution()).thenReturn(new java.util.Date(1_800_000_000_000L));
+        set("jobManager", jobManager);
+        set("retentionStatus", status);
+        when(settings.auditRetentionCron()).thenReturn("0 30 3 * * ?");
+        when(settings.auditRetentionCronValid()).thenReturn(true);
+        when(jobManager.getScheduledJobs(eq(AuditRetentionJobExecutor.JOB_TOPIC), anyLong(), any()))
+                .thenReturn(List.of(scheduled));
+
+        ReadinessService.Check pass = check(service.report(null), "retention");
+        assertEquals("PASS", pass.status());
+        assertTrue(pass.detail().contains("Next run:"), pass.detail());
+
+        when(status.lastRun()).thenReturn(new RetentionStatus.Run("OK", "done", "a", "b"));
+        assertEquals("PASS", check(service.report(null), "retention").status());
+
+        when(status.lastRun()).thenReturn(
+                new RetentionStatus.Run("PARTIAL", "the sweep failed", "a", "b"));
+        ReadinessService.Check partial = check(service.report(null), "retention");
+        assertEquals("WARN", partial.status());
+        assertTrue(partial.detail().contains("the sweep failed"), partial.detail());
+
+        when(status.lastRun()).thenReturn(
+                new RetentionStatus.Run("RUNNING", "running", "2020-01-01T00:00:00Z", null));
+        assertEquals("WARN", check(service.report(null), "retention").status(),
+                "a RUNNING state older than a day is reported as possibly interrupted");
+
+        when(status.lastRun()).thenReturn(new RetentionStatus.Run(
+                "RUNNING", "running", java.time.Instant.now().toString(), null));
+        assertEquals("PASS", check(service.report(null), "retention").status());
+
+        when(scheduled.isSuspended()).thenReturn(true);
+        assertEquals("FAIL", check(service.report(null), "retention").status(),
+                "a suspended schedule never runs");
+
+        when(scheduled.isSuspended()).thenReturn(false);
+        when(schedule.getExpression()).thenReturn("0 0 1 * * ?");
+        assertEquals("WARN", check(service.report(null), "retention").status(),
+                "a schedule with another cron does not match the configuration");
+
+        when(jobManager.getScheduledJobs(eq(AuditRetentionJobExecutor.JOB_TOPIC), anyLong(), any()))
+                .thenReturn(List.of());
+        assertEquals("FAIL", check(service.report(null), "retention").status());
+
+        when(jobManager.getScheduledJobs(eq(AuditRetentionJobExecutor.JOB_TOPIC), anyLong(), any()))
+                .thenThrow(new IllegalStateException("history down"));
+        assertEquals("WARN", check(service.report(null), "retention").status());
+
+        when(settings.auditRetentionCronValid()).thenReturn(false);
+        assertEquals("FAIL", check(service.report(null), "retention").status());
+
+        set("jobManager", null);
+        when(settings.auditRetentionCronValid()).thenReturn(true);
+        assertEquals("SKIP", check(service.report(null), "retention").status());
     }
 
     private static ReadinessService.Check check(ReadinessService.Report report, String id) {

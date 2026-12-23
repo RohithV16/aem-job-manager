@@ -93,7 +93,7 @@ Rules the implementation enforces:
 ### Queue wait SLO
 
 Sampling is on demand: `QueueHealthService.board()` reuses its cached sample while younger than
-`queueBoardStaleAfterSeconds` (fixed 180) and takes one fresh bounded sample synchronously on the
+`queueBoardStaleAfterSeconds` (default 180) and takes one fresh bounded sample synchronously on the
 first call or after the cache expires. There is no background sampler; `/api/queue.model.json`, About,
 the CSV, console health rows and diagnostics all read the board, so a request at most pays for one
 sample per cache window (50 waiting jobs per topic, 16 topics per queue). The board carries `stale`,
@@ -104,8 +104,8 @@ Queue topics configured with Sling wildcards (`*`, a trailing `*` such as `com/a
 `.` package matcher) are never passed to `JobManager.findJobs` literally: the board samples all topics
 with a null topic and keeps only jobs whose queue name matches, just like the default `*` queue.
 
-`queueWaitSloMs` is fixed at 300000 ms (5 min) in `JobManagerSettings` and floored at 1000 ms. It is
-the target for **created → processing start, per queue**, over jobs waiting at sample time: wait so
+`queueWaitSloMs` (OSGi, default 300000 ms = 5 min, clamped to 1000 ms–1 day) is the target for
+**created → processing start, per queue**, over jobs waiting at sample time: wait so
 far for queued jobs and served wait for active jobs. The board reports `PASS`, `BREACH`, `NO_DATA`
 or `UNKNOWN` per queue; `NO_DATA` means nothing was waiting and renders neutral.
 
@@ -125,6 +125,8 @@ event when `auditExports` is enabled.
 ### Audit sinks and retention
 
 `auditSinks` selects sinks; `jcr` is the durable default and the only one that gates a write.
+Readiness reports a FAIL when the configured sinks could accept no record, a WARN for unregistered
+ids and for sink-only setups without a durable store.
 
 | Sink | Behavior |
 | --- | --- |
@@ -142,7 +144,7 @@ store. There is no HTTP audit transport — the only outbound HTTP is the notifi
 `auditSinkTimeoutMs` (fixed 2000) is enforced by the dispatcher on a bounded pool. Sink health and
 last error appear in `/api/diagnostics.model.json` (`sinks[]`) and console health rows.
 
-`AuditRetentionJobExecutor` is the only caller of `AuditService.purge(int)` and runs nightly at 03:30 on a
+`AuditRetentionJobExecutor` is the only caller of `AuditService.purge(int)` and runs on `auditRetentionCron` (default 03:30) on a
 single cluster member. It writes a fail-closed `PURGE` `INTENT` row, removes day buckets older than
 `auditRetentionDays`, and logs `Audit retention complete: N day bucket(s), M record(s) removed;
 K bucket(s) failed`. A bucket Oak refuses to delete is counted in `K`; the rest still runs. The same
@@ -312,9 +314,9 @@ id, so identify them by the `event.job.topic` property:
 - `io/github/rohithv16/aem/jobmanager/audit-retention`
 - `io/github/rohithv16/aem/jobmanager/success-digest`
 
-The audit-retention schedule always survives deactivation, and the success-digest schedule does too
-while the digest remains enabled and valid. Both are cluster-wide and deliberately left in place so a
-rolling restart cannot remove them. On uninstall, after the package is removed, clean up those nodes so
+The audit-retention schedule survives deactivation while its cron is valid, and the success-digest
+schedule does too while the digest remains enabled and valid. Both are cluster-wide and deliberately
+left in place so a rolling restart cannot remove them. On uninstall, after the package is removed, clean up those nodes so
 no orphan nightly/cron jobs fire against missing consumers. Run the scoped helper in dry-run mode first
 (it lists only entries with these two topics and removes nothing without `--delete` plus a
 confirmation, or `--delete --yes` for automation):
@@ -384,7 +386,7 @@ default; the success digest is opt-in and creates **zero** schedules in the ship
 
 | Task | Registration | Period | What it does |
 | --- | --- | --- | --- |
-| `audit.AuditRetentionScheduler` + `audit.AuditRetentionJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron("0 30 3 * * ?")`) + `JobExecutor` | `0 30 3 * * ?` (always scheduled) | The only caller of `AuditService.purge(int)`: purges audit day buckets older than `auditRetentionDays`, independently deletes action/trigger and redrive idempotency records older than `requestRetentionHours` (fixed default 24) from both request trees, expires lapsed elevation records (`expiresAt <= now`), auditing one `EXPIRED` row per lapsed holder, and calls `QuarantineService.evict()` so `quarantineRetentionDays` / `quarantineMaxMegabytes` are enforced even on quiet instances |
+| `audit.AuditRetentionScheduler` + `audit.AuditRetentionJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron(auditRetentionCron)`) + `JobExecutor` | `auditRetentionCron` (default `0 30 3 * * ?`; invalid fails closed) | The only caller of `AuditService.purge(int)`: purges audit day buckets older than `auditRetentionDays`, independently deletes action/trigger and redrive idempotency records older than `requestRetentionHours` (fixed default 24) from both request trees, expires lapsed elevation records (`expiresAt <= now`), auditing one `EXPIRED` row per lapsed holder, and calls `QuarantineService.evict()` so `quarantineRetentionDays` / `quarantineMaxMegabytes` are enforced even on quiet instances. Readiness reports the schedule and the last run. |
 | `service.SuccessDigestScheduler` + `service.SuccessDigestJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron(relaySuccessCron)`) + `JobExecutor` | cron, only when configured | Sends the batched digest of newly succeeded jobs when `relayEnabled` and `relayNotifySuccesses` are on and `relaySuccessCron` is non-blank and valid |
 
 No other tasks exist: there is no metrics sampler, separate elevation expiry task, instance
@@ -407,11 +409,15 @@ never skips the other retention sweeps). This requires JCR job persistence (the 
 in-memory persistence there are no change events and only the activation sweep captures anything.
 
 `AuditRetentionScheduler` registers the nightly job on activation via
-`jobManager.createJob(topic).schedule().cron("0 30 3 * * ?").add()` and replaces any existing schedule
-for its topic; `AuditRetentionJobExecutor` is the matching `JobExecutor`. Deactivation deliberately
-leaves the cluster-wide schedule in place so a rolling restart cannot remove it. The schedule is
-cluster-wide in Sling's scheduled-job store, so one job runs per nightly trigger; its `PURGE` and
-`RETENTION` rows leave the nightly audit trail.
+`jobManager.createJob(topic).schedule().cron(auditRetentionCron).add()` and replaces any existing
+schedule for its topic; `AuditRetentionJobExecutor` is the matching `JobExecutor`. The cron is the
+`auditRetentionCron` OSGi key (default `0 30 3 * * ?`); an invalid value fails closed, and a
+configuration change reschedules the job. Deactivation deliberately leaves the cluster-wide schedule
+in place while the cron is valid so a rolling restart cannot remove it (an invalid configuration
+clears a leftover schedule instead). The schedule is cluster-wide in Sling's scheduled-job store, so
+one job runs per nightly trigger; its `PURGE` and `RETENTION` rows leave the nightly audit trail.
+Readiness `retention` and the diagnostics `retention` section report whether the schedule exists and
+the last run's outcome/time recorded by this instance.
 
 `ui.config` also ships a dedicated Sling queue configuration,
 `osgiconfig/config/org.apache.sling.event.jobs.QueueConfiguration~aem-job-manager.cfg.json`. It

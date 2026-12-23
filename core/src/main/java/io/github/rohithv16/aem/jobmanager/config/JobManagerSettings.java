@@ -30,6 +30,9 @@ public class JobManagerSettings {
     /** Compliance floor for the audit retention window (days). */
     public static final int MIN_AUDIT_RETENTION_DAYS = 7;
 
+    /** One definition for the annotation default, the settings fallback and the scheduler. */
+    public static final String DEFAULT_AUDIT_RETENTION_CRON = "0 30 3 * * ?";
+
     /**
      * A pattern that matches no input. Returned for an invalid configured ticket pattern so the
      * ticket check fails closed instead of silently switching off.
@@ -78,6 +81,7 @@ public class JobManagerSettings {
     private volatile boolean requireReason = true;
     private volatile int minReasonLength = 3;
     private volatile int auditRetentionDays = 90;
+    private volatile String auditRetentionCron = DEFAULT_AUDIT_RETENTION_CRON;
     // Writes only by default: a page view is not a security event, and one JCR write per view does
     // not scale past a handful of operators.
     private volatile boolean auditReadOperations;
@@ -158,9 +162,19 @@ public class JobManagerSettings {
         quarantineMaxMegabytes = Math.clamp(config.quarantineMaxMegabytes(), 1, 1024);
         maxQueryLimit = Math.clamp(config.maxQueryLimit(), 1, 10_000);
         maxExportRows = Math.clamp(config.maxExportRows(), 1, 100_000);
+        // QueueHealthServiceImpl keeps the same floors; clamping here too keeps /diagnostics
+        // honest about the value actually in effect.
+        queueWaitSloMs = Math.clamp(config.queueWaitSloMs(), 1_000L, 86_400_000L);
+        queueBoardStaleAfterSeconds = Math.clamp(config.queueBoardStaleAfterSeconds(), 30, 86_400);
         allowOotbOperations = config.allowOotbOperations();
         auditRetentionDays = Math.clamp(config.auditRetentionDays(),
                 MIN_AUDIT_RETENTION_DAYS, 3650);
+        auditRetentionCron = trim(config.auditRetentionCron());
+        if (!validCron(auditRetentionCron)) {
+            LOG.warn("AEM Job Manager: auditRetentionCron ('{}') is not a valid 6 or 7 field cron "
+                    + "expression; the nightly retention job is not scheduled until it is fixed.",
+                    auditRetentionCron);
+        }
         auditReadOperations = config.auditReadOperations();
         elevationTicketPatternRaw = trim(config.elevationTicketPattern());
         elevationTicketPattern.set(ticketPattern(elevationTicketPatternRaw));
@@ -600,6 +614,9 @@ public class JobManagerSettings {
     public boolean requireReason() { return requireReason; }
     public int minReasonLength() { return minReasonLength; }
     public int auditRetentionDays() { return auditRetentionDays; }
+    public String auditRetentionCron() { return auditRetentionCron; }
+    /** Derived on read, so a concurrent reader never sees a new cron with an old validity. */
+    public boolean auditRetentionCronValid() { return validCron(auditRetentionCron); }
     public boolean auditReadOperations() { return auditReadOperations; }
     public boolean auditExports() { return auditExports; }
     public int maxElevationMinutes() { return maxElevationMinutes; }

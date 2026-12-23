@@ -244,7 +244,7 @@ nothing to an auditor. Forward the NDJSON `logger` sink to the platform log stor
 as the record of truth.
 
 `AuditRetentionJobExecutor` is the only scheduled purge and the only caller of `AuditService.purge(int)`.
-It runs daily at 03:30 (`0 30 3 * * ?`) on a single cluster member, writes a fail-closed `PURGE`
+It runs on the `auditRetentionCron` schedule (default daily at 03:30, `0 30 3 * * ?`) on a single cluster member, writes a fail-closed `PURGE`
 `INTENT` row first, and removes day buckets older than `auditRetentionDays`, counting any bucket Oak
 refuses to delete. The same run independently deletes console idempotency records older than
 `requestRetentionHours` (recording its own `RETENTION` outcome) and calls

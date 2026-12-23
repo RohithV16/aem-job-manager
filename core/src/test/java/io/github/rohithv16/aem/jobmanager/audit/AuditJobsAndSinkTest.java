@@ -23,6 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -95,6 +97,32 @@ class AuditJobsAndSinkTest {
 
         verify(audit).purge(90);
         verify(requests).purgeOlderThan(24L * 3_600_000L);
+    }
+
+    @Test
+    void retentionRecordsItsLastRunForReadiness() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        RetentionStatus status = mock(RetentionStatus.class);
+        when(elevation.lapsed()).thenReturn(List.of());
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(audit.append(any())).thenReturn(true);
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "settings", settings);
+        inject(task, "retentionStatus", status);
+
+        run(task);
+
+        verify(status).recordStarted();
+        verify(status).recordFinished(eq("OK"), anyString());
     }
 
     @Test

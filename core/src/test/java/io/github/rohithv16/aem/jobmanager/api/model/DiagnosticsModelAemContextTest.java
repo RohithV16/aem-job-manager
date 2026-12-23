@@ -6,6 +6,7 @@ import io.github.rohithv16.aem.jobmanager.service.impl.EnvironmentIdentityImpl;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 
+import io.github.rohithv16.aem.jobmanager.audit.AuditRetentionJobExecutor;
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
@@ -45,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -95,6 +97,8 @@ class DiagnosticsModelAemContextTest {
         when(settings.maxElevationMinutes()).thenReturn(120);
         when(settings.queueWaitSloMs()).thenReturn(300_000L);
         when(settings.queueBoardStaleAfterSeconds()).thenReturn(180);
+        when(settings.auditRetentionCron()).thenReturn("0 30 3 * * ?");
+        when(settings.auditRetentionCronValid()).thenReturn(true);
         when(settings.auditSinks()).thenReturn(Set.of("jcr"));
         when(settings.defaultScope()).thenReturn("custom");
 
@@ -127,6 +131,7 @@ class DiagnosticsModelAemContextTest {
         sinks = mock(AuditSinkService.class);
         when(sinks.health()).thenReturn(List.of(Map.of("name", "jcr", "status", "PASS")));
         jobManager = mock(JobManager.class);
+        when(jobManager.getScheduledJobs(anyString(), anyLong(), any())).thenReturn(List.of());
 
         // The service resolver answer for both the split probes and the audit probe.
         resolverFactory = mock(ResourceResolverFactory.class);
@@ -167,7 +172,7 @@ class DiagnosticsModelAemContextTest {
         assertEquals(200, context.response().getStatus());
         Map<String, Object> data = model.getData();
         assertEquals(Set.of("generatedAt", "instanceId", "version", "user", "serviceUser", "csrf",
-                        "jobManager", "topics", "audit", "sinks", "health", "queue",
+                        "jobManager", "topics", "audit", "sinks", "health", "queue", "retention",
                         "settings", "settingsKeys", "redaction", "queryHints", "checks"),
                 data.keySet());
         assertEquals("instance-1", data.get("instanceId"));
@@ -195,6 +200,13 @@ class DiagnosticsModelAemContextTest {
         assertEquals(0, queue.get("queues"));
         assertEquals(Boolean.TRUE, queue.get("stale"));
         assertEquals(5_000L, queue.get("ageMs"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> retention = (Map<String, Object>) data.get("retention");
+        assertEquals("0 30 3 * * ?", retention.get("cron"));
+        assertEquals(Boolean.TRUE, retention.get("cronValid"));
+        assertEquals(Boolean.FALSE, retention.get("schedulePresent"));
+        assertEquals(AuditRetentionJobExecutor.JOB_TOPIC, retention.get("topic"));
 
         @SuppressWarnings("unchecked")
         Map<String, Object> settingsBody = (Map<String, Object>) data.get("settings");
