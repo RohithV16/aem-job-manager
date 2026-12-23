@@ -76,6 +76,7 @@ class AuditServiceImplErrorPathsTest {
         inject("resolverFactory", factory);
         inject("settings", settings);
         inject("environment", environment);
+        inject("writeHealth", new AuditWriteHealth());
     }
 
     // --- no resolver ------------------------------------------------------------------------------

@@ -34,6 +34,8 @@ import static org.mockito.Mockito.when;
  */
 class AuditServiceImplTest {
 
+    private AuditWriteHealth writeHealth;
+
     @Test
     void aFailedJcrCommitRefusesTheActionEvenWhenALoggerSinkSucceeds() throws Exception {
         CountingSink logger = new CountingSink("logger");
@@ -43,6 +45,11 @@ class AuditServiceImplTest {
 
         assertFalse(recorded, "JCR is the record of truth: a logger ack cannot satisfy the gate");
         assertEquals(0, logger.calls.get(), "sinks are a fan-out after a successful commit, not a substitute");
+        assertEquals("FAIL", writeHealth.snapshot().outcome(),
+                "a refused durable write must reach the health snapshot");
+        assertEquals(1, writeHealth.snapshot().consecutiveFailures());
+        assertTrue(writeHealth.snapshot().lastError().contains("PersistenceException"),
+                writeHealth.snapshot().lastError());
     }
 
     @Test
@@ -52,6 +59,8 @@ class AuditServiceImplTest {
         boolean recorded = service.append(event());
 
         assertTrue(recorded, "the durable row exists, so the action proceeds");
+        assertEquals("PASS", writeHealth.snapshot().outcome());
+        assertEquals(0, writeHealth.snapshot().consecutiveFailures());
     }
 
     @Test
@@ -90,11 +99,15 @@ class AuditServiceImplTest {
         AuditServiceImpl service = new AuditServiceImpl();
         inject(service, "resolverFactory", factory);
         inject(service, "settings", settings);
+        writeHealth = new AuditWriteHealth();
+        inject(service, "writeHealth", writeHealth);
 
         assertTrue(service.append(event), "the lost race must not drop the audit event");
         verify(resolver).revert();
         verify(resolver).refresh();
         verify(resolver, times(2)).commit();
+        assertEquals("PASS", writeHealth.snapshot().outcome(),
+                "the successful retry is the recorded outcome, not the first failed commit");
     }
 
     // --- fixtures -------------------------------------------------------------------------------
@@ -126,6 +139,8 @@ class AuditServiceImplTest {
         inject(service, "resolverFactory", factory);
         inject(service, "settings", settings);
         inject(service, "sinks", dispatcher);
+        writeHealth = new AuditWriteHealth();
+        inject(service, "writeHealth", writeHealth);
         return service;
     }
 

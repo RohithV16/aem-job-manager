@@ -8,7 +8,9 @@ import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 
 import io.github.rohithv16.aem.jobmanager.audit.AuditRetentionJobExecutor;
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditWriteHealth;
 import io.github.rohithv16.aem.jobmanager.audit.RetentionStatus;
+import io.github.rohithv16.aem.jobmanager.service.QuarantineService;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
@@ -46,7 +48,9 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -78,6 +82,8 @@ class DiagnosticsModelAemContextTest {
     private AuditSinkService sinks;
     private JobManager jobManager;
     private RetentionStatus retentionStatus;
+    private AuditWriteHealth auditWriteHealth;
+    private QuarantineService quarantine;
 
     private UserManager userManager;
     private Group adminGroup;
@@ -137,6 +143,11 @@ class DiagnosticsModelAemContextTest {
         jobManager = mock(JobManager.class);
         when(jobManager.getScheduledJobs(anyString(), anyLong(), any())).thenReturn(List.of());
         retentionStatus = mock(RetentionStatus.class);
+        auditWriteHealth = new AuditWriteHealth();
+        quarantine = mock(QuarantineService.class);
+        when(quarantine.sizeBytes()).thenReturn(2L * 1024 * 1024);
+        when(settings.quarantineRetentionDays()).thenReturn(14);
+        when(settings.quarantineMaxMegabytes()).thenReturn(64);
 
         // The service resolver answer for both the split probes and the audit probe.
         resolverFactory = mock(ResourceResolverFactory.class);
@@ -164,6 +175,8 @@ class DiagnosticsModelAemContextTest {
         context.registerService(AuditSinkService.class, sinks);
         context.registerService(JobManager.class, jobManager);
         context.registerService(RetentionStatus.class, retentionStatus);
+        context.registerService(AuditWriteHealth.class, auditWriteHealth);
+        context.registerService(QuarantineService.class, quarantine);
         context.addModelsForClasses(DiagnosticsModel.class);
     }
 
@@ -179,6 +192,7 @@ class DiagnosticsModelAemContextTest {
         Map<String, Object> data = model.getData();
         assertEquals(Set.of("generatedAt", "instanceId", "version", "user", "serviceUser", "csrf",
                         "jobManager", "topics", "audit", "sinks", "health", "queue", "retention",
+                        "quarantine",
                         "settings", "settingsKeys", "redaction", "queryHints", "checks"),
                 data.keySet());
         assertEquals("instance-1", data.get("instanceId"));
@@ -214,11 +228,23 @@ class DiagnosticsModelAemContextTest {
         assertEquals(Boolean.FALSE, retention.get("schedulePresent"));
         assertEquals(AuditRetentionJobExecutor.JOB_TOPIC, retention.get("topic"));
         assertTrue(((List<?>) data.get("settingsKeys")).contains("auditRetentionCron"));
+        assertTrue(((List<?>) data.get("settingsKeys")).contains("quarantineRetentionDays"));
+        assertTrue(((List<?>) data.get("settingsKeys")).contains("quarantineMaxMegabytes"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> quarantineBody = (Map<String, Object>) data.get("quarantine");
+        assertEquals(14, quarantineBody.get("retentionDays"));
+        assertEquals(64, quarantineBody.get("maxMegabytes"));
+        assertEquals(64L * 1024 * 1024, quarantineBody.get("maxBytes"));
+        assertEquals(2L * 1024 * 1024, quarantineBody.get("sizeBytes"));
+        assertEquals(3.1, ((Number) quarantineBody.get("percentUsed")).doubleValue(), 0.0001);
 
         @SuppressWarnings("unchecked")
         Map<String, Object> settingsBody = (Map<String, Object>) data.get("settings");
         assertEquals("custom", settingsBody.get("defaultScope"));
         assertEquals(Boolean.TRUE, settingsBody.get("environment.configured"));
+        assertEquals(14, settingsBody.get("quarantineRetentionDays"));
+        assertEquals(64, settingsBody.get("quarantineMaxMegabytes"));
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> checks = (List<Map<String, Object>>) data.get("checks");
@@ -306,16 +332,72 @@ class DiagnosticsModelAemContextTest {
         assertEquals("FAIL", retentionStatusOf(model));
     }
 
+    @Test
+    void durableAuditWriteHealthIsReportedAndRecovers() {
+        DiagnosticsModel fresh = request().adaptTo(DiagnosticsModel.class);
+        assertEquals("UNKNOWN", writeHealthOf(fresh).get("outcome"),
+                "a fresh instance is not green");
+        assertEquals("UNKNOWN", checkStatus(fresh, "auditWrite"));
+
+        auditWriteHealth.recordFailure(
+                "AccessDeniedException: /var/aem-job-manager/audit password=secret");
+
+        DiagnosticsModel failed = request().adaptTo(DiagnosticsModel.class);
+        Map<String, Object> write = writeHealthOf(failed);
+        assertEquals("FAIL", write.get("outcome"));
+        assertFalse(String.valueOf(write.get("lastError")).contains("secret"));
+        assertEquals("FAIL", checkStatus(failed, "auditWrite"));
+
+        auditWriteHealth.recordSuccess();
+        DiagnosticsModel recovered = request().adaptTo(DiagnosticsModel.class);
+        assertEquals("PASS", writeHealthOf(recovered).get("outcome"));
+        assertEquals("PASS", checkStatus(recovered, "auditWrite"));
+    }
+
+    @Test
+    void aBrokenQuarantineStoreDegradesOnlyItsDiagnosticsBlock() {
+        when(quarantine.sizeBytes()).thenThrow(new IllegalStateException("tree unreadable"));
+
+        DiagnosticsModel model = request().adaptTo(DiagnosticsModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        Map<String, Object> block = quarantineOf(model);
+        assertNull(block.get("sizeBytes"));
+        assertNull(block.get("percentUsed"));
+        assertEquals(64L * 1024 * 1024, block.get("maxBytes"), "the ceiling still explains the block");
+        assertEquals(14, block.get("retentionDays"));
+        assertEquals("IllegalStateException", block.get("error"));
+        assertNotNull(model.getData().get("health"), "the rest of the report still renders");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> writeHealthOf(DiagnosticsModel model) {
+        Map<String, Object> audit = (Map<String, Object>) model.getData().get("audit");
+        return (Map<String, Object>) audit.get("writeHealth");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> quarantineOf(DiagnosticsModel model) {
+        return (Map<String, Object>) model.getData().get("quarantine");
+    }
+
+    private static String checkStatus(DiagnosticsModel model, String id) {
+        return String.valueOf(retentionCheckFor(model, id).get("status"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> retentionCheckFor(DiagnosticsModel model, String id) {
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) model.getData().get("checks");
+        return checks.stream().filter(row -> id.equals(row.get("id"))).findFirst().orElseThrow();
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> retentionOf(DiagnosticsModel model) {
         return (Map<String, Object>) model.getData().get("retention");
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> retentionCheck(DiagnosticsModel model) {
-        List<Map<String, Object>> checks = (List<Map<String, Object>>) model.getData().get("checks");
-        return checks.stream().filter(row -> "retention".equals(row.get("id")))
-                .findFirst().orElseThrow();
+        return retentionCheckFor(model, "retention");
     }
 
     private static String retentionStatusOf(DiagnosticsModel model) {
@@ -362,6 +444,7 @@ class DiagnosticsModelAemContextTest {
         assertEquals(403, context.response().getStatus());
         assertEquals("FORBIDDEN", errorCode(model.getData()));
         verify(sinks, never()).health();
+        verify(quarantine, never()).sizeBytes();
     }
 
     @Test

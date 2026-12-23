@@ -7,6 +7,7 @@ import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
 import io.github.rohithv16.aem.jobmanager.audit.AuditRetentionJobExecutor;
+import io.github.rohithv16.aem.jobmanager.audit.AuditWriteHealth;
 import io.github.rohithv16.aem.jobmanager.audit.RetentionSchedule;
 import io.github.rohithv16.aem.jobmanager.audit.RetentionStatus;
 import io.github.rohithv16.aem.jobmanager.config.InstanceId;
@@ -17,6 +18,7 @@ import io.github.rohithv16.aem.jobmanager.service.ConsoleHealthService;
 import io.github.rohithv16.aem.jobmanager.service.DeploymentProfileService;
 import io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity;
 import io.github.rohithv16.aem.jobmanager.service.QueueHealthService;
+import io.github.rohithv16.aem.jobmanager.service.QuarantineService;
 import io.github.rohithv16.aem.jobmanager.service.ReadinessService;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 import io.github.rohithv16.aem.jobmanager.util.JobMapper;
@@ -124,6 +126,12 @@ public class DiagnosticsModel {
     @OSGiService(injectionStrategy = org.apache.sling.models.annotations.injectorspecific.InjectionStrategy.OPTIONAL)
     private RetentionStatus retentionStatus;
 
+    @OSGiService(injectionStrategy = org.apache.sling.models.annotations.injectorspecific.InjectionStrategy.OPTIONAL)
+    private AuditWriteHealth auditWriteHealth;
+
+    @OSGiService(injectionStrategy = org.apache.sling.models.annotations.injectorspecific.InjectionStrategy.OPTIONAL)
+    private QuarantineService quarantine;
+
     private Map<String, Object> data = Map.of();
 
     @PostConstruct
@@ -149,6 +157,7 @@ public class DiagnosticsModel {
             body.put("health", health.report());
             body.put("queue", queueSummary());
             body.put("retention", retention(settings, checks));
+            body.put("quarantine", quarantineSummary(settings));
             body.put("settings", effectiveSettings(settings));
             body.put("settingsKeys", List.copyOf(EFFECTIVE_KEYS));
             body.put("redaction",
@@ -499,6 +508,65 @@ public class DiagnosticsModel {
         check(checks, "auditProbe", "Audit writability", status, redact(detail),
                 "PASS".equals(status) ? null : "Grant jcr:read,jcr:write on "
                         + ReadinessService.AUDIT_PATH + " to the service user in the repoinit config.");
+
+        AuditWriteHealth.Snapshot write = auditWriteHealth == null ? null : auditWriteHealth.snapshot();
+        Map<String, Object> writeBody = new LinkedHashMap<>();
+        if (write == null) {
+            writeBody.put("outcome", UNKNOWN);
+            writeBody.put("detail", "No durable audit write has been attempted since this instance started.");
+            check(checks, "auditWrite", "Durable audit writes", UNKNOWN,
+                    "No durable audit write has been attempted since this instance started.",
+                    "Exercise an audited write or check the audit service user and the audit path.");
+        } else {
+            writeBody.put("outcome", write.outcome());
+            writeBody.put("at", write.at());
+            writeBody.put("consecutiveFailures", write.consecutiveFailures());
+            if (write.lastError() != null) {
+                writeBody.put("lastError", write.lastError());
+            }
+            boolean failed = "FAIL".equals(write.outcome());
+            boolean passed = "PASS".equals(write.outcome());
+            String writeStatus = passed ? "PASS" : failed ? "FAIL" : UNKNOWN;
+            check(checks, "auditWrite", "Durable audit writes", writeStatus,
+                    passed
+                            ? "The last durable audit write succeeded."
+                            : "The last durable audit write reported " + write.outcome() + " ("
+                                    + write.consecutiveFailures() + " consecutive): "
+                                    + write.lastError(),
+                    passed ? null : "Check the audit service user's access to "
+                            + ReadinessService.AUDIT_PATH + " and the AEM error log.");
+        }
+        body.put("writeHealth", writeBody);
+        return body;
+    }
+
+    /** Effective quarantine retention/quota plus current usage; a broken store degrades only this block. */
+    private Map<String, Object> quarantineSummary(JobManagerSettings settings) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        int retentionDays = settings.quarantineRetentionDays();
+        int maxMegabytes = settings.quarantineMaxMegabytes();
+        long maxBytes = maxMegabytes * 1024L * 1024L;
+        body.put("retentionDays", retentionDays);
+        body.put("maxMegabytes", maxMegabytes);
+        body.put("maxBytes", maxBytes);
+        QuarantineService current = quarantine;
+        if (current == null) {
+            body.put("sizeBytes", null);
+            body.put("percentUsed", null);
+            body.put("error", "QuarantineService is unavailable");
+            return body;
+        }
+        try {
+            long size = current.sizeBytes();
+            body.put("sizeBytes", size);
+            body.put("percentUsed", maxBytes <= 0
+                    ? null
+                    : Math.round(size * 1000.0 / maxBytes) / 10.0);
+        } catch (RuntimeException exception) {
+            body.put("sizeBytes", null);
+            body.put("percentUsed", null);
+            body.put(ERROR, exception.getClass().getSimpleName());
+        }
         return body;
     }
 
@@ -617,6 +685,7 @@ public class DiagnosticsModel {
             "readOnlyMode", "allowStop", "allowRetry", "allowRemove", "allowRequeue", "allowRerun",
             "allowOotbOperations", "requireReason", "auditReadOperations", "auditExports",
             "queueBoardStaleAfterSeconds", "auditSinkTimeoutMs", "auditRetentionCron",
+            "quarantineRetentionDays", "quarantineMaxMegabytes",
             "enableDynamicDiscovery", "defaultScope",
             "environment.configured", "topology.profile", "tier.name", SINKS_KEY);
 
@@ -633,6 +702,8 @@ public class DiagnosticsModel {
         body.put("queueBoardStaleAfterSeconds", settings.queueBoardStaleAfterSeconds());
         body.put("auditSinkTimeoutMs", settings.auditSinkTimeoutMs());
         body.put("auditRetentionCron", settings.auditRetentionCron());
+        body.put("quarantineRetentionDays", settings.quarantineRetentionDays());
+        body.put("quarantineMaxMegabytes", settings.quarantineMaxMegabytes());
         body.put("auditReadOperations", settings.auditReadOperations());
         body.put("auditExports", settings.auditExports());
         body.put("enableDynamicDiscovery", settings.dynamicDiscovery());
@@ -659,8 +730,8 @@ public class DiagnosticsModel {
                 + "queue. A cached sample is reused for " + settings.queueBoardStaleAfterSeconds()
                 + " s; after that the next board read takes a fresh bounded sample.");
         hints.add("OSGi-configurable tuning keys include maxQueryLimit, maxExportRows, "
-                + "quarantineMaxMegabytes, queueWaitSloMs, queueBoardStaleAfterSeconds and "
-                + "auditRetentionCron. Values such as defaultLimit, "
+                + "quarantineMaxMegabytes, quarantineRetentionDays, queueWaitSloMs, "
+                + "queueBoardStaleAfterSeconds and auditRetentionCron. Values such as defaultLimit, "
                 + "maxLimit, queryCacheSeconds, maxElevationMinutes and requireReason are fixed "
                 + "build defaults, not OSGi settings; see the configuration reference for the full list.");
         return hints;

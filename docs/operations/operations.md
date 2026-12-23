@@ -77,13 +77,17 @@ or out-of-scope queue names or wait breaches. Each row carries a `scope`:
 
 | Scope | Describes | Result |
 | --- | --- | --- |
-| `console` | this bundle and its audit path: JobManager service, durable JCR store, side sinks | `FAIL` means the console is broken |
+| `console` | this bundle and its audit path: JobManager service, durable JCR store, side sinks and runtime durable-write health | `FAIL` means the console is broken |
 | `platform` | readiness findings and queue wait SLO rows | readiness FAILs and queue breaches surface as `WARN` |
 
 Rules the implementation enforces:
 
 - A row that cannot decide returns **UNKNOWN**, never `PASS` (skipped readiness rows, no waiting job
   to measure, no sink evaluated); `status` ranks FAIL over WARN over UNKNOWN over PASS.
+- The **durable audit writes** row is `UNKNOWN` until the first durable write since this instance
+  started, `PASS` after the last one succeeded and `FAIL` (with a redacted error and consecutive
+  failure count) after one failed; the next success recovers it to `PASS`. It is an in-memory
+  signal, not a sampler or a metrics endpoint.
 - **The endpoint's own status follows the console.** A console `FAIL` is `status: DEGRADED` with HTTP
   **503**; a console `WARN` or `UNKNOWN` is `DEGRADED` with HTTP **200**. Only `PASS` reads `UP`, so an
   all-unknown console is degraded, not green. A missing `JobManager` is always `503 DEGRADED`. Monitor
@@ -170,7 +174,11 @@ user/group/service-user identifiers plus check detail and fix strings are redact
 job-detail redactor. It also carries `serviceUser.split[]` (resolved user per
 subservice) and `serviceUser.probes[]` (12 `hasPermission` checks run as the resolved service users).
 All 12 should be `ok:true`; a `false` means repoinit did not apply or the mapping is stale, and a
-missing subservice is a FAIL, never a silent fallback.
+missing subservice is a FAIL, never a silent fallback. `audit.writeHealth` reports the in-memory
+durable-write outcome (UNKNOWN/PASS/FAIL with a redacted error), and `quarantine` reports the
+effective retention days, the effective clamped ceiling and the current stored payload bytes
+(same measure as the ceiling) with percent used; a broken store walk degrades only that block to
+`sizeBytes: null` plus an `error`.
 
 ## Logs
 

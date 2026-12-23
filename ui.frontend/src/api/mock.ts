@@ -571,10 +571,15 @@ export async function mockDiagnostics(): Promise<Diagnostics> {
     csrf: { tokenUrl: '/libs/granite/csrf/token.json', enforcedBy: 'Sling POST servlet', probe: 'not exercised (GET must not consume a token)' },
     jobManager: { available: true, bounds: { maxQueryLimit: 1000, maxLimit: 500 } },
     topics: { catalogSize: 6, handlersKnown: true, hiddenTopics: 0 },
-    audit: { path: '/var/aem-job-manager/audit', probe: { status: 'PASS', residue: null, detail: 'The service user holds jcr:addChildNodes and jcr:modifyProperties on the audit path.', sandboxed: false } },
+    audit: { path: '/var/aem-job-manager/audit', probe: { status: 'PASS', residue: null, detail: 'The service user holds jcr:addChildNodes and jcr:modifyProperties on the audit path.', sandboxed: false }, writeHealth: { outcome: 'PASS', at: Date.now(), consecutiveFailures: 0 } },
     sinks: [{ id: 'logger', enabled: false }],
-    settings: { readOnlyMode: true },
-    settingsKeys: ['readOnlyMode'],
+    retention: { cron: '0 30 3 * * ?', cronValid: true, schedulePresent: true, topic: 'io/github/rohithv16/aem/jobmanager/audit-retention' },
+    quarantine: {
+      retentionDays: 14, maxMegabytes: 64, maxBytes: 64 * 1024 * 1024,
+      sizeBytes: 0, percentUsed: 0,
+    },
+    settings: { readOnlyMode: true, quarantineRetentionDays: 14, quarantineMaxMegabytes: 64 },
+    settingsKeys: ['readOnlyMode', 'quarantineRetentionDays', 'quarantineMaxMegabytes'],
     redaction: { applied: true, rule: 'JobMapper.redactText on every emitted string.' },
     queryHints: ['A list request scans at most 1000 jobs per topic.'],
     checks: [

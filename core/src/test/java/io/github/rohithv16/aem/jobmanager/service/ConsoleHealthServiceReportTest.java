@@ -2,6 +2,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 
 import io.github.rohithv16.aem.jobmanager.service.impl.ConsoleHealthServiceImpl;
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditWriteHealth;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import org.apache.sling.event.jobs.JobManager;
@@ -34,6 +35,7 @@ class ConsoleHealthServiceReportTest {
     private ReadinessService readiness;
     private AuditSinkService sinks;
     private JobManager jobManager;
+    private AuditWriteHealth auditWriteHealth;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -41,6 +43,8 @@ class ConsoleHealthServiceReportTest {
         readiness = mock(ReadinessService.class);
         sinks = mock(AuditSinkService.class);
         jobManager = mock(JobManager.class);
+        auditWriteHealth = new AuditWriteHealth();
+        auditWriteHealth.recordSuccess();
 
         when(sinks.health()).thenReturn(List.of(Map.of("id", "jcr", "enabled", true)));
         when(sinks.configuredSinkIds()).thenReturn(Set.of("jcr"));
@@ -55,6 +59,29 @@ class ConsoleHealthServiceReportTest {
         set("readiness", readiness);
         set("sinks", sinks);
         set("jobManager", jobManager);
+        set("auditWriteHealth", auditWriteHealth);
+    }
+
+    @Test
+    void theDurableAuditWriteRowIsUnknownBeforeAnyAttemptThenFailsAndRecovers() throws Exception {
+        AuditWriteHealth writeHealth = new AuditWriteHealth();
+        set("auditWriteHealth", writeHealth);
+
+        ConsoleHealthService.Row unknown = row(service.report(), "audit-write");
+        assertEquals("UNKNOWN", unknown.status(), "a fresh instance is not green");
+        assertNotNull(unknown.fix());
+
+        writeHealth.recordFailure("javax.jcr.AccessDeniedException: /var/aem-job-manager/audit password=secret");
+        ConsoleHealthService.Report failed = service.report();
+        ConsoleHealthService.Row failure = row(failed, "audit-write");
+        assertEquals("FAIL", failure.status());
+        assertTrue(failure.detail().contains("AccessDeniedException"), failure.detail());
+        assertFalse(failure.detail().contains("secret"), "the error detail is redacted");
+        assertFalse("PASS".equals(failed.status()), "a failed durable write must not leave health green");
+        assertNotNull(failure.fix());
+
+        writeHealth.recordSuccess();
+        assertEquals("PASS", row(service.report(), "audit-write").status());
     }
 
     @Test

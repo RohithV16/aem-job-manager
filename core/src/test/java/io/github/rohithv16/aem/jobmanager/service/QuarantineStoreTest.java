@@ -939,11 +939,13 @@ class QuarantineStoreTest {
     }
 
     @Test
-    void aSweepOnAnUnavailableStoreIsZeroRatherThanAnException() {
+    void aSweepOnAnUnavailableStoreIsZeroButSizeReportsTheFailure() {
         inject("resolverFactory", failingFactory());
 
         assertEquals(0, service.sweep());
-        assertEquals(0, service.sizeBytes());
+        // 0 would read as an empty store; diagnostics needs to know the walk could not run.
+        IllegalStateException failure = assertThrows(IllegalStateException.class, service::sizeBytes);
+        assertTrue(failure.getMessage().contains("service resolver"), failure.getMessage());
         service.evict();
     }
 

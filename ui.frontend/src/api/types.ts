@@ -599,10 +599,32 @@ export interface Diagnostics {
   csrf: { tokenUrl: string; enforcedBy: string; probe: string };
   jobManager: { available: boolean; bounds?: Record<string, number> };
   topics: { catalogSize: number; handlersKnown: boolean; hiddenTopics?: number };
-  audit: { path: string; probe: { status: string; residue: boolean | null; detail: string; sandboxed: boolean; method?: string } };
+  audit: {
+    path: string;
+    probe: { status: string; residue: boolean | null; detail: string; sandboxed: boolean; method?: string };
+    writeHealth?: {
+      outcome: string;
+      /** Epoch milliseconds of the last attempt; present once a durable write was attempted. */
+      at?: number;
+      consecutiveFailures?: number;
+      /** Present only when the last attempt failed. */
+      lastError?: string;
+      /** Explanation when no durable write was attempted yet. */
+      detail?: string;
+    };
+  };
   sinks: Array<Record<string, unknown>>;
   health?: Record<string, unknown>;
   queue?: Record<string, unknown>;
+  retention?: Record<string, unknown>;
+  quarantine?: {
+    retentionDays: number;
+    maxMegabytes: number;
+    maxBytes: number;
+    sizeBytes: number | null;
+    percentUsed: number | null;
+    error?: string;
+  };
   settings: Record<string, unknown>;
   settingsKeys: string[];
   redaction: { applied: boolean; rule: string };
