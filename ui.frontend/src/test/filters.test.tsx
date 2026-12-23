@@ -248,6 +248,20 @@ describe('scope, search, window and sort', () => {
     expect(query.get('sort')).toBe('created');
     expect(query.get('order')).toBe('desc');
 
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'started:desc' } });
+    query = new URLSearchParams(state());
+    expect(query.get('sort')).toBe('started');
+    expect(query.get('order')).toBe('desc');
+    expect(screen.getByLabelText('Sort')).toHaveValue('started:desc');
+    expect(screen.getByRole('option', { name: 'Recently started' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'finished:desc' } });
+    query = new URLSearchParams(state());
+    expect(query.get('sort')).toBe('finished');
+    expect(query.get('order')).toBe('desc');
+    expect(screen.getByLabelText('Sort')).toHaveValue('finished:desc');
+    expect(screen.getByRole('option', { name: 'Recently finished' })).toBeInTheDocument();
+
     // Choosing the default Status order again drops the parameters rather than writing them.
     fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'state:asc' } });
     query = new URLSearchParams(state());

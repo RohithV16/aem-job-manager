@@ -520,6 +520,8 @@ describe('ViewBar', () => {
       onApply={() => undefined} onSave={() => undefined} onDelete={onDelete} />);
     expect(screen.getAllByRole('button', { name: /^Delete view/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Delete view My failures' }));
+    expect(onDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
     expect(onDelete).toHaveBeenCalledWith('mine');
     // The built-in presets cannot be removed.
     expect(BUILTIN_VIEWS.every((view) => !screen.queryByRole('button', { name: `Delete view ${view.name}` }))).toBe(true);

@@ -7,6 +7,8 @@ import type {
 import { AboutView } from '../components/AboutView';
 import { AuditView } from '../components/AuditView';
 import {
+  AUDIT_ACTIONS,
+  AUDIT_OUTCOMES,
   auditActionLabel,
   auditActionTone,
   auditOutcomeLabel,
@@ -25,6 +27,7 @@ import {
 vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock({ apiBase: '/apps/content/jcr:content/api' }));
 
 import { downloadCsv, fetchAudit, fetchDiagnostics, fetchHealth, fetchQueue } from '../api/client';
+import { clearToasts, getToasts } from '../lib/toastStore';
 
 const capabilities = {
   role: 'admin' as const, canView: true, canStop: true, canRetry: true, canRemove: true,
@@ -138,6 +141,7 @@ beforeEach(() => {
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
   });
   vi.clearAllMocks();
+  clearToasts();
   notified = [];
   vi.mocked(fetchHealth).mockResolvedValue(health);
   vi.mocked(fetchQueue).mockResolvedValue(board);
@@ -274,6 +278,76 @@ describe('About: a fully reported instance', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run diagnostics' }));
     expect(await screen.findByText('Diagnostics are forbidden.')).toBeInTheDocument();
   });
+
+  it('copies and downloads the loaded diagnostics report', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const createObjectURL = vi.fn(() => 'blob:diag');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL });
+    const downloads: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+      function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      },
+    );
+    try {
+      renderAbout();
+      fireEvent.click(screen.getByRole('button', { name: 'Run diagnostics' }));
+      await screen.findByText('Service mapping');
+
+      fireEvent.click(screen.getByRole('button', { name: /Copy JSON/ }));
+      await waitFor(() => expect(writeText)
+        .toHaveBeenCalledWith(JSON.stringify(diagnostics, null, 2)));
+
+      fireEvent.click(screen.getByRole('button', { name: /Download JSON/ }));
+      expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+      expect(downloads).toEqual([
+        'aem-job-manager-diagnostics-instance-1-2026-12-11T09-00-00Z.json',
+      ]);
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+      delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+
+  it('reports when the diagnostics JSON cannot be copied', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    try {
+      renderAbout();
+      fireEvent.click(screen.getByRole('button', { name: 'Run diagnostics' }));
+      await screen.findByText('Service mapping');
+
+      fireEvent.click(screen.getByRole('button', { name: /Copy JSON/ }));
+
+      await waitFor(() => expect(getToasts().some(
+        (toast) => toast.title === 'Could not copy diagnostics JSON',
+      )).toBe(true));
+    } finally {
+      delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+
+  it('reports when the diagnostics JSON cannot be downloaded', async () => {
+    const createObjectURL = vi.fn(() => {
+      throw new Error('blob unavailable');
+    });
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL: vi.fn() });
+    try {
+      renderAbout();
+      fireEvent.click(screen.getByRole('button', { name: 'Run diagnostics' }));
+      await screen.findByText('Service mapping');
+
+      fireEvent.click(screen.getByRole('button', { name: /Download JSON/ }));
+
+      await waitFor(() => expect(getToasts().some(
+        (toast) => toast.title === 'Could not download diagnostics JSON',
+      )).toBe(true));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('About: an instance that reports nothing yet', () => {
@@ -296,6 +370,48 @@ describe('About: an instance that reports nothing yet', () => {
     renderAbout();
     expect(await screen.findByText(/No queue has waiting work/)).toBeInTheDocument();
     expect(screen.getByText('no data')).toBeInTheDocument();
+  });
+
+  it('explains a stale, truncated board with notes instead of calling it NO_DATA', async () => {
+    vi.mocked(fetchQueue).mockResolvedValue({
+      ...board,
+      queues: [],
+      sloState: 'UNKNOWN',
+      stale: true,
+      ageMs: 300_000,
+      staleAfterMs: 180_000,
+      truncated: true,
+      notes: ['The JobManager could not enumerate queues: timeout'],
+    } as QueueBoard);
+    renderAbout();
+
+    expect(await screen.findByText(/queue sample is stale/)).toBeInTheDocument();
+    expect(screen.queryByText(/No queue has waiting work/)).toBeNull();
+    expect(screen.getByText(/5 min old · stale after 3 min/)).toBeInTheDocument();
+    expect(screen.getByText('Board state').closest('div')).toHaveTextContent('unknown · stale');
+    expect(screen.getByText(/could not enumerate queues/)).toBeInTheDocument();
+    expect(screen.getByText(/sample was truncated/)).toBeInTheDocument();
+    // The CSV link stays available even when the board itself failed.
+    expect(screen.getByRole('link', { name: 'CSV' })).toBeInTheDocument();
+  });
+
+  it('composes a stale warning when age metadata is missing and names the last known SLO', async () => {
+    vi.mocked(fetchQueue).mockResolvedValue({
+      ...board,
+      queues: [],
+      sloState: 'BREACH',
+      stale: true,
+      ageMs: null,
+      staleAfterMs: undefined,
+    } as QueueBoard);
+    renderAbout();
+
+    expect(await screen.findByText(/queue sample is stale/)).toBeInTheDocument();
+    expect(screen.getByText(/Its age is unknown/)).toBeInTheDocument();
+    expect(screen.getByText(/past the freshness window/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('the the');
+    expect(screen.getByText('Board state').closest('div'))
+      .toHaveTextContent('unknown (last known: over SLO) · stale');
   });
 
   it('reports a console health report it could not decide as neutral', async () => {
@@ -392,6 +508,56 @@ describe('Audit vocabulary', () => {
     expect(auditOutcomeLabel('STOP_REQUESTED')).toBe('Stop requested');
     expect(auditActionTone('PURGE')).toBe('danger');
     expect(auditOutcomeTone('VANISHED')).toBe('warning');
+  });
+
+  it('offers every newer emitted action and outcome in the filter selects with a label', () => {
+    const actions: Array<[string, string]> = [
+      ['QUARANTINE_READ', 'Read parked failures'],
+      ['REDACT', 'Redact parked failure'],
+      ['REDACTED', 'Redaction completed'],
+      ['REDRIVE', 'Redrive'],
+      ['JOB_TRIGGER', 'Trigger job'],
+      ['VIEW_SAVE', 'Save view'],
+      ['VIEW_DELETE', 'Delete view'],
+      ['RETENTION', 'Retention'],
+      ['ATTESTATION_EXPORT', 'Export attestation'],
+      ['RELAY', 'Relay notification'],
+    ];
+    for (const [action, label] of actions) {
+      expect(AUDIT_ACTIONS as readonly string[]).toContain(action);
+      expect(auditActionLabel(action)).toBe(label);
+    }
+    expect(auditActionTone('REDACT')).toBe('warning');
+    expect(auditActionTone('REDRIVE')).toBe('warning');
+    expect(auditActionTone('RELAY')).toBe('accent');
+
+    const outcomes: Array<[string, string]> = [
+      ['REFUSED', 'Refused'],
+      ['PARTIAL', 'Partial'],
+      // Defensive: BLOCKED has no server producer today but stays in the vocabulary.
+      ['BLOCKED', 'Blocked'],
+      ['NOT_REMOVED', 'Not removed'],
+      ['ALREADY_REQUEUED', 'Already requeued'],
+      ['ALREADY_APPLIED', 'Already applied'],
+      ['NOT_FOUND', 'Not found'],
+      ['REDRIVEN', 'Redriven'],
+      ['RELAY_QUEUED', 'Relay queued'],
+      ['RELAY_SENT', 'Relay sent'],
+      ['RELAY_FAILED', 'Relay failed'],
+      ['RELAY_FILTERED', 'Relay filtered'],
+      ['RELAY_DISABLED', 'Relay disabled'],
+      ['RELAY_NOT_CONFIGURED', 'Relay not configured'],
+      ['RELAY_CAP_REACHED', 'Relay cap reached'],
+      ['RELAY_QUEUE_FULL', 'Relay queue full'],
+    ];
+    for (const [outcome, label] of outcomes) {
+      expect(AUDIT_OUTCOMES as readonly string[]).toContain(outcome);
+      expect(auditOutcomeLabel(outcome)).toBe(label);
+    }
+    expect(auditOutcomeTone('REFUSED')).toBe('warning');
+    expect(auditOutcomeTone('PARTIAL')).toBe('warning');
+    expect(auditOutcomeTone('REDRIVEN')).toBe('success');
+    expect(auditOutcomeTone('RELAY_FAILED')).toBe('danger');
   });
 });
 

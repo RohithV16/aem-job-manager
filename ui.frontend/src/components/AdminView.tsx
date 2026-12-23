@@ -1,6 +1,9 @@
-import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, Download, ExternalLink, RefreshCw } from 'lucide-react';
 import type { Health, Meta, TopologyLink } from '../api/types';
+import { attestationCsvUrl, downloadCsv } from '../api/client';
 import { useHealth } from '../hooks';
+import { notifyToast } from '../lib/toastStore';
 import { formatTime } from '../lib/format';
 import type { ViewDef } from '../lib/views';
 import { ViewBar } from './ViewBar';
@@ -224,6 +227,21 @@ function InstanceFacts({
 }
 
 function AccessFacts({ meta }: Readonly<{ meta: Meta }>) {
+  const [exporting, setExporting] = useState(false);
+
+  const exportAttestation = async () => {
+    setExporting(true);
+    try {
+      await downloadCsv(attestationCsvUrl(), 'access-attestation.csv');
+      notifyToast('success', 'Access attestation exported');
+    } catch (error) {
+      notifyToast('error', 'Access attestation export failed',
+        error instanceof Error ? error.message : undefined);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <article className="ajm-panel">
       <h2>Your access</h2>
@@ -260,6 +278,19 @@ function AccessFacts({ meta }: Readonly<{ meta: Meta }>) {
         <dt>Audit</dt>
         <dd>{meta.capabilities.canViewAudit ? 'read' : 'no read'}</dd>
       </dl>
+      {meta.capabilities.role === 'admin' ? (
+        <p>
+          <button
+            type="button"
+            className="ajm-button ajm-button--ghost"
+            onClick={exportAttestation}
+            disabled={exporting}
+          >
+            <Download size={14} aria-hidden="true" />
+            {exporting ? 'Preparing access attestation…' : 'Export access attestation CSV'}
+          </button>
+        </p>
+      ) : null}
       <p className="ajm-muted">{elevationText(meta)}</p>
     </article>
   );
@@ -302,6 +333,12 @@ function NotificationsSection({ relay }: Readonly<{ relay: Meta['relay'] }>) {
           <>
             <dt>Last delivery outcome</dt>
             <dd>{relay.lastOutcome}</dd>
+          </>
+        ) : null}
+        {relay.lastError ? (
+          <>
+            <dt>Last error</dt>
+            <dd>{relay.lastError}</dd>
           </>
         ) : null}
         {relay.lastErrorAt ? (

@@ -555,6 +555,8 @@ export default function App() {
       .catch((error: unknown) => {
         const detail = error instanceof ApiError ? error.message : 'The views endpoint did not answer.';
         notify('error', 'The view was not deleted', detail);
+        // The bar keeps its confirmation open on a refusal; rethrow so it can show the reason.
+        throw error;
       });
   }, [applyView, filters, notify, route.view, sharedViewsQuery, views]);
 

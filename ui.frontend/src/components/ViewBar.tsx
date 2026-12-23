@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Pencil, Search, Trash2, X } from 'lucide-react';
 import { canDeleteView, canEditView, type ViewDef } from '../lib/views';
 import { MOTION_MS } from '../lib/motion';
+import { ConfirmDialog } from './ConfirmDialog';
 
 /** Stable empty value, so retiring the marker does not re-render an idle bar. */
 const NO_FRESH: ReadonlySet<string> = new Set<string>();
@@ -73,6 +74,9 @@ export function ViewBar({
   /** A double click must not save or delete twice: the ref is the guard the render has not caught up with. */
   const inFlight = useRef(false);
   const [deleting, setDeleting] = useState<string | null>(null);
+  /** The shared view awaiting confirmation; a team-wide delete is not a one-click action. */
+  const [pendingDelete, setPendingDelete] = useState<ViewDef | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
   /**
    * Motion: a view that has just been saved announces itself with a one-shot tint instead of a FLIP
    * reorder — rows in a bar must not jump under the pointer. `data-fresh` marks *added* views only,
@@ -201,15 +205,27 @@ export function ViewBar({
     if (inFlight.current || !onDelete) return;
     inFlight.current = true;
     setDeleting(id);
-    const done = () => {
+    const settled = () => {
       inFlight.current = false;
       setDeleting(null);
+    };
+    const done = () => {
+      settled();
+      setPendingDelete(null);
+      setError(undefined);
+      // The delete trigger disappears with the row; land focus on the next sensible control
+      // instead of letting it fall to <body>.
+      window.setTimeout(() => {
+        sectionRef.current?.querySelector<HTMLElement>('.ajm-views__button')?.focus();
+      }, 0);
     };
     const result = onDelete(id);
     // A saved view is removed on the server, so the bar stays busy until it settles.
     if (result && typeof (result as Promise<void>).then === 'function') {
       void (result as Promise<void>).then(done).catch((cause: unknown) => {
-        done();
+        // Keep the confirmation open with the refusal: a failed team-wide delete must not look
+        // like it succeeded just because the dialog closed.
+        settled();
         setError(cause instanceof Error ? cause.message : 'The view could not be deleted.');
       });
       return;
@@ -283,7 +299,10 @@ export function ViewBar({
               aria-label={deleting === view.id ? `Deleting view ${view.name}` : `Delete view ${view.name}`}
               title={writeBlocked ? 'Enable writes to delete this view' : `Delete view ${view.name}`}
               disabled={actionDisabled || !onDelete}
-              onClick={() => remove(view.id)}
+              onClick={() => {
+                setError(undefined);
+                setPendingDelete(view);
+              }}
             >
               <Trash2 size={12} aria-hidden="true" />
             </button>
@@ -294,7 +313,7 @@ export function ViewBar({
   };
 
   return (
-    <section className={`ajm-views ajm-views--${variant}`} aria-label="Views">
+    <section ref={sectionRef} className={`ajm-views ajm-views--${variant}`} aria-label="Views">
       {showSearch ? (
         <div className="ajm-views__search">
           <Search size={14} aria-hidden="true" />
@@ -475,6 +494,25 @@ export function ViewBar({
           </span>
         </div>
       )}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={pendingDelete ? `Delete shared view “${pendingDelete.name}”?` : ''}
+        description="This removes the view for everyone on this instance and cannot be undone."
+        confirmLabel="Delete view"
+        tone="danger"
+        reason=""
+        onReason={() => undefined}
+        requireReason={false}
+        busy={pendingDelete !== null && deleting === pendingDelete.id}
+        error={pendingDelete ? error : undefined}
+        onCancel={() => {
+          setError(undefined);
+          setPendingDelete(null);
+        }}
+        onConfirm={() => {
+          if (pendingDelete) remove(pendingDelete.id);
+        }}
+      />
     </section>
   );
 }

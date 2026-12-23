@@ -340,6 +340,14 @@ describe('the list’s own controls', () => {
 
     expect(filters().sort).toBe('created');
     expect(filters().order).toBe('asc');
+
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'started:desc' } });
+    expect(filters().sort).toBe('started');
+    expect(filters().order).toBe('desc');
+
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'finished:desc' } });
+    expect(filters().sort).toBe('finished');
+    expect(filters().order).toBe('desc');
   });
 
 
@@ -784,9 +792,12 @@ describe('the CSV export and related-topic links (#2/#6a)', () => {
   it('offers Export CSV with the active filters and downloads directly under the cap', async () => {
     renderPage();
     await ready();
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'started:desc' } });
     const link = screen.getByRole('link', { name: /Export CSV/ });
     const href = link.getAttribute('href') ?? '';
     expect(href).toContain('/api/list.csv?');
+    expect(href).toContain('sort=started');
+    expect(href).toContain('order=desc');
     expect(href).toContain('limit=5000');
     expect(link).toHaveAttribute('download');
     const preventNavigation = (event: Event) => event.preventDefault();

@@ -10,6 +10,8 @@ export type AuditTone = 'success' | 'warning' | 'danger' | 'neutral' | 'accent';
 
 export const AUDIT_ACTIONS = [
   'ALL', 'LIST', 'VIEW', 'EXPORT', 'STOP', 'RETRY', 'REMOVE', 'REQUEUE', 'PURGE', 'ELEVATION',
+  'QUARANTINE_READ', 'REDACT', 'REDACTED', 'REDRIVE', 'JOB_TRIGGER', 'VIEW_SAVE', 'VIEW_DELETE',
+  'RETENTION', 'ATTESTATION_EXPORT', 'RELAY',
 ] as const;
 
 export const AUDIT_ACTION_LABEL: Record<string, string> = {
@@ -24,24 +26,42 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   PURGE: 'Purge',
   ELEVATION: 'Elevation',
   QUARANTINE_READ: 'Read parked failures',
+  REDACT: 'Redact parked failure',
+  REDACTED: 'Redaction completed',
+  REDRIVE: 'Redrive',
+  JOB_TRIGGER: 'Trigger job',
+  VIEW_SAVE: 'Save view',
+  VIEW_DELETE: 'Delete view',
+  RETENTION: 'Retention',
+  ATTESTATION_EXPORT: 'Export attestation',
+  RELAY: 'Relay notification',
 };
 
 export const AUDIT_ACTION_TONE: Record<string, AuditTone> = {
   STOP: 'danger',
   REMOVE: 'danger',
   PURGE: 'danger',
+  REDACT: 'warning',
   RETRY: 'warning',
   REQUEUE: 'warning',
+  REDRIVE: 'warning',
   LIST: 'accent',
   VIEW: 'accent',
   EXPORT: 'accent',
   ELEVATION: 'accent',
   QUARANTINE_READ: 'accent',
+  ATTESTATION_EXPORT: 'accent',
+  RELAY: 'accent',
 };
 
 export const AUDIT_OUTCOMES = [
   'ALL', 'OK', 'INTENT', 'STOPPED', 'STOP_REQUESTED', 'CANCELLED_OTHER', 'RETRIED', 'REMOVED',
-  'REQUEUED', 'VANISHED', 'EXPIRED', 'CONFLICT', 'FORBIDDEN', 'ERROR',
+  'REQUEUED', 'REDRIVEN', 'VANISHED', 'EXPIRED', 'CONFLICT', 'FORBIDDEN', 'ERROR', 'NOT_FOUND',
+  'NOT_REMOVED', 'ALREADY_REQUEUED', 'ALREADY_APPLIED', 'REFUSED', 'PARTIAL',
+  'RELAY_QUEUED', 'RELAY_SENT', 'RELAY_FAILED', 'RELAY_FILTERED', 'RELAY_DISABLED',
+  'RELAY_NOT_CONFIGURED', 'RELAY_CAP_REACHED', 'RELAY_QUEUE_FULL',
+  // Defensive: no server producer today, kept so legacy/proxy rows still filter.
+  'BLOCKED',
 ] as const;
 
 export const AUDIT_OUTCOME_LABEL: Record<string, string> = {
@@ -54,6 +74,7 @@ export const AUDIT_OUTCOME_LABEL: Record<string, string> = {
   RETRIED: 'Retried',
   REMOVED: 'Removed',
   REQUEUED: 'Requeued',
+  REDRIVEN: 'Redriven',
   VANISHED: 'Vanished',
   EXPIRED: 'Expired',
   CONFLICT: 'Conflict',
@@ -63,6 +84,17 @@ export const AUDIT_OUTCOME_LABEL: Record<string, string> = {
   NOT_REMOVED: 'Not removed',
   ALREADY_REQUEUED: 'Already requeued',
   ALREADY_APPLIED: 'Already applied',
+  REFUSED: 'Refused',
+  PARTIAL: 'Partial',
+  BLOCKED: 'Blocked',
+  RELAY_QUEUED: 'Relay queued',
+  RELAY_SENT: 'Relay sent',
+  RELAY_FAILED: 'Relay failed',
+  RELAY_FILTERED: 'Relay filtered',
+  RELAY_DISABLED: 'Relay disabled',
+  RELAY_NOT_CONFIGURED: 'Relay not configured',
+  RELAY_CAP_REACHED: 'Relay cap reached',
+  RELAY_QUEUE_FULL: 'Relay queue full',
 };
 
 export const AUDIT_OUTCOME_TONE: Record<string, AuditTone> = {
@@ -72,6 +104,7 @@ export const AUDIT_OUTCOME_TONE: Record<string, AuditTone> = {
   RETRIED: 'success',
   REMOVED: 'success',
   REQUEUED: 'success',
+  REDRIVEN: 'success',
   STOP_REQUESTED: 'warning',
   VANISHED: 'warning',
   EXPIRED: 'warning',
@@ -81,6 +114,14 @@ export const AUDIT_OUTCOME_TONE: Record<string, AuditTone> = {
   ERROR: 'danger',
   NOT_FOUND: 'danger',
   NOT_REMOVED: 'danger',
+  REFUSED: 'warning',
+  PARTIAL: 'warning',
+  BLOCKED: 'warning',
+  RELAY_SENT: 'success',
+  RELAY_FAILED: 'danger',
+  RELAY_NOT_CONFIGURED: 'warning',
+  RELAY_CAP_REACHED: 'warning',
+  RELAY_QUEUE_FULL: 'warning',
 };
 
 function titleCaseEnum(value: string): string {

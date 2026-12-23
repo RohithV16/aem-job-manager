@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Meta } from '../api/types';
@@ -6,7 +6,8 @@ import { AdminView } from '../components/AdminView';
 
 vi.mock('../api/client', async () => (await import('./apiClientMock')).apiClientMock());
 
-import { fetchHealth } from '../api/client';
+import { downloadCsv, fetchHealth } from '../api/client';
+import { clearToasts, getToasts } from '../lib/toastStore';
 
 function meta(over: Partial<Meta> = {}): Meta {
   return {
@@ -37,6 +38,7 @@ beforeEach(() => {
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
   vi.resetAllMocks();
+  clearToasts();
   vi.mocked(fetchHealth).mockResolvedValue(health as never);
 });
 
@@ -61,7 +63,7 @@ describe('the Admin notifications card (#11a)', () => {
       successCron: '0 8 * * *', successCronValid: false,
       posted: 4, refused: 1, failed: 2, sentSlack: 3, sentTeams: 0, sentEmail: 0,
       queued: 0, cap: 30, remaining: 7, failureRemaining: 12,
-      lastOutcome: 'QUEUED', lastErrorAt: 1_700_000_000_000,
+      lastOutcome: 'QUEUED', lastError: 'SMTP 421 temporary failure', lastErrorAt: 1_700_000_000_000,
       // Never part of the wire contract: even if a server leaked it the card must not echo it.
       slackWebhookUrl: 'https://hooks.secret.invalid/TOKEN',
     };
@@ -76,6 +78,9 @@ describe('the Admin notifications card (#11a)', () => {
     expect(card).toHaveTextContent('4 / 1 / 2');
     expect(card).toHaveTextContent('3 / 0 / 0');
     expect(card).toHaveTextContent('7 of 30 · failures 12 · queued 0');
+    expect(card).toHaveTextContent('SMTP 421 temporary failure');
+    expect(within(card).getByText('Last error')).toBeInTheDocument();
+    expect(within(card).getByText('Last error at')).toBeInTheDocument();
     expect(card).toHaveTextContent(/Counts are per instance since it started/);
     expect(card.textContent).not.toContain('hooks.secret.invalid');
     expect(card.textContent).not.toContain('https://');
@@ -91,12 +96,43 @@ describe('the Admin notifications card (#11a)', () => {
     expect(card).toHaveTextContent('configured');
     // No counters reported: none of the optional rows are invented.
     expect(card).not.toHaveTextContent('Posted / refused / failed');
+    expect(within(card).queryByText('Last error')).toBeNull();
   });
 
   it('degrades honestly when the instance does not report relay status', async () => {
     renderAdmin(meta());
     const card = await screen.findByRole('region', { name: 'Notifications' });
     expect(card).toHaveTextContent('Notification status was not reported by this instance.');
+  });
+});
+
+describe('the access attestation export', () => {
+  it('downloads the attestation CSV for an administrator and confirms it', async () => {
+    renderAdmin(meta());
+
+    fireEvent.click(await screen.findByRole('button', { name: /Export access attestation CSV/ }));
+
+    await waitFor(() => expect(downloadCsv).toHaveBeenCalledWith(
+      '/apps/x/jcr:content/api/attestation.csv', 'access-attestation.csv'));
+    expect(getToasts().some((toast) => toast.title === 'Access attestation exported')).toBe(true);
+  });
+
+  it('reports a failed attestation export', async () => {
+    vi.mocked(downloadCsv).mockRejectedValueOnce(new Error('Not allowed'));
+    renderAdmin(meta());
+
+    fireEvent.click(await screen.findByRole('button', { name: /Export access attestation CSV/ }));
+
+    await waitFor(() => expect(getToasts().some(
+      (toast) => toast.title === 'Access attestation export failed' && toast.detail === 'Not allowed',
+    )).toBe(true));
+  });
+
+  it('is absent for a non-administrator', async () => {
+    renderAdmin(meta({ capabilities: { ...meta().capabilities, role: 'operator' } }));
+
+    await screen.findByRole('region', { name: 'Notifications' });
+    expect(screen.queryByRole('button', { name: /Export access attestation CSV/ })).toBeNull();
   });
 });
 

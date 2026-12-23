@@ -213,6 +213,9 @@ test.describe('mock filters, sorting and shared views', () => {
     await expect(savedViews.locator('[data-view-kind="shared"]').filter({ hasText: 'E2E failures' })).toBeVisible();
 
     await savedViews.getByRole('button', { name: 'Delete view E2E failures' }).click();
+    // A team-wide delete asks first; confirm in the portalled dialog.
+    await expect(page.getByRole('dialog', { name: /Delete shared view “E2E failures”/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Delete view', exact: true }).click();
     await expect(savedViews.locator('[data-view-kind="shared"]').filter({ hasText: 'E2E failures' })).toBeHidden();
   });
 });
