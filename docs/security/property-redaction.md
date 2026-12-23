@@ -68,10 +68,10 @@ property map entirely.
 
 ## Nested values
 
-`JobMapper.scrubValue` walks maps, collections and arrays. A nested map key is checked against the
-**built-in floor only** (`redactName(key, null)`) — configured globs apply to top-level property
-names, not to nested keys — and every string value is passed through `JobMapper.redactText`, which
-scrubs `key=value` fragments and `Bearer <token>` pairs in place.
+`JobMapper.scrubValue` walks maps, collections and arrays recursively. Every nested map key is
+checked against both the built-in floor and the configured `redactPropertyPatterns` globs
+(`redactName(key, patterns)`), and every string value is passed through `JobMapper.redactText`,
+which scrubs `key=value` fragments and `Bearer <token>` pairs in place.
 
 ## What is not redacted
 
@@ -87,7 +87,8 @@ scrubs `key=value` fragments and `Bearer <token>` pairs in place.
   secrets there, accepting that a generic name also hides debug content. The quarantine snapshot's
   32 KiB property budget accounts for the full serialized size of nested maps, collections and
   arrays, not the display-truncated text.
-- Configured globs do not reach nested map keys; only the built-in floor does.
+- Configured globs match whole keys only and support `*` as the sole wildcard; nested map keys and
+  collection/array values are scrubbed recursively with the same patterns.
 - Quarantine **redrive** does not replay a redacted payload: if the stored record has
   `propertiesOmitted` or any property value containing `[REDACTED]`, the endpoint refuses with
   outcome `REFUSED` (HTTP `200`) rather than running the handler against placeholder values.

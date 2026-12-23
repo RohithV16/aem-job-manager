@@ -191,8 +191,9 @@ console `PASS`; a console `WARN` or `UNKNOWN` (no check could decide) yields `20
 ```
 
 `readiness` (F5.1) is the readiness doctor: one row per thing that can break the console —
-`groups` (FAIL when `viewerGroups` is empty on author, naming `viewerGroups`/`operatorGroups`/
-`adminGroups`, or when a configured group does not exist; SKIP on the read-only publish tier), `serviceUser` (the ServiceUserMapper mapping), `audit` (the service user can write
+`groups` (FAIL when `viewerGroups`, `operatorGroups` and `adminGroups` are all empty on author,
+naming all three keys, or when a configured group does not exist; an empty single role list is a
+WARN; empty lists are SKIPped on the read-only publish tier), `serviceUser` (the ServiceUserMapper mapping), `audit` (the service user can write
 `/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic; empty `topicPrefixes` still passes when `topicMappings` populate the custom scope), `ownership`
 (two rules claim the topic), `environment` (an unresolved placeholder), `ticketPattern` (an invalid
 elevation ticket regex), `relayLinks` (a blank `relayConsoleUrl` while notifications are enabled),
@@ -229,7 +230,7 @@ lookups answer `404 NOT_FOUND` with null state. See
 | `topic` | Exact topic; repeatable |
 | `state` | Normalized bucket: `ACTIVE`, `QUEUED`, `SUCCEEDED`, `FAILED`, `STOPPED`; repeatable. `GIVEN_UP` and `DROPPED` are accepted as **raw-state** filters that narrow the `FAILED` bucket. `states` is accepted as an alias. Any other value is a `400` listing the valid values — it is never silently dropped. |
 | `queue` | Queue name filter |
-| `q` | Case-insensitive substring over id, topic, label, queue and result message |
+| `q` | Case-insensitive substring over id, topic, label, queue, the redacted result message, and property names plus redacted property values |
 | `from`, `to` | ISO-8601 instants |
 | `limit` | Page size, capped by `maxLimit` |
 | `cursor` | Opaque keyset cursor (`nextCursorToken`) from a previous page. Integer offsets are refused with `400`. |
@@ -408,9 +409,11 @@ Reason codes (stable, do not translate them client-side — map them to text):
 
 The same codes are returned by `POST …/api/action`: a request-level refusal is a `403` whose `error.code`
 is `READ_ONLY`, `ROLE_TOO_LOW` or `ACTION_DISABLED`, and a per-job refusal carries the code in
-`results[].reason`. An out-of-scope job is reported as `NOT_FOUND` (with no `previousState`), the same
-answer as a missing job, so the endpoint cannot be used to probe another team's jobs. `TOPIC_NOT_PERMITTED`
-remains the per-job affordance reason in `blockedReasons` and `dryRun` plans.
+`results[].reason`. An out-of-scope job is reported as `NOT_FOUND` (with no `previousState`) by
+apply, dry-run plans and `GET …/api/explain`, the same answer as a missing job, so those endpoints
+cannot be used to probe another team's jobs. `TOPIC_NOT_PERMITTED` is not returned by those
+endpoints; it is the `403` from the trigger and quarantine-redrive topic guards (and can remain an
+internal policy affordance code).
 
 ### Requeue lineage
 
@@ -484,15 +487,19 @@ records a `VIEW` audit event when `auditReadOperations` is enabled (off by defau
 The line format those phase markers use, and how a job writes one, is documented in
 [phase-log-format.md](../architecture/phase-log-format.md).
 
-A detail's `properties` map is redacted at the mapper: a property whose name matches
-`redactPropertyPatterns` (or the built-in credential rule) keeps its name and its value is the
-literal `[REDACTED]`. Because the CSV, the JSON and the console all read the same DTO, no export
-path can return the value. See [operations.md](../operations/operations.md) for the patterns.
+A detail's `properties` map is redacted at the mapper: a top-level property whose name matches
+`redactPropertyPatterns` (or the built-in credential rule) keeps its name and its value becomes the
+literal `[REDACTED]`. Nested map keys are matched recursively against the same patterns and
+collection/array values are scrubbed before being formatted. Because the CSV, the JSON and the
+console all read the same DTO, no export path can return the value. See
+[configuration.md](../getting-started/configuration.md) and
+[property-redaction.md](../security/property-redaction.md) for the rules.
 
 ## `GET …/api/stats.model.json`
 
 Returns `overall` counters, `topics`, a small `health` block, `capabilities` and `generatedAt`.
-Used by the KPI band.
+Available to external callers; the console itself does not call this endpoint for its KPI band,
+which uses the list response's pre-filter `stateCounts` facet block instead.
 
 For an unrestricted caller (no topic-scope rules configured, or an administrator), `overall` is
 `JobManager`'s instance-wide statistics — it carries `{"scope": "instance", …, "note": "…"}` because
@@ -511,10 +518,10 @@ Administrator only.
 | Parameter | Meaning |
 | --- | --- |
 | `from`, `to` | `yyyy-MM-dd` UTC calendar days matching the audit day buckets; defaults to the last 7 days |
-| `action` | Case-insensitive exact match; current values include `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `REDACT`, `REDACTED`, `REDRIVE`, `QUARANTINE_READ`, `ELEVATION`, `JOB_TRIGGER`, `VIEW_SAVE`, `VIEW_DELETE` |
+| `action` | Case-insensitive exact match; current values include `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `RETENTION`, `REDACT`, `REDACTED`, `REDRIVE`, `QUARANTINE_READ`, `ELEVATION`, `JOB_TRIGGER`, `VIEW_SAVE`, `VIEW_DELETE`, `ATTESTATION_EXPORT`, `RELAY`, `RELAY_SENT`, `RELAY_FAILED` |
 | `actor` | Case-insensitive substring of the actor id |
 | `jobId` | Exact job id |
-| `outcome` | Case-insensitive exact match; examples include `OK`, `INTENT`, `PARTIAL`, `BLOCKED`, `STOPPED`, `STOP_REQUESTED`, `RETRIED`, `REMOVED`, `REQUEUED`, `ALREADY_REQUEUED`, `ALREADY_APPLIED`, `CONFLICT`, `FORBIDDEN`, `ERROR`, `NOT_FOUND`, `REFUSED`, `REDACTED` |
+| `outcome` | Case-insensitive exact match; examples include `OK`, `INTENT`, `PARTIAL`, `BLOCKED`, `STOPPED`, `STOP_REQUESTED`, `RETRIED`, `REMOVED`, `REQUEUED`, `ALREADY_REQUEUED`, `ALREADY_APPLIED`, `CONFLICT`, `FORBIDDEN`, `ERROR`, `NOT_FOUND`, `REFUSED` |
 | `requestId` | Exact match on the correlation id carried in `metadata.requestId` (P6-18) |
 | `limit` | 1–5000, default 500. A non-integer is a `400`, not a silently ignored parameter. |
 
@@ -549,8 +556,12 @@ If the audit store cannot be read, `audit.model.json` and `audit.csv` answer
 Successful reads are **not** audited by default. Opening a job detail writes a `VIEW` event and
 listing jobs writes a `LIST` event only when `auditReadOperations` is `true`; with the shipped
 default (`false`) no JCR row is written, because with many operators the read rows bury the writes.
-Writes, refusals, elevation, nightly retention purge, redrive, job triggers, shared-view changes and
-quarantine reads are always recorded.
+Successful writes that pass the gateway and reach an endpoint's audit stage, their post-intent
+outcomes, job-action gate/policy refusals, elevation, nightly retention purge, redrive, job
+triggers, shared-view changes and quarantine reads are recorded. Request-level refusals rejected
+before that audit stage (role, tier, CSRF, read-only and impersonation gateway guards on views,
+elevation, trigger and quarantine) do not write an audit row. Once an endpoint reaches its audit
+step, `AUDIT_UNAVAILABLE` fails closed.
 
 Audit purging is **scheduled-only**: `AuditRetentionJobExecutor` is the sole caller of
 `AuditService.purge(int)`, and there is no `POST …/api/audit` endpoint, manual purge control or relay
@@ -604,9 +615,9 @@ switches) so two exports can be compared for drift.
 
 ```json
 { "generatedAt": "…", "snapshot": true, "configHash": "5f431b8df5b4c522…",
-  "groups": ["aem-job-manager-admins", "…"], "count": 1,
-  "users": [ { "principalType": "group", "user": "aem-job-manager-auditors",
-               "role": "admin", "path": "aem-job-manager-admins" } ] }
+  "groups": ["acme-console-admins", "acme-console-operators"], "count": 1,
+  "users": [ { "principalType": "group", "user": "acme-console-operators",
+               "role": "admin", "path": "acme-console-admins" } ] }
 ```
 
 The CSV form is the same data with `#` comment lines carrying `generatedAt`, `configHash` and the
@@ -797,7 +808,8 @@ batches, not on a timer, so expired records can remain until the next capture or
   job.
 - `POST {"id":"...","action":"redact","reason":"..."}` (F7.3) blanks the free text of one record:
   `resultMessage`, `stack`, `logTail` and the allowlisted `properties` map. Administrator only, reason
-  required, INTENT written before the payload is touched, outcome audited as `REDACTED`. Redaction
+  required; the pre-change row is action `REDACT` with outcome `INTENT`, and the completion row is
+  action `REDACTED` with outcome `OK`. Redaction
   resolves the record by id even when its topic is now hidden, so stored evidence can still be blanked. The answer
   is the before/after counts plus the **irreversibility caveat**:
 
@@ -930,9 +942,12 @@ Administrator only (`403 FORBIDDEN` for every other role). Returns `generatedAt`
 `version`, the full `checks[]` rows (`PASS` / `WARN` / `FAIL` / `UNKNOWN`, each with a `fix`), plus:
 
 - `user` — resolved role, the group membership rows and the derivation path that produced them.
-- `serviceUser` — the subservice, the mapping PID and the resolved service-user id (proved by
-  opening a service resolver); the `serviceUser` check is `PASS` only when all four subservices
-  resolve **and** every `serviceUser.probes[]` permission check has `ok: true`.
+- `serviceUser` — `allResolved`, `split[]` (per subservice: `role`, `subservice`, `expectation`,
+  `resolved`, and `user` or `error`) and `probes[]` (per role/path/action: `expected`, `actual`,
+  `ok`, or `error`/`ok:false` when a resolver failed to open), proving all four service resolvers
+  open and hold or are denied the expected JCR permissions. The `serviceUser` check is `PASS` only
+  when all four subservices resolve **and** every `serviceUser.probes[]` permission check has
+  `ok: true`.
 - `csrf` — the token URL and what enforces it. The GET never requests a token; the `csrf` row in
   `checks[]` is `SKIP` because a read-only report exercises neither the Granite filter nor
   `RequestGuard`.

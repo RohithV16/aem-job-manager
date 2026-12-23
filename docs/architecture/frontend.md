@@ -94,25 +94,31 @@ in `App.tsx`).
   `ApiError(401, 'SESSION_EXPIRED')`; `onSessionExpired` returns the shell to sign-in from any query.
   `App.tsx` keeps the sign-in link's `resource` (page path plus `?job=`) so the open job survives
   signing in. Requests time out at `REQUEST_TIMEOUT_MS` (25 s); the list poll backs off on failure.
-- **Mutating requests carry CSRF.** `request()` fetches `/libs/granite/csrf/token.json`, caches the
-  token for ten minutes, retries once on a 403 for a non-GET, and never retries a GET.
+- **Mutating requests carry CSRF.** `request()` fetches `/libs/granite/csrf/token.json` and caches
+  the token for ten minutes. A non-GET `403` is retried once only when it is an explicit CSRF
+  rejection (`CSRF_INVALID` / `CSRF_UNAVAILABLE` or a CSRF error message); authorization `403`s
+  (`ROLE_TOO_LOW`, `READ_ONLY`, `TOPIC_NOT_PERMITTED`, etc.) and non-JSON proxy `403`s are never
+  replayed, and GETs never use the CSRF retry branch.
 
 ## Adding a filter, view or tab
 
 **Filter dimension** (`lib/urlState.ts` owns `Filters`, `defaultFilters`, `FILTER_KEYS`;
 `lib/query.ts` owns the request mapping): add it to `Filters`/`defaultFilters`, round-trip it in
 `applyFilters`/`parseFilters` (and the explicit field list in `coerceFilters`), add it to
-`FILTER_KEYS`, map it in `jobQueryFor` only if the
-endpoint accepts it (dimensions the endpoint cannot filter on — `owner`, `slaOnly`, `site` — stay
-client-side refinements), and add a control in `Filters.tsx`. `sameFilters` compares the serialized
+`FILTER_KEYS`, map it in `jobQueryFor` only if the endpoint accepts it, and add a control in
+`Filters.tsx`. The persisted `owner`, `slaOnly` and `site` fields are round-tripped for stored
+filters/saved views for compatibility, but `jobQueryFor` currently ignores them and no UI control
+applies them; if site filtering is wired later, map `filters.site` to the server's `scope=site:<id>`
+and document that behavior. `sameFilters` compares the serialized
 query, so a new dimension counts as a change automatically.
 
 **View**: built-in presets live in `BUILTIN_VIEWS` (`lib/views.ts`), ids matching the route's
 `VIEW_PATTERN`; `applyViewFilters` keeps the current scope and topics. Team views live in the
 repository store; there are no browser-local saved views. The selected view id and filters live in
 `aem.jobmanager.view` / `aem.jobmanager.filters`, never in the URL. The command palette reads
-`allViews(shared)`; `ViewBar` in the topbar **Views** dropdown is apply-only, while Admin is the one
-management home for creating and deleting shared views. Shared views are under
+`allViews(shared)`; the topbar **Views** dropdown lets every console role apply views and gives
+administrators with effective writes the same save/edit/delete controls as Admin's saved-views
+panel (non-admins see the apply-only summary). Shared views are under
 [Shared views and job links](#shared-views-and-job-links).
 
 **Tab**: add the id to `TABS` in `lib/route.ts`, the `readTab()` whitelist in `lib/urlState.ts`,
@@ -272,7 +278,8 @@ and a shared URL would silently re-filter the recipient; shared triage screens a
 the console follows the OS `prefers-reduced-motion` query.
 
 `Filters` covers `scope`, `topics`, `states`, `rawStates`, `q`, `range`, `from`, `to`,
-`site`, `owner`, `slaOnly`, `group`, `sort`, `order`, `pageSize`, `triage`. It is stored as one
+`site`, `owner`, `slaOnly`, `group`, `sort`, `order`, `pageSize`, `triage` (`site`, `owner` and
+`slaOnly` are persisted but currently ignored by `jobQueryFor`; no control applies them). It is stored as one
 object and validated on read by `coerceFilters`/`parseFilters` in `lib/urlState.ts`, so a corrupt or
 foreign value falls back per field. `filtersToQuery`/`filtersFromQuery` are used for canonical query
 strings (view filters, `sameFilters`), not as the storage format.

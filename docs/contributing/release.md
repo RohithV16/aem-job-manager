@@ -31,9 +31,9 @@ secrets setup, the release gate and readiness limits are in
 
 ## Versioning
 
-- `main` carries a `-SNAPSHOT` development version (for example `1.1.2-SNAPSHOT` after `v1.1.1`)
+- `main` carries a `-SNAPSHOT` development version (for example `1.1.3-SNAPSHOT` after `v1.1.2`)
   that is never published by itself.
-- Release versions are immutable tags: `v1.0.0`, `v1.0.1`, `v1.1.0`, `v1.1.1`.
+- Release versions are immutable tags: `v1.0.0`, `v1.0.1`, `v1.0.2`, `v1.1.0`, `v1.1.1`, `v1.1.2`.
 - The `bump` input moves the **last released tag**, not the POM: after `v1.0.0`, `patch` → `1.0.1`,
   `minor` → `1.1.0`, `major` → `2.0.0`, whatever development number `main` happens to carry. The
   first release has no tag to move and ships the POM's own base version (`1.0.0`).

@@ -48,12 +48,14 @@ to nothing and every `getServiceResourceResolver` call returns `null`.
 ## A diagnostics probe
 
 The repoinit states intent; `hasPermission` on the service user's own session states the effective
-rights. Add checks to `DiagnosticsModel.probes(JobManagerSettings, Map<String, OpenedResolver>)`:
+rights. Extend the private `DiagnosticsModel.probes(Map<String, OpenedResolver> opened)` helper
+(the role keys are `read`, `write`, `audit` and `retention` from `serviceUser(...)`); this is
+internal, not a new public API:
 
 ```java
 probe(rows, "write", opened.get("write"), List.of(
         new String[] { ReadinessService.AUDIT_PATH, "read", "deny" },
-        new String[] { "/var/aem-job-manager/quarantine", "add_node", "allow" }));
+        new String[] { "/var/aem-job-manager/quarantine/probe", "add_node", "allow" }));
 ```
 
 Each entry is `{path, action, expected}` with `action` one of `read`, `add_node`, `set_property`,
@@ -62,6 +64,8 @@ not reach. The model reports `{"role","path","action","expected","actual","ok"}`
 
 ## A readiness row
 
-If the store is required for the console to work, add a check to `ReadinessServiceImpl` so a broken
-ACL is a named `FAIL` with a fix, not a silent empty list.
+If the store is required for the console to work, add a check to
+`io.github.rohithv16.aem.jobmanager.service.impl.ReadinessServiceImpl` so a broken ACL is a named
+`FAIL` with a fix, not a silent empty list. Follow the service-interface / `impl` split in
+[adding-an-osgi-service.md](./adding-an-osgi-service.md).
 

@@ -82,7 +82,7 @@
       "methods": ["GET"],
       "paths": ["…/api/explain.model.json"],
       "formats": ["JSON"],
-      "summary": "Explains why a job is not running, with requeue lineage and ownership context.",
+      "summary": "Explains why a job action is allowed or refused using the same JobControlService.plan gate as dry-run requests.",
       "relatedConfigKeys": []
     },
     {
@@ -134,8 +134,8 @@
       "methods": ["GET"],
       "paths": ["…/api/attestation.model.json", "…/api/attestation.csv"],
       "formats": ["JSON", "CSV"],
-      "summary": "Administrator export that records the retention and audit configuration state.",
-      "relatedConfigKeys": ["auditRetentionDays", "auditSinks", "maxExportRows"]
+      "summary": "Administrator point-in-time access attestation export: users/nested groups, roles, membership paths, email, last activity and a configHash over effective settings.",
+      "relatedConfigKeys": []
     },
     {
       "sourceHeading": "`POST …/api/action`",

@@ -26,8 +26,8 @@ build). Vitest → **865 passed**. Re-run `npm run build` after touching
 `src/api/mock.ts`/`client.ts` — the Maven frontend build type-checks them.
 Rebased onto `origin/main` 2026-12-20 (PR #84 backward-compat removal,
 PR #87 goldfish defect fixes, PR #88 console UI audit fixes); specs were
-adapted to the merged detail action bar, Admin-only view management,
-humanized audit vocabulary, and plain-language action toasts.
+adapted to the merged detail action bar, shared view management from both the topbar Views menu and
+Admin, humanized audit vocabulary, and plain-language action toasts.
 
 ## Scenario matrix
 
@@ -50,7 +50,7 @@ or blocked by a fixture gap named in the row.
 | Failure clustering (`group=fingerprint`) | Remaining | No UI control drives it in mock specs; clustering render is Unit-only |
 | Keyset pagination / infinite scroll | Unit-only | Mock honours cursor-as-offset (`mock.ts`), but no spec scrolls to load page 2 |
 | Column show/hide and density | Unit-only | `columns.test.ts`; no browser spec |
-| Saved/shared views: apply preset (topbar), save new + delete own (Admin) | Covered | `mock/flows.spec.ts` shared view… (management moved to Admin; topbar menu applies only and offers no Save) |
+| Saved/shared views: apply preset (any role), save/edit/delete shared views (admin with effective writes, topbar Views menu and Admin) | Covered | `mock/flows.spec.ts` shared view… (topbar exposes Save view for admin; Admin flow also covered) |
 | Shared view created by another operator is not deletable by a plain operator | Covered (surface) / Unit-only (rule) | Operator has no management surface at all (`mock/journeys.spec.ts`); the delete-refusal rule itself stays in `views.test.ts`/`viewBar.test.tsx` |
 | Pins: pin from detail, rail entry, unpin | Covered | `mock/flows.spec.ts` pinning from detail… |
 | Pin limit (20) refusal toast | Unit-only | `appShell.test.ts` |
@@ -148,7 +148,7 @@ or blocked by a fixture gap named in the row.
 | Time zone pref (Local/UTC), auto-refresh interval, announce toggle | Covered (zone + refresh) | `mock/flows.spec.ts` time zone and auto-refresh… |
 | Axe on Jobs / Audit / About / Job detail / palette / Trigger / Parked | Covered | `mock/axe.spec.ts` (7 scans), live `axe.spec.ts` (4) |
 | Axe on an open confirm dialog (portalled overlay) | Covered | `mock/journeys.spec.ts` open confirm dialog passes axe… (`scanA11y` includes `.ajm-portal` when present); elevation-dialog axe remains Unit-only |
-| Visual regression: jobs / audit / about / detail / trigger / parked | Covered (darwin baselines) | `mock/visual.spec.ts` (6), live `visual.spec.ts` (4); **not gated in CI** until `-linux` baselines exist |
+| Visual regression: jobs / audit / about / detail / trigger / parked | Covered (mock: darwin + linux baselines; live: darwin baselines) | `mock/visual.spec.ts` (6) gates in `e2e-mock.yml` in CI; live `visual.spec.ts` (4) is local-SDK-only |
 | `prefers-reduced-motion` behaviour | Unit-only | Config sets `reducedMotion: 'reduce'`; motion rules in Vitest |
 
 ### Responsive layout

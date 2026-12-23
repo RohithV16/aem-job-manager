@@ -135,8 +135,11 @@ tree. A row counts for its `actor` (including the impersonator prefix), `authent
 Write-ahead `INTENT` rows are **fail-closed**: if the durable audit store cannot record the INTENT,
 nothing is mutated. Most write endpoints refuse with `503 AUDIT_UNAVAILABLE`; job actions return a
 per-item `ERROR` outcome (HTTP 200, `auditRecorded: false`) saying the audit store was unavailable.
-Once the mutation has run, a failure to record the outcome row is logged and surfaced through
-health rather than pretending the write did not happen. Audit reads (`audit.model.json`,
+Once the mutation has run, a failure to record the outcome row is logged at WARN and is not
+surfaced through runtime health — there is no dedicated audit-write-failure health row in
+`/api/health.model.json` or `/api/diagnostics.model.json` — and the mutation is not rolled back.
+Alert on the log message and use diagnostics/readiness until durable audit-write health is added.
+Audit reads (`audit.model.json`,
 `audit.csv`) answer `503 AUDIT_UNAVAILABLE` when the store cannot be read, instead of returning an
 empty page that looks like "no records".
 

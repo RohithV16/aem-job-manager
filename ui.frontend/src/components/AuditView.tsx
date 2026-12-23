@@ -125,7 +125,7 @@ export function AuditView({
             /var/aem-job-manager/audit. Retention is purged only by the nightly scheduled job.
           </p>
           <p className="ajm-audit-note" data-audit-note="">
-            Writes and refusals are recorded; successful reads are not (configurable).
+            Writes that pass the gateway and job-action refusals are recorded; pre-audit gateway refusals and successful reads are not.
           </p>
         </div>
         <div className="ajm-page-heading__actions">

@@ -40,8 +40,9 @@ Map<String, Object> payload = ApiSupport.readPayload(request);
    to an empty map. A typed body may use `Json.MAPPER.readValue(...)`, wrapping a parse failure into
    `ApiException.badRequest(...)`. `RequestGuard.readBody` caps the body at 16 KB.
 5. **Role and state checks**, from the capability matrix and settings: `!capabilities.writable()` →
-   `403 JobActionPolicy.READ_ONLY`; `!capabilities.canViewAudit()` → `403` for administrator
-   surfaces; `roleAllowsRedrive(capabilities)` → `403 JobActionPolicy.ROLE_TOO_LOW`;
+   `403 JobActionPolicy.READ_ONLY`; `!ApiSupport.isAdmin(capabilities)` → `403` for administrator
+   surfaces (`canViewAudit()` is the audit-read capability, not an admin predicate);
+   `roleAllowsRedrive(capabilities)` → `403 JobActionPolicy.ROLE_TOO_LOW`;
    `requireReason` / `minReasonLength` → `400`.
 6. **Audit before the mutation where it must fail closed.** The audit helper returns `boolean`;
    `QuarantineServlet.redact` refuses to continue when the intent row could not be written:
@@ -139,7 +140,9 @@ Every `service/` class is inside the coverage gate, so an untested service fails
 | Rule | Enforced by |
 | --- | --- |
 | no path-bound servlet | `ArchitectureRulesTest.no_path_bound_servlets` |
+| one array entry per HTTP method in `@SlingServletResourceTypes` | `ArchitectureRulesTest.servlet_methods_are_one_array_entry_per_verb` |
 | every concrete servlet declares a resource type | `ArchitectureRulesTest.servlets_have_a_resource_type` |
+| `JOB_TOPIC` constants use slash-separated OSGi EventAdmin topic syntax | `ArchitectureRulesTest.job_topics_are_legal_event_topics` |
 | resource-type wiring is real | `ServletHarness` in servlet tests |
 | model registered for its type | `assertNotNull` on `request.adaptTo(...)` in model tests |
 | DTO ↔ fixture ↔ SPA agree | `DtoContractTest` + `dtoContract.test.ts` |

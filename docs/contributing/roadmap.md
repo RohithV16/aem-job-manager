@@ -71,7 +71,7 @@ everything below is unimplemented backlog, grouped by theme, one entry each.
    an `INTENT` audit row first.
 4. **No secrets in packages.** Cloud Manager `$[secret:…]` or repoignored config only.
 5. **No blobs in JCR.** Hard byte caps, oldest-first eviction and a documented ceiling per store.
-6. **`/var` is per-pod and not replicated.** Never present it as shared or as a compliance record.
+6. **JCR content is not WORM or a compliance record.** `/var/aem-job-manager` is shared cluster content, so never present it as tamper-proof audit evidence; forward records to an external SIEM for tamper evidence.
 7. **Motion is CSS/WAAPI only**, behind `prefers-reduced-motion`.
 8. **No unbounded output** — logs and responses stay bounded; never dump job payloads or secrets.
 9. **Every new endpoint needs a permission and a retention story.**

@@ -147,9 +147,11 @@ Five workflows:
   `-SNAPSHOT`.
 - **`.github/workflows/beta.yml`** — manual beta prerelease from a branch (`vX.Y.Z-beta.N` tag and
   GitHub prerelease; no Maven Central).
-- **`.github/workflows/e2e-mock.yml`** — the hermetic Playwright gate. Runs the mock project with
-  `@visual` excluded against Vite in mock mode on every pull request, push to `main` and manual
-  dispatch; the `@visual` mock specs stay excluded until the `-mock-linux` baselines are committed.
+- **`.github/workflows/e2e-mock.yml`** — the hermetic Playwright gate. Runs the `mock` project
+  (including the `@visual` specs) against Vite in mock mode on every pull request, push to `main`
+  and manual dispatch; both `-mock-darwin` and `-mock-linux` mock baselines are committed, so mock
+  visual regression gates in CI. Only the live `normal`/`api`/`visual`/`webkit`/`firefox` projects
+  stay local-SDK-only.
 - **`.github/workflows/site.yml`** — builds the documentation site under `site/` on pull requests
   touching `docs/**`, `site/**`, `CHANGELOG.md` or the workflow, and on pushes to `main` and manual
   dispatch; non-pull-request runs deploy the Pages artifact.
