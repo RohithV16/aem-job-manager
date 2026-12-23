@@ -1120,7 +1120,9 @@ public class QuarantineServiceImpl implements QuarantineService {
     public long sizeBytes() {
         ResourceResolver resolver = serviceResolver();
         if (resolver == null) {
-            return 0;
+            // 0 would read as a healthy empty store; the diagnostics caller turns this into a
+            // named error in its quarantine block instead.
+            throw new IllegalStateException("The quarantine store has no service resolver");
         }
         try {
             Resource base = resolver.getResource(quarantinePath());

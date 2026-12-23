@@ -105,7 +105,7 @@ never printed as a name and never used as a download file name.
 | `auditReadOperations` | `false` | Records a `LIST`/`VIEW` audit event for every successful read. Leave off unless you need read auditing: with many operators those rows bury the writes. |
 | `auditSinks` | `["jcr"]` | Audit sinks: `jcr` (durable store) and `logger` (one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink`, for SIEM forwarding). Omitting `jcr` leaves no durable store; sink-only writes are accepted only while at least one configured sink acknowledges. Set `["jcr","logger"]` to forward to your log platform. Readiness FAILs when no configured sink could accept a record, WARNs on unregistered ids and on sink-only setups. |
 | `redactPropertyPatterns` | `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]` | Case-insensitive whole-name globs (`*` only) matched against top-level property names **and recursively against nested map keys**; matching values are replaced with `[REDACTED]` before values are formatted for detail, JSON/CSV exports, triggers and quarantine captures. Setting this key **replaces** the list; the built-in credential floor always applies and cannot be disabled. |
-| `quarantineRetentionDays` | `14` | Captured terminal failures older than this are evicted (oldest first). Minimum 1. Eviction runs after capture batches and in the nightly `AuditRetentionJobExecutor` sweep, so TTL is enforced even on quiet instances. |
+| `quarantineRetentionDays` | `14` | Captured terminal failures older than this are evicted (oldest first). Minimum 1; effective values are clamped to 1–3650 days and shown in diagnostics. Eviction runs after capture batches and in the nightly `AuditRetentionJobExecutor` sweep, so TTL is enforced even on quiet instances. |
 
 Quarantine (`/var/aem-job-manager/quarantine`), action/trigger idempotency records
 (`/var/aem-job-manager/requests`) and quarantine redrive idempotency records
@@ -148,7 +148,7 @@ outcomes and failure modes: [notifications.md](../operations/notifications.md).
 | --- | --- | --- |
 | `maxQueryLimit` | `1000` | Upper bound for one Sling query per topic and failure state. Minimum 1. |
 | `maxExportRows` | `5000` | Upper bound for the job-list and audit CSV exports. The job CSV reports `X-Jobs-Returned`/`X-Jobs-Available` and `X-Jobs-Truncated` (`true` for scan-window or row-cap truncation); the audit CSV sets `X-Audit-Truncated`. Minimum 1. |
-| `quarantineMaxMegabytes` | `64` | Quarantine store size ceiling in megabytes; oldest records are evicted first by capture-time cleanup and the nightly `AuditRetentionJobExecutor` sweep. Minimum 1. |
+| `quarantineMaxMegabytes` | `64` | Quarantine store size ceiling in megabytes; oldest records are evicted first by capture-time cleanup and the nightly `AuditRetentionJobExecutor` sweep. Minimum 1; effective values are clamped to 1–1024 MB and shown in diagnostics with current usage. |
 | `queueWaitSloMs` | `300000` | created→started wait target per queue for the board, About, CSV and console health. Clamped to 1,000 ms–1 day; tune for long batch queues or stricter latency. |
 | `queueBoardStaleAfterSeconds` | `180` | How long a sampled queue board is reused before a fresh sample. Clamped to 30 s–1 day; lower it for faster stall detection. |
 

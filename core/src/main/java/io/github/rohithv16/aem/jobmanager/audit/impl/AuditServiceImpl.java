@@ -6,6 +6,7 @@ import io.github.rohithv16.aem.jobmanager.audit.AuditQuery;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
 import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
+import io.github.rohithv16.aem.jobmanager.audit.AuditWriteHealth;
 import io.github.rohithv16.aem.jobmanager.audit.SinkRecord;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -70,6 +71,10 @@ public class AuditServiceImpl implements AuditService {
     @Reference
     private JobManagerSettings settings;
 
+    /** #205: the last durable-write outcome, surfaced by console health and diagnostics. */
+    @Reference
+    private AuditWriteHealth writeHealth;
+
     /** F5.3/H4: stamped centrally so no audit producer can forget the environment. */
     @Reference
     private io.github.rohithv16.aem.jobmanager.service.EnvironmentIdentity environment;
@@ -115,7 +120,9 @@ public class AuditServiceImpl implements AuditService {
         }
         SinkRecord sinkRecord = SinkRecord.of(event, tier(event));
         if (!jcrEnabled) {
-            // Sink-only deployment: the sink acknowledgement is the only record there is.
+            // Sink-only deployment: the sink acknowledgement is the only record there is. Clear any
+            // snapshot from an earlier configuration so the health row does not keep a stale verdict.
+            writeHealth.clear();
             return fanout != null && fanout.deliver(sinkRecord);
         }
         boolean jcrWritten = writeJcr(event);
@@ -136,6 +143,7 @@ public class AuditServiceImpl implements AuditService {
     private boolean writeJcr(AuditEvent event) {
         ResourceResolver resolver = auditResolver();
         if (resolver == null) {
+            writeHealth.recordFailure("The audit service resolver is unavailable.");
             LOG.warn("Audit record dropped because the audit service resolver is unavailable: {}",
                     event.action());
             return false;
@@ -176,9 +184,15 @@ public class AuditServiceImpl implements AuditService {
                     }
                     resolver.create(bucket, name, properties);
                     resolver.commit();
+                    writeHealth.recordSuccess();
                     return true;
                 } catch (Exception exception) {
-                    resolver.revert();
+                    try {
+                        resolver.revert();
+                    } catch (RuntimeException revertFailure) {
+                        LOG.warn("Unable to revert the audit session after a write failure",
+                                revertFailure);
+                    }
                     if (!retriedAfterBucketRace
                             && exception instanceof org.apache.sling.api.resource.PersistenceException) {
                         // Two writers creating the first record of a day both add the day bucket;
@@ -197,6 +211,8 @@ public class AuditServiceImpl implements AuditService {
                         }
                     }
                     LOG.warn("Unable to write audit event {}", event.action(), exception);
+                    writeHealth.recordFailure(exception.getClass().getSimpleName()
+                            + (exception.getMessage() == null ? "" : ": " + exception.getMessage()));
                     return false;
                 }
             }

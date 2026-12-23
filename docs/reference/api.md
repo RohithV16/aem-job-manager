@@ -986,12 +986,23 @@ Administrator only (`403 FORBIDDEN` for every other role). Returns `generatedAt`
   It writes nothing, so it reports `residue: null` (and `sandboxed: false`) instead of claiming a
   transient commit proved writability. `method` names the check. The About diagnostics panel
   renders a null residue as `read-only probe, nothing written` rather than printing `null`.
+- `audit.writeHealth` — the bounded in-memory outcome of the durable audit write path:
+  `outcome` (`UNKNOWN` before the first attempt since start, then `PASS`/`FAIL`), with `detail` for
+  the UNKNOWN explanation. After an attempt it also carries `at` (epoch milliseconds) and
+  `consecutiveFailures`, and a FAIL carries a redacted `lastError`. A matching `auditWrite` row in
+  `checks[]` carries the verdict; console health has the same row.
+- `quarantine` — `retentionDays` and `maxMegabytes` (effective clamped values), the derived
+  `maxBytes`, the current `sizeBytes` and `percentUsed`. `sizeBytes` is the sum of stored payload
+  byte lengths, the same measure the ceiling is enforced against, and `percentUsed` can exceed 100
+  between the ceiling being crossed and the next eviction. A store or resolver failure degrades only
+  this block: `sizeBytes`/`percentUsed` are `null` and `error` names the exception; the rest of the
+  report still renders.
 - `sinks[]` — per-sink health and last error (no secrets).
 - `settings` and `settingsKeys` — only an explicit allowlist of non-secret effective settings. Slack
   and Teams webhook URLs and notification recipient addresses are never emitted; the health rows
-  report presence only. `maxQueryLimit`, `maxExportRows`, `quarantineMaxMegabytes`,
-  `queueWaitSloMs`, `queueBoardStaleAfterSeconds` and `auditRetentionCron` are
-  OSGi-configurable; values such as `defaultLimit`, `maxLimit`,
+  report presence only. `maxQueryLimit`, `maxExportRows`, `quarantineRetentionDays`,
+  `quarantineMaxMegabytes`, `queueWaitSloMs`, `queueBoardStaleAfterSeconds` and `auditRetentionCron`
+  are OSGi-configurable; values such as `defaultLimit`, `maxLimit`,
   `queryCacheSeconds`, `maxElevationMinutes` and `requireReason` are fixed build defaults (see
   [configuration.md](../getting-started/configuration.md#tuning-and-storage-limits)). `queryHints`
   repeats that distinction inline.

@@ -75,6 +75,7 @@ class AuditStoreBehaviourTest {
         inject("settings", settings);
         inject("environment", environment);
         inject("sinks", sinks);
+        inject("writeHealth", new AuditWriteHealth());
     }
 
     @Test

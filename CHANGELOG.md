@@ -26,6 +26,8 @@
 - **Queue SLO and board staleness are OSGi-configurable** — `queueWaitSloMs` (default 300000, clamped 1000 ms–1 day) and `queueBoardStaleAfterSeconds` (default 180, clamped 30 s–1 day) are now configuration keys used by the board, About, CSV, console health and diagnostics instead of fixed build defaults (`#212`).
 - **Retention cron is OSGi-configurable** — `auditRetentionCron` (default `0 30 3 * * ?`) drives the nightly retention schedule; a modified value reschedules the job, an invalid/blank value fails closed, and readiness reports it (`#219`).
 - **Retention schedule and last run are visible** — the readiness `retention` row and the diagnostics `retention` section report the configured cron, whether the Sling scheduled job exists, and this instance's last run outcome/time recorded by `AuditRetentionJobExecutor`, with named fixes instead of silent PASS rows (`#108`).
+- **Diagnostics show effective quarantine quota and usage** — `settings` now includes the clamped `quarantineRetentionDays` and `quarantineMaxMegabytes` (and `settingsKeys` names both), and a `quarantine` block reports the effective ceiling, retention days and the current stored payload size/percent used from `QuarantineService.sizeBytes()`; a failed store walk degrades only that block (`#129`).
+- **Durable audit-write health is back on console health** — a bounded in-memory `AuditWriteHealth` snapshot (no sampler, metrics endpoint or persistence) feeds a `durable audit writes` row and diagnostics `audit.writeHealth`: UNKNOWN before the first durable write, PASS on success, FAIL with a redacted error and consecutive-failure count, recovering on the next success (`#205`).
 
 ## 1.1.3 — 2026-12-23
 

@@ -8,6 +8,7 @@ import io.github.rohithv16.aem.jobmanager.service.ReadinessService;
 import io.github.rohithv16.aem.jobmanager.service.TopicCatalog;
 
 import io.github.rohithv16.aem.jobmanager.audit.AuditSinkService;
+import io.github.rohithv16.aem.jobmanager.audit.AuditWriteHealth;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import org.apache.sling.event.jobs.JobManager;
 import org.osgi.service.component.annotations.Component;
@@ -51,6 +52,8 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
     private static final String SCOPE_PLATFORM = "platform";
     private static final String QUEUES_ID = "queues";
     private static final String QUEUES_LABEL = "Queue wait SLO";
+    private static final String AUDIT_WRITE_ID = "audit-write";
+    private static final String AUDIT_WRITE_LABEL = "Durable audit writes";
 
     @Reference
     private QueueHealthService queueHealth;
@@ -65,6 +68,11 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
     @SuppressWarnings("java:S3077")
     private volatile AuditSinkService sinks;
+
+    /** #205: the runtime outcome of the durable audit write path, if the holder is present. */
+    @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
+    @SuppressWarnings("java:S3077")
+    private volatile AuditWriteHealth auditWriteHealth;
 
     /** Optional on purpose: its absence is itself a FAIL row, not a model-creation exception. */
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
@@ -81,6 +89,10 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
         List<Row> rows = new ArrayList<>();
         rows.add(jobManagerRow());
         rows.addAll(sinkRows());
+        Row auditWrite = auditWriteRow();
+        if (auditWrite != null) {
+            rows.add(auditWrite);
+        }
         rows.add(readinessRow());
         rows.addAll(queueRows(capabilities));
         int fail = count(rows, "FAIL");
@@ -199,6 +211,33 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
     }
 
     // --- platform scope -------------------------------------------------------------------------
+
+    private Row auditWriteRow() {
+        AuditWriteHealth current = auditWriteHealth;
+        if (current == null) {
+            // Only absent in unit slices: the holder ships with the bundle.
+            return null;
+        }
+        AuditWriteHealth.Snapshot snapshot = current.snapshot();
+        if (snapshot == null) {
+            return new Row(AUDIT_WRITE_ID, AUDIT_WRITE_LABEL, STATUS_UNKNOWN,
+                    "No durable audit write has been attempted since this instance started.",
+                    "Exercise an audited write or check the audit service user and the Diagnostics report.",
+                    SCOPE_CONSOLE);
+        }
+        if ("PASS".equals(snapshot.outcome())) {
+            return new Row(AUDIT_WRITE_ID, AUDIT_WRITE_LABEL, "PASS",
+                    "The last durable audit write succeeded.", null, SCOPE_CONSOLE);
+        }
+        String status = "FAIL".equals(snapshot.outcome()) ? "FAIL" : STATUS_UNKNOWN;
+        return new Row(AUDIT_WRITE_ID, AUDIT_WRITE_LABEL, status,
+                "The last durable audit write reported " + snapshot.outcome() + " ("
+                        + snapshot.consecutiveFailures() + " consecutive failure(s)): "
+                        + snapshot.lastError(),
+                "Check the audit service user's access to /var/aem-job-manager/audit and the "
+                        + "Diagnostics report.",
+                SCOPE_CONSOLE);
+    }
 
     private Row readinessRow() {
         try {
