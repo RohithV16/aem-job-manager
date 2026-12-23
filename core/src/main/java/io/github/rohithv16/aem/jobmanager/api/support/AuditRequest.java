@@ -67,7 +67,8 @@ public final class AuditRequest {
         response.setHeader("Content-Disposition", "attachment; filename=\"aem-job-manager-audit-"
                 + fileStamp(stamp) + "-" + AuditDates.today() + ".csv\"");
         StringBuilder csv = new StringBuilder();
-        csv.append("created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,environment\n");
+        csv.append("created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,"
+                + "environment,authenticatedAs,effectiveUser\n");
         for (JobDtos.AuditRecord auditRecord : page.records()) {
             String environment = auditRecord.metadata() == null ? null : auditRecord.metadata().get("environment");
             csv.append(auditRecord.created()).append(',')
@@ -81,6 +82,9 @@ public final class AuditRequest {
                     .append(escape(auditRecord.remoteIp())).append(',')
                     .append(auditRecord.durationMs()).append(',')
                     .append(escape(environment == null || environment.isBlank() ? stamp : environment))
+                    .append(',')
+                    .append(escape(auditRecord.authenticatedAs())).append(',')
+                    .append(escape(auditRecord.effectiveUser()))
                     .append('\n');
         }
         response.getWriter().write(csv.toString());

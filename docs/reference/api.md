@@ -194,7 +194,7 @@ console `PASS`; a console `WARN` or `UNKNOWN` (no check could decide) yields `20
 `groups` (FAIL when `viewerGroups`, `operatorGroups` and `adminGroups` are all empty on author,
 naming all three keys, or when a configured group does not exist; an empty single role list is a
 WARN; empty lists are SKIPped on the read-only publish tier), `serviceUser` (the ServiceUserMapper mapping), `audit` (the service user can write
-`/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic; empty `topicPrefixes` still passes when `topicMappings` populate the custom scope), `ownership`
+`/var/aem-job-manager/audit`), `prefixes` (a configured prefix matches no known topic; empty `topicPrefixes` still passes when `topicMappings` populate the custom scope), `topicMappings` (malformed `topicMappings` entries with an extra `|` or a blank topic part are ignored at runtime with a WARN and reported here as a WARN naming each raw entry and the `topic|Label` fix hint; an empty list is SKIP, valid entries are PASS), `ownership`
 (two rules claim the topic), `environment` (an unresolved placeholder), `ticketPattern` (an invalid
 elevation ticket regex), `relayLinks` (a blank `relayConsoleUrl` while notifications are enabled),
 `relaySuccessCron` (the success digest is enabled with a blank or invalid cron) and `topology` (the
@@ -466,8 +466,10 @@ only equal-specificity claims are reported as a conflict.
 
 The current view as CSV, bound to the list resource type with the `csv` extension. It accepts the
 same filters as `list.model.json` and is capped by `maxExportRows`. `X-Jobs-Returned` and
-`X-Jobs-Available` report the export counts, and an export records an `EXPORT` audit event when
-`auditExports` is enabled. The CSV carries no job properties, so redaction does not change it.
+`X-Jobs-Available` report the export counts, and `X-Jobs-Truncated` is always present: `true` when the
+Sling scan window was capped (`pagination.truncated`) or the export hit the row cap
+(`available > returned`), `false` for a complete export. An export records an `EXPORT` audit event
+when `auditExports` is enabled. The CSV carries no job properties, so redaction does not change it.
 Columns:
 
 ```text
@@ -547,8 +549,12 @@ The response body:
 
 Administrator only. Same filters as the JSON read; `limit` is ignored and the export runs up to `maxExportRows` (including configured values above 5,000, while the JSON read's own `limit` stays capped at 5,000). The response is `text/csv` with a `Content-Disposition`
 attachment filename plus `X-Audit-Truncated`, `X-Audit-Total-Records` and `X-Audit-Returned-Records`
-so a partial file can be detected. Exports neutralize spreadsheet formulas and line breaks, and
-record an `EXPORT` audit event when `auditExports` is enabled.
+so a partial file can be detected. Columns are
+`created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,environment,authenticatedAs,effectiveUser`
+— the two identity fields are appended after the existing columns so ordinary and impersonated
+exports stay attributable without parsing `actor`. Exports neutralize spreadsheet formulas and line
+breaks (including both identity columns), and record an `EXPORT` audit event when `auditExports` is
+enabled.
 
 If the audit store cannot be read, `audit.model.json` and `audit.csv` answer
 `503 AUDIT_UNAVAILABLE` rather than an empty page.
@@ -777,8 +783,10 @@ per failure state), and by the platform's own retention only after the snapshot 
 snapshot is bounded at capture time: result message 1 KB, allowlisted properties 32 KB
 (`propertiesOmitted` when cut), stack 16 KB, log tail 8 KB. TTL defaults to 14 days
 (`quarantineRetentionDays`), evicted oldest-first, with a total-size ceiling (default 64 MB via
-`quarantineMaxMegabytes`); eviction runs after sweeps and throttled capture
-batches, not on a timer, so expired records can remain until the next capture or restart.
+`quarantineMaxMegabytes`); eviction runs after sweeps and throttled capture batches for prompt
+cleanup, and the nightly `AuditRetentionJobExecutor` also calls `QuarantineService.evict()` so
+expired records are reclaimed even on quiet instances (a failure is isolated and logged at WARN
+without skipping the other retention sweeps).
 
 - `GET ?id=<fingerprint>/<jobId>` returns one record. **Administrator only**, and the read itself is
   audited as `QUARANTINE_READ`.
@@ -849,7 +857,17 @@ Changing the team's views is admin-only in both the console and this servlet (#1
 viewers read and apply them. **Breaking change for API clients:** operators could previously save
 and remove their own views. An administrator may replace any view and the original `createdBy`
 is preserved on the stored record. In read-only mode an administrator receives `403 READ_ONLY`.
-`filters` is the serialized filter object as a JSON string (max 4096 chars). Views live under
+`filters` is the serialized filter object as a JSON string (max 4096 chars) and must parse to a JSON
+object; malformed JSON, arrays, primitives and `null` are refused with `400 VIEW_FILTERS_INVALID`
+before the view record is written, while a missing or blank `id`/`name`/`filters` field is `400 BAD_REQUEST`.
+Shared-view names must be unique across stored views ignoring case and
+collapsed whitespace: saving a new id or renaming into another view's normalized name returns
+`409 VIEW_NAME_CONFLICT` without writing the record (same-id updates keeping their own normalized
+name and existing legacy duplicates remain readable/updatable). Other view validation codes:
+`400 VIEW_ID_INVALID` (id fails the slug rule), `400 VIEW_NAME_INVALID` (over 40 chars after
+whitespace normalization; blank names are `400 BAD_REQUEST`),
+`400 VIEW_TOO_LARGE` (filters over 4096 chars) and `503 VIEW_STORE_UNAVAILABLE` (store not writable).
+Views live under
 `/conf/aem-job-manager/views/<id>`. See [frontend.md — Shared views and job links](../architecture/frontend.md#shared-views-and-job-links) for the store model,
 validation codes and failure modes.
 
@@ -922,7 +940,12 @@ first, and the top-level `sloState` is recomputed from the remaining scoped rows
 the jobs waiting now (exact for queued jobs, the served wait for active ones). Service time is the
 queue's average, never a fabricated percentile. `slo.state` is `NO_DATA` when nothing is waiting;
 that is a fact, not a pass, and it is never rendered green. `queue.csv` has one row per queue and
-sets `X-Queue-Slo-State`, `X-Queue-Board-Stale` and `X-Queue-Board-Age-Ms`.
+always sets `X-Queue-Slo-State`, `X-Queue-Board-Stale`, `X-Queue-Board-Age-Ms` and
+`X-Queue-Board-Truncated` (`true` when the board was capped at 64 queues); when the board carries
+notes, `X-Queue-Board-Notes` exposes them joined with `; `, with control characters and newlines
+collapsed to spaces and bounded to 512 characters. A successful `queue.csv` export records an
+`EXPORT` audit event when `auditExports` is enabled; refused or failed requests record none and the
+CSV bytes/error envelopes are unchanged.
 
 The board reuses its cached sample while younger than `staleAfterMs` (`queueBoardStaleAfterSeconds`,
 fixed `180` s) and takes one fresh bounded synchronous sample when the cache is missing or older than

@@ -4,6 +4,7 @@ import io.github.rohithv16.aem.jobmanager.api.ApiResources;
 import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiException;
 import io.github.rohithv16.aem.jobmanager.api.support.ApiServlet;
+import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
 import io.github.rohithv16.aem.jobmanager.api.support.Csv;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.service.QueueBoardScoping;
@@ -18,6 +19,8 @@ import org.osgi.service.component.annotations.Reference;
 import javax.servlet.Servlet;
 import javax.servlet.ServletException;
 import java.io.IOException;
+import java.util.List;
+import java.util.Map;
 
 /**
  * F6.4: {@code GET …/api/queue.csv} — the same board as CSV, for a shift handover or a spreadsheet.
@@ -40,6 +43,8 @@ public class QueueCsvServlet extends ApiServlet {
             "breachShare5m", "breachShare60m", "samples5m", "sampled"
     };
 
+    private static final int MAX_NOTES_HEADER_LENGTH = 512;
+
     @Reference
     private transient ConsoleContext context;
 
@@ -52,6 +57,7 @@ public class QueueCsvServlet extends ApiServlet {
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
             throws ServletException, IOException {
+        long started = System.currentTimeMillis();
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
             noStore(response);
@@ -65,6 +71,11 @@ public class QueueCsvServlet extends ApiServlet {
             response.setHeader("X-Queue-Slo-State", board.sloState());
             response.setHeader("X-Queue-Board-Stale", Boolean.toString(board.stale()));
             response.setHeader("X-Queue-Board-Age-Ms", Long.toString(board.ageMs()));
+            response.setHeader("X-Queue-Board-Truncated", Boolean.toString(board.truncated()));
+            String notes = notesHeader(board.notes());
+            if (notes != null) {
+                response.setHeader("X-Queue-Board-Notes", notes);
+            }
             StringBuilder out = new StringBuilder(1024);
             out.append(String.join(",", HEADER)).append('\n');
             for (QueueHealthService.QueueRow row : board.queues()) {
@@ -91,11 +102,54 @@ public class QueueCsvServlet extends ApiServlet {
                         .append(row.sampled()).append('\n');
             }
             response.getWriter().write(out.toString());
+            if (settings(context).auditExports()) {
+                audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                        "EXPORT", null, null, "OK", "Exported queue board CSV.", started,
+                        Map.of(
+                                "queues", Integer.toString(board.queues().size()),
+                                "sloState", String.valueOf(board.sloState()),
+                                "stale", Boolean.toString(board.stale()))));
+            }
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {
             handle(response, exception);
         }
+    }
+
+    /**
+     * Joins board notes on one header-safe line: everything outside printable ASCII (controls,
+     * line breaks, Unicode separators) collapses to spaces and the result is bounded, so a server
+     * note can never inject a response header or split a character.
+     */
+    static String notesHeader(List<String> notes) {
+        if (notes == null || notes.isEmpty()) {
+            return null;
+        }
+        StringBuilder joined = new StringBuilder();
+        for (String note : notes) {
+            if (note == null || note.isBlank()) {
+                continue;
+            }
+            if (joined.length() > 0) {
+                joined.append("; ");
+            }
+            joined.append(note);
+        }
+        if (joined.length() == 0) {
+            return null;
+        }
+        // HTTP header values are Latin-1 at best: keep printable ASCII and collapse everything
+        // else (controls, line breaks, Unicode separators) to one space. That also makes the cut
+        // below safe at any index because no multi-byte or surrogate pair remains.
+        String cleaned = joined.toString().replaceAll("[^\\x20-\\x7E]+", " ").trim();
+        if (cleaned.isEmpty()) {
+            return null;
+        }
+        if (cleaned.length() > MAX_NOTES_HEADER_LENGTH) {
+            return cleaned.substring(0, MAX_NOTES_HEADER_LENGTH - 3) + "...";
+        }
+        return cleaned;
     }
 
     private static String value(Object value) {

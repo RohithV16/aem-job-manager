@@ -61,6 +61,9 @@ public class ListCsvServlet extends ApiServlet {
             response.setHeader("Content-Disposition", "attachment; filename=\"aem-job-manager-jobs.csv\"");
             response.setHeader("X-Jobs-Returned", Integer.toString(page.jobs().size()));
             response.setHeader("X-Jobs-Available", Integer.toString(page.pagination().available()));
+            boolean truncated = page.pagination().truncated()
+                    || page.pagination().available() > page.jobs().size();
+            response.setHeader("X-Jobs-Truncated", Boolean.toString(truncated));
             StringBuilder csv = new StringBuilder();
             csv.append("id,topic,topicLabel,state,slingState,created,finished,durationMs,queue,retryCount,"
                     + "site,owner,slaBreached,environment\n");

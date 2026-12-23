@@ -48,8 +48,8 @@ import java.util.Optional;
  * properties 32 KB, stack 16 KB, log tail 8 KB. The node stores one JSON payload plus a few
  * indexable fields, so the total size is knowable without parsing. TTL and the total ceiling are
  * enforced oldest-first whenever capture activity runs (after a sweep, and throttled after queued
- * listener batches) rather than on a timer, so a quiet instance keeps expired records until the
- * next capture or restart.</p>
+ * listener batches) and by the nightly retention job, so a quiet instance no longer keeps expired
+ * records until the next capture or restart.</p>
  */
 @Component(service = QuarantineService.class, immediate = true)
 public class QuarantineServiceImpl implements QuarantineService {

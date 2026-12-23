@@ -30,6 +30,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -330,6 +331,36 @@ class ViewsServletAemContextTest {
 
         assertEquals(400, response.getStatus());
         assertEquals("VIEW_ID_INVALID", errorCode(response));
+    }
+
+    @Test
+    void anInvalidFilterPayloadMapsToViewFiltersInvalid() throws Exception {
+        when(store.save(any(), any(), any(), any()))
+                .thenThrow(new IllegalArgumentException("VIEW_FILTERS_INVALID"));
+
+        MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
+                saveBody("commerce-failures", "Commerce failures", "not-json"), true);
+
+        assertEquals(400, response.getStatus());
+        assertEquals("VIEW_FILTERS_INVALID", errorCode(response));
+        assertTrue(body(response).get("error").toString().contains("filters"),
+                body(response).toString());
+        assertFalse(audits().stream().anyMatch(event ->
+                "VIEW_SAVE".equals(event.action()) && "OK".equals(event.outcome())));
+    }
+
+    @Test
+    void aDuplicateSharedViewNameMapsToA409Conflict() throws Exception {
+        when(store.save(any(), any(), any(), any()))
+                .thenThrow(new IllegalArgumentException("VIEW_NAME_CONFLICT"));
+
+        MockSlingHttpServletResponse response = invoke("POST", "alice", Map.of(),
+                saveBody("commerce-failures-2", "Commerce failures", "{}"), true);
+
+        assertEquals(409, response.getStatus());
+        assertEquals("VIEW_NAME_CONFLICT", errorCode(response));
+        assertFalse(audits().stream().anyMatch(event ->
+                "VIEW_SAVE".equals(event.action()) && "OK".equals(event.outcome())));
     }
 
     @Test

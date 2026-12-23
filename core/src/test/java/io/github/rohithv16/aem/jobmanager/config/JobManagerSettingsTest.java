@@ -331,6 +331,48 @@ class JobManagerSettingsTest {
     }
 
     @Test
+    void topicMappingsKeepValidEntriesAndRecordMalformedOnesForReadiness() {
+        JobManagerSettings settings = settings(Map.of("topicMappings", new String[] {
+                "com/acme/import|Import",
+                "com/acme/alpha",
+                "   ",
+                null,
+                "com/acme/extra|Extra|unexpected",
+                "|Only a label",
+                "  com/acme/blank  |Label|still extra  ",
+                "com/acme/nolabel|"}));
+
+        assertArrayEquals(new String[] {
+                "com/acme/import|Import", "com/acme/alpha", "com/acme/nolabel|" },
+                settings.topicMappings(),
+                "valid topic and topic|Label entries stay verbatim; blanks are ignored");
+        assertEquals(List.of(
+                        "com/acme/extra|Extra|unexpected",
+                        "|Only a label",
+                        "com/acme/blank  |Label|still extra"),
+                settings.invalidTopicMappings(),
+                "raw non-blank malformed entries are surfaced for the readiness check");
+    }
+
+    @Test
+    void emptyOrAbsentTopicMappingsAreValidAndReportNoInvalidEntries() {
+        Map<String, Object> nullOverride = new LinkedHashMap<>();
+        nullOverride.put("topicMappings", null);
+        for (JobManagerSettings settings : List.of(
+                settings(Map.of("topicMappings", new String[] { })),
+                settings(Map.of()),
+                settings(nullOverride))) {
+            assertEquals(0, settings.topicMappings().length);
+            assertEquals(List.of(), settings.invalidTopicMappings());
+        }
+        JobManagerSettings blank = settings(Map.of("topicMappings",
+                new String[] { " ", null, "" }));
+        assertEquals(0, blank.topicMappings().length);
+        assertEquals(List.of(), blank.invalidTopicMappings(),
+                "blank entries are ignored, not reported as malformed");
+    }
+
+    @Test
     void capabilitiesFlagsAreReadAsConfigured() {
         JobManagerSettings settings = settings(cfg(
                 "readOnlyMode", Boolean.FALSE,

@@ -75,7 +75,8 @@ public interface QuarantineService {
 
     /**
      * Applies the TTL and the total-size ceiling. Called after capture activity (a sweep and
-     * throttled listener batches), not on a timer, so it is best-effort on a quiet instance.
+     * throttled listener batches) and from the nightly retention job, so expired or oversized
+     * records are reclaimed even on a quiet instance.
      */
     void evict();
 }

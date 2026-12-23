@@ -75,7 +75,10 @@ POM, `core` and `all` on Maven Central. See [release.md](../contributing/release
 path and [install.md](./install.md) for consuming an installed package.
 
 For local work, `scripts/deploy-local.sh` builds the `all` package and installs the current tree on a
-local SDK; `scripts/install-job-manager-package.sh` installs a GitHub release.
+local SDK; `scripts/install-job-manager-package.sh` installs a GitHub release. Both default to
+`http://localhost:4502` with `admin:admin` and accept `-p` / `--port` and `--host` flags plus
+`AEM_HOST`, `AEM_PORT`, `AEM_USER` and `AEM_PASSWORD` environment overrides (the password is never
+printed); see each script's `--help`.
 
 The generated clientlib assets under `ui.apps/.../clientlibs/jobmanager-dashboard/` are not checked
 in: the Maven build runs the frontend build before packaging, so a frontend change never needs a

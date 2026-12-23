@@ -10,19 +10,23 @@
 # Options:
 #   -h, --help              Show this help message
 #   -p, --port PORT         AEM port (default: 4502)
+#   --host HOST             AEM host (default: localhost)
 #   -v, --version VERSION   Specific version to install (e.g., 1.1.1 or v1.1.1)
 #   -f, --force             Force reinstall even if already installed
+#
+# Environment overrides: AEM_HOST (default localhost), AEM_PORT (default 4502),
+# AEM_USER (default admin), AEM_PASSWORD (default admin). --host/--port win over the env.
 #
 # Defaults to: GitHub download + localhost:4502 (AEM author)
 
 set -euo pipefail
 
 # Default configuration
-AEM_HOST="localhost"
-AEM_PORT="4502"
+AEM_HOST="${AEM_HOST:-localhost}"
+AEM_PORT="${AEM_PORT:-4502}"
+AEM_USER="${AEM_USER:-admin}"
+AEM_PASSWORD="${AEM_PASSWORD:-admin}"
 AEM_BASE="http://${AEM_HOST}:${AEM_PORT}"
-AEM_USER="admin"
-AEM_PASSWORD="admin"
 PACKAGE_NAME="aem-job-manager.all"
 PACKAGE_GROUP="io.github.rohithv16"
 REPO_OWNER="RohithV16"
@@ -80,9 +84,18 @@ show_help() {
     echo ""
     echo "Options:"
     echo "  -h, --help              Show this help message"
-    echo "  -p, --port PORT         AEM port (default: 4502)"
+    echo "  -p, --port PORT         AEM port (default: 4502; overrides AEM_PORT)"
+    echo "  --host HOST             AEM host (default: localhost; overrides AEM_HOST)"
     echo "  -v, --version VERSION   Specific version to install (e.g., 1.1.1)"
     echo "  -f, --force             Force reinstall even if already installed"
+    echo ""
+    echo "Environment overrides:"
+    echo "  AEM_HOST                AEM host (default: localhost)"
+    echo "  AEM_PORT                AEM port (default: 4502)"
+    echo "  AEM_USER                AEM user (default: admin)"
+    echo "  AEM_PASSWORD            AEM password (default: admin; never printed)"
+    echo ""
+    echo "The target is plain HTTP: AEM_HOST is a host name (for example localhost), not a URL."
     echo ""
     echo "Defaults to: GitHub download + localhost:4502 (AEM author)"
     echo ""
@@ -108,6 +121,16 @@ parse_args() {
                     shift 2
                 else
                     echo -e "${RED}Error: --port requires an argument${NC}" >&2
+                    exit 1
+                fi
+                ;;
+            --host)
+                if [[ -n "${2:-}" ]]; then
+                    AEM_HOST="$2"
+                    AEM_BASE="http://${AEM_HOST}:${AEM_PORT}"
+                    shift 2
+                else
+                    echo -e "${RED}Error: --host requires an argument${NC}" >&2
                     exit 1
                 fi
                 ;;

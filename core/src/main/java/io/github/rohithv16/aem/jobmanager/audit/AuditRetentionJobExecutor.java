@@ -4,6 +4,7 @@ import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.service.ActionRequestStore;
+import io.github.rohithv16.aem.jobmanager.service.QuarantineService;
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.consumer.JobExecutionResult;
 import org.apache.sling.event.jobs.consumer.JobExecutionContext;
@@ -20,8 +21,10 @@ import org.slf4j.LoggerFactory;
  * dispatches the job.
  *
  * <p>Every day bucket older than {@code auditRetentionDays} is deleted by
- * {@link AuditService#purge(int)}. Request cleanup and elevation expiry are isolated: an audit
- * failure never skips either one, and a failure in one store never skips the others.</p>
+ * {@link AuditService#purge(int)}. Quarantine TTL/size eviction runs in the same nightly pass so
+ * {@code quarantineRetentionDays} and {@code quarantineMaxMegabytes} are enforced even on quiet
+ * instances. Request cleanup, elevation expiry and quarantined TTL/ceiling eviction are isolated:
+ * an audit failure never skips any of them, and a failure in one store never skips the others.</p>
  */
 @Component(service = JobExecutor.class, immediate = true,
         property = { JobExecutor.PROPERTY_TOPICS + "=" + AuditRetentionJobExecutor.JOB_TOPIC })
@@ -39,6 +42,9 @@ public class AuditRetentionJobExecutor implements JobExecutor {
     private ActionRequestStore requestStore;
 
     @Reference
+    private QuarantineService quarantine;
+
+    @Reference
     private ElevationService elevation;
 
     @Reference
@@ -50,6 +56,7 @@ public class AuditRetentionJobExecutor implements JobExecutor {
             purgeAudit();
             purgeRequests();
             expireElevations();
+            evictQuarantine();
             return context.result().succeeded();
         } catch (RuntimeException exception) {
             LOG.warn("Audit retention job failed", exception);
@@ -160,6 +167,21 @@ public class AuditRetentionJobExecutor implements JobExecutor {
             elevation.clearRevoked();
         } catch (RuntimeException exception) {
             LOG.warn("Revoked elevation cleanup failed", exception);
+        }
+    }
+
+    /**
+     * Nightly quarantine TTL/ceiling enforcement, isolated so a failure never skips or fails the
+     * audit, request and elevation sweeps. Capture-time eviction still runs for prompt cleanup.
+     */
+    private void evictQuarantine() {
+        if (quarantine == null) {
+            return;
+        }
+        try {
+            quarantine.evict();
+        } catch (RuntimeException exception) {
+            LOG.warn("Quarantine retention failed", exception);
         }
     }
 

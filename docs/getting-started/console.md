@@ -147,7 +147,8 @@ behavior; dialog focus returns to the control that opened it.
   exceeds the cap, a confirmation shows the cap and available count before downloading the truncated
   file; both paths fetch the CSV through `downloadCsv`, so an error or expired session surfaces as
   an **Export failed** notification instead of a silent browser navigation; the response headers
-  carry `X-Jobs-Returned` / `X-Jobs-Available`. See
+  carry `X-Jobs-Returned` / `X-Jobs-Available` and `X-Jobs-Truncated` (`true` when the Sling scan
+  window was capped or the export hit the row cap). See
   [Operations](../operations/operations.md#performance) and the [HTTP API](../reference/api.md).
 - **Paging:** the footer shows the loaded range and **Previous** / **Next**; scrolling to the end
   loads more pages. A refused or expired cursor shows a banner and resets the list to page one

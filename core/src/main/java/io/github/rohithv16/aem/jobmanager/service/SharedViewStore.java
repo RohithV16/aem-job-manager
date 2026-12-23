@@ -40,7 +40,9 @@ public interface SharedViewStore {
      * the caller; this method only validates and writes.</p>
      *
      * @throws IllegalArgumentException for an invalid id, name or filter payload (stable codes:
-     *         {@code VIEW_ID_INVALID}, {@code VIEW_NAME_INVALID}, {@code VIEW_TOO_LARGE})
+     *         {@code VIEW_ID_INVALID}, {@code VIEW_NAME_INVALID}, {@code VIEW_NAME_CONFLICT},
+     *         {@code VIEW_FILTERS_INVALID}, {@code VIEW_TOO_LARGE}); name uniqueness is enforced
+     *         against this instance's view of the store
      * @throws IllegalStateException when the store cannot be written
      */
     View save(String id, String name, String filtersJson, String createdBy);

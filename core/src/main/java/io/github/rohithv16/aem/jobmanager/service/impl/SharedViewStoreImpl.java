@@ -2,7 +2,10 @@ package io.github.rohithv16.aem.jobmanager.service.impl;
 
 import io.github.rohithv16.aem.jobmanager.service.SharedViewStore;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.jackrabbit.JcrConstants;
 import org.apache.sling.api.resource.ModifiableValueMap;
 import org.apache.sling.api.resource.PersistenceException;
@@ -15,6 +18,7 @@ import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -88,7 +92,7 @@ public class SharedViewStoreImpl implements SharedViewStore {
     }
 
     @Override
-    public View save(String id, String name, String filtersJson, String createdBy) {
+    public synchronized View save(String id, String name, String filtersJson, String createdBy) {
         String viewId = requireId(id);
         String viewName = requireName(name);
         String filters = requireFilters(filtersJson);
@@ -102,8 +106,11 @@ public class SharedViewStoreImpl implements SharedViewStore {
             if (store == null) {
                 throw new IllegalStateException("The shared views store has no path.");
             }
-            long savedAt = System.currentTimeMillis();
             Resource node = resolver.getResource(BASE_PATH + "/" + viewId);
+            if (hasNameConflict(store, node, viewId, viewName)) {
+                throw new IllegalArgumentException("VIEW_NAME_CONFLICT");
+            }
+            long savedAt = System.currentTimeMillis();
             String owner = createdBy == null || createdBy.isBlank() ? "unknown" : createdBy.trim();
             if (node == null) {
                 Map<String, Object> properties = new LinkedHashMap<>();
@@ -220,12 +227,46 @@ public class SharedViewStoreImpl implements SharedViewStore {
         return ID.matcher(value).matches() ? value : null;
     }
 
+    /**
+     * Case-insensitive, whitespace-normalised uniqueness across stored views. The view being
+     * updated is exempt so a no-op rename or filter edit never conflicts with itself; legacy
+     * duplicate records stay readable and can keep their own names. Synchronized at the save
+     * boundary for in-process writers (Sling's shared repository has no distributed lock here).
+     */
+    private static boolean hasNameConflict(Resource store, Resource targetNode, String targetId,
+                                           String name) {
+        String wanted = normalizeName(name);
+        if (targetNode != null) {
+            View target = map(targetNode);
+            if (target != null && target.id().equals(targetId)
+                    && normalizeName(target.name()).equalsIgnoreCase(wanted)) {
+                // A view keeping its own normalized name can still be updated when a legacy
+                // duplicate record with the same name predates this check.
+                return false;
+            }
+        }
+        for (Resource node : store.getChildren()) {
+            View existing = map(node);
+            if (existing == null || existing.id().equals(targetId)) {
+                continue;
+            }
+            if (normalizeName(existing.name()).equalsIgnoreCase(wanted)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static String requireName(String name) {
-        String value = name == null ? "" : name.replaceAll("\\s+", " ").trim();
+        String value = normalizeName(name);
         if (value.isEmpty() || value.length() > MAX_NAME_LENGTH) {
             throw new IllegalArgumentException("VIEW_NAME_INVALID");
         }
         return value;
+    }
+
+    private static String normalizeName(String name) {
+        return name == null ? "" : name.replaceAll("\\s+", " ").trim();
     }
 
     private static String requireFilters(String filtersJson) {
@@ -234,6 +275,20 @@ public class SharedViewStoreImpl implements SharedViewStore {
         }
         if (filtersJson.length() > MAX_FILTERS_LENGTH) {
             throw new IllegalArgumentException("VIEW_TOO_LARGE");
+        }
+        JsonNode parsed;
+        try (JsonParser parser = Json.MAPPER.createParser(filtersJson)) {
+            parsed = Json.MAPPER.readTree(parser);
+            // readTree stops after the first value, so `{...} trailing` would otherwise be
+            // stored even though JSON.parse on the client rejects it and falls back to defaults.
+            if (parser.nextToken() != null) {
+                parsed = null;
+            }
+        } catch (IOException | RuntimeException exception) {
+            throw new IllegalArgumentException("VIEW_FILTERS_INVALID");
+        }
+        if (parsed == null || !parsed.isObject()) {
+            throw new IllegalArgumentException("VIEW_FILTERS_INVALID");
         }
         return filtersJson;
     }

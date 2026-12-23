@@ -117,7 +117,10 @@ rings per queue; state is capped at 64 queues and the sample at 50 jobs per topi
 queue. Stall detection needs two samples; because sampling is on demand, a stopped consumer becomes
 visible when the board is read again after the cache window (`queueBoardStaleAfterSeconds`, default
 180 s). Drain ETA is clamped at 30 days (`drainEtaCapped=true`, UI renders `> 30 d`).
-`/api/queue.csv` exports the same rows and flag.
+`/api/queue.csv` exports the same rows and sets `X-Queue-Slo-State`, `X-Queue-Board-Stale`,
+`X-Queue-Board-Age-Ms`, `X-Queue-Board-Truncated` and, when the board carries notes,
+`X-Queue-Board-Notes` (header-safe sanitized text). A successful export records an `EXPORT` audit
+event when `auditExports` is enabled.
 
 ### Audit sinks and retention
 
@@ -226,7 +229,8 @@ user to a configured `adminGroups` group, or use `admin`. The add-on creates no
 `maxQueryLimit` (OSGi-configurable, default 1000) bounds jobs per topic query;
 `maxExportRows` (default 5000) caps `list.csv` and `audit.csv`. `audit.csv` reports partial results
 in `X-Audit-Truncated` plus total/returned headers, and `list.csv` in `X-Jobs-Returned`/
-`X-Jobs-Available`. `queryCacheSeconds=3` memoizes identical list queries in-bundle, and responses
+`X-Jobs-Available` plus `X-Jobs-Truncated` (`true` when the Sling scan window was capped or the export
+hit the row cap). `queryCacheSeconds=3` memoizes identical list queries in-bundle, and responses
 are never browser-cached (`Cache-Control: no-store, private`); the UI virtualizes the table.
 Auto-refresh (off / 5 / 10 / 30 / 60 s, default 30 s) applies to the job list, open job detail and
 pinned jobs; list polling shortens to at most 5 s while active or queued jobs exist, an open
@@ -301,6 +305,30 @@ manually if required. Audit records are evidence; archive them before deleting t
 upgraded an older instance, also remove the legacy `/metrics` and `/instances` subtrees manually as
 described above.
 
+Two repo-owned Sling scheduled-job entries can remain in the persistent Sling JobManager store under
+`/var/eventing/scheduled-jobs` after the package is removed. Their nodes are named by Sling schedule
+id, so identify them by the `event.job.topic` property:
+
+- `io/github/rohithv16/aem/jobmanager/audit-retention`
+- `io/github/rohithv16/aem/jobmanager/success-digest`
+
+The audit-retention schedule always survives deactivation, and the success-digest schedule does too
+while the digest remains enabled and valid. Both are cluster-wide and deliberately left in place so a
+rolling restart cannot remove them. On uninstall, after the package is removed, clean up those nodes so
+no orphan nightly/cron jobs fire against missing consumers. Run the scoped helper in dry-run mode first
+(it lists only entries with these two topics and removes nothing without `--delete` plus a
+confirmation, or `--delete --yes` for automation):
+
+```bash
+./scripts/cleanup-scheduled-jobs.sh
+./scripts/cleanup-scheduled-jobs.sh --delete   # asks y/N before removing the listed nodes
+```
+
+Or remove the matching nodes under `/var/eventing/scheduled-jobs` manually through CRX/DE after
+checking that each node's `event.job.topic` is one of the two topics above (or unschedule them through
+the Sling JobManager console). Re-run the dry-run list afterwards to confirm both topics are absent.
+Never run this cleanup during a rolling restart; only remove the schedules as part of an uninstall.
+
 ## Topic scope and redaction
 
 `topicPrefixes`, `topicMappings`, `hiddenTopics`, `topicOperatorGroups` and the `TOPIC_NOT_PERMITTED`
@@ -356,7 +384,7 @@ default; the success digest is opt-in and creates **zero** schedules in the ship
 
 | Task | Registration | Period | What it does |
 | --- | --- | --- | --- |
-| `audit.AuditRetentionScheduler` + `audit.AuditRetentionJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron("0 30 3 * * ?")`) + `JobExecutor` | `0 30 3 * * ?` (always scheduled) | The only caller of `AuditService.purge(int)`: purges audit day buckets older than `auditRetentionDays`, independently deletes action/trigger and redrive idempotency records older than `requestRetentionHours` (fixed default 24) from both request trees, and expires lapsed elevation records (`expiresAt <= now`), auditing one `EXPIRED` row per lapsed holder |
+| `audit.AuditRetentionScheduler` + `audit.AuditRetentionJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron("0 30 3 * * ?")`) + `JobExecutor` | `0 30 3 * * ?` (always scheduled) | The only caller of `AuditService.purge(int)`: purges audit day buckets older than `auditRetentionDays`, independently deletes action/trigger and redrive idempotency records older than `requestRetentionHours` (fixed default 24) from both request trees, expires lapsed elevation records (`expiresAt <= now`), auditing one `EXPIRED` row per lapsed holder, and calls `QuarantineService.evict()` so `quarantineRetentionDays` / `quarantineMaxMegabytes` are enforced even on quiet instances |
 | `service.SuccessDigestScheduler` + `service.SuccessDigestJobExecutor` | Sling JobManager scheduled job (`createJob(topic).schedule().cron(relaySuccessCron)`) + `JobExecutor` | cron, only when configured | Sends the batched digest of newly succeeded jobs when `relayEnabled` and `relayNotifySuccesses` are on and `relaySuccessCron` is non-blank and valid |
 
 No other tasks exist: there is no metrics sampler, separate elevation expiry task, instance
@@ -371,9 +399,11 @@ failures committed while the bundle was stopped: at most 1000 jobs per failure s
 that cap is reached; there is no periodic sweep. An overflow, unparseable leaf, unresolved job or
 unexpected worker exception asks for one more bounded sweep; a sweep never asks for another. A
 manually stopped job is written to the same subtree as `STOPPED`, but stopping is an operator
-action, not a failure, so it is never parked or notified. TTL and size-ceiling eviction runs after
-sweeps and throttled capture batches, not on a timer, so on a quiet instance expired records stay
-until the next capture or restart. This requires JCR job persistence (the AEM default): with
+action, not a failure, so it is never parked or notified. TTL and size-ceiling eviction also runs
+after sweeps and throttled capture batches for prompt cleanup, and the nightly
+`AuditRetentionJobExecutor` calls `QuarantineService.evict()` in an isolated sweep, so expired or
+oversized records are reclaimed even on a quiet instance (a quarantine eviction failure logs WARN and
+never skips the other retention sweeps). This requires JCR job persistence (the AEM default): with
 in-memory persistence there are no change events and only the activation sweep captures anything.
 
 `AuditRetentionScheduler` registers the nightly job on activation via
@@ -400,7 +430,7 @@ Stores under `/var/aem-job-manager`, written only by service users:
 | `/var/aem-job-manager/requests/<requestId>` | Idempotency records for `POST …/api/action` and `POST …/api/trigger`. Claimed `IN_PROGRESS` before the call, completed with the serialized response; a replay returns the stored result, and a claim older than 120 s is abandoned. The nightly `AuditRetentionJobExecutor` deletes records older than `requestRetentionHours` (fixed 24) from this tree and the redrive tree, independently of the audit purge. |
 | `/var/aem-job-manager/redrive-requests/<requestId>` | Quarantine redrive (`POST …/api/quarantine`) idempotency records, claimed and completed the same way; the nightly `AuditRetentionJobExecutor` sweeps this tree with `/var/aem-job-manager/requests`. |
 | `/var/aem-job-manager/elevation/<first 40 hex chars of sha256(userId)>` | One break-glass record per user (`userId`, `reason`, `ticket`, `grantedAt`, `expiresAt`, `revokedAt`). The child name is a hash because a user id may contain `/`, `@` or a space; the real id is a property compared on every read. Lapsed and revoked records are refused on read immediately; the nightly `AuditRetentionJobExecutor` lists lapsed records with `ElevationService.lapsed()`, audits one `ELEVATION` / `EXPIRED` row per lapsed holder, then clears audited properties with `clearLapsed(state)` (keeping the node, because deleting them needs `jcr:removeChildNodes`, which the service users do not hold); a failed audit leaves the record for retry, active elevations are untouched and `clearRevoked()` clears revoked records without an `EXPIRED` row. |
-| `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence. `QuarantineJobChangeListener` captures a failure from Sling's `/var/eventing/jobs/cancelled` persistence within seconds, with one reconciliation `sweep()` at activation (and one-shot resyncs after overflow/unresolved events). `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records after sweeps and throttled capture batches, not on a timer (best effort on a quiet instance). Granted to the write service user by repoinit. |
+| `/var/aem-job-manager/quarantine/<fingerprint>/<jobId>` | Parked failure evidence. `QuarantineJobChangeListener` captures a failure from Sling's `/var/eventing/jobs/cancelled` persistence within seconds, with one reconciliation `sweep()` at activation (and one-shot resyncs after overflow/unresolved events). `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64) evict old or oversized records after sweeps and throttled capture batches, and the nightly `AuditRetentionJobExecutor` also runs `QuarantineService.evict()` so the bounds hold on quiet instances. Granted to the write service user by repoinit. |
 
 A reused request id for a different action or job is refused with `409 REQUEST_ID_REUSED`; a live
 concurrent claim is `409 REQUEST_IN_PROGRESS`; an unwritable store is `503 REQUEST_STORE_UNAVAILABLE`

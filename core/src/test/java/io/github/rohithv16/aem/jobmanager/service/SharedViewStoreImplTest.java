@@ -213,6 +213,79 @@ class SharedViewStoreImplTest {
         assertEquals("VIEW_FILTERS_INVALID", failure.getMessage());
     }
 
+    @Test
+    void malformedOrNonObjectFilterPayloadsAreRefusedBeforeAnyWrite() throws Exception {
+        folder();
+
+        for (String filters : List.of("not-json", "[]", "\"text\"", "null", "42",
+                "{\"a\":1} trailing", "{}{}", "{} 42")) {
+            IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                    () -> store.save("view-" + filters.hashCode(), "Name", filters, "alice"),
+                    filters);
+            assertEquals("VIEW_FILTERS_INVALID", failure.getMessage(), filters);
+        }
+        verify(resolver, never()).create(any(), anyString(), any());
+        verify(resolver, never()).commit();
+    }
+
+    @Test
+    void aValidFilterObjectStillRoundTripsVerbatim() {
+        folder();
+
+        SharedViewStore.View view = store.save("view-id", "Name",
+                "{ \"state\": \"FAILED\" }", "alice");
+
+        assertEquals("{ \"state\": \"FAILED\" }", view.filtersJson());
+    }
+
+    @Test
+    void aNewViewCannotReuseAnotherViewsNameIgnoringCaseAndWhitespace() throws Exception {
+        folder();
+        storedView("commerce-failures", "Commerce failures", "{}", "alice", 1L);
+
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> store.save("commerce-failures-2", "  commerce   FAILURES ",
+                        "{}", "bob"));
+
+        assertEquals("VIEW_NAME_CONFLICT", failure.getMessage());
+        verify(resolver, never()).create(any(), anyString(), any());
+        verify(resolver, never()).commit();
+    }
+
+    @Test
+    void renamingAViewToAnotherViewsNameIsRefusedWithoutTouchingEitherRecord() throws Exception {
+        folder();
+        storedView("first", "First name", "{\"a\":1}", "alice", 1L);
+        storedView("second", "Second name", "{\"b\":2}", "bob", 2L);
+
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> store.save("second", "  first   NAME ", "{\"changed\":true}", "bob"));
+
+        assertEquals("VIEW_NAME_CONFLICT", failure.getMessage());
+        assertEquals("Second name", data.get(STORE + "/second").get("name"));
+        assertEquals("{\"b\":2}", data.get(STORE + "/second").get("filters"));
+        verify(resolver, never()).commit();
+    }
+
+    @Test
+    void sameIdUpdatesAndFiltersChangesKeepWorkingForLegacyDuplicateNames() throws Exception {
+        folder();
+        storedView("first", "Shared name", "{\"a\":1}", "alice", 1L);
+        storedView("second", "shared   NAME", "{\"b\":2}", "bob", 2L);
+        assertEquals(2, store.list().size(), "legacy duplicates remain readable");
+
+        // Updating a legacy duplicate while keeping its own normalised name is not a conflict,
+        // even though another record shares that name.
+        SharedViewStore.View updated = store.save("second", " shared name ", "{\"b\":3}", "bob");
+        assertEquals("shared name", updated.name());
+        assertEquals("{\"b\":3}", updated.filtersJson());
+        assertEquals("{\"b\":3}", data.get(STORE + "/second").get("filters"));
+
+        SharedViewStore.View sameName = store.save("first", "Shared name", "{\"a\":2}", "alice");
+        assertEquals("Shared name", sameName.name());
+        assertEquals("{\"a\":2}", data.get(STORE + "/first").get("filters"));
+    }
+
     // --- reads that must not throw --------------------------------------------------------------
 
     @Test
