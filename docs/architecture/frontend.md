@@ -91,7 +91,8 @@ in `App.tsx`).
 - **Errors are `ApiError`.** `request()` throws `ApiError(status, code, message)` with the server's
   `error.code` (or `HTTP_<status>`), so callers branch on `status`/`code`, not message text. A 401, a
   redirect, or a non-JSON 2xx (AEM's expired-session HTML page) becomes
-  `ApiError(401, 'SESSION_EXPIRED')`; `onSessionExpired` returns the shell to sign-in from any query.
+  `ApiError(401, 'SESSION_EXPIRED')`; `onSessionExpired` returns the shell to sign-in from any query,
+  including CSV downloads (`downloadCsv` shares the timeout and session-expiry classification).
   `App.tsx` keeps the sign-in link's `resource` (page path plus `?job=`) so the open job survives
   signing in. Requests time out at `REQUEST_TIMEOUT_MS` (25 s); the list poll backs off on failure.
 - **Mutating requests carry CSRF.** `request()` fetches `/libs/granite/csrf/token.json` and caches

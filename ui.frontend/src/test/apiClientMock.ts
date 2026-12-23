@@ -68,6 +68,7 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
             .filter(([, value]) => value !== undefined)
             .map(([key, value]) => [key, String(value)]),
         ).toString()}`),
+    attestationCsvUrl: () => `${apiBase}/attestation.csv`,
     resolveApiBase: () => apiBase,
     isMockMode: () => false,
     JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],

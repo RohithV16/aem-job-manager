@@ -307,7 +307,8 @@ export function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="ajm-confirm-title"
-        aria-describedby={error ? 'ajm-confirm-error' : undefined}
+        aria-describedby={['ajm-confirm-description', error ? 'ajm-confirm-error' : null]
+          .filter(Boolean).join(' ')}
         data-tone={tone}
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
@@ -318,7 +319,7 @@ export function ConfirmDialog({
         <div className="ajm-modal__body">
           <h2 id="ajm-confirm-title">{heading}</h2>
           {subject ? <SubjectIdentity subject={subject} /> : null}
-          <p>{description}</p>
+          <p id="ajm-confirm-description">{description}</p>
           {requireReason ? <ReasonField reason={reason} minimum={minimum} onReason={onReason} /> : null}
           {planLoading ? (
             <p className="ajm-muted" role="status" aria-live="polite">

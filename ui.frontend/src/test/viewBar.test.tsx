@@ -88,15 +88,33 @@ describe('the view bar merges built-in and shared views', () => {
     expect(screen.getByRole('button', { name: 'Needs triage' })).not.toHaveAttribute('aria-current');
   });
 
-  it('deletes by id so the shell can remove the shared record', () => {
+  it('deletes by id only after the operator confirms', async () => {
     const onDelete = vi.fn();
     render(bar({ onDelete }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete view Commerce failures' }));
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: /Delete shared view/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
     expect(onDelete).toHaveBeenCalledWith('commerce-failures');
+    // The row's trigger is gone with the view, so focus lands on the next view control.
+    await waitFor(() => expect(document.activeElement).toHaveClass('ajm-views__button'));
 
     // Built-ins are not removable.
     expect(screen.queryByRole('button', { name: 'Delete view Needs triage' })).toBeNull();
+  });
+
+  it('keeps the view when the confirmation is cancelled', () => {
+    const onDelete = vi.fn();
+    render(bar({ onDelete }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete view Commerce failures' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(screen.queryByRole('heading', { name: /Delete shared view/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Delete view Commerce failures' })).toBeInTheDocument();
   });
 
   it('shows a shared view even when the store has only that view', () => {
@@ -151,9 +169,10 @@ describe('who may delete a view, and only once', () => {
     const onDelete = vi.fn(() => new Promise<void>(() => undefined));
     render(bar({ onDelete }));
 
-    const remove = screen.getByRole('button', { name: 'Delete view Commerce failures' });
-    fireEvent.click(remove);
-    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete view Commerce failures' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
+    // A second confirm is refused while the request is pending.
+    expect(screen.getByRole('button', { name: 'Working…' })).toBeDisabled();
 
     expect(onDelete).toHaveBeenCalledTimes(1);
     // The control says it is working, so the second click is refused by the UI as well as the guard.
@@ -398,9 +417,15 @@ describe('async shared-view deletion failures', () => {
     render(bar({ onDelete }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete view Commerce failures' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Delete view Commerce failures' })).toBeEnabled());
     expect(onDelete).toHaveBeenCalledTimes(1);
+    // The refusal stays visible in the still-open confirmation.
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Only the creator may delete it.');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 

@@ -255,21 +255,32 @@ function inWindow(job: Job, params: JobQueryParams): boolean {
   return true;
 }
 
-/** The mock honours the Sort control (created/duration/state/topic) so filter specs can assert order. */
+/** The mock honours the Sort control (created/started/finished/duration/state/topic) so filter specs can assert order. */
 function sortJobs(list: Job[], params: JobQueryParams): Job[] {
   const dir = params.order === 'asc' ? 1 : -1;
-  const key = (job: Job): number | string => {
+  const key = (job: Job): number | string | null => {
     switch (params.sort) {
       case 'duration': return job.durationMs ?? 0;
       case 'state': return job.state ?? '';
       case 'topic': return job.topic ?? '';
+      case 'started': return job.started ? Date.parse(job.started) : null;
+      case 'finished': return job.finished ? Date.parse(job.finished) : null;
       default: return Date.parse(job.created ?? '');
     }
   };
   return [...list].sort((a, b) => {
     const ka = key(a); const kb = key(b);
-    const cmp = typeof ka === 'string' ? ka.localeCompare(String(kb)) : ka - Number(kb);
-    return cmp * dir;
+    // Same as the server: ascending is the base order with nulls first, so descending puts them last.
+    let cmp: number;
+    if (ka === null && kb === null) cmp = 0;
+    else if (ka === null) cmp = -1;
+    else if (kb === null) cmp = 1;
+    else cmp = typeof ka === 'string' ? ka.localeCompare(String(kb)) : ka - Number(kb);
+    if (cmp !== 0) return cmp * dir;
+    // Same tie-break as the server: equal keys order by job id, in the requested direction.
+    const ia = String(a.id); const ib = String(b.id);
+    const idCmp = ia < ib ? -1 : ia > ib ? 1 : 0;
+    return dir === 1 ? idCmp : -idCmp;
   });
 }
 

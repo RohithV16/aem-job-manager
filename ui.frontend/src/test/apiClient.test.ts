@@ -50,6 +50,7 @@ describe('the API base', () => {
     const api = await loadClient();
     expect(api.resolveApiBase()).toBe('/apps/aem-job-manager/content/dashboard/jcr:content/api');
     expect(api.listCsvUrl({})).toBe(`${api.resolveApiBase()}/list.csv`);
+    expect(api.attestationCsvUrl()).toBe(`${api.resolveApiBase()}/attestation.csv`);
   });
 
   it('derives the base from the page path the server stamped on the root', async () => {
@@ -634,7 +635,10 @@ describe('CSV downloads', () => {
     vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL });
     try {
       await api.downloadCsv('/api/list.csv', 'jobs.csv');
-      expect(fetchMock).toHaveBeenCalledWith('/api/list.csv', { credentials: 'same-origin' });
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/list.csv',
+        { credentials: 'same-origin', signal: expect.any(AbortSignal) },
+      );
       expect(createObjectURL).toHaveBeenCalled();
       expect(click).toHaveBeenCalled();
     } finally {
@@ -645,19 +649,137 @@ describe('CSV downloads', () => {
   it('reports a JSON error message from a failed export', async () => {
     const api = await loadClient();
     fetchMock.mockResolvedValueOnce({
-      ok: false, status: 403, statusText: 'Forbidden',
+      ok: false, status: 403, statusText: 'Forbidden', redirected: false,
       headers: { get: () => 'application/json' },
       json: async () => ({ error: { message: 'Not allowed' } }),
     });
     await expect(api.downloadCsv('/api/list.csv', 'jobs.csv')).rejects.toThrow('Not allowed');
   });
 
-  it('rejects a successful response that is not CSV', async () => {
+  it('times out a stalled export instead of hanging the caller', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockReturnValue(new Promise(() => undefined));
+    try {
+      const api = await loadClient();
+      const pending = api.downloadCsv('/api/list.csv', 'jobs.csv');
+      const expectation = expect(pending).rejects.toMatchObject({ status: 0, code: 'REQUEST_TIMEOUT' });
+      await vi.advanceTimersByTimeAsync(api.REQUEST_TIMEOUT_MS);
+      await expectation;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the timeout alive while reading a stalled CSV body', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    fetchMock.mockImplementation((_url: string, init: RequestInit) => {
+      signal = init.signal as AbortSignal;
+      return Promise.resolve({
+        ok: true, status: 200, statusText: 'OK', redirected: false,
+        headers: { get: () => 'text/csv' },
+        blob: () => new Promise<Blob>(() => undefined),
+      });
+    });
+    try {
+      const api = await loadClient();
+      const pending = api.downloadCsv('/api/list.csv', 'jobs.csv');
+      const expectation = expect(pending).rejects.toMatchObject({ status: 0, code: 'REQUEST_TIMEOUT' });
+      await vi.advanceTimersByTimeAsync(api.REQUEST_TIMEOUT_MS);
+      await expectation;
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the timeout alive while reading a stalled error body', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValueOnce({
+      ok: false, status: 500, statusText: 'Server Error', redirected: false,
+      headers: { get: () => 'application/json' },
+      json: () => new Promise(() => undefined),
+    });
+    try {
+      const api = await loadClient();
+      const pending = api.downloadCsv('/api/list.csv', 'jobs.csv');
+      const expectation = expect(pending).rejects.toMatchObject({ status: 0, code: 'REQUEST_TIMEOUT' });
+      await vi.advanceTimersByTimeAsync(api.REQUEST_TIMEOUT_MS);
+      await expectation;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the timeout alive while reading a stalled non-CSV body', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValueOnce({
+      ok: true, status: 200, statusText: 'OK', redirected: false,
+      headers: { get: () => 'text/html' },
+      text: () => new Promise(() => undefined),
+    });
+    try {
+      const api = await loadClient();
+      const pending = api.downloadCsv('/api/list.csv', 'jobs.csv');
+      const expectation = expect(pending).rejects.toMatchObject({ status: 0, code: 'REQUEST_TIMEOUT' });
+      await vi.advanceTimersByTimeAsync(api.REQUEST_TIMEOUT_MS);
+      await expectation;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('classifies a 401 export as SESSION_EXPIRED and notifies listeners', async () => {
+    const api = await loadClient();
+    const listener = vi.fn();
+    const unsubscribe = api.onSessionExpired(listener);
+    fetchMock.mockResolvedValueOnce({
+      ok: false, status: 401, statusText: 'Unauthorized', redirected: false,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ error: { message: 'Not signed in' } }),
+    });
+    await expect(api.downloadCsv('/api/list.csv', 'jobs.csv'))
+      .rejects.toMatchObject({ status: 401, code: 'SESSION_EXPIRED' });
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it('classifies a redirected export as SESSION_EXPIRED', async () => {
+    const api = await loadClient();
+    const listener = vi.fn();
+    const unsubscribe = api.onSessionExpired(listener);
+    fetchMock.mockResolvedValueOnce({
+      ok: true, status: 200, statusText: 'OK', redirected: true,
+      headers: { get: () => 'text/csv' },
+      blob: async () => new Blob(['a,b\n']),
+    });
+    await expect(api.downloadCsv('/api/list.csv', 'jobs.csv'))
+      .rejects.toMatchObject({ status: 401, code: 'SESSION_EXPIRED' });
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it('classifies an HTML login page export as SESSION_EXPIRED', async () => {
+    const api = await loadClient();
+    const listener = vi.fn();
+    const unsubscribe = api.onSessionExpired(listener);
+    fetchMock.mockResolvedValueOnce({
+      ok: true, status: 200, statusText: 'OK', redirected: false,
+      headers: { get: () => 'text/html' },
+      text: async () => '<html><body>Please login</body></html>',
+    });
+    await expect(api.downloadCsv('/api/list.csv', 'jobs.csv'))
+      .rejects.toMatchObject({ status: 401, code: 'SESSION_EXPIRED' });
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it('rejects a successful response that is neither CSV nor a login page', async () => {
     const api = await loadClient();
     fetchMock.mockResolvedValueOnce({
-      ok: true, status: 200, statusText: 'OK',
-      headers: { get: () => 'text/html' },
-      blob: async () => new Blob(['<html>login</html>']),
+      ok: true, status: 200, statusText: 'OK', redirected: false,
+      headers: { get: () => 'application/json' },
+      text: async () => '{"jobs":[]}',
     });
     await expect(api.downloadCsv('/api/list.csv', 'jobs.csv')).rejects.toThrow(/session may have expired/);
   });

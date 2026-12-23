@@ -148,6 +148,8 @@ export function FiltersBar({
             }}>
               <option value="created:desc">Newest first</option>
               <option value="created:asc">Oldest first</option>
+              <option value="started:desc">Recently started</option>
+              <option value="finished:desc">Recently finished</option>
               <option value="duration:desc">Longest first</option>
               <option value="state:asc">Status</option>
               <option value="topic:asc">Topic</option>

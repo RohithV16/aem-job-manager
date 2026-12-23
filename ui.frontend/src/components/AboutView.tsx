@@ -1,8 +1,10 @@
-import { AlertTriangle, BookOpen, ExternalLink, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, BookOpen, Copy, Download, ExternalLink, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { resolveApiBase } from '../api/client';
 import type { Diagnostics, Health, Meta, QueueBoard } from '../api/types';
 import { useDiagnostics, useHealth, useQueue } from '../hooks';
+import { copyText } from '../lib/clipboard';
+import { notifyToast } from '../lib/toastStore';
 import { environmentBanner, isMutable, linkEnabled, linkHref, linkReason, probeUnknown, profileLabel, readinessTone } from '../lib/topology';
 import { formatDrainEta, formatDuration, formatRate, formatRatio, healthTone, sloLabel } from '../lib/observability';
 
@@ -137,13 +139,72 @@ function ConsoleHealthSection({
 }
 
 function QueueSection({ board }: Readonly<{ board: QueueBoard | undefined }>) {
+  const stale = Boolean(board?.stale);
+  const notes = board?.notes ?? [];
+  const age = typeof board?.ageMs === 'number' && board.ageMs >= 0
+    ? formatDuration(board.ageMs)
+    : null;
+  const staleAfter = typeof board?.staleAfterMs === 'number'
+    ? formatDuration(board.staleAfterMs)
+    : null;
+  const lastKnown = board ? sloLabel(board.sloState) : '';
+  const stateText = !board
+    ? 'CHECKING'
+    : stale
+      ? (lastKnown === 'unknown' || lastKnown === 'no data'
+        ? 'unknown'
+        : `unknown (last known: ${lastKnown})`)
+      : lastKnown;
+
+  let emptyText: string | null = null;
+  if (!board) emptyText = 'The queue board has not answered yet.';
+  else if (!stale) emptyText = 'No queue has waiting work. That is NO_DATA for the SLO, not a pass.';
+
   return (
     <section className="ajm-panel" data-queue-slo-state={board?.sloState ?? 'LOADING'}>
       <h2>Queues and the wait SLO</h2>
       <dl className="ajm-kv">
         <div><dt>SLO</dt><dd>{board ? `created → started, ${formatDuration(board.sloMs)} per queue` : '—'}</dd></div>
-        <div><dt>Board state</dt><dd data-queue-slo-state={board?.sloState ?? 'LOADING'}>{board ? sloLabel(board.sloState) : 'CHECKING'}</dd></div>
+        <div><dt>Board state</dt><dd data-queue-slo-state={board?.sloState ?? 'LOADING'}>{stateText}{stale ? ' · stale' : ''}</dd></div>
+        {board ? (
+          <div>
+            <dt>Sample</dt>
+            <dd>
+              {age ?? 'unknown'} old{staleAfter ? ` · stale after ${staleAfter}` : ''}
+              {board.sampleDurationMs === undefined ? '' : ` · sampled in ${formatDuration(board.sampleDurationMs)}`}
+            </dd>
+          </div>
+        ) : null}
       </dl>
+      {stale && board ? (
+        <div className="ajm-banner ajm-banner--warning" role="status" data-queue-stale="true">
+          <AlertTriangle size={16} />
+          <div>
+            <strong>The queue sample is stale (UNKNOWN), not an empty board.</strong>
+            <span>
+              {age ? `It is ${age} old` : 'Its age is unknown'}
+              {staleAfter ? `, past the ${staleAfter} freshness window` : ', past the freshness window'}
+              {', so queue rows may be missing or out of date.'}
+            </span>
+          </div>
+        </div>
+      ) : null}
+      {board?.truncated ? (
+        <div className="ajm-banner ajm-banner--warning" role="status" data-queue-truncated="true">
+          <AlertTriangle size={16} />
+          <div>
+            <strong>The queue sample was truncated.</strong>
+            <span>Some queues or topics are omitted at the sample cap.</span>
+          </div>
+        </div>
+      ) : null}
+      {notes.length > 0 ? (
+        <ul className="ajm-api-list" data-queue-notes="true">
+          {notes.map((note, index) => (
+            <li key={`${index}-${note}`} className="ajm-muted">{note}</li>
+          ))}
+        </ul>
+      ) : null}
       {board && board.queues.length > 0 ? (
         <ul className="ajm-api-list ajm-readiness">
           {board.queues.map((row) => (
@@ -162,11 +223,9 @@ function QueueSection({ board }: Readonly<{ board: QueueBoard | undefined }>) {
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="ajm-muted">
-          {board ? 'No queue has waiting work. That is NO_DATA for the SLO, not a pass.' : 'The queue board has not answered yet.'}
-        </p>
-      )}
+      ) : emptyText ? (
+        <p className="ajm-muted">{emptyText}</p>
+      ) : null}
       <p className="ajm-muted">
         Wait is measured from job creation to processing start for the jobs waiting now: exact for
         queued jobs, the served wait for active ones. Service time is the queue&apos;s average, not a
@@ -174,6 +233,11 @@ function QueueSection({ board }: Readonly<{ board: QueueBoard | undefined }>) {
       </p>
     </section>
   );
+}
+
+function diagnosticsFilename(report: Diagnostics): string {
+  const stamp = `${report.instanceId}-${report.generatedAt}`.replace(/[^a-zA-Z0-9._-]+/g, '-');
+  return `aem-job-manager-diagnostics-${stamp}.json`;
 }
 
 function DiagnosticsSection({
@@ -184,6 +248,35 @@ function DiagnosticsSection({
   onRun: () => void;
 }>) {
   const buttonLabel = diagnosticsButtonLabel(diagnostics.isFetching, Boolean(diagnostics.data));
+  const report = diagnostics.data;
+  const copyJson = async () => {
+    if (!report) return;
+    const copied = await copyText(JSON.stringify(report, null, 2));
+    if (copied) {
+      notifyToast('success', 'Diagnostics JSON copied');
+    } else {
+      notifyToast('error', 'Could not copy diagnostics JSON',
+        'Clipboard access is unavailable; download the JSON instead.');
+    }
+  };
+  const downloadJson = () => {
+    if (!report) return;
+    try {
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = diagnosticsFilename(report);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+      notifyToast('success', 'Diagnostics JSON downloaded');
+    } catch (error) {
+      notifyToast('error', 'Could not download diagnostics JSON',
+        error instanceof Error ? error.message : undefined);
+    }
+  };
   return (
     <section className="ajm-panel">
       <h2>Diagnostics</h2>
@@ -192,10 +285,22 @@ function DiagnosticsSection({
         allowlisted effective settings; it never dumps OSGi configuration values and applies the
         same redaction as job detail.
       </p>
-      <button type="button" className="ajm-button ajm-button--secondary"
-        onClick={onRun} disabled={diagnostics.isFetching}>
-        {buttonLabel}
-      </button>
+      <div className="ajm-access-actions">
+        <button type="button" className="ajm-button ajm-button--secondary"
+          onClick={onRun} disabled={diagnostics.isFetching}>
+          {buttonLabel}
+        </button>
+        {report ? (
+          <>
+            <button type="button" className="ajm-button ajm-button--ghost" onClick={copyJson}>
+              <Copy size={14} aria-hidden="true" /> Copy JSON
+            </button>
+            <button type="button" className="ajm-button ajm-button--ghost" onClick={downloadJson}>
+              <Download size={14} aria-hidden="true" /> Download JSON
+            </button>
+          </>
+        ) : null}
+      </div>
       {diagnostics.error ? (
         <p className="ajm-inline-error" role="alert">{String(diagnostics.error.message)}</p>
       ) : null}

@@ -422,32 +422,71 @@ export function auditCsvUrl(params: AuditParams): string {
   return `${resolveApiBase()}/audit.csv?${search.toString()}`;
 }
 
+/** The administrator-only access-attestation export. */
+export function attestationCsvUrl(): string {
+  return `${resolveApiBase()}/attestation.csv`;
+}
+
 /** Downloads a same-origin CSV through fetch so session and error responses stay visible. */
 export async function downloadCsv(url: string, filename: string): Promise<void> {
-  const response = await fetch(url, { credentials: 'same-origin' });
-  const type = response.headers.get('content-type') ?? '';
-  if (!response.ok) {
-    let detail = response.statusText || `The export failed (HTTP ${response.status}).`;
-    try {
-      const body = await response.json() as { error?: { message?: string } };
-      if (body?.error?.message) detail = body.error.message;
-    } catch {
-      // Non-JSON error body: keep the HTTP message.
+  const timeout = timeoutContext();
+  try {
+    const response = await Promise.race([
+      fetch(url, { credentials: 'same-origin', signal: timeout.signal }),
+      timeout.timedOut,
+      timeout.aborted,
+    ]);
+    const type = response.headers.get('content-type') ?? '';
+    if (response.status === 401 || response.redirected) {
+      throw sessionExpiredError();
     }
-    throw new Error(detail);
+    if (!response.ok) {
+      let detail = response.statusText || `The export failed (HTTP ${response.status}).`;
+      try {
+        const body = await Promise.race([
+          response.json(),
+          timeout.timedOut,
+          timeout.aborted,
+        ]) as { error?: { message?: string } };
+        if (body?.error?.message) detail = body.error.message;
+      } catch {
+        // A timeout while reading the error body is still a timeout, not an HTTP message.
+        if (timeout.signal.aborted) {
+          throw new ApiError(0, 'REQUEST_TIMEOUT', 'The request timed out.');
+        }
+        // Non-JSON error body: keep the HTTP message.
+      }
+      throw new Error(detail);
+    }
+    if (!type.includes('csv')) {
+      // A 200 HTML login page is an expired session, not a failed export.
+      let html = '';
+      try {
+        html = await Promise.race([response.text(), timeout.timedOut, timeout.aborted]);
+      } catch {
+        // A timeout while reading the body is still a timeout, not an unexpected response.
+        if (timeout.signal.aborted) {
+          throw new ApiError(0, 'REQUEST_TIMEOUT', 'The request timed out.');
+        }
+        // Unreadable body: fall through to the unexpected-response error.
+      }
+      if (/text\/html/i.test(type) && /<html|login/i.test(html)) {
+        throw sessionExpiredError();
+      }
+      throw new Error('The export returned an unexpected response; your session may have expired.');
+    }
+    const blob = await Promise.race([response.blob(), timeout.timedOut, timeout.aborted]);
+    const href = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+  } finally {
+    timeout.cleanup();
   }
-  if (!type.includes('csv')) {
-    throw new Error('The export returned an unexpected response; your session may have expired.');
-  }
-  const blob = await response.blob();
-  const href = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = href;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
 /**

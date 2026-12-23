@@ -85,7 +85,8 @@ behavior; dialog focus returns to the control that opened it.
   audit row keeps both.
 - **Views, Preferences and Refresh:** **Views** applies built-in or shared filter presets;
   administrators with effective writes can create, edit (rename and optionally replace its stored
-  filters) and delete saved views from the Views menu and from the **Admin** saved-views panel. When
+  filters) and delete saved views from the Views menu and from the **Admin** saved-views panel
+  (deleting asks for confirmation, because it removes the view for the whole team). When
   more than six views exist the list shows an inline search over names, descriptions and creators.
   **Preferences** stores theme, Local/UTC time zone, auto-refresh cadence (Off / 5 / 10 / 30 / 60
   seconds, default 30) and screen-reader change announcements per browser. The refresh button forces
@@ -123,7 +124,8 @@ behavior; dialog focus returns to the control that opened it.
 - **Filters:** Scope (`Application jobs` for custom/application topics such as `com/…`, `Platform
   jobs` for built-in OOTB Sling/platform topics such as `org/apache/sling/…`, and `All jobs` for
   both), searchable multi-select Topics, Search (debounced; case-insensitive substring over id, topic, label, queue, redacted result message, and property names plus redacted property values), Window
-  (`Last hour` through `All retained`), Sort (newest, oldest, longest, status, topic) and
+  (`Last hour` through `All retained`), Sort (newest, oldest, recently started, recently finished,
+  longest, status, topic) and
   multi-select status chips (for example `Active` + `Succeeded` together, with the applied state
   count shown beside **Reset filters**). `Given up` and `Dropped` live under **Failed family** and
   narrow the `FAILED` bucket by raw Sling state. **Reset filters** returns to the default window;
@@ -158,7 +160,8 @@ behavior; dialog focus returns to the control that opened it.
   failures** (last 24 hours), plus shared team views stored in `/conf/aem-job-manager/views`. Every
   console member can apply views from the topbar or command palette; administrators with effective
   writes can create, edit (rename and optionally replace stored filters) and delete shared views
-  from both the topbar **Views** menu and the **Admin** saved-views panel. A shared view restores
+  from both the topbar **Views** menu and the **Admin** saved-views panel, with a confirmation
+  before a delete removes the view for everyone. A shared view restores
   every saved filter dimension and respects each recipient's own role and topic scope. The applied
   view chip appears in the topbar next to the **Views** and **Preferences** controls and its `×`
   clears back to the default view. See
@@ -361,7 +364,9 @@ Use the **System** section in the left rail to switch between **Audit**, **About
   columns Time, Action, Actor, Job, Outcome, Message, Duration and Request. Filters and rows use
   plain-language labels for actions and outcomes (for example **List jobs**, **Stop requested**,
   **Cancelled (other)**, **Vanished**, **Expired**, **Elevation**) with matching outcome tone
-  colors. Filter by the segmented quick-range presets **Today**, **Last 24 hours**, **Last 7 days**,
+  colors; the Action and Outcome selects also cover the newer emitted codes (redaction, redrive,
+  trigger, saved views, attestation, relay, retention, and refusal/partial outcomes). Filter by the
+  segmented quick-range presets **Today**, **Last 24 hours**, **Last 7 days**,
   **My actions**, or exact From/To dates, Action, Outcome, Actor, Job id and Request id; choose
   limit 100/500/2000. **Refresh** and **Export CSV** (same filters, capped by `maxExportRows`) sit in
   the heading. There is no manual purge control: retention is enforced only by the nightly scheduled
@@ -371,16 +376,20 @@ Use the **System** section in the left rail to switch between **Audit**, **About
   the display time zone, with a hint in the filter card. See [Audit trail](../security/audit-trail.md).
 - **About:** a read-only **Your access** summary, the readiness doctor (same checks as
   `/api/health.model.json`, with a fix line on failures), console health rows, the queue board with
-  SLO state, depth, p95/oldest wait, completion rate, drain ETA and stalled detail, a queue CSV
-  link, the administrator-only **Diagnostics** report (results and errors announced), and the
+  SLO state, depth, p95/oldest wait, completion rate, drain ETA and stalled detail (a stale or failed
+  sample is marked stale with its age, notes and any truncation instead of reading as NO_DATA),
+  a queue CSV link, the administrator-only **Diagnostics** report (results and errors announced;
+  once loaded it can be copied or downloaded as the full redacted JSON), and the
   **Query limits**, **Edge protection** and **API surface** panels. The access summary names the
   configured `viewerGroups` / `operatorGroups` / `adminGroups` keys and states that no groups are
   created by default (the built-in `admin` user is always an administrator); legacy
   `aem-job-manager-*` groups are not role defaults. See [Operations](../operations/operations.md).
 - **Admin** (administrator / `canViewAudit`): instance facts (instance id, version, profile, tier,
   run modes, environment), **Your access** (identity, role, writes, per-action capabilities with
-  screen-reader labels, topic scope, audit and elevation statement), the **Notifications** status
-  card (configured channels, failure/operation toggles, success digest, last outcome/error and
+  screen-reader labels, topic scope, audit, elevation statement and an **Export access attestation
+  CSV** button), the **Notifications** status
+  card (configured channels, failure/operation toggles, success digest, last outcome and last error
+  message with its timestamp, and
   per-instance counters, with no recipients or webhook URLs), **Saved views** management panel (the
   same create, edit and delete controls are available to administrators with effective writes from
   the topbar **Views** menu), a readiness summary pointing to

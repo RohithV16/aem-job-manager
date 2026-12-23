@@ -399,8 +399,10 @@ describe('shared view deletion and save failures', () => {
     // one this test drives (the topbar duplicate is the same wiring).
     const admin = screen.getByRole('main');
     fireEvent.click(await within(admin).findByRole('button', { name: 'Delete view Team view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
 
     await waitFor(() => expect(vi.mocked(deleteSharedView)).toHaveBeenCalledWith('team-view'));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(await screen.findByText('View deleted')).toBeInTheDocument();
     expect(screen.getByText(/"Team view" is gone for everyone/)).toBeInTheDocument();
   });
@@ -415,9 +417,13 @@ describe('shared view deletion and save failures', () => {
     await screen.findByRole('heading', { name: 'Admin' });
     const admin = screen.getByRole('main');
     fireEvent.click(await within(admin).findByRole('button', { name: 'Delete view Team view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete view' }));
 
     expect(await screen.findByText('The view was not deleted')).toBeInTheDocument();
-    expect(screen.getByText('Only the creator may delete it.')).toBeInTheDocument();
+    expect(screen.getAllByText('Only the creator may delete it.').length).toBeGreaterThan(0);
+    // The confirmation stays open with the refusal instead of closing as if it succeeded.
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     // The view is still there: a failed delete must not clear it from the bar.
     expect(within(admin).getByRole('button', { name: 'Delete view Team view' })).toBeInTheDocument();
   });
