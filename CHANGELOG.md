@@ -15,6 +15,8 @@
 - **Local deploy/install scripts accept target and credential overrides** — `scripts/deploy-local.sh` and `scripts/install-job-manager-package.sh` initialize host/port/user/password from `AEM_HOST`/`AEM_PORT`/`AEM_USER`/`AEM_PASSWORD` with the old defaults, add `--host`, update all AEM/CSRF/package/URL requests from the resolved target, document the overrides in `--help`, and never print the password (`#222`).
 - **Uninstall cleanup for repo-owned scheduled jobs** — docs now name the `event.job.topic` values `io/github/rohithv16/aem/jobmanager/audit-retention` and `.../success-digest` of persistent entries under `/var/eventing/scheduled-jobs` and explain uninstall-only cleanup; new `scripts/cleanup-scheduled-jobs.sh` lists/removes only those two topics (dry-run by default, `--delete` requires confirmation or `--yes`) while rolling-restart scheduler behavior stays unchanged (`#109`).
 
+## 1.1.3 — 2026-12-23
+
 ### 2026-12-22
 
 - **Job detail notice shows alongside Trigger similar** — `JobDetailPage` now bases the action bar's `hasActions` on `actions.length > 0` only, so the read-only/no-actions notice renders even when `onTriggerSimilar` supplies the separate Trigger new job button (`#93`).

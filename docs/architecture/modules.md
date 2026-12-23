@@ -81,7 +81,7 @@ The installable artifact is the `all` zip, published to GitHub Releases beside t
 to Maven Central as `io.github.rohithv16:aem-job-manager.all`; `aem-job-manager.core` is published
 alongside it so other AEM projects can compile against the API. Both inherit from the published
 parent POM. `ui.apps` and `ui.config` are embedded in `all` and are not published on their own;
-`ui.frontend` is build-time only. `1.1.2` is the current tagged release (2026-12-20); `1.0.2` is the latest verified Maven Central publication.
+`ui.frontend` is build-time only. `1.1.3` is the current tagged release (2026-12-23); `1.0.2` is the latest verified Maven Central publication.
 
 Central needs a verified `io.github.rohithv16` namespace, the `central-publishing-maven-plugin` in
 the release profile, a GPG signature per artifact plus sources/javadoc jars for the library, and
