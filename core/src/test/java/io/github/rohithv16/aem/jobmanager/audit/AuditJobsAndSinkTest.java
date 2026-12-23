@@ -126,6 +126,34 @@ class AuditJobsAndSinkTest {
     }
 
     @Test
+    void aPartiallyFailingRetentionRunIsRecordedAsPartial() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        RetentionStatus status = mock(RetentionStatus.class);
+        when(elevation.lapsed()).thenReturn(List.of());
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(audit.append(any())).thenReturn(true);
+        when(audit.purge(90)).thenThrow(new IllegalStateException("store down"));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "settings", settings);
+        inject(task, "retentionStatus", status);
+
+        run(task);
+
+        org.mockito.ArgumentCaptor<String> message =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(status).recordFinished(eq("PARTIAL"), message.capture());
+        assertTrue(message.getValue().contains("1 retention sweep"), message.getValue());
+    }
+
+    @Test
     void retentionDoesNotPurgeAuditWhenTheIntentCannotBeAuditedButStillSweepsRequests() throws Exception {
         AuditRetentionJobExecutor task = task();
         AuditService audit = mock(AuditService.class);

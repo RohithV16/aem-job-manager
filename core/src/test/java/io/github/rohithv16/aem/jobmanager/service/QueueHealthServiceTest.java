@@ -271,6 +271,16 @@ class QueueHealthServiceTest {
     }
 
     @Test
+    void unreadableSettingsFallBackToTheDefaults() {
+        stubNone();
+        when(settings.queueWaitSloMs()).thenThrow(new IllegalStateException("config gone"));
+        when(settings.queueBoardStaleAfterSeconds()).thenThrow(new IllegalStateException("config gone"));
+
+        assertEquals(300_000L, service.sloMs());
+        assertEquals(180_000L, service.board().staleAfterMs());
+    }
+
+    @Test
     void twentySamplesProduceAP95AndARealBreachShare() {
         when(statistics.getNumberOfQueuedJobs()).thenReturn(20L);
         List<Job> jobs = new java.util.ArrayList<>();

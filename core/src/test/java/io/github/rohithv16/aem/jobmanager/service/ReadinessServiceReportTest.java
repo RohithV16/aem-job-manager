@@ -505,6 +505,8 @@ class ReadinessServiceReportTest {
 
     @Test
     void auditSinkConfigurationIsJudgedFromTheDispatcher() throws Exception {
+        assertEquals("SKIP", check(service.report(null), "auditSinks").status(),
+                "no dispatcher means the sinks cannot be judged");
         AuditSinkService sinks = mock(AuditSinkService.class);
         set("auditSinks", sinks);
 
@@ -577,6 +579,11 @@ class ReadinessServiceReportTest {
         when(status.lastRun()).thenReturn(new RetentionStatus.Run(
                 "RUNNING", "running", java.time.Instant.now().toString(), null));
         assertEquals("PASS", check(service.report(null), "retention").status());
+
+        when(status.lastRun()).thenReturn(
+                new RetentionStatus.Run("RUNNING", "running", "not-a-date", null));
+        assertEquals("PASS", check(service.report(null), "retention").status(),
+                "an unparseable start is not treated as stale");
 
         when(scheduled.isSuspended()).thenReturn(true);
         assertEquals("FAIL", check(service.report(null), "retention").status(),
