@@ -26,7 +26,7 @@ flowchart LR
     Audit --> Sink["LoggerAuditSink<br/>(NDJSON logger)"]
     Sink --> SIEM["Platform log forwarder<br/>Splunk · Sentinel · CloudWatch"]
     Store --> Read["Audit exporter / CSV<br/>(administrator)"]
-    Store --> Retention["AuditRetentionJobExecutor<br/>nightly audit, request and elevation retention"]
+    Store --> Retention["AuditRetentionJobExecutor<br/>nightly audit, request, elevation<br/>and quarantine retention"]
 ```
 
 ## What is recorded
@@ -36,7 +36,7 @@ if the write fails after its `INTENT` (a service refusal or an unexpected error)
 the row with an `ERROR` outcome carrying `metadata.errorCode` instead of leaving a dangling `INTENT`;
 a job-level or redrive refusal can record only its outcome row. List and detail reads are recorded
 only when `auditReadOperations` is on (default off); quarantine reads (`QUARANTINE_READ`) are
-always audited, and job/audit CSV exports (`EXPORT`) are gated by `auditExports` (default on). An
+always audited, and job/audit/queue CSV exports (`EXPORT`) are gated by `auditExports` (default on). An
 `AuditEvent` carries:
 
 | Field | Notes |
@@ -53,8 +53,11 @@ always audited, and job/audit CSV exports (`EXPORT`) are gated by `auditExports`
 
 `AuditServiceImpl` stamps `environment` (from `environmentLabel`) on rows when configured (or
 `unresolved` for a surviving placeholder). Rows created through `ApiSupport.recordAudit` also carry
-`tier`; the CSV export adds an `environment` column, falling back to the current stamp, so a row is
-self-describing when exported.
+`tier`; the CSV export adds an `environment` column and appends `authenticatedAs` / `effectiveUser`
+columns after the existing columns, falling back to the current environment stamp, so a row is
+self-describing when exported (and an impersonated CSV row stays attributable to both principals).
+Both identity columns use the shared CSV cell escaping so formula prefixes and line breaks are
+neutralised.
 
 ## Where audit records are stored
 
@@ -107,8 +110,12 @@ Sling JobManager scheduled job (`AuditRetentionScheduler`, cron `0 30 3 * * ?`) 
   store sweep fails); each lapsed holder gets one `ELEVATION` / `EXPIRED` row, and only an audited record is
   then cleared with `clearLapsed(state)` so a failed audit leaves it for the next run (active
   elevations are untouched, revoked records are cleared by `clearRevoked()` without an `EXPIRED`
-  row). The three sweeps are isolated: a failure in audit, request cleanup or elevation expiry never
-  skips the others.
+  row). The sweeps are isolated: a failure in audit, request cleanup, elevation expiry or quarantine
+  eviction never skips the others.
+- Calls `QuarantineService.evict()` in an isolated sweep so `quarantineRetentionDays` (default `14`)
+  and `quarantineMaxMegabytes` (default `64`) are enforced on quiet instances as well; a quarantine
+  eviction failure logs WARN and leaves the rest of the nightly retention run intact. Capture-time
+  eviction after sweeps and throttled capture batches remains for prompt cleanup.
 
 There is no HTTP or console purge path, no `POST …/api/audit` endpoint, and no GET preview: the
 console's audit and admin views only display the configured retention window, and the CSV export is
@@ -121,7 +128,8 @@ repoinit; remove them manually if desired (see [operations.md](../operations/ope
 
 - `GET …/api/audit.model.json?from=&to=&action=&actor=&jobId=&outcome=&requestId=&limit=` (defaults
   to the last 7 days; the range is capped at 90 days)
-- `GET …/api/audit.csv` for the CSV export (bounded by `maxExportRows`)
+- `GET …/api/audit.csv` for the CSV export (bounded by `maxExportRows`; header includes
+  `authenticatedAs` and `effectiveUser` after the original columns)
 - `GET …/api/attestation.model.json` (or `.csv`) for the point-in-time access attestation export:
   users and nested groups, role/membership paths, and last activity over the last 30 day buckets
 

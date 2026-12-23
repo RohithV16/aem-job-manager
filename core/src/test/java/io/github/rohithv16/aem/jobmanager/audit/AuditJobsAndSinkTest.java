@@ -5,6 +5,7 @@ import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.ElevationService;
 import io.github.rohithv16.aem.jobmanager.service.ActionRequestStore;
+import io.github.rohithv16.aem.jobmanager.service.QuarantineService;
 import org.apache.sling.event.jobs.Job;
 import org.apache.sling.event.jobs.consumer.JobExecutionResult;
 import org.apache.sling.event.jobs.consumer.JobExecutionContext;
@@ -404,6 +405,61 @@ class AuditJobsAndSinkTest {
         run(task);
 
         verify(elevation).lapsed();
+    }
+
+    @Test
+    void retentionEvictsQuarantineOnEveryNightlyRunEvenWhenNothingWasCaptured() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        QuarantineService quarantine = mock(QuarantineService.class);
+        when(elevation.lapsed()).thenReturn(List.of());
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(audit.append(any())).thenReturn(true);
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "quarantine", quarantine);
+        inject(task, "settings", settings);
+
+        run(task);
+
+        verify(quarantine).evict();
+    }
+
+    @Test
+    void aQuarantineEvictionFailureIsIsolatedFromTheOtherRetentionSweeps() throws Exception {
+        AuditRetentionJobExecutor task = task();
+        AuditService audit = mock(AuditService.class);
+        JobManagerSettings settings = mock(JobManagerSettings.class);
+        ActionRequestStore requests = mock(ActionRequestStore.class);
+        ElevationService elevation = mock(ElevationService.class);
+        QuarantineService quarantine = mock(QuarantineService.class);
+        when(elevation.lapsed()).thenReturn(List.of());
+        when(settings.auditRetentionDays()).thenReturn(90);
+        when(settings.requestRetentionHours()).thenReturn(24);
+        when(audit.append(any())).thenReturn(true);
+        when(audit.purge(90)).thenReturn(new JobDtos.PurgeOutcome(0, 0L, 0));
+        when(requests.purgeOlderThan(anyLong())).thenReturn(0);
+        org.mockito.Mockito.doThrow(new IllegalStateException("quarantine store down"))
+                .when(quarantine).evict();
+        inject(task, "auditService", audit);
+        inject(task, "requestStore", requests);
+        inject(task, "elevation", elevation);
+        inject(task, "quarantine", quarantine);
+        inject(task, "settings", settings);
+
+        run(task);
+
+        verify(audit).purge(90);
+        verify(requests).purgeOlderThan(24L * 3_600_000L);
+        verify(elevation).lapsed();
+        verify(quarantine).evict();
     }
 
     private static AuditRetentionJobExecutor task() {

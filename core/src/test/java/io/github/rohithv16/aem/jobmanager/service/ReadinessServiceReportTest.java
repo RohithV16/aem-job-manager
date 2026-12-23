@@ -328,6 +328,32 @@ class ReadinessServiceReportTest {
     }
 
     @Test
+    void aValidOrAbsentTopicMappingsConfigurationIsPassOrSkip() {
+        when(settings.invalidTopicMappings()).thenReturn(List.of());
+        when(settings.topicMappings()).thenReturn(new String[0]);
+        assertEquals("SKIP", check(service.report(null), "topicMappings").status());
+
+        when(settings.topicMappings()).thenReturn(new String[] {
+                "com/acme/import|Import", "com/acme/alpha" });
+        ReadinessService.Check valid = check(service.report(null), "topicMappings");
+        assertEquals("PASS", valid.status());
+        assertTrue(valid.detail().contains("2"), valid.detail());
+    }
+
+    @Test
+    void aMalformedTopicMappingIsWarnedWithItsRawEntryAndAFixHint() {
+        when(settings.invalidTopicMappings()).thenReturn(List.of("com/acme/import|Import|extra"));
+        when(settings.topicMappings()).thenReturn(new String[] { "com/acme/alpha" });
+
+        ReadinessService.Check mappings = check(service.report(null), "topicMappings");
+
+        assertEquals("WARN", mappings.status());
+        assertTrue(mappings.detail().contains("topicMappings"), mappings.detail());
+        assertTrue(mappings.detail().contains("com/acme/import|Import|extra"), mappings.detail());
+        assertTrue(mappings.fix().contains("topic|Label"), mappings.fix());
+    }
+
+    @Test
     void anAbsentPrefixKeyIsAWarnThatNamesTheKeyEvenWhenTopicsMatch() {
         when(settings.topicPrefixesAbsent()).thenReturn(true);
 

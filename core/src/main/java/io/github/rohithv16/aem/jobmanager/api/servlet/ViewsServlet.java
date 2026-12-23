@@ -244,6 +244,16 @@ public class ViewsServlet extends ApiServlet {
                     "A view name is required and may not exceed "
                             + SharedViewStore.MAX_NAME_LENGTH + " characters.");
         }
+        if ("VIEW_NAME_CONFLICT".equals(code)) {
+            return new ApiException(409, "VIEW_NAME_CONFLICT",
+                    "Another shared view already uses that name (compared case-insensitively "
+                            + "with whitespace collapsed). Choose a different name.");
+        }
+        if ("VIEW_FILTERS_INVALID".equals(code)) {
+            return new ApiException(400, "VIEW_FILTERS_INVALID",
+                    "The filters field must be a JSON object serialized as a string within "
+                            + SharedViewStore.MAX_FILTERS_LENGTH + " characters.");
+        }
         return new ApiException(400, "VIEW_INVALID", "The view is not valid.");
     }
 

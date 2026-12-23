@@ -2,9 +2,21 @@
 
 ## Unreleased
 
-_No unreleased changes yet._
+### 2026-12-23
+
+- **Malformed topicMappings reported by readiness** — `JobManagerSettings.activate` now validates `topicMappings` with the `topic` / `topic|Label` rules, keeps valid entries working, logs a WARN naming each raw malformed entry and records it for a dedicated readiness `topicMappings` WARN row carrying the `topic|Label` fix hint (empty lists stay SKIP/PASS; hidden topics remain excluded) (`#114`).
+- **Shared-view filters validated as a JSON object** — `SharedViewStoreImpl.requireFilters` parses the payload with Jackson and rejects non-object/malformed JSON with `VIEW_FILTERS_INVALID`, and `ViewsServlet` maps it to `400 VIEW_FILTERS_INVALID` before writing or auditing `VIEW_SAVE`/`OK`; frontend reads of legacy records stay tolerant (`#115`).
+- **Nightly retention enforces quarantine TTL/size** — `AuditRetentionJobExecutor` now injects `QuarantineService` and runs an isolated `evict()` sweep after audit/request/elevation retention, so `quarantineRetentionDays` and `quarantineMaxMegabytes` are enforced on quiet instances; a quarantine failure logs WARN without skipping the other sweeps, while capture-time eviction stays unchanged (`#122`).
+- **Audit CSV exports identity columns** — `GET …/api/audit.csv` appends `authenticatedAs` and `effectiveUser` columns after the existing columns, escaped by the shared CSV cell helper so impersonated exports carry both principals machine-readably (`#132`).
+- **Queue CSV exports are audited** — a successful `GET …/api/queue.csv` now records an `EXPORT`/`OK` audit event with `queues`, `sloState` and `stale` metadata when `auditExports` is enabled; refused/failed requests remain unaudited and the CSV body is unchanged (`#159`).
+- **list.csv reports truncation explicitly** — `ListCsvServlet` always sends `X-Jobs-Truncated` (`true` when the Sling scan window was capped or `available > returned`, `false` for a complete export) alongside the existing `X-Jobs-Returned`/`X-Jobs-Available` headers and unchanged CSV columns (`#179`).
+- **queue.csv exposes board truncation and notes** — `QueueCsvServlet` always emits `X-Queue-Board-Truncated` and, when the board has notes, a sanitized/bounded `X-Queue-Board-Notes` header (joined with `; `, control characters collapsed to spaces), including for failed/stale boards, with existing headers/status/CSV bytes unchanged (`#228`).
+- **Shared-view names unique server-side** — `SharedViewStoreImpl.save` now rejects a new id or rename that matches another stored view's whitespace-collapsed, case-insensitive name with `VIEW_NAME_CONFLICT`, mapped by `ViewsServlet` to `409 VIEW_NAME_CONFLICT` before writing; same-id updates and pre-existing legacy duplicates stay readable/updatable (`#183`).
+- **Local deploy/install scripts accept target and credential overrides** — `scripts/deploy-local.sh` and `scripts/install-job-manager-package.sh` initialize host/port/user/password from `AEM_HOST`/`AEM_PORT`/`AEM_USER`/`AEM_PASSWORD` with the old defaults, add `--host`, update all AEM/CSRF/package/URL requests from the resolved target, document the overrides in `--help`, and never print the password (`#222`).
+- **Uninstall cleanup for repo-owned scheduled jobs** — docs now name the `event.job.topic` values `io/github/rohithv16/aem/jobmanager/audit-retention` and `.../success-digest` of persistent entries under `/var/eventing/scheduled-jobs` and explain uninstall-only cleanup; new `scripts/cleanup-scheduled-jobs.sh` lists/removes only those two topics (dry-run by default, `--delete` requires confirmation or `--yes`) while rolling-restart scheduler behavior stays unchanged (`#109`).
 
 ## 1.1.3 — 2026-12-23
+
 ### 2026-12-22
 
 - **Job detail notice shows alongside Trigger similar** — `JobDetailPage` now bases the action bar's `hasActions` on `actions.length > 0` only, so the read-only/no-actions notice renders even when `onTriggerSimilar` supplies the separate Trigger new job button (`#93`).

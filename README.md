@@ -53,7 +53,9 @@ install leaves the old version in place. Running it again for an already-install
 cleans up older versions; pass `-f` / `--force` to reinstall it. Defaults to
 `http://localhost:4502` with `admin:admin`.
 
-Options: `-p` / `--port PORT`, `-v` / `--version VERSION`, `-f` / `--force`, `-h` / `--help`.
+Options: `-p` / `--port PORT`, `--host HOST`, `-v` / `--version VERSION`, `-f` / `--force`, `-h` / `--help`.
+Environment overrides: `AEM_HOST`, `AEM_PORT`, `AEM_USER` and `AEM_PASSWORD` (the password is never
+printed).
 Requires `bash`, `curl`, and `python3`.
 
 ## Install and configure

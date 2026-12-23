@@ -43,6 +43,8 @@ public class ReadinessServiceImpl implements ReadinessService {
     private static final String AUDIT_LABEL = "Audit write path";
     private static final String PREFIXES_ID = "prefixes";
     private static final String PREFIXES_LABEL = "Topic prefixes";
+    private static final String TOPIC_MAPPINGS_ID = "topicMappings";
+    private static final String TOPIC_MAPPINGS_LABEL = "Topic mappings";
     private static final String OWNERSHIP_ID = "ownership";
     private static final String OWNERSHIP_LABEL = "Topic ownership";
     private static final String ENVIRONMENT_ID = "environment";
@@ -85,6 +87,7 @@ public class ReadinessServiceImpl implements ReadinessService {
             checks.add(serviceUser(service));
             checks.add(audit());
             checks.add(prefixes());
+            checks.add(topicMappings());
             checks.add(ownership());
             checks.add(environmentCheck());
             checks.add(ticketPattern());
@@ -369,6 +372,27 @@ public class ReadinessServiceImpl implements ReadinessService {
         }
         return Check.pass(PREFIXES_ID, PREFIXES_LABEL,
                 String.join(", ", configured) + " each match at least one known topic.");
+    }
+
+    private Check topicMappings() {
+        List<String> invalid = settings.invalidTopicMappings();
+        if (invalid != null && !invalid.isEmpty()) {
+            return Check.warn(TOPIC_MAPPINGS_ID, TOPIC_MAPPINGS_LABEL,
+                    "topicMappings contains " + invalid.size() + " malformed entry/entries: "
+                            + String.join(", ", invalid)
+                            + "; malformed entries are ignored at runtime and their topics are "
+                            + "missing from the catalog.",
+                    "Use topic or topic|Label for every topicMappings entry (for example "
+                            + "com/acme/import|Import).");
+        }
+        String[] valid = settings.topicMappings();
+        int count = valid == null ? 0 : valid.length;
+        if (count == 0) {
+            return Check.skip(TOPIC_MAPPINGS_ID, TOPIC_MAPPINGS_LABEL,
+                    "No topicMappings are configured.");
+        }
+        return Check.pass(TOPIC_MAPPINGS_ID, TOPIC_MAPPINGS_LABEL,
+                count + " topicMappings entry/entries are valid.");
     }
 
     private Check ownership() {

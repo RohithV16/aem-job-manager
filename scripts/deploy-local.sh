@@ -12,19 +12,23 @@
 # Options:
 #   -h, --help          Show this help message
 #   -p, --port PORT     AEM port (default: 4502)
+#   --host HOST         AEM host (default: localhost)
 #   --skip-build        Reuse the existing all/target/aem-job-manager.all-<version>.zip
 #   --with-tests        Run the Maven build without -DskipTests (default skips tests)
 #   --offline           Pass -o (offline) to Maven
+#
+# Environment overrides: AEM_HOST (default localhost), AEM_PORT (default 4502),
+# AEM_USER (default admin), AEM_PASSWORD (default admin). --host/--port win over the env.
 #
 # Defaults to: local working tree + localhost:4502 (AEM author, admin:admin)
 
 set -euo pipefail
 
-AEM_HOST="localhost"
-AEM_PORT="4502"
+AEM_HOST="${AEM_HOST:-localhost}"
+AEM_PORT="${AEM_PORT:-4502}"
+AEM_USER="${AEM_USER:-admin}"
+AEM_PASSWORD="${AEM_PASSWORD:-admin}"
 AEM_BASE="http://${AEM_HOST}:${AEM_PORT}"
-AEM_USER="admin"
-AEM_PASSWORD="admin"
 PACKAGE_NAME="aem-job-manager.all"
 PACKAGE_GROUP="io.github.rohithv16"
 BUNDLE_SYMBOLIC_NAME="io.github.rohithv16.aem-job-manager.core"
@@ -73,10 +77,19 @@ show_help() {
     echo ""
     echo "Options:"
     echo "  -h, --help          Show this help message"
-    echo "  -p, --port PORT     AEM port (default: 4502)"
+    echo "  -p, --port PORT     AEM port (default: 4502; overrides AEM_PORT)"
+    echo "  --host HOST         AEM host (default: localhost; overrides AEM_HOST)"
     echo "  --skip-build        Reuse the existing all/target package zip"
     echo "  --with-tests        Run Maven with tests (default: -DskipTests)"
     echo "  --offline           Run Maven with -o (offline)"
+    echo ""
+    echo "Environment overrides:"
+    echo "  AEM_HOST            AEM host (default: localhost)"
+    echo "  AEM_PORT            AEM port (default: 4502)"
+    echo "  AEM_USER            AEM user (default: admin)"
+    echo "  AEM_PASSWORD        AEM password (default: admin; never printed)"
+    echo ""
+    echo "The target is plain HTTP: AEM_HOST is a host name (for example localhost), not a URL."
     echo ""
     echo "Removes existing Job Manager package records, /apps/aem-job-manager (bundle jar,",
     echo "console content, OSGi configs) and /apps/aem-job-manager-packages, then installs"
@@ -98,6 +111,16 @@ parse_args() {
                     shift 2
                 else
                     echo -e "${RED}Error: --port requires an argument${NC}" >&2
+                    exit 1
+                fi
+                ;;
+            --host)
+                if [[ -n "${2:-}" ]]; then
+                    AEM_HOST="$2"
+                    AEM_BASE="http://${AEM_HOST}:${AEM_PORT}"
+                    shift 2
+                else
+                    echo -e "${RED}Error: --host requires an argument${NC}" >&2
                     exit 1
                 fi
                 ;;

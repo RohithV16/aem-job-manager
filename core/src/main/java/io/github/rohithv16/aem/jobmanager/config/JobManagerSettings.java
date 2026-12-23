@@ -38,7 +38,8 @@ public class JobManagerSettings {
             java.util.regex.Pattern.compile("[^\\s\\S]");
 
     private volatile String consoleTitle = "Jobs";
-    private final AtomicReference<String[]> topicMappings = new AtomicReference<>(new String[0]);
+    private final AtomicReference<ParsedTopicMappings> topicMappings =
+            new AtomicReference<>(new ParsedTopicMappings(List.of(), List.of()));
     private final AtomicReference<Set<String>> topicPrefixes = new AtomicReference<>(Set.of());
     private volatile boolean dynamicDiscovery = true;
     private final AtomicReference<Set<String>> hiddenTopics = new AtomicReference<>(Set.of());
@@ -120,7 +121,13 @@ public class JobManagerSettings {
     @Activate
     @Modified
     void activate(JobManagerConfig config, Map<String, Object> properties) {
-        topicMappings.set(config.topicMappings() == null ? new String[0] : config.topicMappings().clone());
+        ParsedTopicMappings parsedTopicMappings = parseTopicMappings(config.topicMappings());
+        // One atomic publish, so readiness never sees a mixed valid/invalid snapshot.
+        topicMappings.set(parsedTopicMappings);
+        for (String invalid : parsedTopicMappings.invalid()) {
+            LOG.warn("AEM Job Manager: ignoring malformed topicMappings entry '{}'; expected "
+                    + "topic or topic|Label.", invalid);
+        }
         topicPrefixes.set(set(config.topicPrefixes()));
         dynamicDiscovery = config.enableDynamicDiscovery();
         hiddenTopics.set(set(config.hiddenTopics()));
@@ -423,6 +430,33 @@ public class JobManagerSettings {
     }
 
     /**
+     * Keeps every valid {@code topic} / {@code topic|Label} entry verbatim and records malformed
+     * entries (more than one pipe or a blank topic) so readiness can name them instead of letting
+     * them disappear silently. Blank entries are ignored, not reported.
+     */
+    private record ParsedTopicMappings(List<String> valid, List<String> invalid) {
+    }
+
+    private static ParsedTopicMappings parseTopicMappings(String[] entries) {
+        List<String> valid = new ArrayList<>();
+        List<String> invalid = new ArrayList<>();
+        if (entries != null) {
+            for (String entry : entries) {
+                if (entry == null || entry.isBlank()) {
+                    continue;
+                }
+                String[] parts = entry.split("\\|", -1);
+                if (parts.length > 2 || parts[0].trim().isEmpty()) {
+                    invalid.add(entry.trim());
+                    continue;
+                }
+                valid.add(entry);
+            }
+        }
+        return new ParsedTopicMappings(List.copyOf(valid), List.copyOf(invalid));
+    }
+
+    /**
      * Parses {@code prefix|group1,group2} entries into a prefix → groups map.
      *
      * <p>An entry without a separator, a prefix or at least one group is not a rule and is dropped:
@@ -522,7 +556,9 @@ public class JobManagerSettings {
     }
 
     public String consoleTitle() { return consoleTitle; }
-    public String[] topicMappings() { return topicMappings.get().clone(); }
+    public String[] topicMappings() { return topicMappings.get().valid().toArray(new String[0]); }
+    /** Malformed non-blank topicMappings entries, for readiness reporting. */
+    public List<String> invalidTopicMappings() { return topicMappings.get().invalid(); }
     public Set<String> topicPrefixes() { return topicPrefixes.get(); }
     public boolean dynamicDiscovery() { return dynamicDiscovery; }
     public Set<String> hiddenTopics() { return hiddenTopics.get(); }

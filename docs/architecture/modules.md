@@ -53,7 +53,7 @@ Two directories sit beside the modules and are also not part of a deployment:
 | Directory | What it is |
 | --- | --- |
 | `docs/` | Living documentation, diagrams, brand assets and the dispatcher fragment; nothing here is packaged |
-| `scripts/` | Release/CI and local-deploy helpers (`release-gate.sh`, `deploy-local.sh`, `install-job-manager-package.sh`, `next-version.py`, `quarantine-list.sh`, `rollback-drill.sh`, `sonar.sh`, `sonar-local.sh`, `test_next_version.py`); nothing here is packaged |
+| `scripts/` | Release/CI, local-deploy and uninstall helpers (`release-gate.sh`, `deploy-local.sh`, `install-job-manager-package.sh`, `next-version.py`, `quarantine-list.sh`, `rollback-drill.sh`, `cleanup-scheduled-jobs.sh`, `sonar.sh`, `sonar-local.sh`, `test_next_version.py`); nothing here is packaged |
 
 The dispatcher filter fragment is **not** a module: it lives in `docs/dispatcher/` for customers
 to copy into their own dispatcher configuration (see that folder's README). Dispatcher

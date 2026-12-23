@@ -58,10 +58,25 @@ sweep/eviction.
 - There is no leader election. The Sling JobManager scheduled job is cluster-wide, so one scheduled
   job is dispatched; correctness still comes from making the write idempotent in the **service**, not
   from a lock in the task. `AuditService.purge(int)` deletes whole day buckets and reports
-  per-bucket failures; `AuditRetentionJobExecutor` also calls `ActionRequestStore.purgeOlderThan` and
-  `ElevationService.lapsed()` / `clearLapsed(state)` / `clearRevoked()` in isolated sweeps (clearing only after the `EXPIRED` audit row is stored); `QuarantineService.capture()` names the record
+  per-bucket failures; `AuditRetentionJobExecutor` also calls `ActionRequestStore.purgeOlderThan`,
+  `ElevationService.lapsed()` / `clearLapsed(state)` / `clearRevoked()` and `QuarantineService.evict()`
+  in isolated sweeps (clearing only after the `EXPIRED` audit row is stored); `QuarantineService.capture()` names the record
   after the job id, so concurrent pods write one record (and a duplicate create is treated as already
   captured).
 - The task reads settings from `JobManagerSettings` at run time; it does **not** get its own
   `@ObjectClassDefinition`. The scheduler/consumer split keeps the logic constructible in a unit
   test without OSGi.
+
+## Uninstall cleanup
+
+The audit-retention schedule always survives deactivation, and the success-digest schedule survives
+while the digest stays enabled and valid; both are deliberately left in place so a rolling restart
+cannot remove them. That means uninstalling the package does not clear them:
+`io/github/rohithv16/aem/jobmanager/audit-retention` and
+`io/github/rohithv16/aem/jobmanager/success-digest` can remain as `event.job.topic` values under
+`/var/eventing/scheduled-jobs` with no `JobExecutor` left to consume them. On uninstall, after the
+package is removed, list and remove only those topics with `scripts/cleanup-scheduled-jobs.sh`
+(dry-run by default; `--delete` asks for confirmation, or `--delete --yes` for automation), or remove
+the matching nodes manually through CRX/DE after checking `event.job.topic`. Re-run the dry-run list
+to confirm both are absent. Never do this during a rolling restart, and leave the schedulers'
+deactivation behavior unchanged.

@@ -84,4 +84,40 @@ class AuditRequestTest {
         verify(response).setContentType("text/csv");
         verify(response, org.mockito.Mockito.atLeastOnce()).setCharacterEncoding(anyString());
     }
+
+    @Test
+    void theCsvCarriesAuthenticatedAsAndEffectiveUserForOrdinaryAndImpersonatedRows() throws Exception {
+        SlingHttpServletResponse response = mock(SlingHttpServletResponse.class);
+        StringWriter body = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(body));
+        JobDtos.AuditRecord ordinary = new JobDtos.AuditRecord("r1", 1000L, "STOP", "admin", "admin",
+                "job-1", "com/acme/x", "OK", "stopped", "127.0.0.1", "junit", 5L, Map.of(), "admin", "admin");
+        JobDtos.AuditRecord impersonated = new JobDtos.AuditRecord("r2", 1001L, "STOP",
+                "alice (as content-author)", "operator", "job-2", "com/acme/x", "OK", "stopped",
+                "127.0.0.1", "junit", 6L, Map.of(), "alice", "content-author");
+
+        AuditRequest.writeCsv(response, new JobDtos.AuditPage(List.of(ordinary, impersonated), 2, false),
+                "Prod EU");
+
+        String[] lines = body.toString().split("\n");
+        assertEquals("created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,"
+                + "environment,authenticatedAs,effectiveUser", lines[0]);
+        assertTrue(lines[1].endsWith(",Prod EU,admin,admin"), lines[1]);
+        assertTrue(lines[2].endsWith(",Prod EU,alice,content-author"), lines[2]);
+    }
+
+    @Test
+    void theNewIdentityColumnsAreNeutralisedLikeEveryOtherCsvCell() throws Exception {
+        SlingHttpServletResponse response = mock(SlingHttpServletResponse.class);
+        StringWriter body = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(body));
+        JobDtos.AuditRecord record = new JobDtos.AuditRecord("r1", 1000L, "STOP", "actor", "admin",
+                "job-1", "com/acme/x", "OK", "stopped", "127.0.0.1", "junit", 5L, Map.of(),
+                "=alice", "\rcontent-author");
+
+        AuditRequest.writeCsv(response, new JobDtos.AuditPage(List.of(record), 1, false), "Prod EU");
+
+        String line = body.toString().split("\n")[1];
+        assertTrue(line.contains(",'=alice,\"'\rcontent-author\""), line);
+    }
 }

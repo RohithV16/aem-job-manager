@@ -796,6 +796,37 @@ class WriteServletsAemContextTest {
         assertTrue(csv.startsWith("id,topic,topicLabel,state"), csv);
         assertTrue(csv.contains("'=cmd"), "a formula prefix is neutralised, not executed: " + csv);
         assertEquals("1", response.getHeader("X-Jobs-Returned"));
+        assertEquals("false", response.getHeader("X-Jobs-Truncated"));
+    }
+
+    @Test
+    void listCsvReportsScanWindowTruncationEvenWhenCountsMatch() throws Exception {
+        when(queryService.list(any(), any(), eq(true))).thenReturn(listResponse(
+                new JobDtos.Pagination(1, 1, false, true, "2026-12-11T00:00:00Z", null,
+                        false, 1)));
+        ListCsvServlet servlet = inject(new ListCsvServlet());
+
+        var response = invoke(servlet, "GET", Map.of(), null, null, null);
+
+        assertEquals(200, response.getStatus());
+        assertEquals("true", response.getHeader("X-Jobs-Truncated"));
+        assertEquals("1", response.getHeader("X-Jobs-Returned"));
+        assertEquals("1", response.getHeader("X-Jobs-Available"));
+    }
+
+    @Test
+    void listCsvReportsRowCapTruncationWhenAvailableExceedsReturned() throws Exception {
+        when(queryService.list(any(), any(), eq(true))).thenReturn(listResponse(
+                new JobDtos.Pagination(1, 5, true, false, "2026-12-11T00:00:00Z", null,
+                        false, 1)));
+        ListCsvServlet servlet = inject(new ListCsvServlet());
+
+        var response = invoke(servlet, "GET", Map.of(), null, null, null);
+
+        assertEquals(200, response.getStatus());
+        assertEquals("true", response.getHeader("X-Jobs-Truncated"));
+        assertEquals("1", response.getHeader("X-Jobs-Returned"));
+        assertEquals("5", response.getHeader("X-Jobs-Available"));
     }
 
     @Test
@@ -1074,6 +1105,11 @@ class WriteServletsAemContextTest {
     }
 
     private static JobDtos.ListResponse listResponse() {
+        return listResponse(new JobDtos.Pagination(1, 1, false, false,
+                "2026-12-11T00:00:00Z", null, false, 1));
+    }
+
+    private static JobDtos.ListResponse listResponse(JobDtos.Pagination pagination) {
         JobDtos.Job job = new JobDtos.Job("=cmd", "com/acme/import", "Import", "SUCCEEDED",
                 "SUCCEEDED", "2026-12-11T00:00:00Z", "2026-12-11T00:00:01Z",
                 "2026-12-11T00:01:00Z", 12L, "12 ms", 0, 0, null, null, "default", null, 0, 0,
@@ -1081,8 +1117,7 @@ class WriteServletsAemContextTest {
                 Map.of(), null, null, null, null, null, null, null, null, null, null, false);
         return new JobDtos.ListResponse(List.of(job), new JobDtos.Summary(1, 0, 0, 1, 0, 0),
                 Map.of(), List.of(), List.of(),
-                new JobDtos.Pagination(1, 1, false, false, "2026-12-11T00:00:00Z", null, false,
-                        1),
+                pagination,
                 List.of(), false, List.of("SUCCEEDED"), admin(), "2026-12-11T00:00:00Z", List.of(),
                 null, null, JobDtos.Summary.empty());
     }

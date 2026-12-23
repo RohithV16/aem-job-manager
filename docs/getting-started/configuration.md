@@ -64,7 +64,7 @@ Platform `administrators` membership does not grant a console role.
 | Key | Default | What it does / when to change |
 | --- | --- | --- |
 | `topicPrefixes` | `[]` | Topics starting with a prefix are application jobs (`scope=custom`). Empty means the application scope returns no rows and says why (`NO_TOPICS_CONFIGURED`) instead of listing every platform topic; `scope=all` still lists everything. **Set this to your namespace.** |
-| `topicMappings` | `[]` | Per-topic entries (`topic\|Label`); use when a prefix is too broad or you want a friendly label. |
+| `topicMappings` | `[]` | Per-topic entries (`topic\|Label`); use when a prefix is too broad or you want a friendly label. Malformed entries (more than one `\|`, or a blank topic part such as `\|Label`) are ignored at runtime with an activation WARN and reported as a readiness `topicMappings` WARN naming the raw entry and the `topic\|Label` fix hint; fully blank entries are ignored silently and hidden topics stay excluded. |
 | `hiddenTopics` | `[]` | Topics that are never listed or operable, even when discovered. |
 | `enableDynamicDiscovery` | `true` | Adds registered `JobConsumer`/`JobExecutor` topics that match `topicPrefixes` to the catalog. Turn off to keep only explicitly configured `topicMappings`. |
 
@@ -104,7 +104,7 @@ never printed as a name and never used as a download file name.
 | `auditReadOperations` | `false` | Records a `LIST`/`VIEW` audit event for every successful read. Leave off unless you need read auditing: with many operators those rows bury the writes. |
 | `auditSinks` | `["jcr"]` | Audit sinks: `jcr` (durable store) and `logger` (one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink`, for SIEM forwarding). Omitting `jcr` leaves no durable store; sink-only writes are accepted only while at least one configured sink acknowledges. Set `["jcr","logger"]` to forward to your log platform. |
 | `redactPropertyPatterns` | `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]` | Case-insensitive whole-name globs (`*` only) matched against top-level property names **and recursively against nested map keys**; matching values are replaced with `[REDACTED]` before values are formatted for detail, JSON/CSV exports, triggers and quarantine captures. Setting this key **replaces** the list; the built-in credential floor always applies and cannot be disabled. |
-| `quarantineRetentionDays` | `14` | Captured terminal failures older than this are evicted (oldest first). Minimum 1. |
+| `quarantineRetentionDays` | `14` | Captured terminal failures older than this are evicted (oldest first). Minimum 1. Eviction runs after capture batches and in the nightly `AuditRetentionJobExecutor` sweep, so TTL is enforced even on quiet instances. |
 
 Quarantine (`/var/aem-job-manager/quarantine`), action/trigger idempotency records
 (`/var/aem-job-manager/requests`) and quarantine redrive idempotency records
@@ -146,8 +146,8 @@ outcomes and failure modes: [notifications.md](../operations/notifications.md).
 | Key | Default | What it does / when to change |
 | --- | --- | --- |
 | `maxQueryLimit` | `1000` | Upper bound for one Sling query per topic and failure state. Minimum 1. |
-| `maxExportRows` | `5000` | Upper bound for the job-list and audit CSV exports. The job CSV reports `X-Jobs-Returned`/`X-Jobs-Available`; the audit CSV sets `X-Audit-Truncated`. Minimum 1. |
-| `quarantineMaxMegabytes` | `64` | Quarantine store size ceiling in megabytes; oldest records are evicted first. Minimum 1. |
+| `maxExportRows` | `5000` | Upper bound for the job-list and audit CSV exports. The job CSV reports `X-Jobs-Returned`/`X-Jobs-Available` and `X-Jobs-Truncated` (`true` for scan-window or row-cap truncation); the audit CSV sets `X-Audit-Truncated`. Minimum 1. |
+| `quarantineMaxMegabytes` | `64` | Quarantine store size ceiling in megabytes; oldest records are evicted first by capture-time cleanup and the nightly `AuditRetentionJobExecutor` sweep. Minimum 1. |
 
 ## Fixed defaults (not OSGi settings)
 
@@ -163,7 +163,7 @@ are deliberately not customer configuration in this build.
 | `maxElevationMinutes` | `120` | Elevation ceiling |
 | `requireReason` / `minReasonLength` | `true` / `3` | Every write needs a reason |
 | `allowStop` / `allowRetry` / `allowRemove` / `allowRequeue` | `true` | Per-action switches (role and write-mode still apply) |
-| `auditExports` | `true` | CSV/JSON exports are audited |
+| `auditExports` | `true` | CSV exports (`list.csv`, `audit.csv`, `queue.csv`) are audited as `EXPORT` |
 | `auditSinkTimeoutMs` | `2000` | Per-sink delivery budget |
 | `relayMaxPerInterval` / `relayIntervalSeconds` | `30` / `3600` | Notification cap |
 | `relayQueueSize` / `relayTimeoutMs` | `100` / `3000` | Notification queue and HTTP timeout |
