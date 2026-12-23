@@ -39,7 +39,7 @@ public class JobManagerSettings {
 
     private volatile String consoleTitle = "Jobs";
     private final AtomicReference<ParsedTopicMappings> topicMappings =
-            new AtomicReference<>(new ParsedTopicMappings(new String[0], List.of()));
+            new AtomicReference<>(new ParsedTopicMappings(List.of(), List.of()));
     private final AtomicReference<Set<String>> topicPrefixes = new AtomicReference<>(Set.of());
     private volatile boolean dynamicDiscovery = true;
     private final AtomicReference<Set<String>> hiddenTopics = new AtomicReference<>(Set.of());
@@ -434,7 +434,7 @@ public class JobManagerSettings {
      * entries (more than one pipe or a blank topic) so readiness can name them instead of letting
      * them disappear silently. Blank entries are ignored, not reported.
      */
-    private record ParsedTopicMappings(String[] valid, List<String> invalid) {
+    private record ParsedTopicMappings(List<String> valid, List<String> invalid) {
     }
 
     private static ParsedTopicMappings parseTopicMappings(String[] entries) {
@@ -453,7 +453,7 @@ public class JobManagerSettings {
                 valid.add(entry);
             }
         }
-        return new ParsedTopicMappings(valid.toArray(new String[0]), List.copyOf(invalid));
+        return new ParsedTopicMappings(List.copyOf(valid), List.copyOf(invalid));
     }
 
     /**
@@ -556,7 +556,7 @@ public class JobManagerSettings {
     }
 
     public String consoleTitle() { return consoleTitle; }
-    public String[] topicMappings() { return topicMappings.get().valid().clone(); }
+    public String[] topicMappings() { return topicMappings.get().valid().toArray(new String[0]); }
     /** Malformed non-blank topicMappings entries, for readiness reporting. */
     public List<String> invalidTopicMappings() { return topicMappings.get().invalid(); }
     public Set<String> topicPrefixes() { return topicPrefixes.get(); }
