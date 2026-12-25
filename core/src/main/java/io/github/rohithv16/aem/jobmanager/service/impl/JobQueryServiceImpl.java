@@ -397,7 +397,10 @@ public class JobQueryServiceImpl implements JobQueryService {
         int queryCeiling = export
                 ? Math.max(1, settings.maxExportRows())
                 : Math.max(1, settings.maxQueryLimit());
-        int perQuery = Math.clamp((long) query.limit() * 3, Math.min(250, queryCeiling), queryCeiling);
+        // Keep the repository scan window independent of the display page size: lowering UI
+        // pagination (e.g. 50 rows/page) must not shrink the scan cap down to 250 and falsely
+        // truncate small result sets.
+        int perQuery = queryCeiling;
         List<TopicStatistics> topicStats = topicStatisticsSnapshot();
         // Ask for one more than the window: `size() == perQuery` is a complete scan, and treating it
         // as truncation warned on every query that happened to land exactly on the limit (L3).

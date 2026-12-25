@@ -11,6 +11,8 @@ import type { Filters } from './urlState';
  * Dimensions the endpoint cannot filter on (`owner`, `slaOnly`, `site`) are round-tripped in stored
  * filters and saved views for compatibility; no UI control currently applies them.
  */
+export const DEFAULT_PAGE_LIMIT = 50;
+
 export function jobQueryFor(filters: Filters, maxLimit: number): JobQueryParams {
   return {
     scope: filters.scope,
@@ -24,7 +26,7 @@ export function jobQueryFor(filters: Filters, maxLimit: number): JobQueryParams 
     from: filters.from || undefined,
     to: filters.to || undefined,
     range: filters.from ? undefined : filters.range,
-    limit: filters.pageSize > 0 ? Math.min(filters.pageSize, maxLimit) : maxLimit,
+    limit: Math.min(DEFAULT_PAGE_LIMIT, maxLimit),
     sort: filters.sort,
     order: filters.order,
     group: filters.group === 'fingerprint' ? 'fingerprint' : undefined,

@@ -549,6 +549,11 @@ function NewJobsPill({ count, onJump }: Readonly<{ count: number; onJump: () => 
   );
 }
 
+interface PendingRedrive {
+  record: QuarantineRecord;
+  requestId: string;
+}
+
 function JobsActionDialogs({
   meta,
   pendingRedrive,
@@ -571,7 +576,7 @@ function JobsActionDialogs({
   onConfirmExport,
 }: Readonly<{
   meta: Meta;
-  pendingRedrive: QuarantineRecord | null;
+  pendingRedrive: PendingRedrive | null;
   reason: string;
   onReason: (reason: string) => void;
   redriveBusy: boolean;
@@ -594,7 +599,7 @@ function JobsActionDialogs({
     <>
       <ConfirmDialog
         open={Boolean(pendingRedrive)}
-        title={pendingRedrive ? `Redrive ${pendingRedrive.topicLabel || pendingRedrive.topic}` : ''}
+        title={pendingRedrive ? `Redrive ${pendingRedrive.record.topicLabel || pendingRedrive.record.topic}` : ''}
         description="A new job is created from the stored payload. This repeats the work that failed, and is audited."
         confirmLabel="Redrive"
         reason={reason}
@@ -686,7 +691,7 @@ export const JobsPage = memo(function JobsPage({
   onStatus: (status: { lastUpdated?: string; busy: number; refreshing: boolean }) => void;
   notify: (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }>) {
-  const [pendingRedrive, setPendingRedrive] = useState<QuarantineRecord | null>(null);
+  const [pendingRedrive, setPendingRedrive] = useState<PendingRedrive | null>(null);
   /** #2: the over-cap export warning, shown before a truncated download. */
   const [exportWarn, setExportWarn] = useState(false);
   /** M9: the reset that forced the banner, dismissed by its timestamp. */
@@ -1182,7 +1187,9 @@ export const JobsPage = memo(function JobsPage({
       onCancelRedrive={() => setPendingRedrive(null)}
       onConfirmRedrive={() => {
         if (!pendingRedrive) return;
-        redriveAction.mutate({ id: pendingRedrive.id, reason }, {
+        redriveAction.mutate(
+          { id: pendingRedrive.record.id, reason, requestId: pendingRedrive.requestId },
+          {
           onSuccess: (result) => {
             notify(result.jobId ? 'success' : 'error', result.message);
             setPendingRedrive(null);
@@ -1391,7 +1398,7 @@ export const JobsPage = memo(function JobsPage({
             onRefresh={() => void parkedQuery.refetch()}
             onRedrive={(record) => {
               setReason('');
-              setPendingRedrive(record);
+              setPendingRedrive({ record, requestId: newRequestId() });
             }}
           />
         )}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 2026-12-25
+
+- **Per-dialog `requestId` for Parked Redrive** — opening the Parked failures **Redrive** dialog now mints a per-dialog `requestId` and sends it with `POST …/api/quarantine`, preventing duplicate redrive jobs on double-click or retry (`#123`).
+- **Fixed 50-row Jobs page size without reducing scan window** — `jobQueryFor` now requests `min(50, maxLimit)` rows per page (`DEFAULT_PAGE_LIMIT = 50`) while `JobQueryServiceImpl` keeps `perQuery = queryCeiling` (`maxQueryLimit` for lists, `maxExportRows` for exports), fixing the false 250-job truncation banner when displaying 50 rows per page (`#174`).
+- **Job detail explains why actions are unavailable** — when all actions are blocked by a single cause (such as `OOTB_PROTECTED`, `READ_ONLY`, `TOPIC_NOT_PERMITTED`, or `ROLE_TOO_LOW`), both the popup and full page now name that cause in the pill with a remediation tooltip instead of only saying `No actions available for this job`.
+
 ### 2026-12-23
 
 - **Malformed topicMappings reported by readiness** — `JobManagerSettings.activate` now validates `topicMappings` with the `topic` / `topic|Label` rules, keeps valid entries working, logs a WARN naming each raw malformed entry and records it for a dedicated readiness `topicMappings` WARN row carrying the `topic|Label` fix hint (empty lists stay SKIP/PASS; hidden topics remain excluded) (`#114`).

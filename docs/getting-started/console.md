@@ -156,8 +156,9 @@ behavior; dialog focus returns to the control that opened it.
   carry `X-Jobs-Returned` / `X-Jobs-Available` and `X-Jobs-Truncated` (`true` when the Sling scan
   window was capped or the export hit the row cap). See
   [Operations](../operations/operations.md#performance) and the [HTTP API](../reference/api.md).
-- **Paging:** the footer shows the loaded range and **Previous** / **Next** to page through results.
-  A refused or expired cursor shows a banner and resets the list to page one rather than mixing pages.
+- **Paging:** the footer shows the loaded range (50 jobs per page) and **Previous** / **Next** to
+  page through results. A refused or expired cursor shows a banner and resets the list to page one
+  rather than mixing pages.
 - **Views:** the topbar **Views** menu applies the built-in presets **Needs triage** (failed jobs,
   last 7 days, newest first), **Running now** (active and queued, last 6 hours) and **Today's
   failures** (last 24 hours), plus shared team views stored in `/conf/aem-job-manager/views`. Every
@@ -223,8 +224,11 @@ action inline: a **FAILED** job leads with **Retry**, a live job leads with **St
 verbs follow, **Trigger new job with same params** opens the Trigger form (which enforces write and
   role gates), and **Remove** stays last. The job's status pill, raw-state chip and copy-id control sit on the left of that same
 line, opposite the write operations on the right, in both the popup and full page. Refused verbs are
-not rendered. A job with no available actions says **Read-only mode — actions unavailable** or
-**No actions available for this job**; it never renders a dead button.
+not rendered. A job with no available actions names the shared cause directly (for example **Protected topic —
+actions unavailable**, **Read-only mode — actions unavailable**, **Outside your topic scope —
+actions unavailable**, or **Role too low — actions unavailable**) with a hover tooltip explaining
+what to change; when reasons differ it shows **No actions available for this job** with a per-action
+summary tooltip. It never renders a dead button.
 
 <figure class="ajm-demo">
   <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-stop-requeue-poster.webp" aria-label="Stop and requeue demo: stop an active Payments Import job from its row with a reason, show the row and counts change to STOPPED, then open a failed Payments Import job, requeue it with a reason in the confirmation dialog, and click the Requeued as job-0014-import lineage link to open the new job detail">
@@ -338,13 +342,12 @@ administrator-only); the list shows up to 200 records with topic, short job id, 
 time and a result snippet, with **Refresh**.
 
 - **Redrive:** when the caller can requeue and writes are enabled, a record without a prior redrive
-  shows **Redrive**. Confirming sends `POST …/api/quarantine` with the record `id` and `reason`; the
-  action is audited `REDRIVE` with `INTENT` then `REDRIVEN` on success (`ERROR` if creation fails),
-  creates a new job from the stored properties with `ajm:requeuedFrom` lineage (and
-  `ajm:redriveRequestId` / `ajm:redriveQuarantineId` when a `requestId` is supplied), and marks the
-  record as redriven. The console does not send a `requestId`, so repeated Redrive confirmations
-  create a new job each time; supplying `requestId` is an API-level idempotency option that recovers
-  the job already created rather than creating a duplicate.
+  shows **Redrive**. Confirming sends `POST …/api/quarantine` with the record `id`, `reason`, and a
+  per-dialog `requestId` (so a double-click or retry recovers the job already created rather than
+  creating a duplicate); the action is audited `REDRIVE` with `INTENT` then `REDRIVEN` on success
+  (`ERROR` if creation fails), creates a new job from the stored properties with `ajm:requeuedFrom`
+  lineage (and `ajm:redriveRequestId` / `ajm:redriveQuarantineId`), and marks the record as
+  redriven.
 - **Refusals:** a record with redacted or omitted properties (`propertiesOmitted` or a property
   containing `[REDACTED]`) answers `outcome: "REFUSED"`, is audited only as `REFUSED` without an
   `INTENT` row, and never creates a job; the console shows the refusal message. Redrive requires an

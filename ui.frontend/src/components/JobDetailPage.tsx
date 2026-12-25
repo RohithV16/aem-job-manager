@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Copy, Download, Pin, PinOff, Play, RefreshCcw } from 'lucide-react';
-import type { Capabilities, Job, JobActionName, Phase } from '../api/types';
+import type { ActionReason, Capabilities, Job, JobActionName, Phase } from '../api/types';
 import { formatDate, formatDateZoned, jobDuration, relativeTime, shortId, stateLabel } from '../lib/format';
 import { JOB_LIST_TITLE, jobDocumentTitle } from '../lib/route';
 import {
@@ -9,6 +9,7 @@ import {
   JOB_ACTIONS,
   canAct,
   reasonFor,
+  reasonLabel,
 } from '../lib/actions';
 import { StatusPill } from './StatusPill';
 import { ProgressBar } from './ProgressBar';
@@ -59,14 +60,54 @@ function orderedActions(available: Action[], primary?: Action): Action[] {
   return [...ordered, ...available.filter((next) => next === 'REMOVE')];
 }
 
+interface UnavailableNotice {
+  text: string;
+  title?: string;
+}
+
+const SINGLE_REASON_NOTICE: Partial<Record<ActionReason, UnavailableNotice>> = {
+  READ_ONLY: {
+    text: 'Read-only mode — actions unavailable',
+    title: 'Enable writes or turn off readOnlyMode in JobManagerConfig to act on jobs.',
+  },
+  OOTB_PROTECTED: {
+    text: 'Protected topic — actions unavailable',
+    title: 'This topic is not in topicPrefixes or topicMappings. Add its prefix to topicPrefixes or enable allowOotbOperations in JobManagerConfig.',
+  },
+  TOPIC_NOT_PERMITTED: {
+    text: 'Outside your topic scope — actions unavailable',
+    title: 'Your groups are not scoped to this topic prefix in topicOperatorGroups.',
+  },
+  ROLE_TOO_LOW: {
+    text: 'Role too low — actions unavailable',
+    title: 'Requires an operator or administrator group.',
+  },
+};
+
 /**
- * Why the action bar has no verbs. In read-only mode every verb is refused for the same reason, so
- * state it where the buttons would have been rather than rendering an empty bar.
+ * Why the action bar has no verbs. When every blocked verb shares one cause (read-only mode,
+ * protected topic, topic scope, role), name that cause directly in both the popup and full page.
  */
-function noticeText(readOnlyOnly: boolean): string {
-  return readOnlyOnly
-    ? 'Read-only mode — actions unavailable'
-    : 'No actions available for this job';
+function unavailableNotice(
+  job: Job | undefined,
+  blocked: Action[],
+  capabilities: Capabilities,
+): UnavailableNotice {
+  if (!job || blocked.length === 0) {
+    return { text: 'No actions available for this job' };
+  }
+  const reasons = blocked.map((action) => reasonFor(job, action, capabilities));
+  const unique = new Set(reasons.filter((r): r is ActionReason => Boolean(r)));
+  if (unique.size === 1) {
+    const [only] = unique;
+    const preset = SINGLE_REASON_NOTICE[only];
+    if (preset) return preset;
+    return { text: `${reasonLabel(only)} — actions unavailable` };
+  }
+  const summary = blocked
+    .map((action, index) => `${ACTION_LABEL[action]}: ${reasonLabel(reasons[index])}`)
+    .join('; ');
+  return { text: 'No actions available for this job', title: summary || undefined };
 }
 
 function missingMessage(jobId: string | undefined, error: string | undefined): string {
@@ -264,6 +305,7 @@ function JobActionBar({
   actions,
   hasActions,
   readOnlyOnly,
+  notice,
   primary,
   onBack,
   onTogglePin,
@@ -279,6 +321,7 @@ function JobActionBar({
   actions: Action[];
   hasActions: boolean;
   readOnlyOnly: boolean;
+  notice: UnavailableNotice;
   primary: Action | undefined;
   onBack: () => void;
   onTogglePin?: (job: Job) => void;
@@ -305,8 +348,9 @@ function JobActionBar({
           <span
             className="ajm-readonly ajm-jobdetail__notice"
             data-actions-unavailable={readOnlyOnly ? 'read-only' : 'blocked'}
+            title={notice.title}
           >
-            {noticeText(readOnlyOnly)}
+            {notice.text}
           </span>
         ) : null}
         <JobPinButton job={job} pinned={pinned} onTogglePin={onTogglePin} />
@@ -758,6 +802,7 @@ export function JobDetailPage({
   const readOnlyOnly = job
     ? blocked.length > 0 && blocked.every((next) => reasonFor(job, next, capabilities) === 'READ_ONLY')
     : false;
+  const notice = unavailableNotice(job, blocked, capabilities);
 
   const copy = async (value: string, what: string) => {
     const ok = await copyText(value);
@@ -789,6 +834,7 @@ export function JobDetailPage({
         actions={actions}
         hasActions={actions.length > 0}
         readOnlyOnly={readOnlyOnly}
+        notice={notice}
         primary={primary}
         onBack={onBack}
         onTogglePin={onTogglePin}
