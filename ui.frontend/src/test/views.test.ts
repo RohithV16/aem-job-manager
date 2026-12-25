@@ -203,7 +203,7 @@ describe('shared view round trip', () => {
     expect(params.get('group')).toBe('fingerprint');
     expect(params.get('sort')).toBe('duration');
     expect(params.get('order')).toBe('asc');
-    expect(params.get('limit')).toBe('200');
+    expect(params.get('limit')).toBe('50');
   });
 
   it('drops a value the server cannot interpret rather than keeping a dead field', () => {
