@@ -46,7 +46,7 @@ Or from a clone: `./scripts/install-job-manager-package.sh`.
 
 The script installs the latest GitHub Release `aem-job-manager.all-<version>.zip` on
 `http://localhost:4502` (`admin:admin`), confirms Package Manager reports the version as installed,
-and removes older versions. Pass `-v 1.1.3` / `-v v1.1.3` to pick a release, `-p 4502` / `--host`
+and removes older versions. Pass `-v 1.1.4` / `-v v1.1.4` to pick a release, `-p 4502` / `--host`
 for another instance, or `-f` to reinstall. Requires `bash`, `curl` and `python3`.
 
 ### Manual install (any author instance)

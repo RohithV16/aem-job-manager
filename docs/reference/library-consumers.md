@@ -188,7 +188,7 @@ the SCR-registered services and their collaborators. Build-time details (`-noext
 | Runtime | AEM as a Cloud Service, or AEM SDK `2026.10+` (local/verification target) | Author tier; the console is an author-side tool. The `aem-sdk-api` 2026.3 artifact is the compile dependency, kept older so bnd package ranges resolve on newer runtimes |
 | Java | Build toolchain 21+ (25 accepted), bytecode 21 by default | `maven.compiler.release` is 21; `-Pjava25` emits Java 25 bytecode |
 | OSGi | `Bundle-ManifestVersion: 2`; imports `org.osgi.framework` `[1.10,2)` and requires DS 1.5 (OSGi R8-era) | Installed by the `all` package, not by Maven |
-| Maven Central | `1.x` published | `core`, `all` and the parent POM; `1.1.1` is the latest Maven Central release and `1.1.3` is the current tagged release — Maven Central can lag GitHub Releases; see [release.md](../contributing/release.md) |
+| Maven Central | `1.x` published | `core`, `all` and the parent POM; `1.1.1` is the latest Maven Central release and `1.1.4` is the current tagged release — Maven Central can lag GitHub Releases; see [release.md](../contributing/release.md) |
 
 ## Rules for a consumer
 

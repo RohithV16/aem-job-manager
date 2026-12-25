@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## 1.1.4 — 2026-12-25
 ### 2026-12-25
 
 - **Per-dialog `requestId` for Parked Redrive** — opening the Parked failures **Redrive** dialog now mints a per-dialog `requestId` and sends it with `POST …/api/quarantine`, preventing duplicate redrive jobs on double-click or retry (`#123`).
