@@ -212,8 +212,10 @@ public class JobManagerSettings {
 
     /**
      * An upgrade must not change behaviour silently. When the PID is missing one of the two
-     * keys whose carried-over default changes what the console lists or can operate, say so once
-     * at activation (the readiness doctor carries the same WARN row with the key name).
+     * upgrade-sensitive keys, say so once at activation: an absent {@code topicPrefixes} changes
+     * what {@code scope=custom} lists, while an absent {@code allowOotbOperations} leaves platform
+     * operations disabled by the annotation default (the readiness doctor carries the same WARN row
+     * with the key name).
      */
     private void warnOnMissingUpgradeKeys() {
         if (topicPrefixesAbsent) {
@@ -224,7 +226,7 @@ public class JobManagerSettings {
         }
         if (ootbOperationsAbsent) {
             LOG.info("AEM Job Manager: 'allowOotbOperations' is not set; operations on platform topics "
-                    + "remain disabled (the historical default).");
+                    + "stay disabled unless explicitly enabled (default false).");
         }
     }
 
@@ -234,7 +236,8 @@ public class JobManagerSettings {
 
     /**
      * Structural cron validation: Quartz/Sling cron takes 6 or 7 whitespace-separated fields.
-     * Invalid expressions fail closed in the scheduler (no digest) and readiness reports FAIL.
+     * Null/blank and invalid expressions fail closed in the scheduler (nothing is scheduled) and
+     * readiness reports FAIL.
      */
     public static boolean validCron(String value) {
         if (value == null) {
@@ -598,7 +601,7 @@ public class JobManagerSettings {
     public List<java.util.regex.Pattern> redactPropertyPatterns() { return redactPropertyPatterns.get(); }
     /** True when the PID did not set {@code topicPrefixes}; empty then means "no custom topics". */
     public boolean topicPrefixesAbsent() { return topicPrefixesAbsent; }
-    /** True when the PID did not set {@code allowOotbOperations}; the historical default stays. */
+    /** True when the PID did not set {@code allowOotbOperations}; the annotation default false applies. */
     public boolean ootbOperationsAbsent() { return ootbOperationsAbsent; }
     public String environmentLabel() { return environmentLabel; }
     public String topologyOverride() { return topologyOverride; }

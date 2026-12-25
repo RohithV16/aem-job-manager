@@ -228,9 +228,9 @@ project for membership. Do not ship user membership in this package.
 ## Ownership profiles
 
 Rules under `/conf/aem-job-manager/ownership/<site>` annotate jobs with `site`, `owner` and
-`slaBreached`; the registry never grants or denies an action. Specificity scores wildcard patterns
-as `literalLength * 2 + 1` and exact patterns as `literalLength * 2` (so `com/acme/foo*` beats
-`com/acme/foo` of the same literal length), breaking ties by `site|pattern`. See
+`slaBreached`; the registry never grants or denies an action. Specificity scores exact patterns as
+`literalLength * 2 + 1` and wildcard patterns as `literalLength * 2` (so `com/acme/foo` beats
+`com/acme/foo*` of the same literal length), breaking ties by `site|pattern`. See
 [operations.md](../operations/operations.md#ownership-profiles).
 
 ## Threat model notes

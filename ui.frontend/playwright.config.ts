@@ -10,13 +10,15 @@ import { defineConfig, devices } from '@playwright/test';
  *   webkit   the `normal` specs on WebKit; needs the WebKit browser installed.
  *   firefox  the `normal` specs on Firefox; needs the Firefox browser installed.
  *
- *   npm run e2e        # everything: mock + normal + api + visual + webkit
+ *   npm run e2e        # everything: mock + normal + api + visual + webkit + firefox
  *   npm run e2e:mock   # hermetic subset only, no AEM needed (what CI runs)
  *   npm run e2e:update # rewrite visual baselines (mock + live; review the PNG diff)
  *
  * One project at a time: `npx playwright test --project=normal` (or `--grep @smoke` / `@a11y`).
  * The live projects need a running local SDK with the `all` package installed
- * (`mvn -PautoInstallSinglePackage`); never copy a baseline PNG across platforms (`-darwin`/`-linux`).
+ * (`./scripts/deploy-local.sh`); never copy a baseline PNG across platforms (`-darwin`/`-linux`).
+ * The `mock` project sets `fullyParallel: true` (each test has its own fixture/server state), while
+ * the shared config still caps `workers` at 1 and live projects keep one context at a time against AEM.
  */
 const MOCK_BASE_URL = 'http://localhost:5173';
 const baseURL = process.env.AJM_E2E_BASE_URL ?? 'http://localhost:4502';

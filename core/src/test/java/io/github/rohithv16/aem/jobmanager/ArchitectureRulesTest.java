@@ -185,7 +185,9 @@ class ArchitectureRulesTest {
     void repository_access_stays_in_the_service_tier() {
         List<String> offences = new ArrayList<>();
         for (SourceFile file : sourceFiles()) {
-            String layer = layer(file.relative());
+            // model is outside LAYERS (its dependencies are free), so read the package segment
+            // directly instead of going through layer(), which would skip every model file.
+            String layer = topLevelPackage(file.relative());
             if (!"model".equals(layer) && !"config".equals(layer) && !"util".equals(layer)) {
                 continue;
             }
@@ -235,7 +237,7 @@ class ArchitectureRulesTest {
                 + " from the allowlist so the budget shrinks: " + stale);
     }
 
-    private static String layer(String relative) {
+    private static String topLevelPackage(String relative) {
         String prefix = ROOT + "/";
         if (!relative.startsWith(prefix)) {
             return null;
@@ -245,8 +247,12 @@ class ArchitectureRulesTest {
         if (slash < 0) {
             return null;
         }
-        String first = rest.substring(0, slash);
-        return LAYERS.contains(first) ? first : null;
+        return rest.substring(0, slash);
+    }
+
+    private static String layer(String relative) {
+        String first = topLevelPackage(relative);
+        return first != null && LAYERS.contains(first) ? first : null;
     }
 
     private record SourceFile(Path path, String relative, String text, List<String> imports,

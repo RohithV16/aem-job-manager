@@ -50,9 +50,10 @@ channels.
 
 What a new release run does, in order (and why in that order):
 
-1. **Gate** — fail-fast `Require a publish target` check (fails immediately if neither
-   `github_release` nor `maven_central` is checked), then frontend dependency install/audit,
-   typecheck and coverage; backend Maven `verify` (on `main`, or on the supplied `release_tag`).
+1. **Gate** — fail-fast target checks (fails immediately if neither `github_release` nor
+   `maven_central` is checked, or if `release_tag` is combined with `github_release` alone),
+   then frontend dependency install/audit, typecheck and coverage; backend Maven `verify` (on
+   `main`, or on the supplied `release_tag`).
 2. **Identify** — `release.yml` skips `*-beta.*`/`*-SNAPSHOT` tags, calls
    `scripts/next-version.py release <last-stable-tag> <pom> <bump>` to compute the version, and
    refuses a tag that already exists before versioning or publishing; with `release_tag` it
@@ -168,8 +169,8 @@ Five workflows:
   optional `release_tag` and the `github_release` / `maven_central` target checkboxes; gates,
   versions, builds, tags and publishes the selected channels, then moves `main` to the next
   `-SNAPSHOT`. A `release_tag` rebuild checks out that tag, skips versioning/tagging, the GitHub
-  Release and the next-snapshot step, and can only publish to Maven Central when `maven_central` is
-  selected.
+  Release and the next-snapshot step, and can only publish to Maven Central: it requires
+  `maven_central` and fails fast before the gate when combined with `github_release` alone.
 - **`.github/workflows/beta.yml`** — manual beta prerelease from a branch (`vX.Y.Z-beta.N` tag and
   GitHub prerelease; no Maven Central).
 - **`.github/workflows/e2e-mock.yml`** — the hermetic Playwright gate. Runs the `mock` project
@@ -216,7 +217,7 @@ broken verify cannot publish and a broken publish does not hide a green build:
 
 | Stage | Proves | Does not prove |
 | --- | --- | --- |
-| `build` | The reactor compiles offline (`mvn -o clean package`) and runs the Java tests, JaCoCo ratchet and frontend test/coverage bindings (note the analyzer-warning grep in `build.log` is currently a no-op because `aemanalyser` runs in `verify`) | That the `aemanalyser` or frontend dependency audit ran — both are bound to Maven `verify`, which CI and the release workflow run |
+| `build` | The reactor compiles offline (`mvn -o clean verify`) and runs the Java tests, JaCoCo ratchet, frontend dependency audit/test/coverage bindings and `aemanalyser` `project-analyse`; the stage fails when the analyzer reports warnings | That the release manifest exists or a consumer can install the artifacts — `publish` writes the manifest |
 | `verify` | The SPA type-checks, Vitest coverage meets `vitest.config.ts`, `scripts/quarantine-list.sh` lists the quarantined tests (it always exits 0, so this is a listing, not a gate), the DTO fixture exists | That the Java suites ran — `build` does that |
 | `publish` | Artifacts, checksums and an unsigned SHA-256 manifest are written to `target/release-gate/publish/`; a `-SNAPSHOT` is refused when `AJM_PUBLISH=1`, and it uploads through the release profile | That a consumer can install them |
 
@@ -242,25 +243,22 @@ ratchet, `ArchitectureRulesTest`, the DTO contract, FileVault/HTL validation, th
 `all`, the SPA typecheck and Vitest coverage, and the hermetic Playwright suite. This section states
 what those gates claim and what they do not.
 
-Limits worth stating in a release note:
+Limits worth stating in a release note (details live in the linked guides):
 
-- **The audit trail is append-only, not tamper-proof.** A principal who can write
-  `/var/aem-job-manager/audit` can edit a row in place; forwarding the NDJSON `logger` sink to an
-  off-instance log store is what makes an edit detectable.
-- **Notifications are one-way, on by default, and email-first.** Slack, Teams and email are outbound
-  only; there is no inbound chat command, and delivery never blocks or fails the write that
-  triggered it. Email is the default channel (set `relayEmailRecipients`); Slack and Teams are
-  opt-in by setting their webhook URL in OSGi.
-- **The publish tier is detected, not shipped.** No `config.publish` is packaged: the console is an
-  author tool. The tier probe and the `403 TIER_READ_ONLY` write gate are unit-tested (the
-  `topologyOverride` diagnostic field is hard-coded empty in production builds and mocked in tests),
-  but no publish instance runs in this build.
-- **Live Playwright flows, live axe scans and visual regression run outside the main CI gate** —
-  they need a running instance and a browser; the hermetic mock project runs separately in CI. A
-  green reactor does not prove the deployed UI rendered.
-- **Quarantine lives in its own tree** (`/var/aem-job-manager/quarantine/<fingerprint>/<jobId>`),
-  created and granted to the write service user by repoinit.
-- **Impersonation claims are trusted from headers.** `x-ims-impersonator` is only sound when the edge strips
-  client-supplied `x-ims-*` copies.
-- **The live dispatcher check is external.** The console cannot probe its own public URL; verify the
+- **Audit is append-only, not tamper-proof** — see
+  [audit-trail.md](../security/audit-trail.md#where-audit-records-are-stored) and
+  [access-control.md](../security/access-control.md#what-the-audit-record-proves).
+- **Notifications are outbound only**, with deferred delivery and fixed caps — see
+  [notifications.md](../operations/notifications.md#built-in-limits).
+- **The publish tier is detected, not shipped** — no `config.publish` is packaged; the console is an
+  author tool, and
+  [operations.md](../operations/operations.md#deployment-topology-and-the-publish-tier) describes
+  the probe and `403 TIER_READ_ONLY` gate.
+- **Live Playwright flows, live axe scans and visual regression run outside CI** — the hermetic mock
+  project runs separately; a green reactor does not prove the deployed UI rendered.
+- **Redaction and payload caps are display/export hygiene, not access control** — see
+  [property-redaction.md](../security/property-redaction.md#limits-worth-stating).
+- **Impersonation claims are trusted from headers** — see
+  [access-control.md](../security/access-control.md#impersonation).
+- **The live dispatcher check is external** — the console cannot probe its own public URL; verify the
   deny fragment from outside AEM as described in [docs/dispatcher/README.md](../dispatcher/README.md).

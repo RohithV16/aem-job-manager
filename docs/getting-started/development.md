@@ -144,9 +144,8 @@ The Maven `verify` lifecycle in CI is the gate. It covers compilation at the enf
 the Java test suite, the JaCoCo ratchet in `core/pom.xml`, `ArchitectureRulesTest` (6 rules: no
 `sling.servlet.paths` / `@SlingServletPaths`, every servlet/filter using
 `@SlingServletResourceTypes` / `@SlingServletFilter`, one HTTP verb per array entry in
-`methods`, legal slash-separated `JOB_TOPIC` values, `ResourceResolver` banned in `config` and
-`util` — `model` is intended too but currently skipped because it is not in `LAYERS` — and no new
-layer dependency), `DtoContractTest`, FileVault package validation, HTL validation with
+`methods`, legal slash-separated `JOB_TOPIC` values, `ResourceResolver` banned in `model`, `config`
+and `util`, and no new layer dependency), `DtoContractTest`, FileVault package validation, HTL validation with
 warnings as errors, the `aemanalyser` `project-analyse` run in `all`, and the frontend dependency
 audit, build, typecheck, Vitest coverage thresholds and contract test.
 
@@ -159,12 +158,12 @@ they came from and changes nothing. Details are in [CONTRIBUTING.md](../../CONTR
 [testing.md](../contributing/testing.md).
 
 `scripts/release-gate.sh` writes `target/release-gate/<stage>.log` plus
-`target/release-gate/status.json`: `build` runs offline `mvn -o -B -ntp clean package` (tests and
-the JaCoCo ratchet — note `aemanalyser` is bound to `verify`, so the warning grep in `stage_build`
-is currently a no-op), `verify` checks the SPA typecheck/coverage, quarantine list and DTO fixture,
-and `publish` builds the unsigned SHA-256 manifest and uploads only with `AJM_PUBLISH=1`. Each
-stage can run on its own and exits with its own status; `--stage all` runs them in order and stops
-at the first failure.
+`target/release-gate/status.json`: `build` runs offline `mvn -o -B -ntp clean verify` (compile,
+tests, JaCoCo ratchet, frontend bindings and the `aemanalyser` `project-analyse` run, failing when
+the analyzer reports warnings), `verify` checks the SPA typecheck/coverage, quarantine list and DTO
+fixture, and `publish` builds the unsigned SHA-256 manifest and uploads only with `AJM_PUBLISH=1`.
+Each stage can run on its own and exits with its own status; `--stage all` runs them in order and
+stops at the first failure.
 
 ## Adding an endpoint
 

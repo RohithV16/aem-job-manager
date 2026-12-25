@@ -29,12 +29,10 @@ for each change and all of them rely on the shared contracts in the
   [layer rules](./extending/reference.md#layer-rules-and-exported-packages).
 - **Keep service resolvers in the service tier.** Repository access uses the four subservice roles
   — `read`, `write`, `audit` and `retention` (default names `aem-job-manager-*`).
-  `ArchitectureRulesTest` currently enforces the `ResourceResolver` ban on the top-level `config`
-  and `util` packages (keep `model` resolver-free too — its check in
-  `repository_access_stays_in_the_service_tier` is currently skipped because `model` is not in
-  `LAYERS`); Sling models under `api/model` may use the request resolver, and `DiagnosticsModel`
-  opens the four service resolvers only for permission probes. Write resolver exceptions are under
-  the [resolver rules](./extending/reference.md#resolver-rules).
+  `ArchitectureRulesTest` enforces the `ResourceResolver` ban on the top-level `config`, `model`
+  and `util` packages; Sling models under `api/model` may use the request resolver, and
+  `DiagnosticsModel` opens the four service resolvers only for permission probes. Write resolver
+  exceptions are under the [resolver rules](./extending/reference.md#resolver-rules).
 - **Write the failure contract first.** New service methods state what `null`, `false` and exceptions
   mean, and degradation paths are covered by tests.
 - **Update the docs with the code.** Apply the affected `docs/` pages and add a `CHANGELOG.md`

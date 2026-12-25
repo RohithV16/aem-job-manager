@@ -10,6 +10,19 @@ Which test layer proves what, how each harness is wired, and which gate runs it.
 (`.github/workflows/sonarcloud.yml` and `e2e-mock.yml`) runs the gates; the same layers run inside
 the Maven and frontend builds locally.
 
+## Quick reference
+
+| Goal | Command |
+| --- | --- |
+| Full Maven reactor gate (compile, Java tests, JaCoCo ratchet, frontend build/typecheck/Vitest coverage, `aemanalyser`) | `mvn -B -ntp clean verify` |
+| Frontend typecheck and unit tests with coverage | `cd ui.frontend && npm run typecheck && npm run test:coverage` |
+| Hermetic Playwright mock suite (no AEM) | `cd ui.frontend && npm run e2e:mock` |
+| One live Playwright project (running local SDK) | `cd ui.frontend && npx playwright test --project=normal` |
+| Quarantined tests | `mvn -Pquarantine test` |
+| List quarantined tests | `./scripts/quarantine-list.sh` |
+| Three-stage release gate | `./scripts/release-gate.sh --stage all` |
+| Deploy current tree to local SDK | `./scripts/deploy-local.sh` |
+
 | Layer | Lives in | Proves |
 | --- | --- | --- |
 | Plain JUnit (Jupiter 6) | `core/src/test/java` | Pure logic: parsing, mapping, policy decisions, cursors, formatting |

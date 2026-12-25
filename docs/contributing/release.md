@@ -55,34 +55,30 @@ Releases are **manual only** — no push and no tag starts one. `.github/workflo
 `release_tag` (an existing stable tag such as `v1.0.1` to rebuild and publish), and two publish
 targets, `github_release` and `maven_central` (both unchecked by default; at least one must be
 selected or the workflow fails before building). For a new release, the version commit and tag are
-pushed to `main` either way. With `release_tag`, the run checks out that tag and skips the version bump, docs update,
-commit/tag, GitHub Release, docs-website refresh and next-snapshot steps; its only possible publish
-action is publishing on Maven Central when `maven_central` is selected (`github_release` is ignored
-in this mode — do not combine `release_tag` with only `github_release` selected, or the run will
-pass the gate and build, then publish nothing). Start a release from the repository's **Actions** tab;
-CI is the only supported release path.
+pushed to `main` either way. With `release_tag`, the run checks out that tag and skips the version
+bump, docs update, commit/tag, GitHub Release, docs-website refresh and next-snapshot steps; its only
+possible publish action is Maven Central, so a `release_tag` run requires `maven_central` and the
+workflow fails fast before the gate when only `github_release` is selected. Start a release from the
+repository's **Actions** tab; CI is the only supported release path.
 
 The detailed step-by-step workflow, including gating, build, checksums and docs updates, is in
 [Release workflow steps](./release-reference.md#release-workflow-steps).
 
 Nothing lands on `main`, a tag or GitHub before the version commit, so a failure earlier in the run
-leaves all three untouched. Maven Central publishing is automatic and immutable: the `release`
-profile sets `autoPublish=true` and `waitUntil=published`, so `mvn ... deploy` publishes the upload
-itself and fails unless Central reaches `PUBLISHED`. Because the deploy runs before the commit, tag
-and GitHub Release, a failure after a successful Central publication leaves that Central version
-published without the matching tag — fix forward. When `maven_central` is selected, the publish job
-first validates the token pair against the Portal and fails on missing or rejected credentials before
-the release build.
+leaves all three untouched. Maven Central publication is automatic and immutable (`autoPublish=true`,
+`waitUntil=published`), so a failure after a successful Central publish leaves that version published
+without the matching tag — fix forward. Credential preflight and the exact ordering are in
+[Release workflow steps](./release-reference.md#release-workflow-steps).
 
 GitHub Releases and Maven Central are independent channels and can be at different versions. A
 GitHub-only release advances the tag and GitHub Release while leaving Maven Central at the last
 published version; the Maven dependency snippets in `README.md`,
 `docs/reference/library-consumers.md`, `docs/getting-started/install.md` and
 `site/src/pages/index.astro` only advance when the run actually publishes to Maven Central
-(`maven_central` selected and the Central publish succeeds). To backfill an earlier tag on Central, dispatch
-`release` with that `release_tag` and `maven_central` selected (mode `existing`); that run does not
-rewrite the docs snippets or latest-Central notes, so update them separately if the backfilled
-version becomes the latest Central release.
+(`maven_central` selected and the Central publish succeeds). To backfill an earlier tag on Central,
+dispatch `release` with that `release_tag` and `maven_central` selected; that run does not rewrite
+the docs snippets or latest-Central notes, so update them separately if the backfilled version
+becomes the latest Central release. See [Coordinates](./release-reference.md#coordinates).
 
 ## Beta prereleases
 
@@ -98,13 +94,14 @@ never reads beta tags when computing the next version or release notes.
 
 ## Before you release
 
-- Run `scripts/release-gate.sh --stage all` locally if you want the three-stage summary (note that
-  local `--stage all` runs offline `clean package`, so it does not run `aemanalyser` or `npm audit`,
-  which CI runs in `verify`). See the
+- Run `scripts/release-gate.sh --stage all` locally if you want the three-stage summary (offline
+  `mvn -o clean verify` including `aemanalyser` and its warning check, then the SPA checks and DTO
+  fixture, then the manifest). See the
   [three-stage release gate](./release-reference.md#three-stage-release-gate).
 - Run the live UI gates (console flows, axe scans, API request specs and visual snapshots) against a
   running local instance; they are not part of Maven CI. See
-  [Release readiness limits](./release-reference.md#release-readiness-limits).
+  [Release readiness limits](./release-reference.md#release-readiness-limits) and the linked security
+  and notification limits.
 - Confirm the rollback drill below was run this quarter (refresh it with
   `scripts/rollback-drill.sh` and append the new run id); record the resulting version and artifact
   SHAs in the release note.

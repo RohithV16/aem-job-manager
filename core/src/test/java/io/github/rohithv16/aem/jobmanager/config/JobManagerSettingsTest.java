@@ -330,7 +330,7 @@ class JobManagerSettingsTest {
 
         assertTrue(settings.ootbOperationsAbsent());
         assertFalse(settings.allowOotbOperations(),
-                "the historical default stays: absence must not enable platform writes");
+                "the false default applies: absence must not enable platform writes");
         assertFalse(settings.topicPrefixesAbsent());
     }
 

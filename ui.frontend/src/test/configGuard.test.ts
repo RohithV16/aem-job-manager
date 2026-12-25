@@ -215,7 +215,7 @@ describe('repoinit ACLs', () => {
     ).toBeGreaterThan(0);
   });
 
-  it.each(['audit', 'requests', 'elevation'])(
+  it.each(['audit', 'requests', 'redrive-requests', 'elevation'])(
     'denies the read service user read+write on /var/aem-job-manager/%s',
     (segment) => {
       const path = `/var/aem-job-manager/${segment}`;
@@ -234,6 +234,14 @@ describe('repoinit ACLs', () => {
     },
   );
 
+  it('denies the read service user read on /var/aem-job-manager/notify', () => {
+    const denials = statementsFor('aem-job-manager-read', 'deny', '/var/aem-job-manager/notify');
+    expect(
+      denials.filter((statement) => statement.privileges.includes('jcr:read')).length,
+      'aem-job-manager-read must be denied jcr:read on /var/aem-job-manager/notify',
+    ).toBeGreaterThan(0);
+  });
+
   it('creates every path the code depends on', () => {
     const created = new Set<string>();
     for (const script of scripts) {
@@ -249,8 +257,10 @@ describe('repoinit ACLs', () => {
       '/var/aem-job-manager',
       '/var/aem-job-manager/audit',
       '/var/aem-job-manager/requests',
+      '/var/aem-job-manager/redrive-requests',
       '/var/aem-job-manager/elevation',
       '/var/aem-job-manager/quarantine',
+      '/var/aem-job-manager/notify',
       '/conf/aem-job-manager',
       '/conf/aem-job-manager/ownership',
       '/conf/aem-job-manager/views',

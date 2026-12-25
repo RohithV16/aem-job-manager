@@ -8,7 +8,11 @@ order: 7
 
 Pick the mechanism from the trigger: cluster-wide cron expressions and configuration-driven scheduled
 jobs use Sling JobManager scheduled jobs, and repository state changes use a
-`ResourceChangeListener`. Repository writes stay idempotent because there is no leader election.
+`ResourceChangeListener`. Repository writes stay idempotent because there is no leader election. The
+shipped schedulers do not use the raw `Scheduler`/`Runnable` API; keep repo-owned scheduled work on
+the Sling JobManager pattern.
+
+## Shipped scheduled work
 
 Shipped scheduled work is deliberately small: `AuditRetentionScheduler` + `AuditRetentionJobExecutor` (the
 nightly retention job on `auditRetentionCron`, default `0 30 3 * * ?`) and the opt-in `SuccessDigestScheduler` +
@@ -16,12 +20,14 @@ nightly retention job on `auditRetentionCron`, default `0 30 3 * * ?`) and the o
 shipped configuration creates zero successful-digest schedules. Do not add a metrics sampler or
 heartbeat task; queue health samples on demand.
 
-**Scheduled job through Sling JobManager** (`AuditRetentionScheduler` / `SuccessDigestScheduler`):
+## Scheduled jobs through Sling JobManager
 
-- A dedicated scheduler component (never `Runnable` in this Sling JobManager pattern) reacts to
-  `@Activate` (and `@Modified` when its schedule is configuration-driven), creating or replacing the
-  scheduled job with `jobManager.createJob(topic).schedule().cron(cron).add()`. Clear stale schedules
-  through `jobManager.getScheduledJobs(topic, ...)` before adding a replacement. On `@Deactivate`,
+### Lifecycle and scheduling
+
+- A dedicated scheduler component reacts to `@Activate` (and `@Modified` when its schedule is
+  configuration-driven), creating or replacing the scheduled job with
+  `jobManager.createJob(topic).schedule().cron(cron).add()`. Clear stale schedules through
+  `jobManager.getScheduledJobs(topic, ...)` before adding a replacement. On `@Deactivate`,
   `SuccessDigestScheduler` clears the schedule when the digest is disabled or its cron is invalid;
   `AuditRetentionScheduler` always leaves the cluster-wide schedule in place (it replaces or clears
   it on `@Activate`/`@Modified`).
@@ -31,6 +37,9 @@ heartbeat task; queue health samples on demand.
   default creates no schedule: only schedule when `relayEnabled` and `relayNotifySuccesses` are both
   on, the cron is non-blank, and it is a valid 6- or 7-field expression. When the digest is enabled,
   a blank or invalid expression fails closed and readiness reports `FAIL` on `relaySuccessCron`.
+
+### Execution and idempotency
+
 - A separate handler on the same topic runs one pass; it never schedules or reschedules itself.
   Both `AuditRetentionJobExecutor` and `SuccessDigestJobExecutor` implement `JobExecutor` and run
   one pass. Repo-owned topics are routed to the dedicated `AEM Job Manager` `ORDERED` queue by
@@ -39,25 +48,6 @@ heartbeat task; queue health samples on demand.
   `[A-Za-z0-9_-]` segments — enforced by `ArchitectureRulesTest.job_topics_are_legal_event_topics`.
   Quartz/Sling cron expressions require 6 or 7 fields with `?` in exactly one of day-of-month or
   day-of-week.
-
-If you need a periodic in-process task whose period comes from configuration, use `Scheduler`
-directly (`scheduler.schedule(this, scheduler.NOW(-1, PERIOD_SECONDS).name(JOB_NAME)
-.canRunConcurrently(false))`); that component must implement `Runnable`. Catch `RuntimeException`
-around each scheduling/unscheduling operation (or wrap activation) and log, and unschedule in
-`@Deactivate`.
-
-**Event-driven, when the trigger is repository state rather than a period**
-(`QuarantineJobChangeListener`): implement `ResourceChangeListener` and declare the
-`ResourceChangeListener.PATHS` (`resource.paths`) and `ResourceChangeListener.CHANGES`
-(`resource.change.types`) properties, e.g. `resource.paths=/var/eventing/jobs/cancelled` and
-`resource.change.types=ADDED`. Keep the observation callback to parsing and a bounded queue; do the
-repository work on a daemon worker started in `@Activate` and stopped in `@Deactivate`. If the
-listener can miss changes (bundle stopped, queue overflow, unresolved job, unexpected exception),
-run a one-shot reconciliation sweep at activation and on the missed event instead of adding a timer.
-Bound the sweep (the listener's is capped per failure state because `JobManager.findJobs` has no
-offset query) and check the `@Deactivate` cancellation flag between queue items and before the
-sweep/eviction.
-
 - Programmatic components: `@Activate` must never throw; catch `RuntimeException` around scheduling
   and unscheduling operations and log so a scheduler problem cannot take the bundle down.
   `AuditRetentionScheduler` keeps its cluster-wide schedule across `@Deactivate` so a rolling restart
@@ -76,6 +66,19 @@ sweep/eviction.
   `@ObjectClassDefinition`. The scheduler/consumer split keeps the logic constructible in a unit
   test without OSGi.
 
+## Change listeners
+
+When the trigger is repository state rather than a period (`QuarantineJobChangeListener`), implement
+`ResourceChangeListener` and declare the `ResourceChangeListener.PATHS` (`resource.paths`) and
+`ResourceChangeListener.CHANGES` (`resource.change.types`) properties, e.g.
+`resource.paths=/var/eventing/jobs/cancelled` and `resource.change.types=ADDED`. Keep the observation
+callback to parsing and a bounded queue; do the repository work on a daemon worker started in
+`@Activate` and stopped in `@Deactivate`. If the listener can miss changes (bundle stopped, queue
+overflow, unresolved job, unexpected exception), run a one-shot reconciliation sweep at activation
+and on the missed event instead of adding a timer. Bound the sweep (the listener's is capped per
+failure state because `JobManager.findJobs` has no offset query) and check the `@Deactivate`
+cancellation flag between queue items and before the sweep/eviction.
+
 ## Uninstall cleanup
 
 The audit-retention schedule survives deactivation, and the success-digest schedule survives while
@@ -86,6 +89,7 @@ remove them. That means uninstalling the package does not clear them:
 `/var/eventing/scheduled-jobs` with no `JobExecutor` left to consume them. On uninstall, after the
 package is removed, list and remove only those topics with `scripts/cleanup-scheduled-jobs.sh`
 (dry-run by default; `--delete` asks for confirmation, or `--delete --yes` for automation), or remove
-the matching nodes manually through CRX/DE after checking `event.job.topic`. Re-run the dry-run list to confirm both are absent. When adding a new persistent scheduled job
-topic, add it to both `target_topics` sets in `scripts/cleanup-scheduled-jobs.sh`. Never do this
-during a rolling restart, and leave the schedulers' deactivation behavior unchanged.
+the matching nodes manually through CRX/DE after checking `event.job.topic`. Re-run the dry-run list
+to confirm both are absent. When adding a new persistent scheduled job topic, add it to both
+`target_topics` sets in `scripts/cleanup-scheduled-jobs.sh`. Never do this during a rolling restart,
+and leave the schedulers' deactivation behavior unchanged.

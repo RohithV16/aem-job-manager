@@ -38,16 +38,13 @@ import java.util.UUID;
 /**
  * JCR-backed audit store under {@code /var/aem-job-manager/audit/yyyy/MM/dd}.
  *
- * <p>The store is append-only for request users; only the bundle service user can write. Day
- * buckets keep reads index-free and make retention a bounded recursive delete.</p>
+ * <p>Day buckets keep reads index-free and make retention a bounded recursive delete. Rows are
+ * plain unstructured nodes: one record, one commit.</p>
  *
- * <p><b>F7.1.</b> Appending a record uses the {@code audit} subservice, which is mapped
- * append-only (add child, node type management, set properties; no remove). Deleting an expired
- * bucket uses the {@code retention} subservice, so no code path that writes a record can also
- * delete one.</p>
-
- *
- * <p>Rows are plain unstructured nodes: one record, one commit.</p>
+ * <p><b>F7.1.</b> Request-path service users ({@code read}, {@code write}) have no write access to
+ * the store. Appending a record uses the {@code audit} subservice, which is mapped append-only
+ * (add child, node type management, set properties; no remove). Deleting an expired bucket uses
+ * the {@code retention} subservice, so no code path that writes a record can also delete one.</p>
  */
 @Component(service = AuditService.class, immediate = true)
 public class AuditServiceImpl implements AuditService {

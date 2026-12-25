@@ -349,31 +349,18 @@ regardless. Built-in presets keep the current scope and topics; saved views rest
 dimension they were saved with.
 
 A shared record stores `name`, `filters` (JSON string, max 4096 chars), `createdBy` and `savedAt`;
-`id` is a slug (`^[a-z0-9][a-z0-9-]{0,31}$`). The server validates that `filters` parses to a JSON
-object (`400 VIEW_FILTERS_INVALID` for malformed JSON, arrays, primitives or `null`, with no view
-written; missing or blank fields are `400 BAD_REQUEST`)
-and enforces case/whitespace-normalized name uniqueness across stored views against every id except
-the record being updated (`409 VIEW_NAME_CONFLICT` before writing; legacy duplicate records stay
-readable and same-id saves keeping their own name keep working). The console also keeps ids unique
-against built-ins and existing views, giving name collisions a numeric suffix; names are capped at 40
-and ids at 32. The **write** service user reads and writes the store (repoinit grants
+`id` is a slug (`^[a-z0-9][a-z0-9-]{0,31}$`). The console keeps ids unique against built-ins and
+existing views (name collisions get a numeric suffix) and caps names at 40 / ids at 32. The
+**write** service user reads and writes the store (repoinit grants
 `jcr:read,jcr:write,jcr:nodeTypeManagement` on that path only); the servlet exposes `GET` to any
 viewer.
 
 The endpoint is the `ApiResources.VIEWS` resource type
-(`aem-job-manager/components/api/views`) with `@SlingServletResourceTypes(extensions = "json")`, so the client calls
-`…/api/views.json` (a 404 on the bare path is expected). Full method/error contract:
-[api.md — Shared views](../reference/api.md). In short: `GET` any viewer; `POST` upsert and
-`DELETE` require the administrator role plus effective write mode (`403 ROLE_TOO_LOW` for
-operators/viewers, `403 READ_ONLY` in read-only mode), `400 VIEW_TOO_LARGE` above 4096 chars,
-`400 VIEW_FILTERS_INVALID` when `filters` is not a JSON object (malformed JSON, array, primitive or
-`null`; missing/blank fields are `400 BAD_REQUEST`), `409 VIEW_NAME_CONFLICT` when another stored id already uses the same normalized name
-(case-insensitive, whitespace collapsed; same-id updates and legacy duplicates keep working);
-audited `VIEW_SAVE` / `VIEW_DELETE` INTENT-first; ids that fail the slug rule on save are
-`400 VIEW_ID_INVALID`, bad names `400 VIEW_NAME_INVALID` (over 40 chars after normalization;
-blank fields are `400 BAD_REQUEST`), unwritable stores
-`503 VIEW_STORE_UNAVAILABLE`. An administrator may replace any view and the original `createdBy` is
-preserved.
+(`aem-job-manager/components/api/views`) with `@SlingServletResourceTypes(extensions = "json")`, so
+the client calls `…/api/views.json` (a 404 on the bare path is expected). Validation rules, HTTP
+statuses and error codes are defined once in [api.md — Shared views](../reference/api.md#apiviewsjson):
+`POST` upsert and `DELETE` require the administrator role plus effective write mode, and an
+administrator may replace any view while its original `createdBy` is preserved.
 
 If the endpoint fails, the console keeps the built-in views available and shows a toast; it does not
 block the jobs list or pretend shared views are empty, and a failed save is not queued. A shared view

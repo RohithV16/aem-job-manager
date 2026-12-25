@@ -14,10 +14,6 @@ name: release
 # Central at its last published version, and the Maven dependency snippets in the docs only
 # advance when the run actually publishes the release on Central.
 #
-# `release_tag` can rebuild an existing stable tag and publish its core JAR plus `all` package on
-# Maven Central; it requires `maven_central` and fails fast before the gate when combined with
-# `github_release` alone. Leave it empty to calculate a new release from `bump`.
-#
 # `bump` is relative to the last `v*` tag, not to the POM: `main` carries a `-SNAPSHOT` development
 # number that is never published by itself, so "patch" after v1.0.0 always means 1.0.1. The first
 # release has no tag to move and ships the POM's own base version (1.0.0).
@@ -39,11 +35,6 @@ on:
           - patch
           - minor
           - major
-      release_tag:
-        description: Optional existing stable tag (for example v1.0.1) to rebuild and publish; leave empty to create a new release
-        required: false
-        type: string
-        default: ""
       github_release:
         description: Publish the GitHub Release (all zip + core jar + SHA256SUMS)
         required: true
@@ -76,19 +67,10 @@ jobs:
           echo "::error::Select at least one publish target (github_release and/or maven_central)."
           exit 1
 
-      # A release_tag rebuild is Central-only: the GitHub Release step only runs for a newly
-      # versioned release, so combining an existing tag with github_release alone would pass the
-      # gate, build, and then publish nothing. Fail before the gate instead.
-      - name: Require Maven Central for a release_tag rebuild
-        if: ${{ inputs.release_tag != '' && inputs.github_release && !inputs.maven_central }}
-        run: |
-          echo "::error::A release_tag rebuild can only publish to Maven Central; select maven_central (GitHub Releases are created only for a new release)."
-          exit 1
-
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release_tag != '' && inputs.release_tag || 'main' }}
+          ref: main
           fetch-depth: 0
 
       - name: Set up JDK 25
@@ -137,86 +119,23 @@ jobs:
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release_tag != '' && inputs.release_tag || 'main' }}
+          ref: main
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      # One probe only: `/publisher/status` authenticates the token before it looks up the id, so a
-      # bad pair answers 401 and a valid pair 404 for this made-up id. `/publisher/upload` is not a
-      # credential probe — it requires a multipart bundle body and answers 500 to a body-less POST.
       - name: Validate Maven Central credentials
         if: env.CENTRAL_REQUESTED == 'true'
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [ -z "$MAVEN_CENTRAL_USERNAME" ] || [ -z "$MAVEN_CENTRAL_PASSWORD" ]; then
-            echo "::error::Both MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD are required."
-            exit 1
-          fi
-
-          AUTH="$(printf '%s:%s' "$MAVEN_CENTRAL_USERNAME" "$MAVEN_CENTRAL_PASSWORD" | base64 | tr -d '\n')"
-          HTTP_CODE="$(curl --silent --show-error \
-            --request POST \
-            --header "Authorization: Bearer ${AUTH}" \
-            --output /dev/null \
-            --write-out '%{http_code}' \
-            'https://central.sonatype.com/api/v1/publisher/status?id=00000000-0000-0000-0000-000000000000')"
-
-          case "$HTTP_CODE" in
-            401)
-              echo "::error::Maven Central rejected the repository token pair (401 Unauthorized). Generate a new pair together and replace both MAVEN_CENTRAL_* secrets."
-              exit 1
-              ;;
-            403)
-              echo "::error::Maven Central rejected the token with 403 Forbidden. Verify the account can publish under io.github.rohithv16."
-              exit 1
-              ;;
-            200|400|404)
-              echo "Maven Central credentials accepted (HTTP $HTTP_CODE on the credential diagnostic request)."
-              ;;
-            *)
-              echo "::error::Maven Central credential diagnostic returned unexpected HTTP $HTTP_CODE."
-              exit 1
-              ;;
-          esac
-          unset AUTH
+        run: ./scripts/validate-central-credentials.sh
 
       - name: Identify the release
         id: release
         env:
           BUMP: ${{ inputs.bump }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [ -n "$RELEASE_TAG" ]; then
-            case "$RELEASE_TAG" in
-              v[0-9]*.[0-9]*.[0-9]*) ;;
-              *) echo "::error::release_tag must be a stable tag such as v1.0.1"; exit 1 ;;
-            esac
-            if ! git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null; then
-              echo "::error::Tag $RELEASE_TAG does not exist"; exit 1
-            fi
-            case "$RELEASE_TAG" in *-*) echo "::error::Beta and snapshot tags are not supported"; exit 1 ;; esac
-
-            VERSION="${RELEASE_TAG#v}"
-            LAST_TAG=""
-            for tag in $(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname); do
-              case "$tag" in
-                *-beta.*|*-SNAPSHOT) continue ;;
-                "$RELEASE_TAG") break ;;
-                *) LAST_TAG="${tag#v}"; ;;
-              esac
-            done
-
-            echo "existing release tag: $RELEASE_TAG → v$VERSION"
-            echo "mode=existing" >> "$GITHUB_OUTPUT"
-            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-            echo "notes_start_tag=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           # Last *stable* tag only: beta tags (vX.Y.Z-beta.N from beta.yml) must never
           # feed stable versioning. Highest stable tag by version order; identical
           # result to `git describe --match 'v*'` while no beta tags exist.
@@ -235,7 +154,6 @@ jobs:
             exit 1
           fi
           echo "last tag: ${LAST_TAG:-<none>} · pom: $POM · bump: $BUMP → v$VERSION"
-          echo "mode=new" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           # Stable notes diff from the previous *stable* tag; a beta tag must never become the
           # starting point for the stable release's "What's Changed".
@@ -271,7 +189,6 @@ jobs:
           cache-dependency-path: ui.frontend/package-lock.json
 
       - name: Move the POMs to the release version
-        if: steps.release.outputs.mode == 'new'
         run: mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.2:set -DnewVersion=${{ steps.release.outputs.version }} -DgenerateBackupPoms=false
 
       - name: Import the signing key
@@ -304,140 +221,20 @@ jobs:
             mvn -B -ntp -DskipTests clean package
           fi
 
-      # A release whose zip does not actually contain the three deployable pieces is worse than no
-      # release, and it is the failure mode you cannot see from a green Maven build.
       - name: Verify the all package and write checksums
         env:
           VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          set -euo pipefail
-          ZIP="all/target/aem-job-manager.all-${VERSION}.zip"
-          test -f "$ZIP" || { echo "::error::No all package at $ZIP"; exit 1; }
-          unzip -l "$ZIP" > /tmp/all-list.txt
-          # Paths as the package actually builds them: the bundle lands in
-          # apps/aem-job-manager/install, the two content packages in the
-          # *-packages/application/install container.
-          for expected in \
-            'jcr_root/apps/aem-job-manager/install/' \
-            'jcr_root/apps/aem-job-manager-packages/application/install/' \
-            'META-INF/vault/filter.xml'; do
-            grep -q "$expected" /tmp/all-list.txt \
-              || { echo "::error::The all package is missing $expected"; exit 1; }
-          done
-          # All three deployables must be EMBEDDED, not merely referenced: a package that names an
-          # artifact without carrying it installs on the build machine and nowhere else.
-          for embedded in 'aem-job-manager\.core-[0-9][^/]*\.jar' \
-                          'aem-job-manager\.ui\.apps-[0-9][^/]*\.zip' \
-                          'aem-job-manager\.ui\.config-[0-9][^/]*\.zip'; do
-            grep -qE "$embedded" /tmp/all-list.txt \
-              || { echo "::error::Not embedded in the all package: $embedded"; exit 1; }
-          done
-          printf '%s\n' "--- contents ---"; sed -n '1,20p' /tmp/all-list.txt
-          # The core jar ships as a GitHub Release asset next to the all zip (and on Central
-          # via the reactor deploy). Copy the exact jar the zip embeds; sources/javadoc jars
-          # from the release profile are not attached.
-          JAR="core/target/aem-job-manager.core-${VERSION}.jar"
-          test -f "$JAR" || { echo "::error::No core jar at $JAR"; exit 1; }
-          cp "$JAR" "all/target/aem-job-manager.core-${VERSION}.jar"
-          ( cd all/target && sha256sum "aem-job-manager.all-${VERSION}.zip" "aem-job-manager.core-${VERSION}.jar" > SHA256SUMS && cat SHA256SUMS )
-          echo "Maven Central publish set includes core JAR: $JAR"
-          echo "Maven Central publish set includes all package: $ZIP"
+        run: ./scripts/verify-all-package.sh "$VERSION"
 
       # Keep the changelog and docs pointed at the release that just shipped. Maven Central can
       # lag GitHub Releases, so the Maven snippets and latest-Central notes only advance when this
-      # run actually published the release on Central (the deploy step waits until PUBLISHED).
+      # run actually published the release on Central (CENTRAL_ENABLED=true).
       - name: Point docs and homepage at the release tag
-        if: steps.release.outputs.mode == 'new'
         env:
           VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          set -euo pipefail
-          python3 - "$VERSION" <<'PY'
-          import datetime
-          import os
-          import re
-          import sys
-          from pathlib import Path
-          version = sys.argv[1].lstrip("v")
-          today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-          # Maven Central may lag GitHub Releases: only advance the Maven snippets and
-          # latest-Central notes when this run actually published the release on Central.
-          central_published = os.environ.get("CENTRAL_ENABLED") == "true"
-          if central_published:
-              central = re.compile(
-                  r"(<groupId>io\.github\.rohithv16</groupId>\s*<artifactId>aem-job-manager\.(?:all|core)</artifactId>\s*<version>)[^<]+(</version>)"
-              )
-              for name in ("README.md", "docs/reference/library-consumers.md",
-                           "docs/getting-started/install.md",
-                           "site/src/pages/index.astro"):
-                  path = Path(name)
-                  text = path.read_text()
-                  text, central_count = central.subn(rf"\g<1>{version}\g<2>", text)
-                  if central_count == 0:
-                      raise SystemExit(
-                          f"missing dependency snippet in {name} "
-                          f"(central={central_count})"
-                      )
-                  path.write_text(text)
-
-          # Cut the current release notes under the new version heading and leave a fresh
-          # Unreleased section for subsequent work.
-          changelog = Path("CHANGELOG.md")
-          text = changelog.read_text()
-          heading = f"## {version} — {today}"
-          if not re.search(r"^## Unreleased\s*$", text, flags=re.MULTILINE):
-              raise SystemExit("CHANGELOG.md has no ## Unreleased heading to cut")
-          text = re.sub(
-              r"^## Unreleased\s*$",
-              f"## Unreleased\n\n_No unreleased changes yet._\n\n{heading}",
-              text, count=1, flags=re.MULTILINE,
-          )
-          changelog.write_text(text)
-
-          # Keep the human-readable release pointers in the docs current. The tagged
-          # release always moves; the "latest Maven Central release" pointer only moves
-          # when Central was published by this run.
-          release_docs = re.compile(
-              r"`\d+\.\d+\.\d+` is (?:the current tagged release(?: \(\d{4}-\d{2}-\d{2}\))?|tagged)"
-          )
-          central_docs = re.compile(
-              r"`\d+\.\d+\.\d+` is the latest Maven Central release"
-          )
-          for name in ("docs/architecture/modules.md", "docs/reference/library-consumers.md"):
-              path = Path(name)
-              text = path.read_text()
-              replacement = (
-                  f"`{version}` is the current tagged release ({today})"
-                  if name.endswith("modules.md")
-                  else f"`{version}` is the current tagged release"
-              )
-              text, count = release_docs.subn(replacement, text)
-              if count == 0:
-                  raise SystemExit(f"missing current tagged release reference in {name}")
-              if central_published:
-                  text, count = central_docs.subn(
-                      f"`{version}` is the latest Maven Central release", text
-                  )
-                  if count == 0:
-                      raise SystemExit(
-                          f"missing latest Maven Central release reference in {name}"
-                      )
-              path.write_text(text)
-
-          readme = Path("README.md")
-          text = readme.read_text()
-          text, count = re.subn(
-              r"`-v \d+\.\d+\.\d+` / `-v v\d+\.\d+\.\d+`",
-              f"`-v {version}` / `-v v{version}`",
-              text,
-          )
-          if count == 0:
-              raise SystemExit("missing install-script version example in README.md")
-          readme.write_text(text)
-          PY
+        run: python3 scripts/update-release-docs.py "$VERSION"
 
       - name: Commit and tag the release
-        if: steps.release.outputs.mode == 'new'
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
@@ -453,7 +250,7 @@ jobs:
           git push origin "v${VERSION}"
 
       - name: Publish the GitHub release
-        if: ${{ inputs.github_release && steps.release.outputs.mode == 'new' }}
+        if: ${{ inputs.github_release }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.release.outputs.version }}
@@ -483,7 +280,6 @@ jobs:
       # A push made with the workflow token does not start push-triggered workflows such as
       # site.yml, so dispatch the Pages build explicitly after the release commit lands.
       - name: Refresh the docs website
-        if: steps.release.outputs.mode == 'new'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -491,7 +287,6 @@ jobs:
           gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
 
       - name: Begin the next development version
-        if: steps.release.outputs.mode == 'new'
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
