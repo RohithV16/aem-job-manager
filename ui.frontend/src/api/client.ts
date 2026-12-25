@@ -562,11 +562,16 @@ export async function fetchQuarantineRecord(id: string): Promise<QuarantineRecor
   return request<QuarantineRecord>(`/quarantine?id=${encodeURIComponent(id)}`);
 }
 
-export async function redrive(id: string, reason: string): Promise<RedriveResponse> {
+export async function redrive(
+  id: string,
+  reason: string,
+  requestId?: string,
+): Promise<RedriveResponse> {
   if (mockMode) {
     return (await import('./mock')).mockRedrive(id, reason);
   }
-  return request<RedriveResponse>('/quarantine', { method: 'POST', body: JSON.stringify({ id, reason }) });
+  const body = requestId ? { id, reason, requestId } : { id, reason };
+  return request<RedriveResponse>('/quarantine', { method: 'POST', body: JSON.stringify(body) });
 }
 
 export async function grantElevation(

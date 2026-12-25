@@ -505,6 +505,35 @@ describe('the actions the server allows', () => {
     expect(screen.getByText('No actions available for this job')).toBeInTheDocument();
   });
 
+  it('names a single shared block reason in the notice pill with a tooltip', () => {
+    const blockedReasons = {
+      STOP: 'OOTB_PROTECTED' as const,
+      RETRY: 'OOTB_PROTECTED' as const,
+      REQUEUE: 'OOTB_PROTECTED' as const,
+      REMOVE: 'OOTB_PROTECTED' as const,
+    };
+    const { unmount } = renderDetail({
+      job: job({ allowedActions: [], blockedReasons }),
+    });
+    const notice = screen.getByText('Protected topic — actions unavailable');
+    expect(notice).toBeInTheDocument();
+    expect(notice).toHaveAttribute('title', expect.stringContaining('topicPrefixes'));
+    unmount();
+
+    renderDetail({
+      job: job({
+        allowedActions: [],
+        blockedReasons: {
+          STOP: 'TOPIC_NOT_PERMITTED',
+          RETRY: 'TOPIC_NOT_PERMITTED',
+          REQUEUE: 'TOPIC_NOT_PERMITTED',
+          REMOVE: 'TOPIC_NOT_PERMITTED',
+        },
+      }),
+    });
+    expect(screen.getByText('Outside your topic scope — actions unavailable')).toBeInTheDocument();
+  });
+
   it('never renders a refused verb for any refusal reason', () => {
     const cases: ActionReason[] = [
       'TERMINAL', 'RETRIES_EXHAUSTED', 'OOTB_PROTECTED', 'ACTION_DISABLED', 'RERUN_NOT_ALLOWED',

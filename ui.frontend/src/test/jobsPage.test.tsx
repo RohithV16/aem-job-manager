@@ -655,7 +655,7 @@ describe('the parked segment', () => {
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'vendor fixed' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Redrive' }));
 
-    await waitFor(() => expect(redrive).toHaveBeenCalledWith('q-1', 'vendor fixed'));
+    await waitFor(() => expect(redrive).toHaveBeenCalledWith('q-1', 'vendor fixed', 'req-bulk'));
   });
 });
 

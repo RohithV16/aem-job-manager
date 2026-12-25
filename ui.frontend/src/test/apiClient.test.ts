@@ -286,6 +286,8 @@ describe('write requests', () => {
     const api = await loadClient();
     const writes: Array<[() => Promise<unknown>, string, string, unknown]> = [
       [() => api.redrive('q-1', 'replay'), '/quarantine', 'POST', { id: 'q-1', reason: 'replay' }],
+      [() => api.redrive('q-1', 'replay', 'req-123'), '/quarantine', 'POST',
+        { id: 'q-1', reason: 'replay', requestId: 'req-123' }],
       [() => api.grantElevation(30, 'incident', 'INC-1'), '/elevation', 'POST',
         { minutes: 30, reason: 'incident', ticket: 'INC-1' }],
       [() => api.revokeElevation(), '/elevation', 'DELETE', undefined],

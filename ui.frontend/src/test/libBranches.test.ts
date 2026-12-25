@@ -508,11 +508,13 @@ describe('cursor, triage, columns, url and query edges', () => {
     expect(jobQueryFor(filters, 100)).toMatchObject({ scope: 'ootb' });
   });
 
-  it('omits the request fields the filters do not set', () => {
-    const filters: Filters = { ...defaultFilters, scope: 'all', topics: [], q: '', group: '' };
+  it('omits the request fields the filters do not set and caps limit at 50', () => {
+    const filters: Filters = { ...defaultFilters, scope: 'all', topics: [], q: '', group: '', pageSize: 200 };
     const query = jobQueryFor(filters, 100);
     expect(query.q).toBeUndefined();
     expect(query.group).toBeUndefined();
     expect(query.topics).toEqual([]);
+    expect(query.limit).toBe(50);
+    expect(jobQueryFor(filters, 25).limit).toBe(25);
   });
 });

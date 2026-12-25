@@ -475,7 +475,8 @@ export function useQuarantine(enabled: boolean) {
 export function useRedrive() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, reason }: { id: string; reason: string }) => redrive(id, reason),
+    mutationFn: ({ id, reason, requestId }: { id: string; reason: string; requestId?: string }) =>
+      redrive(id, reason, requestId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['quarantine'] });
       void queryClient.invalidateQueries({ queryKey: ['jobs'] });
