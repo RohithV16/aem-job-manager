@@ -71,25 +71,19 @@ AEMaaCS and is never installed by uploading the `all` zip.
 ## Release
 
 `.github/workflows/release.yml` is a **manual** `workflow_dispatch` with a `bump` input (`patch`,
-`minor`, `major`) relative to the last stable `v*` tag, two publish targets, `github_release` and
-`maven_central` (at least one required), and an optional `release_tag` input to rebuild an existing
-stable tag and publish it to Maven Central when `maven_central` is selected. In `release_tag` mode
-the workflow skips versioning, docs updates, commit/tag, GitHub Release, site refresh and the
-next-snapshot step (`github_release` is ignored). For a new release it runs the frontend and Maven
-gates first, computes the next version, moves every POM with `versions:set`, builds (publishing on
-Maven Central and waiting until live when `maven_central` is selected; missing or rejected Central
-credentials fail the run before the build), verifies that all three deployables are **embedded** in
-the `all` zip (not merely referenced), writes `SHA256SUMS` over the `all` zip and the core jar, cuts
-the changelog and refreshes the current tagged-release references in the docs. When Maven Central was
-published it also rewrites the Maven Central `<version>` snippets in `README.md`,
-`docs/reference/library-consumers.md`, `docs/getting-started/install.md` and
-`site/src/pages/index.astro`, and updates the latest-Central notes in
-`docs/reference/library-consumers.md` and this file (a GitHub-only release leaves those snippets and
-notes at the last published Central version). It then commits and tags the release, attaches the
-`all` zip, core jar and `SHA256SUMS` to the GitHub Release when `github_release` is selected, then
-commits the next `-SNAPSHOT` version to `main`. A separate `.github/workflows/beta.yml` cuts branch
-prereleases (`vX.Y.Z-beta.N`) without touching `main` or Maven Central. See
-[release.md](../contributing/release.md).
+`minor`, `major`) relative to the last stable `v*` tag, the `github_release` / `maven_central`
+publish targets (at least one required), and an optional `release_tag` input to rebuild an existing
+stable tag. A `release_tag` run is Maven Central-only and fails fast before the gate if only
+`github_release` is selected. For a new release the workflow runs the frontend and Maven gates,
+versions the POMs, publishes the selected channels (Central publication waits until live and fails
+on missing or rejected credentials before the build), verifies the `all` zip embeddings and
+checksums, updates the changelog and docs, commits and tags, creates the GitHub Release when
+selected, and advances `main` to the next `-SNAPSHOT`. A separate `.github/workflows/beta.yml`
+cuts branch prereleases (`vX.Y.Z-beta.N`) without touching `main` or Maven Central.
+
+The full step-by-step workflow, channel independence, secrets and Maven Central setup are in
+[release.md](../contributing/release.md) and
+[release-reference.md](../contributing/release-reference.md).
 
 ## Publishing to Maven Central
 

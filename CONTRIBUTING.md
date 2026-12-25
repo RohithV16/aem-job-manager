@@ -42,8 +42,8 @@ journeys, axe, responsive and `@visual` specs) on every pull request and push to
 the live `normal`/`api`/`visual`/`webkit`/`firefox` specs need a local AEM SDK and remain outside
 CI.
 `scripts/release-gate.sh` is the stricter release script: `--stage build` runs offline
-`mvn -o -B -ntp clean package` (compile, Java tests and JaCoCo ratchet — note `aemanalyser` is bound
-to `verify`, so the warning grep in `stage_build` does not run), `--stage verify` runs frontend
+`mvn -o -B -ntp clean verify` (compile, Java tests, JaCoCo ratchet, frontend bindings and
+`aemanalyser`, failing when the analyzer reports warnings), `--stage verify` runs frontend
 typecheck/coverage, lists quarantined tests and checks that `dto-contract.json` exists, and
 `--stage publish` prepares checksums (uploading only when `AJM_PUBLISH=1`). It is a release tool,
 not a development loop.
@@ -170,7 +170,8 @@ entries; fill it in rather than deleting the sections.
 CI on a pull request runs `sonarcloud.yml` and `e2e-mock.yml` (see [What must pass](#what-must-pass)).
 `.github/workflows/release.yml` is manual (`workflow_dispatch` with `bump`, optional `release_tag`
 to rebuild/publish an existing stable tag, and the `github_release` / `maven_central` checkboxes;
-Central auto-publishes when selected and credentials exist);
+Central auto-publishes when selected and credentials exist, and a `release_tag` rebuild requires
+`maven_central` — the workflow fails fast before the gate if only `github_release` is selected);
 `.github/workflows/beta.yml` cuts branch prereleases. Do not add a second plain full-build workflow.
 
 ## Do not

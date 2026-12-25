@@ -22,8 +22,9 @@ import java.util.regex.Pattern;
  *   <li><b>number</b> — 1 to 9 digits, 1-based. It is the card's identity: two lines with the same
  *       number are one card and the later line wins, which is how a stage written twice reads as its
  *       latest state.</li>
- *   <li><b>separator</b> — optional; {@code :}, {@code -}, {@code –} or {@code —}, surrounded by
- *       optional spaces or tabs.</li>
+ *   <li><b>separator</b> — optional; {@code :}, {@code -}, {@code –} or {@code —}, with up to 8
+ *       spaces or tabs before and after it (so {@code Phase 5 : done} is accepted). More than 8
+ *       whitespace characters before the separator makes it part of the text instead.</li>
  *   <li><b>text</b> — everything after the separator, shown as the card's detail. May be empty.</li>
  * </ul>
  *
@@ -41,7 +42,8 @@ import java.util.regex.Pattern;
  * </pre>
  * <p>{@code JobExecutionContext.log(String, Object...)} is the only writer: lines written with a
  * logging framework (SLF4J) go to the instance log, not to the job, and never reach the console.
- * The method is part of the Sling Event 4.x API provided by AEM as a Cloud Service.</p>
+ * The method is part of the Sling Event API provided by AEM as a Cloud Service (the Sling Event
+ * bundle 4.x, {@code org.apache.sling.event.jobs.consumer} 1.2+).</p>
  *
  * <h2>Reading the cards</h2>
  * <p>The console orders cards by number, marks each one COMPLETED / IN_PROGRESS / PENDING / FAILED

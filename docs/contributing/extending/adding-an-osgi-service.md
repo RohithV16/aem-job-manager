@@ -52,9 +52,9 @@ public class QuarantineServiceImpl implements QuarantineService {
   `DeploymentProfileService.Topology` or `JobTriggerService.Template`) or plain values (`boolean`,
   `int`, `List<…>`). Never return a `Resource`, `Node`, `Session`, `ValueMap` or `ResourceResolver`:
   a resolver escaping the service tier is closed underneath its caller.
-  `ArchitectureRulesTest.repository_access_stays_in_the_service_tier()` currently enforces that
-  `config` and `util` never reference `ResourceResolver` (`model` is intended too, but is currently
-  skipped because `model` is not in `LAYERS`; `api.model` classes may use the request resolver).
+  `ArchitectureRulesTest.repository_access_stays_in_the_service_tier()` enforces that `config`,
+  `model` and `util` never reference `ResourceResolver`; `api.model` classes may use the request
+  resolver.
 - A resolver parameter on an interface method is a request hint, not the store's session. Follow
   `ReadinessService.report(ResourceResolver ignored)` (ignores it so every role sees the same doctor)
   and `DeploymentProfileService.topology(ResourceResolver resolver)` (uses it only for the per-caller

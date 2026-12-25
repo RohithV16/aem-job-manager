@@ -149,34 +149,10 @@ jobs:
       - name: Build the beta package
         run: mvn -B -ntp -DskipTests clean package
 
-      # Same integrity bar as the stable pipeline: the zip must actually embed the three
-      # deployables, not merely reference them.
       - name: Verify the all package and write checksums
         env:
           VERSION: ${{ steps.beta.outputs.version }}
-        run: |
-          set -euo pipefail
-          ZIP="all/target/aem-job-manager.all-${VERSION}.zip"
-          test -f "$ZIP" || { echo "::error::No all package at $ZIP"; exit 1; }
-          unzip -l "$ZIP" > /tmp/all-list.txt
-          for expected in \
-            'jcr_root/apps/aem-job-manager/install/' \
-            'jcr_root/apps/aem-job-manager-packages/application/install/' \
-            'META-INF/vault/filter.xml'; do
-            grep -q "$expected" /tmp/all-list.txt \
-              || { echo "::error::The all package is missing $expected"; exit 1; }
-          done
-          for embedded in 'aem-job-manager\.core-[0-9][^/]*\.jar' \
-                          'aem-job-manager\.ui\.apps-[0-9][^/]*\.zip' \
-                          'aem-job-manager\.ui\.config-[0-9][^/]*\.zip'; do
-            grep -qE "$embedded" /tmp/all-list.txt \
-              || { echo "::error::Not embedded in the all package: $embedded"; exit 1; }
-          done
-          printf '%s\n' "--- contents ---"; sed -n '1,20p' /tmp/all-list.txt
-          JAR="core/target/aem-job-manager.core-${VERSION}.jar"
-          test -f "$JAR" || { echo "::error::No core jar at $JAR"; exit 1; }
-          cp "$JAR" "all/target/aem-job-manager.core-${VERSION}.jar"
-          ( cd all/target && sha256sum "aem-job-manager.all-${VERSION}.zip" "aem-job-manager.core-${VERSION}.jar" > SHA256SUMS && cat SHA256SUMS )
+        run: ./scripts/verify-all-package.sh "$VERSION"
 
       # Tag only: the branch itself is never pushed to, so re-dispatching cuts beta.<n+1>
       # from the same HEAD. The tag marks the source commit; the artifacts carry the

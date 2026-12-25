@@ -26,8 +26,9 @@ import org.apache.sling.event.jobs.Job;
  * <p>Order matters and is deliberate. Read-only mode is evaluated <em>before</em> the role so a
  * frozen console reports {@link #READ_ONLY} instead of blaming the operator's role - that was the
  * bug that made a read-only refusal look like a permissions problem. Role comes before the
- * per-action switches, and the switches come before the job's own state, because that is the order
- * the request is actually authorized in: request-level facts first, per-job facts last. The topic
+ * per-action switches (all four are fixed {@code true} in this build), and the switches come before
+ * the job's own state, because that is the order the request is actually authorized in:
+ * request-level facts first, per-job facts last. The topic
  * scope ({@link #TOPIC_NOT_PERMITTED}) is a per-job fact: it needs the job's topic, so it is read
  * after the state and before the action's own rules.</p>
  */
@@ -72,7 +73,11 @@ public final class JobActionPolicy {
     public static final String RETRIES_EXHAUSTED = "RETRIES_EXHAUSTED";
     /** The Sling state could not be read, so no action may be offered on it. */
     public static final String UNKNOWN_STATE = "UNKNOWN_STATE";
-    /** The per-action OSGi switch ({@code allowStop}, ...) is off for this console. */
+    /**
+     * The per-action switch ({@code allowStop}, ...) is off for this console. The four switches are
+     * fixed {@code true} and not exposed as OSGi configuration in this build, so the code remains
+     * unreachable unless the implementation changes; the reason code is kept stable for callers.
+     */
     public static final String ACTION_DISABLED = "ACTION_DISABLED";
     /** The id in a plan or apply request no longer resolves to a job (or is not visible here). */
     public static final String NOT_FOUND = "NOT_FOUND";
@@ -102,9 +107,10 @@ public final class JobActionPolicy {
     }
 
     /**
-     * Request-level gate: write mode, role and the per-action configuration switches. It does not
-     * look at a job, so it can answer before any job is resolved and so the write path can map the
-     * reason to an HTTP code (403 with {@link #READ_ONLY} rather than a generic {@code FORBIDDEN}).
+     * Request-level gate: write mode, role and the per-action switches (fixed {@code true} in this
+     * build). It does not look at a job, so it can answer before any job is resolved and so the
+     * write path can map the reason to an HTTP code (403 with {@link #READ_ONLY} rather than a
+     * generic {@code FORBIDDEN}).
      */
     public static Decision gate(Action action, JobDtos.Capabilities capabilities, JobManagerSettings settings) {
         if (capabilities == null) {
@@ -251,7 +257,7 @@ public final class JobActionPolicy {
                     + "AEM Job Manager configuration to allow write actions.";
             case ROLE_TOO_LOW -> "Your role does not allow " + verb + " on jobs.";
             case ACTION_DISABLED -> "This console does not allow " + verb + " on jobs; the action is "
-                    + "disabled in the AEM Job Manager configuration.";
+                    + "disabled in this console build.";
             case OOTB_PROTECTED -> "Operations on out-of-the-box jobs are disabled.";
             case UNKNOWN_STATE -> "The job's state cannot be read, so " + verb + " is not available for it.";
             case TERMINAL -> decision.action() == Action.REMOVE

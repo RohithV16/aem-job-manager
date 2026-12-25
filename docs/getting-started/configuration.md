@@ -41,12 +41,12 @@ Without `viewerGroups`, the `admin` user and members of configured `operatorGrou
 
 ## Groups (start here)
 
-| Key | Default | What it grants / when to change |
-| --- | --- | --- |
-| `viewerGroups` | `[]` | Grants the read-only Viewer role (console access, job listing and job details). Operator and administrator groups also grant read access, so leaving this empty does not block them. |
-| `operatorGroups` | `[]` | Viewer access plus stop, retry and requeue. |
-| `adminGroups` | `[]` | Operator access plus remove history, read/export audit, manage shared views and open/close break-glass elevation. |
-| `topicOperatorGroups` | `[]` | Scopes non-admin roles by topic prefix: one entry per prefix, `prefix\|group1,group2`. Once at least one non-blank entry is configured, operators may act only on matching topics, and reads (lists, details, exports) are scoped to the caller's prefixes for non-admins. Administrators are unrestricted. Empty keeps global behavior. |
+| Key | Type | Default | What it grants / when to change |
+| --- | --- | --- | --- |
+| `viewerGroups` | `String[]` | `[]` | Grants the read-only Viewer role (console access, job listing and job details). Operator and administrator groups also grant read access, so leaving this empty does not block them. |
+| `operatorGroups` | `String[]` | `[]` | Viewer access plus stop, retry and requeue. |
+| `adminGroups` | `String[]` | `[]` | Operator access plus remove history, read/export audit, manage shared views and open/close break-glass elevation. |
+| `topicOperatorGroups` | `String[]` | `[]` | Scopes non-admin roles by topic prefix: one entry per prefix, `prefix\|group1,group2`. Once at least one non-blank entry is configured, operators may act only on matching topics, and reads (lists, details, exports) are scoped to the caller's prefixes for non-admins. Administrators are unrestricted. Empty keeps global behavior. |
 
 Readiness behavior for groups:
 - All three role lists empty → `FAIL` on author (`SKIP` on publish).
@@ -67,24 +67,24 @@ Platform `administrators` membership does not grant a console role.
 
 ## Scope and topics
 
-| Key | Default | What it does / when to change |
-| --- | --- | --- |
-| `topicPrefixes` | `[]` | Topics starting with a prefix are application jobs (`scope=custom`). Empty means no rows when no `topicMappings` populate the scope (and the application scope says why: `NO_TOPICS_CONFIGURED`); mappings alone still populate `scope=custom`. `scope=all` scans platform topics too (still subject to `hiddenTopics` and topic scope). **Set this to your namespace.** |
-| `topicMappings` | `[]` | Per-topic entries (`topic\|Label`); use when a prefix is too broad or you want a friendly label. Malformed entries (more than one `\|`, or a blank topic part such as `\|Label`) are ignored at runtime with an activation WARN and reported as a readiness `topicMappings` WARN naming the raw entry and the `topic\|Label` fix hint; fully blank entries are ignored silently and hidden topics stay excluded. |
-| `hiddenTopics` | `[]` | Topics that are never listed or operable, even when discovered. |
-| `enableDynamicDiscovery` | `true` | Adds registered `JobConsumer`/`JobExecutor` topics that match `topicPrefixes` to the catalog. Turn off to keep only explicitly configured `topicMappings`. |
+| Key | Type | Default | What it does / when to change |
+| --- | --- | --- | --- |
+| `topicPrefixes` | `String[]` | `[]` | Topics starting with a prefix are application jobs (`scope=custom`). Empty means no rows when no `topicMappings` populate the scope (and the application scope says why: `NO_TOPICS_CONFIGURED`); mappings alone still populate `scope=custom`. `scope=all` scans platform topics too (still subject to `hiddenTopics` and topic scope). **Set this to your namespace.** |
+| `topicMappings` | `String[]` | `[]` | Per-topic entries (`topic\|Label`); use when a prefix is too broad or you want a friendly label. Malformed entries (more than one `\|`, or a blank topic part such as `\|Label`) are ignored at runtime with an activation WARN and reported as a readiness `topicMappings` WARN naming the raw entry and the `topic\|Label` fix hint; fully blank entries are ignored silently and hidden topics stay excluded. |
+| `hiddenTopics` | `String[]` | `[]` | Topics that are never listed or operable, even when discovered. |
+| `enableDynamicDiscovery` | `Boolean` | `true` | Adds registered `JobConsumer`/`JobExecutor` topics that match `topicPrefixes` to the catalog. Turn off to keep only explicitly configured `topicMappings`. |
 
 When the PID does not set `topicPrefixes`, activation logs a WARN and the readiness doctor names the
 key. A missing `allowOotbOperations` logs INFO and keeps the `false` default.
 
 ## Safety and write policy
 
-| Key | Default | What it does / when to change |
-| --- | --- | --- |
-| `readOnlyMode` | `true` | Disables every write action regardless of role. Leave on except during an approved change window; administrators can still open a time-boxed, per-user break-glass window. Turn back on for change freezes (no restart needed); for a hard freeze, also revoke live grants and follow the freeze procedure in [operations.md](../operations/operations.md) (the built-in `admin` user is always an administrator and can still open a window while `readOnlyMode` is true). |
-| `elevationTicketPattern` | `""` | Optional regex an elevation ticket must match (for example `^(INC\|CHG)-[0-9]+$`). Empty disables the check. An invalid regex fails closed. |
-| `allowOotbOperations` | `false` | When false, stop/retry/remove/requeue are restricted to custom topics (`topicPrefixes` or `topicMappings`). Set true only if support explicitly owns Adobe platform jobs. |
-| `allowRerun` | `false` | When false, requeueing a `SUCCEEDED` job is refused with `RERUN_NOT_ALLOWED`. |
+| Key | Type | Default | What it does / when to change |
+| --- | --- | --- | --- |
+| `readOnlyMode` | `Boolean` | `true` | Disables every write action regardless of role. Leave on except during an approved change window; administrators can still open a time-boxed, per-user break-glass window. Turn back on for change freezes (no restart needed); for a hard freeze, also revoke live grants and follow the freeze procedure in [operations.md](../operations/operations.md) (the built-in `admin` user is always an administrator and can still open a window while `readOnlyMode` is true). |
+| `elevationTicketPattern` | `String` | `""` | Optional regex an elevation ticket must match (for example `^(INC\|CHG)-[0-9]+$`). Empty disables the check. An invalid regex fails closed. |
+| `allowOotbOperations` | `Boolean` | `false` | When false, stop/retry/remove/requeue are restricted to custom topics (`topicPrefixes` or `topicMappings`). Set true only if support explicitly owns Adobe platform jobs. |
+| `allowRerun` | `Boolean` | `false` | When false, requeueing a `SUCCEEDED` job is refused with `RERUN_NOT_ALLOWED`. |
 
 Elevation grants are per user, bounded (5 minutes minimum, 120-minute ceiling in this build) and
 audited. Grant and revoke are recorded; lapsed and revoked records are refused on read and cleared by
@@ -94,9 +94,9 @@ on every write made while it is live. See
 
 ## Environment identity
 
-| Key | Default | What it does / when to change |
-| --- | --- | --- |
-| `environmentLabel` | `""` | Human-readable label (for example `Production EU`) shown in `/meta`, `/health`, every audit row and the audit/job CSV header. Supports the AEM `$[env:NAME]` placeholder. Set per environment via the config pipeline. |
+| Key | Type | Default | What it does / when to change |
+| --- | --- | --- | --- |
+| `environmentLabel` | `String` | `""` | Human-readable label (for example `Production EU`) shown in `/meta`, `/health`, every audit row and the audit/job CSV header. Supports the AEM `$[env:NAME]` placeholder. Set per environment via the config pipeline. |
 
 A literal `$[env:…]` still present at runtime is reported: one WARN at activation,
 `environment.unresolved=true` in `/meta` and `/health`, a banner on About, and a readiness FAIL. The
@@ -105,14 +105,14 @@ file name.
 
 ## Audit, retention and credential handling
 
-| Key | Default | What it does / when to change |
-| --- | --- | --- |
-| `auditRetentionDays` | `90` | Nightly retention deletes audit day buckets older than this. Clamped to 7–3650 days. |
-| `auditRetentionCron` | `0 30 3 * * ?` | Quartz/Sling cron for the nightly retention job (audit purge, request cleanup, elevation expiry, quarantine eviction). Default 03:30 daily in the instance timezone. Invalid or blank values fail closed (nothing scheduled) and readiness reports FAIL. |
-| `auditReadOperations` | `false` | Records a `LIST`/`VIEW` audit event for every successful job-list and job-detail JSON read (not CSV exports or other reads). Leave off unless you need read auditing: with many operators those rows bury the writes. |
-| `auditSinks` | `["jcr"]` | Audit sinks: `jcr` (durable store) and `logger` (one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink`, for SIEM forwarding). Omitting `jcr` leaves no durable store; sink-only writes are accepted only while at least one configured sink acknowledges. Set `["jcr","logger"]` to forward to your log platform. Readiness FAILs when no configured sink could accept a record, WARNs on unregistered ids and on sink-only setups. |
-| `redactPropertyPatterns` | `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]` | Case-insensitive whole-name globs (`*` only) matched against top-level property names **and recursively against nested map keys**; matching values are replaced with `[REDACTED]` before values are formatted for job detail/JSON, trigger templates and quarantine captures (CSV exports do not carry a properties map). Setting this key **replaces** the list; the built-in credential floor always applies and cannot be disabled. |
-| `quarantineRetentionDays` | `14` | Captured terminal failures older than this are evicted (oldest first). Minimum 1; effective values are clamped to 1–3650 days and shown in diagnostics. Eviction runs after capture batches and in the nightly `AuditRetentionJobExecutor` sweep, so TTL is enforced even on quiet instances. |
+| Key | Type | Default | What it does / when to change |
+| --- | --- | --- | --- |
+| `auditRetentionDays` | `Integer` | `90` | Nightly retention deletes audit day buckets older than this. Clamped to 7–3650 days. |
+| `auditRetentionCron` | `String` | `0 30 3 * * ?` | Quartz/Sling cron for the nightly retention job (audit purge, request cleanup, elevation expiry, quarantine eviction). Default 03:30 daily in the instance timezone. Invalid or blank values fail closed (nothing scheduled) and readiness reports FAIL. |
+| `auditReadOperations` | `Boolean` | `false` | Records a `LIST`/`VIEW` audit event for every successful job-list and job-detail JSON read (not CSV exports or other reads). Leave off unless you need read auditing: with many operators those rows bury the writes. |
+| `auditSinks` | `String[]` | `["jcr"]` | Audit sinks: `jcr` (durable store) and `logger` (one NDJSON line per record on `io.github.rohithv16.aem.jobmanager.audit.sink`, for SIEM forwarding). Omitting `jcr` leaves no durable store; sink-only writes are accepted only while at least one configured sink acknowledges. Set `["jcr","logger"]` to forward to your log platform. Readiness FAILs when no configured sink could accept a record, WARNs on unregistered ids and on sink-only setups. |
+| `redactPropertyPatterns` | `String[]` | `["*token*","*secret*","*password*","*passwd*","*auth*token*","*authorization*","*credential*","*apikey*","*api_key*","*private*"]` | Case-insensitive whole-name globs (`*` only) matched against top-level property names **and recursively against nested map keys**; matching values are replaced with `[REDACTED]` before values are formatted for job detail/JSON, trigger templates and quarantine captures (CSV exports do not carry a properties map). Setting this key **replaces** the list; the built-in credential floor always applies and cannot be disabled. |
+| `quarantineRetentionDays` | `Integer` | `14` | Captured terminal failures older than this are evicted (oldest first). Minimum 1; effective values are clamped to 1–3650 days and shown in diagnostics. Eviction runs after capture batches and in the nightly `AuditRetentionJobExecutor` sweep, so TTL is enforced even on quiet instances. |
 
 Quarantine (`/var/aem-job-manager/quarantine`), action/trigger idempotency records
 (`/var/aem-job-manager/requests`) and quarantine redrive idempotency records
@@ -133,17 +133,17 @@ header names the impersonator, audit rows carry `authenticatedAs`, `effectiveUse
 
 ## Outbound notifications
 
-| Key | Default | What it does / when to change |
-| --- | --- | --- |
-| `relayEnabled` | `true` | Master switch for outbound notifications. No emails or webhooks are sent until `relayEmailRecipients` or a webhook URL is configured. |
-| `relayEmailRecipients` | `[]` | **Email is the default channel.** Any non-empty list enables email through the platform Day CQ Mail Service. |
-| `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; a valid, public HTTPS URL enables Slack. Supports `$[secret:NAME]` — never commit the URL. |
-| `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; a valid, public HTTPS URL enables Teams. Supports `$[secret:NAME]`. |
-| `relayConsoleUrl` | `""` | Absolute console URL used in the notification "Open:" line; when notifications are enabled and this is empty the link is omitted and readiness reports a `WARN` (readiness only checks blankness, not URL validity). |
-| `relayNotifyFailures` | `true` | Immediate failure notifications: background job failures (from quarantine capture) and failed action batches. Failure emails attach a redacted `.txt` log (up to 256 KB); Slack, Teams and the email body also include a fixed 10-line redacted excerpt. |
-| `relayNotifyOperations` | `true` | Immediate write-operation notifications (actions, job trigger, elevation grant/revoke, redrive, redact) including actor user id, role, state and job details. |
-| `relayNotifySuccesses` | `false` | Enables the batched cron digest of newly succeeded jobs. |
-| `relaySuccessCron` | `""` | Quartz/Sling 6 or 7 field cron for the success digest (instance timezone). Empty means the digest is not scheduled; it is only scheduled when `relayEnabled` and `relayNotifySuccesses` are on and this cron is present and valid. With the digest enabled, a blank or invalid expression fails closed and readiness reports `FAIL`. |
+| Key | Type | Default | What it does / when to change |
+| --- | --- | --- | --- |
+| `relayEnabled` | `Boolean` | `true` | Master switch for outbound notifications. No emails or webhooks are sent until `relayEmailRecipients` or a webhook URL is configured. |
+| `relayEmailRecipients` | `String[]` | `[]` | **Email is the default channel.** Any non-empty list enables email through the platform Day CQ Mail Service. |
+| `relaySlackWebhookUrl` | `String` | `""` | Slack incoming-webhook URL; a valid, public HTTPS URL enables Slack. Supports `$[secret:NAME]` — never commit the URL. |
+| `relayTeamsWebhookUrl` | `String` | `""` | Teams Workflows (Power Automate) URL; a valid, public HTTPS URL enables Teams. Supports `$[secret:NAME]`. |
+| `relayConsoleUrl` | `String` | `""` | Absolute console URL used in the notification "Open:" line; when notifications are enabled and this is empty the link is omitted and readiness reports a `WARN` (readiness only checks blankness, not URL validity). |
+| `relayNotifyFailures` | `Boolean` | `true` | Immediate failure notifications: background job failures (from quarantine capture) and failed action batches. Failure emails attach a redacted `.txt` log (up to 256 KB); Slack, Teams and the email body also include a fixed 10-line redacted excerpt. |
+| `relayNotifyOperations` | `Boolean` | `true` | Immediate write-operation notifications (actions, job trigger, elevation grant/revoke, redrive, redact) including actor user id, role, state and job details. |
+| `relayNotifySuccesses` | `Boolean` | `false` | Enables the batched cron digest of newly succeeded jobs. |
+| `relaySuccessCron` | `String` | `""` | Quartz/Sling 6 or 7 field cron for the success digest (instance timezone). Empty means the digest is not scheduled; it is only scheduled when `relayEnabled` and `relayNotifySuccesses` are on and this cron is present and valid. With the digest enabled, a blank or invalid expression fails closed and readiness reports `FAIL`. |
 
 There are no channel checkboxes: a transport is configured by setting its recipients/webhook URL,
 and empty configuration disables it. Webhook URLs must be HTTPS to a public host (loopback, private
@@ -152,13 +152,13 @@ outcomes and failure modes: [notifications.md](../operations/notifications.md).
 
 ## Tuning and storage limits
 
-| Key | Default | What it does / when to change |
-| --- | --- | --- |
-| `maxQueryLimit` | `1000` | Upper bound for one Sling query **per topic and per Sling job state** (so `scope=all` multiplies across states/topics). Clamped to 1–10,000. |
-| `maxExportRows` | `5000` | Upper bound for the job-list and audit CSV exports. The job CSV reports `X-Jobs-Returned`/`X-Jobs-Available` and `X-Jobs-Truncated` (`true` for scan-window or row-cap truncation); the audit CSV sets `X-Audit-Truncated`. Clamped to 1–100,000. |
-| `quarantineMaxMegabytes` | `64` | Quarantine store size ceiling in megabytes; oldest records are evicted first by capture-time cleanup and the nightly `AuditRetentionJobExecutor` sweep. Minimum 1; effective values are clamped to 1–1024 MB and shown in diagnostics with current usage. |
-| `queueWaitSloMs` | `300000` | created→started wait target per queue for the board, About, CSV and console health. Clamped to 1,000 ms–1 day; tune for long batch queues or stricter latency. |
-| `queueBoardStaleAfterSeconds` | `180` | How long a sampled queue board is reused before a fresh sample. Clamped to 30 s–1 day; lower it for faster stall detection. |
+| Key | Type | Default | What it does / when to change |
+| --- | --- | --- | --- |
+| `maxQueryLimit` | `Integer` | `1000` | Upper bound for one Sling query **per topic and per Sling job state** (so `scope=all` multiplies across states/topics). Clamped to 1–10,000. |
+| `maxExportRows` | `Integer` | `5000` | Upper bound for the job-list and audit CSV exports. The job CSV reports `X-Jobs-Returned`/`X-Jobs-Available` and `X-Jobs-Truncated` (`true` for scan-window or row-cap truncation); the audit CSV sets `X-Audit-Truncated`. Clamped to 1–100,000. |
+| `quarantineMaxMegabytes` | `Integer` | `64` | Quarantine store size ceiling in megabytes; oldest records are evicted first by capture-time cleanup and the nightly `AuditRetentionJobExecutor` sweep. Minimum 1; effective values are clamped to 1–1024 MB and shown in diagnostics with current usage. |
+| `queueWaitSloMs` | `Long` | `300000` | created→started wait target per queue for the board, About, CSV and console health. Clamped to 1,000 ms–1 day; tune for long batch queues or stricter latency. |
+| `queueBoardStaleAfterSeconds` | `Integer` | `180` | How long a sampled queue board is reused before a fresh sample. Clamped to 30 s–1 day; lower it for faster stall detection. |
 
 ## Fixed defaults (not OSGi settings)
 

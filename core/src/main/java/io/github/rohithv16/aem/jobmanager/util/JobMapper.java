@@ -327,7 +327,8 @@ public final class JobMapper {
      * <p>Names are kept on purpose. Dropping a `token` row left support unable to tell "the token
      * was wrong" from "there was no token"; a {@code [REDACTED]} placeholder answers the first
      * question without exposing the value. The map is redacted here, before the DTO exists, so the
-     * JSON, the CSV and the job popup - all of which read the DTO - cannot bypass it.</p>
+     * JSON and the job popup, which read the DTO, cannot bypass it; the CSV exports do not carry a
+     * properties map at all.</p>
      */
     private static Map<String, Object> properties(Job job, JobManagerSettings settings) {
         Map<String, Object> values = new LinkedHashMap<>();
@@ -356,11 +357,11 @@ public final class JobMapper {
      * Replaces the value of every property whose <em>name</em> is sensitive; the name survives.
      *
      * <p>Two rules apply together: the configured glob patterns (Phase 9), and the built-in
-     * credential allowlist, which is the floor. An operator who configures patterns adds to the
+     * sensitive-name denylist, which is the floor. An operator who configures patterns adds to the
      * floor and cannot switch it off - a typo in the list must not start printing tokens.</p>
      *
-     * <p>The input map is not mutated, and a map that needs no change is returned as it is, so the
-     * common case costs nothing.</p>
+     * <p>The input map is not mutated; a non-empty map always produces a new map, while null or
+     * empty input is returned unchanged.</p>
      */
     public static Map<String, Object> redactProperties(Map<String, Object> properties,
                                                        List<java.util.regex.Pattern> patterns) {

@@ -113,13 +113,45 @@ the same resource type with an extension; `AttestationServlet` serves both JSON 
 
 ```java
 @Component(service = Servlet.class,
-        property = "sling.servlet.description=AEM Job Manager - job actions")
+        property = "sling.servlet.description=AEM Job Manager - example")
 @SlingServletResourceTypes(
-        resourceTypes = ApiResources.ACTION,
+        resourceTypes = ApiResources.EXAMPLE,
         methods = "POST")
-public class JobActionServlet extends ApiServlet {
-    @Reference private JobControlService controlService;
-    @Reference private ConsoleContext context;
+public class ExampleServlet extends ApiServlet {
+    @Reference private transient ExampleService exampleService;
+    @Reference private transient ConsoleContext context;
+
+    @Override
+    protected void doPost(SlingHttpServletRequest request, SlingHttpServletResponse response)
+            throws ServletException, IOException {
+        long started = System.currentTimeMillis();
+        try {
+            JobDtos.Capabilities capabilities = requireView(request, context);
+            context.requireWriteTier();
+            RequestGuard.requirePost(request);
+            Map<String, Object> payload = ApiSupport.readPayload(request);
+            String id = string(payload.get("id"));
+            // Validate role/state/reason here, then write INTENT before the mutation.
+            boolean intent = audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    "EXAMPLE", id, null, "INTENT",
+                    "Example requested for " + id + ".", started, Map.of()));
+            if (!intent) {
+                throw new ApiException(503, "AUDIT_UNAVAILABLE",
+                        "The audit trail is unavailable, so the example was not executed.");
+            }
+            Map<String, Object> body = exampleService.run(id, payload);
+            audit(new ApiSupport.AuditParameters(request, context, capabilities,
+                    "EXAMPLE", id, null, "OK",
+                    "Example completed for " + id + ".", started, Map.of()));
+            noStore(response);
+            writeJson(response, 200, body);
+        } catch (ApiException exception) {
+            writeError(response, exception);
+        } catch (Exception exception) {
+            handle(response, exception);
+        }
+    }
+}
 ```
 
 - `service = Servlet.class`, not the concrete class: Sling resolves by the generated
@@ -168,6 +200,33 @@ a reason.
 `dtoContract.test.ts` parses `types.ts` and compares members against the same fixture. Fields a
 Sling model adds on top of the record go in `tsExtras`. Full loop:
 [testing.md — The DTO contract loop](../testing.md#the-dto-contract-loop).
+
+## Wire the console client
+
+Every HTTP call belongs in `ui.frontend/src/api/client.ts`; components and hooks never call `fetch`
+directly. Add the response/request types to `src/api/types.ts` (and the DTO contract when it is a
+public `JobDtos` record), then add a client function that uses the existing `request<T>(...)` helper
+so CSRF headers, same-origin credentials, JSON headers, timeouts, session-expiry handling and the
+one-time CSRF retry stay consistent:
+
+```ts
+export async function postExample(id: string, reason: string): Promise<ExampleResponse> {
+  if (mockMode) {
+    return (await import('./mock')).mockExample(id, reason);
+  }
+  const body: Record<string, unknown> = { id, reason };
+  return request<ExampleResponse>('/example', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+```
+
+Use `/example.model.json` for a read exporter (append the query string yourself, as
+`fetchJobs` does) and `/example` or `/example.json` for a resource-type servlet, matching the
+servlet's `extensions` value. If the endpoint should work under `?mock`, add a matching fixture to
+`src/api/mock.ts`; then expose the call through a TanStack Query hook in `src/hooks.ts` rather than
+copying server state into component state.
 
 ## Tests
 

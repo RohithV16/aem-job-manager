@@ -102,14 +102,18 @@ public interface OwnershipRegistry {
         return best;
     }
 
-    /** Characters before the wildcard: a longer literal prefix is more specific. */
+    /**
+     * Characters before the wildcard: a longer literal prefix is more specific, and an exact
+     * pattern beats a wildcard with the same literal prefix (for topic {@code com/acme/sync},
+     * {@code com/acme/sync} wins over {@code com/acme/sync*}).
+     */
     public static int specificity(String pattern) {
         if (pattern == null) {
             return -1;
         }
         String cleaned = pattern.trim();
         int star = cleaned.indexOf('*');
-        return star < 0 ? cleaned.length() * 2 : star * 2 + 1;
+        return star < 0 ? cleaned.length() * 2 + 1 : star * 2;
     }
 
     /** Pure, so "a nested hierarchy is legal in both orders" is a unit test. */

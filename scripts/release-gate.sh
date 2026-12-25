@@ -5,7 +5,7 @@
 # in which case it also runs `mvn -B -ntp -Prelease deploy` to upload the artifacts.
 #
 #   scripts/release-gate.sh                    # same as --stage all
-#   scripts/release-gate.sh --stage build     # offline compile + tests + coverage ratchet
+#   scripts/release-gate.sh --stage build     # offline verify: compile, tests, coverage ratchet, analyzer
 #   scripts/release-gate.sh --stage verify    # SPA typecheck, Vitest coverage, quarantine list, DTO contract
 #   scripts/release-gate.sh --stage publish   # version check, SHA-256 manifest, optional deploy
 #   scripts/release-gate.sh --stage all
@@ -78,12 +78,12 @@ run_stage() {
 }
 
 stage_build() {
-  # package (not verify) is what Cloud Manager runs; the JaCoCo ratchet is bound to package.
+  # `verify` is what CI and the release workflow run: it adds the aemanalyser project-analyse goal
+  # (and the frontend test bindings) on top of the JaCoCo ratchet bound to package.
   # Explicit `|| return 1` because run_stage calls this function in an `if` condition, where bash
   # disables `set -e` for the whole function body.
-  mvn -o -B -ntp clean package || return 1
-  # NOTE: aemanalyser (project-analyse) is bound to `verify` in all/pom.xml, not `package`,
-  # so this grep does not fire during `mvn clean package`.
+  mvn -o -B -ntp clean verify || return 1
+  # aemanalyser (project-analyse) runs inside `verify` and writes its summary to build.log.
   if grep -E 'Finished analyzing.*[1-9][0-9]* warnings' "$OUT/build.log" >/dev/null 2>&1; then
     echo "aemanalyser reported warnings; strict gate fails" >&2
     return 1

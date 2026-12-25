@@ -33,6 +33,15 @@ class OwnershipRegistryTest {
                 rule("generic", 0, "com/acme/*"),
                 rule("exact", 0, "com/acme/sync"));
         assertEquals("exact", OwnershipRegistry.resolve(rules, "com/acme/sync").site());
+
+        // Same literal prefix: the wildcard must not outrank the exact match for its own topic.
+        List<OwnershipRegistry.Rule> samePrefix = List.of(
+                rule("wildcard", 0, "com/acme/sync*"),
+                rule("exact", 0, "com/acme/sync"));
+        assertEquals("exact", OwnershipRegistry.resolve(samePrefix, "com/acme/sync").site());
+        assertEquals("exact", OwnershipRegistry.resolve(
+                List.of(samePrefix.get(1), samePrefix.get(0)), "com/acme/sync").site());
+        assertEquals("wildcard", OwnershipRegistry.resolve(samePrefix, "com/acme/sync/run").site());
     }
 
     @Test
@@ -83,8 +92,8 @@ class OwnershipRegistryTest {
     @Test
     void specificityCountsLiteralCharactersAndRejectsNull() {
         assertEquals(-1, OwnershipRegistry.specificity(null));
-        assertEquals(4, OwnershipRegistry.specificity("ab"));
-        assertEquals(5, OwnershipRegistry.specificity("ab*"));
+        assertEquals(5, OwnershipRegistry.specificity("ab"));
+        assertEquals(4, OwnershipRegistry.specificity("ab*"));
     }
 
     @Test
