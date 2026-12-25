@@ -11,6 +11,10 @@ landing:
 ---
 # Break-glass elevation
 
+Break-glass elevation lets an **administrator** temporarily lift `readOnlyMode` for their own
+account (5–120 minutes in this build) with a reason and optional ticket — without changing OSGi
+configuration or enabling writes for anyone else.
+
 Watch the write-mode and preferences walkthrough from the console guide:
 
 <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-writes-preferences-poster.webp" aria-label="Enable writes and preferences demo: request time-boxed write access with a reason and ticket, show the amber writes-on status and its Disable control, switch to dark theme, UTC time zone and 10-second auto-refresh, and apply the shared Commerce failures view">
@@ -31,9 +35,12 @@ enabling writes for an incident never enables writes for every operator.
 
 | Action | Endpoint | Who |
 | --- | --- | --- |
-| Enable writes for yourself | `POST …/api/elevation` with `{reason, ticket, minutes}` (`ticket` optional; `minutes` defaults to `30`) | Administrator |
-| Disable your own grant early | `DELETE …/api/elevation` | Grant holder (any role) |
+| Enable writes for yourself | `POST …/api/elevation` with `{reason, ticket, minutes}` (`ticket` optional unless `elevationTicketPattern` is set; `minutes` defaults to `30` and must be an integer) | Administrator |
+| Disable your own grant early | `DELETE …/api/elevation` | Grant holder (any console role: viewer, operator or admin) |
 | Disable another user's grant | `DELETE …/api/elevation?user=<id>` | Administrator |
+
+Impersonated sessions cannot grant or revoke elevation: both `POST` and `DELETE` return
+`403 IMPERSONATED_WRITE_BLOCKED`.
 
 `POST` requires the administrator role (the built-in `admin` user or a member of a configured
 administrator group). `DELETE` defaults to the caller's own grant, so a grant holder can always end
@@ -49,7 +56,7 @@ One node per user:
 ```
 /var/aem-job-manager/elevation/<first 40 hex chars of sha256(userId)>
     userId     alice               (the real id; the node name is hashed)
-    id         1765670400000       (epoch millis of the grant)
+    id         1797184800000       (epoch millis of the grant, stored as a string)
     reason     INC-1234 draining…
     ticket     INC-1234
     grantedAt  2026-12-13T18:00:00Z
@@ -59,15 +66,18 @@ One node per user:
 
 The node name is hashed because a user id may contain `/`, `@` or spaces. `readState` compares the
 stored `userId` with the requested one, so a collision cannot hand one user another's grant. The
-node is **never deleted**: the write service user has no `jcr:removeChildNodes` on
-`/var/aem-job-manager` (that would allow deleting the audit tree too). Lapsed and revoked records
-are refused on read immediately; the nightly `AuditRetentionJobExecutor` lists lapsed records with
-`ElevationService.lapsed()`, audits each holder, and only then clears its properties with
+node is **never deleted**: the write service user has no `jcr:removeNode` or `jcr:removeChildNodes`
+on `/var/aem-job-manager/elevation` (the audit tree is separately denied), so records are cleared in
+place. Lapsed and revoked records are refused on read immediately; a lapsed grant is refused even
+from cache, while revocation immediately invalidates only the handling pod's cache and other pods
+converge within the 2-second cache TTL. The nightly `AuditRetentionJobExecutor` lists lapsed records
+with `ElevationService.lapsed()`, audits each holder, and only then clears its properties with
 `clearLapsed(state)`; revoked records are cleared by `clearRevoked()` without an `EXPIRED` row. A
-later grant for the same user reuses the slot and clears `revokedAt`. A record with no `expiresAt` or a different `userId` is no grant. A record written
-before the `id` property existed is still read as active, but its id is empty and a write under it
-carries no `metadata.elevation` attribution; re-grant the user to restore attribution.
-`ElevationService` caches each user's snapshot for 2 seconds (grant and revoke update the cache).
+later grant for the same user reuses the slot and clears `revokedAt`. A record with no `expiresAt`
+or a different `userId` is no grant. A record written before the `id` property existed is still read
+as active, but its id is empty and a write under it carries no `metadata.elevation` attribution;
+re-grant the user to restore attribution. `ElevationService` caches each user's snapshot for 2
+seconds (grant and revoke update the handling pod's cache).
 
 ## Bounds and the ticket pattern
 
@@ -77,21 +87,23 @@ carries no `metadata.elevation` attribution; re-grant the user to restore attrib
 - `elevationTicketPattern` (optional regex, for example `^(INC|CHG)-[0-9]+$`); empty disables the
   check. A non-matching ticket is `400 TICKET_INVALID` before the elevation record is written; the
   server uses Java's full-string `Matcher.matches()` semantics and the console dialog anchors the
-  configured pattern the same way. An invalid regex fails closed (matches nothing). `/meta` reports
-  the effective pattern as
-  `elevation.ticketPattern`; the server remains authoritative.
-- `requireReason` / `minReasonLength` apply to a grant request, as to other operator writes.
+  configured pattern the same way. An invalid regex fails closed (matches nothing); readiness
+  check `SEC-04` reports an invalid regex as `FAIL` (and `SKIP` when empty). `/meta` reports the
+  effective pattern as `elevation.ticketPattern`; the server remains authoritative.
+- `requireReason` / `minReasonLength` (fixed defaults in `JobManagerSettings`: `true` and `3`, not
+  OSGi settings) apply to a grant request, as to other operator writes.
 - A publish-tier instance (`topology.tier: publish`) is tier-read-only: the console does not offer
-  **Enable writes**, and `POST …/api/elevation` answers `403 TIER_READ_ONLY`.
+  **Enable writes**, and both `POST …/api/elevation` and `DELETE …/api/elevation` answer
+  `403 TIER_READ_ONLY`.
 
 ## What it does not do
 
 | Expectation | Reality |
 | --- | --- |
-| "Elevation makes me an operator" | No. It only lifts the read-only switch; a viewer remains a viewer |
-| "Elevation lets me act outside my topic scope" | No. `TopicPolicy` still applies |
-| "Elevation survives a restart as a flag" | The record is in the repository, so it survives pod restarts and all pods agree |
-| "Elevation is permanent until revoked" | It expires on its own; every read refuses a lapsed or revoked record, and the nightly `AuditRetentionJobExecutor` clears it and audits one `EXPIRED` row per holder |
+| "Elevation makes me an operator" | No. Elevation is administrator-only and only lifts the read-only switch; if a grant holder is later demoted, their existing grant stops taking effect immediately |
+| "Elevation grants topic scope to operators" | No. Only administrators can elevate, and administrators are already unrestricted by `topicOperatorGroups` |
+| "Elevation survives a restart as a flag" | The record is in the repository, so it survives pod restarts; a lapsed grant is refused immediately on every pod, and a revoke converges across pods within the 2-second cache TTL |
+| "Elevation is permanent until revoked" | It expires on its own; every read refuses a lapsed or revoked record. The nightly `AuditRetentionJobExecutor` audits one `EXPIRED` row per lapsed holder before clearing that record; revoked records are cleared without an `EXPIRED` row |
 
 ## Expiry, revocation and auditing
 
@@ -112,8 +124,9 @@ is cleared on the next nightly retention run and is not reported as an `EXPIRED`
 | Code | When |
 | --- | --- |
 | `ELEVATION` / `INTENT` | Before a grant or early revoke; a grant carries requested `minutes` and, when supplied, `ticket` in metadata |
-| `ELEVATION` / `OK` | After the grant record is written (naming expiry) or after an early revoke (naming target user); a revoke that fails to write returns `503 ELEVATION_UNAVAILABLE` instead of `changed: false` |
-| `ELEVATION` / `EXPIRED` | The nightly retention task recorded one row per lapsed holder, then cleared the audited record |
+| `ELEVATION` / `OK` | After the grant record is written (naming expiry) or after an early revoke (naming target user, even when `changed: false`); a revoke that fails to write returns `503 ELEVATION_UNAVAILABLE` |
+| `ELEVATION` / `ERROR` | After `INTENT` when a grant or revoke fails; carries `metadata.errorCode` |
+| `ELEVATION` / `EXPIRED` | Re-grant over a lapsed record, or the nightly retention task before clearing the audited record |
 
 There is no separate `ELEVATION_REVOKE` audit action: the revoke row is `ELEVATION` with outcome
 `OK`. `ELEVATION_REVOKE` is only the notification-relay event name. The grant id is stamped as
@@ -121,10 +134,10 @@ There is no separate `ELEVATION_REVOKE` audit action: the revoke row is `ELEVATI
 
 | Symptom | Cause |
 | --- | --- |
-| `403` FORBIDDEN "Enabling writes requires the administrator role" | Caller lacks the administrator role (`admin` or a configured admin group) |
+| `403` FORBIDDEN "Enabling writes requires the administrator role." | Caller lacks the administrator role (`admin` or a configured admin group) |
 | `403` FORBIDDEN on `DELETE ?user=<id>` | A non-administrator tried to revoke another user's grant |
-| `503 ELEVATION_UNAVAILABLE` | The record could not be written — writes stay disabled (fail closed) |
-| Writes still refused after a grant | The action needs a higher role, is disabled in config, or is outside topic scope — check `blockedReasons` |
+| `503 ELEVATION_UNAVAILABLE` | On grant: the record could not be written, so writes stay disabled. On revoke: the revocation could not be recorded, so the grant remains live until expiry or a successful retry |
+| Writes still refused after a grant | The job is OOTB-protected (`allowOotbOperations` is `false`), in a hidden topic, in a non-actionable state, blocked by an action toggle (e.g. `allowRerun` is `false`), or you are impersonating another user — check `blockedReasons` |
 | Another operator is not elevated | The grant belongs to the user who requested it; grants are not shared |
 
 See [Access control](./access-control.md) for roles and the write gate.

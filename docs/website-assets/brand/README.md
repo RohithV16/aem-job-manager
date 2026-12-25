@@ -39,7 +39,7 @@ Every label is a statement the code makes: `ACTIVE`/`ERROR`/`GIVEN_UP`/`DROPPED`
 `JobState` values the servlet exposes as `slingState`, and `in progress` / `execution failed` /
 `retries exhausted` / `no consumer` are the buckets they normalize to. There are **no figures** in
 the banner on purpose — a number in a shipped image goes stale and nothing fails when it does.
-`Tools > Operations > Jobs` is the real navigation path (`/apps/cq/core/content/nav/tools/general`).
+`Tools → General → Job Manager` is the real navigation path (`/apps/cq/core/content/nav/tools/general`).
 
 ## Changing direction
 

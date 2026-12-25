@@ -8,7 +8,7 @@ order: 7
 
 Pick the mechanism from the trigger: cluster-wide cron expressions and configuration-driven scheduled
 jobs use Sling JobManager scheduled jobs, and repository state changes use a
-`ResourceChangeListener`. Database writes stay idempotent because there is no leader election.
+`ResourceChangeListener`. Repository writes stay idempotent because there is no leader election.
 
 Shipped scheduled work is deliberately small: `AuditRetentionScheduler` + `AuditRetentionJobExecutor` (the
 nightly retention job on `auditRetentionCron`, default `0 30 3 * * ?`) and the opt-in `SuccessDigestScheduler` +
@@ -18,27 +18,33 @@ heartbeat task; queue health samples on demand.
 
 **Scheduled job through Sling JobManager** (`AuditRetentionScheduler` / `SuccessDigestScheduler`):
 
-- A dedicated scheduler component (never `Runnable`) reacts to `@Activate` (and `@Modified` when
-  its schedule is configuration-driven), creating or replacing the scheduled job with
-  `jobManager.createJob(topic).schedule().cron(cron).add()`. Clear stale schedules through
-  `jobManager.getScheduledJobs(topic, ...)` before adding a replacement. On `@Deactivate`, a
-  configuration-driven scheduler clears the schedule only when configuration disables or
-  invalidates it; a fixed always-on schedule stays in Sling's scheduled-job store.
+- A dedicated scheduler component (never `Runnable` in this Sling JobManager pattern) reacts to
+  `@Activate` (and `@Modified` when its schedule is configuration-driven), creating or replacing the
+  scheduled job with `jobManager.createJob(topic).schedule().cron(cron).add()`. Clear stale schedules
+  through `jobManager.getScheduledJobs(topic, ...)` before adding a replacement. On `@Deactivate`,
+  `SuccessDigestScheduler` clears the schedule when the digest is disabled or its cron is invalid;
+  `AuditRetentionScheduler` always leaves the cluster-wide schedule in place (it replaces or clears
+  it on `@Activate`/`@Modified`).
 - `AuditRetentionScheduler` schedules the nightly cron from `auditRetentionCron` (default
-  `0 30 3 * * ?`) and reschedules on configuration change; an invalid or blank expression fails
-  closed (no schedule) and readiness reports `FAIL`. The success
-  digest's shipped default creates no schedule: only schedule when the feature switch, a non-blank
-  cron and a valid 6- or 7-field cron expression all agree; an invalid expression fails closed and
-  readiness reports `FAIL`.
+  `0 30 3 * * ?`, instance timezone) and reschedules on configuration change; an invalid or blank
+  expression fails closed (no schedule) and readiness reports `FAIL`. The success digest's shipped
+  default creates no schedule: only schedule when `relayEnabled` and `relayNotifySuccesses` are both
+  on, the cron is non-blank, and it is a valid 6- or 7-field expression. When the digest is enabled,
+  a blank or invalid expression fails closed and readiness reports `FAIL` on `relaySuccessCron`.
 - A separate handler on the same topic runs one pass; it never schedules or reschedules itself.
   Both `AuditRetentionJobExecutor` and `SuccessDigestJobExecutor` implement `JobExecutor` and run
   one pass. Repo-owned topics are routed to the dedicated `AEM Job Manager` `ORDERED` queue by
-  `ui.config/…/osgiconfig/config/org.apache.sling.event.jobs.QueueConfiguration~aem-job-manager.cfg.json`.
+  `ui.config/src/main/content/jcr_root/apps/aem-job-manager/osgiconfig/config/org.apache.sling.event.jobs.QueueConfiguration~aem-job-manager.cfg.json`
+  (single segment under `io/github/rohithv16/aem/jobmanager/`). Topics must use slash-separated
+  `[A-Za-z0-9_-]` segments — enforced by `ArchitectureRulesTest.job_topics_are_legal_event_topics`.
+  Quartz/Sling cron expressions require 6 or 7 fields with `?` in exactly one of day-of-month or
+  day-of-week.
 
 If you need a periodic in-process task whose period comes from configuration, use `Scheduler`
 directly (`scheduler.schedule(this, scheduler.NOW(-1, PERIOD_SECONDS).name(JOB_NAME)
-.canRunConcurrently(false))`). Wrap `@Activate` in `try { … } catch (RuntimeException)` and log, and
-unschedule in `@Deactivate`.
+.canRunConcurrently(false))`); that component must implement `Runnable`. Catch `RuntimeException`
+around each scheduling/unscheduling operation (or wrap activation) and log, and unschedule in
+`@Deactivate`.
 
 **Event-driven, when the trigger is repository state rather than a period**
 (`QuarantineJobChangeListener`): implement `ResourceChangeListener` and declare the
@@ -52,33 +58,34 @@ Bound the sweep (the listener's is capped per failure state because `JobManager.
 offset query) and check the `@Deactivate` cancellation flag between queue items and before the
 sweep/eviction.
 
-- Programmatic components: `@Activate` must never throw, and activation is wrapped in
-  `try { … } catch (RuntimeException)` and logs so a scheduler problem cannot take the bundle down.
-  A fixed always-on scheduled job must keep its cluster-wide schedule across `@Deactivate` so a
-  rolling restart cannot remove it; a configuration-driven scheduler clears the schedule only when
-  configuration disables or invalidates it.
+- Programmatic components: `@Activate` must never throw; catch `RuntimeException` around scheduling
+  and unscheduling operations and log so a scheduler problem cannot take the bundle down.
+  `AuditRetentionScheduler` keeps its cluster-wide schedule across `@Deactivate` so a rolling restart
+  cannot remove it; `SuccessDigestScheduler` clears its schedule when configuration disables or
+  invalidates the digest.
 - There is no leader election. The Sling JobManager scheduled job is cluster-wide, so one scheduled
   job is dispatched; correctness still comes from making the write idempotent in the **service**, not
   from a lock in the task. `AuditService.purge(int)` deletes whole day buckets and reports
   per-bucket failures; `AuditRetentionJobExecutor` also calls `ActionRequestStore.purgeOlderThan`,
   `ElevationService.lapsed()` / `clearLapsed(state)` / `clearRevoked()` and `QuarantineService.evict()`
-  in isolated sweeps (clearing only after the `EXPIRED` audit row is stored); `QuarantineService.capture()` names the record
-  after the job id, so concurrent pods write one record (and a duplicate create is treated as already
-  captured).
+  in isolated sweeps (`clearLapsed(state)` only after its `EXPIRED` audit row is stored;
+  `clearRevoked()` removes revoked records without an expiry row); `QuarantineService.capture()` names
+  the record after the job id, so concurrent pods write one record (and a duplicate create is treated
+  as already captured).
 - The task reads settings from `JobManagerSettings` at run time; it does **not** get its own
   `@ObjectClassDefinition`. The scheduler/consumer split keeps the logic constructible in a unit
   test without OSGi.
 
 ## Uninstall cleanup
 
-The audit-retention schedule survives deactivation while its cron is valid, and the success-digest
-schedule survives while the digest stays enabled and valid; both are deliberately left in place so a
-rolling restart cannot remove them. That means uninstalling the package does not clear them:
+The audit-retention schedule survives deactivation, and the success-digest schedule survives while
+the digest stays enabled and valid; both are deliberately left in place so a rolling restart cannot
+remove them. That means uninstalling the package does not clear them:
 `io/github/rohithv16/aem/jobmanager/audit-retention` and
 `io/github/rohithv16/aem/jobmanager/success-digest` can remain as `event.job.topic` values under
 `/var/eventing/scheduled-jobs` with no `JobExecutor` left to consume them. On uninstall, after the
 package is removed, list and remove only those topics with `scripts/cleanup-scheduled-jobs.sh`
 (dry-run by default; `--delete` asks for confirmation, or `--delete --yes` for automation), or remove
-the matching nodes manually through CRX/DE after checking `event.job.topic`. Re-run the dry-run list
-to confirm both are absent. Never do this during a rolling restart, and leave the schedulers'
-deactivation behavior unchanged.
+the matching nodes manually through CRX/DE after checking `event.job.topic`. Re-run the dry-run list to confirm both are absent. When adding a new persistent scheduled job
+topic, add it to both `target_topics` sets in `scripts/cleanup-scheduled-jobs.sh`. Never do this
+during a rolling restart, and leave the schedulers' deactivation behavior unchanged.

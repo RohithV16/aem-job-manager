@@ -506,8 +506,9 @@ public class DiagnosticsModel {
         probe.put("method", "session.hasPermission(ADD_NODE|SET_PROPERTY)");
         body.put("probe", probe);
         check(checks, "auditProbe", "Audit writability", status, redact(detail),
-                "PASS".equals(status) ? null : "Grant jcr:read,jcr:write on "
-                        + ReadinessService.AUDIT_PATH + " to the service user in the repoinit config.");
+                "PASS".equals(status) ? null : "Grant jcr:read,jcr:addChildNodes,jcr:modifyProperties,"
+                        + "jcr:nodeTypeManagement on " + ReadinessService.AUDIT_PATH
+                        + " (keeping remove denied) to the audit service user in the repoinit config.");
 
         AuditWriteHealth.Snapshot write = auditWriteHealth == null ? null : auditWriteHealth.snapshot();
         Map<String, Object> writeBody = new LinkedHashMap<>();

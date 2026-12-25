@@ -22,7 +22,7 @@ const caps = (over: Partial<Capabilities> = {}): Capabilities => {
 const job = (over: Partial<Job> = {}): Job =>
   ({
     id: 'job-1',
-    topic: 'com/mandg/import',
+    topic: 'com/acme/import',
     topicLabel: 'Import',
     state: 'ACTIVE',
     slingState: 'ACTIVE',

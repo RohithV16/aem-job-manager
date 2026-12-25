@@ -8,14 +8,14 @@ web
 
 ## Stack
 
-Astro + Starlight static site in `site/`, built from the canonical docs in `/docs` and the root `CHANGELOG.md`. The site is built and link-checked by `.github/workflows/site.yml` and deployed to GitHub Pages under `/aem-job-manager/`.
+Astro + Starlight static site in `site/`, built from the canonical docs in `/docs` and the root `CHANGELOG.md`. The site is built by `.github/workflows/site.yml` (`npm run build`, which syncs docs, builds Astro, and runs `check-links.mjs`) and deployed to GitHub Pages under `/aem-job-manager/`.
 
 ## Users
 
 The documentation portal is **developer documentation** for:
 
 - **AEM developers and integrators** — Java/AEM engineers installing the package, configuring OSGi, understanding the architecture and request lifecycle, calling the HTTP API, extending the console, testing changes, or depending on the exported `core` bundle. They arrive with a build, integration, or debugging question and need exact contracts, defaults, and constraints.
-- **Platform operations and support engineers** — the product landing page still explains the console and its safety model for teams evaluating or running AEM Job Manager, and operational/security guides remain in the developer docs because developers building and operating the console need them. The site no longer splits navigation or page metadata into operator and developer audiences.
+- **Platform operations and support engineers** — the product landing page still explains the console and its safety model for teams evaluating or running AEM Job Manager, and operational/security guides remain in the developer docs because developers building and operating the console need them. Navigation and page metadata use a single unified structure across all guides.
 
 ## Product Purpose
 
@@ -30,17 +30,17 @@ Success means a first-time visitor can understand the product and reach a workin
 
 ## Positioning
 
-An operations console for Apache Sling jobs on AEM as a Cloud Service. Reads are service-backed API exporters; writes are resource-type servlets gated by role checks, CSRF validation, same-origin/body-size guards, and the effective write mode. `readOnlyMode` is on by default; writes require an explicit policy decision and may be opened per user through time-boxed break-glass elevation. Job actions are write-ahead audited, and audit/retention are separated across four least-privilege service users.
+An operations console for Apache Sling jobs on AEM as a Cloud Service. Reads are service-backed API exporters; writes are resource-type servlets gated by role checks, CSRF validation, same-origin/body-size guards, and the effective write mode. `readOnlyMode` is on by default; writes require an explicit policy decision and may be opened per administrator through time-boxed break-glass elevation. Job actions are write-ahead audited, and audit/retention are separated across four least-privilege service users (`read`, `write`, `audit`, `retention`).
 
 The product is not a generic job scheduler and does not replace AEM's Sling JobManager. It is a narrow, safety-first control surface over Sling jobs, with a split between a static React frontend and a small auditable backend.
 
 ## Operating Context
 
-- Runs on AEM as a Cloud Service, or AEM SDK 2026.10+ for local development.
-- Installed from the `aem-job-manager.all` zip on GitHub Releases, through Cloud Manager, or via Maven Central.
+- Runs on AEM as a Cloud Service, or AEM SDK 2026.10+ runtime for local development (compiles against `aem-sdk-api` 2026.3).
+- Installed from the `aem-job-manager.all` zip on GitHub Releases, embedded in a Cloud Manager project's `all` module, or via Maven Central (which can lag GitHub Releases).
 - Operators open **Tools → General → Job Manager** (`/apps/aem-job-manager/content/dashboard.html`).
-- The package ships four service users and `/var/aem-job-manager` stores, but creates no user groups. Role groups come from OSGi configuration (`viewerGroups`, `operatorGroups`, `adminGroups`, `topicOperatorGroups`).
-- The dispatcher deny fragment (`docs/dispatcher/ajm_filters.any`) must be included after `default_filters.any` (Dispatcher uses last-match-wins).
+- The package ships four service users plus `/var/aem-job-manager` and `/conf/aem-job-manager` stores, and creates no user groups. Role groups come from OSGi configuration (`viewerGroups`, `operatorGroups`, `adminGroups`, `topicOperatorGroups`).
+- A standard Cloud Manager install is author-only; a Dispatcher-fronted or custom mount needs the dispatcher deny fragment (`docs/dispatcher/ajm_filters.any`) included last in `filters.any`, after `default_filters.any` and all project allow rules (Dispatcher uses last-match-wins).
 - Repository documentation lives in `docs/` and is the source of truth. The root `README.md` is the product overview; `docs/README.md` is the index.
 
 ## Capabilities and Constraints
@@ -50,13 +50,13 @@ Confirmed capabilities that the site should surface truthfully:
 - **Job inspection**: list and detail views, normalized state buckets, raw Sling state, keyset pagination, failure clustering, state filters pushed to Sling query types, explainability for why a job is not running, requeue lineage, ownership annotations, pinned jobs, local/UTC time-zone preference, sortable headers.
 - **Job actions**: stop, retry, remove history, requeue, trigger a job from a catalog topic, dry-run and idempotent submit via `requestId`, `allowedActions` and `blockedReasons` shared between UI and endpoint, CSV export.
 - **Failure triage**: event-driven quarantine capture, Parked view, redrive and redact actions, quarantine reads audited.
-- **Audit and compliance**: write-ahead append-only JCR audit store, `INTENT`/`OK`/`FORBIDDEN` records, NDJSON logger sink for SIEM forwarding, daily retention task, audit CSV, property redaction, actor/role/impersonation attribution, request correlation id.
-- **Access control**: viewer/operator/administrator roles from configured groups, topic-scoped operator permissions, read-only default, out-of-the-box topic protection, CSRF and request guards, per-user break-glass elevation with reason/ticket/expiry, impersonated sessions always read-only, four split service users proven by diagnostics.
+- **Audit and compliance**: write-ahead append-only JCR audit store, records including `INTENT`, `OK`, `FORBIDDEN` and `PARTIAL`, NDJSON logger sink for SIEM forwarding, scheduled retention task (`auditRetentionCron`, default nightly `0 30 3 * * ?`), audit CSV, property redaction, actor/role/impersonation attribution, request correlation id.
+- **Access control**: viewer/operator/administrator roles from configured groups (built-in `admin` always resolves to Administrator), topic-scoped non-admin permissions, read-only default, out-of-the-box (OOTB) topic protection, CSRF and request guards, per-administrator break-glass elevation (5–240 min) with reason, optional ticket and expiry, impersonated sessions always read-only, four separate service users (`read`, `write`, `audit`, `retention`) verified by diagnostics.
 - **Operations**: readiness doctor, on-demand queue health/wait SLO/drain ETA, diagnostics probes, request/elevation/quarantine stores, freeze and uninstall procedures, ownership profiles, exception statistics.
 - **Notifications**: one outbound pipeline with three classes — immediate failures (redacted `.txt` attachment by email, bounded inline excerpt in chat), immediate write operations, and cron-batched success digest; Slack, Teams, and email transports; caps and refusal codes.
-- **Developer surface**: 15 HTTP API resource types under the dashboard API tree (split into generated endpoint pages), exported `core` packages, supported API is effectively `PhaseLog`, `library-consumers` guide, extension recipes, test layers and gates.
-- **Documentation set**: 20 Markdown guides across Start here, Configuration and operations, Architecture and security, Reference, and Contributing; 5 drawio/PNG/SVG architecture diagrams; inline Mermaid figures; brand assets and console screenshots.
-- **Current release context**: README references version `1.1.2`; the repository version is `1.1.3-SNAPSHOT`. The site must not present unreleased features as shipped unless the content is updated.
+- **Developer surface**: HTTP API resource types under the dashboard API tree (split into generated endpoint pages by `site/scripts/`), exported `core` packages, supported API is `PhaseLog` and `ApiResources` (other exported packages are internal), `library-consumers` guide, extension recipes, test layers and gates.
+- **Documentation set**: repository guides across Start here, Configuration and operations, Architecture and security, Reference, and Contributing; editable architecture diagrams with exported PNG/SVG images; inline Mermaid figures; brand assets and console screenshots.
+- **Current release context**: GitHub Releases and Maven Central are independent channels and can lag each other. Read the current tagged release and latest Maven Central version from the repository README/release reference, and do not present unreleased features as shipped unless the content is updated.
 
 Constraints:
 
@@ -86,8 +86,8 @@ Constraints:
 - `docs/contributing/extending.md` and its recipe/reference pages, `testing.md`, `release.md`, `release-reference.md`, `roadmap.md` — extension recipes, shared guardrails, test layers, release runbook and reference, backlog.
 - `docs/dispatcher/README.md` and `docs/dispatcher/ajm_filters.any` — dispatcher deny fragment and verification.
 - `docs/diagrams/01-*.png` through `05-*.png` plus editable drawio/SVG.
-- `docs/website-assets/brand/icon.svg`, `banner.svg`, `banner@2x.png`, `JOB-Manager-DashBoard.png`, `job-detail.png`, `job-detail-900.png`, `icons.html`.
-- `site/` was consolidated during the site build: the old duplicate `site/assets/` files were byte-identical to `docs/website-assets/`, so `docs/website-assets/` is the single canonical brand and screenshot source consumed by the site importer.
+- `docs/website-assets/brand/` (`icon.svg`, `banner.svg`, `banner@2x.png`, `JOB-Manager-DashBoard.png`, `icons.html`), `docs/website-assets/` (`job-detail.png`, `job-detail-900.png`), and `docs/website-assets/console/` (WebP/MP4 console media).
+- `docs/website-assets/` is the single canonical brand and screenshot source consumed by the site importer.
 
 No customer logos, quotes, benchmarks, case studies, pricing, or third-party adoption evidence exist in the repository. Do not fabricate them.
 

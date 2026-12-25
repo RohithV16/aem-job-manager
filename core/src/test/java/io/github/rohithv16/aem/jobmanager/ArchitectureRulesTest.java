@@ -26,13 +26,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>An earlier version of this test used ArchUnit's class-file importer. It was correct and took
  * three to six minutes, because the importer resolves the whole classpath to answer a question that
- * four text scans answer in milliseconds — and a gate that slow is a gate people skip. These rules
+ * six text scans answer in milliseconds — and a gate that slow is a gate people skip. These rules
  * only read the files the bundle is built from, so a failure names the file and the line instead of
  * a generated class name.</p>
  *
  * <p>What this cannot see: a fully qualified reference written inline instead of imported, a
  * dependency reached through reflection, or generated source. Those are acceptable blind spots here
- * because all four rules are about annotations and imports that Sling reads as literal strings.</p>
+ * because all six rules are about annotations, literals and imports that Sling reads directly.</p>
  */
 class ArchitectureRulesTest {
 
@@ -41,7 +41,7 @@ class ArchitectureRulesTest {
     private static final String ROOT = "io/github/rohithv16/aem/jobmanager";
     private static final String PACKAGE_ROOT = "io.github.rohithv16.aem.jobmanager.";
 
-    /** Layers whose dependencies are frozen. Packages outside this set (model, spi, ...) are free. */
+    /** Layers whose dependencies are frozen. Packages outside this set (model, relay, ...) are free. */
     private static final Set<String> LAYERS =
             Set.of("api", "audit", "config", "security", "service", "util");
 

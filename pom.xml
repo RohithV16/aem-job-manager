@@ -511,8 +511,11 @@
                         <extensions>true</extensions>
                         <configuration>
                             <publishingServerId>central</publishingServerId>
-                            <autoPublish>false</autoPublish>
-                            <waitUntil>uploaded</waitUntil>
+                            <!-- Publish automatically once Central validates the deployment, and keep the
+                                 Maven build waiting until it is live so the release workflow updates the docs
+                                 snippets and tags the release only after Central has accepted the version. -->
+                            <autoPublish>true</autoPublish>
+                            <waitUntil>published</waitUntil>
                             <!-- Central receives the two consumable coordinates plus the parent POM
                                  they inherit from. ui.frontend is build-time only, and ui.apps /
                                  ui.config ride inside the `all` package (they are optional

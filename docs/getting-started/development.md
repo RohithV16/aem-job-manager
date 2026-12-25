@@ -18,21 +18,31 @@ workflow files under `.github/workflows/`.
 | JDK (build) | 21 (JDK 25 also accepted) | `maven-enforcer-plugin`: `requireJavaVersion [21,)` |
 | JDK (local AEM SDK runtime) | 21 | the SDK's own requirement, not the build's |
 | Maven | 3.9+ | `requireMavenVersion [3.9.0,)` |
-| AEM SDK (target instance) | 2026.10+ | not pinned by the build; see [operations.md](../operations/operations.md) |
+| AEM SDK (target instance) | 2026.10+ | not pinned by the build; see [install.md](./install.md) |
 | AEM SDK API (compile) | `2026.3.25194.20260330T181734Z-260300` | `aem.sdk.api` in the root `pom.xml` |
-| Node | 22.23.3 | `node.version` in the root `pom.xml` |
-| package manager (npm) | 10.9.0 | `npm.version` in the root `pom.xml` |
+| Node | 22.23.3 (CI e2e/release use 24) | `node.version` in the root `pom.xml` |
+| npm | 10.9.0 | `npm.version` in the root `pom.xml` |
 | React / Vite / TypeScript | 19 / 7 / 5.7 | `ui.frontend/package.json` |
 
 Node is only needed if you work in `ui.frontend` directly. The Maven build downloads its own copy
-into `ui.frontend/node/` (gitignored) through `frontend-maven-plugin`.
+into `ui.frontend/node/` (gitignored) through `frontend-maven-plugin`. Note that `sonarcloud.yml`
+uses Node 22, while `e2e-mock.yml`, `release.yml`, and `scripts/release-gate.sh` use Node 24.
+
+### Quickstart
+
+```bash
+mvn -B -ntp clean verify                           # Full reactor gate
+./scripts/deploy-local.sh                          # Deploy local SNAPSHOT to http://localhost:4502
+(cd ui.frontend && npm run dev)                    # Dev server at http://localhost:5173/?mock
+(cd ui.frontend && npm run e2e:mock)               # Hermetic Playwright mock suite (no AEM needed)
+```
 
 ## Java versions
 
-The build targets Java 21 — toolchain and bytecode — because that is the combination every AEMaaCS
-environment runs by default. `.cloudmanager/java-version` is `21`, so Cloud Manager builds with the
-same JDK and does not opt the environment into the Java 25 runtime. A JDK 25 installation can build
-the project locally; `.cloudmanager/java-version` is the only thing that decides the pipeline's JDK.
+The build targets Java 21 bytecode — and pins `.cloudmanager/java-version` to `21` — because that
+is the combination every AEMaaCS environment runs by default, so Cloud Manager does not opt the
+environment into the Java 25 runtime. A JDK 25 installation can build the project locally;
+`.cloudmanager/java-version` is the only thing that decides the pipeline's JDK.
 
 | Property / profile | Effect |
 | --- | --- |
@@ -70,9 +80,12 @@ Module responsibilities and what is deliberately outside the package are in
 ## Build and publish
 
 CI builds and verifies the project. `.github/workflows/release.yml` is manual (`workflow_dispatch`)
-and publishes the `all` zip, core jar and `SHA256SUMS` to GitHub Releases and/or stages the parent
-POM, `core` and `all` on Maven Central. See [release.md](../contributing/release.md) for the release
-path and [install.md](./install.md) for consuming an installed package.
+and publishes the `all` zip, core jar and `SHA256SUMS` to GitHub Releases and/or publishes the
+parent POM, `core` and `all` to Maven Central when `maven_central` is selected (the `release` profile
+auto-publishes and waits until live). The channels are independent: GitHub Releases can be ahead
+while Maven Central stays at its last published version until a release run selects `maven_central`.
+See [release.md](../contributing/release.md) for the release path and [install.md](./install.md) for
+consuming an installed package or embedding it in a project.
 
 For local work, `scripts/deploy-local.sh` builds the `all` package and installs the current tree on a
 local SDK; `scripts/install-job-manager-package.sh` installs a GitHub release. Both default to
@@ -93,10 +106,10 @@ clientlib is published, and [testing.md](../contributing/testing.md) lists what 
 
 Node is provisioned by the Maven build into `ui.frontend/node/`. For a standalone frontend workflow,
 use that Node on the path. In development, Vite proxies the console API and CSRF endpoint to
-`http://localhost:4502`, so a running SDK is the default target; adding `?mock` to the URL serves the
-in-memory fixtures from `src/api/mock.ts` with no instance at all. Mock mode is development-only (the
-branch is compiled out of production builds), enabled by query parameter rather than environment
-variable, and the console preserves `mock` across navigation.
+`http://localhost:4502`, so a running SDK is the default target; adding `?mock` (for example
+`http://localhost:5173/?mock`) serves the in-memory fixtures from `src/api/mock.ts` with no instance
+at all. Mock mode is development-only (the branch is compiled out of production builds), enabled by
+query parameter rather than environment variable, and the console preserves `mock` across navigation.
 
 The mock Playwright project is hermetic: it starts Vite and needs no AEM instance. The live projects
 need the `all` package installed and **throw instead of skipping** when the instance is unreachable
@@ -109,53 +122,58 @@ committed so mock visual regression gates in CI (see [testing.md](../contributin
 
 | Suite | Location | Runs in |
 | --- | --- | --- |
-| JUnit 5 + AEM Mocks + Mockito | `core/src/test/java` | Maven `verify` |
+| JUnit 6 (Jupiter) + AEM Mocks + Mockito | `core/src/test/java` | Maven `verify` |
 | Architecture rules (source scans) | `ArchitectureRulesTest` | Maven `verify` |
 | DTO ↔ TypeScript contract (Java half) | `DtoContractTest` | Maven `verify` |
 | DTO ↔ TypeScript contract (TS half) | `ui.frontend/src/test/dtoContract.test.ts` | Vitest run |
 | Vitest component and unit tests | `ui.frontend/src/**/*.test.ts(x)` | Maven `verify` and Vitest |
 | Playwright `mock` (hermetic) | `ui.frontend/e2e/mock` | CI (no AEM); outside the reactor |
-| Playwright live `normal`/`visual`/`api`/`webkit` | `ui.frontend/e2e` | outside both, local SDK only |
+| Playwright live `normal`/`visual`/`api`/`webkit`/`firefox` | `ui.frontend/e2e` | outside Maven and CI; needs a running AEM instance (defaults to local SDK) |
 
-Surefire pins every test JVM to UTC, `en_US` and UTF-8, and `DeterminismTest` fails if that contract
-is removed. A date assertion must not depend on the workstation's timezone.
+Surefire pins every test JVM to UTC, `en_US` and UTF-8; `DeterminismTest` guards the UTC/locale pins.
+A date assertion must not depend on the workstation's timezone.
 
 `@Tag("quarantine")` excludes a test from the default run. A quarantined test carries an owner and an
 expiry in the javadoc above the tag; it rejoins the default suite by losing the tag, not by being
-deleted. `scripts/quarantine-list.sh` lists the current quarantined tests.
+deleted. `scripts/quarantine-list.sh` lists the current quarantined tests. Run them deliberately with
+`mvn -Pquarantine test`.
 
 ## Gates
 
 The Maven `verify` lifecycle in CI is the gate. It covers compilation at the enforcer's JDK level,
-the Java test suite, the JaCoCo ratchet in `core/pom.xml`, `ArchitectureRulesTest` (no
+the Java test suite, the JaCoCo ratchet in `core/pom.xml`, `ArchitectureRulesTest` (6 rules: no
 `sling.servlet.paths` / `@SlingServletPaths`, every servlet/filter using
-`@SlingServletResourceTypes` / `@SlingServletFilter`, repository access confined to the service
-tier, no new layer dependency), `DtoContractTest`, FileVault package validation, HTL validation with
+`@SlingServletResourceTypes` / `@SlingServletFilter`, one HTTP verb per array entry in
+`methods`, legal slash-separated `JOB_TOPIC` values, `ResourceResolver` banned in `config` and
+`util` — `model` is intended too but currently skipped because it is not in `LAYERS` — and no new
+layer dependency), `DtoContractTest`, FileVault package validation, HTL validation with
 warnings as errors, the `aemanalyser` `project-analyse` run in `all`, and the frontend dependency
 audit, build, typecheck, Vitest coverage thresholds and contract test.
 
-`.github/workflows/sonarcloud.yml` runs that build with the Sonar scan on pull requests, pushes to
-`main` and manual dispatches. `.github/workflows/release.yml` runs the same frontend gate and the
-Maven `verify` lifecycle before versioning and publishing.
+`.github/workflows/sonarcloud.yml` runs that build with the Sonar scan on pull requests and manual
+dispatches (merges to `main` do not trigger it). `.github/workflows/release.yml` runs the same
+frontend gate and the Maven `verify` lifecycle before versioning and publishing.
 
 Floors are hardcoded in the two build configs; `coverage-baseline.properties` records the measurement
 they came from and changes nothing. Details are in [CONTRIBUTING.md](../../CONTRIBUTING.md) and
 [testing.md](../contributing/testing.md).
 
-`scripts/release-gate.sh` bundles the same checks with the analyzer treated as strict and writes
-`target/release-gate/<stage>.log` plus `target/release-gate/status.json`: `build` packages the
-reactor and fails on analyzer warnings, `verify` checks the SPA typecheck/coverage, quarantine list
-and DTO fixture, and `publish` builds the SHA-256 manifest and uploads only with `AJM_PUBLISH=1`.
-Each stage can run on its own and exits with its own status; `--stage all` runs them in order and
-stops at the first failure.
+`scripts/release-gate.sh` writes `target/release-gate/<stage>.log` plus
+`target/release-gate/status.json`: `build` runs offline `mvn -o -B -ntp clean package` (tests and
+the JaCoCo ratchet — note `aemanalyser` is bound to `verify`, so the warning grep in `stage_build`
+is currently a no-op), `verify` checks the SPA typecheck/coverage, quarantine list and DTO fixture,
+and `publish` builds the unsigned SHA-256 manifest and uploads only with `AJM_PUBLISH=1`. Each
+stage can run on its own and exits with its own status; `--stage all` runs them in order and stops
+at the first failure.
 
 ## Adding an endpoint
 
 The API is a resource tree with no path-bound servlets: a new endpoint needs a resource node under
 `<api>` in `ui.apps/src/main/content/jcr_root/apps/aem-job-manager/content/dashboard/.content.xml`,
 a constant in `api/ApiResources.java`, and either a Sling Models exporter (read) or a
-resource-type servlet (write). Five resource types (`list`, `detail`, `elevation`, `quarantine`,
-`views`) also carry an optional `cq:Component` node under `components/api/`.
+resource-type servlet (write). Only five resource types (`list`, `detail`, `elevation`,
+`quarantine`, `views`) have a `cq:Component` marker node under `components/api/`; it is not required
+for a new endpoint to resolve.
 
 If the response shape changes, update
 `core/src/test/resources/contract/dto-contract.json`, `ui.frontend/src/api/types.ts`,

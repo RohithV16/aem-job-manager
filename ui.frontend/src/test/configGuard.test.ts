@@ -136,7 +136,7 @@ function statementsFor(principal: string, operation: Operation, path: string): A
     .filter((statement) => statement.operation === operation && statement.path === path);
 }
 
-/** `jcr:write` is the shorthand the file uses for the audit tree; the read user spells it out. */
+/** `jcr:write` is the shorthand used on writable stores; append-only/read ACLs spell privileges out. */
 function coversWrite(statement: AclStatement): boolean {
   const privileges = statement.privileges;
   return (

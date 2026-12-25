@@ -21,9 +21,9 @@ the **values** of property names that match a sensitive-name rule with `[REDACTE
 patterns only add to the floor, which cannot be switched off: a typo in the list must not start
 printing tokens. The built-in rule matches names containing password/passwd/pwd, secret, token,
 apiKey/api_key/api-key, credential, authorization, cookie, session, privateKey/private_key, dsn,
-connectionstring, passphrase/passcode; names starting with `auth` (but not `author`); names ending
-with `pass`, `_key` or `-key`, equal to `key`, or starting with `key_`; and names ending with `Key` or
-`Passphrase` (camel-case suffixes such as `signingKey`).
+connectionstring, passphrase/passcode; names starting with `auth` except names starting with
+`author`; names ending with `pass`, `_key` or `-key`, equal to `key`, or starting with `key_`; and
+names ending with `Key` or `Passphrase` (camel-case suffixes such as `signingKey`).
 
 ## Configuration
 
@@ -44,27 +44,34 @@ The default list is `["*token*","*secret*","*password*","*passwd*","*auth*token*
 The key survives; the value does not:
 
 ```json
-{ "apiToken": "[REDACTED]", "topic": "com/acme/x", "attempt": 2 }
+{ "apiToken": "[REDACTED]", "path": "/content/acme", "attempt": "2" }
 ```
 
 Keeping the key is intentional: "the job carried no credentials" and "the job carried a credential
 we will not show you" are different diagnoses. Name-matched values become `[REDACTED]`; inline
-scrubbing of `key=value` fragments and `Bearer` tokens in free text uses lowercase `[redacted]`.
+scrubbing in free text (`JobMapper.redactText`) replaces credential-shaped values in quoted JSON
+pairs (`"password": "…"`), `Authorization`/`Proxy-Authorization` headers (including `Bearer`/
+`Basic`), standalone `Bearer <token>` strings, and `key=value` / `key: value` / `key value`
+fragments with lowercase `[redacted]` (preserving surrounding quotes when present).
 
 ## Where it is applied
 
 | Path | Applied in |
 | --- | --- |
-| Job detail (`includeDetails=true`) and JSON detail export | `JobMapper.properties(...)` before the DTO is built |
-| List JSON (`includeDetails=true`) | Same DTO — nothing to do separately |
+| Job detail (`detail.model.json`, always detailed) and JSON detail export | `JobMapper.properties(...)` before the DTO is built |
+| List JSON (`list.model.json?includeDetails=true`) and JSON list export | Same DTO — nothing to do separately |
+| Trigger template (`GET …/api/trigger.json`) | `JobTriggerServiceImpl.buildTemplate(...)` calls `JobMapper.sanitize(...)` with the configured patterns |
 | Job list CSV export | Fixed columns only; no job property map is exported |
 | Quarantine capture | `QuarantineServiceImpl.snapshot(...)` calls `JobMapper.sanitizeTyped(...)` before the payload is written to `/var/aem-job-manager/quarantine` |
 | List search (`q`) | `JobQueryServiceImpl.matchesSearch(...)` redacts raw property values (including nested keys) before building the searchable text |
+| Progress log & phases | `JobMapper.toDtoWithDetails` runs `redactAll(rawLog)` before parsing `phases` |
+| Outbound notifications (`ChatOpsRelayImpl`) | Runs `JobMapper.redactText` on emitted strings and `JobMapper.isSensitiveName` on `details` and failure-log `properties` entries |
 
-The mapper is the only producer of the job property map, so a new JSON or UI surface that reads the
-DTO inherits redaction; re-reading `job.getPropertyNames()` directly would bypass it. Platform
-bookkeeping (`event.job.*`, `slingevent:`, `sling:`, `jcr:`, `rep:`) is dropped from the detail
-property map entirely.
+The mapper is the only producer of the DTO's property map, so a new JSON or UI surface that reads the
+DTO inherits redaction. Any surface that reads `job.getPropertyNames()` directly (trigger template,
+search, quarantine snapshot) must call one of the `JobMapper` redaction/sanitize helpers; otherwise it
+bypasses redaction. Platform bookkeeping (`event.job.*`, `slingevent:`, `sling:`, `jcr:`, `rep:`) is
+dropped from the detail property map entirely.
 
 ## Nested values
 
@@ -84,15 +91,25 @@ which scrubs `key=value` fragments and `Bearer <token>` pairs in place.
 ## Limits worth stating
 
 - `data` or `payload` is not matched by default; add `*payload*`/`*data*` if your application hides
-  secrets there, accepting that a generic name also hides debug content. The quarantine snapshot's
-  32 KiB property budget accounts for the full serialized size of nested maps, collections and
-  arrays, not the display-truncated text.
+  secrets there, accepting that a generic name also hides debug content and matches names such as
+  `metadata` or `database`.
+- The quarantine snapshot caps properties at 200 entries and a 32,768-character budget (UTF-16
+  characters, not UTF-8 bytes), counting each property name plus its full scrubbed string value or
+  JSON-serialized scrubbed nested value. Top-level strings and direct string elements inside arrays
+  are capped at 4,000 characters (`…` appended); direct array elements are capped before sizing,
+  while collection (`List`) and `Map` values are not length-capped individually. Exceeding the
+  entry count, budget, or 4,000-character cap sets `propertiesOmitted`.
+- Separately, an administrator can clear a stored quarantine record in place via
+  `POST …/api/quarantine` with `{"action":"redact"}` (which sets `propertiesOmitted: true`).
 - Configured globs match whole keys only and support `*` as the sole wildcard; nested map keys and
   collection/array values are scrubbed recursively with the same patterns.
 - Quarantine **redrive** does not replay a redacted payload: if the stored record has
-  `propertiesOmitted` or any property value containing `[REDACTED]`, the endpoint refuses with
+  `propertiesOmitted` (redaction, truncation or caps) or any property value recursively contains the
+  redaction placeholder (case-insensitive: `[REDACTED]` or `[redacted]`), the endpoint refuses with
   outcome `REFUSED` (HTTP `200`) rather than running the handler against placeholder values.
-  Redaction is a display guarantee, not a reversible mask.
-- This is display/export hygiene, not access control: CRX/DE can still read the job's properties.
+  Redaction is a one-way guarantee: redacted values cannot be replayed or restored.
+- This is display/export hygiene, not access control: the raw job properties remain in Sling's job
+  store and are still readable by anyone with repository/service-user access (for example CRX/DE on
+  local SDK or AMS where available).
 
 See [Audit trail](./audit-trail.md) for the audit record itself and [Access control](./access-control.md) for the overall security model.

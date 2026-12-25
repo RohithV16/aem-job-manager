@@ -1,13 +1,13 @@
 ---
 title: "Extending the console"
-description: "Recipes for adding an API endpoint, OSGi service, store path, configuration key or scheduled task, and the shared guardrails the build enforces."
+description: "Recipes for adding an API endpoint, OSGi service, store path, configuration key or scheduled job or listener, and the shared guardrails the build enforces."
 category: "Contributing"
 order: 2
 ---
 # Extending the console
 
-Start from the recipe that matches the change you are making. Every recipe ends with the tests and
-documentation updates it requires, and all of them rely on the shared contracts in the
+Start from the recipe that matches the change you are making. The recipes cover the code and tests
+for each change and all of them rely on the shared contracts in the
 [extending reference](./extending/reference.md).
 
 ## Choose a recipe
@@ -23,12 +23,20 @@ documentation updates it requires, and all of them rely on the shared contracts 
 
 ## Before you start
 
-- **Respect the layer allowlist.** The `core` package dependencies are frozen and checked in both
-  directions by `ArchitectureRulesTest`; see the
+- **Respect the layer allowlist.** Imports between the top-level `api`, `audit`, `config`,
+  `security`, `service` and `util` layers are frozen by `ArchitectureRulesTest` (both added edges
+  and stale allowlist entries fail the build); see the
   [layer rules](./extending/reference.md#layer-rules-and-exported-packages).
-- **Keep resolvers in the service tier.** Reads use the `read` subservice and writes use `write`; a
-  model, config or util class never touches a `ResourceResolver`. The rule and its exceptions are in
+- **Keep service resolvers in the service tier.** Repository access uses the four subservice roles
+  — `read`, `write`, `audit` and `retention` (default names `aem-job-manager-*`).
+  `ArchitectureRulesTest` currently enforces the `ResourceResolver` ban on the top-level `config`
+  and `util` packages (keep `model` resolver-free too — its check in
+  `repository_access_stays_in_the_service_tier` is currently skipped because `model` is not in
+  `LAYERS`); Sling models under `api/model` may use the request resolver, and `DiagnosticsModel`
+  opens the four service resolvers only for permission probes. Write resolver exceptions are under
   the [resolver rules](./extending/reference.md#resolver-rules).
 - **Write the failure contract first.** New service methods state what `null`, `false` and exceptions
   mean, and degradation paths are covered by tests.
-- **Update the docs with the code.** Each recipe lists the pages and `CHANGELOG.md` entry it needs.
+- **Update the docs with the code.** Apply the affected `docs/` pages and add a `CHANGELOG.md`
+  (`## Unreleased`) entry as required by [`CONTRIBUTING.md`](../../CONTRIBUTING.md); the API
+  endpoint recipe lists the pages it touches.

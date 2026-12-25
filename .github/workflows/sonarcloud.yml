@@ -53,8 +53,9 @@ jobs:
           restore-keys: ${{ runner.os }}-m2
       - uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
         id: auth
+      # Keep the Sonar scanner version in sync with `<sonar.maven.version>` in the root pom.xml.
       - name: Build, test and analyze
-        run: mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:5.7.0.6970:sonar -Dsonar.organization=${{ steps.auth.outputs.organization }} -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
+        run: mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar -Dsonar.organization=${{ steps.auth.outputs.organization }} -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
 
       # The one artifact anyone installs, uploaded from the build that already ran — there is no
       # second `mvn verify` anywhere in CI.

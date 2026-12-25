@@ -2,8 +2,9 @@ name: E2E (mock)
 
 # Hermetic Playwright gate: the `mock` project runs against the Vite dev server with `?mock=1`
 # fixtures (`src/api/mock.ts`), so it needs no AEM instance and runs on every PR. The live
-# projects (`normal`/`api`/`visual`/`webkit`) stay local-SDK-only — they need a running instance
-# with the `all` package installed and fail fast (never skip) when it is absent.
+# projects (`normal`/`api`/`visual`/`webkit`/`firefox`) stay local-SDK-only — they need a running
+# instance with the `all` package installed (`./scripts/deploy-local.sh`) and fail fast (never
+# skip) when it is absent.
 #
 # Mock visual baselines are platform-suffixed (`-mock-darwin` / `-mock-linux`) and both sets are
 # committed (linux generated in the Playwright Docker image), so the visual specs gate here too.

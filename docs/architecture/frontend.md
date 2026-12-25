@@ -23,8 +23,8 @@ run through CI; this guide covers structure and rules.
 | --- | --- | --- |
 | `src/api/client.ts` | Every HTTP call, `ApiError`, `jobQueryString`, CSV/export URL builders | The only module that calls `fetch` |
 | `src/api/types.ts` | TypeScript mirror of `JobDtos` | Renames here fail `src/test/dtoContract.test.ts` |
-| `src/api/mock.ts` | Hand-written responses for `?mock` | Development only (`import.meta.env.DEV`), tree-shaken from production |
-| `src/hooks.ts` | **All** console query and mutation hooks, one file | Shared views are queried from `App.tsx`; query keys, polling, timeouts and invalidation live here |
+| `src/api/mock.ts` | Hand-written responses for `?mock` | Development only (`import.meta.env.DEV`), tree-shaken from production (`api/mockVariant.ts` is imported at top level for variant query params) |
+| `src/hooks.ts` | Most console query and mutation hooks, one file | Exceptions: shared-views query/writes and elevation mutations are called directly in `App.tsx`, and template fetches in `TriggerJobPage.tsx`; query keys, polling, timeouts and invalidation otherwise live here |
 | `src/lib/*` | Logic and small browser helpers, one concern per module (`route`, `urlState`, `views`, `motion`, `columns`, `elevation`, `format`, `cursor`, `palette`, `actions`, `auditVocabulary`, `storage`, `announce`, `clipboard`, `keyboard`, `observability`, `rowmarks`, `topology`, `query`, `filters`, `toastStore`, `paletteStore`, ...) | Mostly pure; a few `use*` modules wrap DOM APIs and the toast/palette stores are small external stores. Behavior suites live under `src/test/` |
 | `src/components/*` | One component per file, `.ajm-` class names | `App.tsx` composes `Sidebar`, `Topbar`, the pages (`JobsPage`, `AuditView`, `AboutView`, `AdminView`, `TriggerJobPage`); `JobsPage` mounts `JobDetailDialog`; `ToastHost` subscribes to the toast store |
 | `src/styles.css` | The single stylesheet, tokens included | |
@@ -43,10 +43,10 @@ wrap DOM APIs); rendering belongs in `src/components`. `columns.ts` owns the gri
   response into `useState` except as a derived projection.
 - **Preferences** (filters, view, tab, theme, time zone, refresh interval, columns, density,
   announcer, pins) live in `localStorage` behind helpers. Motion follows the OS and is not stored.
-- **Transient overlay state** lives in two small external stores: `lib/paletteStore.ts` for the
-  command palette and `lib/toastStore.ts` for toasts. Opening, dismissing or auto-dismissing an
-  overlay therefore does not re-render `JobsPage` or the chrome; `ToastHost` is the only toast
-  subscriber.
+- **Transient overlay and status state** lives in three small external stores: `lib/paletteStore.ts`
+  for the command palette, `lib/toastStore.ts` for toasts, and `lib/statusStore.ts` for refresh/busy
+  status in the topbar. Opening, dismissing or updating them therefore does not re-render `JobsPage`
+  or `App`; `ToastHost` is the only toast subscriber.
 - `?mock` mode serves shaped fixtures from `api/mock.ts` for the fetch paths it covers, gated on
   `import.meta.env.DEV`; `isMockMode(search, dev)` is the pure helper.
 
@@ -67,16 +67,15 @@ Five files, in order. The Java side is in
 
 ## Adding a hook
 
-Hooks live in `src/hooks.ts`, one per endpoint plus one per mutation (the shared-views query lives
-in `App.tsx`).
+Most hooks live in `src/hooks.ts`, one per endpoint plus one per mutation (exceptions above).
 
 - **Query key = resource + parameters.** `['meta']`, `['health']`, `['queue']`, `['diagnostics']`,
-  `['quarantine']` are singletons; `['jobs', params]`, `['audit', params]` and `['job', id]` carry
-  parameters. Mutations invalidate by the first key element (including the retired `['stats']`
-  prefix).
-- **Singleton probes set `retry: 0`.** `useMeta`, `useHealth`, `useQueue` and `useDiagnostics` (and
-  the shared-views query) do not retry, so a failed poll cannot add latency to the next one; list,
-  detail and audit queries inherit the QueryClient default of one retry.
+  `['quarantine']` are singletons; `['jobs', params]`, `['audit', params]`, `['job', id]` and
+  `['views', instanceId]` carry parameters. Mutations invalidate by the first key element
+  (including the retired `['stats']` prefix).
+- **Singleton probes set `retry: 0`.** `useMeta`, `useHealth`, `useQueue`, `useDiagnostics` and
+  shared views do not retry, so a failed poll cannot add latency to the next one; list, detail,
+  audit, quarantine and pinned queries inherit the QueryClient default of one retry.
 - **Polling is a function of visibility, payload and the auto-refresh preference, never a fixed
   timer.** Use `refetchInterval: () => (document.hidden ? false : interval)`. `useJob` stops once
   terminal, does not keep previous data (the popup must not show another job's actions while
@@ -90,8 +89,8 @@ in `App.tsx`).
   `['audit']`, each affected `['job', id]`).
 - **Errors are `ApiError`.** `request()` throws `ApiError(status, code, message)` with the server's
   `error.code` (or `HTTP_<status>`), so callers branch on `status`/`code`, not message text. A 401, a
-  redirect, or a non-JSON 2xx (AEM's expired-session HTML page) becomes
-  `ApiError(401, 'SESSION_EXPIRED')`; `onSessionExpired` returns the shell to sign-in from any query,
+  redirect, or a 2xx HTML login page becomes `ApiError(401, 'SESSION_EXPIRED')`; other malformed
+  2xx responses become `MALFORMED_RESPONSE`. `onSessionExpired` returns the shell to sign-in from any query,
   including CSV downloads (`downloadCsv` shares the timeout and session-expiry classification).
   `App.tsx` keeps the sign-in link's `resource` (page path plus `?job=`) so the open job survives
   signing in. Requests time out at `REQUEST_TIMEOUT_MS` (25 s); the list poll backs off on failure.
@@ -106,8 +105,8 @@ in `App.tsx`).
 **Filter dimension** (`lib/urlState.ts` owns `Filters`, `defaultFilters`, `FILTER_KEYS`;
 `lib/query.ts` owns the request mapping): add it to `Filters`/`defaultFilters`, round-trip it in
 `applyFilters`/`parseFilters` (and the explicit field list in `coerceFilters`), add it to
-`FILTER_KEYS`, map it in `jobQueryFor` only if the endpoint accepts it, and add a control in
-`Filters.tsx`. The persisted `owner`, `slaOnly` and `site` fields are round-tripped for stored
+`FILTER_KEYS`, map it in `jobQueryFor` and `JobQueryParams`/`jobQueryString` in `api/client.ts` only
+if the endpoint accepts it, and add a control in `Filters.tsx`. The persisted `owner`, `slaOnly` and `site` fields are round-tripped for stored
 filters/saved views for compatibility, but `jobQueryFor` currently ignores them and no UI control
 applies them; if site filtering is wired later, map `filters.site` to the server's `scope=site:<id>`
 and document that behavior. `sameFilters` compares the serialized
@@ -119,7 +118,7 @@ repository store; there are no browser-local saved views. The selected view id a
 `aem.jobmanager.view` / `aem.jobmanager.filters`, never in the URL. The command palette reads
 `allViews(shared)`; the topbar **Views** dropdown lets every console role apply views and gives
 administrators with effective writes the same save/edit/delete controls as Admin's saved-views
-panel (non-admins see the apply-only summary). Shared views are under
+panel (non-admins see a disabled Save view button and the administrator-managed summary). Shared views are under
 [Shared views and job links](#shared-views-and-job-links).
 
 **Tab**: add the id to `TABS` in `lib/route.ts`, the `readTab()` whitelist in `lib/urlState.ts`,
@@ -154,7 +153,7 @@ command palette iterates `TABS` automatically, subject to its Audit/Admin guard.
 - **Never throw.** Every accessor is wrapped in `try/catch` with a default — private mode, a full
   disk or a malformed value is caught and falls back.
 - **No `storage` events for data preferences.** A change in one tab does not re-filter another; only
-  theme (`spectrumTheme` when there is no explicit override) and time zone are followed across tabs.
+  theme (both explicit overrides and `spectrumTheme`) and time zone are followed across tabs.
 - A new preference: instance-specific → an `ajm.` key helper next to its owner; console-wide → use
   the `{v, value}` helpers from `lib/storage.ts` and define the key beside its owner. Do not invent
   a third pattern.
@@ -177,19 +176,22 @@ CSS-in-JS or utility framework.
 - **Dark mode is keyed on both `.ajm-shell--dark` and `[data-theme='dark']`** (the shell sets both);
   motion is carried by the `data-motion="full|off"` attribute on `.ajm-shell`. Hover styles live
   under `@media (hover: hover) and (pointer: fine)` so taps do not latch hover tints.
-- **Type tokens and spacing are rem.** The type ramp is `--ajm-fs-2xs` … `--ajm-fs-xl`
-  (0.6875/0.75/0.8125/0.9375/1.125/1.25 rem, i.e. 11/12/13/15/18/20 px at the default 16 px root);
-  `--ajm-fs-2xs` is the floor for functional text and the stylesheet has no literal `font-size`.
+- **Type tokens and row-height variables are rem; spacing uses px.** The type ramp is `--ajm-fs-2xs`
+  … `--ajm-fs-xl` (0.6875/0.75/0.8125/0.9375/1.125/1.25 rem, i.e. 11/12/13/15/18/20 px at the default
+  16 px root); `--ajm-fs-2xs` is the floor for functional text. There are no ad-hoc font sizes; the
+  only literal `font-size: 16px` is the coarse-pointer trigger-input override.
 - **Motion follows the OS only.** Decorative animation lives inside
   `@media (prefers-reduced-motion: no-preference)`; `[data-motion='off']` narrows it further. There
   is no stored motion preference or URL parameter. The motion budget (`lib/motion.ts`, enforced by
-  `motion-budget.test.ts`) caps hand-written durations at 240 ms.
+  `motion-budget.test.ts`) caps hand-written state-transition durations at 240 ms; continuous
+  affordance tokens (`--ajm-t-spin`/shimmer/pulse, 900/1400/1600 ms) are exempt.
 - **The row is a CSS grid** from `lib/columns.ts` (`gridFor(ids)`); hiding a column removes its
   track. Columns can be hidden/reordered from the Columns & density panel; `actions` stays trailing,
   required columns (`job`, `status`, `actions`) cannot be hidden, and order persists per instance.
 
-The status filter is one value (`filters.states`) with one control surface: the filter bar's status
-chips through `lib/filters.ts` (`toggleState`). The five KPI count cells are read-only context (a
+The status filter is one control surface over two fields: `filters.states` (normalized buckets) and
+`filters.rawStates` (raw Sling states, for the `Given up`/`Dropped` chips), both through
+`lib/filters.ts` (`toggleState`). The five KPI count cells are read-only context (a
 `role="group"` per count, no `aria-pressed` toggle) and count the window *before* the state filter
 (`stateCounts`), so selecting Failed keeps the other four numbers steady. The strip remains mounted
 with zero counts when a filter matches nothing, keeping its height stable. When a count moves,
@@ -205,9 +207,10 @@ column. At ≤720 px the expanded rail is an overlay drawer with a scrim: it clo
 small controls, including search clear, preference selects, saved-view delete, pin removal and
 columns move buttons.
 
-- **Jobs table:** each fixed track in `lib/columns.ts` is a `minmax(min, nominal)` pair, so a 1280
-  laptop compresses the eight default columns to their content minima (1004 px total) without
-  horizontal scrolling or clipping Progress under Actions. Below 1020 px of table the row becomes
+- **Jobs table:** most fixed tracks in `lib/columns.ts` are `minmax(min, nominal)` pairs (the
+  `sling` track is 104 px and `retries` 84 px), so a 1280 laptop compresses the eight default columns
+  to their content minima (1004 px total) without horizontal scrolling or clipping Progress under
+  Actions. Below 1020 px of table the row becomes
   a measured flex card (`@container (max-width: 1020px)`): job title/id + actions, then the topic
   path, then status/queue/age/retries/progress; secondary columns are hidden and cell `aria-label`s
   keep the grid semantics. The virtualizer re-reads mounted rows after `measure()` on density,
@@ -221,8 +224,9 @@ columns move buttons.
   is sized to the viewport.
 
 **Overlay layers:** the console sits under `coral-shell-header` (`z-index: 10010`). Four tokens
-carry the overlay stack, and `--ajm-z-skip` lifts the skip link above AEM's header; no overlay
-writes a literal `z-index`:
+carry the full-page overlay stack, and `--ajm-z-skip` lifts the skip link above AEM's header;
+the mobile rail drawer and scrim still use local literal z-index values (35/34), and other
+intra-shell layers use local literal values (2, 3, 12, 20, 30, 40):
 
 | Token | Value | Element |
 | --- | --- | --- |
@@ -246,8 +250,8 @@ CI builds the frontend in the Maven reactor; there is no manual publish step. Vi
 with stable names (`js/app.js`, `css/app.css`, `base: './'`, `cssCodeSplit: false`,
 `inlineDynamicImports: true`, `target: 'es2022'`). Dynamic entry points are unsupported:
 `scripts/publish-clientlib.mjs` clears `js/`, `css/` and `assets/` in
-`ui.apps/.../clientlibs/jobmanager-dashboard/`, copies only `dist/js/app.js` and `dist/css/app.css`,
-rewrites `js.txt`/`css.txt`, and prints raw and gzip sizes.
+`ui.apps/.../clientlibs/jobmanager-dashboard/`, copies `dist/js/app.js` and `dist/css/app.css` (plus
+optional `dist/assets/` if present), rewrites `js.txt`/`css.txt`, and prints raw and gzip sizes.
 
 The clientlib descriptor sets `categories="[aem.jobmanager.dashboard]"`,
 `jsProcessor="[min:none]"` and `allowProxy="{Boolean}true"`, and declares no `dependencies` — the
@@ -269,8 +273,8 @@ The generated clientlib (`js/`, `css/`, `js.txt`, `css.txt` under
 
 | In the URL | In `localStorage` |
 | --- | --- |
-| `job=<job id>` — the open job, and **the only thing in the URL** | filter state (`aem.jobmanager.filters`) — filters are console state, never a link |
-| `mock` — development-only (`import.meta.env.DEV`, compiled out of production) | tab last open (`aem.jobmanager.tab`), last applied view id (`aem.jobmanager.view`) |
+| `job=<job id>` — the open job, and **the only production state in the URL** | filter state (`aem.jobmanager.filters`) — filters are console state, never a link |
+| `mock` — development-only (`import.meta.env.DEV`, compiled out of production) and preserved | tab last open (`aem.jobmanager.tab`), last applied view id (`aem.jobmanager.view`) |
 | — | theme, time zone, refresh cadence, columns, density, announcer, pins |
 
 **A URL is a link to one job; everything else belongs to the console.** Filters change constantly
@@ -282,14 +286,15 @@ the console follows the OS `prefers-reduced-motion` query.
 `site`, `owner`, `slaOnly`, `group`, `sort`, `order`, `pageSize`, `triage` (`site`, `owner` and
 `slaOnly` are persisted but currently ignored by `jobQueryFor`; no control applies them). It is stored as one
 object and validated on read by `coerceFilters`/`parseFilters` in `lib/urlState.ts`, so a corrupt or
-foreign value falls back per field. `filtersToQuery`/`filtersFromQuery` are used for canonical query
-strings (view filters, `sameFilters`), not as the storage format.
+foreign value falls back per field. Shared views store `JSON.stringify(filters)`; `filtersToQuery`
+backs canonical comparisons (`sameFilters`, the filter bar's pristine check), and
+`filtersFromQuery` is its test inverse.
 
 - **First visit is pristine.** No stored filters → `defaultFilters`: no state filter, `range=24h`,
   `sort=state asc`, empty query string.
 - **A returning visit lands where it left off.**
-- **The URL is never console state.** `serializeRoute` writes `job` and nothing else; other
-  query parameters do not affect the filters, tab or view.
+- **The URL is never console state.** `serializeRoute` writes `job` (and preserves dev-only `mock`)
+  and nothing else; other query parameters do not affect the filters, tab or view.
 - **Only the open job touches the URL.** Filters, tab and view update state and storage only;
   opening pushes a history entry, closing replaces it. Back never steps through filter keystrokes.
 - **A history step keeps console state.** `popstate` re-reads the job id (forcing the Jobs tab when
@@ -331,13 +336,14 @@ paths), so a shared screen means the same rows and a shared link means exactly o
 | Built-in (`needs-triage`, `running-now`, `todays-failures`) | Code (`ui.frontend/src/lib/views.ts`) | Everyone | No |
 | Shared | `/conf/aem-job-manager/views/<id>` | Everyone on the instance | **Admin with effective writes** (create/edit/remove) |
 
-`ViewBar` marks saved entries "shared". Only an administrator with effective write mode creates,
+`ViewBar` groups saved entries under a "shared" heading. Only an administrator with effective write mode creates,
 replaces or removes shared views; an administrator without writes sees the management controls
-disabled with the reason, and non-admins see the apply-only summary. `AdminView` mounts the
-management panel (`variant="panel"`, naming each view's creator) and the topbar Views dropdown also
-wires save/edit/delete when the shell passes the callbacks. Editing renames a saved view and can
-optionally replace its stored filters with the current filters; the view id stays the same so
-existing links and the active-view chip keep working. When more than six views exist `ViewBar`
+disabled with the reason, and non-admins see a disabled Save view button plus the
+administrator-managed summary. `AdminView` mounts the management panel (`variant="panel"`, naming
+each view's creator) and the topbar Views dropdown also wires save/edit/delete when the shell passes
+the callbacks. Editing renames a saved view and can optionally replace its stored filters with the
+current filters; the view id stays the same so the stored selection and active-view chip keep
+working. When more than six views exist `ViewBar`
 shows an inline search over name, description and creator. The servlet refuses `ROLE_TOO_LOW`
 regardless. Built-in presets keep the current scope and topics; saved views restore every
 dimension they were saved with.
@@ -390,9 +396,11 @@ overrides, with removed template rows in `removeKeys`, and the server merges aga
 Permission refusal reasons disable the whole form (viewer → role; read-only → mode). The page never
 schedules anything.
 
-The console does not schedule future work: `SCHEDULE` is not in `JOB_ACTIONS`, the backend
-`scheduled` endpoint does not exist, and the sidebar rail is Jobs / Trigger job / Parked. The
-Trigger dashboard is the only way to start work from the console.
+The console does not schedule future work: `SCHEDULE` is not in `JOB_ACTIONS` and the backend
+`scheduled` endpoint does not exist. The **Views** group is Jobs / Trigger job / Parked (Parked only
+when quarantine is enabled); Audit, About and Admin are under **System**. The Trigger dashboard is
+the only console path that creates a job from a chosen topic and parameters (Retry/Requeue act on
+existing jobs).
 
 ## Pins, time zone, and sorting
 
@@ -404,7 +412,8 @@ Trigger dashboard is the only way to start work from the console.
   region when announcements are enabled.
 - **Time zone.** Preferences has a Local/UTC select (`lib/timezone.ts`); `lib/format.ts`
   caches `Intl.DateTimeFormat` per preference (UTC or browser local) and formats absolute stamps
-  only. `AuditView`'s date-only filters stay local calendar dates. `formatDateZoned` supplies the
+  only. `AuditView`'s date-only filters use UTC calendar dates to match audit day buckets,
+  independent of the display time zone. `formatDateZoned` supplies the
   zone-named tooltip `title` on detail Created/Started/Finished metadata and the audit Time cell.
 - **Sortable headers.** only the columns with a server sort key (Created, Status, Topic,
   Duration) render a header button; they write the same `filters.sort/order` as the Sort select and

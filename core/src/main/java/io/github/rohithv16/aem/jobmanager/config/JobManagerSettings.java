@@ -52,11 +52,12 @@ public class JobManagerSettings {
     private volatile int maxQueryLimit = 1000;
     private volatile int queryCacheSeconds = 3;
     // BYO principals: the add-on ships none. With every list empty, only `admin` and members of a
-    // configured admin group can read data; everyone else gets the 403 that names these keys.
+    // configured operator or admin group can read data; everyone else gets the 403 that names these keys.
     private final AtomicReference<Set<String>> viewerGroups = new AtomicReference<>(Set.of());
     private final AtomicReference<Set<String>> operatorGroups = new AtomicReference<>(Set.of());
     private final AtomicReference<Set<String>> adminGroups = new AtomicReference<>(Set.of());
-    // Prefix -> the groups allowed to operate on it. Empty keeps the global behaviour.
+    // Prefix -> the groups allowed to read and operate on it. Empty keeps global behaviour only when
+    // topicOperatorGroupsConfigured is false; all-malformed non-blank input fails closed.
     private final AtomicReference<Map<String, Set<String>>> topicOperatorGroups = new AtomicReference<>(Map.of());
     /** Raw non-blank topicOperatorGroups entries that did not parse; readiness reports them as FAIL. */
     private final AtomicReference<List<String>> invalidTopicOperatorGroups = new AtomicReference<>(List.of());
@@ -92,7 +93,7 @@ public class JobManagerSettings {
      * a never-matching pattern so ticket validation fails closed.
      */
     private final AtomicReference<java.util.regex.Pattern> elevationTicketPattern = new AtomicReference<>();
-    /** The raw configured ticket pattern, kept so readiness can WARN about an invalid regex. */
+    /** The raw configured ticket pattern, kept so readiness can report FAIL on an invalid regex. */
     private volatile String elevationTicketPatternRaw = "";
     private volatile int maxExportRows = 5000;
     private volatile long queueWaitSloMs = 300000;

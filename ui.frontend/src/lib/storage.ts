@@ -16,7 +16,7 @@ export const FILTERS_KEY = `${STORAGE_PREFIX}filters`;
 /** The selected triage view id, or absent for none. */
 export const VIEW_KEY = `${STORAGE_PREFIX}view`;
 
-/** The tab the operator was last on (`jobs`, `audit`, `about`, `admin`). */
+/** The tab the operator was last on (`jobs`, `trigger`, `audit`, `about`, `admin`). */
 export const TAB_KEY = `${STORAGE_PREFIX}tab`;
 
 export const STORAGE_VERSION = 1;
@@ -60,7 +60,7 @@ export function removeStored(key: string): void {
 }
 
 /**
- * Bare-value accessors for preferences that have no shape to version (theme, refresh cadence).
+ * Bare-value accessors for unversioned raw `localStorage` keys (e.g. Spectrum's `spectrumTheme`).
  * Still guarded: Safari private mode, a full disk and disabled storage throw from localStorage.
  */
 export function readRaw(key: string): string | null {

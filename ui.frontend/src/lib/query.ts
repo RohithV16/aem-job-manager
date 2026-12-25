@@ -8,9 +8,8 @@ import type { Filters } from './urlState';
  * request the component actually sends. A test that re-implemented this mapping would prove only
  * that the test agrees with itself.
  *
- * Dimensions the endpoint cannot filter on (`owner`, `slaOnly`, `site`) stay in the URL and in a
- * saved view because they are client-side refinements of the loaded window; inventing a server
- * parameter for them would be a filter that does nothing.
+ * Dimensions the endpoint cannot filter on (`owner`, `slaOnly`, `site`) are round-tripped in stored
+ * filters and saved views for compatibility; no UI control currently applies them.
  */
 export function jobQueryFor(filters: Filters, maxLimit: number): JobQueryParams {
   return {

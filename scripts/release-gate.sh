@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # F8.8: the three-stage release gate. Each stage is a separate command and a separate exit code;
 # `--stage all` stops at the first failure. Nothing here publishes anywhere by default: the publish
-# stage writes a signed manifest and stops unless AJM_PUBLISH=1 (a human/CI decision), in which case
-# it also runs `mvn -B -ntp -Prelease deploy` to upload the artifacts.
+# stage writes an unsigned SHA-256 manifest and stops unless AJM_PUBLISH=1 (a human/CI decision),
+# in which case it also runs `mvn -B -ntp -Prelease deploy` to upload the artifacts.
 #
 #   scripts/release-gate.sh                    # same as --stage all
-#   scripts/release-gate.sh --stage build     # compile + tests + coverage ratchet + analyser
+#   scripts/release-gate.sh --stage build     # offline compile + tests + coverage ratchet
 #   scripts/release-gate.sh --stage verify    # SPA typecheck, Vitest coverage, quarantine list, DTO contract
 #   scripts/release-gate.sh --stage publish   # version check, SHA-256 manifest, optional deploy
 #   scripts/release-gate.sh --stage all
@@ -82,8 +82,8 @@ stage_build() {
   # Explicit `|| return 1` because run_stage calls this function in an `if` condition, where bash
   # disables `set -e` for the whole function body.
   mvn -o -B -ntp clean package || return 1
-  # The analyser is part of the `all` package build (project-analyse). Require zero warnings/errors
-  # in its section: a warning is a release-gate failure even if Maven exits 0.
+  # NOTE: aemanalyser (project-analyse) is bound to `verify` in all/pom.xml, not `package`,
+  # so this grep does not fire during `mvn clean package`.
   if grep -E 'Finished analyzing.*[1-9][0-9]* warnings' "$OUT/build.log" >/dev/null 2>&1; then
     echo "aemanalyser reported warnings; strict gate fails" >&2
     return 1

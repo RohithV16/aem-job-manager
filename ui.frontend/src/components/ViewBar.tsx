@@ -28,15 +28,15 @@ export function ViewBar({
 }: Readonly<{
   views: ViewDef[];
   activeId: string | null;
-  /** False until meta (and with it the instance id) is known, or for a read-only viewer. */
+  /** False until meta (and with it the instance id) is known, or when the caller cannot manage views. */
   canSave: boolean;
-  /** The caller, so another operator's shared view is not offered a Delete it would be refused. */
+  /** Caller user id (kept for compatibility with `canDeleteView`). */
   currentUserId?: string | null;
-  /** The administrator signal this console uses (`capabilities.canViewAudit`). */
+  /** Administrator flag (`role === 'admin' || Boolean(capabilities.canViewAudit)`). */
   isAdmin?: boolean;
   /**
-   * Admin is the single management home for saved views; summary surfaces (the topbar menu) pass
-   * false so they apply views without offering a second Save/Delete form.
+   * Whether save/edit/delete controls are shown; both Admin and the topbar menu pass
+   * `manage={canManageViews}`.
    */
   manage?: boolean;
   /** The compact topbar menu or the taller Admin panel, which also names each view's creator. */

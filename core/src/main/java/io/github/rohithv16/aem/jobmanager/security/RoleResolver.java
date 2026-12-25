@@ -24,8 +24,9 @@ import java.util.Set;
 /**
  * Resolves the console role from AEM group membership.
  *
- * <p>Role checks run on the request resolver, never on the service resolver, so an operator
- * cannot inherit the bundle's service-user privileges.</p>
+ * <p>Role checks evaluate the request resolver's user ID and merge membership lookups from the
+ * read-only service resolver ({@code aem-job-manager-read}) so hidden {@code /home/groups} ACLs do
+ * not break role resolution; content reads and writes still run on the request resolver.</p>
  *
  * <p>Two read-only forms support the explainer and attestation export: {@link #capabilitiesFor}
  * (what a <em>named</em> user would get) and {@link #groupPaths} (the membership path that grants a

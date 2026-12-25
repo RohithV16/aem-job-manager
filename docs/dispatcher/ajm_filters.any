@@ -3,26 +3,28 @@
 #
 # The console is an author-tier operations tool. It is installed under /apps/aem-job-manager/content
 # (the page path is /apps/aem-job-manager/content/dashboard, with its API under jcr:content/api).
-# Its API is ordinary .model.json, and the stock AEMaaCS filter set ALLOWS that shape:
+# A standard Cloud Manager install is author-only (the package sets cloudManagerTarget=author), but
+# a Dispatcher-fronted or custom mount must not serve the console API. Project filters.any can add
+# broad .model.json or /apps/* allows (for example the AEM archetype's /0101 /content/* sample),
+# so keep this deny fragment as defense-in-depth.
 #
-#     /0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }
+# Dispatcher rules are evaluated top-to-bottom and the LAST matching rule wins: expand this fragment
+# LAST in filters.any, after default_filters.any and after all project allow rules.
 #
-# ...so a dispatcher that is not told otherwise will happily serve job data, topic names and audit
-# counters to anybody who can reach the CDN. Dispatcher rules are evaluated top-to-bottom and the
-# LAST matching rule wins, so these deny rules must be expanded AFTER default_filters.any.
-#
-# This fragment is included after the stock filters, which is why the rule numbers start at /9001
-# and do not collide with the stock /0xxx rules. Use single-* globs (AEM Dispatcher's glob syntax),
-# and include a rule for the bare tree as well as its children.
+# This fragment is included last, which is why the rule numbers start at /9001 and do not collide
+# with the stock /0xxx rules. Use single-* globs (AEM Dispatcher's glob syntax); a trailing *
+# matches both the bare tree and its children.
 #
 
-# The installed console tree: page, exporters, clientlibs and the write servlets under /apps.
+# The installed console tree under /apps: page, exporters, servlets (reads, writes, exports) and
+# clientlib source. (Proxied clientlibs are served under /etc.clientlibs/aem-job-manager* because
+# jobmanager-dashboard sets allowProxy=true.)
 /9001 { /type "deny" /path "/apps/aem-job-manager*" }
 
 # The /apps/* rules only cover conventional mounts under /apps. A console mounted at a
 # custom path (for example /content/acme/jobs/dashboard) needs an explicit deny rule
-# covering that page path and its jcr:content/api and _jcr_content/api subtrees;
-# /9002-/9004 do not match a custom mount.
+# covering that page root and its jcr:content/api and _jcr_content/api subtrees
+# (for example /9007), in addition to /9001; /9002-/9004 do not match a custom mount.
 /9002 { /type "deny" /path "/apps/*/aem-job-manager*" }
 
 # The console's API, by path, for /apps/* mounts. Both the stored form (jcr:content) and

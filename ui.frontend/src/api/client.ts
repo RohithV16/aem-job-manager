@@ -606,7 +606,7 @@ export async function listSharedViews(): Promise<SharedView[]> {
   return Array.isArray(payload?.views) ? payload.views : [];
 }
 
-/** Upsert by id. The server refuses a viewer, and a save over another operator's view. */
+/** Upsert by id. Requires administrator role with effective writes (preserves original `createdBy`). */
 export async function saveSharedView(view: {
   id: string;
   name: string;
@@ -619,7 +619,7 @@ export async function saveSharedView(view: {
   return request<SharedView>('/views.json', { method: 'POST', body: JSON.stringify(view) });
 }
 
-/** Remove a shared view: the creator or an administrator only. */
+/** Remove a shared view: administrator with effective writes only. */
 export async function deleteSharedView(id: string): Promise<{ id: string; deleted: boolean }> {
   if (mockMode) {
     return (await import('./mock')).mockDeleteSharedView(id);
@@ -738,7 +738,7 @@ export async function fetchHealth(): Promise<Health> {
   return request<Health>('/health.model.json');
 }
 
-/** F6.4: the queue health board. Server-side cached for 10 s; poll a little slower than that. */
+/** The queue health board (fetched once per About visit and on manual reload). */
 export async function fetchQueue(): Promise<QueueBoard> {
   if (mockMode) {
     return (await import('./mock')).mockQueue();

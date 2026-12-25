@@ -33,11 +33,10 @@ import java.util.Set;
  * /apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=...
  * </pre>
  *
- * <p>This is the same pattern as the M&amp;G jobs dashboard: the read model is a request-scoped
- * Jackson exporter, not a path-bound servlet. Every {@code .model.json} read endpoint is an
- * exporter on the same {@code jcr:content/api} tree; the remaining endpoints (writes, exports and
- * the quarantine, views, trigger and attestation resources) are servlets bound to the resource type
- * rather than to a path.</p>
+ * <p>The read model is a request-scoped Jackson exporter, not a path-bound servlet. Every
+ * {@code .model.json} read endpoint is an exporter on the same {@code jcr:content/api} tree; the
+ * remaining endpoints (writes, exports and the quarantine, views, trigger and attestation
+ * resources) are servlets bound to the resource type rather than to a path.</p>
  */
 @Model(
         adaptables = SlingHttpServletRequest.class,

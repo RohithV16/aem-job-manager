@@ -12,7 +12,7 @@ writes. The shared authorization order, error envelope and test harnesses live i
 
 ## Declare the resource type
 
-Append one constant to `api/ApiResources.java`:
+Append one constant to `core/src/main/java/io/github/rohithv16/aem/jobmanager/api/ApiResources.java`:
 
 ```java
 public static final String EXAMPLE = BASE + "/example";
@@ -26,7 +26,7 @@ list by hand.
 
 ## Add the content node
 
-Add one child under `<api>` in `content/dashboard/.content.xml`:
+Add one child under `<api>` in `ui.apps/src/main/content/jcr_root/apps/aem-job-manager/content/dashboard/.content.xml`:
 
 ```xml
 <api jcr:primaryType="nt:unstructured">
@@ -36,10 +36,10 @@ Add one child under `<api>` in `content/dashboard/.content.xml`:
 ```
 
 A `cq:Component` under `components/api/` is not required for the resource type to resolve. Only five
-types have one as a plain marker (`detail`, `elevation`, `list`, `quarantine`, `views`);
-add one only if something in the SPA or policy layer references the component. No dialog or
-`cq:editConfig`. A missing node makes the resource resolver answer `404`, and **no test fails**,
-because endpoint tests create their own mock resource for the resource type.
+types have one as a plain marker (`detail`, `elevation`, `list`, `quarantine`, `views`); none is
+required and no SPA or policy code references them. Skip adding one unless a concrete JCR consumer
+needs it. No dialog or `cq:editConfig`. A missing node makes the resource resolver answer `404`, and
+**no test fails**, because endpoint tests create their own mock resource for the resource type.
 
 ## Read endpoint: a Sling Models exporter
 
@@ -106,7 +106,8 @@ What each part is for:
 
 Two resource types on one class is allowed (`JobApiExportModel` declares list and detail and branches
 on `request.getResource().getResourceType()`). A non-JSON read (CSV or attestation) is a servlet on
-the same resource type with an extension (`csv`).
+the same resource type with an extension; `AttestationServlet` serves both JSON and CSV via
+`extensions = {"json", "csv"}`.
 
 ## Write endpoint: a resource-type servlet
 
@@ -128,33 +129,40 @@ public class JobActionServlet extends ApiServlet {
   a comma-joined `methods = "POST,DELETE"` is one verb literal that Sling never splits, so the
   servlet registers for none of the verbs.
   `ArchitectureRulesTest.servlet_methods_are_one_array_entry_per_verb` fails the build on the comma
-  form. Raw routing/registration properties (`sling.servlet.resourceTypes`, `resourceSuperType`,
-  `methods`, `extensions`, `selectors` and `sling.filter.*`) are rejected by
-  `ArchitectureRulesTest.servlets_have_a_resource_type`; `sling.servlet.description` is allowed in
-  `@Component(property = ...)` because the Sling annotation has no description attribute.
+  form. Raw routing/registration properties (`sling.servlet.resourceTypes`, `sling.servlet.resourceSuperType`,
+  `sling.servlet.methods`, `sling.servlet.extensions`, `sling.servlet.selectors` and
+  `sling.filter.*` except `sling.filter.description`) are rejected by
+  `ArchitectureRulesTest.servlets_have_a_resource_type`.
 - `sling.servlet.description` stays in `@Component(property = ...)` because the Sling annotation has
   no description attribute; it is the Felix console label, so keep the `AEM Job Manager - ` prefix.
-- Extend `ApiServlet`. Its `doGet`/`doPost` answer `405`, so a POST-only endpoint returns `405` for
-  a GET instead of falling through.
+  `sling.filter.description` is allowed for the same reason on filters.
+- Extend `ApiServlet`. It answers `405` for an unimplemented verb it is actually invoked for (for
+  example, a servlet bound to `{"GET","POST"}` that only overrides `doPost`); a verb omitted from
+  `methods` is not dispatched to the servlet at all.
 - Never register `@SlingServletPaths` / `sling.servlet.paths`.
 - `@Reference private ConsoleContext context;` is mandatory on every servlet. OSGi DS does not inject
   references declared on a non-component superclass, which is why `ApiServlet` declares none;
   `ConsoleContext` carries settings, capabilities, audit sink, tier gate and elevation.
 - A CSV export adds `extensions = "csv"` to `@SlingServletResourceTypes` instead of a second
-  resource type, sets content type/encoding/`Content-Disposition` itself, and says in a header when
-  the file is partial (`X-Audit-Truncated`, `X-Audit-Returned-Records`).
+  resource type, and sets content type/encoding/`Content-Disposition` itself. Truncation reporting is
+  per export: `ListCsvServlet` sets `X-Jobs-Truncated`, `QueueCsvServlet` sets
+  `X-Queue-Board-Truncated`, `AuditCsvServlet` sets `X-Audit-Truncated`/`X-Audit-Returned-Records`,
+  and `AttestationServlet` puts `# truncated=` in its CSV comment preamble.
 - Filters use `@SlingServletFilter` from the same Apache Sling annotations package; keep
-  `service.ranking` and description in `@Component(property = ...)`.
+  `service.ranking` and `sling.filter.description` in `@Component(property = ...)`.
 
 ## Adding a DTO
 
-A new response shape is three file edits, checked by two existing tests. Public nested records
-live in `model/JobDtos.java`:
+A new response shape consumed by the SPA is three file edits, checked by two existing tests. Public
+nested records live in `core/src/main/java/io/github/rohithv16/aem/jobmanager/model/JobDtos.java`:
 
 1. `JobDtos.java` — the record.
 2. `ui.frontend/src/api/types.ts` — the matching interface with the same field names.
 3. `core/src/test/resources/contract/dto-contract.json` — an entry in `dtos` with the field list
    **in declaration order**, or in `excluded` with a `reason`.
+
+A request/API-only record that the SPA does not consume skips `types.ts` and goes in `excluded` with
+a reason.
 
 `DtoContractTest` reflects the records and fails on a mismatch or an unclassified public record;
 `dtoContract.test.ts` parses `types.ts` and compares members against the same fixture. Fields a
@@ -169,9 +177,10 @@ and one value that would be wrong if the endpoint mis-derived it.
 
 ## Documentation to update
 
-- `docs/reference/api.md` — add the endpoint to the table under "Base path", then a section with the
-  gate, parameters, response shape, failure codes and the closing `Cache-Control: no-store, private`
-  line.
+- `docs/reference/api.md` — add the endpoint to the table under "Base path", update the resource
+  count if you added one, and add a section with the gate, parameters, response shape and failure
+  codes (the shared `Cache-Control: no-store, private` rule is documented once for all endpoints).
+- `docs/architecture/architecture.md` — add the endpoint to the endpoint table.
 - `docs/getting-started/configuration.md` — if the endpoint reads a new configuration key.
 - `CHANGELOG.md` — one `## Unreleased` entry.
 

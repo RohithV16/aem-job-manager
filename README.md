@@ -2,135 +2,171 @@
 
 # ![AEM Job Manager mark](docs/website-assets/brand/icon.svg) AEM Job Manager
 
-[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
-[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=coverage)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
-[![Duplicated Lines](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=duplicated_lines_density)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
-[![Bugs](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=bugs)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
-[![Vulnerabilities](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=vulnerabilities)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
-[![Code Smells](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=code_smells)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
-[![Lines of Code](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=ncloc)](https://sonarcloud.io/summary/new_code?id=RohithV16_aem-job-manager)
-[![E2E (mock)](https://img.shields.io/github/actions/workflow/status/RohithV16/aem-job-manager/e2e-mock.yml?branch=main&label=E2E%20(mock))](https://github.com/RohithV16/aem-job-manager/actions/workflows/e2e-mock.yml)
-[![Docs site](https://img.shields.io/github/actions/workflow/status/RohithV16/aem-job-manager/site.yml?branch=main&label=docs%20site)](https://github.com/RohithV16/aem-job-manager/actions/workflows/site.yml)
-
-[![Maven Central](https://img.shields.io/maven-central/v/io.github.rohithv16/aem-job-manager.core)](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all)
 [![Release](https://img.shields.io/github/v/release/RohithV16/aem-job-manager)](https://github.com/RohithV16/aem-job-manager/releases)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.rohithv16/aem-job-manager.all)](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all)
 [![Java](https://img.shields.io/badge/Java-21-ED8B00)](pom.xml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![AEM as a Cloud Service](https://img.shields.io/badge/AEM-as%20a%20Cloud%20Service-red)](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-An operations console for Apache Sling jobs on AEM as a Cloud Service: inspect jobs, stop or retry
-them, remove history, requeue work and review an audit trail — every write gated by role checks and
-CSRF validation.
-
-React 19 + TypeScript bundled into one AEM client library, fronted by an OSGi bundle that talks to
-the Sling `JobManager`.
-
-## Quick Install Script
-
-For developers who want to quickly install the latest AEM Job Manager package from GitHub without
-using Maven, a bash script is provided.
-
-### Single-command install
-
-```bash
-curl -sSL https://raw.githubusercontent.com/rohithv16/aem-job-manager/main/scripts/install-job-manager-package.sh | bash
-```
-
-Or run it from a clone:
-
-```bash
-./scripts/install-job-manager-package.sh
-```
-
-The script resolves the latest GitHub release tag (or accepts `-v 1.1.3` / `-v v1.1.3` for a
-specific release), downloads `aem-job-manager.all-<version>.zip` into an OS temp directory
-(`TMPDIR` on macOS/Linux, or `TEMP`/`TMP` through `cygpath` on Windows Git Bash), installs it into
-the local AEM instance, and deletes the downloaded package when the script exits, whether
-installation succeeds or fails. It installs and verifies the new release first, then removes
-superseded package records and their installed core bundle jars and embedded UI packages —
-including older `SNAPSHOT` builds — so only the target release remains installed and a failed
-install leaves the old version in place. Running it again for an already-installed release only
-cleans up older versions; pass `-f` / `--force` to reinstall it. Defaults to
-`http://localhost:4502` with `admin:admin`.
-
-Options: `-p` / `--port PORT`, `--host HOST`, `-v` / `--version VERSION`, `-f` / `--force`, `-h` / `--help`.
-Environment overrides: `AEM_HOST`, `AEM_PORT`, `AEM_USER` and `AEM_PASSWORD` (the password is never
-printed).
-Requires `bash`, `curl`, and `python3`.
-
-## Install and configure
-
-1. Upload `aem-job-manager.all-<version>.zip` from
-   [GitHub Releases](https://github.com/RohithV16/aem-job-manager/releases) in **Package Manager**
-   (or add the Maven dependency below to your Cloud Manager pipeline).
-2. Set `viewerGroups` (plus `operatorGroups` / `adminGroups`) to your AEM groups — the package
-   creates none, and until `viewerGroups` is set only `admin` and members of configured
-   `adminGroups` can read console data.
-3. Set `topicPrefixes` to your application namespace. No `JobManagerConfig` file ships, so keys
-   default to their annotation values (`topicPrefixes` defaults to `[]`); add a config under
-   `config.author` or set keys through the Cloud Manager config pipeline / Web Console.
-4. Add the dispatcher deny fragment (`docs/dispatcher/ajm_filters.any`) **after**
-   `default_filters.any` in your dispatcher config (Dispatcher uses last-match-wins).
-5. Open **Tools → General → Job Manager** and check the readiness doctor on **About**.
-
-Full checklist: [install.md](docs/getting-started/install.md). Every OSGi key, default and when to
-change it: [configuration.md](docs/getting-started/configuration.md).
+AEM Job Manager is an operations console for Apache Sling jobs on AEM as a Cloud Service. It runs
+on the author tier and helps support teams see what is running or stuck, act on jobs, and know who
+changed what.
 
 ## What it does
 
-Production support needs to answer three questions quickly and safely:
+- **Inspect jobs** — view active, queued, failed and succeeded jobs by topic, including parameters,
+  queue wait times and failure details.
+- **Act safely** — stop, retry, remove history or requeue jobs, or trigger a new job with the same
+  parameters. Every write requires a reason, the right role, CSRF validation, and either
+  `readOnlyMode: false` or an active per-user Admin break-glass elevation.
+- **Control access** — map your own AEM groups to Viewer, Operator and Admin roles, optionally scope
+  non-admin roles by topic prefix, and use time-boxed, per-user Admin break-glass elevation for
+  writes while `readOnlyMode` is on.
+- **Audit changes** — write-ahead audit trail with CSV export, retention controls and optional
+  NDJSON log forwarding for SIEM tools. Sensitive job properties are redacted before they reach the
+  console or captured-failure (`quarantine`) store.
 
-1. **What is running, what is stuck, and who owns it?**
-2. **Can I stop or retry this without SSH, JMX or the Felix console?**
-3. **Who changed what, when, and with what reason?**
+Read-only mode is on by default. The package creates no AEM groups; you point it at groups you
+already manage.
 
-`readOnlyMode` is on by default; writes are enabled deliberately or through per-user, time-boxed
-break-glass elevation. Audit is write-ahead and append-only, with optional NDJSON forwarding to your
-SIEM.
+## Quick start
 
-## Add it as a Maven dependency
+Requires an AEM as a Cloud Service author instance or a local AEM SDK (2026.10+ runtime; the build
+compiles against `aem-sdk-api` 2026.3 so newer SDKs resolve upward).
 
-Maven Central carries the installable **`all`** package (core bundle, UI apps and author
-configuration). Browse the artifact on [Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager)
-or [Maven Central](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all).
-Depend on it with `<type>zip</type>`:
+### Local AEM SDK: one command
 
-```xml
-<dependency>
-  <groupId>io.github.rohithv16</groupId>
-  <artifactId>aem-job-manager.all</artifactId>
-  <version>1.1.3</version>
-  <type>zip</type>
-</dependency>
+With a local AEM SDK author instance running on `http://localhost:4502` (`admin:admin`):
+
+```bash
+curl -sSL https://raw.githubusercontent.com/RohithV16/aem-job-manager/main/scripts/install-job-manager-package.sh | bash
 ```
 
-The parent POM resolves transitively, and `ui.apps` and `ui.config` are embedded inside the zip.
-If you are compiling another OSGi bundle against the exported API instead, depend on the `core`
-module as described in [library consumers](docs/reference/library-consumers.md).
+Or from a clone: `./scripts/install-job-manager-package.sh`.
+
+The script installs the latest GitHub Release `aem-job-manager.all-<version>.zip` on
+`http://localhost:4502` (`admin:admin`), confirms Package Manager reports the version as installed,
+and removes older versions. Pass `-v 1.1.3` / `-v v1.1.3` to pick a release, `-p 4502` / `--host`
+for another instance, or `-f` to reinstall. Requires `bash`, `curl` and `python3`.
+
+### Manual install (any author instance)
+
+1. Download `aem-job-manager.all-<version>.zip` from
+   [GitHub Releases](https://github.com/RohithV16/aem-job-manager/releases).
+2. In AEM, open **Tools → Deployment → Packages** and upload and install the zip.
+3. Configure your groups and topics (see [Configure OSGi](#configure-osgi) below), then open
+   **Tools → General → Job Manager**.
+
+Install on the author tier only. Publish instances refuse writes with `403 TIER_READ_ONLY`. Standard
+Cloud Manager installs target Author only; if you mount the console on a Dispatcher-fronted tier,
+include the [dispatcher deny fragment](docs/dispatcher/ajm_filters.any) last in `filters.any`.
+
+### Embed in your AEM / Cloud Manager project
+
+Add the package to your project's `all` module. A dependency alone does not embed it — you also
+need a FileVault `<embedded>` entry and a matching filter root.
+
+1. Add the dependency in `all/pom.xml` (or in your parent POM):
+
+   ```xml
+   <dependency>
+     <groupId>io.github.rohithv16</groupId>
+     <artifactId>aem-job-manager.all</artifactId>
+     <version>1.1.1</version>
+     <type>zip</type>
+   </dependency>
+   ```
+
+2. Add the embedded package to `filevault-package-maven-plugin` in `all/pom.xml`:
+
+   ```xml
+   <embeddeds>
+     <embedded>
+       <groupId>io.github.rohithv16</groupId>
+       <artifactId>aem-job-manager.all</artifactId>
+       <type>zip</type>
+       <target>/apps/acme-packages/application/install</target>
+     </embedded>
+   </embeddeds>
+   ```
+
+3. Add the same path as a filter root in your `all` package's `META-INF/vault/filter.xml`:
+
+   ```xml
+   <filter root="/apps/acme-packages/application/install" mode="merge"/>
+   ```
+
+Replace `acme` with your project name. The target must be under an `install` folder so AEM
+installs the embedded zip. Keep `<embeddeds>` in the `all` module; the dependency may live there or
+be inherited from your parent POM. The zip already contains the core bundle, UI and author
+configuration — do not add `ui.apps` or `ui.config` separately.
+
+The version above is the Maven Central release at the time of writing (see [Releases](#releases)
+for channel details). See
+[install.md](docs/getting-started/install.md#embed-in-your-aem-project) for the full setup.
+
+## Configure OSGi
+
+The package ships no `JobManagerConfig` file, so keys start at their defaults. Add a config file in
+your project's `ui.config` module and deploy it with your build:
+
+```text
+ui.config/src/main/content/jcr_root/apps/<your-project>/osgiconfig/config.author/io.github.rohithv16.aem.jobmanager.config.JobManagerConfig.cfg.json
+```
+
+```json
+{
+  "viewerGroups": ["acme-jobs-viewers"],
+  "operatorGroups": ["acme-jobs-operators"],
+  "adminGroups": ["acme-jobs-admins"],
+  "topicPrefixes": ["com/acme/"],
+  "readOnlyMode": true
+}
+```
+
+- **`viewerGroups`, `operatorGroups`, `adminGroups`** — your existing AEM groups for each role. The
+  package creates only its own service users, not your groups. Without `viewerGroups`, only `admin`
+  and members of your configured `operatorGroups` or `adminGroups` can read data.
+- **`topicPrefixes`** — your application's job topic prefixes, for example `com/acme/`. Without
+  this (and no `topicMappings`), the Application jobs scope is empty.
+- **`readOnlyMode`** — defaults to `true`. Keep it on and use break-glass elevation, or turn it off
+  only during an approved change window.
+- **`allowOotbOperations`** — defaults to `false`, so actions stay limited to your custom topics.
+
+You can also edit the PID in **Web Console → OSGi → Configuration** or through the Cloud Manager
+config pipeline. Every key and default is documented in
+[configuration.md](docs/getting-started/configuration.md).
+
+## First-run checklist
+
+1. Set `viewerGroups` (plus optional `operatorGroups` / `adminGroups`) and `topicPrefixes` as above.
+2. If the console is mounted on a Dispatcher-fronted tier, add
+   [`docs/dispatcher/ajm_filters.any`](docs/dispatcher/ajm_filters.any) **last** in `filters.any`,
+   after `default_filters.any` and any project allow rules (Dispatcher uses last-match-wins).
+3. Open **Tools → General → Job Manager** and check the **About** tab for readiness warnings or
+   failures.
+4. Optional: set `environmentLabel`, enable the `logger` audit sink for SIEM forwarding, or
+   configure email/Slack/Teams notifications.
 
 ## Documentation
 
-The full index lives in [docs/README.md](docs/README.md).
+- [Install and first-run setup](docs/getting-started/install.md)
+- [Configuration reference](docs/getting-started/configuration.md)
+- [Using the console](docs/getting-started/console.md)
+- [Developer guide](docs/getting-started/development.md)
+- [Library consumers](docs/reference/library-consumers.md) — depend on the `core` API from another
+  OSGi bundle
+- [Release and distribution](docs/contributing/release.md)
+- [Full docs index](docs/README.md)
 
-| Folder | What it covers |
-| --- | --- |
-| [getting-started](docs/getting-started/) | [Install and first-run setup](docs/getting-started/install.md), [configuration reference](docs/getting-started/configuration.md), [using the console](docs/getting-started/console.md), [development](docs/getting-started/development.md) |
-| [architecture](docs/architecture/) | [System design](docs/architecture/architecture.md), [modules](docs/architecture/modules.md), [frontend and console state](docs/architecture/frontend.md), [phase log format](docs/architecture/phase-log-format.md) |
-| [security](docs/security/) | [Access control: roles, groups, elevation, topic scope](docs/security/access-control.md), [audit trail and property redaction](docs/security/audit-trail.md) |
-| [operations](docs/operations/) | [Observability, retention, logs and freeze](docs/operations/operations.md), [notifications](docs/operations/notifications.md), [dispatcher fragment](docs/dispatcher/README.md) |
-| [reference](docs/reference/) | [HTTP API](docs/reference/api.md), [library consumers](docs/reference/library-consumers.md) |
-| [contributing](docs/contributing/) | [Extending the console](docs/contributing/extending.md), [testing](docs/contributing/testing.md), [release](docs/contributing/release.md), [roadmap ideas](docs/contributing/roadmap.md) |
+## Releases
 
-Diagrams: Mermaid figures live inline in the guides; the editable drawio sources are under
-[docs/diagrams/](docs/diagrams/). Brand assets and screenshots are under
-[docs/website-assets/](docs/website-assets/).
-
-## Release and distribution
-
-GitHub Releases carry the `all` zip, the core jar and a `SHA256SUMS` covering both. Maven Central
-carries the parent POM, the core bundle and the `all` package (`1.0.2` is published); `ui.apps` and
-`ui.config` ride inside the `all` zip and `ui.frontend` is build-time only. Releases are cut manually
-through the release workflow; see [release](docs/contributing/release.md).
+The installable artifact is `aem-job-manager.all` (core bundle, UI and author configuration).
+GitHub Releases carry the `all` zip, core jar and `SHA256SUMS`; Maven Central carries the parent
+POM, `core` and `all`. The two channels are independent, so Maven Central can lag GitHub Releases;
+check the [Releases page](https://github.com/RohithV16/aem-job-manager/releases) and
+[Maven Central](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all) for
+the current versions.
 
 ## License
 

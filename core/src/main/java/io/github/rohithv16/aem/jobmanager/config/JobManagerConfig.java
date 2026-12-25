@@ -8,13 +8,13 @@ import org.osgi.service.metatype.annotations.ObjectClassDefinition;
  * Main OSGi configuration for the AEM Job Manager console.
  *
  * <p>Enterprise-specific settings (RBAC groups, topic scope, environment identity,
- * compliance retention, impersonation, outbound integrations and a small set of local tuning bounds)
- * are exposed here; internal plumbing, buffer sizes, and the remaining query guardrails use fixed
- * defaults in {@link JobManagerSettings}.</p>
+ * compliance retention, outbound integrations and a small set of local tuning bounds)
+ * are exposed here; internal plumbing, buffer sizes, impersonation header name, and the remaining
+ * query guardrails use fixed defaults in {@link JobManagerSettings}.</p>
  */
 @ObjectClassDefinition(
         name = "AEM Job Manager",
-        description = "Permissions, topic scope, safety policy, audit retention, impersonation and "
+        description = "Permissions, topic scope, safety policy, audit retention and "
                 + "outbound integrations for the Jobs console."
 )
 public @interface JobManagerConfig {
@@ -39,9 +39,10 @@ public @interface JobManagerConfig {
     @AttributeDefinition(
             name = "Redacted property patterns",
             description = "Case-insensitive glob patterns. A property whose name matches has its value "
-                    + "replaced with [REDACTED] in the detail view, JSON and CSV exports. The property "
-                    + "name is kept, so an operator can still see which payload keys a job carried. "
-                    + "The built-in credential rule applies on top of this list."
+                    + "replaced with [REDACTED] in the detail view, JSON exports, trigger templates "
+                    + "and quarantine captures (CSV exports do not carry a properties map). The "
+                    + "property name is kept, so an operator can still see which payload keys a job "
+                    + "carried. The built-in credential rule applies on top of this list."
     )
     String[] redactPropertyPatterns() default {
             "*token*", "*secret*", "*password*", "*passwd*", "*auth*token*", "*authorization*",
@@ -67,7 +68,8 @@ public @interface JobManagerConfig {
     @AttributeDefinition(
             name = "Viewer groups",
             description = "Groups allowed to open the console, list jobs and read details. Empty (the shipped "
-                    + "default) means only the admin user and the configured administrator groups can read data."
+                    + "default) means only the admin user and members of configured operator or "
+                    + "administrator groups can read data."
     )
     String[] viewerGroups() default {};
 
@@ -79,9 +81,10 @@ public @interface JobManagerConfig {
 
     @AttributeDefinition(
             name = "Topic operator groups",
-            description = "One entry per topic prefix: prefix|group1,group2. When at least one entry is "
-                    + "configured, an operator may only act on topics that match one of their entries. "
-                    + "Administrators are unrestricted. Empty keeps the current global behaviour."
+            description = "One entry per topic prefix: prefix|group1,group2. When at least one non-blank "
+                    + "entry is configured, non-admin callers (operators and viewers) are scoped to matching "
+                    + "topics for both reads and writes; malformed entries fail closed when no valid rule "
+                    + "remains. Administrators are unrestricted. Empty keeps the global behaviour."
     )
     String[] topicOperatorGroups() default {};
 

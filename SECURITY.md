@@ -9,7 +9,7 @@ security issue.
 
 | Version | Supported |
 | --- | --- |
-| `1.1.x` (`1.1.2` is the current release) | yes |
+| `1.1.x` (`1.1.3` is the current release) | yes |
 | `1.0.x` and older | no |
 
 Only the `1.1.x` line is supported; fixes are released as a patch on the current minor. `1.0.x`
@@ -34,7 +34,7 @@ the advisory credit the reporter unless they ask otherwise.
 
 ## The security model
 
-`docs/security/access-control.md` is the reference; this is the summary you need before deciding whether
+`docs/security/access-control.md` is the reference (see [`access-control.md`](docs/security/access-control.md)); this is the summary you need before deciding whether
 something is a vulnerability.
 
 - **Roles come from your groups, never from the package.** Three configuration arrays decide who can
@@ -42,15 +42,17 @@ something is a vulnerability.
   requeue) and `adminGroups` (adds remove history and read the audit trail; purging runs only via
   the nightly `AuditRetentionJobExecutor`). All three ship
   empty and the package creates no principals, so a freshly installed console has no group-based
-  reader — only the AEM `admin` user can read — and no group-based writer.
+  reader or writer — only the built-in AEM `admin` user (which always holds `ADMIN`) can open the
+  console.
 - **Writes are off until you turn them on.** `readOnlyMode` defaults to `true` and every write path
   consults the effective write mode, not the role alone. The shipped state cannot stop, retry,
-  remove or requeue anything.
+  remove or requeue anything (shared views are also blocked; `POST …/api/elevation` is intentionally
+  allowed for administrators so they can open a time-boxed window).
 - **Four service users, split by capability.** `aem-job-manager-read` reads ownership, profiles and
-  readiness (and group membership for role resolution); `aem-job-manager-write`
-  reads and writes `requests`, `elevation`, `quarantine` and
-  `/conf/aem-job-manager/views`; `aem-job-manager-audit` is append-only on
-  `/var/aem-job-manager/audit` and is denied `jcr:removeNode` and `jcr:removeChildNodes`;
+  readiness (and group membership for role resolution); `aem-job-manager-write` has read/write
+  (`jcr:write`) on `requests`, `redrive-requests`, `quarantine` and `/conf/aem-job-manager/views`,
+  and read/add/modify (no delete) on `elevation` and `notify`; `aem-job-manager-audit` is append-only
+  on `/var/aem-job-manager/audit` and is denied `jcr:removeNode` and `jcr:removeChildNodes`;
   `aem-job-manager-retention` owns the deletion paths the nightly retention task needs (expired
   buckets) and is not reachable from any record-writing code path. A blank or unknown subservice
   fails closed rather than falling back. The write user can neither read nor write the audit tree,
@@ -87,24 +89,25 @@ something is a vulnerability.
 These are deployment responsibilities, not defects. The console cannot fix them from inside the
 bundle.
 
-**The dispatcher must deny the console subtree.** The console is installed under
-`/apps/aem-job-manager/content/dashboard`, and its API is ordinary `.model.json` under that page;
-the stock AEMaaCS filter set allows exactly that shape
-(`/0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }`). A dispatcher
-that is not told otherwise will serve job data, topic names, KPI counters and the audit trail
-through the CDN. Copy `docs/dispatcher/ajm_filters.any` into your dispatcher configuration and
-include it **after** `default_filters.any` (Dispatcher uses last-match-wins); the fragment denies
-`/apps/aem-job-manager*`, the `/apps/*/jcr:content/api*` and `/apps/*/_jcr_content/api*` JSON-export
-shapes, and the `/conf/aem-job-manager*` and `/var/aem-job-manager*` roots. It is not part of the AEM
-content package and is not a Maven module: customers copy the fragment into their own dispatcher
-configuration. See [docs/dispatcher/README.md](docs/dispatcher/README.md).
+**Keep the console subtree denied on any Dispatcher-fronted tier.** The console is installed under
+`/apps/aem-job-manager/content/dashboard`, and its API is ordinary `.model.json` under that page. A
+standard Cloud Manager install is author-only (`cloudManagerTarget=author`, and Author is not
+fronted by the publish Dispatcher), but a non-standard Dispatcher-fronted install or a project
+`filters.any` with broad `.model.json` or `/apps/*` allows can expose job data, topic names, KPI
+counters and the audit trail through the CDN. For those deployments, copy [`docs/dispatcher/ajm_filters.any`](docs/dispatcher/ajm_filters.any) into
+your dispatcher configuration and include it **last** in `filters.any`, after `default_filters.any`
+and all project allow rules (Dispatcher uses last-match-wins); the fragment denies `/apps/aem-job-manager*`, the `/apps/*/jcr:content/api*` and
+`/apps/*/_jcr_content/api*` JSON-export shapes, and the `/conf/aem-job-manager*` and
+`/var/aem-job-manager*` roots. It is not part of the AEM content package and is not a Maven module:
+customers copy the fragment into their own dispatcher configuration. See
+[docs/dispatcher/README.md](docs/dispatcher/README.md).
 
-Verify anonymity from outside AEM — a CI job or a synthetic check against the Dispatcher URL, not
-this bundle probing its own public URL. Request
-`/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json` unauthenticated and expect
-a login redirect or a `401`/`403`; a `2xx` means the API is being served anonymously. An Author JVM
-behind IMS, a VPN or egress rules cannot prove anything about the edge, which is why the console has
-no probe of its own.
+Verify anonymity from outside AEM — a CI job or a synthetic check against the URL where the console
+is actually served, not this bundle probing its own public URL. For a Dispatcher-fronted install,
+request `/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json` unauthenticated
+and expect a login redirect, `401`, `403`, `404` or another non-JSON response; a `2xx` JSON response
+means the API is being served anonymously. An author URL behind IMS, a VPN or egress rules cannot
+prove anything about a CDN edge, which is why the console has no probe of its own.
 
 **Impersonator header trust.** The impersonator claim is read from the fixed request header
 `x-ims-impersonator` (the header name is a constant, not configuration); that is only sound when

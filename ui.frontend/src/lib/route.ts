@@ -268,8 +268,9 @@ export interface RouteController {
 }
 
 /**
- * Reads the route once, then owns it: every mutation updates React state *and* the
- * address bar, and `popstate` copies the address bar back into state.
+ * Reads the route once, then owns it: tab, filters and view persist to `localStorage`, while the
+ * address bar updates only when `jobId` changes; `popstate` re-reads `jobId` and preserves the
+ * rest of the console state.
  */
 export function useRoute(initial?: RouteState): RouteController {
   const [route, setRoute] = useState<RouteState>(

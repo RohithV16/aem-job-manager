@@ -6,9 +6,8 @@ import { sameFilters } from './route';
  * Triage views (F3.2, Gap #2).
  *
  * A *view* is a named filter preset. Three are built in and always available; the team's shared
- * views live in the repository (`/conf/aem-job-manager/views`). The route carries the view id in
- * `?view=` alongside the expanded filters, so a link still shows the same rows for someone who has
- * never saved that view — the id only names it, the filters do the work.
+ * views live in the repository (`/conf/aem-job-manager/views`). The selected view id and filters
+ * live in `localStorage` (not the URL); the URL carries only `?job=`.
  *
  * Everything here is pure and unit-tested.
  */
@@ -20,15 +19,12 @@ export interface ViewDef {
   builtin: boolean;
   /** Where a non-built-in view lives. Every saved view is the team-wide store. */
   kind?: 'shared';
-  /**
-   * The operator who saved a shared view, as the store recorded it (`SharedView.createdBy`). It is
-   * what the endpoint compares against the caller before it lets a view be replaced or removed.
-   */
+  /** The administrator who originally saved this view (`SharedView.createdBy`). */
   createdBy?: string | null;
   filters: Filters;
 }
 
-/** Same shape the route accepts for `?view=`; keeps saved ids link-safe. */
+/** Keeps saved view ids slug-safe. */
 const VIEW_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 export const MAX_VIEW_NAME_LENGTH = 40;
@@ -169,8 +165,7 @@ export function findView(id: string | null | undefined,
  * set: an operator looking at one scope's jobs who clicks "Needs triage" means that scope.
  *
  * A **saved** view stores every filter dimension it was saved with — scope and topics included —
- * and restores them all. Overwriting those two with the current values left two of the seven
- * dimensions silently dead (M3), so a view that dropped a filter was a lie.
+ * and restores them all.
  */
 export function applyViewFilters(view: ViewDef, current: Filters): Filters {
   if (view.builtin) return { ...view.filters, scope: current.scope, topics: current.topics };
@@ -185,9 +180,9 @@ export function viewIsActive(view: ViewDef, filters: Filters): boolean {
 /**
  * May this caller remove this view?
  *
- * Three gates, in the order `ViewsServlet` applies them: a built-in has no record to remove; a
- * caller who may not save may not delete; and a shared view belongs to whoever saved it — only an
- * administrator (`canViewAudit` is that signal here) may remove another operator's.
+ * Three gates: a built-in has no record to remove; a caller who may not save may not delete; and
+ * `ViewsServlet` requires an administrator with effective writes (the creator fallback below is
+ * stricter server-side).
  *
  * Rendering a Delete the endpoint would refuse made the bar an invitation to a 403, and a viewer had
  * no way to know the button was never meant for them.
