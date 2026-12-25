@@ -68,13 +68,13 @@ behavior; dialog focus returns to the control that opened it.
 ## Navigation and the shell
 
 
-- **Views (left rail):** **Jobs**, **Trigger job** pinned directly under it, and **Parked** when the
-  current identity can read audit data. **System** holds **Audit**, **About** and **Admin** when the
-  role allows them. The sidebar toggle collapses the rail; a narrow viewport starts collapsed. At
-  ≤720 px the expanded rail is a drawer with a scrim; it closes on outside click, `Esc`, or after
-  navigation and returns focus to the toggle.
-- **Breadcrumb:** `Tools · <console title> · <page>` keeps the current page named even with the rail
-  collapsed.
+- **Views (left rail):** **Jobs**, **Trigger job** pinned directly under it, and **Parked** for
+  administrators. **System** holds **About** for every console role, plus **Audit** and **Admin**
+  when the role allows them. The sidebar toggle collapses the rail; a narrow viewport starts
+  collapsed. At ≤720 px the expanded rail is a drawer with a scrim; it closes on outside click,
+  `Esc`, or after navigation and returns focus to the toggle.
+- **Breadcrumb:** `Tools · Jobs · <page>` keeps the current page named even with the rail collapsed;
+  on the Jobs page itself it collapses to `Tools · Jobs`.
 - **Writes status:** the topbar shows whether writes are off (read-only mode), live for the current
   user, or available through **Enable writes** / **Disable**. An administrator eligible for
   break-glass can open the elevation dialog; the countdown and ticket appear in the status while the
@@ -94,7 +94,8 @@ behavior; dialog focus returns to the control that opened it.
   `localStorage` keys described in [Frontend](../architecture/frontend.md#console-state).
 - **Search and commands:** the search icon (and `⌘K` / `Ctrl+K`) opens the command palette. It ranks
   views, navigation, Refresh now, theme switch, **Copy link to this job** and jobs; palette job
-  searches are debounced and query the server across all scopes, not only the current list or scope.
+  searches are debounced, query the server for 2+ character queries across all scopes (not only the
+  current list or scope), and search only loaded jobs for shorter queries.
 - **Palette results and copy link:** command palette results show a hint and group (Views, Navigate,
   Commands, Appearance, Jobs). **Copy link to this job** copies the current URL, including `?job=` when
   a job is open; if clipboard access is unavailable, the link appears in a selectable shell banner
@@ -128,8 +129,9 @@ behavior; dialog focus returns to the control that opened it.
   longest, status, topic) and
   multi-select status chips (for example `Active` + `Succeeded` together, with the applied state
   count shown beside **Reset filters**). `Given up` and `Dropped` live under **Failed family** and
-  narrow the `FAILED` bucket by raw Sling state. **Reset filters** returns to the default window;
-  filters are stored per browser and are not in the URL.
+  narrow the `FAILED` bucket by raw Sling state. **Reset filters** restores all defaults
+  (Application jobs scope, last 24 hours, no search/topics/states, status sort); filters are stored
+  per browser and are not in the URL.
 - **Liveness:** the heading names what is filtered and the liveness line shows the refresh
   countdown. Polling pauses while the tab is hidden and stops when auto-refresh is Off. While active
   or queued work exists, list polling shortens to at most 5 seconds; an open job detail polls a
@@ -138,8 +140,10 @@ behavior; dialog focus returns to the control that opened it.
   acknowledges arrivals once.
 - **Table:** columns can be shown, hidden or moved up/down under **Columns & density**, and column
   headers can be dragged to reorder them; rows switch between **Compact** and **Comfortable** density.
-  Required columns stay visible. The **Status** and other sortable headers write the same sort state as
-  the Sort select. At narrow widths rows collapse to cards instead of hiding data.
+  Required columns stay visible (`Retries` is hidden by default, and `Sling state` appears only when
+  a row's raw Sling state differs from its bucket state). The **Status** and other sortable headers
+  write the same sort state as the Sort select. At narrow widths rows collapse to cards; the Sling
+  state and Duration columns are omitted from cards (the job detail still shows every field).
 - **Row controls:** copy the job id, open the job, and use the inline **Stop** or **Retry** icon when
   policy allows it. There is no bulk-selection mode: every write action targets one job, and the
   endpoint rejects multiple ids with `BULK_NOT_SUPPORTED`. Refused actions are not offered anywhere;
@@ -152,9 +156,8 @@ behavior; dialog focus returns to the control that opened it.
   carry `X-Jobs-Returned` / `X-Jobs-Available` and `X-Jobs-Truncated` (`true` when the Sling scan
   window was capped or the export hit the row cap). See
   [Operations](../operations/operations.md#performance) and the [HTTP API](../reference/api.md).
-- **Paging:** the footer shows the loaded range and **Previous** / **Next**; scrolling to the end
-  loads more pages. A refused or expired cursor shows a banner and resets the list to page one
-  rather than mixing pages.
+- **Paging:** the footer shows the loaded range and **Previous** / **Next** to page through results.
+  A refused or expired cursor shows a banner and resets the list to page one rather than mixing pages.
 - **Views:** the topbar **Views** menu applies the built-in presets **Needs triage** (failed jobs,
   last 7 days, newest first), **Running now** (active and queued, last 6 hours) and **Today's
   failures** (last 24 hours), plus shared team views stored in `/conf/aem-job-manager/views`. Every
@@ -163,8 +166,8 @@ behavior; dialog focus returns to the control that opened it.
   from both the topbar **Views** menu and the **Admin** saved-views panel, with a confirmation
   before a delete removes the view for everyone. A shared view restores
   every saved filter dimension and respects each recipient's own role and topic scope. The applied
-  view chip appears in the topbar next to the **Views** and **Preferences** controls and its `×`
-  clears back to the default view. See
+  view chip appears in the topbar on the **Jobs** view next to **Views** and **Preferences** and
+  its `×` clears back to the default view. See
   [Shared views and job links](../architecture/frontend.md#shared-views-and-job-links).
 - **Pins:** the pin button on a job detail adds the job to the sidebar **Pinned** section for this
   browser and instance (up to 20). Pinned jobs keep their state snapshot and poll live state while
@@ -193,16 +196,18 @@ returns to the list the same way.
   from the popup sit above it and own `Esc` until they close.
 - **Header:** status pill, raw `Sling · <state>` chip when it differs from the bucket, copyable job
   id, topic label and path, plus created instance and assigned instance. Requeue lineage links
-  (**Requeued from**, **root**, **Requeued as**) open the related job. A queued job whose queue is
-  suspended or has no handler shows a **Not processing now** banner with the queue's counts,
-  suspended state, retry/max-parallel metadata and assignment.
-- **Progress and metadata:** the progress bar and step count come from Sling's job context; an active
-  job without a step count shows **No step count reported by this job**, while terminal jobs show
-  their state label, and ETA appears as a relative time when supplied (the full zoned timestamp is
-  in its tooltip). The **Metadata** side panel lists State, Queue, Created/Started/Finished (zoned
-  timestamps on hover), Duration (compact format matching the list), Retries and Progress; the job
-  id is in the header copy control. **Result** shows the job's result message. **Related** links jump
-  to recent jobs on the topic and the last successful run on the topic within the retained window.
+  (**Requeued from**, **root**, **Requeued as**) open the related job. A queued job whose queue has
+  an explanation (for example suspended or no handler) shows a **Not processing now** banner with
+  the queue's counts, explanation, retry/max-parallel metadata and assignment.
+- **Progress and metadata:** the progress bar and step count come from Sling's job context; a job
+  without a step count shows its state label (an active job says **No step count reported by this
+  job**), while a job with a step count shows `X of Y steps` and its percent, and ETA appears as a
+  relative time when supplied (the full zoned timestamp is in its tooltip). The **Metadata** side
+  panel lists State, Queue, Created/Started/Finished (zoned timestamps on hover), Duration (compact
+  format matching the list), Retries and Progress; the job id is in the header copy control.
+  **Result** shows the job's result message. **Related** links return to the jobs list filtered to
+  recent jobs on the topic, or to successful jobs on the topic (newest first), within the retained
+  window.
 - **Tabs:** **Phases** renders the parsed phase cards and their statuses; **Logs** shows the raw
   progress log with **Copy log** and **Download log** (a `.txt` file named from the short job id);
   **Properties** lists sorted readable properties. Empty states name what is missing. Use the
@@ -215,8 +220,8 @@ returns to the list the same way.
 
 The action bar is built from the server's per-job capability matrix and renders every applicable
 action inline: a **FAILED** job leads with **Retry**, a live job leads with **Stop**, other eligible
-verbs follow, **Trigger new job with same params** appears inline when available, and **Remove**
-stays last. The job's status pill, raw-state chip and copy-id control sit on the left of that same
+verbs follow, **Trigger new job with same params** opens the Trigger form (which enforces write and
+  role gates), and **Remove** stays last. The job's status pill, raw-state chip and copy-id control sit on the left of that same
 line, opposite the write operations on the right, in both the popup and full page. Refused verbs are
 not rendered. A job with no available actions says **Read-only mode — actions unavailable** or
 **No actions available for this job**; it never renders a dead button.
@@ -311,7 +316,9 @@ schedules future work.
 ## Richer job details with PhaseLog
 
 To drive the **Phases** cards, progress bar and **Result** in this view, implement Sling's
-`JobExecutor` and write `PhaseLog` lines. Producer details, the grammar and a worked example live in
+`JobExecutor`: `initProgress`/`incrementProgressCount` drive the progress bar and step count,
+`PhaseLog.line` populates the phase cards and log, and `context.result().message(...)` fills the
+Result block. Producer details, the grammar and a worked example live in
 [Phase log format](../architecture/phase-log-format.md) and
 [Library consumers](../reference/library-consumers.md#worked-example-a-jobexecutor-with-phase-lines).
 
@@ -326,27 +333,29 @@ To drive the **Phases** cards, progress bar and **Result** in this view, impleme
 
 **Parked** lists terminal failures (`ERROR`, `GIVEN_UP`, `DROPPED`; not a manual `STOPPED` job) that
 the package snapshotted from Sling's cancelled-job persistence before the job history entry was
-removed. It is visible to administrators and identities with `canViewAudit`; the list shows the
-topic, short job id, fingerprint, captured time and a result snippet, with **Refresh**.
+removed. It is administrator-only (the sidebar feature flag and the quarantine API are both
+administrator-only); the list shows up to 200 records with topic, short job id, fingerprint, captured
+time and a result snippet, with **Refresh**.
 
 - **Redrive:** when the caller can requeue and writes are enabled, a record without a prior redrive
   shows **Redrive**. Confirming sends `POST …/api/quarantine` with the record `id` and `reason`; the
   action is audited `REDRIVE` with `INTENT` then `REDRIVEN` on success (`ERROR` if creation fails),
   creates a new job from the stored properties with `ajm:requeuedFrom` lineage (and
   `ajm:redriveRequestId` / `ajm:redriveQuarantineId` when a `requestId` is supplied), and marks the
-  record as redriven. Repeating work is intentional and audited; a retry with the same `requestId`
-  recovers the job already created rather than creating a duplicate.
+  record as redriven. The console does not send a `requestId`, so repeated Redrive confirmations
+  create a new job each time; supplying `requestId` is an API-level idempotency option that recovers
+  the job already created rather than creating a duplicate.
 - **Refusals:** a record with redacted or omitted properties (`propertiesOmitted` or a property
   containing `[REDACTED]`) answers `outcome: "REFUSED"`, is audited only as `REFUSED` without an
   `INTENT` row, and never creates a job; the console shows the refusal message. Redrive requires an
   operator role, effective writes and a topic in the caller's scope, plus a reason when
   `requireReason` is enabled; an out-of-the-box topic still follows `allowOotbOperations`.
 - **Capture limits and retention:** snapshots cap the result message, properties, stack and log tail
-  and are bounded by `quarantineRetentionDays` (14) and `quarantineMaxMegabytes` (64). Lists and
-  record reads are administrator-only and both are audited as `QUARANTINE_READ`; detailed payload
-  limits, redaction/redact actions and API shapes are in
+  and are bounded by `quarantineRetentionDays` (default 14) and `quarantineMaxMegabytes` (default
+  64). Lists and record reads are administrator-only and both are audited as `QUARANTINE_READ`;
+  detailed payload limits, redaction/redact actions and API shapes are in
   [HTTP API](../reference/api.md#get-apiquarantine-and-post-apiquarantine) and
-  [Access control](../security/access-control.md#triage-and-scheduling-endpoints).
+  [Access control](../security/access-control.md#triage-and-trigger-endpoints).
 
 ## Audit, About and Admin pages
 
@@ -381,9 +390,9 @@ Use the **System** section in the left rail to switch between **Audit**, **About
   a queue CSV link, the administrator-only **Diagnostics** report (results and errors announced;
   once loaded it can be copied or downloaded as the full redacted JSON), and the
   **Query limits**, **Edge protection** and **API surface** panels. The access summary names the
-  configured `viewerGroups` / `operatorGroups` / `adminGroups` keys and states that no groups are
-  created by default (the built-in `admin` user is always an administrator); legacy
-  `aem-job-manager-*` groups are not role defaults. See [Operations](../operations/operations.md).
+  configured `viewerGroups` / `operatorGroups` / `adminGroups` keys and states that the package
+  creates no groups (the built-in `admin` user is always an administrator). See
+  [Operations](../operations/operations.md).
 - **Admin** (administrator / `canViewAudit`): instance facts (instance id, version, profile, tier,
   run modes, environment), **Your access** (identity, role, writes, per-action capabilities with
   screen-reader labels, topic scope, audit, elevation statement and an **Export access attestation

@@ -187,7 +187,7 @@ def architecture():
     email = g.v("Email — DEFAULT\nrelayEmailRecipients", out_x + 190, 360, 150, 58, OK)
     mailer = g.v("Day CQ Mail Service\n(platform)", out_x + 190, 430, 150, 44, EXTERNAL)
     logger = g.v("LoggerAuditSink — NDJSON lines", out_x + 12, 500, 328, 54, SERVICE)
-    forwarder = g.v("Log forwarder → Splunk · Sentinel\n(outside this repository)",
+    forwarder = g.v("Log forwarder → Splunk · Datadog · Sentinel\n(outside this repository)",
                     out_x + 12, 566, 328, 54, EXTERNAL)
 
     g.e(browser, read)
@@ -347,7 +347,7 @@ def authorization():
         ("ROLE_TOO_LOW — role below action", role),
         ("ACTION_DISABLED", switch),
         ("UNKNOWN_STATE — fail closed", state),
-        ("TOPIC_NOT_PERMITTED — outside your teams", topic),
+        ("NOT_FOUND — masked from TOPIC_NOT_PERMITTED\n(trigger/redrive: 403 TOPIC_NOT_PERMITTED)", topic),
         ("OOTB_PROTECTED", ootb),
         ("STATE_NOT_STOPPABLE · TERMINAL ·\nRETRIES_EXHAUSTED · RERUN_NOT_ALLOWED ·\n"
          "QUEUE_SUSPENDED", jobstate),
@@ -359,7 +359,8 @@ def authorization():
     g.v("Reason codes are stable strings: the API returns them, the console translates them, and "
         "no path infers intent from a message. Administrators have topicPrefixes = null, i.e. "
         "unrestricted.", 24, y, 820, 44, NOTE)
-    legend(g, y + 52, "Amber: gate   Green: allowed   Red: the exact code the caller receives")
+    legend(g, y + 52, "Amber: gate   Green: allowed   Red: policy verdict "
+                      "(TOPIC_NOT_PERMITTED is masked as NOT_FOUND on action/plan/explain)")
     g.write(os.path.join(OUT, "03-authorization.drawio"), "authorization", width, y + 92)
 
 
@@ -392,12 +393,12 @@ def elevation():
     ticket = step("Ticket matches elevationTicketPattern?\n(empty pattern = not enforced)",
                   DECISION, 90)
     record = step("Write the per-user record\nid · userId · reason · ticket · grantedAt · expiresAt\n"
-                  "5–240 minutes, clamped by maxElevationMinutes", BOX, 72)
+                  "5–120 minutes in this build (code bounds 5–240, maxElevationMinutes = 120)", BOX, 72)
     active = step("active(userId) — this user's grant is live", OK, 54)
     uses = step("capabilitiesFor(userId): writable =\n!readOnlyMode OR active(userId) != null",
                 SERVICE, 60)
-    lapse = step("Nightly retention clears lapsed and revoked records\nDELETE marks revokedAt for the next run — node kept", BOX, 60)
-    cleared = step("Record cleared — one EXPIRED row per lapse\n(revoke row is the DELETE outcome)", STORE, 54)
+    lapse = step("Nightly retention audits and clears lapsed records\nDELETE marks revokedAt; cleared next run — node kept", BOX, 60)
+    cleared = step("Lapsed record cleared — one EXPIRED row per lapse\n(revoked records cleared without an EXPIRED row)", STORE, 54)
 
     g.e(idle, post)
     g.e(post, reason)

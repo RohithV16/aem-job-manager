@@ -31,9 +31,9 @@ function phaseTitle(phase: Phase): string {
 }
 
 /**
- * F11: the one verb this state is asking for. A failed job wants Retry; a live one wants Stop;
- * anything else falls back to the first residual verb. Remove is never primary — it destroys the
- * record and only ever belongs behind the overflow.
+ * Primary verb for this state. A failed job wants Retry; a live one wants Stop; anything else
+ * falls back to the first residual verb. Remove is never primary — it destroys the record and
+ * always renders last inline.
  */
 function primaryAction(job: Job, available: Action[]): Action | undefined {
   const inline = available.filter((next) => next !== 'REMOVE');
@@ -60,9 +60,8 @@ function orderedActions(available: Action[], primary?: Action): Action[] {
 }
 
 /**
- * Why the action bar has no verbs. In read-only mode every verb is refused for the same reason, and
- * a bar that offers only "Back" and "More" reads as broken until someone opens the menu to find out
- * the console is simply not writable — so say it where the buttons would have been.
+ * Why the action bar has no verbs. In read-only mode every verb is refused for the same reason, so
+ * state it where the buttons would have been rather than rendering an empty bar.
  */
 function noticeText(readOnlyOnly: boolean): string {
   return readOnlyOnly

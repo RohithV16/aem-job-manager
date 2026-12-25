@@ -1,71 +1,81 @@
 ---
 title: "Dispatcher protection for AEM Job Manager"
-description: "The deny fragment to include after the stock AEMaaCS filters, and how to verify the CDN no longer serves the API."
+description: "The deny fragment for Dispatcher-fronted installs, how to include it last, and how to verify the API is not served."
 category: "Configuration and operations"
 order: 3
 ---
 # Dispatcher protection for AEM Job Manager
 
-> **Critical ordering:** include the deny fragment **after** `default_filters.any`. Dispatcher
-> evaluates rules top-to-bottom and the **last matching rule wins**; a deny before a stock allow can
-> be overridden by that allow.
-
 The console is an **author-tier operations tool**. The package installs it under
-`/apps/aem-job-manager/content/dashboard`; its reads are Sling Models exporters
-(`…/jcr:content/api/*.model.json`) and its writes are resource-type servlets on the same tree. None
-of that belongs on a CDN.
+`/apps/aem-job-manager/content/dashboard`; its JSON reads are Sling Models exporters
+(`…/jcr:content/api/*.model.json`), and its writes and some reads (exports, quarantine, views,
+attestation, trigger) are resource-type servlets on the same tree. None of that belongs on a CDN.
 
-This folder contains one dispatcher filter fragment (`ajm_filters.any`, beside this README) that
-denies the installed console subtree, so an enterprise that installs the console cannot accidentally
-publish its job data, topic names, KPI counters or audit trail. It is documentation for the
-customer's own dispatcher configuration, not a Maven module and not part of the `all` package.
+On a standard AEM as a Cloud Service project the `all` package declares
+`<cloudManagerTarget>author</cloudManagerTarget>`, so it installs on Author, which is not fronted by
+the publish Dispatcher. The deny fragment is still useful as defense-in-depth when you install the
+console on a Dispatcher/CDN-fronted tier (a non-standard deployment) or when your project's
+Dispatcher filters add broad `.model.json` or `/apps/*` allows.
+
+This folder contains one dispatcher filter fragment (`ajm_filters.any`, beside this README). It is
+documentation for the customer's own dispatcher configuration, not a Maven module and not part of
+the `all` package.
 
 ## How to install it
 
+> **Critical ordering:** include the deny fragment **last** in `filters.any`, after
+> `default_filters.any` and after all project allow rules. Dispatcher evaluates rules top-to-bottom
+> and the **last matching rule wins**; an allow placed after a deny overrides it.
+
 1. Copy `ajm_filters.any` (beside this README) into your dispatcher configuration.
-2. Include it **after** the existing `$include "./default_filters.any"`:
+2. Include it after the existing `$include "./default_filters.any"` and any project allow rules:
 
 ```apache
 $include "./default_filters.any"
+# existing project allow rules
 $include "./ajm_filters.any"
 ```
 
-3. If your console is mounted at another path, adjust rule `/9001` to cover it. Rules `/9002`–`/9004`
-   only cover mounts under `/apps/*` (`/apps/*/aem-job-manager*`, `/apps/*/jcr:content/api*` and
-   `/apps/*/_jcr_content/api*`); `/9005` and `/9006` cover `/conf/aem-job-manager*` and
-   `/var/aem-job-manager*`. For a custom mount outside `/apps/*` (for example
-   `/content/acme/jobs/dashboard`), add an explicit deny rule covering the custom page path **and**
-   its `jcr:content/api` and `_jcr_content/api` subtrees, for example:
+3. Keep rule `/9001` for the default mount and, if the console is mounted at another path, **add** a
+   separate deny rule for it. Rules `/9002`–`/9004` only cover mounts under `/apps/*`
+   (`/apps/*/aem-job-manager*`, `/apps/*/jcr:content/api*` and `/apps/*/_jcr_content/api*`); `/9005`
+   and `/9006` cover `/conf/aem-job-manager*` and `/var/aem-job-manager*`. For a custom mount outside
+   `/apps/*` (for example `/content/acme/jobs/dashboard`), add an explicit deny rule covering the
+   custom page root and its `jcr:content/api` and `_jcr_content/api` subtrees, for example:
    `/9007 { /type "deny" /path "/content/acme/jobs/dashboard*" }`.
 
 ## How to verify it
 
-From a network that reaches the CDN (no AEM session, no VPN), run these and inspect the status and
-body: a pass is any non-JSON response (typically `403` or a login redirect); a `2xx` that returns
-JSON is a failure.
+From a network that reaches the tier where the console is installed (no AEM session, no VPN), run
+this and inspect the status, Content-Type and body: a pass is any non-JSON response (typically
+`403`, `404` or a login redirect); a `2xx` that returns JSON is a failure.
 
 ```bash
-# must NOT return JSON — expect 403, or a redirect to a login page
-curl -sS -o /dev/null -w '%{http_code}\n' \
+# must NOT return JSON — expect 403/404, or a redirect to a login page
+curl -sS -D /tmp/ajm-probe.headers -o /tmp/ajm-probe.body -w '%{http_code} %{content_type}\n' \
   "https://www.example.com/apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json"
 ```
 
-The console does **not** perform this check itself: an Author JVM behind IMS or a VPN, or restricted
-by egress rules, cannot reach its own public URL, so the answer would mean nothing. Run the curl
-above from CI or a synthetic check outside AEM; an unreachable URL is not the same as protected.
+The console does **not** perform this check itself: an AEM JVM behind IMS or a VPN, or restricted by
+egress rules, cannot reach its own public URL, so the answer would mean nothing. Run the curl above
+from CI or a synthetic check outside AEM; an unreachable URL is not the same as protected. On a
+standard author-only install there is no publish CDN to probe; verify the author URL requires
+authentication instead.
 
 ## Why it is needed
 
-The stock AEMaaCS filter set allows exactly the shape this API uses:
+Stock AEMaaCS filters generally deny unrouted `/apps/*` paths, but project `filters.any` files can
+add broad allows that change that. The AEM archetype's editable sample, for example, permits
+`.model.json` under `/content/*`:
 
 ```
 /0101 { /type "allow" /extension "json" /selectors "model" /path "/content/*" }
 ```
 
-With that rule in place — and it is in `default_filters.any` of a default AEMaaCS dispatcher
-configuration — an unauthenticated `GET /apps/aem-job-manager/content/dashboard/jcr:content/api/list.model.json`
-can be answered by the dispatcher cache. The application's own ACLs do not help there, because the
-request never reaches the publish instance.
+That rule does not match `/apps/aem-job-manager/...` by itself, but it would expose a console mounted
+under `/content/...`, and custom `/apps/*` allows can expose the default mount. The fragment keeps
+the console and its API denied even if a later project rule or custom mount would otherwise allow
+it.
 
 ## Notes
 

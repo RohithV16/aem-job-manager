@@ -2,8 +2,8 @@ import { readStored, writeStored } from './storage';
 
 /**
  * Display time-zone preference (#5): 'local' (the browser zone, the historical behaviour) or
- * 'utc' (the zone server logs and tickets are usually written in). Display only — filter and
- * schedule inputs keep their local interpretation, so no query semantics change with this pref.
+ * 'utc' (the zone server logs and tickets are usually written in). Display only — `AuditView`
+ * date-only filters use UTC calendar days to match audit day buckets.
  */
 export type TimeZonePref = 'local' | 'utc';
 

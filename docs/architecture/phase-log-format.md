@@ -25,9 +25,9 @@ implementation the console parses them with.
 
 New job code should implement Sling's `JobExecutor` rather than `JobConsumer`: `process(Job,
 JobExecutionContext)` receives the execution context that owns progress and log calls, while
-`JobConsumer.process(Job)` cannot write progress or job-log lines. The full producer example and
-dependency snippet live in
-[Library consumers — Worked example](../reference/library-consumers.md#worked-example-a-jobexecutor-with-phase-lines).
+`JobConsumer.process(Job)` cannot write progress or job-log lines. The dependency snippet and the
+full producer example live in [Library consumers](../reference/library-consumers.md) — see
+[Worked example: a JobExecutor with phase lines](../reference/library-consumers.md#worked-example-a-jobexecutor-with-phase-lines).
 
 - `initProgress(...)` and `incrementProgressCount(...)` drive the progress bar, step count, ETA and
   the synthesized phase cards.
@@ -36,11 +36,11 @@ dependency snippet live in
   capture and failure notifications.
 - `context.isStopped()` between batches keeps the console's **Stop** action responsive.
 - `PhaseLog.line` folds newlines into spaces, returns `Phase N` with no separator when the text is
-  empty, and rejects a number below 1. A line written with SLF4J goes to the instance log and never
-  reaches the console.
+  `null` or blank after trimming, and throws `IllegalArgumentException` when `number < 1`. A line
+  written with SLF4J goes to the instance log and never reaches the console.
 - Progress logs are visible to console viewers and the notification relay and are **not**
-  name-redacted by the property rules, so scrub secrets before logging and log phase milestones
-  rather than every record.
+  name-redacted by the property rules (inline credential scrubbing is still applied before they are
+  returned), so scrub secrets before logging and log phase milestones rather than every record.
 
 `TopicCatalog` discovers both `JobConsumer` and `JobExecutor` registrations when
 `enableDynamicDiscovery=true`; a discovered topic appears only when it starts with a configured
@@ -51,17 +51,20 @@ catalog to the caller's topic scope. See [Configuration](../getting-started/conf
 
 There are two sources, and only one of them needs a log line.
 
-1. **Log lines.** Every `progressLog` line that matches the format becomes a card. The line is the
-   card's message and the text after the separator is its detail.
+1. **Log lines.** Each distinct phase number in a matching `progressLog` line becomes a card; if the
+   same number appears more than once, the last line wins. The trimmed line is the card's `message`
+   and the trimmed text after the optional separator is its `detail`.
 2. **Synthesis from the step counter.** A job that calls `initProgress(steps, …)` and
    `incrementProgressCount(...)` but writes no lines still gets one card per step, with an empty
-   message and the detail `Step N of M`, capped at **40** cards (the displayed total is clamped
-   to 40 as well).
+   message and the detail `Step N of M`, capped at **40** cards. Only the `M` in the synthesized
+   detail is clamped to 40; `progressSteps` itself is not clamped, and uncovered steps above 40 get
+   no synthesized card.
 
 That is why a job can show 30 phases while its Logs tab is empty: 30 cards came from the step
 counter, not from 30 lines. If you want real text on the cards, write lines. A job doing both gets
 log-derived cards for the stages it writes, plus synthesized `Step N of M` cards for any numbered
-steps left uncovered; the step counter also drives card status and the progress percentage.
+steps left uncovered (up to 40); the step counter also drives card status and the progress
+percentage.
 
 ## The format
 
@@ -74,13 +77,16 @@ Phase <number><separator><text>
 | `Phase` | Case-insensitive: `Phase`, `phase`, `PHASE` |
 | whitespace | One or more spaces or tabs after `Phase` |
 | `<number>` | 1–9 digits, **1-based**. Ten digits is not a phase number |
-| `<separator>` | Optional: `:`, `-`, `–` (en dash) or `—` (em dash), with optional spaces or tabs |
+| `<separator>` | Optional: `:`, `-`, `–` (en dash) or `—` (em dash), with up to 8 spaces or tabs before and after it |
 | `<text>` | Everything after the separator, trimmed. May be empty |
 
 The number is the card's identity. Two lines with the same number are **one** card and the later line
-wins — writing the same stage twice shows its latest state, not two cards.
+wins — writing the same stage twice shows its latest state, not two cards. Note that leading zeros
+parse as the same integer (`Phase 01: init` collides with `Phase 1`), matching is single-line (no
+`DOTALL`, so raw `\r`/`\n` fails to match), and 9+ spaces before `:` skips the optional separator
+so `: text` becomes `detail`.
 
-In the detail response, `phases[].message` is the full raw line and `phases[].detail` is the text
+In the detail response, `phases[].message` is the trimmed line and `phases[].detail` is the text
 after the separator (the `text` field returned by `PhaseLog.parse`).
 
 ### Accepted
@@ -109,9 +115,9 @@ Derived, never written by the producer:
 | Status | When |
 | --- | --- |
 | `COMPLETED` | the job succeeded, or the card's number is within the finished step count |
-| `IN_PROGRESS` | the card number is the finished step count + 1 while the job is still active |
-| `PENDING` | every later card |
-| `FAILED` | the card number is the finished step count + 1 when the job ended in a failed state |
+| `IN_PROGRESS` | the card number is the finished step count + 1 while the job is `ACTIVE` |
+| `PENDING` | every later card (including later cards on `QUEUED` or `STOPPED` jobs) |
+| `FAILED` | the card number is the finished step count + 1 when the job ended in the `FAILED` bucket (`ERROR`, `GIVEN_UP`, `DROPPED` or null) |
 
 A job that writes lines but never calls `initProgress` has `progressSteps = 0`: no percentage is
 computed from steps (a succeeded job still reports 100%), and card statuses come only from the job
@@ -120,7 +126,8 @@ stage to get both.
 
 ## Verifying
 
-Call `GET …/api/detail.model.json?id=<job>`:
+Call `GET /apps/aem-job-manager/content/dashboard/jcr:content/api/detail.model.json?id=<job>`
+(example for an `ACTIVE` job with `completedStep = 1` and `progressSteps = 2`):
 
 ```json
 "progressLog": [
@@ -135,8 +142,9 @@ Call `GET …/api/detail.model.json?id=<job>`:
 ```
 
 The detail exporter always includes details: it returns `phases` (possibly empty) and includes
-`progressLog` when the job has lines. The list exporter returns the same data only with
-`includeDetails=true`; otherwise a list row omits `progressLog` and has an empty `phases` array.
+`progressLog` unless the job has no log array (an empty log array returns `"progressLog": []`). The
+list exporter returns the same data only with `includeDetails=true`; otherwise a list row omits
+`progressLog` and has an empty `phases` array.
 
 ## Compatibility
 

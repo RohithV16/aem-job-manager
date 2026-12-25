@@ -6,8 +6,9 @@ order: 5
 ---
 # Access control
 
-Roles come from AEM group membership on the **request** resource resolver; there is no
-service-resolver shortcut for user-facing reads or writes. Audit rows record both identities:
+Role checks evaluate the **request** resolver's user, with a read-only service-user membership lookup
+merged in (described under [Repoinit](#repoinit)); content reads and writes still run on the request
+resolver and gain no service-user privileges. Audit rows record both identities:
 `authenticatedAs` (the credential), `effectiveUser` (the resolver identity) and, when the
 `x-ims-impersonator` header names a different principal, an `actor` of
 `<impersonator> as <effectiveUser>`. A session carrying the `sling.sudo` cookie, or that header
@@ -19,12 +20,17 @@ claim, is always read-only: writes answer `403 IMPERSONATED_WRITE_BLOCKED` with 
 | Stop / retry / requeue a job | no | yes | yes |
 | Remove a history entry | no | no | yes |
 | Read / export the audit trail | no | no | yes |
-| Open or close a break-glass write window (`/elevation`) | no | no | yes |
+| Open a break-glass write window (`POST /elevation`) | no | no | yes |
+| Close a break-glass window (`DELETE /elevation`) | own grant | own grant | own or another user's |
 
-`/meta` returns `readOnlyMode` and a `capabilities` object carrying `canStop`, `canRetry`,
-`canRemove`, `canRequeue`, `canViewAudit`, `readOnlyMode` and `writable`.
-`writable` is the effective write mode: true when read-only is off **or** a live elevation is
-active for that user, and every write path consults it rather than `readOnlyMode` alone. `/meta`
+`/meta` returns `readOnlyMode` and a `capabilities` object carrying `role`, `canView`, `canStop`,
+`canRetry`, `canRemove`, `canRequeue`, `canViewAudit`, `readOnlyMode`, `writable` and
+`topicPrefixes` (`null` = unrestricted, `[]` = scoped to nothing).
+`writable` is the post-tier, post-impersonation effective write mode: true when the tier allows
+writes, the session is not impersonating, and either read-only mode is off **or** an administrator
+holds a live elevation for that user. Every ordinary write path consults it rather than
+`readOnlyMode` alone; `/api/elevation` deliberately does not so an administrator can grant or revoke
+a window while `readOnlyMode` is on, and a grant holder may always close their own window. `/meta`
 also returns an `elevation` block for the caller's **own** state (plus `maxMinutes` and
 `ticketPattern`). The UI hides controls from the capability set; the servlet re-checks each one
 before acting.
@@ -41,9 +47,9 @@ flowchart TD
     Kind -- read --> Scope{"TopicPolicy scope?"}
     Scope -- out of scope --> Hidden["Filtered out / NOT_FOUND"]
     Scope -- in scope --> ReadOk["200 response"]
-    Kind -- write --> Gates{"CSRF · RequestGuard · tier<br/>action allowed for role · writable"}
+    Kind -- write --> Gates{"tier → RequestGuard/CSRF →<br/>JobActionPolicy.gate (writable · role · switch)"}
     Gates -- denied --> Refuse["403 / 409 refusal"]
-    Gates -- allowed --> Policy["JobActionPolicy.decide<br/>scope · OOTB · hidden · state"]
+    Gates -- allowed --> Policy["hidden masked before policy<br/>JobActionPolicy.decide<br/>UNKNOWN_STATE → scope → OOTB → state"]
     Policy -- denied --> Refuse
     Policy -- allowed --> Act["Execute job operation<br/>+ write-ahead audit"]
 ```
@@ -56,8 +62,9 @@ endpoint and the explainer reach the same verdict. See
 ## Groups come from your configuration
 
 The add-on ships **no console groups or user-facing principals**. There is no
-`aem-job-manager-*` group to add anyone to, repoinit creates none, and the package grants no group
-any ACE. Permissions come only from these keys (full reference:
+`aem-job-manager-*` group to add anyone to, repoinit creates none, and the package grants no
+console/role group any ACE (only the built-in `everyone` group and its four service users get ACEs).
+Permissions come only from these keys (full reference:
 [configuration.md](../getting-started/configuration.md#groups-start-here)):
 
 | Key | Role it grants | What the role can do |
@@ -76,11 +83,12 @@ The `admin` AEM user is always an administrator, with no configuration. Membersh
   `operatorGroups` or `adminGroups`; only the `admin` user can read when all three lists are empty.
 - Every other principal gets `403 FORBIDDEN` naming `viewerGroups`, `operatorGroups` and
   `adminGroups`.
-- The readiness doctor on **About** (and `/api/health.model.json`) **FAILs** only when
-  `viewerGroups`, `operatorGroups` and `adminGroups` are all empty; an empty single role
-  list is a warning. On publish empty lists are SKIPped.
+- The readiness doctor on **About** (and `/api/health.model.json`) **FAILs** when
+  `viewerGroups`, `operatorGroups` and `adminGroups` are all empty on a writable tier, when any
+  configured group does not exist, or when `topicOperatorGroups` has malformed entries; an empty
+  single role list is a WARN on author, and an all-empty config is SKIPped on publish.
 - A configured group that does not exist is a FAIL naming the group and its role (`viewer`,
-  `operator` or `admin`); the fix names the three keys.
+  `operator`, `admin` or `topicOperatorGroups`); the fix names all four keys.
 
 ### The shell is readable by everyone; the data is not
 
@@ -102,9 +110,12 @@ publish) that:
   `ownership`;
 - sets `deny jcr:read` for `everyone` on `/apps/aem-job-manager`, then `allow jcr:read` on
   `clientlibs`, `components` and `content/dashboard`;
+- sets `deny jcr:read,jcr:write` for `everyone` on `/var/aem-job-manager` and
+  `/conf/aem-job-manager`, so only service users can reach the stores;
 - grants per-principal ACEs for the four service users (no broad single-user fallback; a blank
   subservice name fails closed);
-- creates **no groups** — the shell's `everyone` allows are the only non-service ACL.
+- creates **no groups** — the only non-service ACEs are the `everyone` denies on the store roots
+  and `/apps/aem-job-manager` plus the shell allows.
 
 Earlier releases also created `/var/aem-job-manager/metrics` and
 `/var/aem-job-manager/instances` for the removed metrics sampler and instance registry. Repoinit
@@ -118,7 +129,8 @@ not already `admin`, it also reads membership through the `aem-job-manager-read`
 (`jcr:read` on `/home/groups`), because a member's request session may be unable to read a
 configured group node; the higher of the two resolved roles wins, and `groupsOf`/`groupPaths` merge
 the results from both resolvers. That lookup only names the role; the caller gains no content
-permission, and the user id always comes from the request resolver.
+permission, and on the live request path the user id always comes from the request resolver (the
+administrator-only explainer `?user=` path passes an explicit subject instead).
 
 ### Upgrading from a release that shipped groups
 
@@ -135,8 +147,8 @@ Four mappings ship in `ServiceUserMapperImpl.amended~aem-job-manager`:
 
 | Subservice | Used by | Can | Cannot |
 | --- | --- | --- | --- |
-| `aem-job-manager-read` | ownership, deployment profiles, readiness, group-membership fallback | read `/conf/aem-job-manager/ownership`, `/home/groups`, `/home/users`, `/libs/settings/cloudconfigs` | read audit, requests, redrive-requests, elevation, quarantine, notify or views; write anything |
-| `aem-job-manager-write` | quarantine, request store (including redrive requests), elevation record, shared views, notification digest cursor | read/write `requests`, `redrive-requests`, `elevation`, `quarantine`, `notify`, `/conf/aem-job-manager/views` with `jcr:nodeTypeManagement` | read or write the audit tree |
+| `aem-job-manager-read` | ownership, deployment profiles, readiness, group-membership fallback, attestation membership scan | read `/conf/aem-job-manager/ownership`, `/home/groups`, `/home/users`, `/libs/settings/cloudconfigs` | read audit, requests, redrive-requests, elevation, quarantine, notify or views; write anything |
+| `aem-job-manager-write` | quarantine, request stores (including redrive requests and their reads), elevation record, shared views, notification digest cursor | `jcr:read`/`jcr:write`/`jcr:nodeTypeManagement` on `requests`, `redrive-requests`, `quarantine` and `/conf/aem-job-manager/views`; `jcr:read`,`jcr:addChildNodes`,`jcr:modifyProperties`,`jcr:nodeTypeManagement` (no delete) on `elevation` and `notify` | read or write the audit tree |
 | `aem-job-manager-audit` | appending an audit record | read, add child nodes, manage node types and modify properties on `/var/aem-job-manager/audit` | delete a node (`jcr:removeNode`/`jcr:removeChildNodes` denied), or reach other paths |
 | `aem-job-manager-retention` | nightly `AuditRetentionJobExecutor` | `jcr:read`, `jcr:removeNode` and `jcr:removeChildNodes` on the audit tree | append or modify an audit record |
 
@@ -151,7 +163,7 @@ returns `ok: false`.
 The old `aem-job-manager-service` user no longer exists: repoinit does not create it, the mapping
 does not list it, and the resolver layer fails closed rather than falling back.
 
-## Triage and scheduling endpoints
+## Triage and trigger endpoints
 
 - `GET …/api/quarantine` and `GET …/api/quarantine?id=…` are administrator-only (`ApiSupport.isAdmin`; `canViewAudit` is the audit-read capability, not the admin predicate).
   Both the list fetch and a stored-payload read are disclosures and are audited as
@@ -160,10 +172,11 @@ does not list it, and the resolver layer fails closed rather than falling back.
   `canRequeue`, effective write mode and a reason when `requireReason` is enabled. A successful
   redrive is audited as `INTENT` then `REDRIVEN` (`ERROR` if creation fails), and a record with
   redacted or omitted properties is audited only as `REFUSED`.
-- `POST …/api/trigger.json` creates a job immediately from a template: it requires operator role
-  or higher, effective write mode, a topic in the catalog and caller's topic scope, and a reason.
-  It is audited as `JOB_TRIGGER` (`INTENT` then `OK`/`ERROR`). `GET …/api/trigger.json` is open to
-  any console role, enforces topic scope, and redacts template properties like the detail view.
+- `POST …/api/trigger.json` creates a job immediately, optionally from a template: it requires
+  operator role or higher, effective write mode, a topic in the catalog and caller's topic scope,
+  and a reason when `requireReason` is enabled. It is audited as `JOB_TRIGGER` (`INTENT` then
+  `OK`/`ERROR`). `GET …/api/trigger.json` is open to any console role, enforces topic scope, and
+  redacts template properties like the detail view.
 
 ## What the audit record proves
 
@@ -174,11 +187,12 @@ the NDJSON `logger` audit sink and forward it to the platform log store. Full de
 [audit-trail.md](./audit-trail.md).
 
 An administrator can clear free-text fields and properties in the stored quarantine payload with
-`POST …/api/quarantine {"action":"redact"}`; the change is written in place. It is irreversible
+`POST …/api/quarantine {"id":"<fingerprint>/<sanitized-jobId>","action":"redact","reason":"…"}` (a
+reason is required when `requireReason` is on); the change is written in place. It is irreversible
 **for the live repository only**: a repository backup taken before the redaction can still hold
-the original, and the response reports `versioned` and `versioningDetail` (both describe whether
-an earlier JCR version can still hold the original). Property redaction is covered in
-[property-redaction.md](./property-redaction.md).
+the original, and the response reports `redaction.versioned` and `redaction.versioningDetail`
+(both describe whether an earlier JCR version can still hold the original). Property redaction is
+covered in [property-redaction.md](./property-redaction.md).
 
 ## Impersonation
 
@@ -193,10 +207,10 @@ copies; a request reaching AEM directly can set it.
 ## Read-only mode and out-of-the-box topics
 
 **`readOnlyMode` defaults to `true`**: a fresh install cannot stop, retry, remove or requeue
-anything. While on, every write capability is `false` regardless of role unless the caller holds a
-live break-glass elevation; `JobControlService` refuses crafted requests, and the refusal names
-read-only mode. Audit reads remain available to administrators, and the refusal is recorded when
-possible. Turn it back on for any change freeze.
+anything. While on, every ordinary write capability is `false` regardless of role unless an
+administrator holds a live break-glass elevation; `JobControlService` refuses crafted requests, and
+the refusal names read-only mode. Audit reads remain available to administrators, and the refusal
+is recorded when possible. Turn it back on for any change freeze.
 
 `allowOotbOperations` defaults to `false`, so stop/retry/remove/requeue are restricted to custom
 topics (matched by `topicMappings` or `topicPrefixes`). Setting it to `true` treats platform topics
@@ -213,11 +227,10 @@ project for membership. Do not ship user membership in this package.
 
 ## Ownership profiles
 
-Rules under `/conf/aem-job-manager/ownership/<site>` carry `topicPatterns`, `owner`,
-`supportContact`, `businessUnit`, `costCenter` and `slaMinutes` (missing text defaults to blank and
-`owner` to the site name). Jobs are annotated with `site`, `owner` and `slaBreached`; the registry
-never grants or denies an action. Precedence is the longest literal prefix, then fewest wildcards,
-then pattern string; the doctor reports a tie as a conflict. See
+Rules under `/conf/aem-job-manager/ownership/<site>` annotate jobs with `site`, `owner` and
+`slaBreached`; the registry never grants or denies an action. Specificity scores wildcard patterns
+as `literalLength * 2 + 1` and exact patterns as `literalLength * 2` (so `com/acme/foo*` beats
+`com/acme/foo` of the same literal length), breaking ties by `site|pattern`. See
 [operations.md](../operations/operations.md#ownership-profiles).
 
 ## Threat model notes
@@ -229,8 +242,10 @@ then pattern string; the doctor reports a tie as a conflict. See
   files, not a signed ledger.
 - Audit retention runs only in the nightly scheduled `AuditRetentionJobExecutor` and deletes buckets older
   than `auditRetentionDays` (minimum 7 days). No HTTP or console path can purge on demand.
-- Rows from an impersonated session name both principals in `actor` and record `authenticatedAs` /
-  `effectiveUser`.
-- `CSRF-Token` is required for every POST. Granite's CSRF filter is the enforcing control;
-  `RequestGuard` adds content-type, origin and body-size checks. Do not exclude
-  `/apps/aem-job-manager/content/dashboard` from the CSRF filter.
+- Rows with a named impersonator claim name both principals in `actor`
+  (`<impersonator> as <effectiveUser>`) and record `authenticatedAs` / `effectiveUser`; every
+  impersonated row records both identities (equal for a `sling.sudo`-only session).
+- `CSRF-Token` is required for every write (`POST` and `DELETE`). Granite's CSRF filter is the
+  enforcing control; `RequestGuard` checks for a non-blank `CSRF-Token` header (`403 CSRF_INVALID`),
+  same-origin when an `Origin` header is present, `application/json` on `POST`, and a 16 KiB UTF-8
+  body cap. Do not exclude `/apps/aem-job-manager/content/dashboard` from the CSRF filter.

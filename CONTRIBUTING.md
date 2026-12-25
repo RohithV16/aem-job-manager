@@ -7,14 +7,29 @@ module layout and what each CI gate covers, and
 [docs/getting-started/configuration.md](./docs/getting-started/configuration.md) if your change touches
 an OSGi key. This file covers what a change has to satisfy before it can merge.
 
+## Before opening a PR
+
+```bash
+# Full Maven reactor gate (compile, Java tests, JaCoCo floor, frontend tests, aemanalyser)
+mvn -B -ntp clean verify
+
+# Local frontend checks and hermetic mock E2E suite (no AEM required)
+cd ui.frontend && npm run typecheck && npm run test:coverage && npm run e2e:mock
+
+# Deploy current SNAPSHOT to a local AEM SDK author instance (http://localhost:4502)
+./scripts/deploy-local.sh
+```
+
 ## What must pass
 
 CI (`.github/workflows/sonarcloud.yml`) runs the Maven `verify` lifecycle with Sonar analysis on pull
-requests and pushes to `main`, and uploads the installable `all` package as an artifact. That gate
-covers:
+requests and manual dispatches (merges to `main` do not trigger it), and uploads the installable
+`all` package as an artifact. That gate covers:
 
-- compilation at the enforcer's JDK level (Java 21; `.cloudmanager/java-version` pins the pipeline JDK);
-- the full Java suite (JUnit 5, AEM Mocks, Mockito);
+- Java 21 bytecode compilation (the enforcer accepts JDK 21+; CI runs JDK 25 and
+  `.cloudmanager/java-version` pins the pipeline JDK to 21 — see
+  [development.md — Java versions](./docs/getting-started/development.md#java-versions));
+- the full Java suite (JUnit 6/Jupiter, AEM Mocks, Mockito);
 - the JaCoCo floors in `core/pom.xml` at `package`;
 - `ArchitectureRulesTest` and `DtoContractTest`;
 - FileVault package and HTL validation (warnings are errors);
@@ -26,10 +41,12 @@ journeys, axe, responsive and `@visual` specs) on every pull request and push to
 `-mock-darwin` and `-mock-linux` baselines committed so mock visual regression gates in CI; only
 the live `normal`/`api`/`visual`/`webkit`/`firefox` specs need a local AEM SDK and remain outside
 CI.
-`scripts/release-gate.sh` is the stricter release script: `--stage build` fails on any analyser
-warning, `--stage verify` adds the frontend coverage and fixture checks, and `--stage publish`
-prepares checksums (uploading only when `AJM_PUBLISH=1`). It is a release tool, not a development
-loop.
+`scripts/release-gate.sh` is the stricter release script: `--stage build` runs offline
+`mvn -o -B -ntp clean package` (compile, Java tests and JaCoCo ratchet — note `aemanalyser` is bound
+to `verify`, so the warning grep in `stage_build` does not run), `--stage verify` runs frontend
+typecheck/coverage, lists quarantined tests and checks that `dto-contract.json` exists, and
+`--stage publish` prepares checksums (uploading only when `AJM_PUBLISH=1`). It is a release tool,
+not a development loop.
 
 ## Coverage rules
 
@@ -53,7 +70,8 @@ came from — editing it changes no gate.
 ## The DTO contract loop
 
 `core/src/test/resources/contract/dto-contract.json` is checked in and read by both sides:
-`DtoContractTest` reflects the Java records in `JobDtos`, and
+`DtoContractTest` reflects the Java records in
+`core/src/main/java/io/github/rohithv16/aem/jobmanager/model/JobDtos.java`, and
 `ui.frontend/src/test/dtoContract.test.ts` parses `types.ts`. A rename on one side fails the build;
 that is the point.
 
@@ -75,7 +93,7 @@ independent copy; regenerating it from the thing it checks turns the test into a
 
 - Every behaviour change carries a test that fails without it. A test that passes against the old
   code proves nothing.
-- JUnit 5 with AEM Mocks (`io.wcm.testing.aem-mock.junit5`) and Mockito. Servlet behaviour is
+- JUnit 6 (Jupiter) with AEM Mocks (`io.wcm.testing.aem-mock.junit5`) and Mockito. Servlet behaviour is
   exercised by the servlet harness tests, not only by unit tests of the service underneath.
 - The suite runs in UTC, `en_US`, UTF-8. Do not assert on a formatted date without pinning the zone
   the way the existing tests do; `DeterminismTest` fails if those properties are removed.
@@ -97,11 +115,13 @@ Both are part of the change, not a follow-up.
   compatibility break. Add the entry under `## Unreleased`, in the section that matches the kind of
   change, in the voice the file already uses: what changed, why, and what was wrong before. A
   release heading is not created by hand; the release workflow owns versioning.
-- **`docs/`** — an endpoint change updates `api.md`; a role, group or permission change updates
-  `docs/security/access-control.md`; a configuration key or default updates
-  `docs/getting-started/configuration.md`; a log line or console health check updates `operations.md`;
-  a package or module boundary change updates `modules.md`; architecture changes also update
-  `architecture.md` and, when the shape moves, `docs/diagrams/architecture.drawio`.
+- **`docs/`** — an endpoint change updates [docs/reference/api.md](./docs/reference/api.md); a role,
+  group or permission change updates [docs/security/access-control.md](./docs/security/access-control.md);
+  a configuration key or default updates [docs/getting-started/configuration.md](./docs/getting-started/configuration.md);
+  a log line or console health check updates [docs/operations/operations.md](./docs/operations/operations.md);
+  a package or module boundary change updates [docs/architecture/modules.md](./docs/architecture/modules.md);
+  architecture changes also update [docs/architecture/architecture.md](./docs/architecture/architecture.md)
+  and, when the shape moves, `docs/diagrams/01-architecture.drawio` (plus `build_diagrams.py`).
 - Comments in the code explain why, not what. The existing code carries the reason a decision was
   made and the failure it prevents; match that.
 
@@ -128,9 +148,10 @@ chore: make the local Sonar scan usable and clear what it found
 | `docs` | documentation only |
 | `chore` | build, tooling, dependency housekeeping |
 
-Scopes in use: `core`, `console`, `scripts`, `site`, `release`, `sonar`. A sweep that touches several
-areas uses the prefix alone. One commit per coherent change; a rename and the behaviour change it
-enables do not belong in the same commit if either can be reviewed on its own.
+Example scopes: `core`, `console`, `scripts`, `site`, `release`, `sonar`, `ui`, `config`,
+`changelog`. A sweep that touches several areas uses the prefix alone. One commit per coherent
+change; a rename and the behaviour change it enables do not belong in the same commit if either can
+be reviewed on its own.
 
 ## Pull requests
 
@@ -146,20 +167,17 @@ entries; fill it in rather than deleting the sections.
 - Dispatcher fragment changes (`docs/dispatcher/`) need an explicit note: customers copy that
   fragment into their own dispatcher configuration; it is not in the `all` package.
 
-CI on a pull request: `.github/workflows/sonarcloud.yml` runs on pull requests, pushes to `main` and
-manual dispatches, executes the Maven `verify` lifecycle with the Sonar analysis, and uploads the
-`all` package as an artifact. `.github/workflows/e2e-mock.yml` runs the hermetic Playwright `mock`
-project including the `@visual` specs with both darwin and linux mock baselines committed; only the
-live Playwright, axe and visual specs still need a real SDK.
-`.github/workflows/release.yml` is manual (`workflow_dispatch` with `bump` and the `github_release` /
-`maven_central` target checkboxes); `.github/workflows/beta.yml` cuts branch prereleases. The `main`
-branch is analysed after a merge so the Sonar main-branch quality gate stays current; do not add a
-second plain full-build workflow.
+CI on a pull request runs `sonarcloud.yml` and `e2e-mock.yml` (see [What must pass](#what-must-pass)).
+`.github/workflows/release.yml` is manual (`workflow_dispatch` with `bump`, optional `release_tag`
+to rebuild/publish an existing stable tag, and the `github_release` / `maven_central` checkboxes;
+Central auto-publishes when selected and credentials exist);
+`.github/workflows/beta.yml` cuts branch prereleases. Do not add a second plain full-build workflow.
 
 ## Do not
 
 - **Publish a `-SNAPSHOT`.** Releases go through the manual `release` workflow, which sets the
-  version, tags it and stages the artifacts. The publish stage of `scripts/release-gate.sh` refuses a
+  version, tags it and publishes the artifacts when `maven_central` is selected (the release profile
+  auto-publishes and waits until live). The publish stage of `scripts/release-gate.sh` refuses a
   snapshot when `AJM_PUBLISH=1`.
 - **Commit a secret.** No tokens, passwords, keystores or `.env` files; `.gitignore` already covers
   the usual shapes. Local AEM credentials are `admin:admin` and belong nowhere else. The Sonar token
@@ -171,7 +189,7 @@ second plain full-build workflow.
 - **Weaken a gate to land a change** — no lowered coverage floor, no skipped test, no
   `-DskipTests` in a workflow, no `@Tag("quarantine")` without an owner and a date.
 - **Touch a generated or vendored file by hand.** The clientlib under
-  `ui.apps/.../clientlibs/jobmanager-dashboard/` (`js/app.js`, `css/app.css`) is produced by the
-  frontend build; `ui.frontend/node/` and `node_modules/` are outputs. Edit the TypeScript and rebuild.
+  `ui.apps/.../clientlibs/jobmanager-dashboard/` (`js/app.js`, `css/app.css`, `js.txt`, `css.txt`;
+  `.content.xml` is hand-written and tracked) is produced by the frontend build; `ui.frontend/node/` and `node_modules/` are outputs. Edit the TypeScript and rebuild.
 - **Add `sling.servlet.paths` / `@SlingServletPaths`.** `ArchitectureRulesTest` fails the build, because path-bound
   servlets cannot be permission-checked per resource the way the API tree can.

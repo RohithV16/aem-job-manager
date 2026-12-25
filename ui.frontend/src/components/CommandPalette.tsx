@@ -26,8 +26,8 @@ function paletteEmptyText(query: string, searching: boolean, searchFailed: boole
  * the active option with `aria-activedescendant`, which is the pattern screen
  * readers expect and the reason focus never leaves the text field while arrowing.
  *
- * It is portalled into `.ajm-shell` so the console's CSS variables and dark theme
- * apply, and it never imports anything dynamically — the clientlib is one IIFE.
+ * It is portalled into `document.body` (wrapped in `.ajm-portal`) so the console's CSS variables
+ * and dark theme apply, and it never imports anything dynamically — the clientlib is one IIFE.
  */
 export function CommandPalette({
   open,

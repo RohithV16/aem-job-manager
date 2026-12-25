@@ -13,14 +13,15 @@ Every key mentioned here is documented with its default and rationale in
 ```mermaid
 flowchart LR
     A[Install all zip] --> B[Set groups +<br/>topicPrefixes]
-    B --> C[Check readiness<br/>on About]
-    C --> D[Add dispatcher<br/>deny fragment]
-    D --> E[Open Tools → General → Job Manager]
+    B --> C[Open Tools → General →<br/>Job Manager]
+    C --> D[Check readiness<br/>on About]
+    D --> E[Add dispatcher<br/>deny fragment]
 ```
 
 ## Requirements
 
-- AEM as a Cloud Service, or AEM SDK 2026.10+ for local development.
+- AEM as a Cloud Service, or AEM SDK 2026.3+ for local development (the build compiles against
+  `2026.3.25194.20260330T181734Z-260300`; newer SDKs resolve the bundle upward).
 - Dispatcher configuration is pipeline code on AEMaaCS; you add the deny fragment there (below).
 
 > **Author-only console.** AEM Job Manager is not a publish-tier or CDN-facing tool. Install it on
@@ -29,24 +30,98 @@ flowchart LR
 
 ## Install
 
+### Quick install on a local AEM SDK
+
+With a local AEM SDK author instance running on `http://localhost:4502` (`admin:admin`):
+
+```bash
+curl -sSL https://raw.githubusercontent.com/RohithV16/aem-job-manager/main/scripts/install-job-manager-package.sh | bash
+```
+
+Or from a clone: `./scripts/install-job-manager-package.sh`. Pass `-v <version>` to pick a release,
+`-p <port>` / `--host` for another author instance, or `-f` to reinstall (uses plain HTTP, defaults
+to `admin:admin`, requires `bash`, `curl` and `python3`).
+
+To build and deploy your current working tree (`SNAPSHOT` builds) instead of a released zip, run
+`./scripts/deploy-local.sh` (accepts `-p` / `--port`, `--skip-build`, `--with-tests`, `--offline`).
+It removes prior `/apps/aem-job-manager` and package records first so Sling's installer does not skip
+a same-version snapshot.
+
+### Manual install (any author instance)
+
 1. Download `aem-job-manager.all-<version>.zip` from the
    [GitHub Releases](https://github.com/RohithV16/aem-job-manager/releases) page (or resolve it from
-   Maven Central as described in the [README](../../README.md#add-it-as-a-maven-dependency); you can
-   also browse the artifact on
-   [Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager)).
-2. Upload and install it in **Tools → Deployment → Packages**, or add
-   `io.github.rohithv16:aem-job-manager.all:<version>` (`<type>zip</type>`) to your Cloud Manager
-   pipeline.
+   Maven Central as described in [Embed in your AEM project](#embed-in-your-aem-project) below; you
+   can also browse the artifact on
+   [Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager.all)).
+2. Upload and install it in **Tools → Deployment → Packages**, or embed
+   `io.github.rohithv16:aem-job-manager.all` (`<type>zip</type>`) in your project's `all` module as
+   described below.
 3. Open **Tools → General → Job Manager** (`/apps/aem-job-manager/content/dashboard.html`).
+
+GitHub Releases and Maven Central are published independently, so Maven Central can lag GitHub
+Releases by one or more releases. Check
+[Maven Central](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all) for
+the published version before pinning a newer GitHub Release version in your POM.
 
 The package creates four service users and the `/var/aem-job-manager` and `/conf/aem-job-manager`
 stores. It creates **no groups**.
 
+### Embed in your AEM project
+
+To deploy AEM Job Manager with your own Cloud Manager build, embed the `all` package in your
+project's `all` module. Two pieces are required — a Maven dependency alone does not carry the zip
+into your package:
+
+1. Add the dependency in your project's `all/pom.xml` (or inherit it from your parent POM):
+
+   ```xml
+   <dependency>
+     <groupId>io.github.rohithv16</groupId>
+     <artifactId>aem-job-manager.all</artifactId>
+     <version>1.1.1</version>
+     <type>zip</type>
+   </dependency>
+   ```
+
+   The version above is the latest Maven Central release; Maven Central can lag GitHub Releases.
+
+2. Add a FileVault `<embeddeds>` entry to the `all` module's `filevault-package-maven-plugin`
+   configuration, pointing at an `install` folder (replace `acme` with your project name):
+
+   ```xml
+   <embeddeds>
+     <embedded>
+       <groupId>io.github.rohithv16</groupId>
+       <artifactId>aem-job-manager.all</artifactId>
+       <type>zip</type>
+       <target>/apps/acme-packages/application/install</target>
+     </embedded>
+   </embeddeds>
+   ```
+
+3. Include that target path as a filter root in the consumer `all` package's
+   `META-INF/vault/filter.xml`:
+
+   ```xml
+   <filter root="/apps/acme-packages/application/install" mode="merge"/>
+   ```
+
+Keep `<embeddeds>` in the `all` module; the dependency itself may live in the `all` module or be
+inherited from the parent POM. The target must be under an `install` folder: when the consumer `all`
+package installs, AEM installs the embedded `aem-job-manager.all` zip, which in turn installs its
+nested `ui.apps` and `ui.config` packages and the core bundle. The package already sets `<cloudManagerTarget>author</cloudManagerTarget>` and
+`<packageType>container</packageType>` in its own FileVault properties. Add the target's parent
+roots to the FileVault validator `validRoots` if you want to silence ancestor/orphaned-filter
+warnings on the container package. See [Cloud Manager](../operations/operations.md#cloud-manager) for
+the pipeline notes.
+
 ## First-run checklist
 
-1. **Configure your role groups.** The package ships no principals, so until `viewerGroups` names a
-   group you manage (and optionally `operatorGroups` / `adminGroups`), only `admin` and members of
-   any configured `adminGroups` can read data. See
+1. **Configure your role groups.** The package creates no groups (only its internal service users),
+   so until a role group list names a group you manage, only the built-in `admin` user can access
+   the console (it always resolves to `ADMIN`; write actions still obey `readOnlyMode`). Members of
+   configured `viewerGroups`, `operatorGroups` or `adminGroups` can read data. See
    [Groups](./configuration.md#groups-start-here).
 2. **Set `topicPrefixes`** to your application namespace, for example `["com/acme/"]`. The default
    is `[]`, so the *Application jobs* scope is empty (and says why) while `scope=all` still lists
@@ -56,14 +131,16 @@ stores. It creates **no groups**.
    administrators use [break-glass elevation](../security/break-glass-elevation.md),
    or turn read-only off deliberately for a change window. See
    [Safety and write policy](./configuration.md#safety-and-write-policy).
-4. **Check readiness.** The About tab runs the readiness doctor and `/api/health.model.json` carries
-   the same report and console health rows. A FAIL row names the broken thing and its fix — most
-   commonly an empty `viewerGroups` or a configured group that does not exist.
-
-5. **Add the dispatcher deny fragment.** The API is ordinary `.model.json` under the page and the
-   stock AEMaaCS filters allow that shape. Copy
+4. **Check readiness.** The About tab runs the readiness doctor and
+   `/apps/aem-job-manager/content/dashboard/jcr:content/api/health.model.json` carries the same
+   report and console health rows. A FAIL row names the broken thing and its fix — most commonly all
+   three role group lists being empty, or a configured group that does not exist.
+5. **Add the dispatcher deny fragment.** The API is ordinary `.model.json` under the page, and
+   project/customer filter sets may permit `.model.json` (for example the AEM archetype's editable
+   `/0101` sample for `/content/*`, or custom `/apps/*` allows). Copy
    [`docs/dispatcher/ajm_filters.any`](../dispatcher/ajm_filters.any) into your dispatcher
-   configuration and `$include` it **after** `default_filters.any` (Dispatcher uses last-match-wins). See
+   configuration and `$include` it **after** `default_filters.any` and after any project allow that
+   could match `/apps/aem-job-manager` (Dispatcher uses last-match-wins). See
    [dispatcher/README.md](../dispatcher/README.md) for ordering and the external verification check.
 6. **Optional:** set `environmentLabel` per environment, add `logger`
    to `auditSinks` for SIEM forwarding, and configure `relayEmailRecipients` (or Slack/Teams
@@ -82,9 +159,9 @@ how to make your own job details richer with `JobExecutor` progress and `PhaseLo
 ## If the table is empty
 
 If the console loads with zero rows, verify that there are `ACTIVE`/`QUEUED` jobs or retained
-history in your selected scope, and that `topicPrefixes` matches your bundle topics. Installing
-only the `core` bundle leaves the UI without its `jcr:content/api` resources (15 of them); always
-install `all`.
+history in your selected scope, and that `topicPrefixes` or `topicMappings` matches your bundle
+topics. Installing only the `core` bundle leaves no dashboard page or `jcr:content/api` resources
+(15 of them); always install `all`.
 
 <details>
 <summary>Advanced: inspect the raw API response</summary>

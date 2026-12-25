@@ -12,8 +12,8 @@ the [OSGi service](./adding-an-osgi-service.md), the [store path](./adding-a-sto
 
 ## The authorization order
 
-The order is the same in `JobActionServlet.doPost` and `QuarantineServlet.doPost`. Do not reorder
-it: each step depends on the one before.
+The order is the same in `JobActionServlet.doPost` and `QuarantineServlet.doPost` (step 4's typed-body
+alternative applies to actions). Do not reorder it: each step depends on the one before.
 
 ```java
 JobDtos.Capabilities capabilities = requireView(request, context);
@@ -22,7 +22,8 @@ RequestGuard.requirePost(request);
 Map<String, Object> payload = ApiSupport.readPayload(request);
 ```
 
-1. **View gate — `ApiSupport.requireView(request, context)`.** In order: no user or `anonymous` →
+1. **View gate — `ApiSupport.requireView(request, context)`.** Correlation/rate-limit prechecks can
+   throw `429 TOO_MANY_REQUESTS`. Then, in order: no user or `anonymous` →
    `401 AUTHENTICATION_REQUIRED`; `Identity.resolve` reads the `sling.sudo` cookie and the
    impersonator claim; `context.capabilities(resolver)` and `!capabilities.canView()` →
    `403` naming `viewerGroups`/`operatorGroups`/`adminGroups`; a non-GET/HEAD/OPTIONS while
@@ -42,7 +43,7 @@ Map<String, Object> payload = ApiSupport.readPayload(request);
 5. **Role and state checks**, from the capability matrix and settings: `!capabilities.writable()` →
    `403 JobActionPolicy.READ_ONLY`; `!ApiSupport.isAdmin(capabilities)` → `403` for administrator
    surfaces (`canViewAudit()` is the audit-read capability, not an admin predicate);
-   `roleAllowsRedrive(capabilities)` → `403 JobActionPolicy.ROLE_TOO_LOW`;
+   `!roleAllowsRedrive(capabilities)` → `403 JobActionPolicy.ROLE_TOO_LOW`;
    `requireReason` / `minReasonLength` → `400`.
 6. **Audit before the mutation where it must fail closed.** The audit helper returns `boolean`;
    `QuarantineServlet.redact` refuses to continue when the intent row could not be written:
@@ -63,7 +64,8 @@ Map<String, Object> payload = ApiSupport.readPayload(request);
    and emits `500 INTERNAL_ERROR`.
 
 Reads use the same gate minus steps 2, 3 and 4. A read that returns another user's data is still an
-audited disclosure: `QuarantineServlet.doGet` writes `QUARANTINE_READ` before answering.
+audited disclosure: `QuarantineServlet.doGet` writes `QUARANTINE_READ` before answering and fails
+closed with `503 AUDIT_UNAVAILABLE` if the write returns `false`.
 
 ## The error envelope and the cache header
 
@@ -78,6 +80,7 @@ model's own `fail(...)` for exporters. Codes are stable strings:
 | `ApiException.forbidden(msg)` | 403 | `FORBIDDEN` |
 | `ApiException.notFound(msg)` | 404 | `NOT_FOUND` |
 | `ApiException.conflict(msg)` | 409 | `CONFLICT` |
+| `ApiException.tooManyRequests(msg)` | 429 | `TOO_MANY_REQUESTS` |
 | `ApiException.unavailable(msg)` | 503 | `UNAVAILABLE` |
 | `new ApiException(500, "INTERNAL_ERROR", msg)` | 500 | `INTERNAL_ERROR` |
 | `new ApiException(403, JobActionPolicy.READ_ONLY, msg)` | 403 | `READ_ONLY` |
@@ -90,12 +93,15 @@ error paths; never set `Cache-Control` yourself.
 
 ## Resolver rules
 
-**No endpoint uses path-bound servlets (`sling.servlet.paths` / `@SlingServletPaths`)**; **a read
-never opens the write resolver** (repository
-reads use the `read` subservice; `write` is opened only where the endpoint mutates —
-`QuarantineServiceImpl`, `ElevationServiceImpl`, `ActionRequestStoreImpl`, `SharedViewStoreImpl`,
-`SuccessDigestJobExecutor`; `DiagnosticsModel` opens all four only to prove their rights with
-`hasPermission` and writes nothing).
+**No endpoint uses path-bound servlets (`sling.servlet.paths` / `@SlingServletPaths`).** Only the
+`read` subservice handles job data and membership; the `write` subservice is opened where a service
+stores console data, including its read methods — `QuarantineServiceImpl.list/read`,
+`SharedViewStoreImpl.list`, `ElevationServiceImpl.active/read`, `ActionRequestStoreImpl.find` and
+`SuccessDigestJobExecutor`. `DiagnosticsModel` opens all four only to prove their rights with
+`hasPermission` and writes nothing. New code opens resolvers through `ServiceResolvers`; the
+remaining direct `getServiceResourceResolver` calls are `DiagnosticsModel` (permission probes),
+`AttestationServlet` and `RoleResolver` (membership lookups), and `AuditServiceImpl` (`audit`
+append/read and `retention` bucket deletion).
 
 ## Test harnesses
 
@@ -115,14 +121,15 @@ Servlet servlet = ServletHarness.resolve(context, resource, "POST", "json");
 ServletHarness.invoke(context, resource, "POST", "json");
 ```
 
-`QuarantineServletAemContextTest` and `WriteServletsAemContextTest` are the templates to copy;
-`QueueCsvServletHarnessTest` covers the extension-bound CSV variant. Assert status, error code and
-one value that would be wrong if the endpoint mis-derived it.
+`QueueCsvServletHarnessTest` is the template for `ServletHarness.invoke(...)`,
+`QuarantineServletAemContextTest` shows `ServletHarness.resolve(...)` alongside direct servlet
+tests, and `WriteServletsAemContextTest` uses a local `invoke(...)` helper (not `ServletHarness`).
+Assert status, error code and one value that would be wrong if the endpoint mis-derived it.
 
 ### Services
 
-Every `service/` class is inside the coverage gate, so an untested service fails the build (JaCoCo
-`coverage-ratchet`: 0.95 instruction, 0.84 branch, bound to `package`; see
+`service/**` and `util/**` are covered by the aggregate JaCoCo `coverage-ratchet` floor (0.95
+instruction, 0.84 branch, bound to `package`; see
 [CONTRIBUTING.md](../../../CONTRIBUTING.md#coverage-rules)).
 
 - A JUnit test with Mockito constructs `new <Name>Impl()` and injects private fields by reflection
@@ -132,8 +139,8 @@ Every `service/` class is inside the coverage gate, so an untested service fails
 - Assert the degradation paths explicitly: no resolver → `false`/`0`, `ApiException.unavailable`, no
   partial write. Those branches are what the branch floor measures.
 - When a service can only be reached through an endpoint, cover it through the endpoint test too —
-  the service class must still be exercised because the gate measures `service/**` instruction
-  coverage.
+  the service class must still be exercised because the gate measures `service/**` and `util/**`
+  aggregate instruction coverage.
 
 ## Guardrails the build enforces
 
@@ -146,16 +153,18 @@ Every `service/` class is inside the coverage gate, so an untested service fails
 | resource-type wiring is real | `ServletHarness` in servlet tests |
 | model registered for its type | `assertNotNull` on `request.adaptTo(...)` in model tests |
 | DTO ↔ fixture ↔ SPA agree | `DtoContractTest` + `dtoContract.test.ts` |
-| layer direction | `ArchitectureRulesTest.no_new_layer_dependency` |
-| resolver access stays in the service tier | `ArchitectureRulesTest.repository_access_stays_in_the_service_tier` |
+| frozen layer allowlist (no new layer dependency) | `ArchitectureRulesTest.no_new_layer_dependency` |
+| `model`/`config`/`util` never touch a `ResourceResolver` | `ArchitectureRulesTest.repository_access_stays_in_the_service_tier` |
+| repoinit paths, ACL denials, service-user mapping symmetry, `.cfg.json` JSON validity, and `docs/dispatcher/ajm_filters.any` deny-only rules | `ui.frontend/src/test/configGuard.test.ts` |
 | coverage floor | JaCoCo `coverage-ratchet` in `core/pom.xml` |
-| binary compatibility | `bnd-baseline-maven-plugin` in `core/pom.xml` (currently `<skip>true</skip>`, `failOnMissing=false`; version bumps are handled by `release.yml`) |
+| binary compatibility *(not currently enforced)* | `bnd-baseline-maven-plugin` in `core/pom.xml` (`<skip>true</skip>`, `failOnMissing=false`; version bumps are handled by `release.yml`) |
 
 Not enforced, so verify by hand after a deploy: the docs; the `<api>` content node and constant
-name; `ApiSupport.noStore(...)` first; the repoinit path and ACE (prove it with the
-`diagnostics.model.json` probe row); the subservice mapping under the right bundle symbolic name;
-and whether a new configuration key is deliberately overridden in deployment config or
-intentionally left to the annotation default.
+name; `ApiSupport.noStore(...)` on success paths (`writeError` already calls it on errors); any new
+repoinit path/ACE not yet in `configGuard.test.ts`
+(prove it with the `diagnostics.model.json` probe row); the subservice mapping under
+`io.github.rohithv16.aem-job-manager.core:<subservice>`; and whether a new configuration key is
+deliberately overridden in deployment config or intentionally left to the annotation default.
 
 ## Layer rules and exported packages
 

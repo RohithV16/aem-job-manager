@@ -40,12 +40,19 @@ flowchart TB
     Relay --> Chat["Slack · Teams · email"]
 ```
 
-Supporting services sit behind the same bundle boundary: `QueueHealthService` samples queue depth, wait SLO and drain ETA on
-demand when its cache is missing or stale, `TopicCatalog` merges configured and discovered topics,
-`SharedViewStore` reads/writes `/conf/aem-job-manager/views`, `QuarantineService` owns
-`/var/aem-job-manager/quarantine`, `ActionRequestStore` owns both `/var/aem-job-manager/requests` and
-`/var/aem-job-manager/redrive-requests`, and
-`ServiceResolvers` opens resolvers for the split read/write/audit/retention subservices.
+Supporting services sit behind the same bundle boundary:
+
+- `QueueHealthService` — samples queue depth, wait SLO and drain ETA on demand when its cache is
+  missing or stale.
+- `TopicCatalog` — merges configured and discovered topics.
+- `SharedViewStore` — reads/writes `/conf/aem-job-manager/views`.
+- `QuarantineService` — owns `/var/aem-job-manager/quarantine` and
+  `/var/aem-job-manager/redrive-requests`.
+- `ActionRequestStore` — owns `/var/aem-job-manager/requests`.
+- `ServiceResolvers` — opens resolvers for the `read`, `write` and `audit` subservices.
+  (`AuditServiceImpl` uses its own blank-fail-closed helper for `audit` and `retention`;
+  `retention` is used only to delete from `/var/aem-job-manager/audit`, while
+  `ActionRequestStoreImpl.purgeOlderThan` sweeps both request trees using the `write` subservice.)
 
 ## Diagrams
 
@@ -79,13 +86,13 @@ model exporters together, service interfaces in their package with implementatio
 
 | Package | Holds |
 | --- | --- |
-| `…jobmanager.api` | `ApiResources` — shared endpoint resource-type constants (list/detail constants live in `JobApiExportModel`) — and `PhaseLog`, the **published** phase-line writer/parser other bundles compile against |
+| `…jobmanager.api` | `ApiResources` — shared endpoint resource-type constants (list/detail are also duplicated in `JobApiExportModel`) — and `PhaseLog`, the **published** phase-line writer/parser other bundles compile against |
 | `…api.servlet` | every servlet: write endpoints, non-exporter read endpoints (quarantine, views, trigger) and the CSV and attestation exports — bound with `@SlingServletResourceTypes` |
 | `…api.model` | every Sling Models exporter (`MetaModel`, `JobApiExportModel`, …) — reads |
 | `…api.support` | `ApiServlet`, `ApiSupport`, `ApiException`, `ApiParams`, `RequestGuard`, `RequestCorrelation`, `RequestCorrelationFilter`, `AuditRequest`, `ChatOpsRelay`, `JobActionPolicy`, `Csv` — shared plumbing and pure statics |
 | `…api.service` | `ConsoleContext` — the servlet layer's dependency holder |
 | `…api.service.impl` | `ConsoleContextImpl` — its OSGi implementation |
-| `…service` | service interfaces, shared value types (`JobQuery`, `JobQueryService`, …), and the Sling job schedulers/executors and change listener |
+| `…service` | service interfaces (`JobQueryService`, …), shared value types (`JobQuery`), and the Sling job schedulers/executors and change listener |
 | `…service.impl` | every service `*Impl` implementation plus `ServiceResolvers` |
 | `…audit` | the append-only audit contracts, retention scheduler/executor, sink service and supporting records |
 | `…audit.impl` | `AuditServiceImpl` and `LoggerAuditSink` (NDJSON sink) |
@@ -101,11 +108,12 @@ or a `@SlingServletPaths` registration fails the same test.
 
 ### Exported packages
 
-`core/pom.xml` exports `api`, `audit`, `config`, `model`, `security` and `service`; the `impl`
-subpackages are bundle-private and not exported. Only `api` (`PhaseLog` and `ApiResources`) is
-documented as supported API for other bundles; see
-[library-consumers.md](../reference/library-consumers.md). The rest are exported because the bundle's
-own subservices reference them, not because they are a compatibility promise.
+`core/pom.xml` exports exactly the six top-level packages `api`, `audit`, `config`, `model`,
+`security` and `service`. Every subpackage is bundle-private: `api.model`, `api.servlet`,
+`api.support`, `api.service`, `api.service.impl`, `audit.impl`, `service.impl`, plus `relay` and
+`util`. Only `api` (`PhaseLog` and `ApiResources`) is documented as supported API for other bundles;
+see [library-consumers.md](../reference/library-consumers.md). The other top-level packages are
+exported so sibling bundles can compile/inject against them, not as a compatibility promise.
 
 Most reads are GET through a model exporter; writes are POST (and, where supported, DELETE) through
 a resource-type servlet, and the non-exporter resources (`attestation`, `quarantine`, `views`,
@@ -118,8 +126,8 @@ holds an `ElevationService`; moving the interface would add a disallowed `securi
 
 ## Endpoints
 
-All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound to resource type
-`aem-job-manager/components/api/<name>`; none uses `@SlingServletPaths`.
+All endpoints are resources under `/apps/aem-job-manager/content/dashboard/jcr:content/api`, bound
+to resource type `aem-job-manager/components/api/<name>`; none uses `@SlingServletPaths`.
 
 | Endpoint | Method | Kind |
 | --- | --- | --- |
@@ -133,7 +141,7 @@ All endpoints are resources under `…/content/dashboard/jcr:content/api`, bound
 | `diagnostics` | GET | Sling Models exporter (administrator) |
 | `explain` | GET | Sling Models exporter |
 | `attestation` | GET | resource-type servlet (JSON / CSV) |
-| `quarantine` | GET / POST | resource-type servlet: Parked list/detail, redrive and redact |
+| `quarantine` | GET / POST | resource-type servlet: Parked list/detail, redrive and redact (reads are administrator-only) |
 | `action` | POST | resource-type servlet |
 | `elevation` | POST / DELETE | resource-type servlet (per-user grant / revoke) |
 | `views` | GET / POST / DELETE | resource-type servlet (shared saved views; `.json` extension; changes admin-only) |
@@ -149,7 +157,10 @@ The full parameter and payload contract is in [api.md](../reference/api.md).
    `GET …/jcr:content/api/meta.model.json` for role, capabilities (including effective `writable`),
    elevation state and limits.
 3. `ApiSupport.requireView` answers `401` for an anonymous caller and `403` when the user is not in a
-   viewer, operator or administrator group. It never elevates to the service user.
+   viewer, operator or administrator group (the built-in `admin` user always resolves as
+   administrator; group lists ship empty). Impersonated writes get `403 IMPERSONATED_WRITE_BLOCKED`.
+   It never elevates the request to the service user; only membership lookup may use the read service
+   user while the request stays on the caller's resolver.
 4. The client calls `list.model.json`; `stats.model.json` remains available to external callers but
    is not part of the console request loop. Each job carries `allowedActions[]` and
    `blockedReasons{}` from `JobActionPolicy`, so the UI cannot render a button the write endpoint
@@ -157,13 +168,14 @@ The full parameter and payload contract is in [api.md](../reference/api.md).
 5. A write sends `POST …/api/action` as `application/json` with a Granite `CSRF-Token` header and a
    body of at most 16 KiB; `RequestGuard` also checks same-origin.
 6. `JobControlServiceImpl` receives the caller's capabilities (effective `writable` is true when
-   read-only mode is off or a live elevation is held) and applies `JobActionPolicy.gate` then
-   `decide` per job. With `dryRun` it returns the plan and writes nothing. Otherwise it claims a
-   supplied `requestId` in `ActionRequestStore`, writes an `INTENT` audit record once the policy
-   allows the action, performs the Sling operation, re-reads the job for stop outcomes, writes the
-   outcome row (`STOPPED`, `RETRIED`, `FORBIDDEN`, `ERROR`, ...), and completes the request store
-   with the serialized response. Per-job policy refusals are audited with their outcome and mutate
-   nothing.
+   read-only mode is off or a live elevation is held). `plan()` handles `dryRun` and writes nothing.
+   Otherwise `execute()` evaluates `JobActionPolicy.gate` (auditing `FORBIDDEN` and returning `403`
+   on refusal) and `requireReason` before claiming a supplied `requestId` in `ActionRequestStore`.
+   Only after the gate passes does it claim `requestId`, call `apply()`, evaluate
+   `JobActionPolicy.decide` per job, write an `INTENT` audit record, perform the Sling operation,
+   re-read the job for stop outcomes, write the outcome row (`STOPPED`, `RETRIED`, `FORBIDDEN`,
+   `ERROR`, ...), and complete the request store with the serialized response. Per-job policy
+   refusals are audited with their outcome and mutate nothing.
 7. A pending stop answers `202`; a replayed `requestId` returns the stored response with `replayed:
    true`.
 8. Every API response is `Cache-Control: no-store, private`; identical list queries are memoized
@@ -172,7 +184,7 @@ The full parameter and payload contract is in [api.md](../reference/api.md).
 ## Elevation
 
 `GET …/api/meta` reports **the caller's own** elevation state; `POST …/api/elevation` (administrator,
-CSRF, reason required, optional ticket pattern) records `userId`, `reason`, `ticket`, `grantedAt`,
+CSRF, reason required while `requireReason` is enabled, optional ticket pattern) records `userId`, `reason`, `ticket`, `grantedAt`,
 `expiresAt`, `minutes` and `id` at `/var/aem-job-manager/elevation/<first 40 hex chars of
 sha256(userId)>`; `userId` is compared on every read, and `DELETE` marks `revokedAt` to revoke early
 (an administrator can also target `?user=<id>`). Lapsed and revoked records are refused on read
@@ -188,7 +200,7 @@ single principal can do everything:
 | Subservice | Used by | Cannot |
 | --- | --- | --- |
 | `aem-job-manager-read` | ownership, deployment profile, readiness, group-membership fallback | read audit, requests, redrive-requests, elevation, quarantine, notify or shared views; write anything |
-| `aem-job-manager-write` | quarantine, request store, elevation record, views, notification cursor | read or write the audit tree |
+| `aem-job-manager-write` | quarantine, both request stores (including their reads), elevation record, views, notification cursor | read or write the audit tree |
 | `aem-job-manager-audit` | reading and appending audit records | delete a node anywhere in the audit tree |
 | `aem-job-manager-retention` | nightly retention purge (`AuditRetentionJobExecutor`) | append or modify a record on the normal path |
 
@@ -207,17 +219,21 @@ the audit service user is append-only.
 
 - `scope`: `custom`, `ootb`, `all` or `site:<id>`
 - `topic`: repeatable exact topic
-- `state`: repeatable state, normalized from Sling/Adobe spellings
+- `state`: repeatable state, normalized from Sling/Adobe spellings; `GIVEN_UP`/`DROPPED` narrow
+  `FAILED` as raw-state filters (`rawStates`)
 - `queue`: optional exact filter
+- `group`: optional grouping (for example `fingerprint`); `fingerprint`: optional exact failure
+  fingerprint filter; `includeDetails`: whether list rows carry detail fields
 - `q`: case-insensitive substring over id, topic, label, queue, the redacted result message and
   property names plus redacted values
 - `from`, `to`: ISO-8601 instants
-- `limit`, `cursor`: a bounded page size and an opaque keyset cursor (`nextCursorToken`: base64url
-  JSON carrying version, sort/order, the last row's sort key and job id, mint time and a filter
-  signature). The next page seeks past the key; an integer offset is refused. `maxLimit` caps a
-  page; `maxQueryLimit` (or `maxExportRows` for exports) caps each Sling query. A cursor minted
-  under different filters or sort order, or older than one hour, reports `cursorExpired` and starts
-  at the top rather than shifting the page.
+- `limit`, `cursor`: a bounded page size and an opaque cursor (`nextCursorToken`: base64url JSON
+  carrying version, sort/order, the last row's sort key and job id, mint time and a filter
+  signature). The ungrouped list seeks past the key; `group=fingerprint` stores an offset in the
+  cursor key. An integer offset is refused for the ungrouped list. `maxLimit` caps a page;
+  `maxQueryLimit` (or `maxExportRows` for exports) caps each Sling query. A cursor minted under
+  different filters or sort order, or older than one hour, reports `cursorExpired` and starts at
+  the top rather than shifting the page.
 - `sort`, `order`: `created`, `started`, `finished`, `duration`, `state`, `topic`; `asc`/`desc`
 
 `JobQueryService` scans the requested topics (or all topics) across the Sling query types needed
@@ -236,19 +252,23 @@ Job control is **write-ahead audited**: an `INTENT` record is written before the
 With the default `jcr` sink, if the durable audit store cannot be written, the action is refused,
 so an unaudited mutation cannot occur. The outcome is written after the operation. Side sinks (the
 NDJSON `logger`, when enabled) fan out only after that commit; a sink failure is counted and
-surfaced as health WARN, and cannot change the action's answer.
+surfaced as health WARN, and cannot change the action's answer. Durable audit-write failures are
+tracked by `AuditWriteHealth` and surfaced in `/api/health.model.json` (`audit-write` row) and
+`/api/diagnostics.model.json` (`audit.writeHealth` / `auditWrite` check).
 
 Each row is a plain unstructured node: one record, one commit, no hash chain. Tamper evidence is
-deliberately not built in — JCR is not WORM, and a hash an in-repo writer can recompute proves
-nothing to an auditor. Forward the NDJSON `logger` sink to the platform log store and keep that copy
-as the record of truth.
+deliberately not built in — JCR is not WORM (write-once, read-many), and a hash an in-repo writer
+can recompute proves nothing to an auditor. JCR is the durable store whose commit gates writes;
+forward the opt-in NDJSON `logger` sink to the platform log store and keep that forwarded copy as
+the auditor's tamper-evident system of record.
 
 `AuditRetentionJobExecutor` is the only scheduled purge and the only caller of `AuditService.purge(int)`.
 It runs on the `auditRetentionCron` schedule (default daily at 03:30, `0 30 3 * * ?`) on a single cluster member, writes a fail-closed `PURGE`
 `INTENT` row first, and removes day buckets older than `auditRetentionDays`, counting any bucket Oak
-refuses to delete. The same run independently deletes console idempotency records older than
-`requestRetentionHours` (recording its own `RETENTION` outcome) and calls
-`ElevationService.lapsed()` and, after auditing each lapse, `clearLapsed(state)` / `clearRevoked()`
-row per lapsed holder. A failure in one sweep never skips the others. No HTTP endpoint, console
-control or relay path can purge audit records on demand.
+refuses to delete. The same run independently sweeps: action and trigger idempotency records plus
+redrive idempotency records older than `requestRetentionHours` (recording a `RETENTION` row when
+records are removed or the sweep fails); `ElevationService.lapsed()` and, after auditing each lapse,
+`clearLapsed(state)` (while `clearRevoked()` clears revoked records without an `EXPIRED` row); and
+`QuarantineService.evict()` for quarantine TTL/size enforcement. A failure in one sweep never skips
+the others. No HTTP endpoint, console control or relay path can purge audit records on demand.
 

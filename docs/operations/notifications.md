@@ -45,22 +45,25 @@ Captured: 2026-12-17T08:00:00Z
 Quarantine id: 3f2a…/job-1
 Result: boom
 Jobs:
-- 2026/12/17/13-01-34_153 · FAILED — boom
+- 2026/12/17/13-01-34_153 · FAILED · com/acme/import — boom
 Log excerpt (redacted):
 java.lang.IllegalStateException: boom
   at Acme.run(Acme.java:1)
 Open: https://author.example.com/apps/aem-job-manager/content/dashboard.html
 ```
 
-- At most **10** job lines are included; larger batches end with `… N more (see the console)`.
+- At most **10** job lines are included; larger batches end with `- … N more (see the console)`.
 - **Slack** receives `{"text": "…"}`.
 - **Teams** receives the Workflows adaptive-card envelope with one wrapped `TextBlock`.
 - **Email** is a multipart email with subject `[AEM Job Manager] <action> by <actor>` (failures
   insert `FAILURE ` before the action; success digests use
   `[AEM Job Manager] SUCCESS digest (N jobs)`) and the same text as the body plus the `.txt`
   attachment for failures.
-- Failure notifications attach `job-<id>.txt` (or `failure-batch.txt` for an action batch) to
-  **all** email recipients. Write-operation and success-digest emails never carry an attachment.
+- Failure notifications attach a redacted `.txt` log to **all** email recipients:
+  `job-<sanitised-job-id>.txt` (characters outside `[A-Za-z0-9_.-]` become `_`, truncated to the
+  last 80 characters; falls back to `failure` if blank) for background failures and failed action
+  batches that carry a job id, or `failure-batch.txt` when no job id is present. Write-operation and
+  success-digest emails never carry an attachment.
 - Attachment content is redacted and capped at 256 KB with an explicit `...[truncated]` marker; the
   notification text is capped at 64 KB. Slack and Teams cannot upload files, so chat receives a
   fixed 10-line redacted excerpt and the console link when `relayConsoleUrl` is set.
@@ -81,7 +84,7 @@ Copy this minimum configuration under `config.author` (or set the same keys in t
 {
   "relayEnabled": true,
   "relayEmailRecipients": ["ops@example.com"],
-  "relaySlackWebhookUrl": "$[secret:AJM_SLACK_WEBHOOK]",
+  "relaySlackWebhookUrl": "",
   "relayTeamsWebhookUrl": "",
   "relayConsoleUrl": "https://author.example.com/apps/aem-job-manager/content/dashboard.html",
   "relayNotifyFailures": true,
@@ -97,7 +100,7 @@ Copy this minimum configuration under `config.author` (or set the same keys in t
 | `relayEmailRecipients` | `[]` | Recipients for every class; any non-empty list enables email and failure emails attach the `.txt` log to all of them |
 | `relaySlackWebhookUrl` | `""` | Slack incoming-webhook URL; a valid non-empty URL enables Slack |
 | `relayTeamsWebhookUrl` | `""` | Teams Workflows (Power Automate) URL; a valid non-empty URL enables Teams |
-| `relayConsoleUrl` | `""` | Absolute console URL used in the "Open:" line; when blank the link is omitted from notifications and readiness shows a `WARN` |
+| `relayConsoleUrl` | `""` | Absolute console URL used in the "Open:" line; when blank the link is omitted from notifications and readiness shows a `WARN` (when notifications are enabled) |
 | `relayNotifyFailures` | `true` | Immediate failure notifications |
 | `relayNotifyOperations` | `true` | Immediate write-operation notifications |
 | `relayNotifySuccesses` | `false` | Enable the cron success digest |
@@ -110,7 +113,9 @@ connection are that service's configuration. If the mail service is absent, emai
 independently and the other transports still deliver.
 
 Webhook URLs are credentials: the path of a Slack hook *is* the secret. Put them in OSGi config as
-a `$[secret:NAME]` placeholder rather than a literal; the URLs default to blank.
+a `$[secret:NAME]` placeholder rather than a literal; the URLs default to blank. A placeholder that
+is not resolved at runtime counts as not configured, so configure the secret in your deployment
+before enabling that transport.
 
 ## Success digest (optional)
 
@@ -136,13 +141,17 @@ and reschedules it. Each run:
 1. Reads the cursor from `/var/aem-job-manager/notify/success-cursor`; the first run without a
    cursor looks back 24 hours.
 2. Queries recent `SUCCEEDED` jobs with an adaptive limit (100 up to a 5,001-job probe), excludes
-   the digest's own Sling job topic and jobs on hidden topics or outside the configured
-   `topicPrefixes`/`topicMappings` scope, filters those finished after the cursor and up to the query
-   start, and builds one batch. If more than 5,000 jobs succeeded since the cursor, the newest
-   5,000 are reported, a warning logs that the oldest successes were omitted, and the cursor
-   advances; use a more frequent cron to avoid hitting the ceiling.
-3. Offers one `SUCCESS_DIGEST` notification to the relay. The cursor advances when the relay accepts
-   the batch (`QUEUED`), so a cap, queue or configuration refusal is retried on the next run.
+   the digest's own Sling job topic, the audit-retention job topic, and jobs on hidden topics or
+   outside the configured `topicPrefixes`/`topicMappings` scope, filters those finished after the
+   cursor and up to the query start, and builds one batch. If more than 5,000 jobs match after
+   filtering, the newest 5,000 are reported, a warning logs that the oldest successes were omitted,
+   and the cursor advances; use a more frequent cron to avoid hitting the ceiling. The 5,001-row
+   probe is filled before filtering, so a very busy window can exhaust it and advance the cursor
+   without reporting every older in-scope success.
+3. Offers one `SUCCESS_DIGEST` notification to the relay. Empty runs also advance the cursor to
+   the query start. The cursor advances when the relay accepts the batch (`QUEUED`), so a cap, queue
+   or configuration refusal is retried on the next run. Failed HTTP or SMTP deliveries are audited
+   and not retried.
 
 The success-digest cursor is stored in JCR at `/var/aem-job-manager/notify/success-cursor` by the
 write service user, so it is shared across the cluster and survives pod restarts. If the repository
@@ -156,10 +165,10 @@ schedules for the digest topic are replaced when the configuration changes.
 
 | Symptom | Cause | Where to look |
 | --- | --- | --- |
-| Slack is not configured even though a URL is set | Not HTTPS, non-public host, unresolved `$[secret:…]`, or empty/invalid URL | Author log (one warning per write path for a rejected URL; placeholders are silent) |
+| Slack is not configured even though a URL is set | Not HTTPS, non-public host, unresolved `$[secret:…]`, or empty/invalid URL | Author log (a warning on each notification attempt for a rejected URL; placeholders are silent) |
 | Email fails with no messages sent | Day CQ Mail Service missing or misconfigured, or the send failed | The mail service's own configuration; the relay audits "The Day CQ Mail Service is not available" or the send failure |
-| Operation and success notifications stop after about 30 per hour | The rolling cap is reached; operations and successes share one budget, failures have their own (`failureRemaining`) | `remaining` in the status row |
-| No success digest arrives | `relayEnabled` or `relayNotifySuccesses` is false, the cron is missing or invalid (readiness `FAIL`), no new jobs succeeded, or the cursor did not advance because the batch was not queued | Status row and author log |
+| Operation and success notifications stop after 30 per rolling hour | The rolling cap is reached; operations and successes share one budget, failures have their own (`failureRemaining`) | `remaining` in the status row |
+| No success digest arrives | `relayEnabled` or `relayNotifySuccesses` is false, the cron is missing or invalid (readiness `FAIL` when the digest is enabled), no new jobs succeeded, or the cursor did not advance because the batch was not queued | Status row and author log |
 | Nothing arrives at all and status reports `enabled: false` | `relayEnabled` was turned off | OSGi configuration |
 
 ## Built-in limits
@@ -171,7 +180,8 @@ request thread or scheduler tick, then delivered asynchronously by a single daem
 ![Notification pipeline: failures, write operations and the scheduled success digest pass through ChatOpsRelay's capped, bounded queue to Slack, Teams and email](../diagrams/02-notifications.png)
 
 *Editable source: [diagrams/02-notifications.drawio](../diagrams/02-notifications.drawio) — the PNG
-and SVG beside it are exports of that file.*
+and SVG beside it are exports generated by `docs/diagrams/build_diagrams.py`; edit the generator
+rather than hand-editing the `.drawio` if you will re-run it.*
 
 Key properties of this design:
 
@@ -203,10 +213,10 @@ Fixed defaults in `JobManagerSettings`, deliberately not customer configuration:
 | `QUEUED` | Accepted for asynchronous delivery | on delivery, per transport |
 | `DISABLED` | `relayEnabled` is off | **no** |
 | `FILTERED` | The event class switch (`relayNotifyFailures` / `relayNotifyOperations` / `relayNotifySuccesses`) is off | **no** |
-| `NOT_CONFIGURED` | No enabled transport is configured for this event | yes |
-| `CAP_REACHED` | The per-budget 30-per-hour cap is spent; nothing queued | yes |
-| `QUEUE_FULL` | The bounded queue rejected the summary | yes |
-| `FAILED` | The summary could not be built | no (returns before enqueue; `lastError` is set) |
+| `NOT_CONFIGURED` | No enabled transport is configured for this event | yes (`RELAY_NOT_CONFIGURED`) |
+| `CAP_REACHED` | The per-budget 30-per-hour cap is spent; nothing queued | yes (`RELAY_CAP_REACHED`) |
+| `QUEUE_FULL` | The bounded queue rejected the summary | yes (`RELAY_QUEUE_FULL`) |
+| `FAILED` | The summary could not be built | no (returns before enqueue; `lastError` is set on exceptions) |
 
 Per-transport delivery writes `RELAY_SENT` or `RELAY_FAILED` with the action, category and
 transport in the audit metadata.
@@ -227,6 +237,9 @@ it uses boolean channel flags `slack`, `teams` and `email` and never includes re
   "lastOutcome": "SENT", "lastError": null, "lastErrorAt": null }
 ```
 
+`posted` counts accepted notification summaries, while `sent*` counts successful per-transport
+deliveries, so the `sent*` values can add up to more than `posted`.
+
 **No URL is ever echoed**, not even elided: the path carries the token.
 
 ### Validation rules
@@ -235,8 +248,9 @@ it uses boolean channel flags `slack`, `teams` and `email` and never includes re
   non-public hosts are rejected. The transport tests use a test-only hook that permits loopback HTTP
   (`http://127.0.0.1`, `http://localhost`); production configuration has no such switch.
 - A value that still looks like an unresolved placeholder (`$[…`) counts as **not configured**.
-- An invalid URL logs one warning on the write path and disables that transport; `status()` probes
-  log only at DEBUG.
+- An invalid URL logs a warning on each notification attempt and disables that transport; `status()`
+  probes log only at DEBUG. Embedded credentials (`user:pass@host`) are rejected and HTTP redirects
+  are not followed.
 - Setting recipients or a valid webhook URL enables that transport; an empty value disables it. An
   empty recipient list is not an error — it just leaves email off.
 - `relaySuccessCron` must be non-blank and a valid 6 or 7 field cron for the digest to be scheduled.

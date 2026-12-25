@@ -101,7 +101,7 @@ show_help() {
     echo ""
     echo "Examples:"
     echo "  $0                                          # Install latest from GitHub to localhost:4502"
-    echo "  $0 -p 4503                                  # Install to localhost:4503 (publish)"
+    echo "  $0 -p 4504                                  # Install to a custom author port"
     echo "  $0 -v 1.1.1                                 # Install specific version 1.1.1"
     echo ""
 }

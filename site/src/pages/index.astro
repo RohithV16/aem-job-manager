@@ -18,12 +18,12 @@ const githubUrl = 'https://github.com/RohithV16/aem-job-manager';
 const releasesUrl = `${githubUrl}/releases`;
 const docsRepoUrl = `${githubUrl}/tree/main/docs`;
 const mavenUrl = 'https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all';
-const mvnRepositoryUrl = 'https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager';
+const mvnRepositoryUrl = 'https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager.all';
 const quickInstall = 'curl -sSL https://raw.githubusercontent.com/rohithv16/aem-job-manager/main/scripts/install-job-manager-package.sh | bash';
 const mavenDependency = `<dependency>
   <groupId>io.github.rohithv16</groupId>
   <artifactId>aem-job-manager.all</artifactId>
-  <version>1.1.3</version>
+  <version>1.1.1</version>
   <type>zip</type>
 </dependency>`;
 const docAsset = (path: string) => href(`docs-assets/website-assets/${path}`);
@@ -224,7 +224,7 @@ const tourCards = [
           </div>
           <div class="install-card" role="note" aria-label="Author-only scope">
             <div class="install-card-head mono"><span>Scope callout</span><span>AEMaaCS author · SDK</span></div>
-            <p><strong>This package is not a publish-tier console.</strong> All write endpoints refuse with <code>403 TIER_READ_ONLY</code> on publish; readiness and diagnostics are designed for author operations. Do not install it to expose job data on a CDN — add the dispatcher deny fragment on author.</p>
+            <p><strong>This package is not a publish-tier console.</strong> All write endpoints refuse with <code>403 TIER_READ_ONLY</code> on publish; readiness and diagnostics are designed for author operations. A standard Cloud Manager install is author-only; if you mount it on a Dispatcher-fronted tier, include the dispatcher deny fragment last in <code>filters.any</code>.</p>
             <div class="install-card-links">
               <a class="btn-text" href={accessControlUrl}>Read access control <Icon name="arrowRight" size={16} /></a>
               <a class="btn-text" href={auditTrailUrl}>Read the audit trail <Icon name="arrowRight" size={16} /></a>
@@ -249,7 +249,7 @@ const tourCards = [
                   </button>
                 </div>
               </div>
-              <figcaption>Add the installable <code>all</code> zip to your Cloud Manager pipeline. <a href={releasesUrl} target="_blank" rel="noopener">GitHub Releases</a></figcaption>
+              <figcaption>Embed the installable <code>all</code> zip in your project's <code>all</code> module (dependency plus FileVault <code>&lt;embedded&gt;</code>; see the <a href={installUrl}>install guide</a>). Maven Central can lag <a href={releasesUrl} target="_blank" rel="noopener">GitHub Releases</a>; the snippet shows the latest Central release.</figcaption>
             </article>
             <article class="proof-figure">
               <div class="proof-frame">

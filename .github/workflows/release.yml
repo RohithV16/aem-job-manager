@@ -3,24 +3,29 @@ name: release
 # Manual only — nothing here runs on a push or a tag. The operator picks the publish targets
 # per dispatch (`github_release` and/or `maven_central`, both unchecked by default; at least
 # one is required):
-#   * the staged upload to Maven Central (the Portal still needs an explicit Publish click;
-#     `autoPublish` is false in the `release` profile), and/or
+#   * publish to Maven Central (`autoPublish` is true in the `release` profile, so the deploy
+#     publishes automatically and waits until the upload is live; no Portal click is needed), and/or
 #   * the GitHub Release carrying the installable `all` package with checksums.
 # The version commit and tag land on `main` either way: the tag drives the next version
 # calculation and Central versions are immutable, so a Maven-only run without a tag would
 # make the next release recompute the same version and collide.
 #
-# `release_tag` can rebuild an existing stable tag and stage its core JAR plus `all` package on
-# Maven Central. Leave it empty to calculate a new release from `bump`.
+# GitHub Releases and Maven Central are independent channels: a GitHub-only release leaves
+# Central at its last published version, and the Maven dependency snippets in the docs only
+# advance when the run actually publishes the release on Central.
+#
+# `release_tag` can rebuild an existing stable tag and publish its core JAR plus `all` package on
+# Maven Central; it requires `maven_central` and fails fast before the gate when combined with
+# `github_release` alone. Leave it empty to calculate a new release from `bump`.
 #
 # `bump` is relative to the last `v*` tag, not to the POM: `main` carries a `-SNAPSHOT` development
 # number that is never published by itself, so "patch" after v1.0.0 always means 1.0.1. The first
 # release has no tag to move and ships the POM's own base version (1.0.0).
 #
-# Ordering is deliberate: the package is built and inspected, then committed and tagged, and only
-# then does anything land on `main`, a tag or GitHub. A failed build leaves all three untouched.
-# Central's upload is a *stage*, not a publication — a mistake there is recoverable by not pressing
-# Publish in the Portal.
+# Ordering is deliberate: the package is built, published to Central when selected, inspected and
+# documented, and only then committed, tagged and released on GitHub. A failed build or failed
+# Central publish leaves `main`, a tag and GitHub untouched. Because Central publication is
+# automatic and immutable, a failure after a successful Central publish means fixing forward.
 
 on:
   workflow_dispatch:
@@ -35,7 +40,7 @@ on:
           - minor
           - major
       release_tag:
-        description: Optional existing stable tag (for example v1.0.1) to rebuild and stage; leave empty to create a new release
+        description: Optional existing stable tag (for example v1.0.1) to rebuild and publish; leave empty to create a new release
         required: false
         type: string
         default: ""
@@ -45,7 +50,7 @@ on:
         type: boolean
         default: false
       maven_central:
-        description: Stage the upload to Maven Central (signs; the Portal Publish click is still required)
+        description: Publish to Maven Central (signs, auto-publishes and waits until live)
         required: true
         type: boolean
         default: false
@@ -69,6 +74,15 @@ jobs:
         if: ${{ !inputs.github_release && !inputs.maven_central }}
         run: |
           echo "::error::Select at least one publish target (github_release and/or maven_central)."
+          exit 1
+
+      # A release_tag rebuild is Central-only: the GitHub Release step only runs for a newly
+      # versioned release, so combining an existing tag with github_release alone would pass the
+      # gate, build, and then publish nothing. Fail before the gate instead.
+      - name: Require Maven Central for a release_tag rebuild
+        if: ${{ inputs.release_tag != '' && inputs.github_release && !inputs.maven_central }}
+        run: |
+          echo "::error::A release_tag rebuild can only publish to Maven Central; select maven_central (GitHub Releases are created only for a new release)."
           exit 1
 
       - name: Check out main
@@ -114,9 +128,9 @@ jobs:
       actions: write
     env:
       # `secrets` may not appear in a step-level `if:` — GitHub rejects the whole workflow file as
-      # unparseable. Resolved once here instead: Central is staged only when the operator asked
-      # for it (`maven_central`) AND the token exists. Asked-for-but-unconfigured degrades to a
-      # plain package build with a warning, rather than failing at the upload.
+      # unparseable. Resolved once here instead: Central is published only when the operator asked
+      # for it (`maven_central`) AND both credentials exist. A run that selects Central without
+      # credentials fails at the credential validation step below, before any artifact is built.
       CENTRAL_ENABLED: ${{ inputs.maven_central && secrets.MAVEN_CENTRAL_USERNAME != '' && secrets.MAVEN_CENTRAL_PASSWORD != '' }}
       CENTRAL_REQUESTED: ${{ inputs.maven_central }}
     steps:
@@ -269,14 +283,14 @@ jobs:
           printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
           gpg --list-secret-keys --keyid-format=long
 
-      # One build either way: `deploy` under the `release` profile (signs, stages on Central) only
-      # when Central was requested and the credentials exist; a plain `package` otherwise. The
-      # tests ran in the gate, so they are skipped here — this build exists to produce the
-      # publishable set.
+      # One build either way: `deploy` under the `release` profile (signs, auto-publishes and waits
+      # until Central reports the upload published) when Central was selected (credentials were
+      # already required by the validation step); a plain `package` otherwise. The tests ran in the
+      # gate, so they are skipped here — this build exists to produce the publishable set.
       # setup-java's settings.xml refers to the Central credentials through `${env.*}`; without
       # them in this step's environment Maven leaves the placeholder literal and the Central
       # Portal answers 401 on upload.
-      - name: Build (and stage on Maven Central)
+      - name: Build (and publish on Maven Central)
         env:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
@@ -285,9 +299,6 @@ jobs:
           set -euo pipefail
           if [ "$CENTRAL_ENABLED" = "true" ]; then
             mvn -B -ntp -Prelease -DskipTests clean deploy
-          elif [ "$CENTRAL_REQUESTED" = "true" ]; then
-            echo "::warning::Maven Central was requested but MAVEN_CENTRAL_USERNAME is not set — nothing will be staged on Central."
-            mvn -B -ntp -DskipTests clean package
           else
             echo "Maven Central not selected — building the package only."
             mvn -B -ntp -DskipTests clean package
@@ -332,8 +343,9 @@ jobs:
           echo "Maven Central publish set includes core JAR: $JAR"
           echo "Maven Central publish set includes all package: $ZIP"
 
-      # Keep the changelog, docs and landing page pointed at the release that just shipped, so
-      # the website and Maven snippets always show the newly cut release and its notes.
+      # Keep the changelog and docs pointed at the release that just shipped. Maven Central can
+      # lag GitHub Releases, so the Maven snippets and latest-Central notes only advance when this
+      # run actually published the release on Central (the deploy step waits until PUBLISHED).
       - name: Point docs and homepage at the release tag
         if: steps.release.outputs.mode == 'new'
         env:
@@ -342,25 +354,31 @@ jobs:
           set -euo pipefail
           python3 - "$VERSION" <<'PY'
           import datetime
+          import os
           import re
           import sys
           from pathlib import Path
           version = sys.argv[1].lstrip("v")
           today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-          central = re.compile(
-              r"(<groupId>io\.github\.rohithv16</groupId>\s*<artifactId>aem-job-manager\.(?:all|core)</artifactId>\s*<version>)[^<]+(</version>)"
-          )
-          for name in ("README.md", "docs/reference/library-consumers.md",
-                       "site/src/pages/index.astro"):
-              path = Path(name)
-              text = path.read_text()
-              text, central_count = central.subn(rf"\g<1>{version}\g<2>", text)
-              if central_count == 0:
-                  raise SystemExit(
-                      f"missing dependency snippet in {name} "
-                      f"(central={central_count})"
-                  )
-              path.write_text(text)
+          # Maven Central may lag GitHub Releases: only advance the Maven snippets and
+          # latest-Central notes when this run actually published the release on Central.
+          central_published = os.environ.get("CENTRAL_ENABLED") == "true"
+          if central_published:
+              central = re.compile(
+                  r"(<groupId>io\.github\.rohithv16</groupId>\s*<artifactId>aem-job-manager\.(?:all|core)</artifactId>\s*<version>)[^<]+(</version>)"
+              )
+              for name in ("README.md", "docs/reference/library-consumers.md",
+                           "docs/getting-started/install.md",
+                           "site/src/pages/index.astro"):
+                  path = Path(name)
+                  text = path.read_text()
+                  text, central_count = central.subn(rf"\g<1>{version}\g<2>", text)
+                  if central_count == 0:
+                      raise SystemExit(
+                          f"missing dependency snippet in {name} "
+                          f"(central={central_count})"
+                      )
+                  path.write_text(text)
 
           # Cut the current release notes under the new version heading and leave a fresh
           # Unreleased section for subsequent work.
@@ -376,9 +394,14 @@ jobs:
           )
           changelog.write_text(text)
 
-          # Keep the human-readable release pointers in the docs current.
+          # Keep the human-readable release pointers in the docs current. The tagged
+          # release always moves; the "latest Maven Central release" pointer only moves
+          # when Central was published by this run.
           release_docs = re.compile(
               r"`\d+\.\d+\.\d+` is (?:the current tagged release(?: \(\d{4}-\d{2}-\d{2}\))?|tagged)"
+          )
+          central_docs = re.compile(
+              r"`\d+\.\d+\.\d+` is the latest Maven Central release"
           )
           for name in ("docs/architecture/modules.md", "docs/reference/library-consumers.md"):
               path = Path(name)
@@ -391,6 +414,14 @@ jobs:
               text, count = release_docs.subn(replacement, text)
               if count == 0:
                   raise SystemExit(f"missing current tagged release reference in {name}")
+              if central_published:
+                  text, count = central_docs.subn(
+                      f"`{version}` is the latest Maven Central release", text
+                  )
+                  if count == 0:
+                      raise SystemExit(
+                          f"missing latest Maven Central release reference in {name}"
+                      )
               path.write_text(text)
 
           readme = Path("README.md")
@@ -431,7 +462,7 @@ jobs:
           set -euo pipefail
           NOTES="Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\` before installing."
           if [ "$CENTRAL_ENABLED" = "true" ]; then
-            NOTES="${NOTES} Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` and \`io.github.rohithv16:aem-job-manager.all:${VERSION}\` (staged by this run; the Portal Publish click may still be pending)."
+            NOTES="${NOTES} Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` and \`io.github.rohithv16:aem-job-manager.all:${VERSION}\` (published by this run)."
           fi
           NOTES="${NOTES} See CHANGELOG.md for the per-feature record and docs/contributing/release.md for what is proven and what is not."
           NOTES_START=()
