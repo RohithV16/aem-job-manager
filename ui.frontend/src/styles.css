@@ -1374,8 +1374,8 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
    on the table clips: the tracks are wider than the box at mid widths, and `overflow-x: hidden`
    here used to hide Progress and Actions instead of offering the scrollbar that reaches them. */
 .ajm-table--jobs {
-  /* No `overflow-x: hidden` anywhere on this table: at 1280 the nine default columns need ~1154 px
-     of track plus gaps and the box is ~1000, so the scroller has to scroll rather than clip. */
+  /* No `overflow-x: hidden` anywhere on this table: a wider column set (for example Retries
+     enabled) exceeds the box, so the scroller has to scroll rather than clip. */
   overflow: hidden;
   /* Unnamed on purpose: the CSS minifier drops the space before a named query's
      condition, which silently breaks `@container name (…)`. There is one container
@@ -1389,10 +1389,11 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   gap: 10px;
   align-items: center;
   padding: 0 12px;
-  /* The grid's min-content size is the sum of its tracks plus the gaps and the padding — 1050 + 80
-     + 24 with the default nine columns. `min-width` therefore turns "the tracks do not fit" into a
-     horizontal scroll on `.ajm-table__scroll` instead of clipping the last two columns, without
-     hard-coding a pixel width that a different column set would falsify. */
+  /* The grid's min-content size is the sum of its tracks plus the gaps and the padding — with
+     the eight default columns, 938 + 70 + 24 = 1032 px (1014 px in the narrow container band).
+     `min-width` therefore turns "the tracks do not fit" into a horizontal scroll on
+     `.ajm-table__scroll` instead of clipping columns, without hard-coding a pixel width that a
+     different column set would falsify. */
   min-width: min-content;
 }
 
@@ -1534,7 +1535,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
 
 /* The empty state sits *in* the table, under the real column header — not below the whole
    workspace, where it used to paint at y≈936 in a 900 px viewport. The empty table has no rows to
-   line up with, so its header is a wrapping name list rather than nine tracks: the names cannot be
+   line up with, so its header is a wrapping name list rather than eight tracks: the names cannot be
    clipped, and its grid would otherwise force a scrollbar on a table that has nothing to scroll. */
 .ajm-table--empty .ajm-table__header {
   position: static;
@@ -3891,8 +3892,8 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
 }
 
 /* Row actions never leave the operator's view.
-   The nine default columns need ~1154 px and the table box is 1006 px at 1280, so the scroller
-   held the Actions track 148 px past its own right edge — measured: the row's only control at
+   A wider column set (for example Retries enabled) can exceed the table box at 1280, so the scroller
+   held the Actions track past its own right edge — measured: the row's only control at
    x 1365..1395 against a box that ends at 1259, and `elementFromPoint` at its centre returned
    null. The scrollbar that would reach it is a macOS overlay one, invisible until used, so the
    control was not a scroll away, it was gone. Pinning the cell to the scroller's right edge keeps
@@ -3919,10 +3920,14 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
 
 /* Compact: shorter rows, same type size. 0.75rem is the floor — a denser table that
    cannot be read is not denser, it is broken. */
-.ajm-table[data-density="compact"] .ajm-table__row {
-  font-size: var(--ajm-fs-xs);
+.ajm-table--jobs.ajm-table--reflow[data-density="compact"] .ajm-table__header,
+.ajm-table--jobs.ajm-table--reflow[data-density="compact"] .ajm-table__row {
   gap: 8px;
   padding: 0 10px;
+}
+
+.ajm-table[data-density="compact"] .ajm-table__row {
+  font-size: var(--ajm-fs-xs);
 }
 
 .ajm-table[data-density="compact"] .ajm-table__row .ajm-pill,
@@ -4080,10 +4085,23 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   accent-color: var(--ajm-accent);
 }
 
-/* Below 1020 px of table the row becomes a wrapping card instead of a squeezed grid. The
-   breakpoint is the point where the default eight-column grid (min-content 1004 px, see
-   `lib/columns.ts`) stops fitting the table box: at 1280 the columns compress to their minima and
-   still fit, below that they would overflow, so the data reflows instead.
+/* At the narrowest desktop table widths the scroller has to fit below classic scrollbars (up to
+   ~17 px). The eight default columns' min-content is 1032 px (938 px tracks + 70 px gaps + 24 px
+   padding), which overflows a 1023 px client width at 1280 by 9 px even though overlay scrollbars
+   hide it. Tighten gutters and padding to a 1014 px min-content from 1050 px down; that still
+   needs 1031 px of container under a 17 px scrollbar, so at 1032 px and below the rows are cards. */
+@container (max-width: 1050px) {
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__header,
+  .ajm-table--jobs.ajm-table--reflow .ajm-table__row {
+    gap: 8px;
+    padding: 0 10px;
+  }
+}
+
+/* At 1032 px of table and below the row becomes a wrapping card instead of a squeezed grid. The
+   tightened eight-column grid (min-content 1014 px, see `lib/columns.ts`) plus a classic
+   scrollbar leaves only a few pixels there, so the breakpoint adds safety margin and the data
+   reflows instead.
    Line 1: job title + short id, with the row actions pinned right.
    Line 2: the topic path, full width (breakable, never truncated).
    Line 3: state, queue, age, retries and progress.
@@ -4100,7 +4118,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   display: none;
 }
 
-@container (max-width: 1020px) {
+@container (max-width: 1032px) {
   .ajm-table--jobs.ajm-table--reflow .ajm-table__header {
     display: none;
   }

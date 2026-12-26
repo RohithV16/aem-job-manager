@@ -206,9 +206,10 @@ columns move buttons.
 
 - **Jobs table:** most fixed tracks in `lib/columns.ts` are `minmax(min, nominal)` pairs (the
   `sling` track is 104 px and `retries` 84 px), so a 1280 laptop compresses the eight default columns
-  to their content minima (1004 px total) without horizontal scrolling or clipping Progress under
-  Actions. Below 1020 px of table the row becomes
-  a measured flex card (`@container (max-width: 1020px)`): job title/id + actions, then the topic
+  to their content minima (1032 px total; 1014 px with tightened gutters in the narrow desktop band)
+  without horizontal scrolling or clipping Progress under Actions, including under classic
+  non-overlay scrollbars. At 1032 px of table and below the row becomes a measured flex card
+  (`@container (max-width: 1032px)`): job title/id + actions, then the topic
   path, then status/queue/age/retries/progress; secondary columns are hidden and cell `aria-label`s
   keep the grid semantics. The virtualizer re-reads mounted rows after `measure()` on density,
   column or container changes — calling `measure()` alone reset rows to the 56 px estimate and
