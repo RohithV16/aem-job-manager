@@ -89,10 +89,6 @@ function ReadinessSection({
       ) : (
         <p className="ajm-muted">The readiness doctor has not answered yet.</p>
       )}
-      <p className="ajm-muted">
-        A broken group name or an unwritable audit path is a named FAIL row here instead of a 403 on
-        the first write.
-      </p>
     </section>
   );
 }
@@ -129,11 +125,7 @@ function ConsoleHealthSection({
           ))}
         </ul>
       ) : <p className="ajm-muted">The console health report has not answered yet.</p>}
-      <p className="ajm-muted">
-        <code>UNKNOWN</code> means a check could not decide, so the endpoint reports it as degraded
-        rather than healthy. Queue and readiness rows describe AEM&apos;s platform; console rows describe
-        this bundle and its audit sinks.
-      </p>
+      <p className="ajm-muted">A check that cannot run is reported as degraded.</p>
     </section>
   );
 }
@@ -158,7 +150,7 @@ function QueueSection({ board }: Readonly<{ board: QueueBoard | undefined }>) {
 
   let emptyText: string | null = null;
   if (!board) emptyText = 'The queue board has not answered yet.';
-  else if (!stale) emptyText = 'No queue has waiting work. That is NO_DATA for the SLO, not a pass.';
+  else if (!stale) emptyText = 'No queue has waiting work.';
 
   return (
     <section className="ajm-panel" data-queue-slo-state={board?.sloState ?? 'LOADING'}>
@@ -180,7 +172,7 @@ function QueueSection({ board }: Readonly<{ board: QueueBoard | undefined }>) {
         <div className="ajm-banner ajm-banner--warning" role="status" data-queue-stale="true">
           <AlertTriangle size={16} />
           <div>
-            <strong>The queue sample is stale (UNKNOWN), not an empty board.</strong>
+            <strong>The queue sample is stale.</strong>
             <span>
               {age ? `It is ${age} old` : 'Its age is unknown'}
               {staleAfter ? `, past the ${staleAfter} freshness window` : ', past the freshness window'}
@@ -227,9 +219,7 @@ function QueueSection({ board }: Readonly<{ board: QueueBoard | undefined }>) {
         <p className="ajm-muted">{emptyText}</p>
       ) : null}
       <p className="ajm-muted">
-        Wait is measured from job creation to processing start for the jobs waiting now: exact for
-        queued jobs, the served wait for active ones. Service time is the queue&apos;s average, not a
-        percentile. Download the same board as <a href={`${resolveApiBase()}/queue.csv`}>CSV</a>.
+        Wait is measured from job creation to processing start. Download the same board as <a href={`${resolveApiBase()}/queue.csv`}>CSV</a>.
       </p>
     </section>
   );
@@ -281,9 +271,7 @@ function DiagnosticsSection({
     <section className="ajm-panel">
       <h2>Diagnostics</h2>
       <p className="ajm-muted">
-        Administrator only. The report names the service-user mapping, the audit path and the
-        allowlisted effective settings; it never dumps OSGi configuration values and applies the
-        same redaction as job detail.
+        Administrator only. Runs a redacted check of service-user mapping, audit path and effective settings.
       </p>
       <div className="ajm-access-actions">
         <button type="button" className="ajm-button ajm-button--secondary"
@@ -400,12 +388,6 @@ function environmentLabel(environment: Meta['environment']): string {
   return environment?.unresolved ? 'unresolved' : label;
 }
 
-function environmentLabelSuffix(environment: Meta['environment']): string {
-  if (environment?.unresolved) return ' · environment unresolved';
-  const label = environment?.label?.trim();
-  return label ? ` · ${label}` : '';
-}
-
 export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
   // The probe runs server-side; this is the only place an operator can see the answer.
   // The same payload now carries the readiness doctor's rows.
@@ -414,15 +396,20 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
   const [diagnosticsRequested, setDiagnosticsRequested] = useState(false);
   const diagnostics = useDiagnostics(diagnosticsRequested && meta.capabilities.role === 'admin');
   const banner = environmentBanner(meta);
-  const environmentSuffix = environmentLabelSuffix(meta.environment);
   return (
     <main className="ajm-main" id="ajm-main" tabIndex={-1}>
       <div className="ajm-page-heading">
         <div>
           <h1>About this console</h1>
-          <p>
-            Version {meta.version} · instance {meta.instanceId}
-            {environmentSuffix} · signed in as {meta.user.id}
+          <p className="ajm-about__meta">
+            <span>Version {meta.version}</span>{' '}
+            <span>Instance <span className="ajm-mono">{meta.instanceId || 'unknown'}</span></span>{' '}
+            {meta.environment?.unresolved ? (
+              <><span>Environment unresolved</span>{' '}</>
+            ) : meta.environment?.configured ? (
+              <><span>Environment {environmentLabel(meta.environment)}</span>{' '}</>
+            ) : null}
+            <span>Signed in as {meta.user.id}</span>
           </p>
         </div>
         <div className="ajm-page-heading__actions">
@@ -490,19 +477,13 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
             <div><dt>Maximum export</dt><dd>{meta.limits.maxExportRows}</dd></div>
             <div><dt>Instance modes</dt><dd className="ajm-mono">{meta.runModes || 'author'}</dd></div>
           </dl>
-          <p className="ajm-muted">
-            Query limits are enforced on the server. A filtered list is built from one bounded JobManager scan per
-            query type, then filtered in memory; changing a status filter does not re-query the repository.
-          </p>
         </section>
 
         <section className="ajm-panel">
           <h2>Edge protection</h2>
           <p className="ajm-muted">
-            This console does not probe its own public URL: an Author JVM behind IMS, a VPN or egress
-            rules cannot prove anything about the edge. Verify anonymity from outside AEM (a CI job, or a
-            synthetic check curling the Dispatcher URL) and expect a login redirect or a
-            401/403. A 2xx means the Dispatcher filters are serving the API to anonymous callers.
+            This console does not probe its own public URL. Check the Dispatcher URL externally and
+            expect a login redirect or 401/403; a 2xx means the API is publicly reachable.
           </p>
         </section>
 
@@ -510,10 +491,10 @@ export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
           <h2>API surface</h2>
           <ul className="ajm-api-list">
             <li><code>GET …/jcr:content/api/meta.model.json</code><span>topics, capabilities, limits, topology, environment</span></li>
-            <li><code>GET …/jcr:content/api/list.model.json</code><span>filtered list + summary + facets (Sling Models exporter)</span></li>
-            <li><code>GET …/jcr:content/api/list.csv</code><span>the same view with owner, site and environment columns</span></li>
-            <li><code>GET …/jcr:content/api/detail.model.json?id=</code><span>detail, phases, log, properties (Sling Models exporter)</span></li>
-            <li><code>POST …/jcr:content/api/action</code><span>stop · retry · requeue · remove</span></li>
+            <li><code>GET …/jcr:content/api/list.model.json</code><span>filtered list + summary + facets</span></li>
+            <li><code>GET …/jcr:content/api/list.csv</code><span>same view with owner, site and environment columns</span></li>
+            <li><code>GET …/jcr:content/api/detail.model.json?id=</code><span>detail, phases, log, properties</span></li>
+            <li><code>POST …/jcr:content/api/action</code><span>stop, retry, requeue, remove</span></li>
             <li><code>GET …/jcr:content/api/stats.model.json</code><span>overall counters and per-topic statistics</span></li>
             <li><code>GET …/jcr:content/api/audit.model.json</code><span>audit trail (CSV at <code>audit.csv</code>)</span></li>
             <li><code>GET …/jcr:content/api/health.model.json</code><span>readiness, deployment profile and bundle version</span></li>

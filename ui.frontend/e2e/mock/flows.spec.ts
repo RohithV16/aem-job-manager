@@ -6,9 +6,11 @@ import { openMockConsole, openTab, scanA11y, test } from '../support';
  * every write action, the Trigger dashboard, the job popup and its tabs,
  * pins, scope/topic/window/sort filters, shared views, keyboard entry
  * points, preferences, audit filters, the Parked segment, and the
- * missing-job edge. Fixture facts are `src/api/mock.ts` (12 jobs:
- * 2 ACTIVE, 1 QUEUED, 3 FAILED, 1 STOPPED, 5 SUCCEEDED; created 7 minutes
- * apart, newest first; 3 parked records from the FAILED jobs).
+ * missing-job edge. Fixture facts are `src/api/mock.ts` (14 jobs: 12 custom
+ * fixtures — 2 ACTIVE, 1 QUEUED, 3 FAILED, 1 STOPPED, 5 SUCCEEDED — plus
+ * 2 SUCCEEDED platform jobs; the default Application scope shows the 12
+ * custom jobs, created 7 minutes apart, newest first; 3 parked records from
+ * the FAILED custom jobs).
  */
 async function confirmAction(page: Page, confirmName: string, expectedToast: string, reason = 'e2e: flow check'): Promise<void> {
   const dialog = page.getByRole('dialog').last();
@@ -22,7 +24,7 @@ async function confirmAction(page: Page, confirmName: string, expectedToast: str
 test.describe('mock write actions beyond STOP', () => {
   test('retrying a failed job from its row confirms and reports the outcome', async ({ page }) => {
     await openMockConsole(page);
-    await page.locator('.ajm-chipset').getByRole('button', { name: 'Failed', exact: true }).click();
+    await page.locator('.ajm-chipset').getByRole('button', { name: /^Failed\b/ }).click();
     const row = page.locator('#ajm-jobs-table [role="row"][data-job-id][data-state="FAILED"]').first();
     await row.locator('[data-action="RETRY"]').click();
     await expect(page.getByRole('dialog').last().getByRole('heading')).toContainText('Retry');
@@ -42,13 +44,14 @@ test.describe('mock write actions beyond STOP', () => {
     await page.locator('.ajm-jobdetail [data-action="REMOVE"]').click();
     await expect(page.getByRole('dialog').last().getByRole('heading')).toContainText('Remove');
     await confirmAction(page, 'Remove', 'Job removed');
-    // A removed open job closes back to the list.
+    // A removed open job closes back to the list, and the refetched list no longer shows it.
     await expect(page.getByRole('heading', { level: 1, name: 'Jobs', exact: true })).toBeVisible();
+    await expect(page.locator('#ajm-jobs-table [role="row"][data-job-id="job-0005-sync"]')).toHaveCount(0);
   });
 
   test('cancelling a stop confirmation with Escape applies nothing', async ({ page }) => {
     await openMockConsole(page);
-    await page.locator('.ajm-chipset').getByRole('button', { name: 'Queued', exact: true }).click();
+    await page.locator('.ajm-chipset').getByRole('button', { name: /^Queued\b/ }).click();
     const row = page.locator('#ajm-jobs-table [role="row"][data-job-id][data-state="QUEUED"]').first();
     await row.locator('[data-action="STOP"]').click();
     await expect(page.getByRole('dialog').last()).toBeVisible();
@@ -69,7 +72,7 @@ test.describe('mock job popup, tabs and pins', () => {
     await expect(popup.getByRole('tab', { name: /Phases/ })).toBeVisible();
 
     await popup.getByRole('tab', { name: /Logs/ }).click();
-    await expect(popup.locator('[role="tabpanel"]')).toContainText('Phase 1: Payload received');
+    await expect(popup.locator('[role="tabpanel"]')).toContainText('Payload received');
 
     await popup.getByRole('tab', { name: /Properties/ }).click();
     await expect(popup.locator('[role="tabpanel"]')).toContainText('payloadPath');
@@ -157,18 +160,18 @@ test.describe('mock trigger dashboard', () => {
 });
 
 test.describe('mock filters, sorting and shared views', () => {
-  test('scope Platform jobs narrows to the empty state; All jobs restores the list', async ({ page }) => {
+  test('scope Platform jobs lists platform fixtures; All jobs restores the list', async ({ page }) => {
     await openMockConsole(page);
     const heading = page.locator('h2[data-list-heading]');
     const filters = page.locator('section[aria-label="Filters"]');
 
-    // Every mock fixture job is on a `com/` topic, so the platform scope is empty.
+    // The two platform fixtures use the OOTB org/apache/sling topic.
     await filters.getByLabel(/Scope/).selectOption('ootb');
-    await expect(heading).toContainText('0 jobs');
-    await expect(page.locator('.ajm-table__empty')).toContainText('No jobs in this window');
+    await expect(heading).toContainText('2 jobs');
+    await expect(page.locator('#ajm-jobs-table [role="row"][data-job-id="job-0013-notification"]')).toBeVisible();
 
     await filters.getByLabel(/Scope/).selectOption('all');
-    await expect(heading).toContainText('12 jobs');
+    await expect(heading).toContainText('14 jobs');
   });
 
   test('the topic picker filters to one topic', async ({ page }) => {

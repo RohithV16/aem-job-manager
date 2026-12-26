@@ -87,7 +87,7 @@ function copyDir(src, dest) {
     const from = path.join(src, entry.name);
     const to = path.join(dest, entry.name);
     if (entry.isDirectory()) copyDir(from, to);
-    else fs.copyFileSync(from, to);
+    else if (entry.name !== 'README.md') fs.copyFileSync(from, to);
   }
 }
 function parseFrontmatter(text, source) {

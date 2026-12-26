@@ -33,6 +33,21 @@ function phaseTitle(phase: Phase): string {
 }
 
 /**
+ * Mirrors the `PhaseLog` line prefix: `Phase <n>` followed by a colon/dash/whitespace separator.
+ * The server stores the whole line in `message` and the parsed text in `detail`, so the prefixed
+ * message is redundant when it carries the same text as the card title.
+ */
+const PHASE_LINE_PREFIX = /^Phase[ \t]+\d{1,9}(?!\d)(?:[ \t]{0,8}[:\u2013\u2014-][ \t]{0,8}|[ \t]{1,8})/i;
+
+function phaseMessage(phase: Phase): string | undefined {
+  if (!phase.message) return undefined;
+  const title = phaseTitle(phase).trim();
+  if (phase.message.trim() === title) return undefined;
+  const detail = phase.message.trim().replace(PHASE_LINE_PREFIX, '').trim();
+  return detail === title ? undefined : phase.message;
+}
+
+/**
  * Primary verb for this state. A failed job wants Retry; a live one wants Stop; anything else
  * falls back to the first residual verb. Remove is never primary — it destroys the record and
  * always renders last inline.
@@ -397,11 +412,23 @@ function JobDetailHeader({
     <Head className="ajm-jobdetail__head">
         <h1>{job.topicLabel || job.topic}</h1>
         <p className="ajm-jobdetail__topic ajm-mono">{job.topic}</p>
-        <p className="ajm-jobdetail__instances ajm-mono ajm-muted" data-instances="">
-          created on {job.createdInstance ?? 'an unrecorded instance'}
-          {job.targetInstance
-            ? ` · assigned to ${job.targetInstance}`
-            : ' · not pinned to an instance'}
+        <p className="ajm-jobdetail__instances ajm-muted" data-instances="">
+          <span>
+            Created on <span className="ajm-mono">{job.createdInstance ?? 'an unrecorded instance'}</span>
+          </span>
+          {job.targetInstance ? (
+            job.targetInstance !== job.createdInstance ? (
+              <>
+                {' '}
+                <span>Assigned to <span className="ajm-mono">{job.targetInstance}</span></span>
+              </>
+            ) : null
+          ) : (
+            <>
+              {' '}
+              <span>Not assigned to a target instance</span>
+            </>
+          )}
         </p>
         {job.requeuedFrom ? (
           <p className="ajm-jobdetail__lineage">
@@ -483,8 +510,8 @@ function PhasesTabPanel({ phases }: Readonly<{ phases: Phase[] }>) {
           <span className="ajm-phase-card__index">{phase.number}</span>
           <div className="ajm-phase-card__body">
             <strong>{phaseTitle(phase)}</strong>
-            {phase.message && phase.message !== phaseTitle(phase) ? (
-              <span className="ajm-phase-card__message">{phase.message}</span>
+            {phaseMessage(phase) ? (
+              <span className="ajm-phase-card__message">{phaseMessage(phase)}</span>
             ) : null}
           </div>
           <span className={`ajm-phase-card__status ajm-phase-card__status--${PHASE_TONE[phase.status]}`}>
@@ -681,7 +708,6 @@ function JobMetadata({
             >
               Last successful run on this topic
             </button>
-            <p className="ajm-muted">Within the retained history window.</p>
           </div>
         </>
       ) : null}

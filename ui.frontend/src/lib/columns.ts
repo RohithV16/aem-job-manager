@@ -30,7 +30,7 @@ export interface ColumnDef {
    * The fixed columns carry a `minmax(min, nominal)` pair rather than one pixel figure. At a
    * desktop width the grid gives them the nominal track; on a 1280 laptop, where the eight
    * default columns would otherwise overflow the table box, they compress toward the measured minimum
-   * that still holds their content (a `Status` pill, `failed at 1/4 · Replication`, three 30 px
+   * that still holds their content (a `Status` pill, `failed at 1/4 · Schema validation`, three 30 px
    * action buttons). The card layout takes over below that, in `styles.css`.
    */
   width: string;
@@ -63,10 +63,10 @@ export const COLUMNS: readonly ColumnDef[] = [
   { id: 'queue', label: 'Queue', width: 'minmax(78px, 110px)' },
   { id: 'duration', label: 'Duration', width: 'minmax(72px, 88px)', sort: { key: 'duration', order: 'desc' } },
   { id: 'retries', label: 'Retries', width: '84px', optional: true },
-  // A terminal row prints `failed at 1/4 · Replication` where it used to print a bar, so the
-  // track has to hold a phrase rather than two digits and a percentage. The phrase measures 140 px;
-  // 148 px keeps it whole when the grid compresses.
-  { id: 'progress', label: 'Progress', width: 'minmax(148px, 164px)' },
+  // A terminal row prints `failed at 1/4 · Schema validation` where it used to print a bar, so the
+  // track has to hold a phrase rather than two digits and a percentage. The phrase measures 158 px;
+  // 176 px keeps it whole when the grid compresses.
+  { id: 'progress', label: 'Progress', width: 'minmax(176px, 192px)' },
   // Three 30 px icon buttons plus their 1 px gaps need 92 px; the old 52 px track clipped the
   // third control into a horizontal scroll on every row. 96 px is the compressed minimum; the
   // nominal 104 px leaves the sticky cell breathing on a wide desktop.

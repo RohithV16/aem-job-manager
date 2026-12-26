@@ -423,19 +423,16 @@ describe('the confirm dialog’s copy for each action', () => {
   });
 });
 
-describe('views, triage and the KPI strip wiring', () => {
-  it('uses the chip row as the single status filter and the strip as read-only context', async () => {
+describe('views, triage and the state counts', () => {
+  it('uses the chip row as the single status filter with facet counts', async () => {
     jobsMock.mockResolvedValue(listResponse({
       stateCounts: { total: 5, active: 1, queued: 0, succeeded: 2, failed: 1, stopped: 1 },
     }));
     renderPage({ initialFilters: { ...defaultFilters, range: 'all' } });
     await ready();
 
-    const strip = screen.getByRole('region', { name: 'Job summary' });
-    expect(within(strip).queryAllByRole('button')).toHaveLength(0);
-    expect(within(strip).getByRole('group', { name: '1 Failed in this window' })).toBeInTheDocument();
-
-    const chip = () => screen.getByRole('button', { name: 'Failed' });
+    const chip = () => screen.getByRole('button', { name: /^Failed\b/ });
+    expect(chip()).toHaveAccessibleName('Failed 1, in this window');
     expect(chip()).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(chip());
     expect(filters().states).toContain('FAILED');
@@ -443,7 +440,6 @@ describe('views, triage and the KPI strip wiring', () => {
     fireEvent.click(chip());
     expect(filters().states).not.toContain('FAILED');
 
-    // No metric-shaped reset: the strip has no Total cell at all.
     expect(screen.queryByTitle(/Total/)).toBeNull();
 
     fireEvent.click(chip());

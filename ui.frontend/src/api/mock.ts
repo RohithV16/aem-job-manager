@@ -149,9 +149,9 @@ function makeJob(index: number, state: JobState, topic: string, label: string): 
     blockedReasons,
     phases: [
       { number: 1, message: 'Phase 1: Payload received', detail: 'Payload received', status: 'COMPLETED' },
-      { number: 2, message: 'Phase 2: Schema validation', detail: 'Schema validation', status: step >= 2 ? 'COMPLETED' : active ? 'IN_PROGRESS' : 'PENDING' },
+      { number: 2, message: 'Phase 2: Schema validation', detail: 'Schema validation', status: step >= 2 ? 'COMPLETED' : state === 'FAILED' ? 'FAILED' : active ? 'IN_PROGRESS' : 'PENDING' },
       { number: 3, message: 'Phase 3: Records applied', detail: 'Records applied', status: step >= 3 ? 'COMPLETED' : 'PENDING' },
-      { number: 4, message: 'Phase 4: Replication', detail: 'Replication', status: step >= 4 ? 'COMPLETED' : state === 'FAILED' ? 'FAILED' : 'PENDING' },
+      { number: 4, message: 'Phase 4: Replication', detail: 'Replication', status: step >= 4 ? 'COMPLETED' : 'PENDING' },
     ],
     progressLog: [
       `[${new Date(started ?? created).toISOString()}] Phase 1: Payload received`,
@@ -180,7 +180,12 @@ const jobs: Job[] = [
   makeJob(9, 'SUCCEEDED', topics[1].topic, topics[1].label),
   makeJob(10, 'SUCCEEDED', topics[2].topic, topics[2].label),
   makeJob(11, 'FAILED', topics[3].topic, topics[3].label),
+  // Two built-in platform jobs keep the Platform jobs scope populated in demo media and E2E.
+  makeJob(12, 'SUCCEEDED', topics[4].topic, topics[4].label),
+  makeJob(13, 'SUCCEEDED', topics[4].topic, topics[4].label),
 ];
+/** Jobs removed through `mockAction` leave every subsequent list/detail/template read. */
+const removedJobIds = new Set<string>();
 
 export async function mockMeta(): Promise<Meta> {
   const capabilities = variantCapabilities();
@@ -321,7 +326,8 @@ function applyVariantPolicy(job: Job): Job {
 }
 
 export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
-  const filtered = sortJobs(jobs.filter((job) => inWindow(job, params)), params);
+  const listed = jobs.filter((job) => !removedJobIds.has(job.id));
+  const filtered = sortJobs(listed.filter((job) => inWindow(job, params)), params);
   const limit = params.limit ?? 100;
   // The mock honours the cursor as a plain offset token, so infinite scrolling can be exercised
   // without a server. The real API's token is opaque; the client only round-trips it.
@@ -330,9 +336,9 @@ export async function mockJobs(params: JobQueryParams): Promise<ListResponse> {
   const page = filtered.slice(cursor, cursor + limit);
   const hasMore = cursor + page.length < filtered.length;
   const summary = countsOf(filtered);
-  // The server sends the window's facet counts *before* the state filter; the strip prints these,
-  // so the mock has to produce them too or the strip hides in every mock-mode session.
-  const stateCounts = countsOf(jobs.filter((job) => inWindow(job, { ...params, states: undefined })));
+  // The server sends the window's facet counts *before* the state filter; the Status chips display
+  // these, so the mock has to produce them too or the counts disappear in every mock-mode session.
+  const stateCounts = countsOf(listed.filter((job) => inWindow(job, { ...params, states: undefined })));
   return {
     jobs: page.map(applyVariantPolicy),
     summary,
@@ -375,7 +381,7 @@ export async function mockDetail(id: string): Promise<Job> {
     };
   }
   const job = jobs.find((candidate) => candidate.id === id);
-  if (!job) {
+  if (!job || removedJobIds.has(id)) {
     // Coded like the server's 404 JSON so the client can surface ApiError(404, NOT_FOUND).
     throw Object.assign(new Error('Job not found'), { status: 404, code: 'NOT_FOUND' });
   }
@@ -403,7 +409,7 @@ function templateForJob(job: Job) {
 }
 
 export async function mockTriggerTemplate(jobId: string) {
-  const job = jobs.find((candidate) => candidate.id === jobId)
+  const job = jobs.find((candidate) => candidate.id === jobId && !removedJobIds.has(candidate.id))
     ?? (jobId === 'mock-triggered-job' ? await mockDetail(jobId) : undefined);
   if (!job) {
     throw Object.assign(new Error('No such job in mock mode.'), { code: 'NOT_FOUND', status: 404 });
@@ -412,7 +418,9 @@ export async function mockTriggerTemplate(jobId: string) {
 }
 
 export async function mockTriggerTemplateByTopic(topic: string) {
-  const job = [...jobs].reverse().find((candidate) => candidate.topic === topic && candidate.state === 'SUCCEEDED');
+  const job = [...jobs].reverse()
+    .find((candidate) => candidate.topic === topic && candidate.state === 'SUCCEEDED'
+      && !removedJobIds.has(candidate.id));
   if (!job) {
     throw Object.assign(new Error('No successful job in mock mode.'), { code: 'NO_SUCCESSFUL_JOB', status: 404 });
   }
@@ -497,6 +505,7 @@ export async function mockAudit(params: AuditParams): Promise<AuditPage> {
 }
 
 export async function mockAction(action: string, jobIds: string[], reason: string): Promise<ActionResponse> {
+  if (action === 'REMOVE') jobIds.forEach((jobId) => removedJobIds.add(jobId));
   const results = jobIds.map((jobId) => {
     return {
       jobId,

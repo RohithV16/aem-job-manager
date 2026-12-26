@@ -13,6 +13,21 @@ phase card. Both directions of that rule live in one class — `PhaseLog` in the
 `io.github.rohithv16.aem.jobmanager.api` package — so a producing bundle writes lines with the same
 implementation the console parses them with.
 
+```mermaid
+flowchart LR
+    A["JobExecutor<br/>initProgress · incrementProgressCount"] --> B["Progress bar and step count"]
+    A --> C["context.log(PhaseLog.line(n, text))"]
+    C --> D["progressLog[] on the job"]
+    D --> E["PhaseLog.parse<br/>JobMapper.phases"]
+    E --> F["Phases cards<br/>COMPLETED · IN_PROGRESS · PENDING · FAILED"]
+    G["context.result().message(text)"] --> H["Result block"]
+```
+
+<figure class="ajm-shot">
+  <img src="../website-assets/console/console-job-popup.webp" alt="Failed job detail popup on the Phases tab: four numbered phase cards with Completed, Pending and Failed statuses, a 25% progress bar, and Logs and Properties tabs." width="1440" height="900" loading="lazy" decoding="async" />
+  <figcaption><b>Phase cards in the console.</b> The same job detail renders the parsed phase cards beside progress, Metadata and the Result message; the raw lines stay available on the Logs tab.</figcaption>
+</figure>
+
 | Concern | Where |
 | --- | --- |
 | Write a conforming line | `PhaseLog.line(int number, String text)` |

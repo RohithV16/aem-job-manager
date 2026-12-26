@@ -237,8 +237,8 @@ export interface ListResponse {
   jobs: Job[];
   summary: Summary;
   /**
-   * Counts per state over the same window before the state filter, so a KPI chip can say how many
-   * jobs selecting it would show. `summary` counts only the rows this response returned.
+   * Counts per state over the same window before the state filter, so each status chip can say
+   * how many jobs selecting it would show. `summary` counts only the rows this response returned.
    */
   stateCounts?: Summary;
   topicGroups: Record<string, Record<string, string>>;

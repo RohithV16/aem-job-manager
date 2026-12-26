@@ -376,7 +376,7 @@ export function TriggerJobPage({
       <div className="ajm-page-heading">
         <div>
           <h1 id="ajm-trigger-title">Trigger job</h1>
-          <p>Create one job now on a catalog topic, with parameters you supply.</p>
+          <p>Run a catalog topic with optional parameters.</p>
         </div>
       </div>
 
@@ -446,8 +446,7 @@ export function TriggerJobPage({
             <div className="ajm-trigger__template">
               <h3>Start from an existing job</h3>
               <p className="ajm-muted">
-                Loading a job prefills its parameters as a template. Values hidden by redaction stay
-                server-side unless you replace or remove them.
+                Loads its saved parameters. Redacted values stay hidden unless you replace them.
               </p>
               <div className="ajm-trigger__template-load">
                 <label className="ajm-field ajm-field--inline">
@@ -475,8 +474,7 @@ export function TriggerJobPage({
               </div>
               {templateOmitted ? (
                 <output className="ajm-muted ajm-trigger__template-omitted">
-                  Some template parameters were omitted from the display by the size cap and will be
-                  carried over unchanged; they cannot be edited or removed here.
+                  Some large parameters are hidden but will still be used unchanged.
                 </output>
               ) : null}
             </div>
@@ -485,7 +483,7 @@ export function TriggerJobPage({
           <section className="ajm-card" aria-label="Parameters" aria-busy={templateBusy}>
             <h2>Parameters</h2>
             {rows.length === 0 ? (
-              <p className="ajm-muted">No parameters yet. Add a name and value, or load a template above.</p>
+              <p className="ajm-muted">No parameters yet.</p>
             ) : (
               <div className="ajm-trigger__rows">
                 {rows.map((row) => {
@@ -649,7 +647,7 @@ export function TriggerJobPage({
                   onBlur={() => setReasonTouched(true)}
                 />
                 <small id="ajm-trigger-reason-hint" className="ajm-muted">
-                  At least {meta.limits.minReasonLength} characters. Recorded in the audit trail.
+                  Minimum {meta.limits.minReasonLength} characters.
                 </small>
               </div>
             ) : (
@@ -671,9 +669,7 @@ export function TriggerJobPage({
                 />
               </div>
             )}
-            <p className="ajm-muted">
-              Parameters are stored on the job itself — don&apos;t paste secrets here.
-            </p>
+            <p className="ajm-muted">Do not include secrets in parameters.</p>
             {submitError ? (
               <div className="ajm-inline-error" role="alert">{submitError}</div>
             ) : null}

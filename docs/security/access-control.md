@@ -59,6 +59,11 @@ endpoint and the explainer reach the same verdict. See
 [Topic-scoped permissions](./topic-scoped-permissions.md) and
 [Break-glass elevation](./break-glass-elevation.md) for those two mechanisms.
 
+<figure class="ajm-shot">
+  <img src="../website-assets/console/console-readonly.webp" alt="Jobs view for a read-only viewer: the role chip reads Viewer, write actions and the Audit and Admin tabs are absent, and the header and filter bar say writes are off (read-only mode)." width="1440" height="900" loading="lazy" decoding="async" />
+  <figcaption><b>What a Viewer sees.</b> Capabilities are enforced in the API and reflected in the UI: no write controls and no Audit or Admin tab, while jobs, filters and details remain readable.</figcaption>
+</figure>
+
 ## Groups come from your configuration
 
 The add-on ships **no console groups or user-facing principals**. There is no

@@ -67,7 +67,9 @@ safety in [configuration](./getting-started/configuration.md).
   uses the supported `api` package (`PhaseLog`, `ApiResources`). See
   [install.md](./getting-started/install.md#embed-in-your-aem-project) for embedding the `all`
   package in a project. Browse the artifacts on
-  [Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager).
+  [Maven Central](https://central.sonatype.com/namespace/io.github.rohithv16) (all modules),
+  [repo1.maven.org](https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager.all/), or the
+  [Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager) mirror.
 
 ## Contributing
 
@@ -107,6 +109,9 @@ the doc (or the code) in the same change.
 record; [`release-drills/`](./release-drills/) holds dated rollback-drill transcripts.
 
 **Assets and machine-readable output.** Brand assets live in
-[`website-assets/brand/`](./website-assets/brand/) (console screenshots/demos live in
-`website-assets/console/`). The published docs site also generates `/llms.txt`, `/llms-full.txt` and
-per-page Markdown links (under `/raw/docs/`).
+[`website-assets/brand/`](./website-assets/brand/) (see its
+[README](./website-assets/brand/README.md)); console screenshots and videos live in
+[`website-assets/console/`](./website-assets/console/) (see its
+[README](./website-assets/console/README.md) for the media inventory and capture style). The
+published docs site also generates `/llms.txt`, `/llms-full.txt` and per-page Markdown links (under
+`/raw/docs/`).

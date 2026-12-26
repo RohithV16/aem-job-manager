@@ -76,6 +76,13 @@ describe('shortcut guards', () => {
     expect(isCommandKey({ metaKey: false, ctrlKey: false })).toBe(false);
   });
 
+  it('treats portalled console overlays as part of the console', () => {
+    document.body.innerHTML = '<div class="ajm-portal"><button id="portal-button">x</button></div>'
+      + '<div id="outside"></div>';
+    expect(shellOwnsEvent(document.getElementById('portal-button'))).toBe(true);
+    expect(shellOwnsEvent(document.getElementById('outside'))).toBe(false);
+  });
+
   it('treats the document body as the console, but not a widget outside it', () => {
     // Nothing focused: the shortcut must still work, and `body` is the target.
     expect(shellOwnsEvent(document.body)).toBe(true);

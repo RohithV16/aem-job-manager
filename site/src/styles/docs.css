@@ -871,6 +871,11 @@ mobile-starlight-toc nav {
   padding: 0;
 }
 
+.ajm-shot--phone img {
+  max-width: 390px;
+  margin-inline: auto;
+}
+
 .ajm-shot figcaption {
   margin-top: 0.5rem;
   color: var(--ajm-muted);

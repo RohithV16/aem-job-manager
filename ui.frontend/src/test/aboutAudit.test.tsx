@@ -453,7 +453,7 @@ describe('About: a probe that could not decide', () => {
 
     expect(await screen.findByText(/Placeholder was not substituted/)).toBeInTheDocument();
     expect(screen.queryByText(/\$\{env:AJM_ENV\}/)).toBeNull();
-    expect(screen.getAllByText(/environment unresolved/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/environment unresolved/i).length).toBeGreaterThan(0);
     expect(screen.getByText('unresolved')).toBeInTheDocument();
   });
 
@@ -685,7 +685,7 @@ describe('Audit: actionable rows and presets', () => {
       await waitFor(() => expect(latest()).toMatchObject({
         from: '2026-12-16', to: '2026-12-22',
       }));
-      expect(screen.getByText(/Dates filter UTC calendar days/)).toBeInTheDocument();
+      expect(screen.getByText(/Dates use UTC/)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
       if (previousTz === undefined) delete process.env.TZ;

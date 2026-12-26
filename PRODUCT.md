@@ -86,7 +86,7 @@ Constraints:
 - `docs/contributing/extending.md` and its recipe/reference pages, `testing.md`, `release.md`, `release-reference.md`, `roadmap.md` — extension recipes, shared guardrails, test layers, release runbook and reference, backlog.
 - `docs/dispatcher/README.md` and `docs/dispatcher/ajm_filters.any` — dispatcher deny fragment and verification.
 - `docs/diagrams/01-*.png` through `05-*.png` plus editable drawio/SVG.
-- `docs/website-assets/brand/` (`icon.svg`, `banner.svg`, `banner@2x.png`, `JOB-Manager-DashBoard.png`, `icons.html`), `docs/website-assets/` (`job-detail.png`, `job-detail-900.png`), and `docs/website-assets/console/` (WebP/MP4 console media).
+- `docs/website-assets/brand/` (`icon.svg`, `banner.svg`, `banner@2x.png`, `JOB-Manager-DashBoard.png`, `icons.html`) and `docs/website-assets/console/` (WebP screenshots/posters and full-bleed MP4 walkthroughs; see its README).
 - `docs/website-assets/` is the single canonical brand and screenshot source consumed by the site importer.
 
 No customer logos, quotes, benchmarks, case studies, pricing, or third-party adoption evidence exist in the repository. Do not fabricate them.

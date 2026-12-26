@@ -18,7 +18,12 @@ const githubUrl = 'https://github.com/RohithV16/aem-job-manager';
 const releasesUrl = `${githubUrl}/releases`;
 const docsRepoUrl = `${githubUrl}/tree/main/docs`;
 const mavenUrl = 'https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all';
+const mavenCoreUrl = 'https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.core';
+const mavenNamespaceUrl = 'https://central.sonatype.com/namespace/io.github.rohithv16';
+const repo1MavenUrl = 'https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager.all/';
 const mvnRepositoryUrl = 'https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager.all';
+const sonarCloudUrl = 'https://sonarcloud.io/project/overview?id=RohithV16_aem-job-manager';
+const scorecardUrl = 'https://scorecard.dev/viewer/?uri=github.com/RohithV16/aem-job-manager';
 const quickInstall = 'curl -sSL https://raw.githubusercontent.com/rohithv16/aem-job-manager/main/scripts/install-job-manager-package.sh | bash';
 const mavenDependency = `<dependency>
   <groupId>io.github.rohithv16</groupId>
@@ -49,33 +54,33 @@ const heroFeatures = [
 const tourCards = [
   {
     image: docAsset('console/console-jobs.webp'),
-    alt: 'AEM Job Manager Jobs view with queue totals, scope and topic filters, state pills and keyset paging',
+    alt: 'AEM Job Manager Jobs view with counts on the Status filter chips, scope and topic filters, and the job table',
     title: 'Jobs and filters',
-    blurb: 'Queue totals, scope and topic filters, state pills and keyset paging.',
+    blurb: 'Window counts on the status chips, scope/topic/search filters and keyset paging.',
     link: href('docs/getting-started/console/#jobs-view'),
     linkLabel: 'Jobs view',
   },
   {
     image: docAsset('console/console-job-popup.webp'),
-    alt: 'Job detail popup showing raw Sling state, PhaseLog progress cards, properties and requeue lineage',
+    alt: 'Failed job detail popup showing Retry, Requeue and Remove actions, PhaseLog cards, progress and metadata',
     title: 'Job details and progress',
-    blurb: 'Raw Sling state, PhaseLog progress, properties and requeue lineage.',
+    blurb: 'Raw Sling state, PhaseLog progress, properties, logs and lineage.',
     link: href('docs/getting-started/console/#job-popup-and-full-page'),
     linkLabel: 'Job details',
   },
   {
     image: docAsset('console/console-trigger.webp'),
-    alt: 'Trigger job form with a catalog topic, typed parameter rows and a trigger reason',
+    alt: 'Trigger job form with a catalog topic, a typed parameter row and a trigger reason',
     title: 'Trigger and retrigger',
     blurb: 'Create a job from a catalog topic or replay a previous job with its parameters.',
     link: href('docs/getting-started/console/#trigger-a-job-and-retrigger-with-the-same-parameters'),
     linkLabel: 'Triggering',
   },
   {
-    image: docAsset('console/console-audit-about-admin-poster.webp'),
-    alt: 'About view showing Your access, Readiness doctor, Console health, queue wait SLO and the start of Diagnostics',
+    image: docAsset('console/console-about-diagnostics.webp'),
+    alt: 'About view showing the expanded redacted Diagnostics report, Query limits, Edge protection and API surface',
     title: 'Audit, health and diagnostics',
-    blurb: 'Readiness doctor, service-user probes, audit write health and effective settings.',
+    blurb: 'Readiness doctor, queue wait SLO, service-user probes, audit health and effective settings.',
     link: href('docs/operations/operations/#diagnostics'),
     linkLabel: 'Diagnostics',
   },
@@ -191,7 +196,7 @@ const tourCards = [
                 <Icon name="copy" size={14} /><span data-copy-label>Copy</span>
               </button>
             </div>
-            <p class="hero-code-note mono">Resolves the latest tagged GitHub Release; pin with <code>-v 1.1.3</code>.</p>
+            <p class="hero-code-note mono">Resolves the latest tagged GitHub Release; pin with <code>-v 1.1.5</code>.</p>
             <div class="hero-proof">
               {heroFeatures.map((item) => (
                 <div class="hero-proof-item">
@@ -212,12 +217,12 @@ const tourCards = [
               playsinline
               preload="metadata"
               poster={docAsset('console/console-tour-poster.webp')}
-              aria-label="Chaptered console tour: find and filter jobs, inspect and share a job, enable writes and preferences, trigger a job, retrigger with the same params, stop and requeue safely, Parked failures and redrive, and Audit, About and Admin"
+              aria-label="Chaptered console tour: open Job Manager from AEM Tools General, find and filter jobs, inspect and share a job, enable writes and preferences, trigger a job, retrigger with the same params, stop and requeue safely, Parked failures and redrive, and Audit, About and Admin"
             >
               <source src={docAsset('console/console-tour.mp4')} type="video/mp4" />
               <a href={docAsset('console/console-tour.mp4')}>Watch the AEM Job Manager console tour (MP4)</a>
             </video>
-            <figcaption class="evidence-note mono">Chaptered console tour · Jobs, writes, trigger, Parked and Audit</figcaption>
+            <figcaption class="evidence-note mono">Chaptered console tour · AEM Tools, Jobs, writes, trigger, Parked and Audit</figcaption>
           </figure>
           <div class="hero-seal mono" aria-hidden="true">Read-only by default</div>
         </section>
@@ -250,7 +255,7 @@ const tourCards = [
           <div class="proof-grid embed-grid">
             <article class="proof-figure">
               <div class="proof-frame">
-                <div class="proof-frame-bar mono"><b>Option 1 — Cloud Manager dependency</b><span>Maven Central · 1.1.1</span></div>
+                <div class="proof-frame-bar mono"><b>Option 1 — Cloud Manager dependency</b><span>Maven Central · 1.1.5</span></div>
                 <div class="install-card-code">
                   <span class="mono install-prompt" aria-hidden="true">›</span>
                   <code>{mavenDependency}</code>
@@ -259,7 +264,7 @@ const tourCards = [
                   </button>
                 </div>
               </div>
-              <figcaption>Embed the installable <code>all</code> zip in your project's <code>all</code> module (dependency plus FileVault <code>&lt;embedded&gt;</code>; see the <a href={installUrl}>install guide</a>). This pins the latest Maven Central release (1.1.1); Maven Central can lag <a href={releasesUrl} target="_blank" rel="noopener">GitHub Releases</a>, where the latest release is 1.1.3.</figcaption>
+              <figcaption>Embed the installable <code>all</code> zip in your project's <code>all</code> module (dependency plus FileVault <code>&lt;embedded&gt;</code>; see the <a href={installUrl}>install guide</a>). This pins the latest Maven Central release (1.1.5); Maven Central can lag <a href={releasesUrl} target="_blank" rel="noopener">GitHub Releases</a>, so check Releases for a newer tag.</figcaption>
             </article>
             <article class="proof-figure">
               <div class="proof-frame">
@@ -276,6 +281,23 @@ const tourCards = [
             </article>
           </div>
           <p class="section-side-note">Option 3 — download the <code>all</code> zip from <a href={releasesUrl} target="_blank" rel="noopener">GitHub Releases</a> and upload it in <strong>Tools → Deployment → Packages</strong>. See the <a href={installUrl}>full checklist</a> and the <a href={href('docs/getting-started/configuration/')}>configuration reference</a>.</p>
+          <div class="proof-grid embed-grid">
+            <figure class="proof-figure">
+              <div class="proof-frame">
+                <div class="proof-frame-bar mono"><b>AEM Tools navigation</b><span>Tools → General</span></div>
+                <img src={docAsset('console/console-aem-tools.webp')} alt="AEM global navigation open on Tools with General selected and the Job Manager tile highlighted, described as Monitor, operate and audit Sling jobs." width="1920" height="1320" loading="lazy" decoding="async" />
+              </div>
+              <figcaption>After install, open the AEM global navigation, choose <strong>Tools → General</strong>, and select the highlighted <strong>Job Manager</strong> tile.</figcaption>
+            </figure>
+            <div class="install-card">
+              <div class="install-card-head mono"><span>Where it lives</span><span>AEM author tools</span></div>
+              <p><strong>Open Tools → General → Job Manager.</strong> The installed nav entry lives at <code>/apps/cq/core/content/nav/tools/general/aem-job-manager</code> and opens <code>/apps/aem-job-manager/content/dashboard.html</code> inside AEM's author shell.</p>
+              <div class="install-card-links">
+                <a class="btn-text" href={installUrl}>Install and first-run checks <Icon name="arrowRight" size={16} /></a>
+                <a class="btn-text" href={href('docs/getting-started/console/#navigation-and-the-shell')}>Using the console <Icon name="arrowRight" size={16} /></a>
+              </div>
+            </div>
+          </div>
         </section>
 
         <section class="notifications-section" id="notifications" aria-labelledby="notifications-title">
@@ -398,6 +420,23 @@ const tourCards = [
             </a>
             <p>See every Sling job, know why it is stuck, and act on it.</p>
             <span class="footer-chip mono">SLING · OSGi · AEMaaCS</span>
+            <div class="footer-badges" role="group" aria-label="Project status badges">
+              <a href={releasesUrl} target="_blank" rel="noopener" aria-label="Latest release">
+                <img src="https://img.shields.io/github/v/release/RohithV16/aem-job-manager" alt="Latest release" loading="lazy" />
+              </a>
+              <a href={mavenUrl} target="_blank" rel="noopener" aria-label="Maven Central version">
+                <img src="https://img.shields.io/maven-central/v/io.github.rohithv16/aem-job-manager.all" alt="Maven Central version" loading="lazy" />
+              </a>
+              <a href={sonarCloudUrl} target="_blank" rel="noopener" aria-label="SonarCloud quality gate">
+                <img src="https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=alert_status" alt="SonarCloud quality gate" loading="lazy" />
+              </a>
+              <a href={sonarCloudUrl} target="_blank" rel="noopener" aria-label="SonarCloud coverage">
+                <img src="https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=coverage" alt="SonarCloud coverage" loading="lazy" />
+              </a>
+              <a href={scorecardUrl} target="_blank" rel="noopener" aria-label="OpenSSF Scorecard">
+                <img src="https://api.scorecard.dev/projects/github.com/RohithV16/aem-job-manager/badge" alt="OpenSSF Scorecard" loading="lazy" />
+              </a>
+            </div>
           </div>
           <div class="footer-col">
             <h3 class="mono">Documentation</h3>
@@ -413,8 +452,13 @@ const tourCards = [
             <a href={changelogUrl}>Changelog</a>
             <a href={githubUrl} target="_blank" rel="noopener">GitHub <Icon name="external" size={13} /></a>
             <a href={releasesUrl} target="_blank" rel="noopener">Releases <Icon name="external" size={13} /></a>
-            <a href={mavenUrl} target="_blank" rel="noopener">Maven Central <Icon name="external" size={13} /></a>
+            <a href={mavenUrl} target="_blank" rel="noopener">Maven Central (all) <Icon name="external" size={13} /></a>
+            <a href={mavenCoreUrl} target="_blank" rel="noopener">Maven Central (core) <Icon name="external" size={13} /></a>
+            <a href={mavenNamespaceUrl} target="_blank" rel="noopener">Maven Central (all artifacts) <Icon name="external" size={13} /></a>
+            <a href={repo1MavenUrl} target="_blank" rel="noopener">repo1.maven.org <Icon name="external" size={13} /></a>
             <a href={mvnRepositoryUrl} target="_blank" rel="noopener">mvnrepository.com mirror <Icon name="external" size={13} /></a>
+            <a href={sonarCloudUrl} target="_blank" rel="noopener">SonarCloud <Icon name="external" size={13} /></a>
+            <a href={scorecardUrl} target="_blank" rel="noopener">OpenSSF Scorecard <Icon name="external" size={13} /></a>
             <a href={href('llms.txt')}>llms.txt</a>
           </div>
           <div class="footer-col">

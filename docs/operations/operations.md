@@ -32,6 +32,11 @@ The add-on creates **no groups**. With all three group lists empty, only `admin`
 everyone else gets a `403` naming the three keys, and the readiness doctor FAILs with the same
 keys — that is the shipped default, not a defect.
 
+<figure class="ajm-shot">
+  <img src="../website-assets/console/console-about-diagnostics.webp" alt="About view with the expanded redacted Diagnostics report, Query limits, Edge protection and API surface panels; Copy JSON and Download JSON controls sit above the results." width="1440" height="900" loading="lazy" decoding="async" />
+  <figcaption><b>About diagnostics.</b> The expanded redacted report lists role resolution, audit writability, service users, audit probe, topic catalog and emitted config keys, with Copy JSON and Download JSON above it.</figcaption>
+</figure>
+
 If the console will not load, use the exporter fallback with an authenticated session:
 
 ```text

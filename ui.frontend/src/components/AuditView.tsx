@@ -133,13 +133,6 @@ export function AuditView({
       <div className="ajm-page-heading">
         <div>
           <h1>Audit trail</h1>
-          <p>
-            Writes, refusals, elevation, purge, redrive and scheduling are appended under
-            /var/aem-job-manager/audit. Retention is purged only by the nightly scheduled job.
-          </p>
-          <p className="ajm-audit-note" data-audit-note="">
-            Writes that pass the gateway and job-action refusals are recorded; pre-audit gateway refusals and successful reads are not.
-          </p>
         </div>
         <div className="ajm-page-heading__actions">
           <button type="button" className="ajm-button ajm-button--secondary" onClick={() => audit.refetch()} disabled={audit.isFetching}>
@@ -259,7 +252,7 @@ export function AuditView({
           </label>
         </div>
         <p className="ajm-hint ajm-audit-date-hint" id="ajm-audit-date-hint">
-          Dates filter UTC calendar days to match the audit buckets; timestamps below use your display time zone.
+          Dates use UTC; row times use your local time zone.
         </p>
       </section>
 
@@ -301,7 +294,7 @@ export function AuditView({
               : `${currentAuditPage * AUDIT_PAGE_SIZE + 1}–${currentAuditPage * AUDIT_PAGE_SIZE + visibleRecords.length} of ${audit.data.total} records`
             : 'Loading audit…'}
         </span>
-        {audit.data?.truncated ? <span className="ajm-muted">Increase the limit to see older records. The CSV export is not limited by this page size.</span> : null}
+        {audit.data?.truncated ? <span className="ajm-muted">Increase the limit to see older records.</span> : null}
         {auditPageCount > 1 ? (
           <div className="ajm-table-footer__actions">
             <button

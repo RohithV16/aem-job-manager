@@ -146,13 +146,15 @@ export function isCommandKey(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey'>):
 /**
  * Does this event belong to the console? True for anything inside `.ajm-shell`
  * **and** for the document body — a keyboard shortcut must work when nothing is
- * focused, which is exactly when body is the target.
+ * focused, which is exactly when body is the target. Portalled console overlays
+ * (the job popup, palette and dialogs) live in `.ajm-portal` on `body`, so their
+ * keys belong here too; modal predicates decide which shortcuts may pass.
  */
 export function shellOwnsEvent(target: EventTarget | null): boolean {
   if (!target || typeof (target as Element).closest !== 'function') return false;
   const element = target as Element;
   if (element === document.body || element === document.documentElement) return true;
-  return Boolean(element.closest('.ajm-shell'));
+  return Boolean(element.closest('.ajm-shell, .ajm-portal'));
 }
 
 export interface ShellShortcuts {

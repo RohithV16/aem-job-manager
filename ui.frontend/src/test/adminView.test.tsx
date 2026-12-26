@@ -74,14 +74,14 @@ describe('the Admin notifications card', () => {
     expect(card).toHaveTextContent('Slack');
     expect(card).toHaveTextContent('configured');
     expect(card).toHaveTextContent('Failure alerts');
-    expect(card).toHaveTextContent('on · 0 8 * * * (cron invalid)');
+    expect(card).toHaveTextContent('on (0 8 * * *, cron invalid)');
     expect(card).toHaveTextContent('4 / 1 / 2');
     expect(card).toHaveTextContent('3 / 0 / 0');
     expect(card).toHaveTextContent('7 of 30 · failures 12 · queued 0');
     expect(card).toHaveTextContent('SMTP 421 temporary failure');
     expect(within(card).getByText('Last error')).toBeInTheDocument();
     expect(within(card).getByText('Last error at')).toBeInTheDocument();
-    expect(card).toHaveTextContent(/Counts are per instance since it started/);
+    expect(card).toHaveTextContent(/Counts reset when the instance restarts/);
     expect(card.textContent).not.toContain('hooks.secret.invalid');
     expect(card.textContent).not.toContain('https://');
   });
@@ -97,6 +97,18 @@ describe('the Admin notifications card', () => {
     // No counters reported: none of the optional rows are invented.
     expect(card).not.toHaveTextContent('Posted / refused / failed');
     expect(within(card).queryByText('Last error')).toBeNull();
+  });
+
+  it('shows bare on when the success digest has no cron details', async () => {
+    renderAdmin(meta({
+      relay: {
+        enabled: true, slack: false, teams: false, email: false,
+        notifySuccesses: true,
+      },
+    }));
+    const card = await screen.findByRole('region', { name: 'Notifications' });
+    const term = within(card).getByText('Success digest');
+    expect(term.nextElementSibling).toHaveTextContent(/^on$/);
   });
 
   it('degrades honestly when the instance does not report relay status', async () => {
@@ -230,7 +242,7 @@ describe('Admin instance and access characterization', () => {
     expect(screen.getByText(/your grant is active until/)).toBeInTheDocument();
     expect(screen.getAllByText('on').length).toBeGreaterThan(0);
     expect(screen.getAllByText('off').length).toBeGreaterThan(0);
-    expect(screen.getByText('on · 0 8 * * * (cron invalid)')).toBeInTheDocument();
+    expect(screen.getByText('on (0 8 * * *, cron invalid)')).toBeInTheDocument();
     expect(await screen.findByText(/WARN/)).toBeInTheDocument();
     expect(screen.getByText(/2 failing/)).toBeInTheDocument();
     expect(screen.getByText(/1 warning/)).toBeInTheDocument();

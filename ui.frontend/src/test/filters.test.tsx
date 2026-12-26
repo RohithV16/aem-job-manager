@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import type { Capabilities, Topic } from '../api/types';
+import type { Capabilities, Summary, Topic } from '../api/types';
 import { FiltersBar } from '../components/Filters';
 import { defaultFilters, filtersToQuery, type Filters } from '../lib/urlState';
 
@@ -20,9 +20,11 @@ const topics: Topic[] = [
 function Harness({
   initial = defaultFilters,
   caps = capabilities,
+  counts,
 }: {
   initial?: Filters;
   caps?: Capabilities;
+  counts?: Summary;
 }) {
   const [filters, setFilters] = useState<Filters>(initial);
   return (
@@ -32,6 +34,7 @@ function Harness({
         onChange={setFilters}
         topics={topics}
         capabilities={caps}
+        counts={counts}
       />
       <output data-testid="state">{filtersToQuery(filters)}</output>
     </>
@@ -44,20 +47,20 @@ describe('the status chips', () => {
   it('reports which states are filtered through aria-pressed', () => {
     render(<Harness initial={{ ...defaultFilters, states: ['FAILED'] }} />);
     const group = screen.getByRole('group', { name: 'Status' });
-    expect(within(group).getByRole('button', { name: 'Failed' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(group).getByRole('button', { name: 'Active' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(group).getByRole('button', { name: /^Failed\b/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(group).getByRole('button', { name: /^Active\b/ })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('adds a state without disturbing the ones already chosen', () => {
     render(<Harness initial={{ ...defaultFilters, states: ['FAILED'] }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Stopped' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Stopped\b/ }));
     const query = new URLSearchParams(state());
     expect(query.getAll('state')).toEqual(['FAILED', 'STOPPED']);
   });
 
   it('removes only the chip that was clicked', () => {
     render(<Harness initial={{ ...defaultFilters, states: ['FAILED', 'ACTIVE', 'QUEUED'] }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Active' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Active\b/ }));
     const query = new URLSearchParams(state());
     expect(query.getAll('state')).toEqual(['FAILED', 'QUEUED']);
   });
@@ -81,6 +84,21 @@ describe('the status chips', () => {
     expect(new URLSearchParams(state()).getAll('raw')).toEqual([]);
     expect(screen.getByRole('button', { name: /All states/ })).toHaveAttribute('aria-pressed',
       'true');
+  });
+
+  it('shows each state count on its chip and describes it accessibly', () => {
+    render(
+      <Harness
+        counts={{ total: 9, active: 2, queued: 3, succeeded: 1, failed: 2, stopped: 1 }}
+      />,
+    );
+
+    const failed = screen.getByRole('button', { name: /^Failed\b/ });
+    expect(failed).toHaveTextContent('2');
+    expect(failed).toHaveAccessibleName('Failed 2, in this window');
+    const succeeded = screen.getByRole('button', { name: /^Succeeded\b/ });
+    expect(succeeded).toHaveTextContent('1');
+    expect(succeeded).toHaveAccessibleName('Succeeded 1, in this window');
   });
 
   it('marks the row as the status control with a visible legend, not an aria-only name', () => {
@@ -138,7 +156,7 @@ describe('the status chips', () => {
     expect(within(family).getAllByRole('button').map((chip) => chip.getAttribute('aria-label')))
       .toEqual(['Filter by the raw Sling state Given up', 'Filter by the raw Sling state Dropped']);
     // The buckets themselves are not inside the family.
-    expect(within(family).queryByRole('button', { name: 'Failed' })).toBeNull();
+    expect(within(family).queryByRole('button', { name: /^Failed\b/ })).toBeNull();
   });
 
   it('does not render the raw-state hint text', () => {
@@ -157,8 +175,8 @@ describe('the status chips', () => {
 describe('the filter summary', () => {
   it('counts the states being filtered, in the singular when there is one', () => {
     render(<Harness initial={{ ...defaultFilters, states: ['FAILED'] }} />);
-    // The matching total is printed by the KPI strip and the table footer; the bar only adds what
-    // neither of them shows.
+    // The matching total is printed by the list heading and the table footer; the bar only adds
+    // what neither of them shows.
     expect(screen.getByText(/state filter/)).toHaveTextContent('1 state filter applied');
     expect(screen.queryByText(/Showing/)).toBeNull();
   });

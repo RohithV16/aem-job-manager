@@ -728,7 +728,7 @@ public class DiagnosticsModel {
         hints.add("A list request scans at most " + settings.maxQueryLimit()
                 + " jobs per topic and query type; it is not a repository full-text search.");
         hints.add("Each additional selected topic multiplies that scan. A state filter narrows the "
-                + "scan to the matching query types and adds a bounded facet pass for the KPI chips; "
+                + "scan to the matching query types and adds a bounded facet pass for the Status chips; "
                 + "the filter itself is applied in memory.");
         hints.add("Exports are capped at " + settings.maxExportRows() + " rows; a truncated export "
                 + "says so in its headers.");

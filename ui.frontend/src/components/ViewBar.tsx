@@ -348,9 +348,7 @@ export function ViewBar({
         ) : null}
         {sharedViews.length > 0 ? (
           <div className="ajm-views__group">
-            {/* Lowercase in the DOM, capitalized by the label style; section grouping replaces the
-                repeated "shared" word that used to sit beside every saved view. */}
-            <h3 className="ajm-views__group-title">shared</h3>
+            <h3 className="ajm-views__group-title">Shared</h3>
             <ul className="ajm-views__list" aria-label="Shared views">
               {sharedViews.map(renderView)}
             </ul>

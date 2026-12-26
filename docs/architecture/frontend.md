@@ -191,14 +191,11 @@ CSS-in-JS or utility framework.
 
 The status filter is one control surface over two fields: `filters.states` (normalized buckets) and
 `filters.rawStates` (raw Sling states, for the `Given up`/`Dropped` chips), both through
-`lib/filters.ts` (`toggleState`). The five KPI count cells are read-only context (a
-`role="group"` per count, no `aria-pressed` toggle) and count the window *before* the state filter
-(`stateCounts`), so selecting Failed keeps the other four numbers steady. The strip remains mounted
-with zero counts when a filter matches nothing, keeping its height stable. When a count moves,
-`KpiStrip` marks the cell `data-changed="true"` for 240 ms in the facet's state color, unless
-`summary.total` changed (the window changed, so the whole strip stays quiet). The first render never
-marks; the tint survives reduced motion as a flat color. The mock computes `stateCounts` the same
-way the server does.
+`lib/filters.ts` (`toggleState`). Each state chip also carries its window facet count from
+`stateCounts` (pre-filter counts, so selecting Failed keeps the other four numbers steady) and
+describes it to assistive tech. When `stateCounts` is absent, the chip still filters but shows no
+number; when a filter matches nothing, zero counts remain visible. The mock computes `stateCounts`
+the same way the server does.
 
 **Responsive layout:** the console targets desktop (≥ 1280) first, then tablets (768–1199); below
 900 px the rail auto-collapses, and the 720 px phone breakpoint keeps the same layouts in a narrower
@@ -209,9 +206,10 @@ columns move buttons.
 
 - **Jobs table:** most fixed tracks in `lib/columns.ts` are `minmax(min, nominal)` pairs (the
   `sling` track is 104 px and `retries` 84 px), so a 1280 laptop compresses the eight default columns
-  to their content minima (1004 px total) without horizontal scrolling or clipping Progress under
-  Actions. Below 1020 px of table the row becomes
-  a measured flex card (`@container (max-width: 1020px)`): job title/id + actions, then the topic
+  to their content minima (1032 px total; 1014 px with tightened gutters in the narrow desktop band)
+  without horizontal scrolling or clipping Progress under Actions, including under classic
+  non-overlay scrollbars. At 1032 px of table and below the row becomes a measured flex card
+  (`@container (max-width: 1032px)`): job title/id + actions, then the topic
   path, then status/queue/age/retries/progress; secondary columns are hidden and cell `aria-label`s
   keep the grid semantics. The virtualizer re-reads mounted rows after `measure()` on density,
   column or container changes — calling `measure()` alone reset rows to the 56 px estimate and
@@ -408,7 +406,7 @@ existing jobs).
   stops `mousedown`). Non-sortable columns stay inert.
 - **Triage views.** Team views apply for all roles from the topbar Views dropdown; administrators
   with effective writes can create, edit and remove saved views from both the dropdown and Admin.
-  Status filters live in the filter bar's chip row; the KPI strip is read-only context.
+  Status filters live in the filter bar's chip row, with the window's facet counts on each chip.
 - **Jobs CSV.** Export CSV in the jobs list header calls `…/api/list.csv` with the same filter
   query and is disabled when there are zero rows; over `limits.maxExportRows` it confirms with the
   cap and the available count before downloading the server-truncated file. Both paths fetch through
@@ -419,8 +417,7 @@ existing jobs).
   human labels and tone classes from `lib/auditVocabulary.ts` (`List jobs`, `Stop requested`,
   `Cancelled (other)`, `Vanished`, `Expired`, `Elevation`, ...) instead of raw API enums; the
   responsive filter grid keeps Limit with the other fields, the footer is a live status, and a
-  date hint explains that dates filter UTC calendar days (matching the audit day buckets) while
-  timestamps render in the display time zone.
+  date hint says dates use UTC while row times use the local display time zone.
 - **Notifications.** the Admin Notifications card renders `meta.relay` (channels configured,
   switches, cron validity, per-instance counters and last outcome; optional when not reported →
   "not reported"); no URLs or recipients are ever shown.

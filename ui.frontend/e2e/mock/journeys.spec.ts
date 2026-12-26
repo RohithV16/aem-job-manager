@@ -62,7 +62,7 @@ test.describe('mock role variants', () => {
     await expect(page.locator('.ajm-toast')).toContainText('Writes enabled');
     await expect(page.getByRole('button', { name: 'Disable', exact: true })).toBeVisible();
 
-    await page.locator('.ajm-chipset').getByRole('button', { name: 'Queued', exact: true }).click();
+    await page.locator('.ajm-chipset').getByRole('button', { name: /^Queued\b/ }).click();
     await expect(page.locator('#ajm-jobs-table [data-action="STOP"]').first()).toBeVisible();
 
     await page.getByRole('button', { name: 'Disable', exact: true }).click();
@@ -111,7 +111,7 @@ test.describe('mock trigger templates', () => {
 test.describe('mock remaining edges', () => {
   test('an open confirm dialog passes axe (portalled overlay scan)', async ({ page }) => {
     await openMockConsole(page);
-    await page.locator('.ajm-chipset').getByRole('button', { name: 'Queued', exact: true }).click();
+    await page.locator('.ajm-chipset').getByRole('button', { name: /^Queued\b/ }).click();
     const row = page.locator('#ajm-jobs-table [role="row"][data-job-id][data-state="QUEUED"]').first();
     await row.locator('[data-action="STOP"]').click();
     await expect(page.getByRole('dialog').last()).toBeVisible();
