@@ -8,6 +8,7 @@
 - **Parked failure reads are no longer audited** — listing Parked failures or reading a stored record no longer writes `QUARANTINE_READ` audit rows or fails when the audit store is unavailable; the `Read parked failures` action was removed from the Audit vocabulary, filters, and docs.
 - **Local Sonar and site validation are reliable** — `scripts/sonar-local.sh` now authenticates Sonar API calls with an empty netrc password, waits for the current compute-engine task instead of reading stale metrics, surfaces scanner exit failures, and excludes local Codegraph/Playwright artifacts; site scripts avoid flagged regex/control-character issues, JobTable column headers are focusable, and frontend coverage stays above the line floor.
 - **PR readiness workflow command** — added `/raise-pr` in `.opencode/commands/raise-pr.md` and documented it in `AGENTS.md` for tests, docs/changelog, local deploy/browser checks, local Sonar, repeat subagent review, PR creation, and CI/Sonar watch.
+- **Topic picker “All topics” row fixed** — the “All topics” option now keeps a 14 px checkbox beside a stretched label instead of stretching the checkbox across the row; topic options share the same labelled layout.
 
 ## 1.1.4 — 2026-12-25
 ### 2026-12-25

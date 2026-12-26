@@ -53,6 +53,12 @@ describe('topic visibility', () => {
     expect(option).not.toContain('text-overflow: ellipsis');
     expect(option).not.toContain('max-width');
 
+    // Only the text wrapper stretches; the checkbox stays 14px instead of becoming a full-width bar.
+    const label = rule('.ajm-popover__option > .ajm-popover__option-label');
+    expect(label).toContain('flex: 1');
+    expect(label).toContain('min-width: 0');
+    expect(css).not.toContain('.ajm-popover__option > span:last-child');
+
     const card = rule('.ajm-table__row [data-col="job"] span');
     expect(card).toContain('white-space: normal');
     expect(card).not.toContain('text-overflow: ellipsis');
