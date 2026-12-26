@@ -10,6 +10,7 @@
 - **OpenSSF Scorecard workflow** — added the weekly/default-branch supply-chain analysis workflow (`.github/workflows/scorecard.yml`) that uploads SARIF to GitHub code scanning and publishes results for the README/landing-page Scorecard badge.
 - **Dependency and supply-chain hardening** — added test-classpath Maven overrides for Jackson, Guava, commons-lang3, commons-fileupload and Jackrabbit JCR Commons plus site npm overrides for `css-what`/`domutils`, clearing the OSV findings; added the CodeQL workflow for Java/Kotlin and JavaScript/TypeScript; set top-level `permissions: {}` on the SonarQube workflow; and replaced local Sonar API `curl | python3` pipes with a Python helper so Pinned-Dependencies no longer flags them.
 - **Signed release assets** — release and beta workflows now create detached GPG `.asc` signatures and attach a `*.sigstore.json` provenance bundle while the GitHub release is still a draft, and docs describe enabling immutable releases so Scorecard Signed-Releases sees signed/immutable assets.
+- **Property tests and release backfill** — added `fast-check` property tests for frontend formatting/filter helpers, a root `CODEOWNERS` file, `sonar.host.url` in the root POM, and a manual signing workflow to backfill GPG signatures on existing GitHub releases.
 
 ## 1.1.5 — 2026-12-26
 
