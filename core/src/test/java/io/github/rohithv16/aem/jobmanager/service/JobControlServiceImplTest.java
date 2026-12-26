@@ -200,7 +200,7 @@ class JobControlServiceImplTest {
         }
 
         @Override
-        public boolean claim(String requestId, String fingerprint, String action, String actor, int jobCount) {
+        public boolean claim(String requestId, String fingerprint, String action, String user, int jobCount) {
             return claimGranted;
         }
 

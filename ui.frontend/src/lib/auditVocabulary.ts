@@ -11,7 +11,7 @@ export type AuditTone = 'success' | 'warning' | 'danger' | 'neutral' | 'accent';
 
 export const AUDIT_ACTIONS = [
   'ALL', 'LIST', 'VIEW', 'EXPORT', 'STOP', 'RETRY', 'REMOVE', 'REQUEUE', 'PURGE', 'ELEVATION',
-  'QUARANTINE_READ', 'REDACT', 'REDACTED', 'REDRIVE', 'JOB_TRIGGER', 'VIEW_SAVE', 'VIEW_DELETE',
+  'REDACT', 'REDACTED', 'REDRIVE', 'JOB_TRIGGER', 'VIEW_SAVE', 'VIEW_DELETE',
   'RETENTION', 'ATTESTATION_EXPORT', 'RELAY',
 ] as const;
 
@@ -26,7 +26,6 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   REQUEUE: 'Requeue',
   PURGE: 'Purge',
   ELEVATION: 'Elevation',
-  QUARANTINE_READ: 'Read parked failures',
   REDACT: 'Redact parked failure',
   REDACTED: 'Redaction completed',
   REDRIVE: 'Redrive',
@@ -50,7 +49,6 @@ export const AUDIT_ACTION_TONE: Record<string, AuditTone> = {
   VIEW: 'accent',
   EXPORT: 'accent',
   ELEVATION: 'accent',
-  QUARANTINE_READ: 'accent',
   ATTESTATION_EXPORT: 'accent',
   RELAY: 'accent',
 };

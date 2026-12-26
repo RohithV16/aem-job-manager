@@ -10,7 +10,7 @@ Role checks evaluate the **request** resolver's user, with a read-only service-u
 merged in (described under [Repoinit](#repoinit)); content reads and writes still run on the request
 resolver and gain no service-user privileges. Audit rows record both identities:
 `authenticatedAs` (the credential), `effectiveUser` (the resolver identity) and, when the
-`x-ims-impersonator` header names a different principal, an `actor` of
+`x-ims-impersonator` header names a different principal, a `user` of
 `<impersonator> as <effectiveUser>`. A session carrying the `sling.sudo` cookie, or that header
 claim, is always read-only: writes answer `403 IMPERSONATED_WRITE_BLOCKED` with no OSGi override.
 
@@ -166,8 +166,7 @@ does not list it, and the resolver layer fails closed rather than falling back.
 ## Triage and trigger endpoints
 
 - `GET …/api/quarantine` and `GET …/api/quarantine?id=…` are administrator-only (`ApiSupport.isAdmin`; `canViewAudit` is the audit-read capability, not the admin predicate).
-  Both the list fetch and a stored-payload read are disclosures and are audited as
-  `QUARANTINE_READ`.
+  Reads are not audited.
 - `POST …/api/quarantine` redrives a stored failure (`REDRIVE`); it requires operator role,
   `canRequeue`, effective write mode and a reason when `requireReason` is enabled. A successful
   redrive is audited as `INTENT` then `REDRIVEN` (`ERROR` if creation fails), and a record with
@@ -237,12 +236,12 @@ Rules under `/conf/aem-job-manager/ownership/<site>` annotate jobs with `site`, 
 
 - A viewer can read job payloads through the detail exporter. Do not put secrets in job properties;
   see [property-redaction.md](./property-redaction.md).
-- The audit trail records `actor`, `role`, `remoteIp` and `userAgent`; it is not a substitute for
+- The audit trail records `user`, `role`, `remoteIp` and `userAgent`; it is not a substitute for
   SIEM retention. CSV exports neutralize spreadsheet formulas and line breaks; they are evidence
   files, not a signed ledger.
 - Audit retention runs only in the nightly scheduled `AuditRetentionJobExecutor` and deletes buckets older
   than `auditRetentionDays` (minimum 7 days). No HTTP or console path can purge on demand.
-- Rows with a named impersonator claim name both principals in `actor`
+- Rows with a named impersonator claim name both principals in `user`
   (`<impersonator> as <effectiveUser>`) and record `authenticatedAs` / `effectiveUser`; every
   impersonated row records both identities (equal for a `sling.sudo`-only session).
 - `CSRF-Token` is required for every write (`POST` and `DELETE`). Granite's CSRF filter is the

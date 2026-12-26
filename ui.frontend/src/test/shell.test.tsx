@@ -123,7 +123,7 @@ const health: Health = {
 const auditPage: AuditPage = {
   records: [
     {
-      id: 'audit-1', created: Date.now() - 60_000, action: 'STOP', actor: 'admin', role: 'admin',
+      id: 'audit-1', created: Date.now() - 60_000, action: 'STOP', user: 'admin', role: 'admin',
       jobId: 'job-1', topic: 'com/acme/payments/import', outcome: 'STOPPED', message: 'Stopped during an incident.',
       durationMs: 42, metadata: { requestId: 'req-9' },
     },

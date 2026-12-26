@@ -357,12 +357,12 @@ class TriggerJobServletAemContextTest {
         verifyNotification(response, "alice", "operator", "incident", "new-job-2");
     }
 
-    private void verifyNotification(MockSlingHttpServletResponse response, String actor,
+    private void verifyNotification(MockSlingHttpServletResponse response, String user,
                                     String role, String reason, String jobId) {
         String topic = "com/acme/import";
         String summary = "Triggered job " + jobId + " on topic " + topic + ".";
         verify(relay).afterOperation(new ChatOpsRelay.OperationParameters(
-                "JOB_TRIGGER", actor, role, reason, summary,
+                "JOB_TRIGGER", user, role, reason, summary,
                 List.of(new ChatOpsRelay.Item(jobId, topic, "CREATED", summary)),
                 null, response.getHeader("X-AJM-Request-Id")));
     }

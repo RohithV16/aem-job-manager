@@ -119,13 +119,13 @@ const health: Health = {
 const auditPage: AuditPage = {
   records: [
     {
-      id: 'audit-1', created: Date.now() - 60_000, action: 'STOP', actor: 'admin', role: 'admin',
+      id: 'audit-1', created: Date.now() - 60_000, action: 'STOP', user: 'admin', role: 'admin',
       jobId: 'job-1', topic: 'com/acme/import', outcome: 'STOPPED', message: 'Stopped.',
       durationMs: 42, metadata: { requestId: 'req-9' },
     },
     // A read has no job, no message and no correlation id: each cell has to say so.
     {
-      id: 'audit-2', created: Date.now() - 120_000, action: 'LIST', actor: 'viewer', role: 'viewer',
+      id: 'audit-2', created: Date.now() - 120_000, action: 'LIST', user: 'viewer', role: 'viewer',
       topic: 'com/acme/import', outcome: 'OK',
     } as never,
   ],
@@ -512,7 +512,6 @@ describe('Audit vocabulary', () => {
 
   it('offers every newer emitted action and outcome in the filter selects with a label', () => {
     const actions: Array<[string, string]> = [
-      ['QUARANTINE_READ', 'Read parked failures'],
       ['REDACT', 'Redact parked failure'],
       ['REDACTED', 'Redaction completed'],
       ['REDRIVE', 'Redrive'],
@@ -572,11 +571,11 @@ describe('Audit: the trail itself', () => {
     vi.mocked(fetchAudit).mockResolvedValue({
       records: [
         {
-          id: 'audit-observed', created: Date.now() - 60_000, action: 'STOP', actor: 'admin', role: 'admin',
+          id: 'audit-observed', created: Date.now() - 60_000, action: 'STOP', user: 'admin', role: 'admin',
           topic: 'com/acme/import', outcome: 'STOP_REQUESTED', message: 'Still pending.', durationMs: 3,
         } as never,
         {
-          id: 'audit-cancelled', created: Date.now() - 120_000, action: 'QUARANTINE_READ', actor: 'admin', role: 'admin',
+          id: 'audit-cancelled', created: Date.now() - 120_000, action: 'RELAY', user: 'admin', role: 'admin',
           topic: 'com/acme/import', outcome: 'CANCELLED_OTHER', message: 'Finished another way.',
           durationMs: 4,
         } as never,
@@ -589,14 +588,15 @@ describe('Audit: the trail itself', () => {
     const stopRequested = await within(table).findByText('Stop requested');
     expect(stopRequested).toHaveClass('ajm-outcome--tone-warning');
     expect(within(table).getByText('Cancelled (other)')).toHaveClass('ajm-outcome--tone-success');
-    expect(within(table).getByText('Read parked failures')).toHaveClass('ajm-action--tone-accent');
+    expect(within(table).getByText('Relay notification')).toHaveClass('ajm-action--tone-accent');
+    expect(screen.queryByRole('option', { name: 'Read parked failures' })).toBeNull();
     expect(screen.getByRole('option', { name: 'Cancelled (other)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Intent recorded' })).toBeInTheDocument();
   });
 
  it('paginates large audit responses to bound rendered rows', async () => {
     const records = Array.from({ length: 60 }, (_, index) => ({
-      id: `audit-${index}`, created: Date.now() - index * 60_000, action: 'STOP', actor: 'admin',
+      id: `audit-${index}`, created: Date.now() - index * 60_000, action: 'STOP', user: 'admin',
       role: 'admin', topic: 'com/acme/import', outcome: 'OK', message: `row ${index}`, durationMs: 1,
     }));
     vi.mocked(fetchAudit).mockResolvedValue({ records: records as never, total: 60, truncated: false });
@@ -633,15 +633,16 @@ describe('Audit: the trail itself', () => {
     fireEvent.change(screen.getByLabelText(/To/), { target: { value: '2026-12-11' } });
     fireEvent.change(screen.getByLabelText(/^Action/), { target: { value: 'STOP' } });
     fireEvent.change(screen.getByLabelText(/^Outcome/), { target: { value: 'STOPPED' } });
-    fireEvent.change(screen.getByLabelText(/Actor/), { target: { value: 'admin' } });
+    fireEvent.change(screen.getByLabelText(/User/), { target: { value: 'admin' } });
     fireEvent.change(screen.getByLabelText(/Limit/), { target: { value: '100' } });
 
     await waitFor(() => expect(vi.mocked(fetchAudit)).toHaveBeenCalledWith(expect.objectContaining({
-      from: '2026-12-01', to: '2026-12-11', action: 'STOP', outcome: 'STOPPED', actor: 'admin', limit: 100,
+      from: '2026-12-01', to: '2026-12-11', action: 'STOP', outcome: 'STOPPED', user: 'admin', limit: 100,
     }), expect.anything()));
     // The export link carries the same filters.
-    expect(screen.getByRole('link', { name: /Export CSV/ }).getAttribute('href'))
-      .toContain('action=STOP');
+    const href = decodeURIComponent(screen.getByRole('link', { name: /Export CSV/ }).getAttribute('href') ?? '');
+    expect(href).toContain('action=STOP');
+    expect(href).toContain('user=admin');
   });
 
   it('exports the audit CSV through fetch and reports a failed export', async () => {
@@ -692,7 +693,7 @@ describe('Audit: actionable rows and presets', () => {
     }
   });
 
-  it('sets the date window or actor from the one-click presets', async () => {
+  it('sets the date window or user from the one-click presets', async () => {
     renderAudit();
     await waitFor(() => expect(fetchAudit).toHaveBeenCalled());
 
@@ -710,8 +711,18 @@ describe('Audit: actionable rows and presets', () => {
       from: iso(new Date(today.getTime() - 6 * 86_400_000)), to: iso(today),
     }));
 
+    const exportHref = () => decodeURIComponent(
+      screen.getByRole('link', { name: /Export CSV/ }).getAttribute('href') ?? '',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'My actions' }));
-    await waitFor(() => expect(latest()).toMatchObject({ actor: 'admin' }));
+    await waitFor(() => expect(latest()).toMatchObject({ user: 'admin' }));
+    expect(screen.getByRole('button', { name: 'My actions' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(exportHref()).toContain('user=admin'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'My actions' }));
+    await waitFor(() => expect(latest().user).toBeUndefined());
+    expect(screen.getByRole('button', { name: 'My actions' })).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(exportHref()).not.toContain('user='));
   });
 
   it('sends exact jobId and requestId filters and keeps the CSV export in step', async () => {

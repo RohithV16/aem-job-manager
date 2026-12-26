@@ -56,7 +56,7 @@ public final class RequestCorrelation {
             "trigger", EXPORT, OTHER);
 
     static final String MDC_REQUEST_ID = "ajmRequestId";
-    static final String MDC_ACTOR = "ajmActor";
+    static final String MDC_USER = "ajmUser";
     static final String MDC_OPERATION = "ajmOperation";
     static final String MDC_OUTCOME = "ajmOutcome";
     static final String MDC_DURATION = "ajmDurationMs";
@@ -148,10 +148,10 @@ public final class RequestCorrelation {
         int status = response == null ? 0 : response.getStatus();
         String outcome = outcome(status);
         try {
-            // The actor is resolved after the chain, when authentication has run. Capturing
+            // The user is resolved after the chain, when authentication has run. Capturing
             // it at filter entry produced "unknown"/"anonymous" on application log lines.
-            String actor = actor(request);
-            MDC.put(MDC_ACTOR, actor);
+            String user = user(request);
+            MDC.put(MDC_USER, user);
             MDC.put(MDC_OUTCOME, outcome);
             MDC.put(MDC_DURATION, Long.toString(duration));
             MDC.put(MDC_TIER, tier == null ? UNKNOWN : tier);
@@ -159,7 +159,7 @@ public final class RequestCorrelation {
             // DEBUG keeps routine polling out of the default INFO log. The line is built only
             // when the logger is enabled for it.
             if (LOG.isDebugEnabled()) {
-                LOG.debug(line(new Access(id, actor, operation, outcome, status, duration, tier,
+                LOG.debug(line(new Access(id, user, operation, outcome, status, duration, tier,
                         instanceId, path(request))));
             }
         } catch (RuntimeException exception) {
@@ -172,7 +172,7 @@ public final class RequestCorrelation {
 
     static void clearMdc() {
         MDC.remove(MDC_REQUEST_ID);
-        MDC.remove(MDC_ACTOR);
+        MDC.remove(MDC_USER);
         MDC.remove(MDC_OPERATION);
         MDC.remove(MDC_OUTCOME);
         MDC.remove(MDC_DURATION);
@@ -242,10 +242,10 @@ public final class RequestCorrelation {
     }
 
     /**
-     * One access-log line, as a value. Nine positional fields on a call site invite the actor and
+     * One access-log line, as a value. Nine positional fields on a call site invite the user and
      * the tier to be swapped without a compile error; a record cannot be read in the wrong order.
      */
-    record Access(String requestId, String actor, String operation, String outcome, int status,
+    record Access(String requestId, String user, String operation, String outcome, int status,
                   long durationMs, String tier, String instanceId, String path) {
     }
 
@@ -257,7 +257,7 @@ public final class RequestCorrelation {
         field(json, "logger", "io.github.rohithv16.aem.jobmanager.access", false);
         field(json, "msg", "api.request", false);
         field(json, "requestId", access.requestId(), false);
-        field(json, "actor", access.actor(), false);
+        field(json, "user", access.user(), false);
         field(json, "operation", access.operation(), false);
         field(json, "outcome", access.outcome(), false);
         json.append(",\"status\":").append(access.status());
@@ -305,7 +305,7 @@ public final class RequestCorrelation {
     private static void putMdc(String id, SlingHttpServletRequest request) {
         try {
             MDC.put(MDC_REQUEST_ID, id);
-            // The actor is intentionally not set here; it is set in complete(), after the
+            // The user is intentionally not set here; it is set in complete(), after the
             // request chain has authenticated.
             MDC.put(MDC_OPERATION, operationFor(request));
         } catch (RuntimeException exception) {
@@ -321,7 +321,7 @@ public final class RequestCorrelation {
         return value instanceof String text && !text.isBlank() ? text : null;
     }
 
-    private static String actor(SlingHttpServletRequest request) {
+    private static String user(SlingHttpServletRequest request) {
         if (request == null) {
             return UNKNOWN;
         }

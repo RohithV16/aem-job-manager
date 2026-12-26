@@ -162,7 +162,7 @@ class JobControlIdempotencyFixesTest {
     }
 
     @Test
-    void fingerprintsAreInjectiveAcrossDelimiterAmbiguousReasonsAndActors() throws Exception {
+    void fingerprintsAreInjectiveAcrossDelimiterAmbiguousReasonsAndUsers() throws Exception {
         Method fingerprint = JobControlServiceImpl.class.getDeclaredMethod("fingerprint",
                 io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy.Action.class,
                 List.class, String.class, String.class, JobDtos.Capabilities.class);
@@ -298,7 +298,7 @@ class JobControlIdempotencyFixesTest {
         }
 
         @Override
-        public boolean claim(String requestId, String fingerprint, String action, String actor,
+        public boolean claim(String requestId, String fingerprint, String action, String user,
                              int jobCount) {
             return true;
         }

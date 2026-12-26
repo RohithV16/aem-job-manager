@@ -64,7 +64,7 @@ export interface AuditParams {
   from?: string;
   to?: string;
   action?: string;
-  actor?: string;
+  user?: string;
   jobId?: string;
   outcome?: string;
   /** Exact request-correlation id; the server has always parsed it, the UI now exposes it (#3a). */

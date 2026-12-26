@@ -18,6 +18,8 @@ function unstable(page: Page): Locator[] {
     page.locator('.ajm-liveness'),
     page.locator('.ajm-jobdetail__id'),
     page.locator('.ajm-table--audit tr td:first-child'),
+    // Audit defaults to the last seven UTC days, so the date inputs change every calendar day.
+    page.locator('.ajm-audit-filters input[type="date"]'),
     page.locator('.ajm-kv div:has(> dt:text-is("Created")) dd'),
     page.locator('.ajm-kv div:has(> dt:text-is("Started")) dd'),
     page.locator('.ajm-kv div:has(> dt:text-is("Finished")) dd'),

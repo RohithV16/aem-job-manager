@@ -21,16 +21,16 @@ class IdentityTest {
         assertFalse(identity.impersonating());
         assertEquals("alice", identity.effectiveUser());
         assertEquals("alice", identity.authenticatedAs());
-        assertEquals("alice", identity.actor());
+        assertEquals("alice", identity.user());
         assertEquals("alice", identity.metadata().get("effectiveUser"));
         assertFalse(identity.metadata().containsKey("impersonating"));
     }
 
     @Test
-    void anImpersonatedRequestNamesBothPrincipalsInTheActor() {
+    void anImpersonatedRequestNamesBothPrincipalsInTheUser() {
         Identity identity = Identity.of("alice", "admin@adobe.com");
         assertTrue(identity.impersonating());
-        assertEquals("admin@adobe.com as alice", identity.actor(),
+        assertEquals("admin@adobe.com as alice", identity.user(),
                 "an impersonated write must never be attributed to the impersonated user alone");
         assertEquals("alice", identity.effectiveUser());
         assertEquals("admin@adobe.com", identity.authenticatedAs());
@@ -46,7 +46,7 @@ class IdentityTest {
     @Test
     void theEffectiveUserFallbackIsUnknownNotNull() {
         assertEquals("unknown", Identity.of(null, null).effectiveUser());
-        assertEquals("unknown", Identity.none().actor());
+        assertEquals("unknown", Identity.none().user());
     }
 
     @Test
@@ -87,7 +87,7 @@ class IdentityTest {
         Identity identity = Identity.resolve(null, mock(JobManagerSettings.class));
 
         assertNull(identity.effectiveUser());
-        assertEquals("unknown", identity.actor(), "no identity still prints an actor, never a blank");
+        assertEquals("unknown", identity.user(), "no identity still prints a user, never a blank");
         assertFalse(identity.impersonating());
     }
 
@@ -149,7 +149,7 @@ class IdentityTest {
         assertTrue(identity.impersonating());
         assertEquals("bob", identity.effectiveUser());
         assertEquals("bob", identity.authenticatedAs());
-        assertEquals("bob", identity.actor(), "no header claim, so only the effective user is known");
+        assertEquals("bob", identity.user(), "no header claim, so only the effective user is known");
         assertEquals("true", identity.metadata().get("impersonating"));
         assertFalse(identity.metadata().containsKey("impersonator"));
     }
@@ -171,7 +171,7 @@ class IdentityTest {
         Identity identity = Identity.resolve(request, settings);
 
         assertTrue(identity.impersonating());
-        assertEquals("support@adobe.com as bob", identity.actor());
+        assertEquals("support@adobe.com as bob", identity.user());
         assertEquals("support@adobe.com", identity.authenticatedAs());
         assertEquals("support@adobe.com", identity.metadata().get("impersonator"));
     }

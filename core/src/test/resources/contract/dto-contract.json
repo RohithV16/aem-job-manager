@@ -177,7 +177,7 @@
         "id",
         "created",
         "action",
-        "actor",
+        "user",
         "role",
         "jobId",
         "topic",

@@ -819,7 +819,7 @@ class QuarantineStoreTest {
     void theDefaultThreeArgumentRedriveDelegatesToTheTwoArgumentForm() {
         QuarantineService defaulted = mock(QuarantineService.class,
                 org.mockito.Mockito.CALLS_REAL_METHODS);
-        assertNull(defaulted.redrive("id", "actor", "req"));
+        assertNull(defaulted.redrive("id", "user", "req"));
     }
 
     @Test

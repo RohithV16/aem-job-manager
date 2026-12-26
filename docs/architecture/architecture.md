@@ -244,7 +244,7 @@ instead of silently dropping rows. A short cache (`queryCacheSeconds`) absorbs a
 ## Audit
 
 `AuditService` appends records under `/var/aem-job-manager/audit/<yyyy>/<MM>/<dd>/`. Each record
-contains the action, actor, role, job id, topic, outcome, message, remote IP, user agent, duration,
+contains the action, user, role, job id, topic, outcome, message, remote IP, user agent, duration,
 identity fields (`authenticatedAs`, `effectiveUser`), a `requestId` and a small metadata map (for
 example `reason`, `previousState`, `environment`).
 

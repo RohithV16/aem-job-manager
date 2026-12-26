@@ -37,7 +37,7 @@ class AuditQueryTest {
         assertEquals(end.minusDays(2), reversed.from());
         assertEquals(end, reversed.to());
         assertEquals("STOP", reversed.action());
-        assertEquals("admin", reversed.actor());
+        assertEquals("admin", reversed.user());
         assertEquals("job-1", reversed.jobId());
         assertEquals("ok", reversed.outcome());
         assertEquals("req", reversed.requestId());

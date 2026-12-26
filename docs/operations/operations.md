@@ -67,7 +67,7 @@ unresolved; with the default empty label, `unconfigured` adds none.
 
 `RequestCorrelationFilter` (`api.support`) wraps the console API tree and logs one JSON line per
 request on `io.github.rohithv16.aem.jobmanager.access` at **DEBUG** (`msg=api.request`, with
-`requestId`, `actor`, `operation`, `outcome`, `status`, `durationMs`, `tier`, `instanceId`, `path`).
+`requestId`, `user`, `operation`, `outcome`, `status`, `durationMs`, `tier`, `instanceId`, `path`).
 Enable DEBUG on that logger in Log Support for an access trail. The response carries
 `X-AJM-Request-Id`; the id is in the request MDC and stamped on every API-request audit row as
 `metadata.requestId` (including `FORBIDDEN` refusals and the logger sink line; system rows such as

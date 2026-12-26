@@ -418,7 +418,7 @@ class ChatOpsRelayImplTest {
         assertEquals(2, email.getToAddresses().size(), "every recipient receives the attachment");
         assertFalse(email.getSubject().isEmpty());
         assertTrue(bodies.stream().allMatch(body -> body.contains("User id") || body.contains("system")),
-                "failure notifications name the actor");
+                "failure notifications name the user");
         assertTrue(bodies.get(0).contains("Job id: job-1") || bodies.get(0).contains("Job id"),
                 bodies.get(0));
         assertFalse(bodies.get(0).contains("topsecret"), "log excerpt is redacted: " + bodies.get(0));

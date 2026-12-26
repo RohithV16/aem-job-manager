@@ -45,7 +45,7 @@ for (const file of walk(distRoot)) {
 
   for (const match of html.matchAll(/<(a|button)\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
     const [, tag, attrs, inner] = match;
-    const text = inner.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const text = inner.replace(/<[^<>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     if (!text && !/\s(?:aria-label|title|aria-labelledby)\s*=/i.test(attrs)) {
       errors.push(`${rel}: <${tag}> without accessible name`);
     }

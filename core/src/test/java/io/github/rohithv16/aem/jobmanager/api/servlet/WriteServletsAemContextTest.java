@@ -164,6 +164,7 @@ class WriteServletsAemContextTest {
         Map<String, Object> body = body(response);
         assertEquals(Boolean.TRUE, body.get("canRedrive"));
         assertEquals(1, body.get("total"));
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -188,13 +189,14 @@ class WriteServletsAemContextTest {
     }
 
     @Test
-    void readingOneParkedFailureIsAuditedAsADisclosure() throws Exception {
+    void readingOneParkedFailureIsAllowedWithoutAuditingTheRead() throws Exception {
         QuarantineServlet servlet = inject(new QuarantineServlet());
 
         var response = invoke(servlet, "GET", Map.of("id", "abcdef012345/instance_1"), null, null, null);
 
         assertEquals(200, response.getStatus());
         assertEquals("job-1", body(response).get("jobId"));
+        verify(console, never()).audit(any());
     }
 
     @Test
@@ -543,7 +545,7 @@ class WriteServletsAemContextTest {
                 "ELEVATION".equals(event.action()) && "INTENT".equals(event.outcome())));
         order.verify(console).audit(argThat((AuditEvent event) ->
                 "ELEVATION".equals(event.action()) && "EXPIRED".equals(event.outcome())
-                        && "admin".equals(event.actor())));
+                        && "admin".equals(event.user())));
         order.verify(elevation).grant("admin", "incident", "INC-1", 30);
         order.verify(console).audit(argThat((AuditEvent event) ->
                 "ELEVATION".equals(event.action()) && "OK".equals(event.outcome())));
@@ -878,7 +880,7 @@ class WriteServletsAemContextTest {
         assertEquals(200, grant.getStatus());
         verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
                 "ELEVATION".equals(parameters.action())
-                        && "admin".equals(parameters.actor())
+                        && "admin".equals(parameters.user())
                         && "admin".equals(parameters.role())
                         && "incident".equals(parameters.reason())
                         && parameters.summary().contains("Write mode enabled")
@@ -891,7 +893,7 @@ class WriteServletsAemContextTest {
         assertEquals(200, revoke.getStatus());
         verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
                 "ELEVATION_REVOKE".equals(parameters.action())
-                        && "admin".equals(parameters.actor())
+                        && "admin".equals(parameters.user())
                         && "admin".equals(parameters.role())
                         && parameters.reason() == null
                         && parameters.summary().contains("disabled early")
@@ -908,7 +910,7 @@ class WriteServletsAemContextTest {
         assertEquals(200, redrive.getStatus());
         verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
                 "REDRIVE".equals(parameters.action())
-                        && "admin".equals(parameters.actor())
+                        && "admin".equals(parameters.user())
                         && "admin".equals(parameters.role())
                         && "fixed upstream".equals(parameters.reason())
                         && parameters.summary().contains("new job")
@@ -922,7 +924,7 @@ class WriteServletsAemContextTest {
         assertEquals(200, redact.getStatus());
         verify(relay).afterOperation(org.mockito.ArgumentMatchers.argThat(parameters ->
                 "QUARANTINE_REDACT".equals(parameters.action())
-                        && "admin".equals(parameters.actor())
+                        && "admin".equals(parameters.user())
                         && "admin".equals(parameters.role())
                         && "PII".equals(parameters.reason())
                         && parameters.summary().contains("Cleared")

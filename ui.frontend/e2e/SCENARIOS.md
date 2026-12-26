@@ -115,7 +115,7 @@ or blocked by a fixture gap named in the row.
 | Scenario | Status | Where |
 | --- | --- | --- |
 | Audit tab renders records table | Covered | `mock/console.spec.ts` Audit and About tabs… |
-| Audit filters: action / outcome / actor narrow records (human labels: Stopped, Retried) | Covered | `mock/flows.spec.ts` audit filters… (select values stay wire enums) |
+| Audit filters: action / outcome / user narrow records (human labels: Stopped, Retried) | Covered | `mock/flows.spec.ts` audit filters… (select values stay wire enums) |
 | Audit presets (My actions), job-id and request-id filters | Covered | `mock/journeys.spec.ts` audit My actions preset… (mock honours `jobId`/`requestId`; Today/24h/7d presets set dates the mock ignores — client wiring is Unit-only) |
 | Export CSV button points at `audit.csv` with current filters | Covered (href) | `mock/flows.spec.ts` audit filters… (live download asserted in `api.spec.ts`) |
 | About page renders; readiness rows visible | Covered (render) | Rows themselves are Unit-only (`aboutAudit.test.tsx`) — FAIL-row text depends on instance config |

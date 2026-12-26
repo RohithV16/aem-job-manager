@@ -31,7 +31,7 @@ class IdentitySecurityHardeningTest {
     }
 
     @Test
-    void conflictingImpersonatorHeadersFailClosedWithoutTrustingAClaimedActor() {
+    void conflictingImpersonatorHeadersFailClosedWithoutTrustingAClaimedUser() {
         Identity identity = Identity.resolve(request("bob", "alice", "mallory"), settings());
 
         assertTrue(identity.impersonating(), "conflicting headers must block writes");

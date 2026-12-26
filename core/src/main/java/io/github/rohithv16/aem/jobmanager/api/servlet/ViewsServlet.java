@@ -107,7 +107,7 @@ public class ViewsServlet extends ApiServlet {
                         "The filter payload is " + filters.length() + " characters; the limit is "
                                 + SharedViewStore.MAX_FILTERS_LENGTH + ".");
             }
-            String actor = ApiSupport.userId(request);
+            String user = ApiSupport.userId(request);
             // requireAdmin above is the whole ownership rule now: an administrator may replace
             // any view, and the original creator is preserved by the store for display/audit.
             Map<String, String> metadata = new LinkedHashMap<>();
@@ -124,7 +124,7 @@ public class ViewsServlet extends ApiServlet {
             }
             SharedViewStore.View saved;
             try {
-                saved = saveView(id, name, filters, actor);
+                saved = saveView(id, name, filters, user);
             } catch (RuntimeException exception) {
                 auditFailure(request, context, capabilities, "VIEW_SAVE", null, null,
                         "Shared view save failed: " + exception.getMessage(), started, metadata,
@@ -334,9 +334,9 @@ public class ViewsServlet extends ApiServlet {
         }
     }
 
-    private SharedViewStore.View saveView(String id, String name, String filters, String actor) {
+    private SharedViewStore.View saveView(String id, String name, String filters, String user) {
         try {
-            return views.save(id, name, filters, actor);
+            return views.save(id, name, filters, user);
         } catch (IllegalArgumentException exception) {
             throw refused(exception);
         } catch (IllegalStateException exception) {

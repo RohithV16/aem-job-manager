@@ -275,7 +275,7 @@ export interface AuditRecord {
   id: string;
   created: number;
   action: string;
-  actor: string;
+  user: string;
   role: string;
   jobId?: string;
   topic?: string;

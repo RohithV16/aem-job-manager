@@ -308,7 +308,7 @@ public final class ApiSupport {
                 copy.putIfAbsent("elevation", state.id());
             }
             if (state.userId() != null && !state.userId().isBlank()) {
-                copy.putIfAbsent("elevationActor", state.userId());
+                copy.putIfAbsent("elevationUser", state.userId());
             }
         }
         return copy;
@@ -382,7 +382,7 @@ public final class ApiSupport {
         try {
             JobManagerSettings settings = context == null ? null : context.settings();
             Identity identity = Identity.resolve(request, settings);
-            // Both identities are stamped on every servlet-layer write, and the actor column
+            // Both identities are stamped on every servlet-layer write, and the user column
             // names both when impersonating, so a row can never be attributed to the impersonated
             // user alone.
             Map<String, String> stampedMetadata = new java.util.LinkedHashMap<>();
@@ -395,7 +395,7 @@ public final class ApiSupport {
             String sessionUser = request == null ? null : request.getResourceResolver().getUserID();
             Map<String, String> stamped = RequestCorrelation.stamp(request,
                     withElevation(sessionUser, context, capabilities, stampedMetadata));
-            return context.audit(new AuditEvent(action, identity.actor(),
+            return context.audit(new AuditEvent(action, identity.user(),
                     capabilities == null ? "none" : capabilities.role(),
                     jobId, topic, outcome, message, remoteIp(request), userAgent(request),
                     System.currentTimeMillis() - started, stamped,

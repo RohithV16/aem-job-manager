@@ -7,6 +7,7 @@ import io.github.rohithv16.aem.jobmanager.api.service.ConsoleContext;
 import io.github.rohithv16.aem.jobmanager.api.support.ChatOpsRelay;
 import io.github.rohithv16.aem.jobmanager.api.support.RequestCorrelationFilter;
 
+import io.github.rohithv16.aem.jobmanager.audit.AuditQuery;
 import io.github.rohithv16.aem.jobmanager.audit.AuditService;
 import io.github.rohithv16.aem.jobmanager.audit.AuditUnavailableException;
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.AdditionalAnswers;
+import org.mockito.ArgumentCaptor;
 
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -44,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -283,6 +286,19 @@ class ReadModelsAemContextTest {
     }
 
     @Test
+    void theAuditModelSendsTheParsedUserFilterToTheStore() {
+        MockSlingHttpServletRequest request = request(ApiResources.AUDIT, Map.of("user", "alice"));
+
+        AuditModel model = request.adaptTo(AuditModel.class);
+
+        assertEquals(200, context.response().getStatus());
+        assertNotNull(model);
+        ArgumentCaptor<AuditQuery> query = ArgumentCaptor.forClass(AuditQuery.class);
+        verify(auditService).query(query.capture());
+        assertEquals("alice", query.getValue().user());
+    }
+
+    @Test
     void theAuditModelAnswers503WhenTheStoreIsUnavailable() {
         when(auditService.query(any())).thenThrow(new AuditUnavailableException("store down"));
         MockSlingHttpServletRequest request = request(ApiResources.AUDIT, Map.of());
@@ -420,7 +436,7 @@ class ReadModelsAemContextTest {
         Map<String, Object> elevation = (Map<String, Object>) model.getData().get("elevation");
         assertEquals(Boolean.TRUE, elevation.get("active"));
         assertEquals("1700000000000", elevation.get("id"));
-        assertEquals("alice", elevation.get("userId"), "the block names the caller, not the old actor");
+        assertEquals("alice", elevation.get("userId"), "the block names the caller, not the old user");
         assertEquals("CHG-1", elevation.get("ticket"));
         assertEquals("2026-12-12T12:00:00Z", elevation.get("expiresAt"));
     }

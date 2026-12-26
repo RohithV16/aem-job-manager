@@ -1,5 +1,11 @@
 import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react';
-import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from 'react';
+import type {
+  CSSProperties,
+  Dispatch,
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+  SetStateAction,
+} from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowRight, ArrowUp, Check, Copy } from 'lucide-react';
 import { copyText } from '../lib/clipboard';
@@ -122,6 +128,7 @@ function nextSortOrder(
 interface TableHeaderProps {
   id: ColumnId;
   index: number;
+  orderedColumns: readonly ColumnId[];
   dragColumn: ColumnId | null;
   dropColumn: ColumnId | null;
   setDragColumn: Dispatch<SetStateAction<ColumnId | null>>;
@@ -177,6 +184,7 @@ function SortableHeaderButton({
 function TableHeader({
   id,
   index,
+  orderedColumns,
   dragColumn,
   dropColumn,
   setDragColumn,
@@ -189,6 +197,19 @@ function TableHeader({
   const column = columnDef(id);
   if (!column) return null;
   const reorderable = Boolean(onMoveColumn) && id !== 'actions';
+  const moveByArrow = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!reorderable || !onMoveColumn || event.target !== event.currentTarget) return;
+    const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+    if (direction === 0) return;
+    let targetIndex = orderedColumns.indexOf(id) + direction;
+    while (orderedColumns[targetIndex] === 'actions') {
+      targetIndex += direction;
+    }
+    const target = orderedColumns[targetIndex];
+    if (!target || target === id) return;
+    event.preventDefault();
+    onMoveColumn(id, target);
+  };
   const sortable = Boolean(column.sort && onSort);
   const isActiveSort = Boolean(sortable && sort === column.sort?.key);
   const activeOrder = order ?? 'desc';
@@ -216,8 +237,12 @@ function TableHeader({
       aria-sort={headerAriaSort(isActiveSort, activeOrder)}
       data-col={id}
       draggable={reorderable}
-      title={reorderable ? `Drag ${column.label} to reorder columns` : undefined}
+      tabIndex={reorderable ? 0 : undefined}
+      title={reorderable
+        ? `Drag ${column.label} or use Left/Right arrows to reorder columns`
+        : undefined}
       className={headerClassName(id, dragColumn, dropColumn)}
+      onKeyDown={moveByArrow}
       onDragStart={(event) => {
         if (!reorderable) return;
         setDragColumn(id);
@@ -967,6 +992,7 @@ export const JobTable = memo(function JobTable({
               key={id}
               id={id}
               index={index}
+              orderedColumns={columns}
               dragColumn={dragColumn}
               dropColumn={dropColumn}
               setDragColumn={setDragColumn}

@@ -137,7 +137,7 @@ class RequestCorrelationTest {
         Map<String, Object> parsed = Json.MAPPER.readValue(line, Map.class);
         assertEquals("DEBUG", parsed.get("level"));
         assertEquals("id-1", parsed.get("requestId"));
-        assertEquals("admin", parsed.get("actor"));
+        assertEquals("admin", parsed.get("user"));
         assertEquals("meta", parsed.get("operation"));
         assertEquals(200, parsed.get("status"));
         assertEquals("/api/\"weird\"\\path", parsed.get("path"));
@@ -241,7 +241,7 @@ class RequestCorrelationTest {
     }
 
     @Test
-    void aRequestWithNoAuthenticatedActorIsLoggedAsUnknown() {
+    void aRequestWithNoAuthenticatedUserIsLoggedAsUnknown() {
         SlingHttpServletRequest request = mock(SlingHttpServletRequest.class);
         RequestPathInfo pathInfo = mock(RequestPathInfo.class);
         when(pathInfo.getResourcePath()).thenReturn("/api/meta");
@@ -254,7 +254,7 @@ class RequestCorrelationTest {
         assertDoesNotThrow(() -> RequestCorrelation.complete(request,
                 mock(org.apache.sling.api.SlingHttpServletResponse.class), "meta", "author", "pod-a",
                 System.currentTimeMillis()));
-        assertNull(org.slf4j.MDC.get("ajmActor"));
+        assertNull(org.slf4j.MDC.get("ajmUser"));
     }
 
     @Test

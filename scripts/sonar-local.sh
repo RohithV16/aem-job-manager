@@ -127,16 +127,29 @@ if [ "$SCANNER_STATUS" -ne 0 ]; then
   rm -f "$SCAN_LOG"
   die "sonar-scanner failed (exit $SCANNER_STATUS)"
 fi
+TASK_ID="$(grep -oE 'api/ce/task\?id=[A-Za-z0-9_-]+' "$SCAN_LOG" | tail -n 1 | sed 's/.*=//' || true)"
 rm -f "$SCAN_LOG"
 
 # ── wait for the compute engine, then report ────────────────────────────────────────────────────
 say "Waiting for the analysis to be processed"
-for _ in $(seq 1 40); do
-  status="$(curl -sf -m 5 --netrc-file "$NETRC_FILE" \
-    "$HOST_URL/api/measures/component?component=$PROJECT_KEY&metricKeys=ncloc" 2>/dev/null || true)"
-  case "$status" in *ncloc*) break ;; esac
-  sleep 3
-done
+if [ -n "$TASK_ID" ]; then
+  task_status=""
+  for _ in $(seq 1 80); do
+    task_json="$(curl -sf -m 10 --netrc-file "$NETRC_FILE" \
+      "$HOST_URL/api/ce/task?id=$TASK_ID" 2>/dev/null || true)"
+    task_status="$(printf '%s' "$task_json" | python3 -c \
+      'import json,sys; print(json.load(sys.stdin).get("task",{}).get("status",""))' \
+      2>/dev/null || true)"
+    case "$task_status" in
+      SUCCESS) break ;;
+      FAILED|CANCELED) die "Sonar analysis $TASK_ID finished with status $task_status" ;;
+    esac
+    sleep 3
+  done
+  [ "$task_status" = "SUCCESS" ] || die "Sonar analysis $TASK_ID did not finish in time"
+else
+  die "sonar-scanner did not report a compute-engine task id; refusing to report stale metrics"
+fi
 
 read_metric() {
   curl -sf -m 10 --netrc-file "$NETRC_FILE" \

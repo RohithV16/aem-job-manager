@@ -178,9 +178,9 @@ public class JobControlServiceImpl implements JobControlService {
         // without parsing an English sentence.
         JobActionPolicy.Decision gate = JobActionPolicy.gate(action, capabilities, settings);
         if (!gate.allowed()) {
-            Map<String, String> metadata = elevationMetadata(Map.of(KEY_POLICY_REASON, gate.reason()), context.actor());
+            Map<String, String> metadata = elevationMetadata(Map.of(KEY_POLICY_REASON, gate.reason()), context.user());
             withRequest(metadata, context);
-            audit.append(new AuditEvent(action.name(), context.actor(), context.role(), null, null,
+            audit.append(new AuditEvent(action.name(), context.user(), context.role(), null, null,
                     OUTCOME_FORBIDDEN, JobActionPolicy.message(gate), context.remoteIp(),
                     context.userAgent(), 0, metadata, System.currentTimeMillis()));
             throw new ApiException(403, gate.reason(), JobActionPolicy.message(gate));
@@ -193,7 +193,7 @@ public class JobControlServiceImpl implements JobControlService {
         }
 
         String requestId = requestId(request.requestId());
-        String fingerprint = fingerprint(action, jobIds, reason, context.actor(), capabilities);
+        String fingerprint = fingerprint(action, jobIds, reason, context.user(), capabilities);
         // Items an earlier, interrupted attempt of this same request already applied. A stale claim
         // is re-claimed in place and carries these markers, so a retry never re-executes a stop or
         // a requeue that already happened. The JCR store combines claim + applied read in one
@@ -205,7 +205,7 @@ public class JobControlServiceImpl implements JobControlService {
                 ActionRequestStoreImpl.ClaimAttempt attempt;
                 try {
                     attempt = impl.claimAndReadApplied(requestId, fingerprint, action.name(),
-                            context.actor(), jobIds.size());
+                            context.user(), jobIds.size());
                 } catch (RuntimeException exception) {
                     LOG.warn("Action request store unavailable for {}", requestId, exception);
                     throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
@@ -221,7 +221,7 @@ public class JobControlServiceImpl implements JobControlService {
             boolean claimed;
             try {
                     claimed = requestStore.claim(requestId, fingerprint, action.name(),
-                            context.actor(), jobIds.size());
+                            context.user(), jobIds.size());
             } catch (RuntimeException exception) {
                 // Fail closed: without the claim we cannot prove we have not already run this batch.
                 LOG.warn("Action request store unavailable for {}", requestId, exception);
@@ -796,7 +796,7 @@ public class JobControlServiceImpl implements JobControlService {
         }
         String claimKey = AjmProperties.requeueClaimKey(job.getId());
         properties.put(JobLineage.REQUEUED_FROM, job.getId());
-        properties.put(JobLineage.REQUEUED_BY, context.actor());
+        properties.put(JobLineage.REQUEUED_BY, context.user());
         properties.put(JobLineage.REQUEUED_AT, Instant.now().toString());
         properties.put(JobLineage.ROOT_JOB_ID, rootJobId);
         properties.put(AjmProperties.KEY_REQUEUE_CLAIM, claimKey);
@@ -1004,9 +1004,9 @@ public class JobControlServiceImpl implements JobControlService {
         metadata.put(KEY_POLICY_REASON, JobActionPolicy.OK);
         // A write made while a break-glass grant was live names that grant, so an auditor can
         // tell it from an ordinary write without correlating timestamps.
-        withElevation(metadata, context.actor());
+        withElevation(metadata, context.user());
         withRequest(metadata, context);
-        boolean recorded = audit.append(new AuditEvent(action, context.actor(), context.role(), job.getId(),
+        boolean recorded = audit.append(new AuditEvent(action, context.user(), context.role(), job.getId(),
                 job.getTopic(), "INTENT", "Action accepted for execution.", context.remoteIp(),
                 context.userAgent(), System.currentTimeMillis() - started, metadata,
                 System.currentTimeMillis()));
@@ -1077,9 +1077,9 @@ public class JobControlServiceImpl implements JobControlService {
         if (extra != null) {
             extra.forEach(metadata::putIfAbsent);
         }
-        withElevation(metadata, context.actor());
+        withElevation(metadata, context.user());
         withRequest(metadata, context);
-        boolean recorded = audit.append(new AuditEvent(action, context.actor(), context.role(), jobId,
+        boolean recorded = audit.append(new AuditEvent(action, context.user(), context.role(), jobId,
                 job == null ? null : job.getTopic(), outcome, message, context.remoteIp(), context.userAgent(),
                 System.currentTimeMillis() - started, metadata, System.currentTimeMillis()));
         return new JobDtos.ActionOutcome(jobId, action, outcome, message, newJobId, verified, recorded,
@@ -1116,21 +1116,21 @@ public class JobControlServiceImpl implements JobControlService {
 
     /** Identifies the request a requestId belongs to, so a reused id is refused rather than replayed. */
     private static String fingerprint(JobActionPolicy.Action action, List<String> jobIds, String reason,
-                                      String actor, JobDtos.Capabilities capabilities) {
+                                      String user, JobDtos.Capabilities capabilities) {
         List<String> prefixes = capabilities == null ? null : capabilities.topicPrefixes();
         String scope = prefixes == null
                 ? "<unrestricted>"
                 : "scoped:" + String.join(",", new TreeSet<>(prefixes));
         String canonical;
         try {
-            // Canonical JSON, not an unescaped '|' join: a delimiter inside reason/actor/scope
+            // Canonical JSON, not an unescaped '|' join: a delimiter inside reason/user/scope
                     // must not be able to shift field boundaries and collide with a different request.
             canonical = Json.MAPPER.writeValueAsString(List.of(action.name(),
                     new TreeSet<>(jobIds), reason == null ? "" : reason,
-                    actor == null ? "" : actor, scope));
+                    user == null ? "" : user, scope));
         } catch (Exception exception) {
             canonical = action.name() + "|" + new TreeSet<>(jobIds) + "|" + reason
-                + "|" + (actor == null ? "" : actor) + "|" + scope;
+                + "|" + (user == null ? "" : user) + "|" + scope;
         }
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -1189,7 +1189,7 @@ public class JobControlServiceImpl implements JobControlService {
             metadata.put("elevation", state.id());
         }
         if (state.userId() != null && !state.userId().isBlank()) {
-            metadata.put("elevationActor", state.userId());
+            metadata.put("elevationUser", state.userId());
         }
     }
 

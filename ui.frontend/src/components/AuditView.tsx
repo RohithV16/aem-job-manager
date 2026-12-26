@@ -28,7 +28,7 @@ const SCROLL_REGION_TAB_INDEX = 0; // NOSONAR typescript:S6845 — WCAG 2.1.1 sc
  * Two `1fr` columns size themselves from `minmax(auto, 1fr)`, so a row whose Message is long takes
  * a wider Outcome track than a row whose Message is short: 480 cells sat 32 px right of the header
  * that named them. `minmax(0, 1fr)` sizes them from the container instead. The Action track is
- * 140 px because the widest pill ("QUARANTINE_READ") measures 132 px and bled 22 px into Outcome
+ * 140 px because the widest action pill measured 132 px and bled 22 px into Outcome
  * at the old 110 px.
  */
 
@@ -52,31 +52,31 @@ export function AuditView({
   const [to, setTo] = useState(todayIso);
   const [action, setAction] = useState('ALL');
   const [outcome, setOutcome] = useState('ALL');
-  const [actor, setActor] = useState('');
+  const [user, setUser] = useState('');
   const [jobIdFilter, setJobIdFilter] = useState('');
   const [requestIdFilter, setRequestIdFilter] = useState('');
   const [limit, setLimit] = useState(500);
   /** render at most AUDIT_PAGE_SIZE rows at once even when the API returns up to 2000. */
   const AUDIT_PAGE_SIZE = 50;
   const [auditPage, setAuditPage] = useState(0);
-  const [debouncedActor, setDebouncedActor] = useState('');
+  const [debouncedUser, setDebouncedUser] = useState('');
   const [debouncedJobId, setDebouncedJobId] = useState('');
   const [debouncedRequestId, setDebouncedRequestId] = useState('');
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setDebouncedActor(actor.trim());
+      setDebouncedUser(user.trim());
       setDebouncedJobId(jobIdFilter.trim());
       setDebouncedRequestId(requestIdFilter.trim());
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [actor, jobIdFilter, requestIdFilter]);
+  }, [user, jobIdFilter, requestIdFilter]);
 
   const params = {
     from,
     to,
     action: action === 'ALL' ? undefined : action,
     outcome: outcome === 'ALL' ? undefined : outcome,
-    actor: debouncedActor || undefined,
+    user: debouncedUser || undefined,
     jobId: debouncedJobId || undefined,
     requestId: debouncedRequestId || undefined,
     limit,
@@ -107,7 +107,7 @@ export function AuditView({
       setTo(isoDate(now));
     }
     if (preset === 'mine') {
-      setActor(meta.user.id);
+      setUser((current) => (current === meta.user.id ? '' : meta.user.id));
     }
   };
 
@@ -146,12 +146,12 @@ export function AuditView({
             <RefreshCw size={14} className={audit.isFetching ? 'ajm-spin' : undefined} /> Refresh
           </button>
           <a className="ajm-button ajm-button--secondary"
-             href={auditCsvUrl({ from, to, action: params.action, outcome: params.outcome, actor: params.actor, jobId: params.jobId, requestId: params.requestId })}
+             href={auditCsvUrl({ from, to, action: params.action, outcome: params.outcome, user: params.user, jobId: params.jobId, requestId: params.requestId })}
              onClick={(event) => {
                event.preventDefault();
                const url = auditCsvUrl({
                  from, to, action: params.action, outcome: params.outcome,
-                 actor: params.actor, jobId: params.jobId, requestId: params.requestId,
+                 user: params.user, jobId: params.jobId, requestId: params.requestId,
                });
                void Promise.resolve(downloadCsv(url, 'audit.csv')).catch((error: unknown) => {
                  notify('error', 'Export failed',
@@ -194,8 +194,8 @@ export function AuditView({
             </button>
             <button
               type="button"
-              className={`ajm-segment${actor === meta.user.id ? ' ajm-segment--active' : ''}`}
-              aria-pressed={actor === meta.user.id}
+              className={`ajm-segment${user === meta.user.id ? ' ajm-segment--active' : ''}`}
+              aria-pressed={user === meta.user.id}
               onClick={() => applyPreset('mine')}
             >
               My actions
@@ -238,8 +238,8 @@ export function AuditView({
             </select>
           </label>
           <label className="ajm-field ajm-field--inline">
-            <span className="ajm-field__label">Actor</span>
-            <input type="text" value={actor} placeholder="user id" onChange={(event) => setActor(event.target.value)} />
+            <span className="ajm-field__label">User</span>
+            <input type="text" value={user} placeholder="user id" onChange={(event) => setUser(event.target.value)} />
           </label>
           <label className="ajm-field ajm-field--inline">
             <span className="ajm-field__label">Job id</span>
@@ -278,7 +278,7 @@ export function AuditView({
           <tr className="ajm-table__header">
             <th scope="col">Time</th>
             <th scope="col">Action</th>
-            <th scope="col">Actor</th>
+            <th scope="col">User</th>
             <th scope="col">Job</th>
             <th scope="col">Outcome</th>
             <th scope="col">Message</th>
@@ -350,7 +350,7 @@ function AuditRow({ record, onOpenJob, onCopyRequestId }: Readonly<{
           {actionLabel}
         </span>
       </td>
-      <td data-col="actor" aria-label={`Audit actor: ${record.actor}`}>{record.actor}</td>
+      <td data-col="user" aria-label={`Audit user: ${record.user}`}>{record.user}</td>
       <td data-col="job" className="ajm-mono" aria-label={`Audit job: ${record.jobId ?? 'not recorded'}`} title={record.jobId}>
         {record.jobId && onOpenJob ? (
           <button

@@ -39,9 +39,34 @@ function normalizeBase(value) {
   if (!base.endsWith('/')) base += '/';
   return base;
 }
+function trimSlashes(value) {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '/') start += 1;
+  while (end > start && value[end - 1] === '/') end -= 1;
+  return value.slice(start, end);
+}
+function trimTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end -= 1;
+  return value.slice(0, end);
+}
+function headingInfo(line) {
+  let level = 0;
+  while (level < line.length && line[level] === '#') level += 1;
+  if (level < 1 || level > 6) return null;
+  const separator = line[level];
+  if (separator !== ' ' && separator !== '\t') return null;
+  const title = line.slice(level).trim();
+  return title ? { level, title } : null;
+}
+function atxTitle(line, level) {
+  const info = headingInfo(line);
+  return info && info.level === level ? info.title : null;
+}
 const withBase = (p) => (p === '/' ? SITE_BASE : SITE_BASE + p.replace(/^\//, ''));
-const docUrl = (route) => withBase(`docs/${route.replace(/^\/+|\/+$/g, '')}/`);
-const rawUrl = (route) => withBase(`raw/docs/${route.replace(/^\/+|\/+$/g, '')}.md`);
+const docUrl = (route) => withBase(`docs/${trimSlashes(route)}/`);
+const rawUrl = (route) => withBase(`raw/docs/${trimSlashes(route)}.md`);
 const assetUrl = (repoRel) => withBase(`docs-assets/${repoRel.replace(/^docs\//, '')}`);
 
 function escapeHtml(value) {
@@ -166,17 +191,25 @@ function parseConfigIndex(body) {
     const fence = line.match(/^\s*(```+|~~~+)/);
     if (fence) { inFence = !inFence; continue; }
     if (inFence) continue;
-    const h2 = line.match(/^##\s+(.+?)\s*$/);
-    if (h2) {
-      section = h2[1];
+    const h2 = atxTitle(line, 2);
+    if (h2 !== null) {
+      section = h2;
       sectionSlug = slugs.slug(section);
       continue;
     }
     if (!section || /fixed defaults|^related$/i.test(section)) continue;
     // Four-column tables: Key | Type | Default | What it does
-    const row = line.match(/^\|\s*`([A-Za-z][A-Za-z0-9]*)`\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*$/);
-    if (!row) continue;
-    const [, key, rawType, rawDefault, description] = row;
+    const trimmedLine = line.trimEnd();
+    if (!trimmedLine.startsWith('|') || !trimmedLine.endsWith('|')) continue;
+    const cells = trimmedLine.split('|');
+    if (cells.length < 6) continue;
+    const keyCell = cells[1].trim();
+    if (!keyCell.startsWith('`') || !keyCell.endsWith('`')) continue;
+    const key = keyCell.slice(1, -1);
+    if (!/^[A-Za-z][A-Za-z0-9]*$/.test(key)) continue;
+    const rawType = cells[2].trim();
+    const rawDefault = cells[3].trim();
+    const description = cells.slice(4, -1).join('|').trim();
     const type = rawType.replace(/^`|`$/g, '').trim();
     const defaultValue = rawDefault.replace(/^`|`$/g, '').trim();
     if (!type || !defaultValue || !description) {
@@ -218,8 +251,8 @@ function renderConfigBody(body) {
     const fence = line.match(/^\s*(```+|~~~+)/);
     if (fence) { inFence = !inFence; out.push(line); continue; }
     if (!inFence) {
-      const h2 = line.match(/^##\s+(.+?)\s*$/);
-      if (h2) section = h2[1];
+      const h2 = atxTitle(line, 2);
+      if (h2 !== null) section = h2;
     }
     if (!inFence && section && !/fixed defaults|^related$/i.test(section)) {
       const row = line.match(/^\|\s*`([A-Za-z][A-Za-z0-9]*)`\s*\|(.*)$/);
@@ -269,10 +302,10 @@ function splitH2(body) {
   let inFence = false;
   for (const line of lines) {
     if (/^\s*(```+|~~~+)/.test(line)) inFence = !inFence;
-    const h2 = !inFence ? line.match(/^##\s+(.+?)\s*$/) : null;
-    if (h2) {
+    const h2 = !inFence ? atxTitle(line, 2) : null;
+    if (h2 !== null) {
       if (current) sections.push({ heading: current.heading, lines: current.lines });
-      current = { heading: h2[1], lines: [] };
+      current = { heading: h2, lines: [] };
     } else if (current) current.lines.push(line);
     else intro.push(line);
   }
@@ -310,8 +343,10 @@ for (const section of apiParts.sections) {
   for (const line of section.body.split('\n')) {
     if (/^\s*(```+|~~~+)/.test(line)) { inFence = !inFence; continue; }
     if (inFence) continue;
-    const h = line.match(/^#{3,6}\s+(.+?)\s*$/);
-    if (h && !apiSubAnchorToSlug.has(subSlugger.slug(h[1]))) apiSubAnchorToSlug.set(subSlugger.slug(h[1]), page.slug);
+    const info = headingInfo(line);
+    if (info && info.level >= 3 && info.level <= 6 && !apiSubAnchorToSlug.has(subSlugger.slug(info.title))) {
+      apiSubAnchorToSlug.set(subSlugger.slug(info.title), page.slug);
+    }
   }
 }
 function resolveApiAnchor(anchor) {
@@ -379,19 +414,69 @@ function rewriteInline(text, sourceRel) {
   const codeSpans = [];
   const protectedText = text.replace(/`[^`\n]+`/g, (match) => {
     codeSpans.push(match);
-    return `\u0000${codeSpans.length - 1}\u0000`;
+    return `\uE000${codeSpans.length - 1}\uE000`;
   });
-  const rewritten = protectedText.replace(/(!?\[[^\]\n]*\]\()([^)\s]+)(\s+"[^"]*")?\)/g, (match, pre, target, title = '') => {
-    const next = rewriteTarget(target, sourceRel, pre.startsWith('!'));
-    return `${pre}${next}${title})`;
-  });
+  let rewritten = '';
+  let index = 0;
+  while (index < protectedText.length) {
+    const image = protectedText[index] === '!';
+    const open = image ? index + 1 : index;
+    if (protectedText[open] !== '[') {
+      rewritten += protectedText[index];
+      index += 1;
+      continue;
+    }
+    const closeBracket = protectedText.indexOf(']', open + 1);
+    const lineEnd = protectedText.indexOf('\n', open + 1);
+    if (closeBracket === -1 || (lineEnd !== -1 && closeBracket > lineEnd) || protectedText[closeBracket + 1] !== '(') {
+      rewritten += protectedText[index];
+      index += 1;
+      continue;
+    }
+    const targetStart = closeBracket + 2;
+    let targetEnd = targetStart;
+    while (targetEnd < protectedText.length) {
+      const ch = protectedText[targetEnd];
+      if (ch === ')' || ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') break;
+      targetEnd += 1;
+    }
+    if (targetEnd === targetStart || targetEnd >= protectedText.length) {
+      rewritten += protectedText[index];
+      index += 1;
+      continue;
+    }
+    let end = -1;
+    let title = '';
+    if (protectedText[targetEnd] === ')') {
+      end = targetEnd + 1;
+    } else {
+      let quoteStart = targetEnd;
+      while (quoteStart < protectedText.length && (protectedText[quoteStart] === ' ' || protectedText[quoteStart] === '\t' || protectedText[quoteStart] === '\r' || protectedText[quoteStart] === '\n')) quoteStart += 1;
+      if (quoteStart > targetEnd && protectedText[quoteStart] === '"') {
+        const quoteEnd = protectedText.indexOf('"', quoteStart + 1);
+        if (quoteEnd !== -1 && protectedText[quoteEnd + 1] === ')') {
+          title = protectedText.slice(targetEnd, quoteEnd + 1);
+          end = quoteEnd + 2;
+        }
+      }
+    }
+    if (end === -1) {
+      rewritten += protectedText[index];
+      index += 1;
+      continue;
+    }
+    const pre = protectedText.slice(index, targetStart);
+    const target = protectedText.slice(targetStart, targetEnd);
+    rewritten += `${pre}${rewriteTarget(target, sourceRel, image)}${title})`;
+    index = end;
+  }
   const rewrittenHtml = rewritten.replace(/<(?:img|video|source|audio)\b[^>]*>/gi, (tag) =>
     tag.replace(
       /(\s(?:src|poster)=["'])([^"']+)(["'])/gi,
       (match, before, target, after) => `${before}${rewriteTarget(target, sourceRel, true)}${after}`,
     ),
   );
-  return rewrittenHtml.replace(/\u0000(\d+)\u0000/g, (_, index) => codeSpans[Number(index)]);
+  return rewrittenHtml.replace(/\uE000(\d+)\uE000/g, (_, index) => codeSpans[Number(index)]);
 }
 function rewriteMarkdown(md, sourceRel) {
   const lines = md.split('\n');
@@ -444,11 +529,11 @@ function normalizeEndpointHeadings(md) {
   return lines.map((line) => {
     if (/^\s*(```+|~~~+)/.test(line)) { inFence = !inFence; return line; }
     if (inFence) return line;
-    const heading = line.match(/^(#{1,6})(\s+.*)$/);
-    if (!heading) return line;
-    const level = heading[1].length;
-    if (level < firstLevel) return line;
-    return `${'#'.repeat(Math.max(2, level - shift))}${heading[2]}`;
+    const info = headingInfo(line);
+    if (!info) return line;
+    if (info.level < firstLevel) return line;
+    const rest = line.slice(info.level);
+    return `${'#'.repeat(Math.max(2, info.level - shift))}${rest}`;
   }).join('\n');
 }
 
@@ -629,10 +714,10 @@ let clInFence = false;
 for (const line of clLines) {
   if (/^\s*(```+|~~~+)/.test(line)) clInFence = !clInFence;
   if (!clInFence && /^#\s+/.test(line) && clSections.length === 0 && !clCurrent) continue;
-  const h2 = !clInFence ? line.match(/^##\s+(.+?)\s*$/) : null;
-  if (h2) {
+  const h2 = !clInFence ? atxTitle(line, 2) : null;
+  if (h2 !== null) {
     if (clCurrent) clSections.push({ heading: clCurrent.heading, lines: clCurrent.lines });
-    clCurrent = { heading: h2[1], lines: [] };
+    clCurrent = { heading: h2, lines: [] };
   } else if (clCurrent) clCurrent.lines.push(line);
   else clIntroLines.push(line);
 }
@@ -680,7 +765,10 @@ changelogEntries.push(changelogEntry);
 const archiveDir = path.join(contentRoot, 'docs/changelog/archive');
 fs.mkdirSync(archiveDir, { recursive: true });
 const archiveItems = archiveSections.map((section) => {
-  const rawVersion = section.heading.replace(/[—–].*$/, '').trim();
+  const emDash = section.heading.indexOf('—');
+  const enDash = section.heading.indexOf('–');
+  const dashIndex = emDash === -1 ? enDash : enDash === -1 ? emDash : Math.min(emDash, enDash);
+  const rawVersion = section.heading.slice(0, dashIndex === -1 ? section.heading.length : dashIndex).trim();
   const versionSlug = /^\d+(\.\d+)*$/.test(rawVersion) ? rawVersion.replace(/\./g, '-') : slugFor(rawVersion) || slugFor(section.heading);
   const route = `changelog/archive/${versionSlug}`;
   const body = `## ${section.heading}\n\n${section.lines.join('\n').trim()}\n\n<p class="archive-back"><a href="${docUrl('changelog/archive')}">← Back to the changelog archive</a></p>`;
@@ -916,7 +1004,7 @@ fs.writeFileSync(path.join(generatedRoot, 'by-id.json'), JSON.stringify(byId, nu
 fs.writeFileSync(path.join(generatedRoot, 'sidebar.json'), JSON.stringify(sidebar, null, 2));
 fs.writeFileSync(path.join(generatedRoot, 'config-index.json'), JSON.stringify(configIndex, null, 2));
 // Raw markdown for every docs route already written above. Add llms.txt / llms-full.txt / robots.txt.
-const siteOrigin = (process.env.SITE_URL || '').trim().replace(/\/+$/, '');
+const siteOrigin = trimTrailingSlashes((process.env.SITE_URL || '').trim());
 const absUrl = (p) => (siteOrigin ? `${siteOrigin}${p}` : p);
 function rawLinkFor(entry) { return absUrl(entry.rawUrl); }
 const llmsLines = ['# AEM Job Manager', '', '> An operations console for Apache Sling jobs on AEM as a Cloud Service: inspect, stop, retry, requeue and audit without SSH, JMX or the Felix console.', '', 'Every link below points to clean Markdown generated from the canonical repository docs.', ''];

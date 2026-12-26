@@ -28,7 +28,7 @@ public interface JobControlService {
      *                       ordinary request. Merged into every action audit row, so an impersonated
      *                       write names both principals.
      */
-    record AuditContext(String actor, String role, String remoteIp, String userAgent,
+    record AuditContext(String user, String role, String remoteIp, String userAgent,
                         String requestId, String idempotencyKey, Map<String, String> identity) {
     }
 }

@@ -53,7 +53,7 @@ public interface ActionRequestStore {
      * @return true when the caller may execute; false when the id is already completed or is held
      *         by a live request, in which case {@link #find(String)} answers why.
      */
-    boolean claim(String requestId, String fingerprint, String action, String actor, int jobCount);
+    boolean claim(String requestId, String fingerprint, String action, String user, int jobCount);
 
     /**
      * The ids of this request that were already applied by an earlier, interrupted attempt.

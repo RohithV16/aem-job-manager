@@ -165,7 +165,7 @@ optional when not reported). It never returns a webhook URL, a recipient address
 carries the token. `enabled` is the master switch; a transport is
 enabled only by its own configuration (recipients or a valid webhook URL) — there are no channel
 checkboxes. Failure notifications are immediate with redacted `.txt` logs attached for all email
-recipients and a fixed 10-line chat excerpt, write operations are immediate with actor user id and
+recipients and a fixed 10-line chat excerpt, write operations are immediate with user id and
 job details, and successes are batched on the configured cron digest. Delivery is asynchronous and
 one-way: the response to a write never waits for it, and no inbound chat endpoint exists. See
 [notifications.md](../operations/notifications.md).
@@ -535,8 +535,8 @@ Administrator only.
 | Parameter | Meaning |
 | --- | --- |
 | `from`, `to` | `yyyy-MM-dd` UTC calendar days matching the audit day buckets; defaults to the last 7 days |
-| `action` | Case-insensitive exact match; current values include `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `RETENTION`, `REDACT`, `REDACTED`, `REDRIVE`, `QUARANTINE_READ`, `ELEVATION`, `JOB_TRIGGER`, `VIEW_SAVE`, `VIEW_DELETE`, `ATTESTATION_EXPORT`, `RELAY` |
-| `actor` | Case-insensitive substring of the full actor column (for impersonation that is `<impersonator> as <effectiveUser>`) |
+| `action` | Case-insensitive exact match; current values include `LIST`, `VIEW`, `EXPORT`, `STOP`, `RETRY`, `REMOVE`, `REQUEUE`, `PURGE`, `RETENTION`, `REDACT`, `REDACTED`, `REDRIVE`, `ELEVATION`, `JOB_TRIGGER`, `VIEW_SAVE`, `VIEW_DELETE`, `ATTESTATION_EXPORT`, `RELAY` |
+| `user` | Case-insensitive substring of the full user column (for impersonation that is `<impersonator> as <effectiveUser>`) |
 | `jobId` | Exact job id |
 | `outcome` | Case-insensitive exact match; examples include `OK`, `INTENT`, `PARTIAL`, `BLOCKED`, `STOPPED`, `STOP_REQUESTED`, `RETRIED`, `REMOVED`, `REQUEUED`, `ALREADY_REQUEUED`, `ALREADY_APPLIED`, `CONFLICT`, `FORBIDDEN`, `ERROR`, `NOT_FOUND`, `REFUSED`, `RELAY_SENT`, `RELAY_FAILED` |
 | `requestId` | Exact match on the correlation id carried in `metadata.requestId` |
@@ -565,9 +565,9 @@ The response body:
 Administrator only. Same filters as the JSON read; `limit` is ignored and the export runs up to `maxExportRows` (including configured values above 5,000, while the JSON read's own `limit` stays capped at 5,000). The response is `text/csv` with a `Content-Disposition`
 attachment filename plus `X-Audit-Truncated`, `X-Audit-Total-Records` and `X-Audit-Returned-Records`
 so a partial file can be detected. Columns are
-`created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,environment,authenticatedAs,effectiveUser`
+`created,action,user,role,jobId,topic,outcome,message,remoteIp,durationMs,environment,authenticatedAs,effectiveUser`
 — the two identity fields are appended after the existing columns so ordinary and impersonated
-exports stay attributable without parsing `actor`. Exports neutralize spreadsheet formulas and line
+exports stay attributable without parsing `user`. Exports neutralize spreadsheet formulas and line
 breaks (including both identity columns), and record an `EXPORT` audit event when `auditExports` is
 enabled.
 
@@ -579,10 +579,11 @@ listing jobs writes a `LIST` event only when `auditReadOperations` is `true`; wi
 default (`false`) no JCR row is written, because with many operators the read rows bury the writes.
 Successful writes that pass the gateway and reach an endpoint's audit stage, their post-intent
 outcomes, job-action gate/policy refusals, elevation, nightly retention purge, redrive, job
-triggers, shared-view changes and quarantine reads are recorded. Request-level refusals rejected
+triggers and shared-view changes are recorded. Quarantine list and record reads are
+administrator-only and are not audited. Request-level refusals rejected
 before that audit stage (role, tier, CSRF, read-only and impersonation gateway guards on views,
 elevation, trigger and quarantine) do not write an audit row. `AUDIT_UNAVAILABLE` fails closed
-where the audit step is a pre-write INTENT or a disclosure gate; post-mutation outcome rows are
+where the audit step is a pre-write INTENT; post-mutation outcome rows are
 best-effort (a job action reports `auditRecorded: false` after the mutation).
 
 Audit purging is **scheduled-only**: `AuditRetentionJobExecutor` is the sole caller of
@@ -787,7 +788,7 @@ group).
 
 The grant belongs to the caller: while it is live **that user** may write, and no other session
 becomes writable. Every write made in the window carries the grant's `id` as `elevation` and the
-holder as `elevationActor` in its audit metadata, so a break-glass write is attributable without
+holder as `elevationUser` in its audit metadata, so a break-glass write is attributable without
 correlating timestamps.
 
 ## `GET …/api/quarantine` and `POST …/api/quarantine`
@@ -807,10 +808,10 @@ cleanup, and the nightly `AuditRetentionJobExecutor` also calls `QuarantineServi
 expired records are reclaimed even on quiet instances (a failure is isolated and logged at WARN
 without skipping the other retention sweeps).
 
-- `GET ?id=<fingerprint>/<sanitized-jobId>` returns one record. **Administrator only**, and the read
-  itself is audited as `QUARANTINE_READ`.
+- `GET ?id=<fingerprint>/<sanitized-jobId>` returns one record. **Administrator only**; the read is
+  not audited.
 - `GET` with no `id` lists records (newest first), optionally `?fingerprint=`; also administrator
-  only, and the list fetch is audited as `QUARANTINE_READ` too. The list carries `canRedrive`: true
+  only; the list is not audited. The list carries `canRedrive`: true
   only when the caller's role may requeue **and** the console is writable (read-only mode off, or a
   live elevation). It is the same pair of checks the `POST` applies, so a client must render the
   Redrive control from this field rather than infer it. `limit` defaults to 100 and is capped at
@@ -1046,9 +1047,9 @@ path), selected inside the filter by resource type rather than a fixed `@SlingSe
 pattern so the console API still works when the dashboard is mounted at a custom path: it calls `RequestCorrelation.begin(request, response)` before dispatch and
 `RequestCorrelation.complete(...)` in `finally`, so every servlet and Sling Model exporter response —
 including `400`/`401`/`403`/`500` — carries the id in `X-AJM-Request-Id`. The id is also written to
-the request MDC (`ajmRequestId`, `ajmOperation`, with actor/outcome/duration/tier/instance stamped at
+the request MDC (`ajmRequestId`, `ajmOperation`, with user/outcome/duration/tier/instance stamped at
 completion), to audit metadata, and to one JSON access-log line (`msg=api.request`, logged at
-DEBUG) on `io.github.rohithv16.aem.jobmanager.access` with `requestId`, `actor`, `operation`, `outcome`,
+DEBUG) on `io.github.rohithv16.aem.jobmanager.access` with `requestId`, `user`, `operation`, `outcome`,
 `status`, `durationMs`, `tier`, `instanceId` and `path`. The `operation` label is a fixed allowlist
 (`meta`, `health`, `stats`, `audit`, `list`, `detail`, `explain`, `action`, `elevation`, `quarantine`,
 `queue`, `diagnostics`, `attestation`, `views`, `trigger`, `export`, `other`); an unrecognized path

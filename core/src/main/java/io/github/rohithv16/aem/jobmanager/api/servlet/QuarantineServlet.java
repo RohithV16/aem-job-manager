@@ -31,9 +31,7 @@ import java.util.Map;
  *
  * <ul>
  *   <li>{@code GET} (administrator only): {@code ?id=<fingerprint>/<jobId>} returns one record,
- *       otherwise the list, optionally narrowed by {@code ?fingerprint=}. Both reads are audited
- *       as {@code QUARANTINE_READ}: a record contains a job's properties, so disclosure is not a
- *       page view.</li>
+ *       otherwise the list, optionally narrowed by {@code ?fingerprint=}. Reads are not audited.</li>
  *   <li>{@code POST} {@code {"id":"…","reason":"…"}}: redrives as a new job under {@code REDRIVE},
  *       obeying the role, CSRF, effective write mode and the same requeue switch a clone uses.
  *       A body with {@code "action":"redact"} instead blanks the record's free text
@@ -67,7 +65,6 @@ public class QuarantineServlet extends ApiServlet {
     @Override
     protected void doGet(SlingHttpServletRequest request, SlingHttpServletResponse response)
             throws ServletException, IOException {
-        long started = System.currentTimeMillis();
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
             if (!ApiSupport.isAdmin(capabilities)) {
@@ -80,32 +77,14 @@ public class QuarantineServlet extends ApiServlet {
                 if (!id.matches("^[0-9a-f]{12}/(?!\\.{1,2}$)[A-Za-z0-9_.-]+$")) {
                     throw ApiException.badRequest("The quarantine id is not valid.");
                 }
-                JobDtos.QuarantineRecord entry = quarantine.read(id);
-                boolean audited = audit(new ApiSupport.AuditParameters(request, context,
-                        capabilities, "QUARANTINE_READ", entry.jobId(), entry.topic(), "OK",
-                        "Read a quarantined failure.", started,
-                        Map.of(KEY_QUARANTINE_ID, entry.id())));
-                if (!audited) {
-                    throw new ApiException(503, "AUDIT_UNAVAILABLE",
-                            "The audit trail is unavailable, so the quarantined payload was not disclosed.");
-                }
-                writeJson(response, 200, entry);
+                writeJson(response, 200, quarantine.read(id));
                 return;
             }
             JobDtos.QuarantinePage page = quarantine.list(param(request, "fingerprint", null),
                     intParam(request, "limit", 100));
             // emit the live write verdict. The Parked tab renders Redrive from this field, so
             // the control can never promise a write the POST below refuses.
-            page = page.withCanRedrive(canRedrive(capabilities));
-            boolean audited = audit(new ApiSupport.AuditParameters(request, context, capabilities,
-                    "QUARANTINE_READ", null, null, "OK", "Listed quarantined failures.", started,
-                    Map.of("returned", Integer.toString(page.records().size()),
-                            "total", Integer.toString(page.total()))));
-            if (!audited) {
-                throw new ApiException(503, "AUDIT_UNAVAILABLE",
-                        "The audit trail is unavailable, so the quarantined list was not disclosed.");
-            }
-            writeJson(response, 200, page);
+            writeJson(response, 200, page.withCanRedrive(canRedrive(capabilities)));
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {
@@ -205,10 +184,10 @@ public class QuarantineServlet extends ApiServlet {
             throw new ApiException(503, "AUDIT_UNAVAILABLE",
                     "The audit trail is unavailable, so nothing was redriven.");
         }
-        String actor = ApiSupport.userId(request);
+        String user = ApiSupport.userId(request);
         JobDtos.RedriveResponse result;
         try {
-            result = runRedrive(id, actor, requestId);
+            result = runRedrive(id, user, requestId);
         } catch (RuntimeException exception) {
             auditFailure(request, context, capabilities, ACTION_REDRIVE, entry.jobId(),
                     entry.topic(), "Redrive failed: " + exception.getMessage(), started, metadata,
@@ -262,12 +241,12 @@ public class QuarantineServlet extends ApiServlet {
         return metadata;
     }
 
-    private JobDtos.RedriveResponse runRedrive(String id, String actor, String requestId) {
+    private JobDtos.RedriveResponse runRedrive(String id, String user, String requestId) {
         if (requestId == null) {
-            return quarantine.redrive(id, actor);
+            return quarantine.redrive(id, user);
         }
-        JobDtos.RedriveResponse response = quarantine.redrive(id, actor, requestId);
-        return response != null ? response : quarantine.redrive(id, actor);
+        JobDtos.RedriveResponse response = quarantine.redrive(id, user, requestId);
+        return response != null ? response : quarantine.redrive(id, user);
     }
 
     private static Map<String, String> outcomeMetadata(JobDtos.QuarantineRecord entry,
