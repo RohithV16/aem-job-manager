@@ -1,0 +1,70 @@
+name: Sign existing release
+
+# Manual maintenance utility: backfill detached GPG signatures on an existing mutable GitHub
+# release (for releases published before signed assets were attached automatically).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to sign (for example v1.1.4)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sign-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            v[0-9]*) ;;
+            *) echo "::error::tag must start with v and a digit"; exit 1 ;;
+          esac
+          mkdir -p release-assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets \
+            --pattern '*.zip' --pattern '*.jar' --pattern 'SHA256SUMS'
+          for file in release-assets/*.zip release-assets/*.jar release-assets/SHA256SUMS; do
+            test -f "$file" || { echo "::error::missing release asset $file"; exit 1; }
+          done
+
+      - name: Import signing key
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --list-secret-keys --keyid-format=long
+
+      - name: Sign release assets
+        env:
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          for file in release-assets/*.zip release-assets/*.jar release-assets/SHA256SUMS; do
+            printf '%s' "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+              --passphrase-fd 0 --armor --detach-sign --output "${file}.asc" "$file"
+            gpg --batch --verify "${file}.asc" "$file"
+          done
+
+      - name: Upload signatures
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" release-assets/*.asc --repo "$GITHUB_REPOSITORY"

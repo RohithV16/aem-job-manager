@@ -100,6 +100,8 @@
         <maven.help.version>3.6.0</maven.help.version>
         <versions.maven.version>2.26.0</versions.maven.version>
         <sonar.maven.version>5.9.0.7382</sonar.maven.version>
+        <!-- Main-analysis workflow's `mvn sonar:sonar` target and Scorecard SAST detection. -->
+        <sonar.host.url>https://sonarcloud.io</sonar.host.url>
         <jacoco.version>0.8.16</jacoco.version>
         <bnd.version>7.5.0</bnd.version>
         <htl.version>2.0.4-1.4.0</htl.version>

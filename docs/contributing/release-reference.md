@@ -161,7 +161,7 @@ Nexus/Artifactory or GitHub Packages and consume it with `<type>zip</type>` in t
 
 ## GitHub Actions
 
-Seven workflows:
+Eight workflows:
 
 - **`.github/workflows/sonarcloud.yml`** — the analysis gate. The `pr-gate` job runs on **pull
   requests** (`opened`, `synchronize`, `reopened`) with `contents: read` only (no OIDC token, so fork
@@ -195,6 +195,10 @@ Seven workflows:
   Java compiles only the core module; JavaScript/TypeScript runs build-free. Results upload to code
   scanning with job-level `security-events: write`, `packages: read`, `actions: read` and
   `contents: read`; every action is pinned to a full SHA.
+- **`.github/workflows/sign-existing-release.yml`** — manual maintenance dispatch that attaches
+  detached GPG `.asc` signatures for the zip, jar and `SHA256SUMS` of an existing mutable GitHub
+  release using `GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`. It backfills releases published before signing
+  was added and is not a pull-request gate.
 
 There is deliberately no separate plain full-build workflow: it re-ran the same reactor per commit
 and analyzed nothing, and a fresh runner needs no clean step. Maven Central publishing requires the
