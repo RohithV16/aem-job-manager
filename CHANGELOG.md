@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+_No unreleased changes yet._
+
+## 1.1.5 — 2026-12-26
+
 ### 2026-12-26
 
 - **Audit uses User terminology and a toggleable My actions preset** — Audit filters, table headers, API query/response fields, CSV output, NDJSON sink output (`schemaVersion` 2), access logs and notifications use `user` instead of `actor` (including `elevationUser` metadata), while previously persisted audit rows remain readable through a legacy fallback; **My actions** now toggles its user filter off on a second click.

@@ -93,8 +93,8 @@ beside the source tag and/or Maven Central as `io.github.rohithv16:aem-job-manag
 alongside it so other AEM projects can compile against the API. Both inherit from the published
 parent POM. `ui.apps` and `ui.config` are embedded in `all` and are not published on their own;
 `ui.frontend` is build-time only. GitHub Releases and Maven Central are independent channels and can
-be at different versions: `1.1.4` is the current tagged release (2026-12-25);
-`1.1.1` is the latest Maven Central release (Maven Central can lag GitHub Releases).
+be at different versions: `1.1.5` is the current tagged release (2026-12-26);
+`1.1.5` is the latest Maven Central release (Maven Central can lag GitHub Releases).
 
 Central needs a verified `io.github.rohithv16` namespace, the `central-publishing-maven-plugin` in
 the release profile, a GPG signature per artifact plus sources/javadoc jars for the library, and
