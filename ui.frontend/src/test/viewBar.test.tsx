@@ -12,7 +12,7 @@ import { defaultFilters } from '../lib/urlState';
 import type { SharedView } from '../api/types';
 
 /**
- * Gap #2: one bar, two kinds of view — the built-in presets and the team's shared views.
+ * One bar, two kinds of view: the built-in presets and the team's shared views.
  *
  * These are the guarantees the merge has to hold: the team's views appear beside the built-ins,
  * each button says where it lives, and removing one takes the shared store path. A save that the

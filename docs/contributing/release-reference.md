@@ -50,26 +50,25 @@ channels.
 
 What a new release run does, in order (and why in that order):
 
-1. **Gate** — fail-fast target checks (fails immediately if neither `github_release` nor
-   `maven_central` is checked, or if `release_tag` is combined with `github_release` alone),
-   then frontend dependency install/audit, typecheck and coverage; backend Maven `verify` (on
-   `main`, or on the supplied `release_tag`).
+1. **Gate** — fail-fast target check (fails immediately if neither `github_release` nor
+   `maven_central` is checked), `scripts/test_next_version.py`, frontend dependency install/audit,
+   typecheck and coverage; backend Maven `verify` on the checked-out `main` commit. The gate
+   exports its tested `GITHUB_SHA` to the publish job.
 2. **Identify** — `release.yml` skips `*-beta.*`/`*-SNAPSHOT` tags, calls
    `scripts/next-version.py release <last-stable-tag> <pom> <bump>` to compute the version, and
-   refuses a tag that already exists before versioning or publishing; with `release_tag` it
-   validates the existing stable tag instead.
+   refuses a tag that already exists before versioning or publishing.
 3. **Version POMs** — `versions:set` moves every module and the parent reference together.
 4. **Import the signing key** — when `maven_central` is selected and both Central secrets exist.
-5. **Build** — when Central is enabled (`maven_central` selected and both `MAVEN_CENTRAL_*` secrets
-   set), a `release`-profile `deploy` signs the artifacts, publishes them automatically
-   (`autoPublish=true`) and waits until Central reports them `PUBLISHED`; otherwise (when
-   `maven_central` is not selected) a plain `package`. Missing Central secrets fail the earlier
-   validation step. The tests already ran in the gate; this build only has to produce the publishable
-   set.
-6. **Inspect and checksum** — the `all` zip must contain the install containers, the vault filter,
-   and the three deployables *embedded* (not merely referenced); the core jar is copied to
+5. **Build** — a plain `package` produces the publishable set (the tests already ran in the gate);
+   then, when Central is enabled (`maven_central` selected and both `MAVEN_CENTRAL_*` secrets set),
+   a `release`-profile `deploy` signs the artifacts, publishes them automatically
+   (`autoPublish=true`) and waits until Central reports them `PUBLISHED`. Missing Central secrets
+   fail the earlier validation step, before any build.
+6. **Inspect and checksum** — before the Central deploy, the `all` zip is checked for the install
+   containers, the vault filter and the three deployables *embedded* at the exact release version
+   (not merely referenced); the core jar is copied to
    `all/target/aem-job-manager.core-<version>.jar` and `SHA256SUMS` is written over both the zip
-   and the jar.
+   and the jar. The docs update is preflighted with `--dry-run` before the deploy too.
 7. **Point docs and homepage at the release tag** — cuts the `## Unreleased` entries in
    `CHANGELOG.md` under the new `## X.Y.Z — YYYY-MM-DD` release heading (leaving a fresh placeholder
    `## Unreleased` section), refreshes the current tagged-release references in the docs, and updates
@@ -83,20 +82,23 @@ What a new release run does, in order (and why in that order):
    missing in an applicable step, the step fails before committing.
 8. **Commit and tag** — a `release: vX.Y.Z` commit and annotated tag are pushed to `main`.
 9. **GitHub Release** — only when `github_release` is selected: attaches the `all` zip, core jar and
-   `SHA256SUMS` (`--verify-tag`, `--generate-notes`).
+   `SHA256SUMS` (`--verify-tag`, `--generate-notes`), and records build-provenance attestations for
+   the zip and jar (`actions/attest-build-provenance`). Verify with `shasum -a 256 -c SHA256SUMS`
+   and `gh attestation verify <artifact> --repo RohithV16/aem-job-manager`.
 10. **Refresh the docs website** — dispatches the `site` workflow on `main` so the GitHub Pages
     site reflects the release commit and updated changelog even when the release push was made with
     the workflow token (which does not trigger push workflows automatically).
 11. **Next snapshot** — a `chore: begin X.Y.(Z+1)-SNAPSHOT` commit is pushed to `main`.
 
 Nothing lands on `main`, a tag or GitHub before step 8, so a failure in steps 1–7 leaves all three
-untouched. Maven Central publication is automatic and immutable: `autoPublish=true` with
-`waitUntil=published` causes the deploy step to publish the release and fail unless Central reaches
-`PUBLISHED`. Because the deploy happens before the commit, tag and GitHub Release, a failure after
-a successful Central publication (for example in the artifact inspection step) leaves the Central
-version published without the matching tag, so fix forward. When `maven_central` is selected, the
-publish job first validates the token pair against the Portal and fails on missing or rejected
-credentials (`401`/`403`) before the release build.
+untouched. The `publish` job is protected by the `maven-central-release` GitHub Environment
+(required reviewers configured in repository settings) and checks out the exact commit SHA
+recorded by the `gate` job. Maven Central publication is automatic and immutable: `autoPublish=true`
+with `waitUntil=published` causes the deploy step to publish the release and fail unless Central
+reaches `PUBLISHED`. Artifact verification, checksum generation and the docs dry-run all run before
+that deploy, leaving only the final docs update, commit, tag and GitHub Release afterwards. When
+`maven_central` is selected, the publish job first validates the token pair against the Portal and
+fails on missing or rejected credentials (`401`/`403`) before the release build.
 
 ## Required repository secrets
 
@@ -158,19 +160,18 @@ Nexus/Artifactory or GitHub Packages and consume it with `<type>zip</type>` in t
 
 Five workflows:
 
-- **`.github/workflows/sonarcloud.yml`** — the analysis gate. Runs the frontend dependency audit,
-  then the Maven `verify` lifecycle with the Sonar plugin, so the full reactor (frontend build,
-  typecheck, Vitest coverage, Java tests, JaCoCo ratchet, ArchitectureRulesTest, DTO contract) and
-  the Sonar analysis come from the same build; uploads the installable `all` zip as a workflow
-  artifact. Runs on **pull requests** (`opened`, `synchronize`, `reopened`) and manual
-  **`workflow_dispatch`** only (merges to `main` do not trigger it, so the default-branch quality
-  gate does not refresh automatically). Actions are pinned to full commit SHAs.
+- **`.github/workflows/sonarcloud.yml`** — the analysis gate. The `pr-gate` job runs on **pull
+  requests** (`opened`, `synchronize`, `reopened`) with `contents: read` only (no OIDC token, so fork
+  PRs cannot obtain Sonar credentials): frontend dependency audit plus the Maven `verify` lifecycle
+  (frontend build, typecheck, Vitest coverage, Java tests, JaCoCo ratchet, ArchitectureRulesTest,
+  DTO contract), and uploads the installable `all` zip as a workflow artifact. The separate
+  `main-analysis` job runs on manual **`workflow_dispatch` from `main` only** with `id-token: write`
+  and uploads the SonarCloud analysis. Actions are pinned to full commit SHAs.
 - **`.github/workflows/release.yml`** — the stable release. Manual `workflow_dispatch` with `bump`,
-  optional `release_tag` and the `github_release` / `maven_central` target checkboxes; gates,
-  versions, builds, tags and publishes the selected channels, then moves `main` to the next
-  `-SNAPSHOT`. A `release_tag` rebuild checks out that tag, skips versioning/tagging, the GitHub
-  Release and the next-snapshot step, and can only publish to Maven Central: it requires
-  `maven_central` and fails fast before the gate when combined with `github_release` alone.
+  and the `github_release` / `maven_central` target checkboxes; gates the tested commit, then the
+  environment-protected publish job checks out that exact SHA, versions, builds, verifies,
+  checksums, publishes the selected channels, tags and moves `main` to the next `-SNAPSHOT`.
+  Backfilling an existing tag on Central is out-of-band.
 - **`.github/workflows/beta.yml`** — manual beta prerelease from a branch (`vX.Y.Z-beta.N` tag and
   GitHub prerelease; no Maven Central).
 - **`.github/workflows/e2e-mock.yml`** — the hermetic Playwright gate. Runs the `mock` project

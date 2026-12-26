@@ -12,6 +12,7 @@ import io.github.rohithv16.aem.jobmanager.model.JobDtos;
 import io.github.rohithv16.aem.jobmanager.security.Identity;
 import io.github.rohithv16.aem.jobmanager.security.RoleResolver;
 import io.github.rohithv16.aem.jobmanager.service.JobControlService;
+import io.github.rohithv16.aem.jobmanager.service.impl.JobQueryServiceImpl;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.models.annotations.Exporter;
@@ -169,6 +170,10 @@ public class ExplainModel {
         String action = ApiSupport.param(request, "action", null);
         // `id` is what /detail takes; accepting it here keeps one job identifier across the API.
         String jobId = ApiSupport.param(request, "jobId", ApiSupport.param(request, "id", null));
+        if (jobId != null && !JobQueryServiceImpl.isValid(jobId.trim())) {
+            throw new ApiException(400, "INVALID_JOB_ID",
+                    "The job id contains unsupported characters.");
+        }
         body.put("action", action);
         body.put("jobId", jobId);
         if (action == null || jobId == null) {

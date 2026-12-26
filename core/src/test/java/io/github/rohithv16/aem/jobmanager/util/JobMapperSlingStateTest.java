@@ -11,7 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F1.1: the DTO must carry the real Sling state next to the normalised bucket, and an unreadable
+ * The DTO must carry the real Sling state next to the normalised bucket, and an unreadable
  * state must never look terminal (that would offer Remove/Requeue on a live job).
  */
 class JobMapperSlingStateTest {

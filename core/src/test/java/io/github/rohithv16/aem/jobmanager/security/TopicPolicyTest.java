@@ -15,7 +15,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Phase 7 (Gap #3): topic-scoped operator permissions.
+ * topic-scoped operator permissions.
  *
  * <p>The list the policy returns is the whole contract the rest of the bundle sees, so both of its
  * degenerate cases are pinned here: {@code null} is "unrestricted" and an empty list is

@@ -102,6 +102,47 @@ class ViewsServletAemContextTest {
     }
 
     @Test
+    void aTopicScopedViewerNeverSeesOutOfScopeTopicNamesInSavedFilters() throws Exception {
+        when(console.capabilities(any())).thenReturn(new JobDtos.Capabilities("viewer", true,
+                false, false, false, false, false, false, false, List.of("com/payments")));
+        when(store.list()).thenReturn(List.of(
+                new SharedViewStore.View("mixed", "Mixed",
+                        "{\"topics\":[\"com/payments/import\",\"com/hr/salaries\"],"
+                                + "\"q\":\"com/hr/salaries failed\",\"state\":\"FAILED\"}",
+                        "admin", 1L),
+                new SharedViewStore.View("in-scope", "Payments",
+                        "{\"topics\":[\"com/payments/import\"],\"state\":\"FAILED\"}",
+                        "admin", 2L)));
+
+        MockSlingHttpServletResponse response = invoke("GET", "viewer", Map.of(), null, false);
+
+        assertEquals(200, response.getStatus());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> views = (List<Map<String, Object>>) body(response).get("views");
+        String mixed = String.valueOf(views.get(0).get("filters"));
+        assertFalse(mixed.contains("com/hr/salaries"), mixed);
+        assertTrue(mixed.contains("com/payments/import"), mixed);
+        assertTrue(mixed.contains("[redacted]"), mixed);
+        assertEquals("{\"topics\":[\"com/payments/import\"],\"state\":\"FAILED\"}",
+                views.get(1).get("filters"), "an in-scope view stays readable");
+    }
+
+    @Test
+    void anAdminStillSeesTheStoredFilterVerbatim() throws Exception {
+        String filters = "{\"topics\":[\"com/payments/import\",\"com/hr/salaries\"],"
+                + "\"q\":\"com/hr/salaries failed\"}";
+        when(store.list()).thenReturn(List.of(
+                new SharedViewStore.View("mixed", "Mixed", filters, "admin", 1L)));
+
+        MockSlingHttpServletResponse response = invoke("GET", "admin", Map.of(), null, false);
+
+        assertEquals(200, response.getStatus());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> views = (List<Map<String, Object>>) body(response).get("views");
+        assertEquals(filters, views.get(0).get("filters"));
+    }
+
+    @Test
     void anEmptyStoreAnswersAnEmptyList() throws Exception {
         when(store.list()).thenReturn(List.of());
 

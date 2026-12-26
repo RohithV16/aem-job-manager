@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * F2.4: identical failures collapse; different failures do not.
+ * Identical failures collapse; different failures do not.
  */
 class FailureFingerprintTest {
 

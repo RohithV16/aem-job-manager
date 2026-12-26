@@ -54,7 +54,7 @@ public class JobActionServlet extends ApiServlet {
     private transient ConsoleContext context;
 
     /**
-     * F8.11: the outbound chat-ops relay. It lives in the transport layer on purpose: it sees the
+     * The outbound chat-ops relay. It lives in the transport layer on purpose: it sees the
      * applied batch's answer, it is not part of the transaction, and it has no route back into the
      * control service (no inbound command can be expressed by this type).
      */
@@ -66,7 +66,7 @@ public class JobActionServlet extends ApiServlet {
             throws ServletException, IOException {
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
-            // F5.4: the tier gate is a property of the instance, not of the request. It runs
+            // The tier gate is a property of the instance, not of the request. It runs
             // before CSRF and before any job is resolved, so a publish instance always answers
             // TIER_READ_ONLY and never looks like a CSRF or permission problem.
             context.requireWriteTier();
@@ -83,13 +83,13 @@ public class JobActionServlet extends ApiServlet {
                         "One job per action request; bulk actions are not supported.");
             }
             noStore(response);
-            // F7.5: the request's identity, including both principals when impersonating.
+            // The request's identity, including both principals when impersonating.
             io.github.rohithv16.aem.jobmanager.security.Identity identity =
                     io.github.rohithv16.aem.jobmanager.security.Identity.resolve(request,
                             settings(context));
             JobControlService.AuditContext auditContext = new JobControlService.AuditContext(
                     identity.actor(), capabilities.role(), remoteIp(request), userAgent(request),
-                    // P6-02: the correlation id the filter already put on the response header and
+                    // The correlation id the filter already put on the response header and
                     // the access log line; without it the STOP/RETRY/... rows had no Request value.
                     RequestCorrelation.id(request),
                     actionRequest.requestId(), identity.metadata());
@@ -99,7 +99,7 @@ public class JobActionServlet extends ApiServlet {
                 return;
             }
             JobDtos.ActionResponse result = controlService.execute(actionRequest, capabilities, auditContext);
-            // F8.11: one redacted, capped card per applied, non-replayed batch. The relay is not
+            // One redacted, capped card per applied, non-replayed batch. The relay is not
             // allowed to change the answer (it swallows its own failures), and a replayed request is
             // not a second action, so it is not a second card.
             if (relay != null && !result.replayed()) {

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 
 /**
  * One polite region and one assertive region, mounted once for the whole shell
- * (F3.7). Every message goes through these two nodes rather than through a
+ *. Every message goes through these two nodes rather than through a
  * fresh element per event: assistive technology only reliably announces text
  * that changes inside a live region it already watches.
  *

@@ -78,15 +78,20 @@ dropped from the detail property map entirely.
 `JobMapper.scrubValue` walks maps, collections and arrays recursively. Every nested map key is
 checked against both the built-in floor and the configured `redactPropertyPatterns` globs
 (`redactName(key, patterns)`), and every string value is passed through `JobMapper.redactText`,
-which scrubs `key=value` fragments and `Bearer <token>` pairs in place.
+which scrubs `key=value` fragments and `Bearer <token>` pairs in place. Free text longer than 8,192
+UTF-16 characters is truncated to that bound with `…[truncated]` before redaction, so a
+multi-megabyte message cannot make regex scanning unbounded.
 
 ## What is not redacted
 
 - **Job structural fields** (`topic`, `queue`, retry counts, timestamps) — not customer data.
   Free-text fields such as the result message and progress log are not name-redacted either, but
   `JobMapper.redactText` scrubs inline credentials from them.
-- **Audit metadata** — the audit trail is deliberately not name-redacted: it contains action facts,
-  and a redacted audit row would defeat its purpose. Do not put payloads in audit metadata.
+- **Audit metadata** — the audit trail is deliberately not name-redacted by key: it contains action
+  facts, and a redacted audit row would defeat its purpose. Do not put payloads in audit metadata.
+  Inline credentials typed into the audit `message` or non-structured metadata values are still
+  scrubbed centrally by `AuditServiceImpl.redactFreeText` before the JCR row, NDJSON line and CSV
+  export are produced, so the three surfaces cannot diverge.
 
 ## Limits worth stating
 

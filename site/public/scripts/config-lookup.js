@@ -13,7 +13,12 @@
 
   const keyCodes = Array.from(document.querySelectorAll('.sl-markdown-content code.config-key'));
   const total = keyCodes.length;
-  count.textContent = `${total} keys`;
+  const empty = document.createElement('p');
+  empty.className = 'config-lookup-empty';
+  empty.setAttribute('role', 'status');
+  empty.hidden = true;
+  root.appendChild(empty);
+  if (count) count.textContent = `${total} keys`;
 
   function apply() {
     const query = input.value.trim().toLowerCase();
@@ -34,11 +39,17 @@
       table.hidden = visibleRows === 0;
       const scrollWrapper = table.closest('.table-scroll');
       if (scrollWrapper) scrollWrapper.hidden = visibleRows === 0;
-      const heading = (scrollWrapper || table).previousElementSibling;
-      if (heading && heading.tagName === 'H2') heading.classList.toggle('config-section-empty', Boolean(query) && visibleRows === 0);
+      const previous = (scrollWrapper || table).previousElementSibling;
+      const heading = previous?.querySelector?.('h2') || (previous?.tagName === 'H2' ? previous : null);
+      const headingBlock = heading?.closest('.sl-heading-wrapper') || heading;
+      if (headingBlock) headingBlock.classList.toggle('config-section-empty', Boolean(query) && visibleRows === 0);
     }
-    count.textContent = query ? `${visibleTotal} of ${total} keys` : `${total} keys`;
-    reset.hidden = !query;
+    if (count) count.textContent = query ? `${visibleTotal} of ${total} keys` : `${total} keys`;
+    if (reset) reset.hidden = !query;
+    empty.hidden = !(query && visibleTotal === 0);
+    if (!empty.hidden) {
+      empty.textContent = `No keys match "${query}". Clear the filter to see all ${total} keys.`;
+    }
   }
 
   input.addEventListener('input', apply);

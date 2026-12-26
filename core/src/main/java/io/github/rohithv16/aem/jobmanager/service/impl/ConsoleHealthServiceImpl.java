@@ -69,7 +69,7 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
     @SuppressWarnings("java:S3077")
     private volatile AuditSinkService sinks;
 
-    /** #205: the runtime outcome of the durable audit write path, if the holder is present. */
+    /** the runtime outcome of the durable audit write path, if the holder is present. */
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
     @SuppressWarnings("java:S3077")
     private volatile AuditWriteHealth auditWriteHealth;
@@ -143,8 +143,14 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
                     "No audit sink is enabled: auditSinks=" + configuredSinks(current)
                             + ". Every audited write is refused.",
                     "Set auditSinks to at least ['jcr'] or name a registered sink id.", SCOPE_CONSOLE));
+        } else if (!scan.durable && current.anyFailure()) {
+                    // with no durable JCR store, an unhealthy side sink leaves no evidence at all.
+            rows.add(new Row(SINKS_ID, SINKS_LABEL, "FAIL",
+                    "No durable audit store and the enabled side sink(s) reported a delivery "
+                            + "failure; sink-only writes have no surviving record.",
+                    "Re-enable 'jcr' in auditSinks or repair the failing side sink.", SCOPE_CONSOLE));
         }
-        // P6-05: a typo such as 'JCR' or 'loger' used to fall through to a PASS row.
+        // A typo such as 'JCR' or 'loger' used to fall through to a PASS row.
         for (String unknown : current.unregisteredSinkIds()) {
             rows.add(new Row("sink-unknown-" + unknown, AUDIT_SINK_PREFIX + unknown, "WARN",
                     "'" + unknown + "' is configured in auditSinks but no sink answers to that id "
@@ -163,7 +169,7 @@ public class ConsoleHealthServiceImpl implements ConsoleHealthService {
         boolean enabled = Boolean.TRUE.equals(health.get("enabled"));
         if (AuditSinkService.JCR_SINK_ID.equals(id)) {
             scan.durable = enabled;
-            // P6-05: the durable store gets its own row. Without it the fallback said PASS
+            // The durable store gets its own row. Without it the fallback said PASS
             // while jcr was disabled and every write was refused.
             rows.add(enabled
                     ? new Row("sink-jcr", "Audit store: jcr", "PASS",

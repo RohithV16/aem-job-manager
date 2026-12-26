@@ -18,10 +18,10 @@ export interface Filters {
   rawStates: StateFilter[];
   q: string;
   range: Range;
-  /** Absolute window (ISO-8601), when the operator pinned one instead of a relative range. */
+  /** Absolute window, when the operator pinned one instead of a relative range. */
   from: string;
   to: string;
-  /** F5.6 ownership annotation filters. */
+  /** Ownership annotation filters. */
   site: string;
   owner: string;
   slaOnly: boolean;
@@ -31,7 +31,7 @@ export interface Filters {
   order: 'asc' | 'desc';
   /** Rows per request; 0 means "the instance's maximum". */
   pageSize: number;
-  /** F3.2 client-side triage refinement (`failed`, `no-progress`, …); '' when none. */
+  /** Client-side triage refinement (`failed`, `no-progress`, …); '' when none. */
   triage: string;
 }
 

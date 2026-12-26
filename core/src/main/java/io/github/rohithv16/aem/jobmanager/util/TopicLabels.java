@@ -44,8 +44,8 @@ public final class TopicLabels {
     }
 
     /**
-     * M6: {@link #matches} supports an exact topic or a <em>trailing</em> {@code *} only. A
-     * pattern such as {@code com/acme/*&#47;job} is compared literally and silently matches
+     * {@link #matches} supports an exact topic or a <em>trailing</em> {@code *} only. A
+     * pattern such as {@code com/acme/*&;job} is compared literally and silently matches
      * nothing, so callers must reject it rather than score it.
      */
     public static boolean isSupportedPattern(String pattern) {

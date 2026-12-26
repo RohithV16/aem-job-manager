@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * The #2/#13 client additions: the jobs CSV URL shares the list query mapping, and the Trigger
+ * The / client additions: the jobs CSV URL shares the list query mapping, and the Trigger
  * dashboard's three calls (template by job id, template by topic, trigger) hit `/trigger.json`.
  */
 
@@ -35,7 +35,7 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
 });
 
-describe('listCsvUrl (#2)', () => {
+describe('listCsvUrl', () => {
   it('builds the export URL with the same params the JSON list sends', async () => {
     const api = await loadClient();
     const url = api.listCsvUrl({
@@ -63,7 +63,7 @@ describe('listCsvUrl (#2)', () => {
   });
 });
 
-describe('the trigger endpoint (#13)', () => {
+describe('the trigger endpoint', () => {
   it('reads a template by job id', async () => {
     const template = {
       jobId: 'job-1', topic: 'com/acme/import', omitted: false,

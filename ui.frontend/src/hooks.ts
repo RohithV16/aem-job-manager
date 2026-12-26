@@ -36,7 +36,7 @@ export function useMeta(sessionExpired = false) {
     queryFn: fetchMeta,
     staleTime: 5 * 60_000,
     retry: 0,
-    // M6: while a break-glass grant is live the header must not keep claiming writes are on after
+    // While a break-glass grant is live the header must not keep claiming writes are on after
     // the grant lapsed, so poll until it is gone. Once the session is gone the shell is on the
     // sign-in screen: polling would only keep firing 401s behind it.
     refetchInterval: (query) => {
@@ -46,7 +46,7 @@ export function useMeta(sessionExpired = false) {
   });
 }
 
-/** F1.8: the edge probe, cached for five minutes because it checks once a minute server-side. */
+/** The edge probe, cached for five minutes because it checks once a minute server-side. */
 export function useHealth() {
   return useQuery({
     queryKey: ['health'],
@@ -57,7 +57,7 @@ export function useHealth() {
 }
 
 /**
- * F6.4: the queue board for the static About page. It is read once per visit (and on a manual
+ * The queue board for the static About page. It is read once per visit (and on a manual
  * reload) rather than polled every 30 s while an operator leaves About open in a tab.
  */
 export function useQueue() {
@@ -69,7 +69,7 @@ export function useQueue() {
   });
 }
 
-/** F6.5: diagnostics are fetched only when an administrator asks for them. */
+/** Diagnostics are fetched only when an administrator asks for them. */
 export function useDiagnostics(enabled: boolean) {
   return useQuery({
     queryKey: ['diagnostics'],
@@ -101,16 +101,17 @@ export interface JobsFeed {
   hasMore: boolean;
   isLoading: boolean;
   isFetching: boolean;
+  isPlaceholderData: boolean;
   /** A next page is in flight (the sentinel and the explicit button both use this). */
   isLoadingMore: boolean;
   error?: Error;
   /** True while any held page carries the server's refused-cursor marker. */
   cursorExpired: boolean;
-  /** Set when a refused cursor actually forced a reset, and which fetch caused it (H3/M9). */
+  /** Set when a refused cursor actually forced a reset, and which fetch caused it. */
   cursorReset: CursorReset | null;
   /** Jobs that arrived after the operator opened the list, not yet acknowledged. */
   newSinceStart: number;
-  /** Stable for the life of the list: safe as an observer dependency (H1). */
+  /** Stable for the life of the list: safe as an observer dependency. */
   fetchNextPage: (onSettled?: (succeeded: boolean) => void) => void;
   refetch: () => void;
   /** Drop everything below page 0 (used when the server rejects the cursor). */
@@ -120,7 +121,7 @@ export interface JobsFeed {
 }
 
 /**
- * The job list (F3.3).
+ * The job list.
  *
  * Pages are keyset-cursor pages: `getNextPageParam` reads `nextCursorToken` and
  * the integer `nextCursor` is never consulted.
@@ -148,25 +149,21 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
   const pages = query.data?.pages ?? [];
   const data = pages[0];
   const { jobs } = useMemo(() => flattenJobPages(pages), [pages]);
-  const headSummary = data?.summary;
-  const busy = (headSummary?.active ?? 0) + (headSummary?.queued ?? 0);
 
-  /** H1: the same guard serves the sentinel and the button, so a same-tick race costs no request. */
+  /** The same guard serves the sentinel and the button, so a same-tick race costs no request. */
   const guard = useRef(createNextPageGuard());
   const [cursorReset, setCursorReset] = useState<CursorReset | null>(null);
 
-  // The page-chain refresh. Same cadence policy as before: faster while work is in flight, never
-  // in a hidden tab, and a failed poll leaves the visible list exactly as it was.
+  // The page-chain refresh. Honours the operator's chosen cadence even while work is in flight
+  // overriding a 30/60 s choice with 5 s contradicted the countdown and inflated scan load.
   const pollRef = useRef<Promise<unknown> | null>(null);
   /** Rotates which deeper page is refreshed, so the cost per tick stays bounded. */
   const pollTick = useRef(0);
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
   /** Lets a busy/pages change adjust cadence without tearing down the loop or its backoff state. */
   const rescheduleRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     if (autoRefresh <= 0) return undefined;
-    const intervalMs = () => (busyRef.current > 0 ? Math.min(autoRefresh, 5) : autoRefresh) * 1000;
+    const intervalMs = () => autoRefresh * 1000;
     let failures = 0;
     let nextAttempt = 0;
     let timer: number | undefined;
@@ -255,13 +252,12 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRefresh, queryClient, queryKey]);
 
-  // A busy flip or a newly loaded page changes the cadence, not the failure/backoff state or the
-  // in-flight request.
+    // A newly loaded page changes the cadence, not the failure/backoff state or the in-flight request.
   useEffect(() => {
     rescheduleRef.current();
-  }, [busy, pages.length]);
+  }, [pages.length]);
 
-  // M9: a next-page fetch that the server refused appended a head-anchored page after pages 1..n.
+  // A next-page fetch that the server refused appended a head-anchored page after pages 1..n.
   // Reset to page 1 so the list matches the banner instead of half-doing it.
   const resetPages = useCallback(() => {
     queryClient.setQueryData<InfiniteData<ListResponse, string | undefined>>(queryKey, (old) =>
@@ -281,8 +277,10 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expired, pages.length, resetPages]);
 
-  // "N new since you started": the baseline is page 0 as it looked when the list opened.
+  // "N new since you started": the baseline is page 0 as it looked when the list opened, and the
+  // clock is the server's `generatedAt` so browser skew cannot hide or invent new rows.
   const startedAt = useRef(Date.now());
+  const seededAt = useRef<string | null>(null);
   const [baseline, setBaseline] = useState<Set<string> | null>(null);
   const [seenAt, setSeenAt] = useState(0);
   const baselineQueryKey = useRef('');
@@ -293,18 +291,28 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
     baselineQueryKey.current = queryKeyToken;
     setBaseline(null);
     setSeenAt(0);
+    seededAt.current = null;
     startedAt.current = Date.now();
   }, [queryKeyToken]);
+  useEffect(() => {
+    if (seededAt.current !== null || query.isPlaceholderData) return;
+    const generatedAt = data?.pagination.generatedAt;
+    if (!generatedAt) return;
+    const serverTime = Date.parse(generatedAt);
+    if (Number.isNaN(serverTime)) return;
+    startedAt.current = serverTime;
+    seededAt.current = generatedAt;
+  }, [data?.pagination.generatedAt, query.isPlaceholderData]);
   useEffect(() => {
     if (baseline || !headJobs?.length || query.isPlaceholderData) return;
     setBaseline(new Set(headJobs.map((job) => job.id)));
   }, [baseline, headJobs, query.isPlaceholderData]);
   const newSinceStart = useMemo(
     () => jobsNewSinceStart(jobs, baseline, seenAt > 0 ? Math.max(startedAt.current, seenAt) : startedAt.current).length,
-    [jobs, baseline, seenAt],
+    [jobs, baseline, seenAt, data?.pagination.generatedAt],
   );
 
-  // H1: a stable loader. The sentinel effect must never re-run because this render produced a new
+  // A stable loader. The sentinel effect must never re-run because this render produced a new
   // closure, and the guard must be checked synchronously.
   const nextRef = useRef({ hasNext: false, fetching: false, run: query.fetchNextPage });
   nextRef.current = {
@@ -330,6 +338,11 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
       })
       .finally(() => guard.current.release());
   }, []);
+  const markSeen = useCallback(() => {
+    setBaseline(new Set(jobs.map((job) => job.id)));
+    const serverTs = data?.pagination.generatedAt ? Date.parse(data.pagination.generatedAt) : Number.NaN;
+    setSeenAt(Number.isFinite(serverTs) ? serverTs : Date.now());
+  }, [jobs, data?.pagination.generatedAt]);
 
   return {
     data,
@@ -340,6 +353,7 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
     hasMore: query.hasNextPage,
     isLoading: query.isLoading,
     isFetching: query.isFetching,
+    isPlaceholderData: query.isPlaceholderData,
     isLoadingMore: query.isFetchingNextPage,
     error: query.error ?? undefined,
     cursorExpired: expired,
@@ -350,10 +364,7 @@ export function useJobs(params: JobQueryParams, autoRefresh = 20): JobsFeed {
       void query.refetch();
     },
     resetPages,
-    markSeen: () => {
-      setBaseline(new Set(jobs.map((job) => job.id)));
-      setSeenAt(Date.now());
-    },
+    markSeen,
   };
 }
 
@@ -386,14 +397,14 @@ export interface PinnedJobView extends PinEntry {
  * Live state for every pin (#10), sharing the detail query key so a pin and its open detail
  * are the same cache entry. Polling uses max(10 s, the operator's auto-refresh cadence) while
  * non-terminal, and stops when the tab is hidden, auto-refresh is off, or the session has expired —
- * so 20 pins cannot fan out on a tight 10 s timer while the operator chose 30/60 s.
+ * so the MAX_PINS watch list cannot approach the server's 60/min scan rate limit.
  */
 export function usePinnedJobs(
   pins: readonly PinEntry[],
   autoRefresh = 0,
   sessionExpired = false,
 ): PinnedJobView[] {
-  const pinInterval = Math.max(10_000, autoRefresh * 1_000);
+  const pinInterval = Math.max(20_000, autoRefresh * 1_000);
   const results = useQueries({
     queries: pins.map((pin) => ({
       queryKey: ['job', pin.id],
@@ -456,7 +467,7 @@ export function useJobAction() {
   });
 }
 
-/** F1.5: the dry-run plan for the dialog, evaluated by the server's policy matrix. */
+/** The dry-run plan for the dialog, evaluated by the server's policy matrix. */
 export function useJobPlan() {
   return useMutation({
     mutationFn: ({ action, jobIds }: { action: string; jobIds: string[] }) =>

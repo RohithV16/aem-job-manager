@@ -32,18 +32,26 @@ export function FiltersBar({
    */
   const [draft, setDraft] = useState(filters.q);
   const committed = useRef(filters.q);
+  /** Canonical identity of the last applied filter set, across every dimension, not just `q`. */
+  const appliedQuery = useRef(filtersToQuery(filters));
   const latest = useRef({ filters, onChange });
   latest.current = { filters, onChange };
   useEffect(() => {
-    if (filters.q === committed.current) return;
+    const key = filtersToQuery(filters);
+    if (key === appliedQuery.current) return;
+    // An external filter identity (a saved view, Clear filters, another control) wins over the
+    // draft and cancels any pending debounce so stale typed text cannot re-apply over the view.
+    appliedQuery.current = key;
     committed.current = filters.q;
     setDraft(filters.q);
-  }, [filters.q]);
+  }, [filters]);
   useEffect(() => {
     if (draft === committed.current) return undefined;
     const timer = window.setTimeout(() => {
+      const next = { ...latest.current.filters, q: draft };
       committed.current = draft;
-      latest.current.onChange({ ...latest.current.filters, q: draft });
+      appliedQuery.current = filtersToQuery(next);
+      latest.current.onChange(next);
     }, 300);
     return () => window.clearTimeout(timer);
   }, [draft]);
@@ -65,6 +73,7 @@ export function FiltersBar({
     // Reset the draft as well: when the committed `q` is already empty, the sync effect sees no
     // change and a pending debounce would re-apply the typed text on top of the pristine filters.
     committed.current = defaultFilters.q;
+    appliedQuery.current = filtersToQuery(defaultFilters);
     setDraft(defaultFilters.q);
     onChange({ ...defaultFilters });
   };
@@ -230,7 +239,7 @@ export function FiltersBar({
             <FilterX size={13} aria-hidden="true" /> Reset filters
           </button>
           {writableStatus ? (
-            // M4: a frozen console is not a role problem. Read-only mode is ON by default, so an
+            // A frozen console is not a role problem. Read-only mode is ON by default, so an
             // administrator sees exactly this state; telling them their role is read-only sends
             // them to the wrong place. 'role' language is kept for an actual insufficient role.
             <span className="ajm-readonly">{writableStatus}</span>

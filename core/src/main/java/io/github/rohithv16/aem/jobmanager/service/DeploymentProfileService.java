@@ -7,7 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * F5.2: what kind of instance the console is running on, and what this caller may open.
+ * What kind of instance the console is running on, and what this caller may open.
  *
  * <p>The probe is deliberately conservative in one direction only: it never claims a more
  * managed platform than it can prove. AEMaaCS is reported only on positive evidence (a

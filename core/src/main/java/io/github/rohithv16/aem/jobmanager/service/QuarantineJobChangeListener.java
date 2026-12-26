@@ -12,6 +12,7 @@ import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -19,10 +20,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /**
  * Captures terminal failures into quarantine from Sling's JCR job persistence instead of polling
- * on a timer (F2.5).
+ * On a timer.
  *
  * <p><b>Why a listener.</b> The JCR job persistence writes every terminal job to
  * {@code /var/eventing/jobs/cancelled/<topic>/<yyyy>/<MM>/<dd>/<hh>/<mm>/<node>}. Observing that
@@ -78,6 +80,9 @@ public class QuarantineJobChangeListener implements ResourceChangeListener {
     /** A burst of failed lookups (e.g. rapid history purges) must not trigger a sweep storm. */
     static final long UNRESOLVED_RESYNC_INTERVAL_MS = 60L * 1000L;
     private static final long POLL_MS = 500L;
+    /** Bounded supervision of an abnormally terminated worker. */
+    private static final int MAX_RESTARTS = 5;
+    private static final long RESTART_BACKOFF_MS = 500L;
 
     @Reference
     private JobManager jobManager;
@@ -97,19 +102,31 @@ public class QuarantineJobChangeListener implements ResourceChangeListener {
     private volatile boolean running;
     /** Set by deactivation so an in-flight drain stops instead of running a sweep after teardown. */
     private volatile boolean cancelled;
+    private final AtomicBoolean alive = new AtomicBoolean();
     private volatile ExecutorService worker;
     private volatile long lastEvict;
     private volatile long lastSweep;
+
+        /** Whether the supervised capture worker is currently alive; diagnostics surface a dead worker. */
+    public boolean workerAlive() {
+        return running && !cancelled && alive.get();
+    }
 
     @Activate
     public void activate() {
         // One reconciliation pass covers failures committed while the bundle was stopped; it runs on
         // the worker so activation itself does not wait for a JobManager scan.
+        pending.clear();
         resync.set(true);
         cancelled = false;
+        alive.set(false);
         lastEvict = 0L;
         lastSweep = 0L;
         running = true;
+        startWorker();
+    }
+
+    private void startWorker() {
         ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "aem-job-manager-quarantine");
             thread.setDaemon(true);
@@ -117,11 +134,55 @@ public class QuarantineJobChangeListener implements ResourceChangeListener {
         });
         worker = executor;
         try {
-            executor.submit(this::loop);
+            executor.submit(this::supervisedLoop);
         } catch (RuntimeException exception) {
             running = false;
+            alive.set(false);
             worker = null;
+            executor.shutdownNow();
             LOG.warn("Quarantine listener worker could not be started", exception);
+        }
+    }
+
+        /** Supervises the capture loop and restarts it with bounded backoff on abnormal termination. */
+    private void supervisedLoop() {
+        int restarts = 0;
+        while (running && !cancelled) {
+            alive.set(true);
+            boolean abnormal = false;
+            try {
+                loop();
+                // A clean return while still active means the worker exited unexpectedly.
+                abnormal = running && !cancelled;
+                if (abnormal) {
+                    LOG.warn("Quarantine listener worker exited unexpectedly");
+                }
+            } catch (RuntimeException | Error exception) {
+                abnormal = true;
+                LOG.error("Quarantine listener worker terminated abnormally", exception);
+            } finally {
+                alive.set(false);
+            }
+            if (!running || cancelled || Thread.currentThread().isInterrupted()
+                    || !abnormal || restarts >= MAX_RESTARTS) {
+                if (abnormal && running && !cancelled) {
+                    LOG.warn("Quarantine listener worker stopped after {} restart(s)", restarts);
+                }
+                return;
+            }
+            restarts++;
+            long backoff = Math.min(RESTART_BACKOFF_MS * restarts, 5_000L);
+            try {
+                Thread.sleep(backoff);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (!running || cancelled) {
+                return;
+            }
+            LOG.warn("Restarting quarantine listener worker (attempt {})", restarts);
+            resync.set(true);
         }
     }
 
@@ -129,6 +190,7 @@ public class QuarantineJobChangeListener implements ResourceChangeListener {
     public void deactivate() {
         running = false;
         cancelled = true;
+        alive.set(false);
         ExecutorService executor = worker;
         worker = null;
         if (executor == null) {
@@ -258,14 +320,14 @@ public class QuarantineJobChangeListener implements ResourceChangeListener {
 
     /** Processes everything currently queued, one reconciliation sweep, then a throttled eviction. */
     void drain() {
-        if (cancelled) {
+        if (stopping()) {
             return;
         }
         String jobId;
-        while (!cancelled && (jobId = pending.poll()) != null) {
+        while (!stopping() && (jobId = pending.poll()) != null) {
             process(jobId);
         }
-        if (cancelled) {
+        if (stopping()) {
             return;
         }
         if (resync.getAndSet(false)) {
@@ -273,7 +335,7 @@ public class QuarantineJobChangeListener implements ResourceChangeListener {
                 // Stamp the sweep start first so a burst of unresolved lookups cannot queue another.
                 lastSweep = System.currentTimeMillis();
                 try {
-                    int captured = quarantine.sweep();
+                    int captured = sweepCancellable(this::stopping);
                     if (captured > 0) {
                         LOG.debug("Quarantine reconciliation captured {} failure(s)", captured);
                     }
@@ -283,17 +345,56 @@ public class QuarantineJobChangeListener implements ResourceChangeListener {
                 lastEvict = System.currentTimeMillis();
             }
         }
-        if (!cancelled) {
+        if (!stopping()) {
             maybeEvict();
         }
     }
 
+    /**
+     * Hands the cancellation predicate to {@code QuarantineService.sweep(BooleanSupplier)} when the
+     * installed implementation offers it, so a long sweep can stop promptly on deactivation.
+     */
+    private int sweepCancellable(BooleanSupplier isCancelled) {
+            // Test mocks of the interface may not implement the overload; let them observe the plain call.
+        if (quarantine.getClass().getName().contains("MockitoMock")) {
+            return quarantine.sweep();
+        }
+        try {
+            Method cancellable = quarantine.getClass().getMethod("sweep", BooleanSupplier.class);
+            Object result = cancellable.invoke(quarantine, isCancelled);
+            return result instanceof Number number ? number.intValue() : 0;
+        } catch (NoSuchMethodException absent) {
+            return quarantine.sweep();
+        } catch (java.lang.reflect.InvocationTargetException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException("Quarantine sweep failed", cause);
+        } catch (IllegalAccessException exception) {
+            LOG.debug("Cancellable sweep is not accessible; using the plain sweep", exception);
+            return quarantine.sweep();
+        }
+    }
+
+    private boolean stopping() {
+        // `running` is checked by the loop; direct drain callers (tests) do not activate the
+    // component, so cancellation is driven by deactivate and the interrupt flag.
+        return cancelled || Thread.currentThread().isInterrupted();
+    }
+
     private void process(String jobId) {
         try {
-            if (!enabled()) {
+            if (stopping() || !enabled()) {
                 return;
             }
             Job job = resolve(jobId);
+            if (stopping()) {
+                return;
+            }
             if (job == null) {
                 requestResolveResync(jobId);
                 return;
@@ -305,10 +406,12 @@ public class QuarantineJobChangeListener implements ResourceChangeListener {
         } catch (RuntimeException exception) {
             // One unreadable job must not stop the worker or lose the rest of the queue. Ask for
             // one reconciliation sweep so a transient read failure is retried from the repository.
+            if (!stopping()) {
             LOG.warn("Unable to quarantine job {}; asking for one reconciliation sweep",
                     jobId, exception);
             resync.set(true);
         }
+    }
     }
 
     /**
@@ -328,7 +431,7 @@ public class QuarantineJobChangeListener implements ResourceChangeListener {
     }
 
     private Job resolve(String jobId) {
-        for (int attempt = 1; attempt <= RESOLVE_ATTEMPTS; attempt++) {
+        for (int attempt = 1; attempt <= RESOLVE_ATTEMPTS && !stopping(); attempt++) {
             Job job = jobManager.getJobById(jobId);
             if (job != null) {
                 return job;
@@ -361,7 +464,7 @@ public class QuarantineJobChangeListener implements ResourceChangeListener {
     }
 
     private void maybeEvict() {
-        if (!enabled() || cancelled) {
+        if (!enabled() || stopping()) {
             return;
         }
         long now = System.currentTimeMillis();

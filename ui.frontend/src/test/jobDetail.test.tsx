@@ -316,6 +316,8 @@ describe('the detail tabs', () => {
   });
 
   it('shows the progress log with a copy and a download', () => {
+    vi.useFakeTimers();
+    try {
     renderDetail();
     fireEvent.click(screen.getByRole('tab', { name: /Logs/ }));
     expect(screen.getByRole('tab', { name: /Logs/ })).toHaveAttribute('aria-selected', 'true');
@@ -331,8 +333,14 @@ describe('the detail tabs', () => {
     expect(click).toHaveBeenCalled();
     click.mockRestore();
     expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+    // the blob URL must stay alive long enough for Safari/Firefox to start the download.
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:log');
     vi.unstubAllGlobals();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('explains a job with no log and no properties', () => {
@@ -551,7 +559,7 @@ describe('the actions the server allows', () => {
     }
   });
 
-  it('offers pin, trigger-similar and related-topic actions (#6a/#10/#13)', () => {
+ it('offers pin, trigger-similar and related-topic actions', () => {
     const onTogglePin = vi.fn();
     const onTriggerSimilar = vi.fn();
     const onShowTopicJobs = vi.fn();

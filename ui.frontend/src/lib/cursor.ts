@@ -1,7 +1,7 @@
 import type { Job, ListResponse } from '../api/types';
 
 /**
- * Cursor pagination (F3.3).
+ * Cursor pagination.
  *
  * The server pages with an opaque keyset token (`nextCursorToken`), not an
  * offset. This module flattens the pages the infinite query holds, merges a
@@ -38,7 +38,7 @@ export function flattenJobPages(pages: readonly ListResponse[]): FlattenedJobs {
   return { jobs, received, duplicates: received - jobs.length };
 }
 
-/* ── H3: polling must not leave pages 2..n frozen ─────────────────────────── */
+/* ── polling must not leave pages 2..n frozen ─────────────────────────── */
 
 export interface RefreshedPages {
   /** The reloaded pages, in order. Empty pages are still returned so page params line up. */
@@ -115,10 +115,11 @@ export async function refetchSelectedPages(
   return { pages, pageParams: kept, expired: false };
 }
 
-/* ── H1: one request per cursor, however many triggers fire in a tick ─────── */
+/* ── one request per cursor, however many triggers fire in a tick ─────── */
 
 export interface NextPageGuard {
   readonly inFlight: boolean;
+
   /**
    * Ask for the next page. Returns false when a request is already in flight (the sentinel and
    * the button raced) or when the caller says there is nothing to load. The guard is synchronous,
@@ -164,7 +165,7 @@ export function nextToken(page: ListResponse | undefined): string | undefined {
 }
 
 /**
- * `aria-rowcount` for the job table (H2).
+ * `aria-rowcount` for the job table.
  *
  * The header row is row 1 (`aria-rowindex=1`), so the count includes it. The server total can be
  * *smaller* than the rows on screen after a poll shrinks the window while pages 1..n are still

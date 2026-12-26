@@ -33,7 +33,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * The trigger service owns the safety core of #13: template resolution strips platform keys and
+ * The trigger service owns the safety core of: template resolution strips platform keys and
  * never shows raw redacted values to the browser, the merge keeps untouched template values
  * server-side, operator params are type-checked, and a repeated requestId replays the created
  * job instead of creating a second one.
@@ -651,7 +651,7 @@ class JobTriggerServiceImplTest {
     }
 
     @Test
-    void aFailureReadingAppliedMarkersIs503AndKeepsTheClaimIncomplete() {
+    void aFailureReadingAppliedMarkersOnAFreshClaimAbandonsItSoTheRetryIsPossible() {
         stubCreate("job-unused");
         String requestId = "00000000-0000-4000-8000-000000000005";
         when(requestStore.applied(requestId)).thenThrow(new IllegalStateException("read failed"));
@@ -662,7 +662,50 @@ class JobTriggerServiceImplTest {
 
         assertEquals(503, error.status());
         assertEquals("REQUEST_STORE_UNAVAILABLE", error.code());
+        verify(requestStore).abandon(requestId);
+        verify(requestStore, never()).markIncomplete(anyString());
+        verify(jobManager, never()).createJob(anyString());
+    }
+
+    @Test
+    void aFailureReadingAppliedMarkersOnAReclaimedClaimKeepsItIncomplete() {
+        stubCreate("job-unused");
+        String requestId = "00000000-0000-4000-8000-00000000000c";
+        when(requestStore.find(requestId)).thenReturn(new ActionRequestStore.Entry(
+                ActionRequestStore.STATUS_IN_PROGRESS, null, 1L, null));
+        when(requestStore.applied(requestId)).thenThrow(new IllegalStateException("read failed"));
+
+        JobTriggerService.TriggerCommand trigger = command(
+                "com/acme/import", Map.of(), List.of(), null, "r", requestId, unrestricted());
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
+
+        assertEquals(503, error.status());
+        assertEquals("REQUEST_STORE_UNAVAILABLE", error.code());
         verify(requestStore).markIncomplete(requestId);
+        verify(requestStore, never()).abandon(anyString());
+    }
+
+    @Test
+    void anIncompleteClaimWithoutAppliedMarkersRefusesReplayWithExplicitGuidance() {
+        String requestId = "00000000-0000-4000-8000-00000000000d";
+        when(requestStore.claim(anyString(), anyString(), anyString(), anyString(), anyInt()))
+                .thenReturn(false);
+        JobTriggerService.TriggerCommand trigger = command("com/acme/import", Map.of(), List.of(),
+                null, "r", requestId, unrestricted());
+        // Capture the canonical fingerprint this command actually computes.
+        assertThrows(ApiException.class, () -> service.trigger(trigger));
+        org.mockito.ArgumentCaptor<String> fp = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(requestStore).claim(org.mockito.ArgumentMatchers.eq(requestId), fp.capture(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyInt());
+        when(requestStore.find(requestId)).thenReturn(new ActionRequestStore.Entry(
+                ActionRequestStore.STATUS_INCOMPLETE, fp.getValue(), 1L, null));
+
+        ApiException error = assertThrows(ApiException.class, () -> service.trigger(trigger));
+
+        assertEquals(409, error.status());
+        assertEquals("REQUEST_APPLIED_UNRECORDED", error.code());
+        assertTrue(error.getMessage().contains("new requestId"));
         verify(jobManager, never()).createJob(anyString());
     }
 

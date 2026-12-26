@@ -57,6 +57,30 @@ describe('useDismissDetails', () => {
     expect(node.open).toBe(true);
   });
 
+ it('lets a views form handle Escape and ignores presses inside a modal overlay', () => {
+    const { ref, node } = detailsFixture();
+    const form = document.createElement('div');
+    form.className = 'ajm-views__form';
+    const input = document.createElement('input');
+    form.appendChild(input);
+    node.appendChild(form);
+    const overlay = document.createElement('div');
+    overlay.className = 'ajm-portal';
+    overlay.setAttribute('aria-modal', 'true');
+    document.body.appendChild(overlay);
+    renderHook(() => useDismissDetails(ref));
+    node.open = true;
+
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(node.open).toBe(true);
+
+    fireEvent.mouseDown(overlay);
+    expect(node.open).toBe(true);
+
+    fireEvent.mouseDown(document.body);
+    expect(node.open).toBe(false);
+  });
+
   it('does nothing without an element', () => {
     const ref = { current: null as HTMLDetailsElement | null };
     expect(() => renderHook(() => useDismissDetails(ref))).not.toThrow();
@@ -89,6 +113,26 @@ describe('useMenuPlacement', () => {
     node.open = false;
     node.dispatchEvent(new Event('toggle'));
     expect(node.dataset.placed).toBeUndefined();
+  });
+
+ it('clamps top by the measured panel height and --ajm-console-top', () => {
+    const { ref, node } = detailsFixture();
+    stubGeometry(node, 400, 700, 280);
+    const panel = node.querySelector<HTMLElement>('.ajm-menu__body') as HTMLElement;
+    Object.defineProperty(panel, 'offsetHeight', { configurable: true, get: () => 400 });
+    document.documentElement.style.setProperty('--ajm-console-top', '48px');
+    try {
+      renderHook(() => useMenuPlacement(ref));
+      node.open = true;
+      node.dispatchEvent(new Event('toggle'));
+      const top = Number.parseFloat(node.style.getPropertyValue('--ajm-menu-top'));
+      const height = Number.parseFloat(node.style.getPropertyValue('--ajm-menu-height'));
+      expect(height).toBe(400);
+      expect(top + height).toBeLessThanOrEqual(window.innerHeight - 8);
+      expect(top).toBeGreaterThanOrEqual(56);
+    } finally {
+      document.documentElement.style.removeProperty('--ajm-console-top');
+    }
   });
 
   it('clamps a panel that would overflow the left edge', () => {

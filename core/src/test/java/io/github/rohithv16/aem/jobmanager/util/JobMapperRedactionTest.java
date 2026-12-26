@@ -20,7 +20,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Phase 9 (Gap #5): a sensitive property value is replaced, its name is kept.
+ * a sensitive property value is replaced, its name is kept.
  *
  * <p>Dropping the name hid which payload keys a job carried, so support could not tell "the token
  * was wrong" from "there was no token". The map that reaches the DTO is redacted, and every export
@@ -31,6 +31,17 @@ class JobMapperRedactionTest {
     private static final List<Pattern> DEFAULT_PATTERNS = List.of(
             glob("*token*"), glob("*secret*"), glob("*password*"), glob("*passwd*"), glob("*auth*"),
             glob("*credential*"), glob("*apikey*"), glob("*api_key*"), glob("*private*"));
+
+    @Test
+    void redactTextHandlesMixedCaseAndBoundsLongLinesBeforeRegex() {
+        assertEquals("PASSWORD=[redacted] Bearer [redacted]",
+                JobMapper.redactText("PASSWORD=hunter2 Bearer abcdef123"));
+        String huge = "prefix " + "x".repeat(20_000) + " password=hunter2";
+        String redacted = JobMapper.redactText(huge);
+        assertTrue(redacted.length() < 10_000, "free-text lines are bounded before regex");
+        assertTrue(redacted.endsWith("…[truncated]"), redacted.substring(redacted.length() - 40));
+        assertFalse(redacted.contains("hunter2"));
+    }
 
     private static Pattern glob(String value) {
         return Pattern.compile(value.replace(".", "\\.").replace("*", ".*"),

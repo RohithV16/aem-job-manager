@@ -10,7 +10,7 @@ const NO_FRESH: ReadonlySet<string> = new Set<string>();
 const SEARCH_THRESHOLD = 6;
 
 /**
- * The view bar (F3.2, Gap #2): the three built-in presets and the views the team saved.
+ * The view bar: the three built-in presets and the views the team saved.
  * A saved view is a filter preset shared with everyone on the instance.
  */
 export function ViewBar({
@@ -260,7 +260,7 @@ export function ViewBar({
         data-fresh={fresh.has(view.id) ? 'true' : undefined}
       >
         <div className="ajm-views__row-main">
-          {/* L6: one active view of several is a single-select group, not a set of independent
+          {/* One active view of several is a single-select group, not a set of independent
               toggles; "pressed" on one of three misreports it. `aria-current` names the one the
               list is showing. */}
           <button

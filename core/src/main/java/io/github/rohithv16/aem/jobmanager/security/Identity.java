@@ -29,19 +29,22 @@ public final class Identity {
     static final int MAX_CLAIM_LENGTH = 200;
     /** Presence of this cookie marks the session as an impersonated (read-only) session. */
     static final String SUDO_COOKIE = "sling.sudo";
-    private static final Identity NONE = new Identity(null, null, null, false);
+    private static final Identity NONE = new Identity(null, null, null, false, null);
 
     private final String effectiveUser;
     private final String authenticatedAs;
     private final String impersonator;
     private final boolean impersonating;
+    /** The raw (sanitized) header claim, kept separate from the authenticated identity. */
+    private final String impersonatorClaim;
 
     private Identity(String effectiveUser, String authenticatedAs, String impersonator,
-                     boolean impersonating) {
+                     boolean impersonating, String impersonatorClaim) {
         this.effectiveUser = effectiveUser;
         this.authenticatedAs = authenticatedAs;
         this.impersonator = impersonator;
         this.impersonating = impersonating;
+        this.impersonatorClaim = impersonatorClaim;
     }
 
     public static Identity none() {
@@ -63,16 +66,17 @@ public final class Identity {
      */
     public static Identity of(String effectiveUser, String impersonatorClaim, boolean sudo) {
         String effective = blank(effectiveUser) ? "unknown" : effectiveUser.trim();
-        String actor = sanitizeClaim(impersonatorClaim);
+        String claim = sanitizeClaim(impersonatorClaim);
         // A claim that names the effective user is not a distinct impersonator; it is the same
         // principal. The sudo cookie still marks the session as impersonating.
-        boolean claimedImpersonation = actor != null && !actor.equalsIgnoreCase(effective);
+        boolean claimedImpersonation = claim != null && !claim.equalsIgnoreCase(effective);
         boolean impersonating = claimedImpersonation || sudo;
-        String namedImpersonator = claimedImpersonation ? actor : null;
+        String namedImpersonator = claimedImpersonation ? claim : null;
         // When impersonating with a named actor, the credential belongs to the impersonator;
         // recording the impersonated user as authenticatedAs would misattribute the request.
+        // The raw claim is never substituted for authenticatedAs on an ordinary session.
         String authenticated = namedImpersonator != null ? namedImpersonator : effective;
-        return new Identity(effective, authenticated, namedImpersonator, impersonating);
+        return new Identity(effective, authenticated, namedImpersonator, impersonating, claim);
     }
 
     public static Identity resolve(SlingHttpServletRequest request, JobManagerSettings settings) {
@@ -90,7 +94,14 @@ public final class Identity {
             return of(effective, null, sudo);
         }
         try {
-            return of(effective, header(request, settings.impersonatorHeader()), sudo);
+            java.util.List<String> claims = headerValues(request, settings.impersonatorHeader());
+            if (claims.size() > 1) {
+                // Multiple x-ims-impersonator headers are never trusted as an authenticated
+                // identity: mark impersonating with no claimed actor, so writes stay blocked and
+            // no caller-chosen name reaches authenticatedAs or actor.
+                return of(effective, null, true);
+            }
+            return of(effective, claims.isEmpty() ? null : claims.get(0), sudo);
         } catch (RuntimeException exception) {
             // If the header cannot be read we cannot prove this is not an impersonated session;
             // fail closed and treat it as impersonating (writes stay blocked).
@@ -122,6 +133,11 @@ public final class Identity {
         return impersonator;
     }
 
+        /** The sanitized raw claim as sent by the edge, never used as an authenticated identity. */
+    public String impersonatorClaim() {
+        return impersonatorClaim;
+    }
+
     public boolean impersonating() {
         return impersonating;
     }
@@ -134,6 +150,9 @@ public final class Identity {
         }
         if (authenticatedAs != null) {
             metadata.put("authenticatedAs", authenticatedAs);
+        }
+        if (impersonatorClaim != null) {
+            metadata.put("impersonatorClaim", impersonatorClaim);
         }
         if (impersonating) {
             metadata.put("impersonating", "true");
@@ -150,15 +169,41 @@ public final class Identity {
         body.put("effectiveUser", effectiveUser);
         body.put("authenticatedAs", authenticatedAs);
         body.put("impersonator", impersonator);
+        body.put("impersonatorClaim", impersonatorClaim);
         body.put("impersonating", impersonating);
         return body;
     }
 
-    private static String header(SlingHttpServletRequest request, String name) {
+    /**
+     * Detects duplicate or conflicting claim headers. A legitimate edge sends exactly one value;
+     * more than one means the header was not stripped and cannot be attributed to an authenticated
+     * impersonator.
+     */
+
+    /**
+     * Reads the claim header values once. An {@link java.util.Enumeration} is single-pass, so
+     * checking for duplicates and reading the first claim must share one materialised list.
+     */
+    private static java.util.List<String> headerValues(SlingHttpServletRequest request, String name) {
         if (name == null || name.isBlank()) {
-            return null;
+            return java.util.List.of();
         }
-        return request.getHeader(name);
+        java.util.List<String> cleaned = new java.util.ArrayList<>();
+        java.util.Enumeration<String> values = request.getHeaders(name);
+        if (values != null) {
+            while (values.hasMoreElements()) {
+                String candidate = sanitizeClaim(values.nextElement());
+                if (candidate != null) {
+                    cleaned.add(candidate);
+                }
+            }
+        } else {
+            String single = sanitizeClaim(request.getHeader(name));
+            if (single != null) {
+                cleaned.add(single);
+            }
+        }
+        return cleaned;
     }
 
     private static boolean hasSudoCookie(SlingHttpServletRequest request) {

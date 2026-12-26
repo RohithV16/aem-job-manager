@@ -15,7 +15,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F5.5/F5.6: the tenant and ownership annotations describe a job without changing what may be
+ * The tenant and ownership annotations describe a job without changing what may be
  * done to it.
  */
 class JobMapperAnnotationsTest {

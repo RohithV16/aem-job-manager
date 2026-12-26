@@ -25,6 +25,7 @@ import { auditOutcomeLabel } from '../lib/auditVocabulary';
 import {
   ACTION_DESCRIPTION,
   ACTION_LABEL,
+  ACTION_TONE,
   ACTION_VERB,
 } from '../lib/actions';
 import { useDismissDetails } from '../lib/useDismissDetails';
@@ -298,7 +299,7 @@ function JobsStatus({
 }
 
 /**
- * P1: how long the re-settle fade lasts. One transition token — the same 160 ms `--ajm-t-base`
+ * How long the re-settle fade lasts. One transition token — the same 160 ms `--ajm-t-base`
  * names in the stylesheet — so the JS timer and the CSS animation end together and the flag is
  * not left set (which would leave the group mid-fade until the next change).
  */
@@ -463,6 +464,13 @@ function ParkedFailures({
   onRefresh: () => void;
   onRedrive: (record: QuarantineRecord) => void;
 }>) {
+  // bound rendered <tr>/<div role="row"> count even though the API returns up to 200 records.
+  const PARKED_PAGE_SIZE = 25;
+  const [page, setPage] = useState(0);
+  const records = data?.records ?? [];
+  const pageCount = Math.max(1, Math.ceil(records.length / PARKED_PAGE_SIZE));
+  const current = Math.min(page, pageCount - 1);
+  const visible = records.slice(current * PARKED_PAGE_SIZE, (current + 1) * PARKED_PAGE_SIZE);
   return (
     <section className="ajm-panel" aria-label="Parked failures">
       <div className="ajm-page-heading">
@@ -505,7 +513,7 @@ function ParkedFailures({
             <div role="columnheader">Result</div>
             <div role="columnheader" aria-label="Actions" />
           </div>
-          {(data?.records ?? []).map((record) => {
+          {visible.map((record) => {
             let redriveContent: ReactNode = null;
             if (record.redriveJobId) {
               redriveContent = <span className="ajm-muted">redriven</span>;
@@ -533,6 +541,29 @@ function ParkedFailures({
           })}
         </div>
       )}
+      {pageCount > 1 ? (
+        <div className="ajm-table-footer" data-parked-page={current + 1}>
+          <span>{current * PARKED_PAGE_SIZE + 1}–{current * PARKED_PAGE_SIZE + visible.length} of {records.length}</span>
+          <div className="ajm-table-footer__actions">
+            <button
+              type="button"
+              className="ajm-button ajm-button--ghost"
+              disabled={current === 0}
+              onClick={() => setPage(Math.max(0, current - 1))}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="ajm-button ajm-button--ghost"
+              disabled={current >= pageCount - 1}
+              onClick={() => setPage(Math.min(pageCount - 1, current + 1))}
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -616,7 +647,7 @@ function JobsActionDialogs({
         subject={pending?.job}
         description={pending ? ACTION_DESCRIPTION[pending.action](pending.job.topicLabel || pending.job.topic) : ''}
         confirmLabel={pending ? ACTION_LABEL[pending.action] : 'Confirm'}
-        tone={pending?.action === 'STOP' || pending?.action === 'REMOVE' ? 'danger' : 'primary'}
+        tone={pending ? ACTION_TONE[pending.action] : 'primary'}
         reason={reason}
         onReason={onReason}
         requireReason={meta.features.requireReason !== false}
@@ -651,9 +682,9 @@ export const JobsPage = memo(function JobsPage({
   segment = 'now',
   onCounts = () => {},
   announceChanges = true,
-  /** F3.6: report the loaded rows so the palette can search them without a second query. */
+  /** Report the loaded rows so the palette can search them without a second query. */
   onJobs,
-  /** F3.7: the shell's polite live region. */
+  /** The shell's polite live region. */
   onAnnounce,
   jobId,
   onOpenJob,
@@ -673,10 +704,10 @@ export const JobsPage = memo(function JobsPage({
   segment?: Segment;
   /** The sidebar's counts, fed from the same facets the list renders. */
   onCounts?: (counts: { jobs: number; parked: number }) => void;
-  /** #10: this browser's pins, for the detail toggle. */
+  /** this browser's pins, for the detail toggle. */
   pins?: readonly PinEntry[];
   onTogglePin?: (job: Job) => void;
-  /** #13: leave for the Trigger dashboard prefilled from this job. */
+  /** leave for the Trigger dashboard prefilled from this job. */
   onTriggerSimilar?: (jobId: string) => void;
   /** Owned by the shell's preferences menu; the list only obeys it. */
   announceChanges?: boolean;
@@ -692,19 +723,29 @@ export const JobsPage = memo(function JobsPage({
   notify: (tone: 'success' | 'error' | 'info' | 'warning', title: string, detail?: string) => void;
 }>) {
   const [pendingRedrive, setPendingRedrive] = useState<PendingRedrive | null>(null);
-  /** #2: the over-cap export warning, shown before a truncated download. */
+  /** The over-cap export warning, shown before a truncated download. */
   const [exportWarn, setExportWarn] = useState(false);
-  /** M9: the reset that forced the banner, dismissed by its timestamp. */
+  /** The reset that forced the banner, dismissed by its timestamp. */
   const [dismissedResetAt, setDismissedResetAt] = useState(0);
   /** The pager: which loaded page is on screen. Previous re-uses a page already held. */
   const [pageIndex, setPageIndex] = useState(0);
+
   /**
    * How the open job is shown. A row click opens the popup over the list; arriving on a `?job=`
    * link opens the full page, because a link is a request for the page, not for a dialog.
    */
   const [detailMode, setDetailMode] = useState<'popup' | 'page'>(jobId ? 'page' : 'popup');
+  // Navigating back/forward to a `?job=` URL opens the full detail page; other history changes
+  // keep popup mode for subsequent row clicks.
+  useEffect(() => {
+    const onPopState = () => {
+      setDetailMode(new URLSearchParams(window.location.search).has('job') ? 'page' : 'popup');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
-  /** F4.6/F4.7: the skeleton is for the *first* load only; it then crossfades out. */
+  /** The skeleton is for the *first* load only; it then crossfades out. */
   const loadedOnce = useRef(false);
   const [skeleton, setSkeleton] = useState(true);
   const [skeletonLeaving, setSkeletonLeaving] = useState(false);
@@ -714,8 +755,9 @@ export const JobsPage = memo(function JobsPage({
   );
 
   const feed = useJobs(query, autoRefresh);
+  const [tableAtTop, setTableAtTop] = useState(true);
 
-  // F4.6/F4.7 — the skeleton predicts the layout on the first load and is then removed for the
+  // The skeleton predicts the layout on the first load and is then removed for the
   // rest of the session. `keepPreviousData` means a poll or a filter change already has rows to
   // show; replacing those with boxes would be a downgrade, not a loading state.
   useEffect(() => {
@@ -755,7 +797,7 @@ export const JobsPage = memo(function JobsPage({
   const planSequence = useRef(0);
   const detailQuery = useJob(jobId, autoRefresh);
   const detailPinned = jobId ? pins.some((pin) => pin.id === jobId) : false;
-  /** #6a: land on the list filtered to one topic (and, optionally, its successes). */
+    /** land on the list filtered to one topic (and, optionally, its successes). */
   const showTopicJobs = useCallback((topic: string, succeededOnly: boolean) => {
     // Reset every unrelated refinement (search, ownership/SLA, grouping): keeping an old q or
     // site would silently narrow/empty the "related" list. Only the current scope is retained.
@@ -778,7 +820,7 @@ export const JobsPage = memo(function JobsPage({
   const data = feed.data;
   const summary = data?.summary ?? emptySummary;
   /**
-   * F2/F4: the strip is a facet count over this window counted *before* the state filter, and that
+   * The strip is a facet count over this window counted *before* the state filter, and that
    * is the only thing it may be fed.
    *
    * It used to fall back to the filtered `summary`, so a Failed filter rendered Total 3 / Active 0 /
@@ -793,7 +835,7 @@ export const JobsPage = memo(function JobsPage({
   const capabilities: Capabilities = data?.capabilities ?? meta.capabilities;
   const busy = summary.active + summary.queued;
   /**
-   * F16: the column set and the density are the operator's, stored per instance (`lib/columns.ts`),
+   * The column set and the density are the operator's, stored per instance (`lib/columns.ts`),
    * not a literal in this component. `availableColumns` drops the Sling column until a row actually
    * reports a raw state that differs from its bucket, which is when it has something to say.
    */
@@ -862,7 +904,7 @@ export const JobsPage = memo(function JobsPage({
   const hasNextPage = page < pageCount - 1 || feed.hasMore;
 
   /**
-   * P1 — the list re-settles.
+   * The list re-settles.
    *
    * A filter, a search, a sort or a page change replaces the rows under the operator's eyes. With
    * nothing in between, the swap reads as a repaint: the numbers change and the eye has nothing to
@@ -888,25 +930,47 @@ export const JobsPage = memo(function JobsPage({
     if (settledKey.current === settleKey) return undefined;
     // The new window is still in flight and the previous rows are what is painted; fading those
     // would animate a list that is about to be replaced.
-    if (feed.isFetching || feed.isLoadingMore) return undefined;
+    if (feed.isFetching) return undefined;
     settledKey.current = settleKey;
     if (!canAnimate()) return undefined;
     setSettling(true);
     const timer = window.setTimeout(() => setSettling(false), SETTLE_MS);
     return () => window.clearTimeout(timer);
-  }, [feed.isFetching, feed.isLoadingMore, settleKey]);
+  }, [feed.isFetching, settleKey]);
 
-  /* F21: the liveness line owns its own 1 s tick (see `<Liveness>`); the page does not re-render
+  /* The liveness line owns its own 1 s tick (see `<Liveness>`); the page does not re-render
      for it. */
   const emptyCopy = emptyStateCopy(filters, meta.topics);
+
   /**
-   * F5: a scope notice explains *why* the scope is empty; it does not replace the empty state.
+   * A scope notice explains *why* the scope is empty; it does not replace the empty state.
    * Gating this on `!data?.notice` left the shipped instance — which has no application topics —
    * with 540 px of blank scrollport under the column header and no reset control at all, while the
    * guidance only appeared once a filter emptied a list that already had rows.
    */
   const empty = Boolean(data) && !feed.isLoading && !feed.error && jobs.length === 0;
   const resetFilters = () => onFilters({ ...defaultFilters });
+
+  // Track whether the list scroller is at the top. New rows appear at the top of the table, so
+  // the "N new since you started" pill is only useful after the operator has scrolled away.
+  useEffect(() => {
+    const scroll = document.querySelector<HTMLElement>('.ajm-table__scroll');
+    if (!scroll) {
+      setTableAtTop(true);
+      return undefined;
+    }
+    const sync = () => setTableAtTop(scroll.scrollTop <= 0);
+    sync();
+    scroll.addEventListener('scroll', sync, { passive: true });
+    return () => scroll.removeEventListener('scroll', sync);
+  }, [data, empty, page, skeleton, jobId]);
+
+  // At the top the new row is already visible, so acknowledge it instead of leaving a stale pill
+  // behind for the next time the operator scrolls down.
+  const markSeen = feed.markSeen;
+  useEffect(() => {
+    if (tableAtTop && feed.newSinceStart > 0) markSeen();
+  }, [feed.newSinceStart, markSeen, tableAtTop]);
 
   /** A filter change starts at page 1 again: page 3 of the old window means nothing in the new one. */
   useEffect(() => {
@@ -926,15 +990,15 @@ export const JobsPage = memo(function JobsPage({
   };
   const previousPage = () => setPageIndex(Math.max(0, page - 1));
 
-  // F3.6: hand the loaded rows to the shell so the palette can rank them locally.
+  // Hand the loaded rows to the shell so the palette can rank them locally.
   useEffect(() => {
     onJobs(jobs);
   }, [jobs, onJobs]);
 
-  // F3.7 — the change announcer. One diff per poll, at most one announcement every 30 seconds,
+  // The change announcer. One diff per poll, at most one announcement every 30 seconds,
   // and nothing at all when the operator has switched it off for this instance.
   //
-  // L1: a change seen inside a closed window is queued, not swallowed. The baseline only advances
+  // A change seen inside a closed window is queued, not swallowed. The baseline only advances
   // when the batch is actually announced, so nothing can be folded away unseen.
   const lastStates = useRef<Map<string, string> | null>(null);
   const lastAnnounceAt = useRef(0);
@@ -965,7 +1029,7 @@ export const JobsPage = memo(function JobsPage({
     onAnnounce(summarizeChanges(batch));
   }, [announceChanges, jobs, onAnnounce]);
 
-  // M9: a refused cursor is worded from what actually happened, and a next-page refusal resets
+  // A refused cursor is worded from what actually happened, and a next-page refusal resets
   // the list (the hook does that) instead of leaving pages 1..n under a banner that says otherwise.
   const cursorReset = feed.cursorReset && feed.cursorReset.at > dismissedResetAt ? feed.cursorReset : null;
 
@@ -974,13 +1038,14 @@ export const JobsPage = memo(function JobsPage({
   // preset on arrival — that pre-selected `state=FAILED&range=7d&view=needs-triage` in the address
   // bar and hid everything else before the operator had asked for anything.
 
-  // F3: the state filter has one home — the chip row in Filters. The strip is context, so this
+  // The state filter has one home — the chip row in Filters. The strip is context, so this
   // page keeps no toggle of its own (it used to pass one to the KPI cells).
 
-  /** F3.7: the row that opened the job gets focus back when the list returns. */
+  /** The row that opened the job gets focus back when the list returns. */
   const [restoreJobId, setRestoreJobId] = useState<string | null>(null);
+
   /**
-   * L2: each request carries a token, so reopening the *same* job still triggers the repair.
+   * Each request carries a token, so reopening the *same* job still triggers the repair.
    * A bare id is a value React can see as unchanged and drop.
    */
   const [restoreToken, setRestoreToken] = useState(0);
@@ -1010,7 +1075,7 @@ export const JobsPage = memo(function JobsPage({
   }, [jobId]);
 
   /**
-   * F1.5: one requestId and one dry-run per dialog opening. The plan is what the server would
+   * One requestId and one dry-run per dialog opening. The plan is what the server would
    * actually do, so the dialog shows the blocked row and its reason instead of guessing.
    */
   const runPlan = planMutation.mutate;
@@ -1102,6 +1167,7 @@ export const JobsPage = memo(function JobsPage({
       scroll.scrollTop = 0;
       scroll.dispatchEvent(new Event('scroll'));
     }
+    setTableAtTop(true);
     feed.markSeen();
   };
 
@@ -1162,12 +1228,13 @@ export const JobsPage = memo(function JobsPage({
     };
   }, [jobId]);
 
-  // A `?job=` link is a request for the page, not for a dialog.
-  /** One CSV query/href for both the in-page link and the over-cap confirm. */
+  /** One CSV query/href shared between the toolbar button and row action. */
   const exportParams = jobQueryFor(filters, meta.limits.maxExportRows);
   const exportHref = listCsvUrl({ ...exportParams, limit: meta.limits.maxExportRows });
   const exportAvailable = data?.pagination.available ?? 0;
-  const exportDisabled = !data || exportAvailable === 0;
+  // Don't disable Export on every background auto-refresh poll; only while initial data or
+  // placeholder filter transitions are unsettled, or when there are zero matching rows.
+  const exportDisabled = !data || feed.isPlaceholderData || exportAvailable === 0;
   const exportJobsCsv = (href: string) => {
     void downloadCsv(href, 'jobs.csv').catch((error: unknown) => {
       notify('error', 'Export failed',
@@ -1278,7 +1345,7 @@ export const JobsPage = memo(function JobsPage({
         />
 
         {segment === 'now' ? (<>
-        {/* F2/F4: fed only the pre-filter facet counts; absent counts hide the strip instead of
+        {/* Fed only the pre-filter facet counts; absent counts hide the strip instead of
             mirroring the filtered summary. A zero-count window stays mounted so the strip's height
             does not collapse under an empty search and jump every control below it. */}
         {facetCounts ? <KpiStrip summary={facetCounts} /> : null}
@@ -1292,17 +1359,17 @@ export const JobsPage = memo(function JobsPage({
               capabilities={capabilities}
             />
 
-            {/* F1/F21: the heading is derived from the filters that produced the rows, and the list
+            {/* The heading is derived from the filters that produced the rows, and the list
                 says how old it is and how often it is re-read — in the same place when auto-refresh
                 is off. */}
             <div className="ajm-list-head">
               <div className="ajm-list-head__title">
                 <JobsHeading loaded={Boolean(data)} matching={matching} filters={filters} topics={meta.topics} />
-                <Liveness generatedAt={data?.generatedAt} autoRefresh={autoRefresh} busy={busy} />
+                <Liveness generatedAt={data?.generatedAt} autoRefresh={autoRefresh} />
               </div>
-              {/* F16: the column set and the density are the operator's, per instance. */}
+              {/* The column set and the density are the operator's, per instance. */}
               <div className="ajm-table-tools">
-                {/* #2: the filtered list as CSV. Over the export cap the server truncates, so
+                {/* The filtered list as CSV. Over the export cap the server truncates, so
                     the button warns with both numbers instead of refusing or staying silent.
                     With nothing to export the control is disabled rather than downloading a
                     header-only file. */}
@@ -1338,9 +1405,10 @@ export const JobsPage = memo(function JobsPage({
               </div>
             </div>
 
-            {/* F3.3: jobs that arrived after the list opened. The pill jumps to them and
-                acknowledges the batch, so it never counts the same arrival twice. */}
-            <NewJobsPill count={feed.newSinceStart} onJump={jumpToNew} />
+            {/* Jobs that arrived after the list opened. Only offered once the operator has
+                scrolled away from the new rows; following it jumps to the top and acknowledges
+                the batch, so it never counts the same arrival twice. */}
+            <NewJobsPill count={tableAtTop ? 0 : feed.newSinceStart} onJump={jumpToNew} />
 
             <JobsTableRegion
               data={Boolean(data)}
@@ -1366,6 +1434,7 @@ export const JobsPage = memo(function JobsPage({
                   onOpen={openJob}
                   onAction={openAction}
                   available={matching}
+                  rowOffset={page * pageSize}
                   onMoveColumn={chooseReorder}
                   focusJobId={restoreJobId}
                   focusToken={restoreToken}
@@ -1540,26 +1609,24 @@ function emptyStateCopy(filters: Filters, catalogue: Topic[]): { title: string; 
  * in the `Fetched …` title, where it can be read on demand without competing with the countdown.
  * With auto-refresh off the line says so.
  */
-function livenessText(generatedAt: string | undefined, autoRefresh: number, busy = 0): string {
+function livenessText(generatedAt: string | undefined, autoRefresh: number): string {
   if (!generatedAt) return '';
   const elapsed = Date.now() - Date.parse(generatedAt);
   if (!Number.isFinite(elapsed)) return '';
   if (autoRefresh <= 0) return 'auto-refresh off';
-  const effective = busy > 0 ? Math.min(autoRefresh, 5) : autoRefresh;
-  const remaining = Math.max(0, Math.ceil(effective - elapsed / 1000));
+  const remaining = Math.max(0, Math.ceil(autoRefresh - elapsed / 1000));
   return `refresh in ${remaining}s`;
 }
 
 /** Past two poll intervals the rows are older than the cadence the line advertises. */
-function isPastSlo(generatedAt: string | undefined, autoRefresh: number, busy = 0): boolean {
+function isPastSlo(generatedAt: string | undefined, autoRefresh: number): boolean {
   if (!generatedAt || autoRefresh <= 0) return false;
   const elapsed = Date.now() - Date.parse(generatedAt);
-  const effective = busy > 0 ? Math.min(autoRefresh, 5) : autoRefresh;
-  return Number.isFinite(elapsed) && elapsed > effective * 2500;
+  return Number.isFinite(elapsed) && elapsed > autoRefresh * 2500;
 }
 
 /**
- * F5: the empty list, inside the table slot and under the real column header.
+ * The empty list, inside the table slot and under the real column header.
  *
  * The guidance replaces the rows instead of painting below the whole workspace (where it landed at
  * y≈936 in a 900 px viewport), and the header stays, so the columns do not vanish on a search that
@@ -1587,9 +1654,9 @@ function EmptyList({
       aria-colcount={columns.length}
       data-density={density}
       data-empty="true"
-      /* P2: the entrance hook. It is a constant, not a state flag: the element is created when the
+      /* The entrance hook. It is a constant, not a state flag: the element is created when the
          empty state appears and survives every later poll, so a CSS animation on this attribute
-         runs once per appearance and never again — no timer, and nothing to reset. */
+      /** runs once per appearance and never again no timer, and nothing to reset. */
       data-empty-enter="true"
       style={{ '--ajm-cols': gridFor(columns) } as CSSProperties}
     >
@@ -1633,17 +1700,18 @@ function EmptyList({
 function Liveness({
   generatedAt,
   autoRefresh,
-  busy = 0,
-}: Readonly<{ generatedAt?: string; autoRefresh: number; busy?: number }>) {
+}: Readonly<{ generatedAt?: string; autoRefresh: number }>) {
   const [, tick] = useReducer((value: number) => value + 1, 0);
+    // no 1 Hz re-render while auto-refresh is off or no valid server timestamp exists.
   useEffect(() => {
+    if (autoRefresh <= 0 || !generatedAt || Number.isNaN(Date.parse(generatedAt))) return undefined;
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [autoRefresh, generatedAt]);
 
-  const text = livenessText(generatedAt, autoRefresh, busy);
+  const text = livenessText(generatedAt, autoRefresh);
   if (!text) return null;
-  const stale = isPastSlo(generatedAt, autoRefresh, busy);
+  const stale = isPastSlo(generatedAt, autoRefresh);
   return (
     <span
       className={`ajm-liveness${stale ? ' ajm-liveness--stale' : ''}`}

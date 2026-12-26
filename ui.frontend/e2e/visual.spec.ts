@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { gotoConsole, openTab, requireJob, requireLiveInstance, snap, test } from './support';
 
 /**
- * F8.5: visual snapshots with a committed baseline.
+ * Visual snapshots with a committed baseline.
  *
  * Update deliberately: `npm run e2e:update`, then review the changed PNGs. Baselines are
  * platform-suffixed by Playwright

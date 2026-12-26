@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 /**
  * Groups identical failures so an operator sees one issue row with a count instead of twenty copies
- * of the same stack trace (F2.4).
+ * Of the same stack trace.
  *
  * <p>A fingerprint is {@code topic + exception class + normalised message + queue}. The message is
  * normalised before hashing because the useful signal is the shape of the failure, not the id or
@@ -46,7 +46,15 @@ public final class FailureFingerprint {
         String redacted = JobMapper.redactText(resultMessage);
         String exceptionClass = exceptionClass(redacted);
         String normalised = normalise(redacted);
-        return hash(topic + "|" + exceptionClass + "|" + normalised + "|" + queue);
+        // Canonical JSON, not a `|` join: an attacker-controlled `|` in a message or topic must
+            // not be able to shift field boundaries and collide two distinct failures.
+        try {
+            String canonical = Json.MAPPER.writeValueAsString(
+                    java.util.List.of(topic, exceptionClass, normalised, queue));
+            return hash(canonical);
+        } catch (Exception exception) {
+            return hash(java.util.List.of(topic, exceptionClass, normalised, queue).toString());
+    }
     }
 
     /**
@@ -90,7 +98,7 @@ public final class FailureFingerprint {
         return value.toLowerCase(Locale.ROOT);
     }
 
-    /** 12 lowercase hex characters of SHA-256. */
+    /** 12 lowercase hex characters of. */
     public static String hash(String canonical) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")

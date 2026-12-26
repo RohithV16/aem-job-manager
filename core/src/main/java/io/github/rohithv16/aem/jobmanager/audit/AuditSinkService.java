@@ -1,6 +1,7 @@
 package io.github.rohithv16.aem.jobmanager.audit;
 
 import io.github.rohithv16.aem.jobmanager.config.JobManagerSettings;
+import io.github.rohithv16.aem.jobmanager.util.JobMapper;
 import org.osgi.framework.ServiceReference;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
@@ -26,16 +27,16 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * F6.6: fans one audit record out to every enabled non-JCR sink, and never lets a sink break the
+ * Fans one audit record out to every enabled non-JCR sink, and never lets a sink break the
  * caller.
  *
  * <p>The JCR store stays in {@link io.github.rohithv16.aem.jobmanager.audit.impl.AuditServiceImpl}
  * because it is the durable default and its
- * commit is the only acknowledgement that gates a write (P6-01). This dispatcher handles the side
+ * Commit is the only acknowledgement that gates a write. This dispatcher handles the side
  * sinks (NDJSON logger). The rule is the same for all of them: a sink may return false, may throw,
  * and may block - and the console action still completes.</p>
  *
- * <p>P6-11: {@code accept()} runs on a bounded pool with a timeout, so the SPI's "may block for at
+ * <p> {@code accept()} runs on a bounded pool with a timeout, so the SPI's "may block for at
  * most its own timeout" promise is enforced instead of trusted. A sink that times out is counted
  * as failed and its thread is interrupted; the caller is never held past the budget.</p>
  */
@@ -66,17 +67,26 @@ public class AuditSinkService {
             new ThreadPoolExecutor.AbortPolicy());
 
     /**
-     * @return true when at least one non-JCR sink acknowledged the record. When JCR is configured
-     *         this is advisory only: {@link io.github.rohithv16.aem.jobmanager.audit.impl.AuditServiceImpl}
-     *         already decided the write on the durable commit (P6-01).
+     * returns true only when at least one side sink is enabled AND every enabled side sink
+     * acknowledges. When JCR is configured this remains advisory to the write gate, but in
+     * sink-only deployments it is the sole acknowledgement, so one silent or failing sink must not
+     * be masked by another sink's success.
+     *
+     * <p>: all sinks share one overall caller timeout budget; each attempt gets
+     * {@code min(timeoutMs, remaining)}.</p>
      */
     public boolean deliver(SinkRecord sinkRecord) {
         if (sinkRecord == null) {
             return false;
         }
-        boolean acknowledged = false;
+        int overallTimeout = timeoutMs();
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(overallTimeout);
+        boolean anyEnabled = false;
+        boolean allAcknowledged = true;
         for (AuditSink sink : sinks()) {
-            if (sink != null && !JCR_SINK_ID.equals(sink.id())) {
+            if (sink == null || JCR_SINK_ID.equals(sink.id())) {
+                continue;
+            }
                 boolean enabled;
                 try {
                     enabled = sink.enabled();
@@ -84,18 +94,28 @@ public class AuditSinkService {
                     enabled = false;
                     error(sink.id(), exception);
                 }
-                if (enabled && accept(sink, sinkRecord)) {
-                    acknowledged = true;
+            if (!enabled) {
+                continue;
+            }
+            anyEnabled = true;
+            long remaining = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+            if (remaining <= 0L) {
+                error(sink.id(), new TimeoutException("overall delivery budget exhausted"));
+                allAcknowledged = false;
+                continue;
+            }
+            int attemptMs = (int) Math.min(overallTimeout, Math.max(1L, remaining));
+            if (accept(sink, sinkRecord, attemptMs)) {
                     clearError(sink.id());
+            } else {
+                allAcknowledged = false;
                 }
             }
-        }
-        return acknowledged;
+        return anyEnabled && allAcknowledged;
     }
 
-    /** P6-11: one bounded attempt, so a synchronous third-party sink cannot stall the action. */
-    private boolean accept(AuditSink sink, SinkRecord sinkRecord) {
-        int timeout = timeoutMs();
+    /** One bounded attempt, so a synchronous third-party sink cannot stall the action. */
+    private boolean accept(AuditSink sink, SinkRecord sinkRecord, int timeout) {
         Future<Boolean> future;
         try {
             future = dispatcher.submit(() -> sink.accept(sinkRecord));
@@ -184,7 +204,7 @@ public class AuditSinkService {
     }
 
     /**
-     * P6-05: the durable JCR row is emitted from {@link #jcrEnabled()} rather than from a
+     * The durable JCR row is emitted from {@link #jcrEnabled()} rather than from a
      * registered sink, because no {@link AuditSink} has the id {@code jcr}. Without it the health
      * check reported PASS while every write was refused.
      */
@@ -197,7 +217,8 @@ public class AuditSinkService {
         durable.put("detail", jcrEnabled()
                 ? "Durable JCR store under /var/aem-job-manager/audit."
                 : "Not in auditSinks: there is no durable audit store; sink-only writes are "
-                        + "accepted only while a configured side sink acknowledges each record.");
+                        + "accepted only while every configured side sink acknowledges each record.");
+        durable.put("queueDepth", dispatcher.getQueue().size());
         rows.add(durable);
         for (AuditSink sink : sinks()) {
             if (sink == null) {
@@ -219,9 +240,51 @@ public class AuditSinkService {
             if (lastError != null) {
                 row.put("dispatcherLastError", lastError);
             }
+            row.put("queueDepth", dispatcher.getQueue().size());
             rows.add(row);
         }
         return rows;
+    }
+
+        /** Enabled side sinks whose last delivery did not succeed, for the durable gap marker. */
+    public Set<String> failedSinkIds() {
+        Set<String> failed = new LinkedHashSet<>();
+        for (Map.Entry<String, String> entry : snapshotErrors().entrySet()) {
+            for (AuditSink sink : sinks()) {
+                if (sink != null && entry.getKey().equals(sink.id())) {
+                    try {
+                        if (sink.enabled()) {
+                            failed.add(entry.getKey());
+                        }
+                    } catch (RuntimeException exception) {
+                        failed.add(entry.getKey());
+                    }
+                    break;
+                }
+            }
+        }
+        return failed;
+    }
+
+        /** Short redacted summary of current side-sink failures, for the durable gap marker. */
+    public String lastFailureSummary() {
+        StringBuilder summary = new StringBuilder(300);
+        for (Map.Entry<String, String> entry : snapshotErrors().entrySet()) {
+            if (summary.length() > 0) {
+                summary.append("; ");
+            }
+            summary.append(entry.getKey()).append(": ").append(entry.getValue());
+            if (summary.length() > 300) {
+                return summary.substring(0, 300) + "...";
+            }
+        }
+        return summary.toString();
+    }
+
+    private Map<String, String> snapshotErrors() {
+        synchronized (lastErrors) {
+            return new LinkedHashMap<>(lastErrors);
+        }
     }
 
     public boolean anyFailure() {
@@ -293,6 +356,9 @@ public class AuditSinkService {
             }
             message = exception.getClass().getSimpleName() + exceptionMessage;
         }
+        // third-party sink exceptions are unsanitised; scrub inline credentials before
+        // they reach health/diagnostics or the durable gap marker.
+        message = JobMapper.redactText(message);
         if (message.length() > 300) {
             message = message.substring(0, 300);
         }

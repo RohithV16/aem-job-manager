@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * F7.4: the explainer's mapping from the policy's own reason code to the fact that produced it.
+ * The explainer's mapping from the policy's own reason code to the fact that produced it.
  *
  * <p>The verdict itself comes from {@link JobControlService#plan} at runtime (the same gate the
  * action uses), so what is assertable here is the mapping: a reason must name the failing input, not

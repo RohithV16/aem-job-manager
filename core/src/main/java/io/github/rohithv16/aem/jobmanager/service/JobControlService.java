@@ -20,11 +20,11 @@ public interface JobControlService {
                                    AuditContext context);
 
     /**
-     * @param requestId      F6.2/P6-02: the request's correlation id, so every action's INTENT and
+     * @param requestId the request's correlation id, so every action's INTENT and
      *                       outcome row (and the SIEM record) carries the same id as the access log.
      * @param idempotencyKey the optional client {@code requestId} from the action body, recorded
      *                       alongside the correlation id so a replay can be traced.
-     * @param identity       F7.5: the impersonation/IMS facts for this request. Empty for an
+     * @param identity the impersonation/IMS facts for this request. Empty for an
      *                       ordinary request. Merged into every action audit row, so an impersonated
      *                       write names both principals.
      */

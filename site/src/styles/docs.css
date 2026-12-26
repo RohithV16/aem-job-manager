@@ -1,37 +1,17 @@
-/* Operations Register theme for Starlight docs. Calm reading surfaces, ledger rules, stamp markers. */
+/* Operations Register theme for Starlight docs. Core --ajm-* tokens live in global.css. */
 :root,
 :root[data-theme='light'] {
-  --ajm-bg: #f5f8f4;
-  --ajm-nav: #e7eee7;
-  --ajm-sidebar: #eff4ef;
-  --ajm-panel: #fbfdfa;
-  --ajm-ink: #101828;
-  --ajm-text: #263b33;
-  --ajm-muted: #526359;
-  --ajm-faint: #5f7167;
-  --ajm-rule: #b9c9bd;
-  --ajm-rule-soft: #d5e1d7;
-  --ajm-rule-strong: #8ea397;
-  --ajm-stamp: #b92d16;
-  --ajm-stamp-bright: #d93b20;
-  --ajm-blue: #1d4ed8;
-  --ajm-blue-soft: #e8f0ff;
-  --ajm-code-bg: #e3ece4;
-  --ajm-active-bg: #101828;
-  --ajm-active-fg: #f5f8f4;
-  --ajm-deep: #0b1b17;
-
   --sl-color-white: var(--ajm-ink);
   --sl-color-black: var(--ajm-bg);
-  --sl-color-gray-1: #101828;
-  --sl-color-gray-2: #263b33;
-  --sl-color-gray-3: #526359;
-  --sl-color-gray-4: #74857b;
-  --sl-color-gray-5: #b9c9bd;
-  --sl-color-gray-6: #e7eee7;
+  --sl-color-gray-1: var(--ajm-ink);
+  --sl-color-gray-2: var(--ajm-text);
+  --sl-color-gray-3: var(--ajm-muted);
+  --sl-color-gray-4: var(--ajm-gray-4);
+  --sl-color-gray-5: var(--ajm-gray-5);
+  --sl-color-gray-6: var(--ajm-nav);
   --sl-color-gray-7: #f3f7f2;
   --sl-color-accent: var(--ajm-blue);
-  --sl-color-accent-high: #0b3a9c;
+  --sl-color-accent-high: var(--ajm-accent-high);
   --sl-color-accent-low: var(--ajm-blue-soft);
   --sl-color-text: var(--ajm-text);
   --sl-color-text-accent: var(--ajm-blue);
@@ -40,7 +20,7 @@
   --sl-color-bg-nav: var(--ajm-nav);
   --sl-color-bg-sidebar: var(--ajm-sidebar);
   --sl-color-bg-inline-code: var(--ajm-code-bg);
-  --sl-color-bg-accent: var(--ajm-blue);
+  --sl-color-bg-accent: var(--ajm-active-bg);
   --sl-color-hairline-light: var(--ajm-rule-soft);
   --sl-color-hairline: var(--ajm-rule);
   --sl-color-hairline-shade: var(--ajm-rule);
@@ -57,46 +37,26 @@
 }
 
 :root[data-theme='dark'] {
-  --ajm-bg: #0b1b17;
-  --ajm-nav: #0f211c;
-  --ajm-sidebar: #0d1e19;
-  --ajm-panel: #11241f;
-  --ajm-ink: #f4f8f3;
-  --ajm-text: #d4e1d8;
-  --ajm-muted: #9bb0a4;
-  --ajm-faint: #7f9589;
-  --ajm-rule: #284238;
-  --ajm-rule-soft: #1c332b;
-  --ajm-rule-strong: #3d5c4e;
-  --ajm-stamp: #ff8a70;
-  --ajm-stamp-bright: #ff6a4d;
-  --ajm-blue: #84adff;
-  --ajm-blue-soft: #152d4a;
-  --ajm-code-bg: #17302a;
-  --ajm-active-bg: #84adff;
-  --ajm-active-fg: #07120f;
-  --ajm-deep: #07120f;
-
-  --sl-color-white: #f4f8f3;
-  --sl-color-black: #0b1b17;
+  --sl-color-white: var(--ajm-ink);
+  --sl-color-black: var(--ajm-bg);
   --sl-color-gray-1: #e8f0ea;
   --sl-color-gray-2: #c8d8ce;
-  --sl-color-gray-3: #9bb0a4;
-  --sl-color-gray-4: #71877b;
-  --sl-color-gray-5: #2a4339;
-  --sl-color-gray-6: #11241f;
-  --sl-color-gray-7: #0f211c;
+  --sl-color-gray-3: var(--ajm-muted);
+  --sl-color-gray-4: var(--ajm-gray-4);
+  --sl-color-gray-5: var(--ajm-gray-5);
+  --sl-color-gray-6: var(--ajm-panel);
+  --sl-color-gray-7: var(--ajm-nav);
   --sl-color-accent: var(--ajm-blue);
-  --sl-color-accent-high: #c7dbff;
-  --sl-color-accent-low: #152d4a;
+  --sl-color-accent-high: var(--ajm-accent-high);
+  --sl-color-accent-low: var(--ajm-blue-soft);
   --sl-color-text: var(--ajm-text);
-  --sl-color-text-accent: #c7dbff;
+  --sl-color-text-accent: var(--ajm-text-accent);
   --sl-color-text-invert: var(--ajm-active-fg);
   --sl-color-bg: var(--ajm-bg);
   --sl-color-bg-nav: var(--ajm-nav);
   --sl-color-bg-sidebar: var(--ajm-sidebar);
   --sl-color-bg-inline-code: var(--ajm-code-bg);
-  --sl-color-bg-accent: var(--ajm-blue);
+  --sl-color-bg-accent: var(--ajm-active-bg);
   --sl-color-hairline-light: var(--ajm-rule-soft);
   --sl-color-hairline: var(--ajm-rule);
   --sl-color-hairline-shade: var(--ajm-rule);
@@ -105,6 +65,7 @@
 /* Starlight docs shell ------------------------------------------------------ */
 body {
   background: var(--sl-color-bg);
+  color: var(--sl-color-text);
 }
 
 .header.ajm-header {
@@ -172,7 +133,9 @@ body {
 .ajm-topnav a {
   color: var(--ajm-text);
   text-decoration: none;
-  padding: 6px 0;
+  min-width: 24px;
+  padding: 6px 2px;
+  text-align: center;
   border-bottom: 2px solid transparent;
   line-height: 1.2;
 }
@@ -242,28 +205,27 @@ body {
 
 /* Header search field look */
 .ajm-header button[data-open-modal],
-.ajm-header .search-button,
 site-search button {
   border-radius: 0;
 }
 
 site-search button {
-  border: 1px solid var(--ajm-rule-strong) !important;
-  background: var(--ajm-panel) !important;
-  color: var(--ajm-muted) !important;
-  height: 2.25rem !important;
-  box-shadow: none !important;
+  border: 1px solid var(--ajm-rule-strong);
+  background: var(--ajm-panel);
+  color: var(--ajm-muted);
+  height: 2.25rem;
+  box-shadow: none;
 }
 
 site-search button:hover {
-  border-color: var(--ajm-ink) !important;
-  color: var(--sl-color-white) !important;
+  border-color: var(--ajm-ink);
+  color: var(--sl-color-white);
 }
 
 /* Left sidebar */
 .sidebar-pane {
-  border-right: 1px solid var(--ajm-rule) !important;
-  background: var(--sl-color-bg-sidebar) !important;
+  border-right: 1px solid var(--ajm-rule);
+  background: var(--sl-color-bg-sidebar);
 }
 
 .sidebar-content {
@@ -357,8 +319,8 @@ site-search button:hover {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 2.25rem;
-    padding: 0.45rem 0.55rem !important;
+    min-height: 2.75rem;
+    padding: 0.55rem 0.55rem !important;
     border: 1px solid var(--ajm-rule);
     background: var(--ajm-panel);
     color: var(--ajm-text) !important;
@@ -384,6 +346,23 @@ site-search button:hover {
     color: var(--sl-color-white) !important;
     box-shadow: inset 0 -2px 0 var(--ajm-stamp-bright);
   }
+
+  .sidebar-content a,
+  .sidebar-content summary,
+  .ajm-page-action,
+  .api-filter-chip,
+  .hub-doc-more > summary,
+  .config-lookup-clear,
+  site-search button,
+  .sl-menu-button,
+  starlight-toc a {
+    min-height: 2.75rem;
+  }
+
+  .sl-menu-button,
+  .config-lookup-clear {
+    min-width: 2.75rem;
+  }
 }
 
 /* Right On this page rail */
@@ -396,7 +375,8 @@ site-search button:hover {
   padding: 1.35rem 1.15rem 2rem !important;
 }
 
-.right-sidebar-panel h2 {
+.right-sidebar-panel h2,
+.right-sidebar-panel .toc-heading {
   font-family: var(--sl-font-mono) !important;
   font-size: 0.6875rem !important;
   font-weight: 600 !important;
@@ -452,12 +432,12 @@ mobile-starlight-toc nav {
 
 /* Content panels and title block */
 .content-panel {
-  padding-top: 1.65rem !important;
-  padding-bottom: 1.55rem !important;
+  padding-top: 1.65rem;
+  padding-bottom: 1.55rem;
 }
 
 .content-panel + .content-panel {
-  border-top: 1px solid var(--ajm-rule-soft) !important;
+  border-top: 1px solid var(--ajm-rule-soft);
 }
 
 .ajm-title-block {
@@ -652,6 +632,8 @@ mobile-starlight-toc nav {
 .table-scroll {
   max-width: 100%;
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ajm-rule-strong) transparent;
   margin: 1.1rem 0;
   border: 1px solid var(--ajm-rule-strong);
   background: var(--ajm-panel);
@@ -706,6 +688,7 @@ mobile-starlight-toc nav {
   display: none !important;
 }
 
+.sl-markdown-content .config-section-empty,
 .sl-markdown-content h2.config-section-empty {
   display: none;
 }
@@ -799,16 +782,16 @@ mobile-starlight-toc nav {
 }
 
 .config-lookup-hint {
-  margin: 0.55rem 0 0 !important;
-  font-size: 0.75rem !important;
-  line-height: 1.45 !important;
-  color: var(--ajm-muted) !important;
-  max-width: none !important;
+  margin: 0.55rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--ajm-muted);
+  max-width: none;
 }
 
 .config-key {
   font-weight: 600;
-  color: var(--sl-color-white) !important;
+  color: var(--sl-color-white);
 }
 
 /* Mermaid diagrams */
@@ -879,10 +862,6 @@ mobile-starlight-toc nav {
 .ajm-shot {
   margin: 0;
   min-width: 0;
-}
-
-.ajm-shot--feature {
-  margin: 1.5rem 0 1.8rem;
 }
 
 .sl-markdown-content .ajm-shot img {
@@ -1007,8 +986,54 @@ mobile-starlight-toc nav {
 
 .api-browse-lede {
   color: var(--ajm-muted);
-  font-size: 0.88rem !important;
+  font-size: 0.88rem;
   margin-top: -0.35rem;
+}
+
+.api-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1.1rem 0 0.4rem;
+}
+
+.api-filter-chip {
+  margin: 0;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--ajm-rule-strong);
+  background: var(--ajm-panel);
+  color: var(--ajm-text);
+  font-family: var(--sl-font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.api-filter-chip:hover {
+  border-color: var(--ajm-ink);
+  color: var(--sl-color-white);
+}
+
+.api-filter-chip[aria-pressed='true'] {
+  border-color: var(--ajm-stamp);
+  background: var(--ajm-active-bg);
+  color: var(--ajm-active-fg);
+}
+
+.sl-markdown-content .api-filter-status {
+  margin: 0.25rem 0 0;
+  font-family: var(--sl-font-mono);
+  font-size: 0.8rem;
+  color: var(--ajm-muted);
+}
+
+.api-group[hidden],
+.api-card[hidden] {
+  display: none !important;
 }
 
 .api-cards {
@@ -1018,15 +1043,15 @@ mobile-starlight-toc nav {
   margin: 1rem 0 1.9rem;
 }
 
-.api-card {
+.sl-markdown-content .api-card {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
   padding: 0.8rem 0.85rem 0.85rem;
   border: 1px solid var(--ajm-rule);
   background: var(--ajm-panel);
-  color: var(--ajm-text) !important;
-  text-decoration: none !important;
+  color: var(--ajm-text);
+  text-decoration: none;
   min-width: 0;
   transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
 }
@@ -1081,13 +1106,13 @@ mobile-starlight-toc nav {
   overflow-wrap: anywhere;
 }
 
-.api-card-path code {
-  background: transparent !important;
-  border: 0 !important;
-  padding: 0 !important;
-  font-size: inherit !important;
-  color: var(--ajm-muted) !important;
-  white-space: normal !important;
+.sl-markdown-content .api-card-path code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+  color: var(--ajm-muted);
+  white-space: normal;
 }
 
 .api-card-summary {
@@ -1102,11 +1127,74 @@ mobile-starlight-toc nav {
   }
 }
 
+.sl-markdown-content .config-lookup-empty {
+  margin: 0.65rem 0 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--ajm-rule);
+  background: var(--ajm-panel);
+  color: var(--ajm-text);
+  font-size: 0.8rem;
+}
+
+.sl-markdown-content .config-lookup-empty[hidden] {
+  display: none;
+}
+
+.ajm-404-recovery {
+  margin-top: 1.8rem;
+  border: 1px solid var(--ajm-rule-strong);
+  background: var(--ajm-panel);
+  padding: 1rem 1.15rem 1.15rem;
+}
+
+.sl-markdown-content .ajm-404-title {
+  margin: 0 0 0.75rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ajm-stamp);
+}
+
+.ajm-404-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.sl-markdown-content .ajm-404-actions a,
+.sl-markdown-content .ajm-404-actions button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--ajm-rule-strong);
+  background: var(--ajm-bg);
+  color: var(--ajm-text);
+  font-family: var(--sl-font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sl-markdown-content .ajm-404-actions a:hover,
+.sl-markdown-content .ajm-404-actions button:hover {
+  border-color: var(--ajm-ink);
+  color: var(--sl-color-white);
+}
+
+.sl-markdown-content .ajm-404-actions .ajm-404-primary {
+  border-color: var(--ajm-active-bg);
+  background: var(--ajm-active-bg);
+  color: var(--ajm-active-fg);
+}
+
 /* Config table overflow inside lookup */
 .config-lookup + h2 {
-  border-top: 0 !important;
-  margin-top: 1.3em !important;
-  padding-top: 0 !important;
+  border-top: 0;
+  margin-top: 1.3em;
+  padding-top: 0;
 }
 
 /* Docs hub ------------------------------------------------------------------ */
@@ -1127,8 +1215,8 @@ mobile-starlight-toc nav {
   font-size: 1.03rem;
   line-height: 1.6;
   color: var(--ajm-text);
-  max-width: 48rem !important;
-  margin-bottom: 1.9rem !important;
+  max-width: 48rem;
+  margin-bottom: 1.9rem;
 }
 
 .hub-path {
@@ -1152,11 +1240,11 @@ mobile-starlight-toc nav {
 }
 
 .hub-path-head p {
-  margin: 0 !important;
-  max-width: 56rem !important;
-  font-size: 0.86rem !important;
-  line-height: 1.55 !important;
-  color: var(--ajm-muted) !important;
+  margin: 0;
+  max-width: 56rem;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  color: var(--ajm-muted);
 }
 
 .sl-markdown-content .hub-steps--path {
@@ -1266,15 +1354,43 @@ mobile-starlight-toc nav {
   gap: 0.65rem;
 }
 
-.hub-doc-card {
+.hub-doc-more {
+  margin-top: 0.75rem;
+}
+
+.hub-doc-more > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--ajm-rule-strong);
+  background: var(--ajm-panel);
+  color: var(--ajm-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.hub-doc-more > summary:hover {
+  border-color: var(--ajm-ink);
+  color: var(--sl-color-white);
+}
+
+.hub-doc-more .hub-doc-grid {
+  margin-top: 0.75rem;
+}
+
+.sl-markdown-content .hub-doc-card {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
   padding: 0.8rem 0.85rem;
   border: 1px solid var(--ajm-rule);
   background: var(--ajm-panel);
-  color: var(--ajm-text) !important;
-  text-decoration: none !important;
+  color: var(--ajm-text);
+  text-decoration: none;
   min-width: 0;
   transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
 }
@@ -1352,8 +1468,8 @@ mobile-starlight-toc nav {
   gap: 8px;
   border: 1px solid var(--ajm-ink);
   background: var(--ajm-active-bg);
-  color: var(--ajm-active-fg) !important;
-  text-decoration: none !important;
+  color: var(--ajm-active-fg);
+  text-decoration: none;
   font-family: var(--sl-font-mono);
   font-size: 0.6875rem;
   font-weight: 500;
@@ -1366,7 +1482,7 @@ mobile-starlight-toc nav {
 .btn-ledger:hover {
   background: var(--ajm-stamp);
   border-color: var(--ajm-stamp);
-  color: var(--ajm-active-fg) !important;
+  color: var(--ajm-active-fg);
 }
 
 .sl-markdown-content .archive-back a {
@@ -1382,17 +1498,17 @@ footer.sl-flex {
 }
 
 .pagination-links a {
-  border: 1px solid var(--ajm-rule) !important;
-  background: var(--ajm-panel) !important;
-  border-radius: 0 !important;
+  border: 1px solid var(--ajm-rule);
+  background: var(--ajm-panel);
+  border-radius: 0;
   text-decoration: none;
-  color: var(--ajm-text) !important;
-  padding: 0.75rem 0.9rem !important;
+  color: var(--ajm-text);
+  padding: 0.75rem 0.9rem;
 }
 
 .pagination-links a:hover {
-  border-color: var(--ajm-ink) !important;
-  background: var(--ajm-bg) !important;
+  border-color: var(--ajm-ink);
+  background: var(--ajm-bg);
 }
 
 .pagination-links .link-title {
@@ -1407,11 +1523,27 @@ footer.sl-flex {
 }
 
 dialog {
-  border-radius: 0 !important;
+  border-radius: 0;
 }
 
 starlight-theme-select label {
   color: var(--ajm-muted);
+}
+
+@media (max-width: 59.999rem) {
+  .api-filter-chip,
+  .config-lookup-clear {
+    min-height: 2.75rem;
+  }
+}
+
+/* Give heading anchor links a >=24px hit area without changing their hover reveal. */
+.sl-markdown-content .sl-anchor-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
 }
 
 /* Show keyboard focus in docs shells */
@@ -1421,9 +1553,17 @@ starlight-theme-select label {
 .sidebar-content summary:focus-visible,
 .sl-markdown-content a:focus-visible,
 .ajm-page-action:focus-visible,
-.starlight-toc a:focus-visible {
+starlight-toc a:focus-visible,
+mobile-starlight-toc summary:focus-visible,
+.api-filter-chip:focus-visible,
+.config-lookup-clear:focus-visible {
   outline: 2px solid var(--ajm-stamp);
   outline-offset: 3px;
+}
+
+/* Give the closed mobile TOC pill a >=3:1 boundary against the nav in both themes. */
+mobile-starlight-toc .toggle {
+  border-color: var(--ajm-ink) !important;
 }
 
 /* Larger screens: keep the article comfortably measured between the two rails */
@@ -1461,8 +1601,8 @@ starlight-theme-select label {
 
 @media (max-width: 49.999rem) {
   .content-panel {
-    padding-top: 1.25rem !important;
-    padding-bottom: 1.25rem !important;
+    padding-top: 1.25rem;
+    padding-bottom: 1.25rem;
   }
 
   .ajm-title-block h1 {
@@ -1476,9 +1616,5 @@ starlight-theme-select label {
 
   .ajm-page-action--edit {
     padding-inline: 4px;
-  }
-
-  .docs-window-body {
-    grid-template-columns: 1fr;
   }
 }

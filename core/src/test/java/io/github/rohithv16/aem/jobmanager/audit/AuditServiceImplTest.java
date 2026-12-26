@@ -28,7 +28,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * P6-01: the durable JCR commit is the only thing that may satisfy the fail-closed gate. A sink
+ * The durable JCR commit is the only thing that may satisfy the fail-closed gate. A sink
  * acknowledgement must not turn a refused write into an accepted one, and a failing sink must not
  * refuse a write that was durably recorded.
  */

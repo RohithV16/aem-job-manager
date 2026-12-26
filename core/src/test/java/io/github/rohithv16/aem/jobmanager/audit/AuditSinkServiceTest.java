@@ -13,25 +13,28 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F6.6: a sink that throws must not fail the caller, must not stop the next sink, and must be
+ * A sink that throws must not fail the caller, must not stop the next sink, and must be
  * visible in console health.
  */
 class AuditSinkServiceTest {
 
     @Test
-    void aThrowingSinkDoesNotFailTheActionAndTheNextSinkStillRuns() {
+    void everyEnabledSinkMustAcknowledgeAndTheNextSinkStillRuns() {
         AuditSinkService service = service(List.of(new ThrowingSink(), new GoodSink()), Set.of("jcr", "logger"));
 
         boolean acknowledged = service.deliver(record());
 
-        assertTrue(acknowledged, "the good sink acknowledged the record");
+ assertFalse(acknowledged, ": a failing sink is not masked by a healthy one");
         assertNotNull(row(service, "syslog").get("dispatcherLastError"),
                 "the throwing sink's failure is still reported");
+        assertNull(row(service, "logger").get("dispatcherLastError"),
+                "dispatcher errors are attributed to the failing sink only");
         assertTrue(service.anyFailure());
     }
 

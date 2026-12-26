@@ -25,7 +25,7 @@ describe('format helpers', () => {
     expect(formatDuration(Number.NaN)).toBe('—');
   });
 
-  it('prefers the numeric duration over the server’s own string (F7)', () => {
+  it('prefers the numeric duration over the server’s own string', () => {
     const base = { id: 'job-1' } as Job;
     // `durationMs` is what sorts and what scans; the raw `"828 s"` stays for the tooltip.
     expect(jobDuration({ ...base, durationMs: 828_000, duration: '828 s' })).toBe('13m 48s');
@@ -55,7 +55,7 @@ describe('format helpers', () => {
     expect(localDateTimeInput(Number.NaN)).toBe('');
   });
 
-  it('formats absolute times in UTC or local as the preference flips (#5)', () => {
+ it('formats absolute times in UTC or local as the preference flips', () => {
     const instant = '2026-12-11T18:30:00Z';
     const utcExpected = new Intl.DateTimeFormat(undefined, {
       dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC',
@@ -82,7 +82,7 @@ describe('format helpers', () => {
     expect(relativeTime('not-a-date')).toBe('not-a-date');
   });
 
-  it('names the zone in a tooltip stamp (#5)', () => {
+ it('names the zone in a tooltip stamp', () => {
     expect(formatDateZoned(undefined)).toBe('—');
     expect(formatDateZoned('not-a-date')).toBe('not-a-date');
     const local = formatDateZoned('2026-12-11T09:00:00Z');

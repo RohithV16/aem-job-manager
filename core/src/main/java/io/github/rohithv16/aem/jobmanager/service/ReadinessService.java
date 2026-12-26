@@ -7,7 +7,7 @@ import org.apache.sling.api.resource.ResourceResolver;
 import java.util.List;
 
 /**
- * F5.1: the readiness doctor behind the About panel and {@code /api/health.model.json}.
+ * The readiness doctor behind the About panel and {@code /api/health.model.json}.
  *
  * <p>Every check answers "can this console do its job with this configuration?" with a row an
  * operator can act on. A broken group name, a service user that cannot log in, an unwritable

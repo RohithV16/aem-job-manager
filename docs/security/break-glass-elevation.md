@@ -68,16 +68,17 @@ The node name is hashed because a user id may contain `/`, `@` or spaces. `readS
 stored `userId` with the requested one, so a collision cannot hand one user another's grant. The
 node is **never deleted**: the write service user has no `jcr:removeNode` or `jcr:removeChildNodes`
 on `/var/aem-job-manager/elevation` (the audit tree is separately denied), so records are cleared in
-place. Lapsed and revoked records are refused on read immediately; a lapsed grant is refused even
-from cache, while revocation immediately invalidates only the handling pod's cache and other pods
-converge within the 2-second cache TTL. The nightly `AuditRetentionJobExecutor` lists lapsed records
+place. Lapsed and revoked records are refused on read immediately, and cross-pod revocation or
+expiry is visible immediately: `active()` re-reads the repository on every gate whenever a cached
+answer is active, so the 2-second cache TTL applies only to known-negative (absent, revoked or
+lapsed) answers. The nightly `AuditRetentionJobExecutor` lists lapsed records
 with `ElevationService.lapsed()`, audits each holder, and only then clears its properties with
 `clearLapsed(state)`; revoked records are cleared by `clearRevoked()` without an `EXPIRED` row. A
 later grant for the same user reuses the slot and clears `revokedAt`. A record with no `expiresAt`
 or a different `userId` is no grant. A record written before the `id` property existed is still read
 as active, but its id is empty and a write under it carries no `metadata.elevation` attribution;
-re-grant the user to restore attribution. `ElevationService` caches each user's snapshot for 2
-seconds (grant and revoke update the handling pod's cache).
+re-grant the user to restore attribution. `ElevationService` caches each user's known-negative
+snapshot for at most 2 seconds; grant and revoke update the handling pod's cache immediately.
 
 ## Bounds and the ticket pattern
 
@@ -88,7 +89,7 @@ seconds (grant and revoke update the handling pod's cache).
   check. A non-matching ticket is `400 TICKET_INVALID` before the elevation record is written; the
   server uses Java's full-string `Matcher.matches()` semantics and the console dialog anchors the
   configured pattern the same way. An invalid regex fails closed (matches nothing); readiness
-  check `SEC-04` reports an invalid regex as `FAIL` (and `SKIP` when empty). `/meta` reports the
+  check `ticketPattern` reports an invalid regex as `FAIL` (and `SKIP` when empty). `/meta` reports the
   effective pattern as `elevation.ticketPattern`; the server remains authoritative.
 - `requireReason` / `minReasonLength` (fixed defaults in `JobManagerSettings`: `true` and `3`, not
   OSGi settings) apply to a grant request, as to other operator writes.
@@ -102,7 +103,7 @@ seconds (grant and revoke update the handling pod's cache).
 | --- | --- |
 | "Elevation makes me an operator" | No. Elevation is administrator-only and only lifts the read-only switch; if a grant holder is later demoted, their existing grant stops taking effect immediately |
 | "Elevation grants topic scope to operators" | No. Only administrators can elevate, and administrators are already unrestricted by `topicOperatorGroups` |
-| "Elevation survives a restart as a flag" | The record is in the repository, so it survives pod restarts; a lapsed grant is refused immediately on every pod, and a revoke converges across pods within the 2-second cache TTL |
+| "Elevation survives a restart as a flag" | The record is in the repository, so it survives pod restarts; a lapsed grant is refused immediately on every pod, and a revoke is visible on other pods immediately (only known-negative cache entries have a 2-second TTL) |
 | "Elevation is permanent until revoked" | It expires on its own; every read refuses a lapsed or revoked record. The nightly `AuditRetentionJobExecutor` audits one `EXPIRED` row per lapsed holder before clearing that record; revoked records are cleared without an `EXPIRED` row |
 
 ## Expiry, revocation and auditing

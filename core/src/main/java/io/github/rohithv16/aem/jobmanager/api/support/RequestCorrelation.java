@@ -15,22 +15,24 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * F6.2: one correlation id per request, carried everywhere the request is described.
+ * One correlation id per request, carried everywhere the request is described.
  *
- * <p>The id is either generated here or accepted from the client as {@code X-AJM-Request-Id}.
- * Client input is never trusted: it must match a bounded charset and length, otherwise it is
- * discarded and a fresh UUID is used. The id is only ever a value - it is never turned into a
- * path, a node name or a query - so a hostile value cannot escape into the repository.</p>
+ * <p>/: the server generates an unguessable UUID for every request as
+ * {@code metadata.requestId}. A client-supplied {@code X-AJM-Request-Id} is <em>never</em> used as
+ * the audit record's identity (which would let a caller reuse or forge correlation IDs); when it
+ * matches a bounded charset and length it is preserved separately as
+ * {@code metadata.clientRequestId}. The server UUID is echoed in the response header, the SLF4J
+ * MDC, the one JSON access-log line and the audit metadata, so an operator quoting the response
+ * header finds the exact audit row.</p>
  *
- * <p>The same value is put in the servlet-response header (so the SPA can quote it in a bug
- * report), in the SLF4J MDC for the duration of the request, in the one JSON access-log line
- * emitted at DEBUG at the end, and in the audit record's metadata (so the detail view can show it
- * next to the audit row).</p>
+ * <p>The id is only ever a value - it is never turned into a path, a node name or a query - so a
+ * hostile value cannot escape into the repository.</p>
  */
 public final class RequestCorrelation {
 
     static final String HEADER = "X-AJM-Request-Id";
     static final String ATTRIBUTE = "io.github.rohithv16.aem.jobmanager.requestId";
+    static final String CLIENT_ATTRIBUTE = "io.github.rohithv16.aem.jobmanager.clientRequestId";
     static final String FILTER_OWNED = "io.github.rohithv16.aem.jobmanager.requestCorrelationFilterOwned";
     static final int MAX_LENGTH = 64;
 
@@ -76,16 +78,21 @@ public final class RequestCorrelation {
         return SAFE.matcher(trimmed).matches() ? trimmed : null;
     }
 
+        /** The server-generated correlation id: unique per request, independent of client input. */
     static String resolve(SlingHttpServletRequest request) {
-        // A null request is possible in a unit test or a non-servlet dispatch; no header means a
-        // fresh id, which is the same answer an absent header gets.
-        String supplied = request == null ? null : sanitize(request.getHeader(HEADER));
-        return supplied != null ? supplied : UUID.randomUUID().toString();
+        return UUID.randomUUID().toString();
+    }
+
+    /** @return the value when it is safe to echo, otherwise {@code null} */
+    static String clientRequestId(SlingHttpServletRequest request) {
+        return request == null ? null : sanitize(request.getHeader(HEADER));
     }
 
     /**
      * Establishes the id for this request and returns it. Idempotent: a second call inside the
      * same request (for example a model and a servlet in one dispatch) reuses the first id.
+     * The response header carries the server UUID (not the client trace), so quoting it always
+     * identifies one audit row.
      */
     static String begin(SlingHttpServletRequest request, SlingHttpServletResponse response) {
         String existing = attribute(request);
@@ -97,6 +104,10 @@ public final class RequestCorrelation {
         // not assume one is there: the id is still worth returning.
         if (request != null) {
             request.setAttribute(ATTRIBUTE, id);
+            String clientTrace = clientRequestId(request);
+            if (clientTrace != null) {
+                request.setAttribute(CLIENT_ATTRIBUTE, clientTrace);
+            }
         }
         // Set before anything else can fail, so even a 401 carries the id.
         if (response != null) {
@@ -111,13 +122,20 @@ public final class RequestCorrelation {
         return value == null ? "" : value;
     }
 
-    /** Adds the request id to an audit record's metadata without overwriting a caller's value. */
+    /**
+     * Adds the server request id (and a valid client trace id separately) to an audit record's
+     * metadata without overwriting a caller's value.
+     */
     static Map<String, String> stamp(SlingHttpServletRequest request, Map<String, String> metadata) {
         Map<String, String> copy = metadata == null
                 ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
         String id = id(request);
         if (!id.isEmpty()) {
             copy.putIfAbsent("requestId", id);
+        }
+        Object clientTrace = request == null ? null : request.getAttribute(CLIENT_ATTRIBUTE);
+        if (clientTrace instanceof String text && !text.isBlank()) {
+            copy.putIfAbsent("clientRequestId", text);
         }
         return copy;
     }
@@ -130,7 +148,7 @@ public final class RequestCorrelation {
         int status = response == null ? 0 : response.getStatus();
         String outcome = outcome(status);
         try {
-            // P6-14: the actor is resolved after the chain, when authentication has run. Capturing
+            // The actor is resolved after the chain, when authentication has run. Capturing
             // it at filter entry produced "unknown"/"anonymous" on application log lines.
             String actor = actor(request);
             MDC.put(MDC_ACTOR, actor);
@@ -192,7 +210,7 @@ public final class RequestCorrelation {
     }
 
     /**
-     * P6-13: the request's own selectors/extension decide the label, because the CSV servlets are
+     * The request's own selectors/extension decide the label, because the CSV servlets are
      * bound to the same resource type as the JSON reads. {@code /api/list.csv} used to resolve to
      * {@code list}, so the {@code export} bucket could never be incremented.
      */
@@ -287,7 +305,7 @@ public final class RequestCorrelation {
     private static void putMdc(String id, SlingHttpServletRequest request) {
         try {
             MDC.put(MDC_REQUEST_ID, id);
-            // P6-14: the actor is intentionally not set here; it is set in complete(), after the
+            // The actor is intentionally not set here; it is set in complete(), after the
             // request chain has authenticated.
             MDC.put(MDC_OPERATION, operationFor(request));
         } catch (RuntimeException exception) {

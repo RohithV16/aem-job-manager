@@ -20,7 +20,7 @@ function job(id: string, state: JobState): Job {
   } as Job;
 }
 
-describe('row marks (F4.3/F4.4)', () => {
+describe('row marks', () => {
   it('marks nothing on the first poll', () => {
     const marks = diffRowMarks(null, [job('a', 'ACTIVE'), job('b', 'FAILED')]);
     expect(marks.entered).toEqual([]);

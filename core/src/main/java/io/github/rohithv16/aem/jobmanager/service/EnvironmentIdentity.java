@@ -3,7 +3,7 @@ package io.github.rohithv16.aem.jobmanager.service;
 import java.util.regex.Pattern;
 
 /**
- * F5.3: the identity of the environment the console describes.
+ * The identity of the environment the console describes.
  *
  * <p>The label is what makes two runs distinguishable — in the header, in {@code /meta}, in every
  * audit row and in the CSV header. A literal {@code $[env:...]} placeholder is not a label: it

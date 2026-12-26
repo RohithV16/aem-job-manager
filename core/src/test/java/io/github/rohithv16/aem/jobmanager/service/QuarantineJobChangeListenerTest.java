@@ -315,9 +315,12 @@ class QuarantineJobChangeListenerTest {
 
     @Test
     void activationReconcilesOnceAndDeactivationStopsTheWorker() throws Exception {
+        assertFalse(listener.workerAlive());
         listener.activate();
         verify(quarantine, timeout(2000)).sweep();
+        assertTrue(listener.workerAlive());
         listener.deactivate();
+        assertFalse(listener.workerAlive());
 
         // Deactivation must be idempotent; a second call cannot throw or re-start anything.
         assertDoesNotThrow(listener::deactivate);

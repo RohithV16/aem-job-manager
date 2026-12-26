@@ -1,15 +1,66 @@
 name: SonarQube
 
-# Pull requests and manual dispatch. The PR run is the quality gate; merging no longer starts a
-# second full build on `main`. Note: Sonar's main-branch status only advances when `main` is
-# analysed, so the default-branch quality gate will not refresh after merges.
+# Pull requests run the untrusted quality gate with contents: read ONLY (no id-token: write, so a
+# fork PR can never obtain an OIDC token). The trusted SonarCloud OIDC analysis runs in a separate
+# main-analysis job on manual workflow_dispatch. Sonar's main-branch status only advances when main
+# is analysed, so dispatch this workflow on `main` when a main-branch analysis is needed.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
   workflow_dispatch:
+
 jobs:
-  build:
-    name: Build and analyze
+  pr-gate:
+    name: PR quality gate (untrusted, no OIDC)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # Shallow clones should be disabled for a better relevancy of analysis
+      # The reactor's enforcer accepts JDK 21+; this job runs on 25 to exercise the toolchain the
+      # release also compiles with (the bytecode target stays 21 via maven.compiler.release).
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: 25
+          distribution: 'temurin'
+      - name: Set up Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui.frontend/package-lock.json
+      - name: Frontend dependency audit
+        working-directory: ui.frontend
+        run: |
+          npm ci --ignore-scripts
+          npm audit --audit-level=high
+      - name: Cache Maven packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2
+          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-m2
+      # No Sonar upload here: the OIDC credential lives only in the trusted job below.
+      - name: Build and verify
+        run: mvn -B -ntp clean verify
+
+      # The one artifact anyone installs, uploaded from the build that already ran — there is no
+      # second `mvn verify` anywhere in CI.
+      - name: Upload all package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aem-job-manager-all
+          path: all/target/aem-job-manager.all-*.zip
+          if-no-files-found: error
+
+  main-analysis:
+    name: Trusted SonarCloud OIDC analysis (main dispatch)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -18,20 +69,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0  # Shallow clones should be disabled for a better relevancy of analysis
+          fetch-depth: 0
       # The reactor's enforcer accepts JDK 21+; this job runs on 25 to exercise the toolchain the
       # release also compiles with (the bytecode target stays 21 via maven.compiler.release).
-      # Running the build on an older JDK aborts before any analysis, which is why the "banned from
-      # the build" message appears instead of a Sonar result.
       - name: Set up JDK 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 25
           distribution: 'temurin'
-      - name: Set up Node 22
+      - name: Set up Node 24
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
           cache-dependency-path: ui.frontend/package-lock.json
       - name: Frontend dependency audit
@@ -53,15 +102,6 @@ jobs:
           restore-keys: ${{ runner.os }}-m2
       - uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
         id: auth
-      # Keep the Sonar scanner version in sync with `<sonar.maven.version>` in the root pom.xml.
+      # Plugin version is governed by pluginManagement in the root pom.xml.
       - name: Build, test and analyze
-        run: mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar -Dsonar.organization=${{ steps.auth.outputs.organization }} -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
-
-      # The one artifact anyone installs, uploaded from the build that already ran — there is no
-      # second `mvn verify` anywhere in CI.
-      - name: Upload all package
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: aem-job-manager-all
-          path: all/target/aem-job-manager.all-*.zip
-          if-no-files-found: error
+        run: mvn -B -ntp verify sonar:sonar -Dsonar.organization=${{ steps.auth.outputs.organization }} -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}

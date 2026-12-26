@@ -1,7 +1,6 @@
 package io.github.rohithv16.aem.jobmanager.service.impl;
 
 import io.github.rohithv16.aem.jobmanager.service.ActionRequestStore;
-import io.github.rohithv16.aem.jobmanager.service.JobLineage;
 import io.github.rohithv16.aem.jobmanager.service.JobQuery;
 import io.github.rohithv16.aem.jobmanager.service.JobQueryService;
 import io.github.rohithv16.aem.jobmanager.service.JobTriggerService;
@@ -200,7 +199,15 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         } catch (RuntimeException exception) {
             LOG.warn("Trigger request store unavailable while reading applied markers for {}", requestId,
                     exception);
+            if (prior == null) {
+                // A fresh claim created no job: release it so the retry is not blocked behind a
+            // dead IN_PROGRESS claim for the stale window (same rule as JobControlServiceImpl).
+                requestStore.abandon(requestId);
+            } else {
+                // A reclaimed claim may already carry applied markers: keep the evidence and let
+            // the fail-closed INCOMPLETE state refuse an unproven replay.
             requestStore.markIncomplete(requestId);
+            }
             throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
                     "The request progress could not be read, so no job was triggered.");
         }
@@ -303,6 +310,14 @@ public class JobTriggerServiceImpl implements JobTriggerService {
             if (createdJobId != null) {
                 return new TriggerResult(createdJobId, topic, true);
             }
+        }
+        if (entry != null && ActionRequestStore.STATUS_INCOMPLETE.equals(entry.status())) {
+            // The action ran, but its progress could not be recorded: fail closed instead of
+                    // firing a second trigger under the same requestId.
+            throw new ApiException(409, "REQUEST_APPLIED_UNRECORDED",
+                    "This request already ran, but its progress could not be recorded, so it "
+                            + "cannot be replayed safely and no second job will be triggered. "
+                            + "Check the job list, then use a new requestId to trigger again.");
         }
         if (entry == null) {
             throw new ApiException(503, "REQUEST_STORE_UNAVAILABLE",
@@ -431,11 +446,9 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         }
     }
 
-    /** The same strip rule requeue applies to a clone's payload, plus lineage of the source. */
+        /** The shared strip rule: platform prefixes plus every console-internal lineage/recovery stamp. */
     private static boolean isPlatformKey(String name) {
-        return name.startsWith("event.job.") || name.startsWith("slingevent:")
-                || name.startsWith("sling:") || name.startsWith("jcr:") || name.startsWith("rep:")
-                || name.startsWith("ajm:requeued") || JobLineage.ROOT_JOB_ID.equals(name);
+        return AjmProperties.isPlatformKey(name);
     }
 
     private static Map<String, Object> payloadProperties(Job job) {

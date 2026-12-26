@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 /**
- * F8.3: the TypeScript half of the DTO contract. `core/src/test/resources/contract/dto-contract.json`
+ * The TypeScript half of the DTO contract. `core/src/test/resources/contract/dto-contract.json`
  * is checked in and read by both this test and the Java `DtoContractTest`. A field renamed in
  * `types.ts` but not in the fixture (or vice versa) fails here; a field renamed in the Java
  * record fails the Java test first, before the SPA build.
@@ -52,7 +52,7 @@ function interfaceFields(source: string, name: string): string[] {
   return found;
 }
 
-describe('DTO ↔ TypeScript contract (F8.3)', () => {
+describe('DTO ↔ TypeScript contract', () => {
   const types = readFileSync(resolve(root, 'ui.frontend/src/api/types.ts'), 'utf8');
 
   it('names a Java source that exists', () => {

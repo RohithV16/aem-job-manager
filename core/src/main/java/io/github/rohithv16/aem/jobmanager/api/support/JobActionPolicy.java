@@ -73,6 +73,7 @@ public final class JobActionPolicy {
     public static final String RETRIES_EXHAUSTED = "RETRIES_EXHAUSTED";
     /** The Sling state could not be read, so no action may be offered on it. */
     public static final String UNKNOWN_STATE = "UNKNOWN_STATE";
+
     /**
      * The per-action switch ({@code allowStop}, ...) is off for this console. The four switches are
      * fixed {@code true} and not exposed as OSGi configuration in this build, so the code remains
@@ -81,6 +82,7 @@ public final class JobActionPolicy {
     public static final String ACTION_DISABLED = "ACTION_DISABLED";
     /** The id in a plan or apply request no longer resolves to a job (or is not visible here). */
     public static final String NOT_FOUND = "NOT_FOUND";
+
     /**
      * The job already SUCCEEDED and {@code allowRerun} is off. Cloning it would repeat whatever
      * side effects the first run had, so it is refused rather than silently re-executed.
@@ -88,8 +90,9 @@ public final class JobActionPolicy {
     public static final String RERUN_NOT_ALLOWED = "RERUN_NOT_ALLOWED";
     /** The job's queue is suspended, so a clone would sit in a queue that is not processing now. */
     public static final String QUEUE_SUSPENDED = "QUEUE_SUSPENDED";
+
     /**
-     * Phase 7 (Gap #3): the job's topic is outside the caller's configured topic scope. The caller
+     * the job's topic is outside the caller's configured topic scope. The caller
      * may hold the operator role globally; their team simply does not own this topic.
      */
     public static final String TOPIC_NOT_PERMITTED = "TOPIC_NOT_PERMITTED";
@@ -185,7 +188,7 @@ public final class JobActionPolicy {
     private static Decision scopeDecision(Action action, Job job,
                                           JobDtos.Capabilities capabilities,
                                           TopicCatalog catalog, JobManagerSettings settings) {
-        // Phase 7 (Gap #3): topic scope. It sits here, inside the one decision path, so the button
+        // topic scope. It sits here, inside the one decision path, so the button
         // the console renders, the DTO's allowedActions and the write endpoint's refusal cannot
         // disagree. A null list is "unrestricted"; an empty one is "scoped to nothing" and denies.
         if (capabilities == null || !TopicPolicy.allows(capabilities.topicPrefixes(), job.getTopic())) {

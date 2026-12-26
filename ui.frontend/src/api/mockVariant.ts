@@ -1,3 +1,4 @@
+
 /**
  * Captures the mock variant (`role`, `readonly`) from the query string at
  * bundle evaluation time. `mock.ts` is a lazily-imported chunk, and the app

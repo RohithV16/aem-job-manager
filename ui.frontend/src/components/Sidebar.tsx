@@ -96,11 +96,11 @@ export const Sidebar = memo(function Sidebar({
     ...(parked ? [{ id: 'parked' as Segment, label: 'Parked', icon: FileClock, count: counts.parked }] : []),
   ];
   const pages = [
-    ...(meta.capabilities.role === 'admin' || meta.capabilities.canViewAudit
+    ...(meta.capabilities.role === 'admin'
       ? [{ id: 'audit', label: 'Audit', icon: ListChecks }]
       : []),
     { id: 'about', label: 'About', icon: Info },
-    ...(meta.capabilities.role === 'admin' || meta.capabilities.canViewAudit
+    ...(meta.capabilities.role === 'admin'
       ? [{ id: 'admin', label: 'Admin', icon: ShieldCheck }]
       : []),
   ];

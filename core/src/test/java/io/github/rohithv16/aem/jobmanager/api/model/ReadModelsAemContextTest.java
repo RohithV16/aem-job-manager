@@ -389,7 +389,7 @@ class ReadModelsAemContextTest {
         assertTrue(relay.containsKey("successCron"));
         assertTrue(relay.containsKey("successCronValid"));
         assertFalse(relay.containsKey("emailAttachLogs"));
-        // #11a: the Admin Notifications card gets the counters and last outcome from status(),
+        // the Admin Notifications card gets the counters and last outcome from status,
         // never a URL or a recipient.
         assertEquals(4, relay.get("posted"));
         assertEquals(1, relay.get("refused"));
@@ -468,7 +468,9 @@ class ReadModelsAemContextTest {
                         .adaptTo(MetaModel.class)));
 
         assertNotNull(adapted.get(), "the exporter must run through the filter chain");
-        assertEquals("model-trace-1", context.response().getHeader("X-AJM-Request-Id"));
+        assertTrue(context.response().getHeader("X-AJM-Request-Id").matches(
+                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+                "the response header is the server-generated UUID, not the client trace");
         assertNull(org.slf4j.MDC.get("ajmRequestId"), "the MDC must not leak after the model answered");
     }
 

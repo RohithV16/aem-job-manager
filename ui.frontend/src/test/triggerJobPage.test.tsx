@@ -88,7 +88,7 @@ const submitButton = () => screen.getByRole('button', { name: /Trigger job now|T
 const valueInputs = () => screen.getAllByLabelText(/Parameter value/) as HTMLInputElement[];
 const nameInputs = () => screen.getAllByLabelText(/Parameter name/) as HTMLInputElement[];
 
-describe('the Trigger job page (#13)', () => {
+describe('the Trigger job page', () => {
   it('renders the heading, sets the document title, filters scoped topics and sorts by label', () => {
     const { unmount } = renderPage({
       capabilities: { ...adminCaps, topicPrefixes: ['com/acme/'] },
@@ -318,6 +318,16 @@ describe('the Trigger job page (#13)', () => {
     fireEvent.change(valueInputs()[2], { target: { value: '/content/site' } });
     expect(submitButton()).toBeDisabled(); // reason still required
 
+    fireEvent.change(screen.getByLabelText(/Why is this job being triggered/), { target: { value: 'incident 42' } });
+    expect(submitButton()).toBeEnabled();
+  });
+
+ it('keeps submit enabled when an untouched blank parameter row is ignored', async () => {
+    renderPage();
+    vi.mocked(fetchTriggerTemplateByTopic).mockRejectedValueOnce(new ApiError(404, 'NO_SUCCESSFUL_JOB', 'none'));
+    fireEvent.change(topicSelect(), { target: { value: 'com/acme/import' } });
+    await screen.findByText('No successful job on this topic yet — enter parameters manually.');
+    fireEvent.click(screen.getByRole('button', { name: /Add parameter/ }));
     fireEvent.change(screen.getByLabelText(/Why is this job being triggered/), { target: { value: 'incident 42' } });
     expect(submitButton()).toBeEnabled();
   });

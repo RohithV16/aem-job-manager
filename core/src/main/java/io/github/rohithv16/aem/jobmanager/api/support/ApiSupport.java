@@ -139,7 +139,7 @@ public final class ApiSupport {
     }
 
     public static JobDtos.Capabilities requireView(SlingHttpServletRequest request, ConsoleContext context) {
-        // F6.2: every API request gets one correlation id, before any guard can refuse it, so the
+        // Every API request gets one correlation id, before any guard can refuse it, so the
         // response header, the access log and an audit row carry the same value. The request filter
         // normally establishes it (with the response header); this call stays as an idempotent,
         // reuse-safe fallback for direct dispatches and tests.
@@ -160,7 +160,7 @@ public final class ApiSupport {
         if (!capabilities.canView()) {
             throw ApiException.forbidden(NOT_MEMBER_MESSAGE);
         }
-        // F7.5: an impersonated session is always read-only. Safe reads are unaffected, so the
+        // An impersonated session is always read-only. Safe reads are unaffected, so the
         // banner and the audit trail stay reachable while the session cannot act.
         if (!isReadMethod(request.getMethod()) && identity.impersonating()) {
             throw new ApiException(403, "IMPERSONATED_WRITE_BLOCKED",
@@ -202,7 +202,7 @@ public final class ApiSupport {
     }
 
     static void writeError(SlingHttpServletResponse response, ApiException exception) throws IOException {
-        // F8.x: the no-store directive is promised for every API response, including the ones that
+        // the no-store directive is promised for every API response, including the ones that
         // are refused before an endpoint reaches its own noStore(response) call.
         noStore(response);
         Map<String, Object> error = new java.util.LinkedHashMap<>();
@@ -286,7 +286,7 @@ public final class ApiSupport {
     }
 
     /**
-     * H3: every servlet-layer write made while a break-glass grant was live names that grant, so an
+     * Every servlet-layer write made while a break-glass grant was live names that grant, so an
      * auditor can attribute it without correlating timestamps. The grant is the caller's own: it is
      * read for the session user, never for "whoever holds one".
      */
@@ -328,7 +328,7 @@ public final class ApiSupport {
     }
 
     /**
-     * M1: null when the caller omitted the parameter or sent a non-integer, so the server default
+     * Null when the caller omitted the parameter or sent a non-integer, so the server default
      * can apply.
      */
     public static Integer optionalIntParam(SlingHttpServletRequest request, String name) {
@@ -349,7 +349,7 @@ public final class ApiSupport {
     }
 
     /**
-     * F8.11: the link line in a notification. Only an explicit {@code relayConsoleUrl} is used;
+     * The link line in a notification. Only an explicit {@code relayConsoleUrl} is used;
      * the Host header is client-controlled and must never become a link in an outbound message.
      * A blank configuration therefore omits the link, and readiness warns about it.
      */
@@ -382,7 +382,7 @@ public final class ApiSupport {
         try {
             JobManagerSettings settings = context == null ? null : context.settings();
             Identity identity = Identity.resolve(request, settings);
-            // F7.5: both identities are stamped on every servlet-layer write, and the actor column
+            // Both identities are stamped on every servlet-layer write, and the actor column
             // names both when impersonating, so a row can never be attributed to the impersonated
             // user alone.
             Map<String, String> stampedMetadata = new java.util.LinkedHashMap<>();
@@ -390,7 +390,7 @@ public final class ApiSupport {
                 stampedMetadata.putAll(metadata);
             }
             identity.metadata().forEach(stampedMetadata::putIfAbsent);
-            // F6.2: the audit row and the access log line must carry the same id, or neither
+            // The audit row and the access log line must carry the same id, or neither
             // correlates with the other. Stamped here so every write path gets it for free.
             String sessionUser = request == null ? null : request.getResourceResolver().getUserID();
             Map<String, String> stamped = RequestCorrelation.stamp(request,

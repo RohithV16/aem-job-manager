@@ -88,6 +88,7 @@ public class JobManagerSettings {
     private volatile boolean auditReadOperations;
     private volatile boolean auditExports = true;
     private volatile int maxElevationMinutes = 120;
+
     /**
      * Null when no pattern is configured. A configured pattern that does not compile is replaced by
      * a never-matching pattern so ticket validation fails closed.
@@ -592,6 +593,7 @@ public class JobManagerSettings {
     public Map<String, Set<String>> topicOperatorGroups() { return topicOperatorGroups.get(); }
     /** Malformed non-blank topicOperatorGroups entries, for readiness reporting. */
     public List<String> invalidTopicOperatorGroups() { return invalidTopicOperatorGroups.get(); }
+
     /**
      * True when at least one non-blank topicOperatorGroups entry was configured. If the parsed map
      * is empty while this is true, every entry was malformed and topic scope must fail closed.

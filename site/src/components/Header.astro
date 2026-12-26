@@ -16,7 +16,7 @@ const pathname = Astro.url.pathname;
     <a href={base} class:list={{ 'is-current': pathname === base }}>Home</a>
     <a href={href('docs/')} class:list={{ 'is-current': pathname.startsWith(href('docs/')) && !pathname.startsWith(href('docs/reference/api/')) && !pathname.startsWith(href('docs/changelog/')) }}>Docs</a>
     <a href={href('docs/reference/api/')} class:list={{ 'is-current': pathname.startsWith(href('docs/reference/api/')) }}>API</a>
-    <a href={href('changelog/')} class:list={{ 'is-current': pathname.startsWith(href('changelog/')) || pathname.startsWith(href('docs/changelog/')) }}>Changelog</a>
+    <a href={href('docs/changelog/')} class:list={{ 'is-current': pathname.startsWith(href('changelog/')) || pathname.startsWith(href('docs/changelog/')) }}>Changelog</a>
   </nav>
   <div class="sl-flex print:hidden ajm-header-search"><Search /></div>
   <div class="sl-hidden md:sl-flex print:hidden right-group ajm-header-right">
@@ -46,7 +46,7 @@ const pathname = Astro.url.pathname;
     if (topnavLinks.length) {
       const mobileNav = document.createElement('nav');
       mobileNav.className = 'ajm-mobile-topnav';
-      mobileNav.setAttribute('aria-label', 'Documentation sections');
+      mobileNav.setAttribute('aria-label', 'Documentation sections in menu');
       topnavLinks.forEach((link) => mobileNav.appendChild(link.cloneNode(true)));
       sidebarContent.prepend(mobileNav);
     }

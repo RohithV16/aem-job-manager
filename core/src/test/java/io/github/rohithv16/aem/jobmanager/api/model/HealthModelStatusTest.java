@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * P6-06: the health endpoint's status must reflect the console verdict, not only whether the
+ * The health endpoint's status must reflect the console verdict, not only whether the
  * JobManager service exists. An uptime probe on the HTTP code used to stay green through a FAIL.
  *
  * <p>Step-0(a): PASS is the only console status that may report UP. UNKNOWN means every check

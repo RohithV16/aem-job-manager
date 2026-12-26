@@ -1,7 +1,7 @@
 import type { Job } from '../api/types';
 
 /**
- * The diff behind the row marks (F4.3/F4.4). Pure, so it can be reasoned about
+ * The diff behind the row marks. Pure, so it can be reasoned about
  * and tested without a virtualized DOM.
  *
  * - `entered` is an id that was not in the previous poll. On the first poll

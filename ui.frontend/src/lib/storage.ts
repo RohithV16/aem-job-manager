@@ -1,3 +1,4 @@
+
 /**
  * Namespaced, failure-tolerant `localStorage` for console state.
  *
@@ -68,13 +69,5 @@ export function readRaw(key: string): string | null {
     return window.localStorage.getItem(key);
   } catch {
     return null;
-  }
-}
-
-export function writeRaw(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // A preference that cannot be persisted must not break the console.
   }
 }

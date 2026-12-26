@@ -407,8 +407,8 @@ function environmentLabelSuffix(environment: Meta['environment']): string {
 }
 
 export function AboutView({ meta }: Readonly<{ meta: Meta }>) {
-  // F1.8: the probe runs server-side; this is the only place an operator can see the answer.
-  // F5.1: the same payload now carries the readiness doctor's rows.
+  // The probe runs server-side; this is the only place an operator can see the answer.
+  // The same payload now carries the readiness doctor's rows.
   const health = useHealth();
   const queue = useQueue();
   const [diagnosticsRequested, setDiagnosticsRequested] = useState(false);

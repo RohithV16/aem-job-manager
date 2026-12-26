@@ -8,7 +8,9 @@ import io.github.rohithv16.aem.jobmanager.api.support.ApiSupport;
 import io.github.rohithv16.aem.jobmanager.api.support.JobActionPolicy;
 import io.github.rohithv16.aem.jobmanager.api.support.RequestGuard;
 import io.github.rohithv16.aem.jobmanager.model.JobDtos;
+import io.github.rohithv16.aem.jobmanager.security.TopicPolicy;
 import io.github.rohithv16.aem.jobmanager.service.SharedViewStore;
+import io.github.rohithv16.aem.jobmanager.util.Json;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.servlets.annotations.SlingServletResourceTypes;
@@ -24,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * {@code …/api/views} — team-wide saved filter views (Gap #2), bound to the
+ * {@code …/api/views} team-wide saved filter views, bound to the
  * {@link ApiResources#VIEWS} resource type.
  *
  * <pre>
@@ -61,11 +63,11 @@ public class ViewsServlet extends ApiServlet {
             throws ServletException, IOException {
         try {
             // Any role at or above viewer: reading the team's saved views is reading the list.
-            requireView(request, context);
+            JobDtos.Capabilities capabilities = requireView(request, context);
             List<Map<String, Object>> body = new ArrayList<>();
             List<SharedViewStore.View> stored = listViews();
             for (SharedViewStore.View view : stored == null ? List.<SharedViewStore.View>of() : stored) {
-                body.add(map(view));
+                body.add(map(view, capabilities));
             }
             noStore(response);
             writeJson(response, 200, Map.of("views", body));
@@ -82,7 +84,7 @@ public class ViewsServlet extends ApiServlet {
         long started = System.currentTimeMillis();
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
-            // F5.4: the tier gate is a property of the instance, so it runs before CSRF and before
+            // The tier gate is a property of the instance, so it runs before CSRF and before
             // any payload is read; a publish instance never looks like a permission problem.
             context.requireWriteTier();
             RequestGuard.requirePost(request);
@@ -134,7 +136,7 @@ public class ViewsServlet extends ApiServlet {
                     "Shared view '" + saved.name() + "' saved as " + saved.id() + ".", started,
                     metadata));
             noStore(response);
-            writeJson(response, 200, map(saved));
+            writeJson(response, 200, map(saved, capabilities));
         } catch (ApiException exception) {
             writeError(response, exception);
         } catch (Exception exception) {
@@ -217,14 +219,81 @@ public class ViewsServlet extends ApiServlet {
     }
 
     /** The wire shape; {@code filters} stays a JSON string so the client parses one format. */
-    private static Map<String, Object> map(SharedViewStore.View view) {
+    private static Map<String, Object> map(SharedViewStore.View view,
+                                          JobDtos.Capabilities capabilities) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("id", view.id());
         body.put("name", view.name());
-        body.put("filters", view.filtersJson());
+        body.put("filters", scopeFilters(view.filtersJson(), capabilities));
         body.put("createdBy", view.createdBy());
         body.put("savedAt", view.savedAt());
         return body;
+    }
+
+    /**
+     * administrators see admin-saved views verbatim. A topic-scoped non-admin must never
+     * receive out-of-scope topic names from {@code filters.topics} (or echoed in free-text fields
+     * such as {@code q}); in-scope views remain readable and unchanged.
+     */
+    static String scopeFilters(String filtersJson, JobDtos.Capabilities capabilities) {
+        if (filtersJson == null || ApiSupport.isAdmin(capabilities)
+                || capabilities == null || capabilities.topicPrefixes() == null) {
+            return filtersJson;
+        }
+        Map<String, Object> filters;
+        try {
+            filters = Json.MAPPER.readValue(filtersJson,
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+        } catch (Exception exception) {
+            return "{}";
+        }
+        if (filters == null) {
+            return "{}";
+        }
+        List<String> disallowed = new ArrayList<>();
+        Object topicField = filters.get("topic");
+        if (topicField instanceof String topic && !TopicPolicy.allows(
+                capabilities.topicPrefixes(), topic)) {
+            disallowed.add(topic);
+            filters.remove("topic");
+        }
+        Object topicsField = filters.get("topics");
+        if (topicsField instanceof List<?> topics) {
+            List<String> allowed = new ArrayList<>();
+            for (Object entry : topics) {
+                if (entry instanceof String topic) {
+                    if (TopicPolicy.allows(capabilities.topicPrefixes(), topic)) {
+                        allowed.add(topic);
+                    } else {
+                        disallowed.add(topic);
+                    }
+                }
+            }
+            filters.put("topics", allowed);
+        }
+        // Scrub out-of-scope topic names from string filter values (e.g. `q`) without
+        // clobbering free-text JCR paths (/content/...), URLs, or dates (2026/01/01).
+        for (Map.Entry<String, Object> entry : filters.entrySet()) {
+            if (entry.getValue() instanceof String text) {
+                String scrubbed = text;
+                for (String topic : disallowed) {
+                    if (!topic.isEmpty() && scrubbed.contains(topic)) {
+                        scrubbed = scrubbed.replace(topic, "[redacted]");
+                    }
+                }
+                if ("topic".equals(entry.getKey()) && !scrubbed.isEmpty()
+                        && !"[redacted]".equals(scrubbed)
+                        && !TopicPolicy.allows(capabilities.topicPrefixes(), scrubbed)) {
+                    scrubbed = "[redacted]";
+                }
+                entry.setValue(scrubbed);
+            }
+        }
+        try {
+            return Json.MAPPER.writeValueAsString(filters);
+        } catch (Exception exception) {
+            return "{}";
+        }
     }
 
     /** Maps the store's stable reason codes to the endpoint's HTTP answers. */

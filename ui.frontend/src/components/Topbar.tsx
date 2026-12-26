@@ -66,7 +66,7 @@ export function canOfferEnableWrites(meta: Meta): boolean {
     && !meta.topology?.publish;
 }
 
-/** The view filtering the list, as the chrome names it (F26). */
+/** The view filtering the list, as the chrome names it. */
 export interface ActiveView {
   id: string;
   name: string;
@@ -109,7 +109,7 @@ function storedActiveView(): ActiveView | null {
 }
 
 /**
- * The breadcrumb: `Tools · <console> · <page>` (F20).
+ * The breadcrumb: `Tools · <console> · <page>`.
  *
  * It used to read `Tools · <console title>` on every tab, so Audit, About and Admin all claimed to
  * be Jobs — the one piece of chrome that answered "where am I?" answered wrong. The last crumb is
@@ -138,7 +138,7 @@ function Crumbs({ consoleTitle, tab }: Readonly<{ consoleTitle: string; tab: str
 }
 
 /**
- * The applied view, named in the chrome (F26).
+ * The applied view, named in the chrome.
  *
  * The triage presets live in a menu, and a menu shows nothing about what is applied — an operator
  * had to open it and look for a highlight to know whether the list was filtered by "Needs triage"
@@ -295,7 +295,7 @@ export const Topbar = memo(function Topbar({
   /** Display zone for absolute times (#5). Defaults to local when omitted. */
   timezone?: TimeZonePref;
   onTimezone?: (pref: TimeZonePref) => void;
-  /** Triage views beside Preferences (#1 refinement): offered on every tab; absent = no menu. */
+  /** Triage views beside Preferences (refinement): offered on every tab; absent = no menu. */
   views?: ViewDef[];
   activeViewId?: string | null;
   canSaveView?: boolean;
@@ -429,7 +429,6 @@ export const Topbar = memo(function Topbar({
         type="button"
         className="ajm-icon-button"
         onClick={onRefresh}
-        disabled={refreshing}
         aria-label="Refresh"
         title={lastUpdated ? `Updated ${relativeTime(lastUpdated)}` : 'Refresh'}
       >

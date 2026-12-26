@@ -4,7 +4,7 @@ import {
   readTimezonePreference, writeTimezonePreference, type TimeZonePref,
 } from '../lib/timezone';
 
-describe('time-zone display preference (#5)', () => {
+describe('time-zone display preference', () => {
   beforeEach(() => {
     window.localStorage.clear();
     initTimezonePreference();

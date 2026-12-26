@@ -5,11 +5,12 @@ import { attestationCsvUrl, downloadCsv } from '../api/client';
 import { useHealth } from '../hooks';
 import { notifyToast } from '../lib/toastStore';
 import { formatTime } from '../lib/format';
+import { safeToolHref } from '../lib/topology';
 import type { ViewDef } from '../lib/views';
 import { ViewBar } from './ViewBar';
 
 /**
- * The destinations the server may report (F24).
+ * The destinations the server may report.
  *
  * In the server's order an operator looks for them, each with the name the product actually goes
  * by and a line saying what it is for. The keys are the ones `DeploymentProfileService` emits
@@ -46,25 +47,13 @@ function toolRank(key: string): number {
 }
 
 /**
- * One destination: its name, the one line saying what it is for, and — when it is off — why (F24).
+ * One destination: its name, the one line saying what it is for, and — when it is off — why.
  * The purpose is part of the link's text, so four links are four explained destinations rather than
  * four bare nouns an operator has to have memorised.
  */
-function safeToolHref(href: string | null | undefined): string | undefined {
-  if (!href) return undefined;
-  const trimmed = href.trim();
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function ToolLink({ toolKey, link }: Readonly<{ toolKey: string; link: TopologyLink }>) {
   const info = toolInfo(toolKey);
-  const href = safeToolHref(link.href);
+  const href = safeToolHref(link.href) ?? undefined;
   return (
     <li className="ajm-admin__tool" data-tool={toolKey}>
       {link.enabled && href ? (

@@ -82,19 +82,30 @@ Append-only, one child node per record:
 ## Forwarding to a SIEM
 
 `LoggerAuditSink` writes one NDJSON line per record at `INFO` level to the
-`io.github.rohithv16.aem.jobmanager.audit.sink` logger (if the logger level is raised above `INFO`,
-lines are silently dropped while `sent` still increments). In NDJSON, `schemaVersion` (`1`),
-`requestId` and `tier` are top-level, while `authenticatedAs` and `effectiveUser` live inside
-`metadata`. The platform's log forwarder ships those lines to Splunk, Datadog, Sentinel or
-CloudWatch; this bundle makes no outbound call for auditing.
+`io.github.rohithv16.aem.jobmanager.audit.sink` logger. Keep that logger at `INFO` or lower:
+when `INFO` is disabled, `accept()` returns false and increments `failed` rather than silently
+acknowledging a dropped line, so a sink-only deployment (`jcr` omitted) fails closed instead of
+reporting success with no durable evidence. In NDJSON, `schemaVersion` (`1`), `requestId` and
+`tier` are top-level, while `authenticatedAs` and `effectiveUser` live inside `metadata`. The
+platform's log forwarder ships those lines to Splunk, Datadog, Sentinel or CloudWatch; this bundle
+makes no outbound call for auditing.
 Enable the sink by adding `logger` to `auditSinks` (default `["jcr"]`):
 
 ```json
 "auditSinks": ["jcr", "logger"]
 ```
 
-Reusing the platform log pipeline avoids a second outbound HTTP pipeline with its own credentials,
-retries and queue.
+With `jcr` configured, its durable commit is the only write-gate acknowledgement: side sinks run
+strictly afterwards and their failures cannot turn a refused write into a pass, though a failed
+side sink writes a durable `AUDIT_SINK_DROPPED` / `ERROR` marker naming the failed sinks so
+JCR/SIEM divergence is visible. With `jcr`
+omitted, every enabled side sink must acknowledge each record (strict ack) or `append()` returns
+false and `AuditWriteHealth` records FAIL. Reusing the platform log pipeline avoids a second
+outbound HTTP pipeline with its own credentials, retries and queue.
+
+Inline credentials in the audit `message` and non-structured `metadata` values are scrubbed
+centrally by `AuditServiceImpl.redactFreeText` before the JCR row, NDJSON line and CSV export are
+emitted; structured audit metadata keys are not name-redacted.
 
 ## Retention
 

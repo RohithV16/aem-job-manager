@@ -57,14 +57,14 @@
   --ajm-fs-lg: 1.125rem;
   --ajm-fs-xl: 1.25rem;
 
-  /* Motion grammar (F4.1). These tokens are the only durations and easings
+  /* Motion grammar. These tokens are the only durations and easings
      allowed anywhere in this file — see docs/motion.md. Both themes inherit
      them: .ajm-shell--dark only overrides colour. */
   --ajm-t-fast: 90ms;
   --ajm-t-base: 160ms;
-  /* 240 ms, not 260: this is the hardest ceiling the budget allows (F4.8). */
+  /* 240 ms, not 260: this is the hardest ceiling the budget allows. */
   --ajm-t-slow: 240ms;
-  /* One-shot state tint (F4.4). Within the budget on purpose: a change that takes
+  /* One-shot state tint. Within the budget on purpose: a change that takes
      almost a second to acknowledge reads as lag, not as feedback. */
   --ajm-t-flash: 240ms;
   --ajm-t-pulse: 1600ms;
@@ -800,7 +800,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   min-width: 0;
 }
 
-/* F2: Given up and Dropped are not two more peers of Active/Queued — they narrow FAILED by raw
+/* Given up and Dropped are not two more peers of Active/Queued — they narrow FAILED by raw
    Sling state — so they sit in their own well, with their own label, inside the status column. The
    well is the subordinate treatment: a full 1px border on its own tinted surface. (A one-sided
    accent bar on a rounded box reads as decoration, and is the pattern this console bans.) */
@@ -1203,7 +1203,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   background: color-mix(in srgb, var(--ajm-warning-soft) 45%, var(--ajm-surface));
 }
 
-/* M8: the selectable fallback when neither clipboard path works (plain HTTP on a non-localhost
+/* The selectable fallback when neither clipboard path works (plain HTTP on a non-localhost
    host). A normal input, so it is focusable, selectable and copyable by hand. */
 .ajm-copy-fallback {
   width: 100%;
@@ -1277,7 +1277,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   background-size: 200% 100%;
 }
 
-/* F4.6 — shape-matched skeleton rows. Same table chrome, same grid, same row
+/* Shape-matched skeleton rows. Same table chrome, same grid, same row
    height variable as the live table: when the data lands, nothing jumps. */
 .ajm-table-slot {
   position: relative;
@@ -1483,13 +1483,13 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   }
 }
 
-/* F4.4: the one-shot tint is coloured by the state the row just moved into. */
+/* The one-shot tint is coloured by the state the row just moved into. */
 .ajm-table__row[data-changed-state="FAILED"] { --ajm-changed-tint: var(--ajm-danger); }
 .ajm-table__row[data-changed-state="SUCCEEDED"] { --ajm-changed-tint: var(--ajm-success); }
 .ajm-table__row[data-changed-state="STOPPED"] { --ajm-changed-tint: var(--ajm-stopped); }
 .ajm-table__row[data-changed-state="QUEUED"] { --ajm-changed-tint: var(--ajm-warning); }
 
-/* F4.3: a departing row fades where it stood. Absolute, aria-hidden, inert. */
+/* A departing row fades where it stood. Absolute, aria-hidden, inert. */
 .ajm-table__ghost {
   position: absolute;
   top: 0;
@@ -1528,7 +1528,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   outline-offset: -2px;
 }
 
-/* F5: the empty state sits *in* the table, under the real column header — not below the whole
+/* The empty state sits *in* the table, under the real column header — not below the whole
    workspace, where it used to paint at y≈936 in a 900 px viewport. The empty table has no rows to
    line up with, so its header is a wrapping name list rather than nine tracks: the names cannot be
    clipped, and its grid would otherwise force a scrollbar on a table that has nothing to scroll. */
@@ -1601,7 +1601,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   gap: 1px;
 }
 
-/* F6/F7: ages and durations are figures, not prose: tabular, and quieter than the topic they
+/* Ages and durations are figures, not prose: tabular, and quieter than the topic they
    belong to. */
 .ajm-table__time {
   color: var(--ajm-muted);
@@ -1638,7 +1638,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   white-space: normal;
 }
 
-/* F17: the suspended / no-consumer chips are focusable, so each one needs a ring that does not
+/* The suspended / no-consumer chips are focusable, so each one needs a ring that does not
    clip against the cell. */
 .ajm-table__open {
   display: flex;
@@ -1744,7 +1744,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   min-width: 0;
 }
 
-/* F8: a terminal row prints the phase it reached instead of a percentage. The tone is the state's,
+/* A terminal row prints the phase it reached instead of a percentage. The tone is the state's,
    so "failed at 2/4" reads as a failure before the words are read. */
 .ajm-progress-note {
   display: block;
@@ -1868,7 +1868,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   transform-origin: left center;
 }
 
-/* F4.5: indeterminate means "working, amount unknown". A barber pole says that
+/* Indeterminate means "working, amount unknown". A barber pole says that
    without inventing a percentage, and it is the same shape at every width. */
 .ajm-progress__fill--sweep {
   /* One tile wider than the track so the slide has room to move without exposing an edge; the
@@ -2017,7 +2017,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   margin-top: 10px;
 }
 
-/* F14: the row this dialog is about, when several rows carry the same label. Mono, quieter than
+/* The row this dialog is about, when several rows carry the same label. Mono, quieter than
    the heading, one line. */
 .ajm-modal__identity {
   margin-top: 3px;
@@ -2029,7 +2029,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   white-space: nowrap;
 }
 
-/* F13: the field states the rule, and why the submit button is still disabled. */
+/* The field states the rule, and why the submit button is still disabled. */
 .ajm-field__requirement {
   color: var(--ajm-muted);
   font-size: var(--ajm-fs-2xs);
@@ -2049,7 +2049,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   font-size: var(--ajm-fs-xs);
 }
 
-/* F15/F25: the dry run. A status block, not a warning banner: the summary says what will happen
+/* The dry run. A status block, not a warning banner: the summary says what will happen
    first, then the rows that will be skipped, listed compactly under it. */
 .ajm-plan {
   display: grid;
@@ -2810,7 +2810,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   font-size: var(--ajm-fs-2xs);
 }
 
-/* Motion grammar (F4.1) ----------------------------------------------------
+/* Motion grammar ----------------------------------------------------
    The single source of animation in the console.
 
    - Decorative motion is declared ONLY inside `prefers-reduced-motion: no-preference`.
@@ -2898,9 +2898,9 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   }
 }
 
-/* Phase 4 motion ----------------------------------------------------------
-   F4.3 rows enter and leave, F4.4 a state change pulses once, F4.5 an
-   indeterminate bar is striped, F4.6/F4.7 the skeleton crossfades.
+/* Motion ----------------------------------------------------------------
+   Rows enter and leave, a state change pulses once, an
+   Indeterminate bar is striped, the skeleton crossfades.
 
    Every rule here is inside the no-preference gate and is suppressed again by
    the blanket `off` rule above. The
@@ -2936,8 +2936,8 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   to { transform: translateX(-24px); }
 }
 
-/* Phase 5 motion ----------------------------------------------------------
-   The pass after F4: settlement on a filter change, the one-shot tint on a KPI
+/* Motion: settlement ----------------------------------------------------
+   The pass after settlement on a filter change, the one-shot tint on a KPI
    cell, and the mount hooks the behaviour agents added (toast exit, plan
    arrival, commit acknowledgement, a freshly saved view), plus the transitions
    that had no DOM half — the rail, the KPI underline, chips, discloses.
@@ -2949,7 +2949,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
 
 /* The two settlement keyframes are the list agent's: identical to `ajm-fade-in`/`ajm-row-in` in
    what they paint, but named for why they run, so a reader of the selector below does not have to
-   guess which of F4's three fades is the settle. */
+   guess which of three fades is the settle. */
 @keyframes ajm-settle {
   from { opacity: 0.45; }
   to { opacity: 1; }
@@ -3089,7 +3089,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
     animation: ajm-view-fresh var(--ajm-t-flash) var(--ajm-ease-out) 1;
   }
 
-  /* --- Rail continuity (P1) ---------------------------------------------- */
+  /* --- Rail continuity ---------------------------------------------- */
 
   /* The one sanctioned layout transition in the file: the rail's `flex-basis` is the content
      column's continuity, so collapsing the rail reads as the column taking the space back rather
@@ -3139,7 +3139,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
       opacity var(--ajm-t-fast) var(--ajm-ease);
   }
 
-  /* --- Status chips (P2) ------------------------------------------------- */
+  /* --- Status chips ------------------------------------------------- */
 
   /* Colour only: a chip that lifted would read as a button that navigates. */
   .ajm-chip {
@@ -3149,7 +3149,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
       color var(--ajm-t-fast) var(--ajm-ease);
   }
 
-  /* --- Entrances (P2) ---------------------------------------------------- */
+  /* --- Entrances ---------------------------------------------------- */
 
   /* The raw-state well only exists while the status chips offer it, so its entrance is a mount
      hook: a slow, 2 px arrival that says "the FAILED family just became available" without moving
@@ -3257,7 +3257,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   color: var(--ajm-muted);
 }
 
-/* Views and triage (F3.2) -------------------------------------------------- */
+/* Views and triage -------------------------------------------------- */
 
 .ajm-views {
   display: flex;
@@ -3599,7 +3599,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   }
 }
 
-/* Cursor pagination (F3.3) ------------------------------------------------- */
+/* Cursor pagination ------------------------------------------------- */
 
 .ajm-table__sentinel {
   height: 1px;
@@ -3648,7 +3648,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   outline-offset: 2px;
 }
 
-/* Keyboard model (F3.4) ---------------------------------------------------- */
+/* Keyboard model ---------------------------------------------------- */
 
 .ajm-skip-link {
   position: absolute;
@@ -3890,7 +3890,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   }
 }
 
-/* Live regions and the change announcer (F3.7) ----------------------------- */
+/* Live regions and the change announcer ----------------------------- */
 
 .ajm-toggle--inline {
   display: inline-flex;
@@ -3908,7 +3908,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   clip-path: inset(50%);
 }
 
-/* Reflow, density and column control (F3.8) -------------------------------- */
+/* Reflow, density and column control -------------------------------- */
 
 /* The row grid is driven by one custom property, built from the visible columns. */
 .ajm-table--jobs .ajm-table__header,
@@ -4625,7 +4625,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   flex: none;
 }
 
-/* F20: `Tools · <console> · <page>`. Three crumbs in a fixed-height bar have to be able to give
+/* `Tools · <console> · <page>`. Three crumbs in a fixed-height bar have to be able to give
    way: the trail shrinks first (it is the context), the page ellipsises only when it must, and the
    utility cluster to its right never gets pushed off screen. */
 .ajm-crumbs {
@@ -4696,7 +4696,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   font-size: var(--ajm-fs-xs);
 }
 
-/* F26: the applied view, named where the list is. Same box as the write chip — one chrome idiom
+/* The applied view, named where the list is. Same box as the write chip — one chrome idiom
    for "a state that is currently applied" — with the × as the console's icon button. */
 .ajm-view-chip {
   display: inline-flex;
@@ -4849,6 +4849,8 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   border-radius: 8px;
   background: var(--ajm-surface);
   box-shadow: var(--ajm-shadow-overlay);
+  max-height: calc(100dvh - var(--ajm-console-top, 0px) - 16px);
+  overflow-y: auto;
 }
 
 .ajm-menu__body .ajm-views {
@@ -5000,7 +5002,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   font-weight: 500;
 }
 
-/* F21: the heading and its liveness line share one baseline, so "refresh in 18s" reads as a
+/* The heading and its liveness line share one baseline, so "refresh in 18s" reads as a
    qualifier of the count rather than as another heading. */
 .ajm-list-head__title {
   display: flex;
@@ -5234,7 +5236,7 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   min-height: 24px;
 }
 
-/* F24: one destination per row — its name, then the line that says what it is for, on its own line
+/* One destination per row — its name, then the line that says what it is for, on its own line
    and quieter, mirroring `.ajm-api-list`. Four bare nouns left the operator to guess. */
 .ajm-admin__tools .ajm-admin__tool-link,
 .ajm-admin__tool-off {
@@ -5461,6 +5463,8 @@ html:has(.ajm-shell--dark) .foundation-layout-panel-header coral-toolbar {
   right: auto;
   min-width: min(280px, calc(100vw - 16px));
   max-width: min(420px, calc(100vw - 16px));
+  max-height: calc(100dvh - var(--ajm-console-top, 0px) - 16px);
+  overflow-y: auto;
 }
 
 @media (max-width: 720px) {

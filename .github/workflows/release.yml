@@ -18,10 +18,12 @@ name: release
 # number that is never published by itself, so "patch" after v1.0.0 always means 1.0.1. The first
 # release has no tag to move and ships the POM's own base version (1.0.0).
 #
-# Ordering is deliberate: the package is built, published to Central when selected, inspected and
-# documented, and only then committed, tagged and released on GitHub. A failed build or failed
-# Central publish leaves `main`, a tag and GitHub untouched. Because Central publication is
-# automatic and immutable, a failure after a successful Central publish means fixing forward.
+# Ordering is deliberate: the gate records the tested commit SHA; the environment-protected
+# publish job checks out that exact SHA, builds and inspects the artifacts and preflights the docs
+# update BEFORE the immutable Central deploy, then updates the docs, commits, tags and publishes
+# the GitHub Release. A failed build or failed Central publish leaves `main`, a tag and GitHub
+# untouched. Because Central publication is automatic and immutable, a failure after a successful
+# Central publish means fixing forward.
 
 on:
   workflow_dispatch:
@@ -36,7 +38,7 @@ on:
           - minor
           - major
       github_release:
-        description: Publish the GitHub Release (all zip + core jar + SHA256SUMS)
+        description: Publish the GitHub Release (all zip + core jar + SHA256SUMS + attestation)
         required: true
         type: boolean
         default: false
@@ -58,6 +60,8 @@ jobs:
     name: Gate (frontend, tests, coverage, contracts)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      tested_sha: ${{ steps.gate_sha.outputs.sha }}
     steps:
       # Fail fast, before the ~45-minute gate: a dispatch with no publish target can never
       # publish anything, and both checkboxes default to unchecked on purpose.
@@ -73,6 +77,11 @@ jobs:
           ref: main
           fetch-depth: 0
 
+      # Passed to the publish job so it builds and publishes the exact commit that was gated.
+      - name: Record tested commit SHA
+        id: gate_sha
+        run: echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -86,6 +95,9 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: ui.frontend/package-lock.json
+
+      - name: Version arithmetic tests
+        run: python3 scripts/test_next_version.py
 
       - name: Frontend gate
         working-directory: ui.frontend
@@ -105,9 +117,15 @@ jobs:
     needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Reviewer protection is configured on this environment in repository settings; the workflow
+    # declares it here so publication cannot proceed unattended.
+    environment:
+      name: maven-central-release
     permissions:
       contents: write
       actions: write
+      id-token: write
+      attestations: write
     env:
       # `secrets` may not appear in a step-level `if:` — GitHub rejects the whole workflow file as
       # unparseable. Resolved once here instead: Central is published only when the operator asked
@@ -116,10 +134,11 @@ jobs:
       CENTRAL_ENABLED: ${{ inputs.maven_central && secrets.MAVEN_CENTRAL_USERNAME != '' && secrets.MAVEN_CENTRAL_PASSWORD != '' }}
       CENTRAL_REQUESTED: ${{ inputs.maven_central }}
     steps:
-      - name: Check out main
+      # Check out the exact commit that passed `gate`, not whatever `main` points at now.
+      - name: Check out the gated commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ needs.gate.outputs.tested_sha }}
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -146,7 +165,7 @@ jobs:
               *) LAST_TAG="${tag#v}"; break ;;
             esac
           done
-          POM="$(mvn -B -ntp -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=project.version -DforceStdout)"
+          POM="$(mvn -B -ntp -q help:evaluate -Dexpression=project.version -DforceStdout)"
           VERSION="$(python3 scripts/next-version.py release "$LAST_TAG" "$POM" "$BUMP")"
           test -n "$VERSION" || { echo "::error::No version was computed"; exit 1; }
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
@@ -172,14 +191,10 @@ jobs:
           # Written into ~/.m2/settings.xml for the `central` server the publishing plugin reads.
           # setup-java writes `${env.MAVEN_CENTRAL_USERNAME}`/`${env.MAVEN_CENTRAL_PASSWORD}`
           # placeholders, not the secret values, and Maven resolves them from the environment of
-          # the Maven process itself — so the same two variables must also be passed to
-          # `Build (and stage on Maven Central)` below.
+          # the deploy step itself. Credentials are deliberately NOT attached to this step.
           server-id: central
           server-username: MAVEN_CENTRAL_USERNAME
           server-password: MAVEN_CENTRAL_PASSWORD
-        env:
-          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
 
       - name: Set up Node 24
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -189,7 +204,7 @@ jobs:
           cache-dependency-path: ui.frontend/package-lock.json
 
       - name: Move the POMs to the release version
-        run: mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.2:set -DnewVersion=${{ steps.release.outputs.version }} -DgenerateBackupPoms=false
+        run: mvn -B -ntp versions:set -DnewVersion=${{ steps.release.outputs.version }} -DgenerateBackupPoms=false
 
       - name: Import the signing key
         if: env.CENTRAL_ENABLED == 'true'
@@ -200,28 +215,37 @@ jobs:
           printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
           gpg --list-secret-keys --keyid-format=long
 
-      # One build either way: `deploy` under the `release` profile (signs, auto-publishes and waits
-      # until Central reports the upload published) when Central was selected (credentials were
-      # already required by the validation step); a plain `package` otherwise. The tests ran in the
-      # gate, so they are skipped here — this build exists to produce the publishable set.
-      # setup-java's settings.xml refers to the Central credentials through `${env.*}`; without
-      # them in this step's environment Maven leaves the placeholder literal and the Central
-      # Portal answers 401 on upload.
-      - name: Build (and publish on Maven Central)
+      # Build first with a plain `package`; verification, checksums and the docs dry-run all run
+      # BEFORE the immutable Central deploy so a fixable problem cannot strand a published version.
+      # The tests ran in the gate, so they are skipped here — this build exists to produce artifacts.
+      - name: Build the release package
+        run: mvn -B -ntp -DskipTests clean package
+
+      - name: Verify the all package and write checksums
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: ./scripts/verify-all-package.sh "$VERSION"
+
+      - name: Preflight docs and changelog updates
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: python3 scripts/update-release-docs.py "$VERSION" --dry-run
+
+      - name: Publish on Maven Central
+        if: env.CENTRAL_ENABLED == 'true'
         env:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ "$CENTRAL_ENABLED" = "true" ]; then
-            mvn -B -ntp -Prelease -DskipTests clean deploy
-          else
-            echo "Maven Central not selected — building the package only."
-            mvn -B -ntp -DskipTests clean package
-          fi
+          # setup-java's settings.xml refers to the Central credentials through `${env.*}`; without
+          # them in this step's environment Maven leaves the placeholder literal and the Central
+          # Portal answers 401 on upload.
+          mvn -B -ntp -Prelease -DskipTests deploy
 
-      - name: Verify the all package and write checksums
+      - name: Re-verify deployed artifacts and checksums
+        if: env.CENTRAL_ENABLED == 'true'
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: ./scripts/verify-all-package.sh "$VERSION"
@@ -241,7 +265,12 @@ jobs:
           set -euo pipefail
           git config user.name  'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A
+          # Stage only the files this pipeline knows it changed (never `git add -A`).
+          git add \
+            pom.xml core/pom.xml ui.apps/pom.xml ui.config/pom.xml ui.frontend/pom.xml all/pom.xml \
+            CHANGELOG.md README.md \
+            docs/architecture/modules.md docs/reference/library-consumers.md \
+            docs/getting-started/install.md site/src/pages/index.astro
           git commit -m "release: v${VERSION}"
           git tag -a "v${VERSION}" -m "AEM Job Manager v${VERSION}"
           # No skip token anywhere in this pipeline: the message describes the work, and
@@ -257,7 +286,7 @@ jobs:
           NOTES_START_TAG: ${{ steps.release.outputs.notes_start_tag }}
         run: |
           set -euo pipefail
-          NOTES="Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\` before installing."
+          NOTES="Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\` and \`gh attestation verify <artifact> --repo RohithV16/aem-job-manager\` before installing."
           if [ "$CENTRAL_ENABLED" = "true" ]; then
             NOTES="${NOTES} Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` and \`io.github.rohithv16:aem-job-manager.all:${VERSION}\` (published by this run)."
           fi
@@ -277,6 +306,15 @@ jobs:
             "${NOTES_START[@]}" \
             --notes "$NOTES"
 
+      # Attach SLSA-style build provenance for the published GitHub Release artifacts.
+      - name: Attest release artifacts
+        if: ${{ inputs.github_release }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            all/target/aem-job-manager.all-${{ steps.release.outputs.version }}.zip
+            all/target/aem-job-manager.core-${{ steps.release.outputs.version }}.jar
+
       # A push made with the workflow token does not start push-triggered workflows such as
       # site.yml, so dispatch the Pages build explicitly after the release commit lands.
       - name: Refresh the docs website
@@ -292,8 +330,8 @@ jobs:
         run: |
           set -euo pipefail
           NEXT="$(python3 scripts/next-version.py snapshot "$VERSION")"
-          mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.2:set -DnewVersion="$NEXT" -DgenerateBackupPoms=false
-          git add -A
+          mvn -B -ntp versions:set -DnewVersion="$NEXT" -DgenerateBackupPoms=false
+          git add pom.xml core/pom.xml ui.apps/pom.xml ui.config/pom.xml ui.frontend/pom.xml all/pom.xml
           git commit -m "chore: begin ${NEXT}"
           git push origin HEAD:main
           echo "main now carries ${NEXT}"

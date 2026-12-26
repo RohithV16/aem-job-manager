@@ -852,3 +852,54 @@ describe('mock mode', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('/17/19 shared CSRF, meta csrfTokenUrl and rate-limit classification', () => {
+  it('aborting one caller does not abort the shared CSRF fetch for another write', async () => {
+    let releaseToken: (() => void) | undefined;
+    const tokenGate = new Promise<void>((resolve) => { releaseToken = resolve; });
+    fetchMock.mockImplementation(async (input: string, init: RequestInit) => {
+      if (String(input) === CSRF_URL) {
+        await tokenGate;
+        return json({ token: 'tok-shared' });
+      }
+      if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError');
+      return json({ ok: true });
+    });
+    const api = await loadClient();
+    const first = new AbortController();
+    const p1 = api.postAction('STOP', ['job-1'], 'reason', { signal: first.signal });
+    const p2 = api.postAction('RETRY', ['job-2'], 'reason');
+    first.abort();
+    releaseToken?.();
+    await expect(p2).resolves.toEqual({ ok: true });
+    await expect(p1).rejects.toThrow();
+  });
+
+  it('initialises the CSRF URL from Meta with same-origin validation', async () => {
+    fetchMock.mockImplementation(async (input: string) => {
+      if (String(input).endsWith('/meta.model.json')) {
+        return json({ csrfTokenUrl: '/system/csrf/token.json' });
+      }
+      if (String(input) === '/system/csrf/token.json') return json({ token: 'tok-meta' });
+      return json({ ok: true });
+    });
+    const api = await loadClient();
+    await api.fetchMeta();
+    expect(api.resolveCsrfTokenUrl()).toBe('/system/csrf/token.json');
+    await api.postAction('STOP', ['job-1'], 'reason');
+    expect(callUrl(1)).toBe('/system/csrf/token.json');
+
+    api.setCsrfTokenUrl('https://evil.example.test/token.json');
+    expect(api.resolveCsrfTokenUrl()).toBe(CSRF_URL);
+    api.setCsrfTokenUrl('javascript:alert(1)');
+    expect(api.resolveCsrfTokenUrl()).toBe(CSRF_URL);
+  });
+
+  it('classifies 429 distinctly', async () => {
+    const api = await loadClient();
+    const error = new api.ApiError(429, 'TOO_MANY_REQUESTS', 'rate limited');
+    expect(api.isRateLimitError(error)).toBe(true);
+    expect(api.isRateLimitError(new api.ApiError(503, 'UNAVAILABLE', 'down'))).toBe(false);
+    expect(api.isRateLimitError(new Error('nope'))).toBe(false);
+  });
+});

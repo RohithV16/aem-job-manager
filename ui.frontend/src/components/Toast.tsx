@@ -11,7 +11,7 @@ export interface ToastMessage {
   detail?: string;
 }
 
-/** F4.7: the stack is capped so a burst of writes cannot fill the viewport. */
+/** The stack is capped so a burst of writes cannot fill the viewport. */
 export const TOAST_LIMIT = 3;
 
 /**
@@ -29,7 +29,7 @@ const icons = {
 };
 
 /**
- * The toast stack (F4.7).
+ * The toast stack.
  *
  * - At most `TOAST_LIMIT` (3) are visible. The newest sits on top; the viewport
  *   slices defensively even if a caller forgets, so the cap is a property of the

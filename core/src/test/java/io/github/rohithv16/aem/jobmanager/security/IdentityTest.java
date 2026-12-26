@@ -11,7 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F7.5: effective vs authenticated identity and impersonation attribution.
+ * Effective vs authenticated identity and impersonation attribution.
  */
 class IdentityTest {
 

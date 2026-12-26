@@ -262,6 +262,7 @@ class AuditStoreBehaviourTest {
     @Test
     void aSinkOnlyDeploymentAcknowledgesThroughTheSinkAndNeverWritesJcr() {
         when(sinks.jcrEnabled()).thenReturn(false);
+        when(sinks.anyEnabledSideSink()).thenReturn(true);
         when(sinks.deliver(any())).thenReturn(true);
 
         assertTrue(service.append(event("STOP")));
@@ -272,7 +273,16 @@ class AuditStoreBehaviourTest {
     }
 
     @Test
+    void aSinkOnlyDeploymentWithNoEnabledSideSinkFailsClosedAndReportsFail() {
+        when(sinks.jcrEnabled()).thenReturn(false);
+        when(sinks.anyEnabledSideSink()).thenReturn(false);
+
+        assertFalse(service.append(event("STOP")));
+    }
+
+    @Test
     void aSuccessfulRecordIsFanOutToTheSideSinksAfterTheCommit() {
+        when(sinks.anyEnabledSideSink()).thenReturn(true);
         assertTrue(service.append(event("STOP")));
 
         verify(sinks).deliver(any());

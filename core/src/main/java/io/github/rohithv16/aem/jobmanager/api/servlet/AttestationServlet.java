@@ -30,6 +30,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -40,7 +41,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * F7.4: {@code GET …/api/attestation.model.json} (or {@code ….csv}) — who has which role, and from
+ * {@code GET …/api/attestation.model.json} (or {@code ….csv}) — who has which role, and from
  * which group, as a point-in-time snapshot.
  *
  * <p>Administrator only. The export contains, per user: id, IMS email when the profile has one, the
@@ -164,6 +165,9 @@ public class AttestationServlet extends ApiServlet {
             Set<String> seenGroups = new LinkedHashSet<>(groups);
             List<String> users = new ArrayList<>();
             List<String> nested = new ArrayList<>();
+            // one shared read resolver and one ancestor-path cache for the whole export.
+            ResourceResolver roleResolverSource = resolver;
+            Map<String, List<String>> ancestorCache = new HashMap<>();
             int[] budget = {MAX_PRINCIPALS};
             for (String groupId : groups) {
                 if (budget[0] <= 0) {
@@ -178,9 +182,10 @@ public class AttestationServlet extends ApiServlet {
             Map<String, Long> activity = auditService.lastActivity(
                     new LinkedHashSet<>(users), LAST_ACTIVITY_DAYS);
             for (String userId : users) {
-                List<RoleResolver.MembershipPath> paths =
-                        roleResolver.groupPaths(resolver, userId);
-                String role = roleResolver.roleOf(resolver, userId).id();
+                RoleResolver.PrincipalView principal = describe(userId, roleResolverSource,
+                        service, ancestorCache);
+                List<RoleResolver.MembershipPath> paths = principal.paths();
+                String role = principal.role().id();
                 String path = paths.stream().map(RoleResolver.MembershipPath::describe)
                         .findFirst().orElse("none");
                 List<String> reachable = paths.stream().map(RoleResolver.MembershipPath::group)
@@ -194,18 +199,19 @@ public class AttestationServlet extends ApiServlet {
             // direct member of the configured group, so an attestation that omitted it would under-report
             // real access.
             for (String groupId : nested) {
-                List<RoleResolver.MembershipPath> paths =
-                        roleResolver.groupPaths(resolver, groupId);
-                String role = roleResolver.roleOf(resolver, groupId).id();
-                String path = paths.stream().map(RoleResolver.MembershipPath::describe)
+                RoleResolver.PrincipalView principal = describe(groupId, roleResolverSource,
+                        service, ancestorCache);
+                String path = principal.paths().stream().map(RoleResolver.MembershipPath::describe)
                         .findFirst().orElse("none");
-                rows.add(new Row("group", groupId, null, role, "", path, null));
+                rows.add(new Row("group", groupId, null, principal.role().id(), "", path, null));
             }
+            // sort before truncating so the exported subset is deterministic rather than
+            // dependent on group traversal order.
+            rows.sort(Comparator.comparing(Row::principalType).thenComparing(Row::user));
             if (rows.size() > MAX_PRINCIPALS) {
                 rows = new ArrayList<>(rows.subList(0, MAX_PRINCIPALS));
                 truncated = true;
             }
-            rows.sort(Comparator.comparing(Row::principalType).thenComparing(Row::user));
             return new Table(rows, truncated);
         } finally {
             if (service != null) {
@@ -216,6 +222,22 @@ public class AttestationServlet extends ApiServlet {
                 }
             }
         }
+    }
+
+    /**
+     * Shared-resolver, single-traversal path, with a fallback for injected/mocked resolvers that
+     * only stub the two-argument API. The production RoleResolver answers the bulk overload.
+     */
+    private RoleResolver.PrincipalView describe(String principal, ResourceResolver resolver,
+            ResourceResolver shared, Map<String, List<String>> ancestorCache) {
+        RoleResolver.PrincipalView view = roleResolver.describePrincipal(
+                resolver, shared, principal, ancestorCache);
+        if (view != null
+                && (view.role() != null || (view.paths() != null && !view.paths().isEmpty()))) {
+            return view;
+        }
+        return new RoleResolver.PrincipalView(roleResolver.roleOf(resolver, principal),
+                roleResolver.groupPaths(resolver, principal));
     }
 
     private ResourceResolver openReadResolver() {
@@ -363,7 +385,7 @@ public class AttestationServlet extends ApiServlet {
     }
 
     /**
-     * SHA-256 over the effective non-secret settings that decide access and write behaviour.
+     * Over the effective non-secret settings that decide access and write behaviour.
      * Deterministic (sorted keys), so two attestations with the same configuration hash to the same
      * value and a drift is visible.
      */
@@ -430,7 +452,7 @@ public class AttestationServlet extends ApiServlet {
                 .collect(java.util.stream.Collectors.joining(";"));
     }
 
-    /** Full lowercase SHA-256 hex, so a reviewer can recompute the digest from the CSV. */
+    /** Full lowercase hex, so a reviewer can recompute the digest from the CSV. */
     private static String sha256(String value) {
         try {
             byte[] digest = java.security.MessageDigest.getInstance("SHA-256")

@@ -16,6 +16,11 @@ AEM_USER="${AEM_USER:-admin}"
 AEM_PASSWORD="${AEM_PASSWORD:-admin}"
 DELETE=0
 ASSUME_YES=0
+CSRF_TOKEN=""
+COOKIE_JAR=""
+NETRC_FILE=""
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ajm-cleanup-schedules.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
 
 usage() {
     cat <<'EOF'
@@ -91,9 +96,39 @@ done
 AEM_BASE="http://${AEM_HOST}:${AEM_PORT}"
 SCHEDULED_JOBS_PATH="/var/eventing/scheduled-jobs"
 
+if [[ ! "$AEM_HOST" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "Error: invalid AEM host '$AEM_HOST' (expected a host name, not a URL)" >&2
+    exit 2
+fi
+NETRC_FILE="${WORK_DIR}/aem-netrc"
+(umask 077; printf 'machine %s\nlogin %s\npassword %s\n' \
+    "$AEM_HOST" "$AEM_USER" "$AEM_PASSWORD" > "$NETRC_FILE")
+chmod 600 "$NETRC_FILE"
+
+get_csrf_token() {
+    if [[ -n "$CSRF_TOKEN" ]]; then
+        return 0
+    fi
+    COOKIE_JAR="${WORK_DIR}/aem-cookies.txt"
+    local json
+    json="$(curl -fsS -m 20 --netrc-file "$NETRC_FILE" -c "$COOKIE_JAR" \
+        "${AEM_BASE}/libs/granite/csrf/token.json" 2>/dev/null || true)"
+    CSRF_TOKEN="$(printf '%s' "$json" | python3 -c '
+import json, sys
+try:
+    print(json.load(sys.stdin).get("token", ""))
+except Exception:
+    print("")
+' 2>/dev/null || true)"
+    if [[ -z "$CSRF_TOKEN" ]]; then
+        echo "Error: could not obtain a CSRF token; refusing to delete scheduled jobs" >&2
+        return 1
+    fi
+}
+
 fetch_schedules() {
     local response
-    response="$(curl -sS -m 20 -u "${AEM_USER}:${AEM_PASSWORD}" \
+    response="$(curl -sS -m 20 --netrc-file "$NETRC_FILE" \
         -w '\n%{http_code}' "${AEM_BASE}${SCHEDULED_JOBS_PATH}.infinity.json")" || return 1
     FETCH_STATUS="${response##*$'\n'}"
     printf -v "$1" '%s' "${response%$'\n'*}"
@@ -123,9 +158,12 @@ target_topics = {
     "io/github/rohithv16/aem/jobmanager/audit-retention",
     "io/github/rohithv16/aem/jobmanager/success-digest",
 }
+import re
 for name, node in sorted(data.items()):
     if not isinstance(node, dict):
         continue
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+        raise SystemExit(f"unsafe scheduled-job node name from remote instance: {name!r}")
     topic = node.get("event.job.topic")
     topics = topic if isinstance(topic, list) else [topic]
     if not any(item in target_topics for item in topics):
@@ -174,18 +212,27 @@ if [[ $ASSUME_YES -eq 0 ]]; then
     esac
 fi
 
+get_csrf_token || exit 1
 failed=0
 while IFS=$'\t' read -r name topic schedule; do
     if [[ -z "$name" ]]; then
         continue
     fi
-    echo "Removing ${SCHEDULED_JOBS_PATH}/${name} (${topic})"
-    if ! curl -fsS -m 20 -u "${AEM_USER}:${AEM_PASSWORD}" -X POST \
-            --data-urlencode ':operation=delete' \
-            "${AEM_BASE}${SCHEDULED_JOBS_PATH}/${name}" >/dev/null; then
-        echo "Error: failed to remove ${name}" >&2
-        failed=$((failed + 1))
+    if [[ ! "$name" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+        echo "Error: refusing to interpolate unsafe node name: $name" >&2
+        exit 1
     fi
+    echo "Removing ${SCHEDULED_JOBS_PATH}/${name} (${topic})"
+    http_code="$(curl -sS -m 20 --netrc-file "$NETRC_FILE" -b "$COOKIE_JAR" \
+        -H "CSRF-Token: ${CSRF_TOKEN}" -X POST \
+            --data-urlencode ':operation=delete' \
+        -o /dev/null -w '%{http_code}' \
+        "${AEM_BASE}${SCHEDULED_JOBS_PATH}/${name}" 2>/dev/null || true)"
+    case "$http_code" in
+        200|204|404) ;;
+        *) echo "Error: failed to remove ${name} (HTTP ${http_code:-unknown})" >&2
+           failed=$((failed + 1)) ;;
+    esac
 done <<< "$targets"
 
 if [[ $failed -ne 0 ]]; then

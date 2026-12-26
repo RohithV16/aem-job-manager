@@ -141,6 +141,28 @@ public class ReadinessServiceImpl implements ReadinessService {
     }
 
     /**
+     * readiness {@code detail}/{@code fix} strings name configured admin/operator groups,
+     * all topic prefixes, ownership patterns and the notification console URL. Viewers receive
+     * only status counts and detail-free check rows; administrators keep the full doctor report.
+     *
+     */
+    public static Report forCapabilities(Report report, boolean admin) {
+        return admin ? report : viewerSafe(report);
+    }
+
+    public static Report viewerSafe(Report report) {
+        if (report == null) {
+            return null;
+        }
+        List<Check> publicChecks = new ArrayList<>(report.checks().size());
+        for (Check check : report.checks()) {
+            publicChecks.add(new Check(check.id(), check.label(), check.status(), null, null));
+        }
+        return new Report(report.status(), report.fail(), report.warn(), report.skip(),
+                report.generatedAt(), List.copyOf(publicChecks));
+    }
+
+    /**
      * Tier-aware group check.
      *
      * <p>The add-on ships no principals: permissions come only from the three configured lists.
@@ -171,7 +193,7 @@ public class ReadinessServiceImpl implements ReadinessService {
         UserManager userManager = service == null ? null : service.adaptTo(UserManager.class);
         if (userManager == null) {
             // Counting the configured names without resolving them would be a PASS for a check
-            // that never ran (H2). Name the missing input and skip.
+            // That never ran. Name the missing input and skip.
             return Check.skip(GROUP_ID, GROUP_LABEL,
                     "The service user's UserManager is unavailable, so no configured group name could be verified.");
         }
@@ -309,7 +331,7 @@ public class ReadinessServiceImpl implements ReadinessService {
                         + service.getUserID() + "; the append-only audit resolver is probed separately.");
     }
 
-    /** F7.1: the audit write path is probed as the audit user, not the read user. */
+    /** The audit write path is probed as the audit user, not the read user. */
     private Check audit() {
         // The optional form, not a null check: this caller must report a failed login, and
         // `open()`'s nullable return is what made the branch read as unreachable (java:S2583).
@@ -363,7 +385,7 @@ public class ReadinessServiceImpl implements ReadinessService {
     public static Check prefixes(boolean absent, Set<String> configured, Set<String> known,
                                  boolean mappedTopics) {
         if (absent) {
-            // H3: an absent key is not "everything is custom". Say which key is missing and what
+            // An absent key is not "everything is custom". Say which key is missing and what
             // the console does without it, instead of silently changing which jobs are in scope.
             return Check.warn(PREFIXES_ID, PREFIXES_LABEL,
                     "topicPrefixes is not set in this instance's configuration. An absent key means no topic is "
@@ -456,7 +478,7 @@ public class ReadinessServiceImpl implements ReadinessService {
         return Check.pass(ENVIRONMENT_ID, ENVIRONMENT_LABEL, identity.detail());
     }
 
-    /** SEC-04: a configured ticket regex that does not compile fails closed and is reported as FAIL. */
+    /** A configured ticket regex that does not compile fails closed and is reported as FAIL. */
     private Check ticketPattern() {
         String raw = settings.elevationTicketPatternRaw();
         if (raw == null || raw.isBlank()) {
@@ -476,7 +498,7 @@ public class ReadinessServiceImpl implements ReadinessService {
         }
     }
 
-    /** SEC-16: notification links need a configured absolute console URL (no Host fallback). */
+    /** Notification links need a configured absolute console URL (no Host fallback). */
     private Check relayLinks() {
         if (!settings.relayEnabled()) {
             return Check.skip(RELAY_ID, RELAY_LABEL,

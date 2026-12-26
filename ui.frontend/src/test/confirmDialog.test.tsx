@@ -80,6 +80,13 @@ describe('the dry-run plan', () => {
     expect(screen.getByText('job-3')).toBeInTheDocument();
   });
 
+ it('disables confirm when the dry-run proves zero jobs are allowed', () => {
+    render(<ConfirmDialog {...base} open plan={plan({ allowed: 0, blocked: 1, items: [
+      { jobId: 'job-3', action: 'STOP', allowed: false, reason: 'TERMINAL' },
+    ] })} />);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
+  });
+
   it('uses the action’s own verb rather than the transport’s', () => {
     render(<ConfirmDialog {...base} open plan={plan({ action: 'RETRY', allowed: 1, blocked: 0, items: [] })} />);
     expect(screen.getByText(/1 job will be retried/)).toBeInTheDocument();

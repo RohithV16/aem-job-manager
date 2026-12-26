@@ -40,19 +40,19 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
     resolveJobWindow: (params: Record<string, unknown>) => params,
     grantElevation: vi.fn(),
     revokeElevation: vi.fn(),
-    // Gap #2: the shared views degrade to an empty team list by default, so a test that does not
+    // The shared views degrade to an empty team list by default, so a test that does not
     // care about them behaves exactly as before; one that does overrides these.
     listSharedViews: vi.fn(() => Promise.resolve([])),
     saveSharedView: vi.fn(),
     deleteSharedView: vi.fn(),
-    // #2: the jobs CSV export URL; mirror the real param mapping closely enough for link assertions.
+      // the jobs CSV export URL; mirror the real param mapping closely enough for link assertions.
     listCsvUrl: (params: Record<string, unknown>) =>
       `${apiBase}/list.csv?${new URLSearchParams(
         Object.entries(params)
           .filter(([, value]) => value !== undefined && value !== '' && value !== null)
           .flatMap(([key, value]) => (Array.isArray(value) ? value.map((v) => [key, String(v)]) : [[key, String(value)]])),
       ).toString()}`,
-    // #13: the Trigger dashboard client calls.
+    // the Trigger dashboard client calls.
     fetchTriggerTemplate: vi.fn(),
     fetchTriggerTemplateByTopic: vi.fn(),
     triggerJob: vi.fn(),
@@ -71,6 +71,8 @@ export function apiClientMock(options: ApiClientMockOptions = {}) {
     attestationCsvUrl: () => `${apiBase}/attestation.csv`,
     resolveApiBase: () => apiBase,
     isMockMode: () => false,
+    isRateLimitError: (error: unknown) =>
+      Boolean(error && typeof error === 'object' && (error as { status?: number }).status === 429),
     JOB_STATES: ['ACTIVE', 'QUEUED', 'SUCCEEDED', 'FAILED', 'STOPPED'],
     // The richer shape: a test that constructs `new ApiError(status, code, message)` needs the
     // fields, and one that constructs it bare is unaffected.

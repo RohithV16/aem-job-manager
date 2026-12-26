@@ -17,9 +17,9 @@ export type ActionReason =
   | 'RETRIES_EXHAUSTED'
   | 'UNKNOWN_STATE'
   | 'ACTION_DISABLED'
-  /** F2.1: the job already succeeded and re-runs are not enabled. */
+  /** The job already succeeded and re-runs are not enabled. */
   | 'RERUN_NOT_ALLOWED'
-  /** F2.2: the job's queue is suspended, so a clone would not run now. */
+  /** The job's queue is suspended, so a clone would not run now. */
   | 'QUEUE_SUSPENDED'
   /** The job disappeared between the list load and the action. */
   | 'NOT_FOUND'
@@ -38,7 +38,7 @@ export interface Capabilities {
   /** Effective write mode: false in read-only mode unless a live elevation lifted it. */
   writable: boolean;
   /**
-   * Topic scope (Phase 7). `null` means unrestricted — no rules configured, or the caller is an
+   * Topic scope. `null` means unrestricted — no rules configured, or the caller is an
    * administrator. An empty array means "scoped to nothing", which denies every write.
    */
   topicPrefixes?: string[] | null;
@@ -64,7 +64,7 @@ export interface Topic {
 }
 
 /**
- * A view saved for the whole instance (Gap #2), as the `/api/views` endpoint returns it.
+ * A view saved for the whole instance, as the `/api/views` endpoint returns it.
  *
  * `filters` is the serialised filter object as a string, so the server never has to know what a
  * filter is and the console parses exactly one format (`coerceFilters` validates it).
@@ -115,24 +115,24 @@ export interface Job {
   allowedActions: JobActionName[];
   /** Only the blocked actions, with the reason code that explains each one. */
   blockedReasons: Partial<Record<JobActionName, ActionReason>>;
-  /** F2.1 lineage: the job this clone came from. */
+  /** Lineage: the job this clone came from. */
   requeuedFrom?: string | null;
   requeuedAt?: string | null;
   requeuedBy?: string | null;
   rootJobId?: string | null;
-  /** F2.1 reverse link: the clone this job produced, when one exists. */
+  /** Reverse link: the clone this job produced, when one exists. */
   requeuedAs?: string | null;
-  /** F2.2: Sling's own placement facts. */
+  /** Sling's own placement facts. */
   createdInstance?: string | null;
   targetInstance?: string | null;
   queueState?: QueueState | null;
-  /** F5.6 ownership annotation (never a gate). */
+  /** Ownership annotation (never a gate). */
   site?: string | null;
   owner?: string | null;
   slaBreached?: boolean;
 }
 
-/** F2.2: why a job is not processing now. Never phrased as "broken". */
+/** Why a job is not processing now. Never phrased as "broken". */
 export interface QueueState {
   name: string;
   suspended: boolean;
@@ -163,7 +163,7 @@ export interface Pagination {
   hasMore: boolean;
   truncated: boolean;
   generatedAt: string;
-  /** F2.3 opaque keyset cursor for the next page. */
+  /** Opaque keyset cursor for the next page. */
   nextCursorToken?: string | null;
   /** The supplied cursor belonged to another filter/sort and was not applied. */
   cursorExpired?: boolean;
@@ -171,7 +171,7 @@ export interface Pagination {
   windowSize?: number;
 }
 
-/** F2.4: one clustered failure. */
+/** One clustered failure. */
 export interface Issue {
   fingerprint: string;
   topic: string;
@@ -217,7 +217,7 @@ export interface QuarantinePage {
   fingerprints: string[];
   generatedAt: string;
   /**
-   * C1: the server's effective redrive verdict — writable console *and* a role that may requeue.
+   * the server's effective redrive verdict — writable console *and* a role that may requeue.
    * Render the Redrive control from this field alone.
    */
   canRedrive?: boolean;
@@ -251,9 +251,10 @@ export interface ListResponse {
   validStates: StateFilter[];
   capabilities: Capabilities;
   generatedAt: string;
-  /** F2.4: present when group=fingerprint. */
+  /** Present when group=fingerprint. */
   issues?: Issue[];
   group?: string | null;
+
   /**
    * A configuration fact: the request succeeded, and the answer is empty or limited on purpose.
    * `NO_TOPICS_CONFIGURED` means the application-jobs scope has nothing to scan — show the notice
@@ -284,7 +285,7 @@ export interface AuditRecord {
   userAgent?: string;
   durationMs: number;
   metadata: Record<string, string>;
-  /** F7.5: the credential's principal and the repository user the resolver ran as. */
+  /** The credential's principal and the repository user the resolver ran as. */
   authenticatedAs?: string;
   effectiveUser?: string;
 }
@@ -296,14 +297,14 @@ export interface AuditPage {
   generatedAt?: string;
 }
 
-/** F5.2: one instance-admin affordance; only `enabled` may decide whether it is rendered. */
+/** One instance-admin affordance; only `enabled` may decide whether it is rendered. */
 export interface TopologyLink {
   enabled: boolean;
   href?: string;
   reason?: string | null;
 }
 
-/** F5.2: what kind of instance the console is running on, and what it may offer. */
+/** What kind of instance the console is running on, and what it may offer. */
 export interface Topology {
   profile: string;
   tier: string;
@@ -320,7 +321,7 @@ export interface Topology {
   links: Record<string, TopologyLink>;
 }
 
-/** F5.3: an unresolved placeholder is a configuration error, never an environment label. */
+/** An unresolved placeholder is a configuration error, never an environment label. */
 export interface EnvironmentIdentity {
   label: string;
   configured: boolean;
@@ -328,7 +329,7 @@ export interface EnvironmentIdentity {
   detail: string;
 }
 
-/** F5.1: one readiness row. FAIL is actionable, SKIP means the probe could not judge. */
+/** One readiness row. FAIL is actionable, SKIP means the probe could not judge. */
 export type ReadinessCheckStatus = 'PASS' | 'WARN' | 'FAIL' | 'SKIP';
 export type ReadinessStatus = 'PASS' | 'WARN' | 'FAIL';
 
@@ -344,7 +345,7 @@ export interface ReadinessReport {
   status: ReadinessStatus;
   fail: number;
   warn: number;
-  /** L5: rows the probe could not judge; optional in a partial payload. */
+  /** Rows the probe could not judge; optional in a partial payload. */
   skip?: number;
   generatedAt: string;
   checks: ReadinessCheck[];
@@ -363,7 +364,7 @@ export interface Meta {
   limits: {
     maxLimit: number;
     maxExportRows: number;
-    /** The server's reason rule, so the dialog does not hardcode 3 (M9). */
+    /** The server's reason rule, so the dialog does not hardcode 3. */
     minReasonLength: number;
     /** The nightly audit retention window, shown on the Admin and Audit views. */
     auditRetentionDays: number;
@@ -372,17 +373,17 @@ export interface Meta {
   readOnlyMode: boolean;
   elevation?: Elevation;
   runModes: string;
-  /** F5.2/F5.3 — optional in a partial payload, so every read must be optional. */
+  /** Optional in a partial payload, so every read must be optional. */
   topology?: Topology;
   environment?: EnvironmentIdentity;
-  /** F7.5: who the request is authenticated as, and who it is effective as (absent on old servers). */
+  /** Who the request is authenticated as, and who it is effective as (absent on old servers). */
   impersonation?: {
     effectiveUser?: string | null;
     authenticatedAs?: string | null;
     impersonator?: string | null;
     impersonating?: boolean;
   };
-  /** F8.11: which outbound transports are on; URLs are never returned. */
+  /** Which outbound transports are on; URLs are never returned. */
   relay?: {
     enabled: boolean;
     slack: boolean;
@@ -394,7 +395,7 @@ export interface Meta {
     notifySuccesses?: boolean;
     successCron?: string;
     successCronValid?: boolean;
-    /** #11a: per-instance counters/outcome since start (optional in a partial payload). */
+    /** per-instance counters/outcome since start (optional in a partial payload). */
     posted?: number;
     refused?: number;
     failed?: number;
@@ -479,16 +480,16 @@ export interface Health {
   uptimeMs: number;
   /** How to monitor this instance without parsing the console report. */
   monitor?: HealthMonitor;
-  /** F5.1/F5.2/F5.3: the doctor's rows, the instance kind and the environment stamp. */
+  /** The doctor's rows, the instance kind and the environment stamp. */
   readiness?: ReadinessReport;
   topology?: Topology;
   environment?: EnvironmentIdentity;
   tier?: string;
-  /** F6.3: the console's own health report. */
+  /** The console's own health report. */
   console?: ConsoleHealth;
 }
 
-/** One row of the console's own health report (F6.3). */
+/** One row of the console's own health report. */
 export type HealthStatus = 'PASS' | 'WARN' | 'FAIL' | 'UNKNOWN' | 'SKIP';
 
 export interface ConsoleHealthRow {
@@ -510,7 +511,7 @@ export interface ConsoleHealth {
   rows: ConsoleHealthRow[];
 }
 
-/** F6.4: one queue on the health board. */
+/** One queue on the health board. */
 export type QueueSloState = 'PASS' | 'BREACH' | 'NO_DATA' | 'UNKNOWN';
 
 export interface QueueSlo {
@@ -519,7 +520,7 @@ export interface QueueSlo {
   state: QueueSloState;
   samples: number;
   breaches: number;
-  /** P6-08: null below the minimum sample count — one job is not a share. */
+  /** Null below the minimum sample count — one job is not a share. */
   burnRate5m: number | null;
   burnRate60m: number | null;
   samples5m?: number;
@@ -539,7 +540,7 @@ export interface QueueRow {
   oldestWaitMs?: number | null;
   serviceAvgMs: number;
   drainEtaSeconds?: number | null;
-  /** P6-20: true when the ETA hit the 30-day clamp; render "> 30 d". */
+  /** True when the ETA hit the 30-day clamp; render "> 30 d". */
   drainEtaCapped?: boolean;
   stalled: boolean;
   stallDetail?: string | null;
@@ -564,7 +565,7 @@ export interface QueueBoard {
   sampleDurationMs?: number;
 }
 
-/** F6.5: the administrator-only self-diagnosis report. */
+/** The administrator-only self-diagnosis report. */
 export interface DiagnosticsCheck {
   id: string;
   label: string;

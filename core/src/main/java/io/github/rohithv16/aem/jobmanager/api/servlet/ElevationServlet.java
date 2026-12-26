@@ -88,7 +88,9 @@ public class ElevationServlet extends ApiServlet {
             }
             String actor = ApiSupport.userId(request);
             Map<String, String> metadata = new LinkedHashMap<>();
-            metadata.put("minutes", Integer.toString(minutes));
+            // INTENT records what the caller asked for; the OK row records the clamped
+            // effective window from State so neither row misstates the actual grant.
+            metadata.put("requestedMinutes", Integer.toString(minutes));
             if (ticket != null) {
                 metadata.put(KEY_TICKET, ticket);
             }
@@ -125,9 +127,12 @@ public class ElevationServlet extends ApiServlet {
                         exception);
                 throw exception;
             }
+            Map<String, String> okMetadata = new LinkedHashMap<>(metadata);
+            okMetadata.put("minutes", Integer.toString(effectiveMinutes(state, minutes)));
             audit(new ApiSupport.AuditParameters(request, context, capabilities,
                     ACTION_ELEVATION, null, null, "OK",
-                    "Write mode enabled for " + actor + " until " + state.expiresAt() + ".", started, metadata));
+                    "Write mode enabled for " + actor + " until " + state.expiresAt() + ".", started,
+                    okMetadata));
             if (relay != null) {
                 long grantedMinutes = state.grantedAt() != null && state.expiresAt() != null
                         ? Math.max(0L, java.time.Duration.between(state.grantedAt(), state.expiresAt())
@@ -168,6 +173,14 @@ public class ElevationServlet extends ApiServlet {
         body.put("capabilities", context.capabilities(request.getResourceResolver()));
         body.put("readOnlyMode", settings(context).readOnlyMode());
         return body;
+    }
+
+    private static int effectiveMinutes(ElevationService.State state, int requested) {
+        if (state == null || state.grantedAt() == null || state.expiresAt() == null) {
+            return requested;
+        }
+        return (int) Math.max(ElevationService.MIN_MINUTES,
+                java.time.Duration.between(state.grantedAt(), state.expiresAt()).toMinutes());
     }
 
     private ElevationService.State grant(String actor, String reason, String ticket, int minutes) {
@@ -229,7 +242,7 @@ public class ElevationServlet extends ApiServlet {
         long started = System.currentTimeMillis();
         try {
             JobDtos.Capabilities capabilities = requireView(request, context);
-            // M4: the tier gate is an invariant for every write endpoint, including one whose
+            // The tier gate is an invariant for every write endpoint, including one whose
             // direction is benign (it ends a write window). Match doPost: tier before role checks.
             context.requireWriteTier();
             String actor = ApiSupport.userId(request);

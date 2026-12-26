@@ -4,7 +4,7 @@ import { JOB_ACTIONS, ACTION_LABEL, blockedTitle, reasonLabel } from '../lib/act
 import type { Job } from '../api/types';
 
 /**
- * Phase 2 client contracts: the query string carries the keyset cursor and the grouping selectors,
+ * Client contracts: the query string carries the keyset cursor and the grouping selectors,
  * and the new policy reason codes have operator-facing wording.
  */
 describe('jobQueryString', () => {
@@ -23,7 +23,7 @@ describe('jobQueryString', () => {
 
 describe('actions', () => {
   it('offers the four immediate actions and no scheduling control', () => {
-    // #13: scheduling was removed from the console; jobs are triggered now from the Trigger page.
+    // scheduling was removed from the console; jobs are triggered now from the Trigger page.
     expect(JOB_ACTIONS).toEqual(['STOP', 'RETRY', 'REQUEUE', 'REMOVE']);
     expect(JOB_ACTIONS).not.toContain('SCHEDULE');
     expect(ACTION_LABEL.STOP).toBe('Stop');

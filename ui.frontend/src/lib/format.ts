@@ -2,7 +2,7 @@ import type { Job } from '../api/types';
 import { getTimezonePreference, onTimezoneChange } from './timezone';
 
 /**
- * Formatters are built per preference (local vs UTC, #5) and rebuilt when the preference flips:
+ * Formatters are built per preference (local vs UTC, ) and rebuilt when the preference flips:
  * `Intl.DateTimeFormat` captures its zone at construction, so a module singleton could never
  * honour the toggle. Display only — relative times and durations are zone-free by construction.
  */
@@ -119,7 +119,7 @@ export function relativeTime(value?: string | number): string {
  *
  * Kept short enough for a table cell, and consistent in width at each magnitude — the minutes are
  * zero-padded under an hour reading, so a column of durations compares by eye instead of by
- * character count. The caller keeps the server's exact string for the tooltip (F7).
+ * Character count. The caller keeps the server's exact string for the tooltip.
  */
 export function formatDuration(milliseconds?: number): string {
   if (milliseconds === undefined || milliseconds === null || Number.isNaN(milliseconds)) return '—';
@@ -133,7 +133,7 @@ export function formatDuration(milliseconds?: number): string {
 }
 
 /**
- * F7: the duration a table cell should print, or `null` when nothing was reported.
+ * The duration a table cell should print, or `null` when nothing was reported.
  *
  * The server sends two things: `durationMs`, the number it sorts by, and `duration`, its own
  * rendering (`"828 s"`) — a unit glued to a number, which neither scans nor compares in a column.
@@ -202,7 +202,7 @@ export function plural(count: number, singular: string, pluralForm = `${singular
   return count === 1 ? singular : pluralForm;
 }
 
-/** One clock per poll (M7): derived values must not get a fresh `Date.now()` on every render. */
+/** One clock per poll: derived values must not get a fresh `Date.now()` on every render. */
 export const CLOCK_BUCKET_MS = 30_000;
 
 /**

@@ -4,12 +4,12 @@ import { stateLabel } from '../lib/format';
 import { MOTION_MS } from '../lib/motion';
 
 /**
- * The status strip: one facet per state, and no Total cell (F4).
+ * The status strip: one facet per state, and no Total cell.
  *
  * Every number here is a facet count over the window *before* the state filter is applied
  * (`stateCounts`), so selecting Failed cannot blank Active/Queued/Succeeded. That is also why no
  * cell is captioned: "20% of tracked" and "matching the current filters" turned a facet into a
- * claim about the queue, and the claim was wrong exactly when someone was triaging it (F2).
+ * Claim about the queue, and the claim was wrong exactly when someone was triaging it.
  *
  * This strip is read-only context: the filter bar's status chips are the one place a state filter
  * is set. The cells used to be a second set of toggles writing the same `filters.states`, which
@@ -18,7 +18,7 @@ import { MOTION_MS } from '../lib/motion';
  *
  * The Total cell is gone rather than relabelled. It printed a fourth copy of the row count, and it
  * was the unlabelled "clear every status filter" button wearing a metric — an irreversible control
- * shaped like a number (F22). The list heading and the footer range own the count; the filter bar's
+ * Shaped like a number. The list heading and the footer range own the count; the filter bar's
  * "All" chip is the labelled way to clear the status filters.
  */
 const FACETS: ReadonlyArray<{ state: JobState; key: keyof Summary }> = [
@@ -39,7 +39,7 @@ export function KpiStrip({
   summary: Summary;
 }>) {
   /**
-   * F4.4 on the strip: a poll that moves a count says so, once, on the cell that moved.
+   * On the strip: a poll that moves a count says so, once, on the cell that moved.
    *
    * The marker is `data-changed` on the cell itself so the CSS can reuse the row-change tint
    * grammar. Three rules matter more than the tint:

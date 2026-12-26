@@ -286,6 +286,24 @@ describe('parked tables with unusual rows', () => {
     await waitFor(() => expect(vi.mocked(fetchQuarantine).mock.calls.length).toBeGreaterThan(before));
   });
 
+ it('paginates a large parked list to bound rendered rows', async () => {
+    const records = Array.from({ length: 60 }, (_, index) => ({
+      ...parked, id: `q-${index}`, fingerprint: `fp-${index}`, jobId: `job-${index}`,
+    }));
+    vi.mocked(fetchQuarantine).mockResolvedValue({
+      records, total: 60, truncated: false, fingerprints: [],
+      canRedrive: false, generatedAt: '2026-12-11T09:00:00Z', filteredOut: 0,
+    } as never);
+    renderPage();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: /Parked/ }));
+    const table = await screen.findByRole('table', { name: 'Parked failures' });
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(26)); // header + 25 rows
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(within(table).getAllByRole('row')).toHaveLength(26);
+    expect(screen.getByText(/26–50 of 60/)).toBeInTheDocument();
+  });
+
   it('reports a failed parked read', async () => {
     vi.mocked(fetchQuarantine).mockRejectedValue(new Error('quarantine endpoint refused'));
     renderPage();
@@ -380,7 +398,7 @@ describe('a single job outcome', () => {
 });
 
 describe('the confirm dialog’s copy for each action', () => {
-  it('names the job for a stop and a requeue, and offers no schedule action (#13)', async () => {
+ it('names the job for a stop and a requeue, and offers no schedule action', async () => {
     const runningJob = job(1, {
       state: 'ACTIVE', terminal: false,
       allowedActions: ['STOP', 'REQUEUE'], blockedReasons: {},
@@ -457,6 +475,11 @@ describe('lifecycle: first paint, polling and the return to the list', () => {
     await ready();
     expect(container.querySelectorAll('[data-job-id]')).toHaveLength(3);
 
+    const scroll = container.querySelector<HTMLElement>('.ajm-table__scroll');
+    expect(scroll).not.toBeNull();
+    scroll!.scrollTop = 200;
+    fireEvent.scroll(scroll!);
+
     jobsMock.mockResolvedValue(listResponse({
       jobs: [
         job(1, { state: 'SUCCEEDED', terminal: true }),
@@ -493,6 +516,26 @@ describe('lifecycle: first paint, polling and the return to the list', () => {
       container.querySelector('[data-job-id="job-2"]')?.getAttribute('data-state'),
     ).toBe('STOPPED'));
     expect(announcements).toHaveLength(1);
+  });
+
+  it('keeps the new-arrival pill hidden while the list is at the top', async () => {
+    jobsMock.mockResolvedValueOnce(listResponse());
+    const { container } = renderPage();
+    await ready();
+
+    jobsMock.mockResolvedValue(listResponse({
+      jobs: [
+        job(1, { state: 'SUCCEEDED', terminal: true }),
+        job(2),
+        job(3),
+        job(4, { created: new Date().toISOString(), state: 'ACTIVE', terminal: false }),
+      ],
+      summary: { ...summary, total: 4 },
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Signal refresh' }));
+
+    await waitFor(() => expect(container.querySelectorAll('[data-job-id]')).toHaveLength(4));
+    expect(screen.queryByRole('button', { name: /new since you started/ })).toBeNull();
   });
 
   it('returns focus to the row the job was opened from', async () => {

@@ -5,7 +5,7 @@ import io.github.rohithv16.aem.jobmanager.config.AemRepositoryPaths;
 import java.util.List;
 
 /**
- * Team-wide saved filter views under {@code /conf/aem-job-manager/views} (Gap #2).
+ * Team-wide saved filter views under {@code /conf/aem-job-manager/views}.
  *
  * <p>The console's triage views used to be per browser, so the on-call rota could not share the one
  * "commerce failures, last 6 hours" view it relies on. They are instance content now: a viewer reads

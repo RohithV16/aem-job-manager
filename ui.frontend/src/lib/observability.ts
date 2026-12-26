@@ -1,5 +1,6 @@
+
 /**
- * F6.3/F6.4 presentation rules.
+ * Presentation rules.
  *
  * The important one is `healthTone`: PASS is the only tone that resolves to `ok`. A check that
  * could not decide (UNKNOWN) and an SLO with nothing to measure (NO_DATA) are shown as neutral

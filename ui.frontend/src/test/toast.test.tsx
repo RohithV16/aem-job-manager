@@ -7,7 +7,7 @@ function toast(id: number, title = `Saved ${id}`): ToastMessage {
   return { id, tone: 'success', title };
 }
 
-describe('toast stack (F4.7)', () => {
+describe('toast stack', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });

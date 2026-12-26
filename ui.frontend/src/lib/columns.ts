@@ -1,11 +1,12 @@
+
 /**
- * Columns, density and the row grid (F3.8).
+ * Columns, density and the row grid.
  *
  * The row is a CSS grid whose template is a custom property built from this
  * list, so hiding a column removes it from the grid instead of leaving a gap.
  * Job and Actions are structural and cannot be hidden; everything else
  * is the operator's choice, stored per instance. This list is also the render order: the row
- * mounts its cells straight from it, so the DOM order always matches the template (F6).
+ * Mounts its cells straight from it, so the DOM order always matches the template.
  */
 
 export type ColumnId =
@@ -53,7 +54,7 @@ export interface ColumnDef {
 
 export const COLUMNS: readonly ColumnDef[] = [
   { id: 'job', label: 'Job', width: 'minmax(200px, 1fr)', required: true },
-  // F6: the list is a *time window* of recent jobs, so age is a default column and it sits
+  // The list is a *time window* of recent jobs, so age is a default column and it sits
   // immediately after the job it belongs to. Hiding it stays allowed; a fresh browser gets it.
   { id: 'created', label: 'Created', width: 'minmax(96px, 120px)', sort: { key: 'created', order: 'desc' } },
   { id: 'status', label: 'Status', width: 'minmax(100px, 116px)', required: true, sort: { key: 'state', order: 'asc' } },
@@ -62,7 +63,7 @@ export const COLUMNS: readonly ColumnDef[] = [
   { id: 'queue', label: 'Queue', width: 'minmax(78px, 110px)' },
   { id: 'duration', label: 'Duration', width: 'minmax(72px, 88px)', sort: { key: 'duration', order: 'desc' } },
   { id: 'retries', label: 'Retries', width: '84px', optional: true },
-  // F8: a terminal row prints `failed at 1/4 · Replication` where it used to print a bar, so the
+  // A terminal row prints `failed at 1/4 · Replication` where it used to print a bar, so the
   // track has to hold a phrase rather than two digits and a percentage. The phrase measures 140 px;
   // 148 px keeps it whole when the grid compresses.
   { id: 'progress', label: 'Progress', width: 'minmax(148px, 164px)' },

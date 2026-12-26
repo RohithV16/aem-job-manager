@@ -71,15 +71,15 @@ AEMaaCS and is never installed by uploading the `all` zip.
 ## Release
 
 `.github/workflows/release.yml` is a **manual** `workflow_dispatch` with a `bump` input (`patch`,
-`minor`, `major`) relative to the last stable `v*` tag, the `github_release` / `maven_central`
-publish targets (at least one required), and an optional `release_tag` input to rebuild an existing
-stable tag. A `release_tag` run is Maven Central-only and fails fast before the gate if only
-`github_release` is selected. For a new release the workflow runs the frontend and Maven gates,
-versions the POMs, publishes the selected channels (Central publication waits until live and fails
-on missing or rejected credentials before the build), verifies the `all` zip embeddings and
-checksums, updates the changelog and docs, commits and tags, creates the GitHub Release when
-selected, and advances `main` to the next `-SNAPSHOT`. A separate `.github/workflows/beta.yml`
-cuts branch prereleases (`vX.Y.Z-beta.N`) without touching `main` or Maven Central.
+`minor`, `major`) relative to the last stable `v*` tag and the `github_release` / `maven_central`
+publish targets (at least one required). The workflow runs the frontend and Maven gates, versions
+the POMs, publishes the selected channels (Central publication waits until live and fails on missing
+or rejected credentials before the build), verifies the `all` zip embeddings and checksums, updates
+the changelog and docs, commits and tags, creates the GitHub Release when selected, and advances
+`main` to the next `-SNAPSHOT`. Backfilling an already-tagged version on Maven Central is
+out-of-band — `release.yml` only releases the version it computes from `bump`. A separate
+`.github/workflows/beta.yml` cuts branch prereleases (`vX.Y.Z-beta.N`) without touching `main` or
+Maven Central.
 
 The full step-by-step workflow, channel independence, secrets and Maven Central setup are in
 [release.md](../contributing/release.md) and

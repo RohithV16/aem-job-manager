@@ -43,13 +43,13 @@ for expected in \
     || { err "The all package is missing $expected"; exit 1; }
 done
 
-# All three deployables must be EMBEDDED, not merely referenced: a package that names an
-# artifact without carrying it installs on the build machine and nowhere else.
-for embedded in 'aem-job-manager\.core-[0-9][^/]*\.jar' \
-                'aem-job-manager\.ui\.apps-[0-9][^/]*\.zip' \
-                'aem-job-manager\.ui\.config-[0-9][^/]*\.zip'; do
-  grep -qE "$embedded" "$LIST_FILE" \
-    || { err "Not embedded in the all package: $embedded"; exit 1; }
+# All three deployables must be EMBEDDED at the exact release version, not merely referenced or
+# carrying a stale version from a previous build.
+for embedded in "aem-job-manager.core-${VERSION}.jar" \
+                "aem-job-manager.ui.apps-${VERSION}.zip" \
+                "aem-job-manager.ui.config-${VERSION}.zip"; do
+  grep -qF "$embedded" "$LIST_FILE" \
+    || { err "Not embedded in the all package at version ${VERSION}: $embedded"; exit 1; }
 done
 
 printf '%s\n' "--- contents ---"

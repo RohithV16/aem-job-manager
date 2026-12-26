@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ProgressBar } from '../components/ProgressBar';
 
-describe('progress truthfulness (F4.5)', () => {
+describe('progress truthfulness', () => {
   it('is determinate only when the job reports steps', () => {
     const { container } = render(<ProgressBar step={3} steps={4} state="ACTIVE" />);
     const bar = screen.getByRole('progressbar');
@@ -33,7 +33,7 @@ describe('progress truthfulness (F4.5)', () => {
   it('uses a scaleX fill on a full-width track, not a width, so a poll does not thrash layout', () => {
     const { container } = render(<ProgressBar step={1} steps={2} state="ACTIVE" />);
     const fill = container.querySelector<HTMLElement>('.ajm-progress__fill');
-    // P2: the fill is always the whole track and the fraction lives in the transform, so the CSS
+    // The fill is always the whole track and the fraction lives in the transform, so the CSS
     // transition on `transform` has something to advance and no frame re-lays-out the row.
     expect(fill?.style.transform).toBe('scaleX(0.5)');
     // The full-width base lives in the stylesheet; the component only writes the dynamic transform.

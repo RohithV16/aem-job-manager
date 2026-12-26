@@ -199,7 +199,7 @@ export function TriggerJobPage({
   }, [applyTemplate]);
 
   /**
-   * Topic change (#13 refinement): a clean form (empty, or only untouched template rows)
+   * Topic change (refinement): a clean form (empty, or only untouched template rows)
    * auto-loads the last successful job's parameters; a form with the user's own edits is
    * never clobbered — it gets an explicit Replace/Keep prompt instead.
    */
@@ -306,7 +306,12 @@ export function TriggerJobPage({
       value: show ? valueError(row) : undefined,
     };
   };
-  const hasRowErrors = includedRows.some((row) => nameError(row) !== undefined || valueError(row) !== undefined);
+  // an untouched blank manual row is not an error; excluding it keeps submit enabled and
+    // prevents an empty parameter name from being sent.
+  const isUntouchedBlank = (row: ParamRow) =>
+    !row.fromTemplate && !touchedRows.has(row.uid) && !row.key.trim() && !row.value.trim();
+  const submittableRows = includedRows.filter((row) => !isUntouchedBlank(row));
+  const hasRowErrors = submittableRows.some((row) => nameError(row) !== undefined || valueError(row) !== undefined);
   const requireReason = meta.features.requireReason !== false;
   const reasonTooShort = requireReason && reason.trim().length < meta.limits.minReasonLength;
   const reasonInvalid = requireReason && reasonTouched && reasonTooShort;
@@ -335,7 +340,7 @@ export function TriggerJobPage({
     setSubmitError(undefined);
     const params: Record<string, string | number | boolean> = {};
     const removals = new Set(removedKeys);
-    includedRows.forEach((row) => {
+    submittableRows.forEach((row) => {
       const key = row.key.trim();
       // A template row the operator renamed keeps its server key unless it is removed too.
       if (row.originalKey && row.originalKey !== key) removals.add(row.originalKey);

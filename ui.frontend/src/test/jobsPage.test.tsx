@@ -232,7 +232,7 @@ describe('the KPI strip and its filters', () => {
   });
 
   it('hides the strip instead of mirroring the filtered summary when the payload has no facets', async () => {
-    // F2: a payload that cannot say how many jobs sit in each state (an older server, or a grouped
+    // A payload that cannot say how many jobs sit in each state (an older server, or a grouped
     // response) used to fall back to the filtered summary — so a Failed filter rendered
     // Total 3 / Active 0 / Queued 0 and argued the queue was idle while it was being triaged.
     jobsMock.mockResolvedValue(listResponse({
@@ -350,8 +350,6 @@ describe('the list’s own controls', () => {
     expect(filters().order).toBe('desc');
   });
 
-
-
   it('explains an empty window and resets every filter dimension to the defaults', async () => {
     jobsMock.mockResolvedValue(listResponse({ jobs: [], summary: { ...summary, total: 0 } }));
     renderPage({
@@ -370,7 +368,7 @@ describe('the list’s own controls', () => {
   });
 
   it('paints the empty state inside the table slot, under the column header', async () => {
-    // F5: the guidance used to paint below the whole workspace, at y≈936 in a 900 px viewport — a
+    // The guidance used to paint below the whole workspace, at y≈936 in a 900 px viewport — a
     // screen of header, empty body and "Showing 0 of 0" with the explanation out of sight.
     jobsMock.mockResolvedValue(listResponse({
       jobs: [],
@@ -412,9 +410,6 @@ describe('the list’s own controls', () => {
     expect(within(block).getByRole('button', { name: /Reset filters/ })).toBeInTheDocument();
   });
 
-
-
-
   it('opens a job from the table and comes back to the list', async () => {
     renderPage();
     await ready();
@@ -445,7 +440,7 @@ describe('the list’s own controls', () => {
 
 describe('the list header', () => {
   it('words the heading from the active filters instead of "All jobs"', async () => {
-    // F1: the heading said "All jobs · 3 matching" under every filter, so a Failed filter read as a
+    // The heading said "All jobs · 3 matching" under every filter, so a Failed filter read as a
     // claim about the whole queue. It now says what the rows are.
     jobsMock.mockResolvedValue(listResponse({
       jobs: [job(1), job(2)],
@@ -473,7 +468,7 @@ describe('the list header', () => {
   });
 
   it('prints how old the list is and counts down to the next refresh', async () => {
-    // F21: "is this view live?" was only answerable from the refresh icon's tooltip.
+    // "is this view live?" was only answerable from the refresh icon's tooltip.
     jobsMock.mockResolvedValue(listResponse({
       summary: { ...summary, active: 0, queued: 0 },
       generatedAt: new Date(Date.now() - 10_000).toISOString(),
@@ -483,17 +478,19 @@ describe('the list header', () => {
     expect(await screen.findByText(/refresh in (19|20)s/)).toBeInTheDocument();
   });
 
-  it('counts down on the faster cadence while work is in flight', async () => {
+ it('counts down on the chosen cadence even while work is in flight', async () => {
     jobsMock.mockResolvedValue(listResponse({
       summary: { ...summary, active: 1, queued: 0 },
       generatedAt: new Date().toISOString(),
     }));
     renderPage({ autoRefresh: 30 });
     await ready();
-    expect(await screen.findByText(/refresh in (4|5)s/)).toHaveAttribute('data-liveness', 'fresh');
+    expect(await screen.findByText(/refresh in (29|30)s/)).toHaveAttribute('data-liveness', 'fresh');
   });
 
-  it('keeps the line in place when auto-refresh is off, and says so', async () => {
+ it('keeps the line in place when auto-refresh is off, and does not start an interval', async () => {
+    const interval = vi.spyOn(window, 'setInterval');
+    try {
     jobsMock.mockResolvedValue(listResponse({
       generatedAt: new Date(Date.now() - 10_000).toISOString(),
     }));
@@ -501,6 +498,10 @@ describe('the list header', () => {
     await ready();
     const line = await screen.findByText(/auto-refresh off/);
     expect(line).toHaveAttribute('data-liveness', 'fresh');
+      expect(interval.mock.calls.filter(([, ms]) => ms === 1000)).toHaveLength(0);
+    } finally {
+      interval.mockRestore();
+    }
   });
 
   it('marks a list older than its cadence as stale by class, not by colour', async () => {
@@ -517,7 +518,7 @@ describe('the list header', () => {
 
 describe('the columns and density controls', () => {
   it('hides a column from the table and stores the choice per instance', async () => {
-    // F16: `lib/columns.ts` was built and unwired — the page hard-coded its column set and
+    // `lib/columns.ts` was built and unwired — the page hard-coded its column set and
     // `density="comfortable"`, so a hidden column and a compact row never happened.
     renderPage();
     await ready();
@@ -608,7 +609,7 @@ describe('the parked segment', () => {
     fingerprint: 'fp-1', capturedAt: '2026-12-11T08:00:00Z', resultMessage: 'Vendor said no',
   } as QuarantineRecord;
 
-  it('offers no Scheduled segment anywhere (#13 removed scheduling from the console)', async () => {
+  it('offers no Scheduled segment anywhere', async () => {
     renderPage();
     await ready();
     expect(screen.queryByRole('button', { name: /Scheduled/ })).toBeNull();
@@ -660,7 +661,7 @@ describe('the parked segment', () => {
 });
 
 /**
- * P1/P2 — the behaviour half of the motion pass.
+ * The behaviour half of the motion pass.
  *
  * The rules themselves live in `styles.css` (and are budgeted by `motion-budget.test.ts`); what is
  * asserted here is only what the component owes them: *when* the settle flag is on, and that the
@@ -788,12 +789,13 @@ describe('the count strip and the status chips', () => {
   });
 });
 
-describe('the CSV export and related-topic links (#2/#6a)', () => {
+describe('the CSV export and related-topic links', () => {
   it('offers Export CSV with the active filters and downloads directly under the cap', async () => {
     renderPage();
     await ready();
     fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'started:desc' } });
-    const link = screen.getByRole('link', { name: /Export CSV/ });
+    // Export CSV is briefly disabled while the new query is in flight.
+    const link = await waitFor(() => screen.getByRole('link', { name: /Export CSV/ }));
     const href = link.getAttribute('href') ?? '';
     expect(href).toContain('/api/list.csv?');
     expect(href).toContain('sort=started');
@@ -809,6 +811,18 @@ describe('the CSV export and related-topic links (#2/#6a)', () => {
     }
     // Under the cap: no warning dialog, the browser download proceeds.
     expect(screen.queryByText('Export a partial list?')).toBeNull();
+  });
+
+ it('disables Export CSV while a new window is still fetching', async () => {
+    let release: ((value: never) => void) | undefined;
+    jobsMock.mockResolvedValueOnce(listResponse())
+      .mockImplementationOnce(() => new Promise((resolve) => { release = resolve as never; }));
+    renderPage();
+    await ready();
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'started:desc' } });
+    await waitFor(() => expect(screen.queryByRole('link', { name: /Export CSV/ })).toBeNull());
+    expect(screen.getByRole('button', { name: /Export CSV/ })).toBeDisabled();
+    release?.(listResponse() as never);
   });
 
   it('reports a failed CSV export without losing the list', async () => {

@@ -19,7 +19,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F8.2: a tiny servlet resolver for tests.
+ * A tiny servlet resolver for tests.
  *
  * <p>Sling's own {@code ServletResolver} is part of the Sling engine, which AemContext + Sling Mocks
  * do not run. This harness deliberately resolves a servlet the way Sling wires it: from the OSGi

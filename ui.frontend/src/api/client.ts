@@ -36,11 +36,13 @@ export interface JobQueryParams {
   states?: string[];
   queue?: string;
   q?: string;
+
   /**
    * An absolute window start. When absent, `range` is resolved at request time.
    */
   from?: string;
   to?: string;
+
   /**
    * A relative window ('1h' … '7d'), resolved to `from` when the request is built. Kept relative —
    * not a timestamp — so a poll on a tab left open recomputes the window instead of pinning it to
@@ -48,12 +50,12 @@ export interface JobQueryParams {
    */
   range?: string;
   limit?: number;
-  /** F2.3 opaque keyset cursor from the previous page. */
+  /** Opaque keyset cursor from the previous page. */
   cursor?: string;
   sort?: string;
   order?: string;
   includeDetails?: boolean;
-  /** F2.4 failure clustering. */
+  /** Failure clustering. */
   group?: string;
   fingerprint?: string;
 }
@@ -71,6 +73,33 @@ export interface AuditParams {
 }
 
 const FALLBACK_API_BASE = '/apps/aem-job-manager/content/dashboard/jcr:content/api';
+const FALLBACK_CSRF_URL = '/libs/granite/csrf/token.json';
+let csrfUrl = FALLBACK_CSRF_URL;
+
+  /** Only a same-origin http(s) URL may ever be used to fetch a CSRF token. */
+export function setCsrfTokenUrl(raw: string | undefined | null): void {
+  let next = FALLBACK_CSRF_URL;
+  if (raw && typeof window !== 'undefined') {
+    try {
+      const parsed = new URL(raw, window.location.origin);
+      next = (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+        && parsed.origin === window.location.origin
+        ? parsed.pathname + parsed.search
+        : FALLBACK_CSRF_URL;
+    } catch {
+      next = FALLBACK_CSRF_URL;
+    }
+  }
+  if (next !== csrfUrl) {
+    csrfUrl = next;
+    csrf = null;
+    csrfInFlight = null;
+  }
+}
+
+export function resolveCsrfTokenUrl(): string {
+  return csrfUrl;
+}
 
 /**
  * The page path the server stamps on the root element. The clientlib is loaded from `<head>`,
@@ -192,11 +221,15 @@ function sessionExpiredError(): ApiError {
 let csrf: { value: string; at: number } | null = null;
 let csrfInFlight: Promise<string> | null = null;
 
-async function fetchCsrfToken(signal?: AbortSignal): Promise<string> {
-  const timeout = timeoutContext(signal);
+/**
+ * Fetch the shared CSRF token with an internal timeout only. Caller AbortSignals must never cancel
+ * this shared fetch: one aborted poll or dialog would otherwise break every concurrent write.
+ */
+async function fetchCsrfToken(): Promise<string> {
+  const timeout = timeoutContext();
   try {
     const response = await Promise.race([
-      fetch('/libs/granite/csrf/token.json', {
+      fetch(csrfUrl, {
         credentials: 'same-origin',
         signal: timeout.signal,
       }),
@@ -234,16 +267,28 @@ async function fetchCsrfToken(signal?: AbortSignal): Promise<string> {
   }
 }
 
-async function csrfToken(signal?: AbortSignal): Promise<string> {
-  if (csrf && Date.now() - csrf.at < 10 * 60_000) {
-    return csrf.value;
-  }
-  if (!csrfInFlight) {
-    csrfInFlight = fetchCsrfToken(signal).finally(() => {
+async function csrfToken(caller?: AbortSignal): Promise<string> {
+  if (caller?.aborted) throw new DOMException('aborted', 'AbortError');
+  const shared = csrf && Date.now() - csrf.at < 10 * 60_000
+    ? Promise.resolve(csrf.value)
+    : (csrfInFlight ??= fetchCsrfToken().finally(() => {
       csrfInFlight = null;
+    }));
+  if (!caller) return shared;
+    // The caller can abort its own wait without cancelling the shared fetch for other writers.
+  return new Promise<string>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('aborted', 'AbortError'));
+    caller.addEventListener('abort', onAbort, { once: true });
+    shared.then(
+      (value) => { caller.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { caller.removeEventListener('abort', onAbort); reject(error); },
+    );
     });
   }
-  return csrfInFlight;
+
+  /** True for the server's per-user scan/write rate-limit response. */
+export function isRateLimitError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 429;
 }
 
 async function request<T>(path: string, init: RequestInit = {}, retry = true, base = resolveApiBase()): Promise<T> {
@@ -341,7 +386,9 @@ export async function fetchMeta(): Promise<Meta> {
   if (mockMode) {
     return (await import('./mock')).mockMeta();
   }
-  return request<Meta>('/meta.model.json');
+  const meta = await request<Meta>('/meta.model.json');
+  setCsrfTokenUrl(meta.csrfTokenUrl);
+  return meta;
 }
 
 /**
@@ -491,7 +538,7 @@ export async function downloadCsv(url: string, filename: string): Promise<void> 
 
 /**
  * A fresh UUID for one submission. Generated once per dialog opening, so a retry after a timeout
- * reuses the same id and replays instead of executing the batch twice (F1.5).
+ * Reuses the same id and replays instead of executing the batch twice.
  */
 export function newRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -517,7 +564,7 @@ export async function postAction(
   action: string,
   jobIds: string[],
   reason: string,
-  options: { requestId?: string; dryRun?: boolean } = {},
+  options: { requestId?: string; dryRun?: boolean; signal?: AbortSignal } = {},
 ): Promise<ActionResponse> {
   if (mockMode) {
     return (await import('./mock')).mockAction(action, jobIds, reason);
@@ -525,7 +572,11 @@ export async function postAction(
   const body: Record<string, unknown> = { action, jobIds, reason };
   if (options.requestId) body.requestId = options.requestId;
   if (options.dryRun) body.dryRun = true;
-  return request<ActionResponse>('/action', { method: 'POST', body: JSON.stringify(body) });
+  return request<ActionResponse>('/action', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    signal: options.signal,
+  });
 }
 
 /** `dryRun: true`: what the single job action would do, with nothing written. */
@@ -596,7 +647,7 @@ export async function revokeElevation(): Promise<{ changed: boolean }> {
 }
 
 /**
- * The team-wide saved views (Gap #2).
+ * The team-wide saved views.
  *
  * <p>`.json` is explicit because the servlet is registered with `sling.servlet.extensions=json`;
  * the response is the whole list, so a caller never has to merge pages. A failure is a failure —
@@ -751,7 +802,7 @@ export async function fetchQueue(): Promise<QueueBoard> {
   return request<QueueBoard>('/queue.model.json');
 }
 
-/** F6.5: administrator-only self-diagnosis. Called on demand, never on page load. */
+/** Administrator-only self-diagnosis. Called on demand, never on page load. */
 export async function fetchDiagnostics(): Promise<Diagnostics> {
   if (mockMode) {
     return (await import('./mock')).mockDiagnostics();

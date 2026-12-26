@@ -19,6 +19,9 @@ public final class AuditRequest {
 
     /** The label a row or file name carries when no environment stamp is configured. */
     private static final String UNCONFIGURED = "unconfigured";
+    /** legacy rows without metadata.environment are never relabelled with today's stamp. */
+    private static final String UNCONFIGURED_LEGACY = "unconfigured-legacy";
+    private static final int CSV_BATCH_ROWS = 500;
 
     private AuditRequest() {
     }
@@ -53,9 +56,13 @@ public final class AuditRequest {
     }
 
     /**
-     * F5.3/H4: the file name and every row carry the environment stamp, so two environments'
-     * exports cannot be mixed up once they are on the same operator's disk. A row written before
-     * the central stamp existed still gets the current stamp rather than a blank cell.
+     * the file name carries the current environment stamp; a legacy row
+     * without {@code metadata.environment} carries the explicit {@code unconfigured-legacy} sentinel
+     * rather than being relabelled with today's environment. {@code requestId} and {@code userAgent}
+     * are appended as trailing columns so an operator exporting by requestId can verify correlation.
+     *
+     * <p>: rows are streamed in small batches and flushed, never accumulated into one big
+     * StringBuilder for a 100k-row export.</p>
      */
     public static void writeCsv(SlingHttpServletResponse response, JobDtos.AuditPage page, String environmentStamp)
             throws IOException {
@@ -66,12 +73,18 @@ public final class AuditRequest {
         response.setContentType("text/csv");
         response.setHeader("Content-Disposition", "attachment; filename=\"aem-job-manager-audit-"
                 + fileStamp(stamp) + "-" + AuditDates.today() + ".csv\"");
-        StringBuilder csv = new StringBuilder();
-        csv.append("created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,"
-                + "environment,authenticatedAs,effectiveUser\n");
+        java.io.PrintWriter writer = response.getWriter();
+        writer.write("created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,"
+                + "environment,authenticatedAs,effectiveUser,requestId,userAgent\n");
+        writer.flush();
+        StringBuilder batch = new StringBuilder(CSV_BATCH_ROWS * 256);
+        int inBatch = 0;
         for (JobDtos.AuditRecord auditRecord : page.records()) {
-            String environment = auditRecord.metadata() == null ? null : auditRecord.metadata().get("environment");
-            csv.append(auditRecord.created()).append(',')
+            String environment = auditRecord.metadata() == null ? null
+                    : auditRecord.metadata().get("environment");
+            String requestId = auditRecord.metadata() == null ? null
+                    : auditRecord.metadata().get("requestId");
+            batch.append(auditRecord.created()).append(',')
                     .append(escape(auditRecord.action())).append(',')
                     .append(escape(auditRecord.actor())).append(',')
                     .append(escape(auditRecord.role())).append(',')
@@ -81,17 +94,29 @@ public final class AuditRequest {
                     .append(escape(auditRecord.message())).append(',')
                     .append(escape(auditRecord.remoteIp())).append(',')
                     .append(auditRecord.durationMs()).append(',')
-                    .append(escape(environment == null || environment.isBlank() ? stamp : environment))
+                    .append(escape(environment == null || environment.isBlank()
+                            ? UNCONFIGURED_LEGACY : environment))
                     .append(',')
                     .append(escape(auditRecord.authenticatedAs())).append(',')
-                    .append(escape(auditRecord.effectiveUser()))
+                    .append(escape(auditRecord.effectiveUser())).append(',')
+                    .append(escape(requestId)).append(',')
+                    .append(escape(auditRecord.userAgent()))
                     .append('\n');
+            if (++inBatch >= CSV_BATCH_ROWS) {
+                writer.write(batch.toString());
+                writer.flush();
+                batch.setLength(0);
+                inBatch = 0;
         }
-        response.getWriter().write(csv.toString());
+        }
+        if (inBatch > 0) {
+            writer.write(batch.toString());
+            writer.flush();
+        }
     }
 
     /**
-     * H4: the download name is charset-limited and can never be a path. A literal
+     * The download name is charset-limited and can never be a path. A literal
      * {@code $[env:...]} placeholder is an error, not an environment name, so it becomes
      * {@code unresolved} instead of leaking the placeholder into an artefact that leaves the
      * instance.

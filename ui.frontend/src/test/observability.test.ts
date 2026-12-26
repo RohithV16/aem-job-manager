@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatDrainEta, formatDuration, formatRate, formatRatio, healthTone, sloLabel } from '../lib/observability';
 
-describe('observability presentation (F6.3/F6.4)', () => {
+describe('observability presentation', () => {
   it('only PASS is green: unknown and no-data are neutral', () => {
     expect(healthTone('PASS')).toBe('ok');
     expect(healthTone('WARN')).toBe('warn');

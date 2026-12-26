@@ -13,6 +13,18 @@ import {
   type PaletteEntry,
 } from '../lib/palette';
 
+  /** Focus target after a route-changing palette command. */
+function focusMainContent(): void {
+  const main = document.getElementById('ajm-main');
+  if (main) {
+    main.tabIndex = -1;
+    main.focus({ preventScroll: true });
+    return;
+  }
+  const heading = document.querySelector<HTMLElement>('main h1[tabindex="-1"], h1[tabindex="-1"]');
+  heading?.focus({ preventScroll: true });
+}
+
 function paletteEmptyText(query: string, searching: boolean, searchFailed: boolean): string {
   if (searching) return `Searching every job for “${query}”…`;
   if (searchFailed) return `The search failed, and no loaded job matches “${query}”.`;
@@ -20,7 +32,7 @@ function paletteEmptyText(query: string, searching: boolean, searchFailed: boole
 }
 
 /**
- * Command palette (F3.6).
+ * Command palette.
  *
  * A combobox that owns its own listbox: the input keeps DOM focus and points at
  * the active option with `aria-activedescendant`, which is the pattern screen
@@ -43,8 +55,9 @@ export function CommandPalette({
   commands: PaletteEntry[];
   /** Jobs already loaded by the list — the first result set before a search answers. */
   jobs: Job[];
+
   /**
-   * F3.6: search the whole job set, not only the loaded page. The callback receives the trimmed
+   * Search the whole job set, not only the loaded page. The callback receives the trimmed
    * query and an AbortSignal; the palette debounces and aborts stale requests itself.
    */
   onSearchJobs?: (query: string, signal: AbortSignal) => Promise<Job[]>;
@@ -65,7 +78,7 @@ export function CommandPalette({
   onCloseRef.current = onClose ?? closePalette;
   useInertBackground(isOpen);
 
-  // F3.6: a query is answered by the server against every scope, not just the rows on screen.
+  // A query is answered by the server against every scope, not just the rows on screen.
   // The debounce keeps a fast typist from issuing one request per keystroke, and aborting the
   // previous request means a slow answer can never overwrite a newer one.
   useEffect(() => {
@@ -141,7 +154,9 @@ export function CommandPalette({
       window.requestAnimationFrame(() => inputRef.current?.focus());
       return;
     }
-    returnFocus.current?.focus?.();
+    const target = returnFocus.current;
+    if (target?.isConnected) target.focus();
+    else focusMainContent();
   }, [isOpen]);
 
   useEffect(() => {
@@ -191,11 +206,56 @@ export function CommandPalette({
     return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [isOpen]);
 
+  const pendingFocus = useRef<{ outer: number | null; inner: number | null; timer: number | null }>({
+    outer: null,
+    inner: null,
+    timer: null,
+  });
+
+  const cancelPendingFocus = () => {
+    if (pendingFocus.current.outer !== null) {
+      window.cancelAnimationFrame(pendingFocus.current.outer);
+      pendingFocus.current.outer = null;
+    }
+    if (pendingFocus.current.inner !== null) {
+      window.cancelAnimationFrame(pendingFocus.current.inner);
+      pendingFocus.current.inner = null;
+    }
+    if (pendingFocus.current.timer !== null) {
+      window.clearTimeout(pendingFocus.current.timer);
+      pendingFocus.current.timer = null;
+    }
+  };
+
+  useEffect(() => cancelPendingFocus, []);
+
   const runEntry = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
+    cancelPendingFocus();
     onCloseRef.current();
+    const changesRoute = entry.kind === 'job' || entry.group === 'Navigate' || entry.group === 'Views';
     // Run after the close so a command that moves focus (open a job, change tab) wins.
-    window.requestAnimationFrame(() => entry.run());
+    pendingFocus.current.outer = window.requestAnimationFrame(() => {
+      pendingFocus.current.outer = null;
+      entry.run();
+      if (!changesRoute) return;
+      const restoreIfLost = () => {
+        const active = document.activeElement;
+        if (!active || active === document.body) {
+          focusMainContent();
+        }
+      };
+      // The destination view may mount on a later frame than the command's route update; retry
+      // once only if focus actually fell back to <body>.
+      pendingFocus.current.inner = window.requestAnimationFrame(() => {
+        pendingFocus.current.inner = null;
+        restoreIfLost();
+      });
+      pendingFocus.current.timer = window.setTimeout(() => {
+        pendingFocus.current.timer = null;
+        restoreIfLost();
+      }, 80);
+    });
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {

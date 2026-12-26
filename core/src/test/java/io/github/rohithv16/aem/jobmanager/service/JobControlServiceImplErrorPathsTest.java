@@ -312,7 +312,7 @@ class JobControlServiceImplErrorPathsTest {
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
         Job clone = job("job-2", Job.JobState.QUEUED);
-        when(jobManager.retryJobById(JOB_ID)).thenReturn(clone);
+        stubRetryCreate(clone);
 
         service.execute(request("RETRY", List.of(JOB_ID)), admin(), context());
 
@@ -332,7 +332,7 @@ class JobControlServiceImplErrorPathsTest {
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
         Job clone = job("job-2", Job.JobState.QUEUED);
-        when(jobManager.retryJobById(JOB_ID)).thenReturn(clone);
+        stubRetryCreate(clone);
 
         service.execute(request("RETRY", List.of(JOB_ID)), admin(), context());
 
@@ -350,7 +350,7 @@ class JobControlServiceImplErrorPathsTest {
         Job failed = job(JOB_ID, Job.JobState.ERROR);
         when(jobManager.getJobById(JOB_ID)).thenReturn(failed);
         Job clone = job("job-2", Job.JobState.QUEUED);
-        when(jobManager.retryJobById(JOB_ID)).thenReturn(clone);
+        stubRetryCreate(clone);
 
         service.execute(request("RETRY", List.of(JOB_ID)), admin(), context());
 
@@ -431,6 +431,13 @@ class JobControlServiceImplErrorPathsTest {
         when(job.getResultMessage()).thenReturn("boom");
         when(job.getPropertyNames()).thenReturn(Set.of());
         return job;
+    }
+
+    private void stubRetryCreate(Job created) {
+        JobBuilder builder = mock(JobBuilder.class);
+        when(jobManager.createJob(TOPIC)).thenReturn(builder);
+        when(builder.properties(any())).thenReturn(builder);
+        when(builder.add()).thenReturn(created);
     }
 
     private void set(String field, Object value) throws Exception {

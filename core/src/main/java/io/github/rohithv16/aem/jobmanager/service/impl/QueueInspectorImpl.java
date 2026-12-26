@@ -49,7 +49,12 @@ public class QueueInspectorImpl implements QueueInspector {
     @Override
     public JobDtos.QueueState inspect(String queueName, String topic, String targetInstance,
                                       String createdInstance) {
-        Queue queue = queue(queueName);
+        return row(queue(queueName), queueName, topic, targetInstance, createdInstance);
+    }
+
+                                   /** Builds one row from an already-resolved queue; {@link #all} avoids a second lookup. */
+    private JobDtos.QueueState row(Queue queue, String queueName, String topic,
+                                   String targetInstance, String createdInstance) {
         if (queue == null) {
             return null;
         }
@@ -84,9 +89,13 @@ public class QueueInspectorImpl implements QueueInspector {
             LOG.debug("Unable to read queue {}", queueName, exception);
             return null;
         }
-        boolean noHandler = noHandler(topic);
+        String local = localInstance();
+                // A pin to another instance is a fact about the cluster, not a missing local consumer.
+        boolean remote = targetInstance != null && !targetInstance.isBlank()
+                && !targetInstance.equals(local);
+        boolean noHandler = remote ? false : noHandler(topic);
         String explanation = explanation(queueName, suspended, noHandler, targetInstance,
-                localInstance(), pending, active);
+                local, pending, active);
         return new JobDtos.QueueState(queueName, suspended, List.copyOf(topics), pending, active,
                 noHandler, createdInstance, targetInstance, maxParallel, maxRetries, retryDelayMs,
                 explanation);
@@ -121,7 +130,7 @@ public class QueueInspectorImpl implements QueueInspector {
                 if (queue == null || queue.getName() == null) {
                     continue;
                 }
-                JobDtos.QueueState state = inspect(queue.getName(), null, null, null);
+                JobDtos.QueueState state = row(queue, queue.getName(), null, null, null);
                 if (state != null) {
                     states.add(state);
                 }
@@ -157,16 +166,16 @@ public class QueueInspectorImpl implements QueueInspector {
         if (suspended) {
             return "Not processing now: the queue “" + queue + "” is suspended.";
         }
-        if (noHandler) {
-            return "Not processing now: no registered job consumer handles this topic. "
-                    + "The consumer bundle may be stopped or the topic name may be wrong.";
-        }
         // A target equal to this instance is the normal case and explains nothing. Only a job
         // pinned to another instance is worth mentioning, and even then it is a fact, not a fault.
         if (targetInstance != null && !targetInstance.isBlank()
                 && !targetInstance.equals(localInstance)) {
             return "Assigned to instance “" + targetInstance + "”. If that instance is not running, "
                     + "this job waits for it.";
+        }
+        if (noHandler) {
+            return "Not processing now: no registered job consumer handles this topic. "
+                    + "The consumer bundle may be stopped or the topic name may be wrong.";
         }
         if (pending > 0 && active == 0) {
             return "Not processing now: " + pending + " job" + (pending == 1 ? "" : "s")

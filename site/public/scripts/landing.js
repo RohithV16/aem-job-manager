@@ -3,6 +3,14 @@
   const root = document.documentElement;
   const themeToggle = document.querySelector('[data-theme-toggle]');
   const themeMeta = document.getElementById('ajm-theme-color');
+  const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+  const copyShortcut = isMac ? '⌘C' : 'Ctrl+C';
+  const themeOrder = ['auto', 'light', 'dark'];
+  const themeLabels = {
+    auto: 'Auto (system)',
+    light: 'Light',
+    dark: 'Dark',
+  };
 
   function preferredTheme() {
     return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
@@ -15,53 +23,66 @@
     } catch (error) {
       // Ignore storage failures; fall back to the system preference.
     }
-    return preferredTheme();
+    return 'auto';
   }
 
-  function applyTheme(theme, persist) {
-    const next = theme === 'light' ? 'light' : 'dark';
+  function applyTheme(mode, persist) {
+    const nextMode = themeOrder.includes(mode) ? mode : 'auto';
+    const next = nextMode === 'auto' ? preferredTheme() : nextMode;
     root.dataset.theme = next;
+    root.dataset.themeMode = nextMode;
     if (themeMeta) themeMeta.setAttribute('content', next === 'light' ? '#E7EEE7' : '#0B1B17');
     if (themeToggle) {
-      const label = next === 'dark' ? 'Switch to light theme' : 'Switch to dark theme';
+      const nextModeName = themeOrder[(themeOrder.indexOf(nextMode) + 1) % themeOrder.length];
+      const label = `Theme: ${themeLabels[nextMode]} — switch to ${themeLabels[nextModeName]}`;
       themeToggle.setAttribute('aria-label', label);
       themeToggle.setAttribute('title', label);
+      const modeLabel = themeToggle.querySelector('[data-theme-label]');
+      if (modeLabel) modeLabel.textContent = nextMode === 'auto' ? 'Auto' : themeLabels[nextMode];
     }
     if (persist) {
       try {
-        localStorage.setItem(themeStorageKey, next);
+        if (nextMode === 'auto') localStorage.removeItem(themeStorageKey);
+        else localStorage.setItem(themeStorageKey, nextMode);
       } catch (error) {
         // Ignore storage failures; the in-page theme still changes.
       }
     }
   }
 
-  applyTheme(root.dataset.theme || storedTheme(), false);
+  applyTheme(root.dataset.themeMode || storedTheme(), false);
 
   if (themeToggle) {
     themeToggle.addEventListener('click', () => {
-      applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark', true);
+      const current = root.dataset.themeMode || storedTheme();
+      applyTheme(themeOrder[(themeOrder.indexOf(current) + 1) % themeOrder.length], true);
     });
   }
 
   window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-    let saved = '';
-    try {
-      saved = localStorage.getItem(themeStorageKey) || '';
-    } catch (error) {
-      saved = '';
-    }
-    if (saved !== 'light' && saved !== 'dark') applyTheme(preferredTheme(), false);
+    const mode = storedTheme();
+    root.dataset.themeMode = mode;
+    if (mode === 'auto') applyTheme('auto', false);
   });
+
+  // Starlight's ThemeSelect on docs pages also writes `data-theme` and the shared storage key.
+  // Keep this page's theme-mode state synchronized when it changes outside landing.js.
+  if ('MutationObserver' in window) {
+    new MutationObserver(() => {
+      const mode = storedTheme();
+      if (root.dataset.themeMode !== mode) {
+        root.dataset.themeMode = mode;
+        applyTheme(mode, false);
+    }
+    }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  }
 
   // In-page search modal backed by Pagefind (no redirect to /docs/).
   const searchTrigger = document.querySelector('[data-open-search]');
   const searchDialog = document.getElementById('ajm-landing-search');
   if (searchTrigger && searchDialog) {
     const shortcut = searchTrigger.querySelector('[data-search-kbd]');
-    if (shortcut && !/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)) {
-      shortcut.textContent = 'Ctrl K';
-    }
+    if (shortcut && !isMac) shortcut.textContent = 'Ctrl K';
 
     const searchInput = searchDialog.querySelector('[data-search-input]');
     const searchStatus = searchDialog.querySelector('[data-search-status]');
@@ -72,6 +93,7 @@
     let pagefindPromise = null;
     let searchSeq = 0;
     let debounceTimer = null;
+    let activeIndex = -1;
 
     const loadPagefind = () => {
       if (!pagefindPromise) {
@@ -83,6 +105,18 @@
           .catch(() => null);
       }
       return pagefindPromise;
+    };
+
+    const setActive = (index) => {
+      if (!searchResults) return;
+      const links = Array.from(searchResults.querySelectorAll('a'));
+      if (!links.length) return;
+      activeIndex = (index + links.length) % links.length;
+      links.forEach((link, i) => {
+        link.classList.toggle('is-active', i === activeIndex);
+        link.setAttribute('aria-selected', String(i === activeIndex));
+      });
+      links[activeIndex].scrollIntoView({ block: 'nearest' });
     };
 
     const openSearch = () => {
@@ -104,11 +138,20 @@
       } else {
         searchDialog.removeAttribute('open');
       }
+      if (searchInput) {
+        searchInput.setAttribute('aria-expanded', 'false');
+        searchInput.setAttribute('aria-activedescendant', '');
+      }
     };
 
     const runSearch = async (query) => {
       const seq = ++searchSeq;
       const trimmed = query.trim();
+      activeIndex = -1;
+      if (searchInput) {
+        searchInput.setAttribute('aria-activedescendant', '');
+        searchInput.setAttribute('aria-expanded', 'false');
+      }
       if (!searchResults || !searchStatus) return;
       if (!trimmed) {
         searchResults.innerHTML = '';
@@ -120,7 +163,7 @@
       if (seq !== searchSeq) return;
       if (!pf) {
         searchResults.innerHTML = '';
-        searchStatus.innerHTML = `Search index is built with <code>npm run build</code>. <a href="${docsUrl}">Browse docs</a>.`;
+        searchStatus.innerHTML = `Search is temporarily unavailable. <a href="${docsUrl}">Browse the docs</a>.`;
         return;
       }
       const response = await pf.search(trimmed);
@@ -129,14 +172,19 @@
       if (seq !== searchSeq) return;
       if (!items.length) {
         searchResults.innerHTML = '';
-        searchStatus.textContent = `No results for "${trimmed}".`;
+        const safeQuery = trimmed.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        searchStatus.innerHTML = `No results for "${safeQuery}" — try a key like <code>readOnlyMode</code> or <a href="${docsUrl}">browse all docs</a>.`;
         return;
       }
-      searchStatus.textContent = `${response.results.length} result${response.results.length === 1 ? '' : 's'}${response.results.length > 12 ? ' (showing top 12)' : ''}`;
+      searchStatus.textContent = `${response.results.length} result${response.results.length === 1 ? '' : 's'}${response.results.length > 12 ? ' (showing top 12)' : ''} · ↑↓ to choose, Enter to open`;
       searchResults.innerHTML = '';
       for (const item of items) {
         const li = document.createElement('li');
+        li.setAttribute('role', 'presentation');
         const link = document.createElement('a');
+        link.id = `ajm-search-result-${searchResults.children.length}`;
+        link.setAttribute('role', 'option');
+        link.setAttribute('aria-selected', 'false');
         link.href = item.url;
         const title = document.createElement('strong');
         title.textContent = (item.meta && item.meta.title) || item.url;
@@ -147,6 +195,7 @@
         li.appendChild(link);
         searchResults.appendChild(li);
       }
+      if (searchInput) searchInput.setAttribute('aria-expanded', 'true');
     };
 
     searchTrigger.addEventListener('click', openSearch);
@@ -154,23 +203,55 @@
     searchDialog.addEventListener('click', (event) => {
       if (event.target === searchDialog) closeSearch();
     });
+    // Native Esc dismissal closes the dialog without invoking closeSearch().
+    searchDialog.addEventListener('close', () => {
+      if (searchInput) {
+        searchInput.setAttribute('aria-expanded', 'false');
+        searchInput.setAttribute('aria-activedescendant', '');
+      }
+      if (searchTrigger) searchTrigger.setAttribute('aria-expanded', 'false');
+    });
     if (searchInput) {
       searchInput.addEventListener('input', () => {
         window.clearTimeout(debounceTimer);
         debounceTimer = window.setTimeout(() => runSearch(searchInput.value), 120);
+      });
+      searchInput.addEventListener('keydown', (event) => {
+        const links = Array.from(searchResults ? searchResults.querySelectorAll('a') : []);
+        if (!links.length) return;
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          setActive(activeIndex + 1);
+          if (searchInput) searchInput.setAttribute('aria-activedescendant', links[activeIndex].id);
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          setActive(activeIndex - 1);
+          if (searchInput) searchInput.setAttribute('aria-activedescendant', links[activeIndex].id);
+        } else if (event.key === 'Enter' && activeIndex >= 0) {
+          event.preventDefault();
+          links[activeIndex].click();
+        }
       });
     }
 
     document.addEventListener('keydown', (event) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        if (searchDialog.open) {
-          closeSearch();
-        } else {
-          openSearch();
-        }
+        if (searchDialog.open) closeSearch();
+        else openSearch();
       }
     });
+  }
+
+  // Keep anchor jumps below the sticky header at every viewport width.
+  const landingHeader = document.querySelector('.landing-top');
+  if (landingHeader) {
+    const syncHeaderHeight = () => {
+      root.style.setProperty('--landing-header-height', `${Math.ceil(landingHeader.getBoundingClientRect().height)}px`);
+    };
+    syncHeaderHeight();
+    if ('ResizeObserver' in window) new ResizeObserver(syncHeaderHeight).observe(landingHeader);
+    else window.addEventListener('resize', syncHeaderHeight);
   }
 
   // Landing mobile nav: show edge fades only when the link row actually overflows.
@@ -178,7 +259,7 @@
   if (nav) {
     const updateNavEdges = () => {
       const maxScroll = nav.scrollWidth - nav.clientWidth;
-      const overflowing = maxScroll > 1;
+      const overflowing = maxScroll > 1 && getComputedStyle(nav).overflowX !== 'visible';
       nav.classList.toggle('can-scroll-left', overflowing && nav.scrollLeft > 1);
       nav.classList.toggle('can-scroll-right', overflowing && nav.scrollLeft < maxScroll - 1);
     };
@@ -190,6 +271,7 @@
   // Copy quick-install / Maven snippets using the shared clipboard helper.
   const copyText = window.ajmCopyText;
   const announce = window.ajmAnnounce;
+  const copyFallback = window.ajmCopyFallback;
   if (typeof copyText === 'function') {
     document.querySelectorAll('[data-copy-text]').forEach((button) => {
       button.addEventListener('click', async () => {
@@ -208,11 +290,16 @@
             if (label) label.textContent = original;
           }, 1800);
         } catch (error) {
-          if (label) label.textContent = 'Copy failed';
-          if (typeof announce === 'function') announce('Copy failed');
+          const selected = typeof copyFallback === 'function' ? copyFallback(button) : false;
+          const recovery = selected ? `Select & press ${copyShortcut}` : 'Copy failed';
+          const message = selected
+            ? `Clipboard access was blocked. The command is selected — press ${copyShortcut} to copy.`
+            : 'Copy failed. Select the command manually to copy.';
+          if (label) label.textContent = recovery;
+          if (typeof announce === 'function') announce(message);
           window.setTimeout(() => {
             if (label) label.textContent = original;
-          }, 1800);
+          }, 4000);
         }
       });
     });

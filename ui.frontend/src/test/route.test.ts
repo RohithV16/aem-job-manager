@@ -15,7 +15,7 @@ import {
 import { defaultFilters, writeFilters, writeTab } from '../lib/urlState';
 
 /**
- * F3.1 (L6): the pure half of the route contract.
+ * The pure half of the route contract.
  *
  * A URL is a link to **one job** — `?job=<encoded id>` — and nothing else. Filters, the selected view
  * and the tab's contents are console state (storage + React state); only the job id and the tab

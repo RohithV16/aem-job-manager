@@ -1,7 +1,7 @@
 import type { Meta, ReadinessReport } from '../api/types';
 
 /**
- * F5.2: read the topology descriptor, never guess it.
+ * Read the topology descriptor, never guess it.
  *
  * The SPA used to offer "open OSGi console" and "CRX/DE" to every instance. On AEM as a Cloud
  * Service those links 403, and a link that fails is worse than no link: it teaches the operator
@@ -18,18 +18,42 @@ export function linkReason(meta: Meta | undefined, key: string): string | null {
 }
 
 /**
+ * The one URL validator for every topology destination. Rejects dangerous
+ * schemes (`javascript:`), protocol-relative and `/\` authority smuggling, backslashes and control
+ * characters, and any destination that does not resolve to this origin.
+ */
+export function safeToolHref(href: string | null | undefined): string | null {
+  if (!href) return null;
+  // Check control characters before trim: trim would otherwise strip a trailing newline
+  // and let an unsafe descriptor through.
+  if (/[\u0000-\u001f\u007f\\]/.test(href)) return null;
+  const trimmed = href.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
+  const origin = typeof window === 'undefined' ? null : window.location.origin;
+  try {
+    const parsed = new URL(trimmed, origin ?? 'http://localhost');
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (origin && parsed.origin !== origin) return null;
+    return parsed.pathname + parsed.search + parsed.hash;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The descriptor is the single source for a link's target, not just its visibility, so the SPA
- * never hardcodes a console path the server did not offer (L2). The fallback is for an older
- * server that returned `enabled` without `href`.
+ * Never hardcodes a console path the server did not offer. The fallback is for an older
+ * server that returned `enabled` without `href`, and unsafe descriptors never reach `href`.
  */
 export function linkHref(meta: Meta | undefined, key: string, fallback: string): string {
-  const href = meta?.topology?.links?.[key]?.href;
-  return href && href.length > 0 ? href : fallback;
+  const valid = safeToolHref(meta?.topology?.links?.[key]?.href);
+  return valid ?? safeToolHref(fallback) ?? '#';
 }
 
 /**
  * True when a failed probe is the reason no links are offered. Distinct from `isMutable` so the
- * About copy can say "could not be detected" instead of "managed outside the console" (L1).
+ * About copy can say "could not be detected" instead of "managed outside the console".
  */
 export function probeUnknown(meta: Meta | undefined): boolean {
   const topology = meta?.topology;
@@ -50,7 +74,7 @@ export function profileLabel(meta: Meta | undefined): string {
 }
 
 /**
- * F5.3: a banner is due while an environment placeholder is still literal. An unconfigured
+ * A banner is due while an environment placeholder is still literal. An unconfigured
  * environment is a hint, not an error, so it does not raise the banner.
  */
 export function environmentBanner(meta: Meta | undefined): string | null {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { copyText } from '../lib/clipboard';
 
-/** M8: a clipboard write must never throw when the Clipboard API is absent or refuses. */
+/** A clipboard write must never throw when the Clipboard API is absent or refuses. */
 describe('copyText', () => {
   it('uses the Clipboard API when the origin is secure enough to have it', async () => {
     let written = '';

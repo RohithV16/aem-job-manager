@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * F8.11: the outbound notification relay.
+ * The outbound notification relay.
  *
  * <p>Operator writes, background job failures and scheduled success digests are routed through
  * one outbound pipeline. The contract is intentionally one-way:</p>

@@ -17,7 +17,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** H4: the audit export file name is charset-limited, never a path, never a raw placeholder. */
+/** The audit export file name is charset-limited, never a path, never a raw placeholder. */
 class AuditRequestTest {
 
     @Test
@@ -79,7 +79,9 @@ class AuditRequestTest {
 
         verify(response).setHeader(org.mockito.ArgumentMatchers.eq("Content-Disposition"),
                 org.mockito.ArgumentMatchers.contains("aem-job-manager-audit-Prod_EU-"));
-        assertTrue(body.toString().contains(",Prod EU"), body.toString());
+        // legacy rows without a stamped environment are labelled explicitly, not
+        // relabelled with the current environment stamp.
+        assertTrue(body.toString().contains(",unconfigured-legacy,"), body.toString());
         assertFalse(body.toString().contains("$["), body.toString());
         verify(response).setContentType("text/csv");
         verify(response, org.mockito.Mockito.atLeastOnce()).setCharacterEncoding(anyString());
@@ -101,9 +103,10 @@ class AuditRequestTest {
 
         String[] lines = body.toString().split("\n");
         assertEquals("created,action,actor,role,jobId,topic,outcome,message,remoteIp,durationMs,"
-                + "environment,authenticatedAs,effectiveUser", lines[0]);
-        assertTrue(lines[1].endsWith(",Prod EU,admin,admin"), lines[1]);
-        assertTrue(lines[2].endsWith(",Prod EU,alice,content-author"), lines[2]);
+                + "environment,authenticatedAs,effectiveUser,requestId,userAgent", lines[0]);
+        assertTrue(lines[1].startsWith("1000,STOP,admin,admin,job-1"), lines[1]);
+        assertTrue(lines[1].contains(",unconfigured-legacy,admin,admin,,"), lines[1]);
+        assertTrue(lines[2].contains(",unconfigured-legacy,alice,content-author,,"), lines[2]);
     }
 
     @Test
@@ -119,5 +122,22 @@ class AuditRequestTest {
 
         String line = body.toString().split("\n")[1];
         assertTrue(line.contains(",'=alice,\"'\rcontent-author\""), line);
+    }
+
+    @Test
+    void legacyRowsCarryTheExplicitSentinelAndTrailingCorrelationColumns() throws Exception {
+        SlingHttpServletResponse response = mock(SlingHttpServletResponse.class);
+        StringWriter body = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(body));
+        JobDtos.AuditRecord legacy = new JobDtos.AuditRecord("r1", 1000L, "STOP", "admin", "admin",
+                "job-1", "com/acme/x", "OK", "stopped", "127.0.0.1", "junit/1.0", 5L,
+                Map.of("requestId", "server-uuid-1"), "admin", "admin");
+
+        AuditRequest.writeCsv(response, new JobDtos.AuditPage(List.of(legacy), 1, false), "Prod EU");
+
+        String line = body.toString().split("\n")[1];
+        assertTrue(line.contains(",unconfigured-legacy,admin,admin,server-uuid-1,junit/1.0"), line);
+        assertFalse(line.contains(",Prod EU,"), "today's stamp must not relabel a legacy row");
+        verify(response, org.mockito.Mockito.atLeastOnce()).getWriter();
     }
 }

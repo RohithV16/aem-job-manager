@@ -28,6 +28,7 @@ public interface ActionRequestStore {
     /** {@code COMPLETED} carries a replayable response; {@code IN_PROGRESS} is a concurrent claim. */
     String STATUS_IN_PROGRESS = "IN_PROGRESS";
     String STATUS_COMPLETED = "COMPLETED";
+
     /**
      * Applied, but the result could not be stored. The claim is kept — with its per-job markers —
      * so a retry of the same id skips the jobs that already ran instead of executing the batch a
@@ -57,7 +58,7 @@ public interface ActionRequestStore {
     /**
      * The ids of this request that were already applied by an earlier, interrupted attempt.
      *
-     * <p>Empty for a fresh claim. This is the recovery path for C1: a stale claim is re-claimed in
+     * <p>Empty for a fresh claim. This is the recovery path for a stale claim is re-claimed in
      * place, keeping its markers, and the caller must not execute those ids again.</p>
      */
     Set<String> applied(String requestId);

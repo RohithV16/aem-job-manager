@@ -167,7 +167,12 @@ public class DiagnosticsModel {
             body.put("queryHints", queryHints(settings));
             body.put("checks", List.copyOf(checks));
             response.setStatus(200);
-            data = body;
+            // readiness detail/fix, sink exceptions, audit.writeHealth.lastError
+            // and retention.scheduleError come from external or configured strings. Redact every
+            // emitted string recursively so the advertised redaction rule is actually honoured.
+            @SuppressWarnings("unchecked")
+            Map<String, Object> redacted = (Map<String, Object>) redactDeep(body);
+            data = redacted;
         } catch (ApiException exception) {
             fail(exception.status(), exception.code(), exception.getMessage());
         } catch (Exception exception) {
@@ -766,6 +771,35 @@ public class DiagnosticsModel {
     /** The same redactor job detail uses; diagnostics must not be a softer read path. */
     private static String redact(String value) {
         return JobMapper.redactText(value);
+    }
+
+        /** Recursively applies {@link #redact(String)} to every string in health, sinks and status blocks. */
+    static Object redactDeep(Object value) {
+        if (value instanceof String text) {
+            return redact(text);
+        }
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                copy.put(String.valueOf(entry.getKey()), redactDeep(entry.getValue()));
+            }
+            return copy;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>(list.size());
+            for (Object item : list) {
+                copy.add(redactDeep(item));
+            }
+            return copy;
+        }
+        if (value instanceof Set<?> set) {
+            Set<Object> copy = new java.util.LinkedHashSet<>();
+            for (Object item : set) {
+                copy.add(redactDeep(item));
+            }
+            return copy;
+        }
+        return value;
     }
 
     private void fail(int status, String code, String message) {

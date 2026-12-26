@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { gotoConsole, openTab, requireJob, requireLiveInstance, scanA11y, test } from './support';
 
 /**
- * F8.5: axe on the three tabs and the detail page against a live instance. The hermetic copy in
+ * Axe on the three tabs and the detail page against a live instance. The hermetic copy in
  * `mock/axe.spec.ts` is what CI gates on; this one proves the same markup inside the AEM shell.
  */
 

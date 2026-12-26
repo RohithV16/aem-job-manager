@@ -3,7 +3,7 @@ import type { SharedView } from '../api/types';
 import { sameFilters } from './route';
 
 /**
- * Triage views (F3.2, Gap #2).
+ * Triage views.
  *
  * A *view* is a named filter preset. Three are built in and always available; the team's shared
  * views live in the repository (`/conf/aem-job-manager/views`). The selected view id and filters
@@ -75,7 +75,7 @@ export function normalizeViewName(value: string): string {
 }
 
 /**
- * A name that cannot be confused with a built-in or another saved view (L3). Two buttons reading
+ * A name that cannot be confused with a built-in or another saved view. Two buttons reading
  * "Needs triage" in the bar — and two identical entries in the palette — are indistinguishable to
  * an operator, so a collision gets the smallest free numeric suffix.
  */

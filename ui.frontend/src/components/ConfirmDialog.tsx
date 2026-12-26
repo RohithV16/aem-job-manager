@@ -76,7 +76,7 @@ function characterHint(count: number, minimum: number): string {
   return `Required — ${missing} more character${missing === 1 ? '' : 's'} (minimum ${minimum}).`;
 }
 
-/** F14: one compact line so the operator can see which of the same-label rows is about to move. */
+/** One compact line so the operator can see which of the same-label rows is about to move. */
 function SubjectIdentity({ subject }: { subject: Job }) {
   return (
     <p className="ajm-modal__identity ajm-mono" data-subject={subject.id}>
@@ -90,7 +90,7 @@ function SubjectIdentity({ subject }: { subject: Job }) {
 }
 
 /**
- * F15/F25: the dry run reads as the verb ("1 job will be retried") and announces itself politely,
+ * The dry run reads as the verb ("1 job will be retried") and announces itself politely,
  * so someone still typing the reason hears the plan and the reason for every skipped row.
  *
  * Motion: `ajm-plan--arrive` is a mount hook, not a state. The block only exists once the server
@@ -128,7 +128,7 @@ function DryRunPlan({ plan }: { plan: ActionPlan }) {
   );
 }
 
-/** F13: the field states the rule it enforces, counts down to it, and stays invalid until it does. */
+/** The field states the rule it enforces, counts down to it, and stays invalid until it does. */
 function ReasonField({
   reason,
   minimum,
@@ -185,7 +185,7 @@ export function ConfirmDialog({
   open: boolean;
   title: string;
   /**
-   * F14: the one job this dialog is about. When present the heading carries its id — three fixture
+   * The one job this dialog is about. When present the heading carries its id — three fixture
    * rows can share a topic label, and the label alone cannot tell the operator which one commits.
    * Batches keep the caller's count-based `title`.
    */
@@ -196,9 +196,9 @@ export function ConfirmDialog({
   reason: string;
   onReason: (value: string) => void;
   requireReason: boolean;
-  /** The server's `minReasonLength`; the submit button mirrors it instead of hardcoding 3 (M9). */
+  /** The server's `minReasonLength`; the submit button mirrors it instead of hardcoding 3. */
   minReasonLength?: number;
-  /** F1.5 dry-run: what the batch would do, evaluated by the server's one matrix. */
+  /** Dry-run: what the batch would do, evaluated by the server's one matrix. */
   plan?: ActionPlan | null;
   planLoading?: boolean;
   busy?: boolean;
@@ -285,7 +285,8 @@ export function ConfirmDialog({
    * cannot drift from the disabled semantics. The CSS plays a one-shot scale + colour settle the
    * instant this flips, which is the moment the dry run becomes a live change.
    */
-  const blocked = Boolean(busy) || reasonTooShort;
+  // a dry-run that proved zero jobs may be acted on must not invite a submit.
+  const blocked = Boolean(busy) || reasonTooShort || Boolean(plan && plan.allowed === 0);
   // The field hint is the single validation message; the disabled submit points at it (and at any
   // server refusal) instead of repeating a second sentence about the same rule.
   const describedBy = [

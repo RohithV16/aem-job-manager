@@ -594,6 +594,21 @@ describe('Audit: the trail itself', () => {
     expect(screen.getByRole('option', { name: 'Intent recorded' })).toBeInTheDocument();
   });
 
+ it('paginates large audit responses to bound rendered rows', async () => {
+    const records = Array.from({ length: 60 }, (_, index) => ({
+      id: `audit-${index}`, created: Date.now() - index * 60_000, action: 'STOP', actor: 'admin',
+      role: 'admin', topic: 'com/acme/import', outcome: 'OK', message: `row ${index}`, durationMs: 1,
+    }));
+    vi.mocked(fetchAudit).mockResolvedValue({ records: records as never, total: 60, truncated: false });
+    renderAudit();
+    await screen.findByText(/1–50 of 60 records/);
+    expect(screen.getAllByRole('row')).toHaveLength(51); // header + 50 rows
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('row 59')).toBeInTheDocument();
+    expect(screen.queryByText('row 0')).toBeNull();
+    expect(screen.getAllByRole('row')).toHaveLength(11);
+  });
+
   it('prints dashes for the fields a read did not record, and says the page is truncated', async () => {
     renderAudit();
     const table = screen.getByRole('table');
@@ -655,7 +670,7 @@ describe('Audit: the trail itself', () => {
   });
 });
 
-describe('Audit: actionable rows and presets (#3a)', () => {
+describe('Audit: actionable rows and presets', () => {
   const iso = (date: Date) => date.toISOString().slice(0, 10);
   const latest = () => vi.mocked(fetchAudit).mock.calls.at(-1)?.[0] as Record<string, unknown>;
 

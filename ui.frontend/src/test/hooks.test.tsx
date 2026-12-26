@@ -59,9 +59,10 @@ const job = (id: string, over: Partial<Job> = {}): Job => ({
 });
 
 function page(options: {
-  ids?: string[]; token?: string; expired?: boolean; available?: number;
+  ids?: string[]; token?: string; expired?: boolean; available?: number; generatedAt?: string;
 } = {}): ListResponse {
   const ids = options.ids ?? ['job-1'];
+  const generatedAt = options.generatedAt ?? '2026-12-11T09:00:00Z';
   return {
     jobs: ids.map((id) => job(id)),
     summary: summary({ total: options.available ?? ids.length, failed: ids.length }),
@@ -75,7 +76,7 @@ function page(options: {
       nextCursorToken: options.token,
       cursorExpired: options.expired ?? false,
       truncated: false,
-      generatedAt: '2026-12-11T09:00:00Z',
+      generatedAt,
     },
     warnings: [],
     partial: false,
@@ -84,7 +85,7 @@ function page(options: {
       role: 'admin', canView: true, canStop: true, canRetry: true, canRemove: true,
       canRequeue: true, canViewAudit: true, readOnlyMode: false, writable: true,
     },
-    generatedAt: '2026-12-11T09:00:00Z',
+    generatedAt,
   };
 }
 
@@ -179,7 +180,7 @@ describe('useJobs — the page chain', () => {
     const { result } = renderHook(() => useJobs({ scope: 'custom' }, 0), { wrapper });
     await waitFor(() => expect(result.current.loaded).toBe(1));
 
-    // The scroll sentinel and the "load more" button, both in one tick (H1).
+    // The scroll sentinel and the "load more" button, both in one tick.
     act(() => {
       result.current.fetchNextPage();
       result.current.fetchNextPage();
@@ -245,7 +246,7 @@ describe('useJobs — the page chain', () => {
     await waitFor(() => expect(result.current.cursorReset).not.toBeNull());
 
     expect(result.current.cursorReset?.from).toBe('page');
-    // The refused page is gone: the list matches the banner instead of half-applying it (M9).
+    // The refused page is gone: the list matches the banner instead of half-applying it.
     expect(result.current.pages).toHaveLength(1);
     expect(result.current.loaded).toBe(1);
   });
@@ -279,6 +280,25 @@ describe('useJobs — the page chain', () => {
 
     act(() => result.current.markSeen());
     await waitFor(() => expect(result.current.newSinceStart).toBe(0));
+  });
+
+ it('seeds "new since you started" from the server generatedAt instead of the client clock', async () => {
+    const serverNow = Date.now() + 120_000;
+    const generatedAt = new Date(serverNow).toISOString();
+    const beforeServerStart = new Date(serverNow - 90_000).toISOString();
+    jobsMock.mockResolvedValueOnce(page({ ids: ['job-1'], generatedAt }));
+    const { result } = renderHook(() => useJobs({ scope: 'custom' }, 0), { wrapper });
+    await waitFor(() => expect(result.current.loaded).toBe(1));
+
+    jobsMock.mockResolvedValue({
+      ...page({ ids: ['job-1', 'job-2'], generatedAt }),
+      jobs: [job('job-1'), job('job-2', { created: beforeServerStart })],
+    });
+    act(() => result.current.refetch());
+    await waitFor(() => expect(result.current.loaded).toBe(2));
+    // a job created before the server timestamp must not be "new" just because
+  // the browser clock lags.
+    expect(result.current.newSinceStart).toBe(0);
   });
 
   it('surfaces a failed list request as an error instead of an empty table', async () => {
@@ -490,7 +510,7 @@ describe('mutations invalidate what they changed', () => {
     expect(planAction).toHaveBeenCalledWith('STOP', ['job-1']);
   });
 
-  it('invalidates the jobs and audit after a trigger (#13)', async () => {
+ it('invalidates the jobs and audit after a trigger', async () => {
     vi.mocked(triggerJob).mockResolvedValue({
       jobId: 'new-job', topic: 'com/acme/a', replayed: false, message: 'Triggered.',
     });
@@ -507,7 +527,7 @@ describe('mutations invalidate what they changed', () => {
   });
 });
 
-describe('useJob polling and pinned-job live state (#10)', () => {
+describe('useJob polling and pinned-job live state', () => {
   it('polls a non-terminal job on a cadence scaled by auto-refresh, and stops once terminal', async () => {
     vi.useFakeTimers();
     const active = job('job-1', { state: 'ACTIVE', terminal: false });
@@ -581,6 +601,18 @@ describe('useJob polling and pinned-job live state (#10)', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(vi.mocked(fetchJob).mock.calls.length).toBe(before);
     await act(async () => { await vi.advanceTimersByTimeAsync(20_500); });
+    expect(vi.mocked(fetchJob).mock.calls.length).toBeGreaterThan(before);
+  });
+
+ it('keeps the minimum pinned-job cadence at 20 s to bound scan rate', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchJob).mockResolvedValue(job('pin-1', { state: 'ACTIVE', terminal: false }));
+    renderHook(() => usePinnedJobs([{ id: 'pin-1', topicLabel: 'One', state: 'ACTIVE' }], 5), { wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    const before = vi.mocked(fetchJob).mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(19_000); });
+    expect(vi.mocked(fetchJob).mock.calls.length).toBe(before);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(vi.mocked(fetchJob).mock.calls.length).toBeGreaterThan(before);
   });
 

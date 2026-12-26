@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 
 import javax.jcr.RepositoryException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -60,6 +61,87 @@ public class RoleResolver {
             return Role.NONE;
         }
         return roleOf(resolver, resolver.getUserID());
+    }
+
+    /**
+     * Attestation overload: uses one already-open read resolver instead of opening a service
+     * resolver per principal. {@code serviceFallback} is the shared read resolver (may be null).
+     */
+    public Role roleOf(ResourceResolver resolver, ResourceResolver serviceFallback, String userId) {
+        return roleOf(resolver, serviceFallback, userId, null);
+    }
+
+    /**
+     * Shared-resolver role lookup with an optional per-export ancestor cache. Unlike the
+     * single-request path, an attestation walks up to 10,000 principals and must not repeat group
+     * ancestor reads per user; using the same BFS as {@link #groupPaths} lets both share one cache.
+     */
+    public Role roleOf(ResourceResolver resolver, ResourceResolver serviceFallback, String userId,
+            Map<String, List<String>> ancestorCache) {
+        if (serviceFallback == null) {
+            return roleOf(resolver, userId);
+        }
+        if (resolver == null || userId == null || userId.isBlank() || ANONYMOUS.equals(userId)) {
+            return Role.NONE;
+        }
+        if ("admin".equals(userId)) {
+            return Role.ADMIN;
+        }
+        // Never let a restricted caller resolver poison the serviceFallback ancestor cache.
+        Map<String, List<String>> serviceCache = ancestorCache == null ? new HashMap<>() : ancestorCache;
+        Map<String, List<String>> callerCache = serviceFallback == resolver ? serviceCache : new HashMap<>();
+        Role direct = highestRole(membershipPaths(resolver, userId, callerCache));
+        if (serviceFallback == resolver || direct == Role.ADMIN) {
+            return direct;
+        }
+        Role viaService = highestRole(membershipPaths(serviceFallback, userId, serviceCache));
+        return viaService.atLeast(direct) ? viaService : direct;
+    }
+
+    /**
+     * Single membership traversal per principal for bulk exports: computes both the role
+     * and the grant paths from one shared resolver and one ancestor cache.
+     */
+    public record PrincipalView(Role role, List<MembershipPath> paths) {
+    }
+
+    public PrincipalView describePrincipal(ResourceResolver resolver, ResourceResolver serviceFallback,
+            String userId, Map<String, List<String>> ancestorCache) {
+        if (serviceFallback == null) {
+            return new PrincipalView(roleOf(resolver, userId), groupPaths(resolver, userId));
+        }
+        if (resolver == null || userId == null || userId.isBlank() || ANONYMOUS.equals(userId)) {
+            return new PrincipalView(Role.NONE, List.of());
+        }
+        if ("admin".equals(userId)) {
+            Map<String, List<String>> serviceCache = ancestorCache == null ? new HashMap<>() : ancestorCache;
+            Map<String, List<String>> callerCache = serviceFallback == resolver ? serviceCache : new HashMap<>();
+            List<MembershipPath> paths = mergePaths(
+                    membershipPaths(resolver, userId, callerCache),
+                    membershipPaths(serviceFallback, userId, serviceCache));
+            return new PrincipalView(Role.ADMIN, paths);
+        }
+        Map<String, List<String>> serviceCache = ancestorCache == null ? new HashMap<>() : ancestorCache;
+        Map<String, List<String>> callerCache = serviceFallback == resolver ? serviceCache : new HashMap<>();
+        List<MembershipPath> paths = mergePaths(
+                membershipPaths(resolver, userId, callerCache),
+                membershipPaths(serviceFallback, userId, serviceCache));
+        return new PrincipalView(highestRole(paths), paths);
+    }
+
+    private static Role highestRole(List<MembershipPath> paths) {
+        Role highest = Role.NONE;
+        for (MembershipPath path : paths) {
+            if ("admin".equals(path.role())) {
+                return Role.ADMIN;
+            }
+            Role candidate = "operator".equals(path.role()) ? Role.OPERATOR
+                    : "viewer".equals(path.role()) ? Role.VIEWER : Role.NONE;
+            if (candidate.atLeast(highest)) {
+                highest = candidate;
+            }
+        }
+        return highest;
     }
 
     /** The role a specific user would resolve to, read through {@code resolver}. */
@@ -287,6 +369,22 @@ public class RoleResolver {
      * every intermediate group is named. An empty map means no configured group is reachable - the
      * explainer then says {@code none} rather than inventing a reason.</p>
      */
+
+    /**
+     * Attestation overload: resolves paths from a shared resolver with a per-export cache of group
+     * ancestor paths, so 10k principals do not repeat group traversals or service logins.
+     */
+    public List<MembershipPath> groupPaths(ResourceResolver resolver, ResourceResolver serviceFallback,
+            String userId, Map<String, List<String>> ancestorCache) {
+        if (serviceFallback == null) {
+            return groupPaths(resolver, userId);
+        }
+        Map<String, List<String>> serviceCache = ancestorCache == null ? new HashMap<>() : ancestorCache;
+        Map<String, List<String>> callerCache = serviceFallback == resolver ? serviceCache : new HashMap<>();
+        return mergePaths(membershipPaths(resolver, userId, callerCache),
+                membershipPaths(serviceFallback, userId, serviceCache));
+    }
+
     public List<MembershipPath> groupPaths(ResourceResolver resolver, String userId) {
         List<MembershipPath> paths = membershipPaths(resolver, userId);
         if (resolver == null || userId == null || userId.isBlank()) {
@@ -344,6 +442,11 @@ public class RoleResolver {
     }
 
     private List<MembershipPath> membershipPaths(ResourceResolver resolver, String userId) {
+        return membershipPaths(resolver, userId, new HashMap<>());
+    }
+
+    private List<MembershipPath> membershipPaths(ResourceResolver resolver, String userId,
+            Map<String, List<String>> ancestorCache) {
         List<MembershipPath> paths = new ArrayList<>();
         if (resolver == null || userId == null || userId.isBlank()) {
             return paths;
@@ -366,7 +469,7 @@ public class RoleResolver {
                 }
             }
             for (String groupId : configuredGroups()) {
-                List<String> path = pathTo(userManager, direct, groupId);
+                List<String> path = pathTo(userManager, direct, groupId, ancestorCache);
                 if (!path.isEmpty()) {
                     paths.add(new MembershipPath(groupId, roleForGroup(groupId), path));
                 }
@@ -386,13 +489,14 @@ public class RoleResolver {
         }
     }
 
-    private List<String> pathTo(UserManager userManager, List<String> direct, String target) {
+    private List<String> pathTo(UserManager userManager, List<String> direct, String target,
+            Map<String, List<String>> ancestorCache) {
         for (String groupId : direct) {
             if (groupId != null && groupId.equals(target)) {
                 return List.of(groupId);
             }
         }
-        // BFS over parent groups, keeping the visited set so a cycle cannot hang the walk.
+        // BFS over cached parent groups, keeping the visited set so a cycle cannot hang the walk.
         java.util.ArrayDeque<List<String>> queue = new java.util.ArrayDeque<>();
         Set<String> seen = new HashSet<>();
         for (String groupId : direct) {
@@ -400,50 +504,50 @@ public class RoleResolver {
                 queue.add(List.of(groupId));
             }
         }
-        return searchParents(userManager, queue, seen, target);
-    }
-
-    private static List<String> searchParents(UserManager userManager,
-            java.util.ArrayDeque<List<String>> queue, Set<String> seen, String target) {
         while (!queue.isEmpty()) {
             List<String> path = queue.removeFirst();
             String current = path.get(path.size() - 1);
-            List<String> found = expandParents(userManager, path, current, target, queue, seen);
-            if (!found.isEmpty()) {
-                return found;
+            for (String parent : directParents(userManager, current, ancestorCache)) {
+                if (parent.equals(target)) {
+                    List<String> next = new ArrayList<>(path);
+                    next.add(parent);
+                    return List.copyOf(next);
+                }
+                if (seen.add(parent)) {
+                    List<String> next = new ArrayList<>(path);
+                    next.add(parent);
+                    queue.add(next);
+                }
             }
         }
         return List.of();
     }
 
-    private static List<String> expandParents(UserManager userManager, List<String> path,
-            String current, String target, java.util.ArrayDeque<List<String>> queue,
-            Set<String> seen) {
+            /** Direct parent group ids for one group, cached per export to avoid repeated UserManager reads. */
+    private static List<String> directParents(UserManager userManager, String groupId,
+            Map<String, List<String>> cache) {
+        List<String> cached = cache.get(groupId);
+        if (cached != null) {
+            return cached;
+        }
+        List<String> parents = new ArrayList<>();
         try {
-            Authorizable authorizable = userManager.getAuthorizable(current);
-            if (!(authorizable instanceof Group group)) {
-                return List.of();
+            Authorizable authorizable = userManager.getAuthorizable(groupId);
+            if (authorizable instanceof Group group) {
+                Iterator<Group> iterator = group.memberOf();
+                while (iterator.hasNext()) {
+                    Group parent = iterator.next();
+                    if (parent != null && parent.getID() != null) {
+                        parents.add(parent.getID());
             }
-            Iterator<Group> parents = group.memberOf();
-            while (parents.hasNext()) {
-                Group parentGroup = parents.next();
-                String parent = parentGroup == null ? null : parentGroup.getID();
-                if (parent == null) {
-                    continue;
-                }
-                List<String> next = new ArrayList<>(path);
-                next.add(parent);
-                if (parent.equals(target)) {
-                    return List.copyOf(next);
-                }
-                if (seen.add(parent)) {
-                    queue.add(next);
                 }
             }
         } catch (RepositoryException exception) {
-            LOG.debug("Unable to read parents of {}", current, exception);
+            LOG.debug("Unable to read parents of {}", groupId, exception);
         }
-        return List.of();
+        List<String> immutable = List.copyOf(parents);
+        cache.put(groupId, immutable);
+        return immutable;
     }
 
     private Set<String> configuredGroups() {

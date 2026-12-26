@@ -14,7 +14,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F2.1/F2.2: re-running a succeeded job needs its own switch, and a suspended queue blocks
+ * Re-running a succeeded job needs its own switch, and a suspended queue blocks
  * requeue.
  */
 class JobActionPolicyPhase2Test {

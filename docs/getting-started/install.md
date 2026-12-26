@@ -20,8 +20,9 @@ flowchart LR
 
 ## Requirements
 
-- AEM as a Cloud Service, or AEM SDK 2026.3+ for local development (the build compiles against
-  `2026.3.25194.20260330T181734Z-260300`; newer SDKs resolve the bundle upward).
+- AEM as a Cloud Service, or AEM SDK 2026.10+ runtime for local development (the build compiles
+  against `aem-sdk-api` `2026.3.25194.20260330T181734Z-260300` so Import-Package floors resolve
+  upward on newer instances).
 - Dispatcher configuration is pipeline code on AEMaaCS; you add the deny fragment there (below).
 
 > **Author-only console.** AEM Job Manager is not a publish-tier or CDN-facing tool. Install it on

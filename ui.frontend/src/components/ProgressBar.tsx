@@ -2,7 +2,7 @@ import type { JobState } from '../api/types';
 import { stateLabel } from '../lib/format';
 
 /**
- * Progress, exposed as a real `progressbar` (F3.7) and made truthful (F4.5).
+ * Progress, exposed as a real `progressbar` and made truthful.
  *
  * The rule the bar obeys: **it only shows a number it actually has.**
  *

@@ -8,12 +8,16 @@ const canonical = Astro.site ? new URL(target, Astro.site).href : target;
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta http-equiv="refresh" content={`0; url=${target}`} />
     <link rel="canonical" href={canonical} />
     <meta name="robots" content="noindex" />
     <title>Changelog · AEM Job Manager</title>
   </head>
   <body>
-    <p>Redirecting to the <a href={target}>changelog</a>…</p>
+    <main>
+      <h1>Changelog</h1>
+      <p>The changelog now lives in the developer docs. <a href={target}>Go to the changelog</a>.</p>
+    </main>
   </body>
 </html>

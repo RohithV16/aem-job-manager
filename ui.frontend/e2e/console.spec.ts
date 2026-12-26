@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { API_PATH, apiGet, apiPostJson, CONSOLE_PATH, gotoConsole, openTab, requireJob, requireLiveInstance, test } from './support';
 
 /**
- * F8.4: the console's core flows, against the installed package.
+ * The console's core flows, against the installed package.
  * A broken clientlib path fails the first assertion (no React root).
  *
  * Nothing here skips: a live spec that silently skipped on a missing instance or an empty queue

@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * C1: the Parked payload's write verdict must be the same pair of checks the redrive POST applies.
+ * the Parked payload's write verdict must be the same pair of checks the redrive POST applies.
  *
  * <p>Read-only mode is ON by default on a fresh install, so an administrator must see no Redrive
  * affordance until a break-glass elevation makes the console writable.</p>

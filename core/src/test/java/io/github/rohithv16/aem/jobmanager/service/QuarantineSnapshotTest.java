@@ -20,7 +20,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * F2.5: a snapshot is bounded before it is written, and truncation is recorded rather than hidden.
+ * A snapshot is bounded before it is written, and truncation is recorded rather than hidden.
  */
 class QuarantineSnapshotTest {
 

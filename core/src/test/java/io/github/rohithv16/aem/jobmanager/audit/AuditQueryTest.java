@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** P6-18: the Request column is filterable server-side, not only by eye. */
+/** The Request column is filterable server-side, not only by eye. */
 class AuditQueryTest {
 
     @Test

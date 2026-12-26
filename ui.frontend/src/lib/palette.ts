@@ -1,7 +1,7 @@
 import type { Job } from '../api/types';
 
 /**
- * Command palette ranking (F3.6).
+ * Command palette ranking.
  *
  * A plain scored matcher over strings the console already holds. Deliberately
  * no `eval`, no generated regex and no dynamic import: CSP forbids the first two

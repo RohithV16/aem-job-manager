@@ -36,4 +36,4 @@ SITE_BASE=/aem-job-manager/ SITE_URL=https://rohithv16.github.io npm run build
 - `/docs/` hub, guides, API pages, changelog and changelog archive
 - `/raw/docs/<route>.md` for Copy page / View as Markdown
 - `/llms.txt` and `/llms-full.txt`
-- `/docs-assets/` for the `.svg` diagrams, screenshots and `ajm_filters.any`
+- `/docs-assets/` for the `.webp` diagrams, screenshots, console media and `ajm_filters.any` (`icon.svg` is copied to `src/assets/icon.svg` and `public/favicon.svg`; `banner@2x.png` becomes `public/og-banner.png`)

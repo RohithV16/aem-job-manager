@@ -128,7 +128,7 @@ export function ElevationDialog({
     return null;
   }
 
-  // M6: never render an empty window list. A shipped maxElevationMinutes below 15 used to leave
+  // Never render an empty window list. A shipped maxElevationMinutes below 15 used to leave
   // zero options while the dialog silently sent the stale 30.
   const offered = [5, 15, 30, 60, 120].filter((value) => value <= maxMinutes);
   const windows = offered.length ? offered : [Math.max(5, maxMinutes)];
