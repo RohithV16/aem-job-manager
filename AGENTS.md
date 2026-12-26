@@ -35,7 +35,6 @@ When handling a feature, bug fix, or other code change:
 
 1. Implement the change first and verify it (e.g., build and run existing tests).
 2. Always Deploy to aem and check the code changes waether it is working or not either if it is an API or visual change, use the browser skills to check it.
-2. Do **not** add or update test cases / documentation / changelog until the change is ready to raise a PR (or the user explicitly asks to update tests for the PR).
 
 ## Raising a PR
 When the change is ready to raise a PR (or the user asks to raise a PR / invokes `/raise-pr`), follow

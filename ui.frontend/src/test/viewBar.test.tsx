@@ -62,7 +62,7 @@ describe('the view bar merges built-in and shared views', () => {
     const team = screen.getByRole('button', { name: 'Commerce failures' });
     expect(team).toHaveAttribute('data-view-kind', 'shared');
     expect(team).toHaveAttribute('title', 'Shared view · saved by alice');
-    expect(screen.getByText('shared')).toBeInTheDocument();
+    expect(screen.getByText('Shared')).toBeInTheDocument();
   });
 
   it('applies the filters a shared view was saved with, not just its name', () => {

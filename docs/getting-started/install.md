@@ -62,11 +62,18 @@ a same-version snapshot.
 
 GitHub Releases and Maven Central are published independently, so Maven Central can lag GitHub
 Releases by one or more releases. Check
-[Maven Central](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all) for
-the published version before pinning a newer GitHub Release version in your POM.
+[Maven Central](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all) or
+the direct [repo1.maven.org directory](https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager.all/)
+for the published version before pinning a newer GitHub Release version in your POM (the third-party
+`mvnrepository.com` mirror can lag Maven Central by up to 24 hours).
 
 The package creates four service users and the `/var/aem-job-manager` and `/conf/aem-job-manager`
 stores. It creates **no groups**.
+
+<figure class="ajm-shot">
+  <img src="../website-assets/console/console-aem-tools.webp" alt="AEM global navigation open on Tools with General selected and the Job Manager tile highlighted, described as Monitor, operate and audit Sling jobs." width="1920" height="1320" loading="lazy" decoding="async" />
+  <figcaption><b>Open it from AEM Tools.</b> Choose <b>Tools → General → Job Manager</b>; the highlighted tile opens <code>/apps/aem-job-manager/content/dashboard.html</code> inside AEM's author shell.</figcaption>
+</figure>
 
 ### Embed in your AEM project
 
@@ -153,9 +160,12 @@ how to make your own job details richer with `JobExecutor` progress and `PhaseLo
 
 ### Readiness walkthrough
 
-<video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-audit-about-admin-poster.webp" aria-label="Audit, About and Admin demo: open the Audit trail table, hover Export CSV and a job link, then the About page with healthy PASS readiness and console health cards, then the Admin page with instance, access, notifications and saved views cards">
-     <source src="../website-assets/console/console-audit-about-admin.mp4" type="video/mp4" />
-   </video>
+<figure class="ajm-demo">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-about-diagnostics-poster.webp" aria-label="About readiness and diagnostics demo: open the About page, show readiness, console health and queue wait SLO cards, then run the redacted administrator-only diagnostics report and copy its JSON">
+    <source src="../website-assets/console/console-about-diagnostics.mp4" type="video/mp4" />
+  </video>
+  <figcaption><b>Readiness and diagnostics walkthrough.</b> About shows readiness, console health and queue wait SLO; run the administrator-only redacted diagnostics report and copy its JSON for support.</figcaption>
+</figure>
 
 ## If the table is empty
 

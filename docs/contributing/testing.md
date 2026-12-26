@@ -176,7 +176,7 @@ Standalone `src/lib/*` modules have matching tests in `src/test/` (`route.test.t
 suites such as `modalHooks.test.tsx`, `aboutAudit.test.tsx` and `libBranches.test.ts`. `query.ts` and
 `storage.ts` are exercised indirectly through `consoleState.test.ts`, `urlState.test.ts` and
 `views.test.ts`. Component suites
-also pin the console UI contracts: the read-only KPI strip versus the single Status chip row,
+also pin the console UI contracts: the single Status chip row with its facet counts,
 ConfirmDialog live announcements and single validation hint, persistent error toasts with
 controls outside live regions, the command-palette Tab trap, filter label structure, audit
 human-label/tone mapping, ErrorBoundary focus/landmark semantics, and polling cadence scaled by

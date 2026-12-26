@@ -3,10 +3,28 @@
 # ![AEM Job Manager mark](docs/website-assets/brand/icon.svg) AEM Job Manager
 
 [![Release](https://img.shields.io/github/v/release/RohithV16/aem-job-manager)](https://github.com/RohithV16/aem-job-manager/releases)
-[![Maven Central](https://img.shields.io/maven-central/v/io.github.rohithv16/aem-job-manager.all)](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.rohithv16/aem-job-manager.all?label=maven%20central%20(all))](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all)
+[![Core API](https://img.shields.io/maven-central/v/io.github.rohithv16/aem-job-manager.core?label=maven%20central%20(core))](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.core)
+[![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://rohithv16.github.io/aem-job-manager/)
+[![Changelog](https://img.shields.io/badge/changelog-latest-lightgrey)](https://rohithv16.github.io/aem-job-manager/docs/changelog/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=alert_status)](https://sonarcloud.io/project/overview?id=RohithV16_aem-job-manager)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=coverage)](https://sonarcloud.io/project/overview?id=RohithV16_aem-job-manager)
+[![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=security_rating)](https://sonarcloud.io/project/overview?id=RohithV16_aem-job-manager)
+[![Bugs](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=bugs)](https://sonarcloud.io/project/overview?id=RohithV16_aem-job-manager)
+[![Code Smells](https://sonarcloud.io/api/project_badges/measure?project=RohithV16_aem-job-manager&metric=code_smells)](https://sonarcloud.io/project/overview?id=RohithV16_aem-job-manager)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/RohithV16/aem-job-manager/badge)](https://scorecard.dev/viewer/?uri=github.com/RohithV16/aem-job-manager)
+[![E2E Mock](https://github.com/RohithV16/aem-job-manager/actions/workflows/e2e-mock.yml/badge.svg)](https://github.com/RohithV16/aem-job-manager/actions/workflows/e2e-mock.yml)
+[![Site Deploy](https://github.com/RohithV16/aem-job-manager/actions/workflows/site.yml/badge.svg)](https://github.com/RohithV16/aem-job-manager/actions/workflows/site.yml)
+
 [![Java](https://img.shields.io/badge/Java-21-ED8B00)](pom.xml)
 [![AEM as a Cloud Service](https://img.shields.io/badge/AEM-as%20a%20Cloud%20Service-red)](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Downloads](https://img.shields.io/github/downloads/RohithV16/aem-job-manager/total)](https://github.com/RohithV16/aem-job-manager/releases)
+[![Last Commit](https://img.shields.io/github/last-commit/RohithV16/aem-job-manager)](https://github.com/RohithV16/aem-job-manager/commits/main)
+[![Stars](https://img.shields.io/github/stars/RohithV16/aem-job-manager?style=social)](https://github.com/RohithV16/aem-job-manager/stargazers)
+[![Security Policy](https://img.shields.io/badge/security-policy-green)](SECURITY.md)
+[![Contributing](https://img.shields.io/badge/contributing-welcome-brightgreen)](CONTRIBUTING.md)
 
 AEM Job Manager is an operations console for Apache Sling jobs on AEM as a Cloud Service. It runs
 on the author tier and helps support teams see what is running or stuck, act on jobs, and know who
@@ -164,9 +182,16 @@ config pipeline. Every key and default is documented in
 The installable artifact is `aem-job-manager.all` (core bundle, UI and author configuration).
 GitHub Releases carry the `all` zip, core jar and `SHA256SUMS`; Maven Central carries the parent
 POM, `core` and `all`. The two channels are independent, so Maven Central can lag GitHub Releases;
-check the [Releases page](https://github.com/RohithV16/aem-job-manager/releases) and
-[Maven Central](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all) for
-the current versions.
+check the [Releases page](https://github.com/RohithV16/aem-job-manager/releases),
+[Maven Central (`all`)](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.all),
+the [Maven Central namespace](https://central.sonatype.com/namespace/io.github.rohithv16) (parent
+POM, `core`, and `all`), or the direct
+[repo1.maven.org directory](https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager.all/)
+for the current versions. Code quality is tracked on
+[SonarCloud](https://sonarcloud.io/project/overview?id=RohithV16_aem-job-manager), supply-chain
+security on [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/RohithV16/aem-job-manager),
+and rendered documentation is published on
+[GitHub Pages](https://rohithv16.github.io/aem-job-manager/).
 
 ## License
 

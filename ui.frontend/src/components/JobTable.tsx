@@ -414,9 +414,18 @@ function renderSlingCell(context: Readonly<CellRenderContext>): ReactNode {
 
 function renderTopicCell(context: Readonly<CellRenderContext>): ReactNode {
   const { job, index } = context;
+  // Break long topic paths at their `/` separators instead of mid-word when the column narrows.
+  const trailingBreak = job.topic.split('/');
   return (
     <div {...cellProps('topic', index)} aria-label={`Topic: ${job.topic}`}>
-      <span className="ajm-mono" title={job.topic}>{job.topic}</span>
+      <span className="ajm-mono" title={job.topic}>
+        {trailingBreak.map((part, partIndex) => (
+          <Fragment key={`${part}-${partIndex}`}>
+            {part}
+            {partIndex < trailingBreak.length - 1 ? <>{'/'}<wbr /></> : null}
+          </Fragment>
+        ))}
+      </span>
     </div>
   );
 }

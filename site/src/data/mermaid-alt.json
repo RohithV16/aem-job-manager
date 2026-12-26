@@ -11,6 +11,12 @@
       "description": "Flowchart showing ui.frontend publishing its clientlib into ui.apps, while core, ui.apps and ui.config are embedded in the installable all content package; the dispatcher deny fragment is copied into customer pipeline code and is not packaged."
     }
   ],
+  "architecture/phase-log-format": [
+    {
+      "title": "PhaseLog from JobExecutor to phase cards",
+      "description": "Flowchart showing a JobExecutor calling initProgress and incrementProgressCount for the progress bar and step count, writing PhaseLog.line entries into progressLog, parsing them through PhaseLog.parse and JobMapper.phases into phase cards with derived statuses, and filling Result through context.result().message."
+    }
+  ],
   "getting-started/install": [
     {
       "title": "Install and first-run checklist",

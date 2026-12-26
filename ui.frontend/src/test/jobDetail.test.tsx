@@ -156,6 +156,49 @@ describe('the job header', () => {
     expect(onOpenJob).toHaveBeenCalledWith('2026/12/09/job-import-root');
   });
 
+  it('shows the assigned instance only when it differs from the instance that created the job', () => {
+    const { rerender } = renderDetail({
+      job: job({ createdInstance: 'author-1', targetInstance: 'author-2' }),
+    });
+    let instances = document.querySelector('[data-instances]') as HTMLElement;
+    expect(instances).toHaveTextContent('Created on author-1');
+    expect(instances).toHaveTextContent('Assigned to author-2');
+
+    rerender(
+      <JobDetailPage
+        jobId="2026/12/11/job-import-1"
+        job={job({ createdInstance: 'author-1', targetInstance: 'author-1' })}
+        loading={false}
+        capabilities={capabilities}
+        onBack={vi.fn()}
+        onOpenJob={vi.fn()}
+        onAction={vi.fn()}
+        onRefresh={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+    instances = document.querySelector('[data-instances]') as HTMLElement;
+    expect(instances).toHaveTextContent('Created on author-1');
+    expect(instances).not.toHaveTextContent('Assigned to');
+    expect(instances).not.toHaveTextContent('Not assigned');
+
+    rerender(
+      <JobDetailPage
+        jobId="2026/12/11/job-import-1"
+        job={job({ createdInstance: 'author-1', targetInstance: undefined })}
+        loading={false}
+        capabilities={capabilities}
+        onBack={vi.fn()}
+        onOpenJob={vi.fn()}
+        onAction={vi.fn()}
+        onRefresh={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+    instances = document.querySelector('[data-instances]') as HTMLElement;
+    expect(instances).toHaveTextContent('Not assigned to a target instance');
+  });
+
   it('copies the job id and confirms it', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
@@ -582,6 +625,26 @@ describe('the actions the server allows', () => {
     const unpin = screen.getByRole('button', { name: 'Unpin Payments Import' });
     fireEvent.click(unpin);
     expect(onTogglePin).toHaveBeenCalledTimes(2);
+  });
+
+  it('deduplicates phase messages across every PhaseLog separator', () => {
+    renderDetail({
+      job: job({
+        phases: [
+          { number: 1, message: 'Phase 1: Payload received', detail: 'Payload received', status: 'COMPLETED' },
+          { number: 2, message: 'Phase 2 - Schema validation', detail: 'Schema validation', status: 'PENDING' },
+          { number: 3, message: 'Phase 3 \u2013 Records applied', detail: 'Records applied', status: 'PENDING' },
+          { number: 4, message: 'Phase 4 \u2014 Replication', detail: 'Replication', status: 'FAILED' },
+          { number: 5, message: 'Phase 5 Whitespace', detail: 'Whitespace', status: 'PENDING' },
+          { number: 6, message: 'Phase 6: Different detail', detail: 'Records applied', status: 'COMPLETED' },
+        ],
+      }),
+    });
+    const messages = Array.from(document.querySelectorAll('.ajm-phase-card__message'))
+      .map((node) => node.textContent);
+    expect(messages).toEqual(['Phase 6: Different detail']);
+    expect(screen.getByText('Schema validation')).toBeInTheDocument();
+    expect(screen.getByText('Replication')).toBeInTheDocument();
   });
 
   it('names an unnamed phase by its step number', () => {

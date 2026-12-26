@@ -56,7 +56,7 @@ function listResponse(over: Partial<ListResponse> = {}): ListResponse {
   return {
     jobs,
     summary,
-    // The status strip is fed the pre-filter facet counts; without them it is hidden.
+    // The Status chips are fed the pre-filter facet counts; without them they show no numbers.
     stateCounts: summary,
     topicGroups: {},
     topics: [{ topic: 'com/acme/payments/import', label: 'Payments Import' }],
@@ -354,14 +354,13 @@ describe('the mounted console', () => {
   it('renders the counts, the filters and no triage lane', async () => {
     renderShell();
     await screen.findByRole('grid', { name: 'Jobs' });
-    expect(await screen.findByRole('region', { name: 'Job summary' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
     // The lane was removed with the redesign: the table is the console.
     expect(screen.queryByRole('region', { name: 'Triage' })).toBeNull();
     expect(screen.queryByText(/24-hour trends/)).toBeNull();
-    // The strip is the server's own facet counts, not the rows on screen: two rows read FAILED and
-    // The window's facet says 1. (The Total cell is gone — the list heading owns the count,.)
-    expect(screen.getByTitle('Failed: 1 in this window')).toBeInTheDocument();
+    // The chip carries the server's own facet count, not the rows on screen: two rows read FAILED
+    // and the window's facet says 1. (The list heading owns the total.)
+    expect(screen.getByRole('button', { name: /^Failed\b/ })).toHaveAccessibleName('Failed 1, in this window');
   });
 
   it('does not offer the audit tab to a role that cannot read the trail', async () => {

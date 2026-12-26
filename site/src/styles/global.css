@@ -1472,6 +1472,24 @@ html[data-theme-mode='auto'] .landing-theme .theme-icon--auto {
   color: #c3d2c7;
 }
 
+.footer-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  max-width: 320px;
+}
+
+.footer-badges a {
+  display: inline-flex;
+  line-height: 0;
+}
+
+.footer-badges img {
+  height: 20px;
+  width: auto;
+}
+
 .footer-col {
   min-width: 0;
 }

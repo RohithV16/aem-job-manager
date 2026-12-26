@@ -104,4 +104,5 @@ credentials in CI as secrets — never in the POM. The full setup is in
 ## Brand assets
 
 `docs/website-assets/` holds the canonical product icon, banner, dashboard and console screenshots
-([docs/website-assets/brand/README.md](../website-assets/brand/README.md) documents the brand pack).
+and videos ([brand README](../website-assets/brand/README.md) and
+[console media README](../website-assets/console/README.md) document the packs).

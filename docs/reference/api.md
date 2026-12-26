@@ -366,7 +366,7 @@ silently incomplete.
 
 ### `state` is a bucket, `slingState` is the truth
 
-`state` is the normalized bucket the summary, KPIs and the original filters use. `FAILED` covers
+`state` is the normalized bucket the summary, status counts and the original filters use. `FAILED` covers
 every terminal failure Sling reports — `ERROR`, `GIVEN_UP` and `DROPPED` — so a consumer exception,
 an exhausted retry budget and a queue drop are indistinguishable in `state` alone.
 
@@ -515,8 +515,8 @@ same redacted DTO; no CSV export includes a job-properties column. See
 ## `GET …/api/stats.model.json`
 
 Returns `overall` counters, `topics`, a small `health` block, `capabilities` and `generatedAt`.
-Available to external callers; the console itself does not call this endpoint for its KPI band,
-which uses the list response's pre-filter `stateCounts` facet block instead.
+Available to external callers; the console itself does not call this endpoint for its status chips,
+which use the list response's pre-filter `stateCounts` facet block instead.
 
 For an unrestricted caller (no topic-scope rules configured, or an administrator), `overall` is
 `JobManager`'s instance-wide statistics — it carries `{"scope": "instance", …, "note": "…"}` because

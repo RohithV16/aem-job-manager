@@ -60,9 +60,23 @@ async function nextFrame() {
 }
 
 describe('opening and closing', () => {
-  it('renders nothing while it is closed', () => {
+  it('renders nothing while it is closed and does not steal focus on mount', () => {
+    const trigger = document.createElement('button');
+    trigger.textContent = 'Search';
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const main = document.createElement('main');
+    main.id = 'ajm-main';
+    main.tabIndex = -1;
+    document.body.appendChild(main);
+
     renderPalette({ open: false });
+
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger).toHaveFocus();
+    expect(main).not.toHaveFocus();
+    trigger.remove();
+    main.remove();
   });
 
   it('portals to <body> even when the console shell is absent', () => {
@@ -129,6 +143,26 @@ describe('opening and closing', () => {
     trigger.remove();
   });
 
+  it('focuses the main region when opened from an unfocused page and closed with Escape', () => {
+    const main = document.createElement('main');
+    main.id = 'ajm-main';
+    main.tabIndex = -1;
+    document.body.appendChild(main);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    const { rerender } = render(<></>);
+    rerender(
+      <CommandPalette open commands={commands} jobs={jobs} onOpenJob={() => undefined} onClose={() => undefined} />,
+    );
+    fireEvent.keyDown(input(), { key: 'Escape' });
+    rerender(
+      <CommandPalette open={false} commands={commands} jobs={jobs} onOpenJob={() => undefined} onClose={() => undefined} />,
+    );
+    expect(main).toHaveFocus();
+    main.remove();
+  });
+
  it('focuses the main region when returnFocus is no longer connected', () => {
     const trigger = document.createElement('button');
     document.body.appendChild(trigger);
@@ -168,6 +202,30 @@ describe('opening and closing', () => {
     );
     await nextFrame();
     await nextFrame();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(main).toHaveFocus();
+    main.remove();
+  });
+
+  it('clears the fallback focus timer after the destination has settled', async () => {
+    const main = document.createElement('main');
+    main.id = 'ajm-main';
+    main.tabIndex = -1;
+    document.body.appendChild(main);
+    const run = vi.fn();
+    const navCommands = [
+      { id: 'tab:audit', label: 'Go to audit', group: 'Navigate', kind: 'command' as const, run },
+    ];
+    const { rerender } = render(
+      <CommandPalette open commands={navCommands} jobs={[]} onOpenJob={() => undefined} onClose={() => undefined} />,
+    );
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    rerender(
+      <CommandPalette open={false} commands={navCommands} jobs={[]} onOpenJob={() => undefined} onClose={() => undefined} />,
+    );
+    await nextFrame();
+    await nextFrame();
+    await new Promise((resolve) => setTimeout(resolve, 120));
     expect(run).toHaveBeenCalledTimes(1);
     expect(main).toHaveFocus();
     main.remove();

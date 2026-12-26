@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -57,7 +57,6 @@ import {
 } from '../lib/columns';
 import { TableSkeleton } from './TableSkeleton';
 import { diffJobStates, shouldAnnounce, summarizeChanges } from '../lib/announce';
-import { KpiStrip } from './KpiStrip';
 import { FiltersBar } from './Filters';
 import { JobTable } from './JobTable';
 import { JobDetailPage } from './JobDetailPage';
@@ -182,11 +181,23 @@ function JobsHeading({ loaded, matching, filters, topics }: Readonly<{
   filters: Filters;
   topics: Topic[];
 }>) {
-  const scope = loaded ? headingClauses(filters, topics).join(' · ') : '';
+  const scope = loaded ? headingClauses(filters, topics) : [];
   return (
     <h2 data-list-heading="">
       {loaded ? countLabel(matching, filters.states) : 'Jobs'}
-      {scope ? <> <span className="ajm-list-head__count">· {scope}</span></> : null}
+      {scope.length ? (
+        <>
+          {' '}
+          <span className="ajm-list-head__count">
+            {scope.map((clause, index) => (
+              <Fragment key={clause}>
+                {index > 0 ? ' ' : null}
+                <span>{clause}</span>
+              </Fragment>
+            ))}
+          </span>
+        </>
+      ) : null}
     </h2>
   );
 }
@@ -476,7 +487,7 @@ function ParkedFailures({
       <div className="ajm-page-heading">
         <div>
           <h2>Parked failures</h2>
-          <p>Failures captured before the history entry was removed. Opening one is audited.</p>
+          <p>Failures captured before the history entry was removed.</p>
           {(data?.filteredOut ?? 0) > 0 ? (
             <p className="ajm-hint" data-parked-filtered-out={data?.filteredOut}>
               {data?.filteredOut} captured failure
@@ -528,12 +539,15 @@ function ParkedFailures({
               <div key={record.id} className="ajm-table__row ajm-table__row--static" role="row">
                 <div role="cell" className="ajm-table__topic">
                   <strong>{record.topicLabel || record.topic}</strong>
-                  <span className="ajm-mono" title={record.id}>{shortId(record.jobId)} · {record.fingerprint}</span>
+                  <span className="ajm-parked__meta" title={record.id}>
+                    <span className="ajm-mono">{shortId(record.jobId)}</span>{' '}
+                    <span className="ajm-mono ajm-muted">{record.fingerprint}</span>
+                  </span>
                 </div>
                 <div role="cell" title={record.capturedAt ?? ''}>{formatDate(record.capturedAt)}</div>
                 <div role="cell" title={record.resultMessage ?? ''} className="ajm-muted">
                   {(record.resultMessage ?? '—').slice(0, 80)}
-                  {record.propertiesOmitted ? ' · payload truncated' : ''}
+                  {record.propertiesOmitted ? ' (payload truncated)' : ''}
                 </div>
                 <div role="cell" className="ajm-table__actions">{redriveContent}</div>
               </div>
@@ -820,14 +834,13 @@ export const JobsPage = memo(function JobsPage({
   const data = feed.data;
   const summary = data?.summary ?? emptySummary;
   /**
-   * The strip is a facet count over this window counted *before* the state filter, and that
-   * is the only thing it may be fed.
+   * The Status chips carry a facet count over this window counted *before* the state filter, and
+   * that is the only thing they may be fed.
    *
-   * It used to fall back to the filtered `summary`, so a Failed filter rendered Total 3 / Active 0 /
-   * Queued 0 / Succeeded 0 — the strip announced an idle queue exactly while someone was triaging
-   * it. When the payload cannot supply the pre-filter counts (for a grouped
-   * response, which sends an empty one) the strip is not rendered at all: a strip of zeros is a
-   * claim, and a wrong one.
+   * It used to fall back to the filtered `summary`, so a Failed filter rendered Active 0 /
+   * Queued 0 / Succeeded 0 — the chips announced an idle queue exactly while someone was triaging
+   * it. When the payload cannot supply the pre-filter counts (for a grouped response, which sends
+   * an empty one) the chips still filter but show no number: a zero count would be a wrong claim.
    */
   const facetCounts = data?.stateCounts;
   // The flattened pages — every row loaded so far, not just the page on screen.
@@ -1038,8 +1051,8 @@ export const JobsPage = memo(function JobsPage({
   // preset on arrival — that pre-selected `state=FAILED&range=7d&view=needs-triage` in the address
   // bar and hid everything else before the operator had asked for anything.
 
-  // The state filter has one home — the chip row in Filters. The strip is context, so this
-  // page keeps no toggle of its own (it used to pass one to the KPI cells).
+  // The status filter has one home — the chip row in Filters — so this page keeps no separate
+  // state controls of its own.
 
   /** The row that opened the job gets focus back when the list returns. */
   const [restoreJobId, setRestoreJobId] = useState<string | null>(null);
@@ -1329,7 +1342,7 @@ export const JobsPage = memo(function JobsPage({
   return (
     <>
       <main className="ajm-main" id="ajm-main" tabIndex={-1}>
-        {/* The list's own heading is a count ("12 jobs · the last 24 hours"), which is not a page
+        {/* The list's own heading is a count ("12 jobs  the last 24 hours"), which is not a page
             title: without this the Jobs view had no h1 at all while every other view had one. */}
         <h1 className="ajm-sr-only">Jobs</h1>
 
@@ -1345,11 +1358,6 @@ export const JobsPage = memo(function JobsPage({
         />
 
         {segment === 'now' ? (<>
-        {/* Fed only the pre-filter facet counts; absent counts hide the strip instead of
-            mirroring the filtered summary. A zero-count window stays mounted so the strip's height
-            does not collapse under an empty search and jump every control below it. */}
-        {facetCounts ? <KpiStrip summary={facetCounts} /> : null}
-
         <div className="ajm-workspace">
           <div className="ajm-workspace__main">
             <FiltersBar
@@ -1357,6 +1365,7 @@ export const JobsPage = memo(function JobsPage({
               onChange={onFilters}
               topics={data?.topics ?? meta.topics}
               capabilities={capabilities}
+              counts={facetCounts}
             />
 
             {/* The heading is derived from the filters that produced the rows, and the list

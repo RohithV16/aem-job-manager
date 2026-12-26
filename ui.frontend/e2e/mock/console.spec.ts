@@ -5,7 +5,8 @@ import { openMockConsole, openTab, test } from '../support';
  * Hermetic console specs: the Vite dev server with `?mock=1`, so `src/api/mock.ts` answers every
  * call and the suite needs no AEM instance. This is the project CI runs (`npm run e2e:mock`).
  *
- * Fixtures (12 jobs across ACTIVE/QUEUED/FAILED/SUCCEEDED/STOPPED, one audit trail,
+ * Fixtures (12 custom jobs in the default Application scope across
+ * ACTIVE/QUEUED/FAILED/SUCCEEDED/STOPPED plus 2 platform jobs, one audit trail,
  * writable admin) come from `src/api/mock.ts`; the numbers below are that fixture's facts.
  */
 const MOCK_JOBS = 12;
@@ -62,7 +63,7 @@ test.describe('mock search and filters', () => {
 
   test('the status chip filters to the failed bucket', async ({ page }) => {
     await openMockConsole(page);
-    await page.locator('.ajm-chipset').getByRole('button', { name: 'Failed', exact: true }).click();
+    await page.locator('.ajm-chipset').getByRole('button', { name: /^Failed\b/ }).click();
     await expect(page.locator('h2[data-list-heading]')).toContainText('3 failed jobs');
     await expect(page.locator('#ajm-jobs-table [role="row"][data-state="FAILED"]').first()).toBeVisible();
   });
@@ -123,7 +124,7 @@ test.describe('mock write flows', () => {
   test('stopping a queued job from its row confirms and reports the applied count', async ({ page }) => {
     await openMockConsole(page);
     // The row's own STOP icon is the only write affordance: there is no bulk selection.
-    await page.locator('.ajm-chipset').getByRole('button', { name: 'Queued', exact: true }).click();
+    await page.locator('.ajm-chipset').getByRole('button', { name: /^Queued\b/ }).click();
     const row = page.locator('#ajm-jobs-table [role="row"][data-job-id][data-state="QUEUED"]').first();
     await expect(row).toBeVisible();
     await row.locator('[data-action="STOP"]').click();

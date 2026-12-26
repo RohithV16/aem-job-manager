@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Check, ChevronDown, Filter, FilterX, Search, X } from 'lucide-react';
-import type { Capabilities, StateFilter, Topic } from '../api/types';
+import type { Capabilities, JobState, StateFilter, Summary, Topic } from '../api/types';
 import { defaultFilters, filtersToQuery, type Filters, type Range } from '../lib/urlState';
 import { JOB_STATES } from '../api/client';
 import { stateLabel } from '../lib/format';
@@ -11,16 +11,27 @@ import { closeOpenDisclosures } from '../lib/useDismissDetails';
 /** Raw Sling states under the FAILED bucket; sent as `state=GIVEN_UP` / `state=DROPPED`. */
 const RAW_STATES = ['GIVEN_UP', 'DROPPED'] as const;
 
+const STATE_COUNT_KEY: Record<JobState, keyof Summary> = {
+  ACTIVE: 'active',
+  QUEUED: 'queued',
+  SUCCEEDED: 'succeeded',
+  FAILED: 'failed',
+  STOPPED: 'stopped',
+};
+
 export function FiltersBar({
   filters,
   onChange,
   topics,
   capabilities,
+  counts,
 }: Readonly<{
   filters: Filters;
   onChange: (filters: Filters) => void;
   topics: Topic[];
   capabilities: Capabilities;
+  /** Pre-filter facet counts for the current window; rendered on each status chip. */
+  counts?: Summary;
 }>) {
   const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
 
@@ -169,9 +180,8 @@ export function FiltersBar({
       </div>
 
       <div className="ajm-filters__row ajm-filters__row--chips">
-        {/* This row is the console's only state control (the KPI strip reports, it no longer
-            filters), so it names itself, names its clear, and explains its raw sub-states in
-            visible text instead of a `title` only a mouse can reach. */}
+        {/* This row is the console's only state control: its chips both filter and carry the
+            window's facet counts, so the same state list is never rendered twice. */}
         <div className="ajm-status-filter">
           <fieldset className="ajm-chipset" aria-labelledby="ajm-status-legend">
             {/* One visible legend for the whole row: an aria-only group name left the chips reading
@@ -194,10 +204,19 @@ export function FiltersBar({
                 type="button"
                 className={`ajm-chip ${filters.states.includes(state) ? 'ajm-chip--active' : ''}`}
                 aria-pressed={filters.states.includes(state)}
+                aria-label={counts
+                  ? `${stateLabel(state)} ${counts[STATE_COUNT_KEY[state]]}, in this window`
+                  : stateLabel(state)}
+                title={counts ? `${stateLabel(state)}: ${counts[STATE_COUNT_KEY[state]]} in this window` : undefined}
                 onClick={() => toggleState(state)}
               >
                 <span className={`ajm-dot ajm-dot--${state.toLowerCase()}`} aria-hidden="true" />
                 {stateLabel(state)}
+                {counts ? (
+                  <> <span className="ajm-chip__count" aria-hidden="true">
+                    {counts[STATE_COUNT_KEY[state]]}
+                  </span></>
+                ) : null}
               </button>
             ))}
             {/* Given up and Dropped are not two more peers of Active/Queued: they narrow FAILED by
@@ -221,9 +240,8 @@ export function FiltersBar({
           </fieldset>
         </div>
         <div className="ajm-filters__meta">
-          {/* The matching total is printed by the KPI strip and the table footer; repeating it here
-              made three different "133"s on one screen. Only the state-filter count, which neither
-              of those shows, stays. */}
+          {/* The matching total is printed by the list heading and table footer; repeating it
+              here made three different totals on one screen. */}
           {stateFilterCount > 0 ? (
             <span>
               {stateFilterCount} state filter{stateFilterCount === 1 ? '' : 's'} applied

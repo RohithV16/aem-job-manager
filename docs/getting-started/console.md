@@ -19,23 +19,23 @@ to the reference page that owns the full contract.
 ## Tour
 
 <figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-tour-poster.webp" data-ajm-demo aria-label="Chaptered console tour: find and filter jobs, inspect and share a job, enable writes and preferences, trigger a job, retrigger with the same params, stop and requeue safely, Parked failures and redrive, and Audit, About and Admin">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-tour-poster.webp" data-ajm-demo aria-label="Chaptered console tour: open Job Manager from AEM Tools General, find and filter jobs, inspect and share a job, enable writes and preferences, trigger a job, retrigger with the same params, stop and requeue safely, Parked failures and redrive, and Audit, About and Admin">
     <source src="../website-assets/console/console-tour.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Chaptered console tour (2:51).</b> Eight focused chapters — find and filter jobs, inspect and share a job, enable writes and preferences, trigger a job, retrigger with the same params, stop and requeue safely, Parked failures and redrive, and Audit, About and Admin. Each chapter also plays separately in its section below. The player is muted and respects <code>prefers-reduced-motion</code>; use the controls to pause, seek or replay.</figcaption>
+  <figcaption><b>Chaptered console tour (2:15).</b> Opens with the <b>00</b> prelude launching <b>Job Manager</b> from AEM <b>Tools → General</b>, then eight focused chapters — find and filter jobs, inspect and share a job, enable writes and preferences, trigger a job, retrigger with the same params, stop and requeue safely, Parked failures and redrive, and Audit, About and Admin. The prelude was captured on a local AEM SDK author instance (Portfolio Demo Job); the chapters use the illustrative demo fixtures (Payments Import, Catalog Sync, Vendor Ingest). Each chapter also plays separately in its section below. The player is muted and respects <code>prefers-reduced-motion</code>; use the controls to pause, seek or replay.</figcaption>
 </figure>
 
 <div class="ajm-shot-grid">
   <figure class="ajm-shot">
-    <img src="../website-assets/console/console-jobs.webp" alt="AEM Job Manager Jobs view with the state count strip, scope, topic, search, window and sort filters, status chips, Export CSV, Columns and density, and a job table." width="1440" height="900" loading="lazy" decoding="async" />
-    <figcaption><b>Jobs.</b> State counts, filters, search, Export CSV and table layout controls.</figcaption>
+    <img src="../website-assets/console/console-jobs.webp" alt="AEM Job Manager Jobs view with counts on the Status filter chips, Scope and Topics filters, Search, Window, Sort, Export CSV, Columns and density, and the job table." width="1440" height="900" loading="lazy" decoding="async" />
+    <figcaption><b>Jobs.</b> Window counts live on the Status chips beside filters, search, Export CSV and table layout controls.</figcaption>
   </figure>
   <figure class="ajm-shot">
-    <img src="../website-assets/console/console-job-popup.webp" alt="Failed Payments Import job open in the job popup, showing Retry, Requeue and Remove actions, phases cards, progress and metadata." width="1440" height="900" loading="lazy" decoding="async" />
+    <img src="../website-assets/console/console-job-popup.webp" alt="Failed Payments Import job open in the job popup, showing Retry, Requeue and Remove actions, phase cards, progress and metadata." width="1440" height="900" loading="lazy" decoding="async" />
     <figcaption><b>Job popup.</b> A failed job opens over the list with the server-approved actions and phases.</figcaption>
   </figure>
   <figure class="ajm-shot">
-    <img src="../website-assets/console/console-trigger.webp" alt="Trigger job page with the Payments Import topic selected, one typed parameter and a trigger reason." width="1440" height="900" loading="lazy" decoding="async" />
+    <img src="../website-assets/console/console-trigger.webp" alt="Trigger job page with a catalog topic selected, one typed parameter row and a trigger reason." width="1440" height="900" loading="lazy" decoding="async" />
     <figcaption><b>Trigger job.</b> Pick a catalog topic, add typed parameters and submit with a reason.</figcaption>
   </figure>
   <figure class="ajm-shot">
@@ -67,6 +67,12 @@ behavior; dialog focus returns to the control that opened it.
 
 ## Navigation and the shell
 
+<figure class="ajm-demo">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-aem-navigation-poster.webp" aria-label="AEM Tools navigation demo: open the AEM global navigation on Tools with General selected, scroll to the highlighted Job Manager tile, select it, and open the Job Manager console inside AEM's author shell">
+    <source src="../website-assets/console/console-aem-navigation.mp4" type="video/mp4" />
+  </video>
+  <figcaption><b>Launching from AEM.</b> Open the AEM global navigation, choose <b>Tools → General</b>, scroll to the highlighted <b>Job Manager</b> tile, and select it. The tile opens <code>/apps/aem-job-manager/content/dashboard.html</code> inside AEM's author shell. This prelude uses a local AEM SDK author instance; the chapters below use the illustrative demo fixtures.</figcaption>
+</figure>
 
 - **Views (left rail):** **Jobs**, **Trigger job** pinned directly under it, and **Parked** for
   administrators. **System** holds **About** for every console role, plus **Audit** and **Admin**
@@ -101,35 +107,52 @@ behavior; dialog focus returns to the control that opened it.
   a job is open; if clipboard access is unavailable, the link appears in a selectable shell banner
   below the topbar, with a toast pointing to it.
 
+<figure class="ajm-shot">
+  <img src="../website-assets/console/console-readonly.webp" alt="Jobs view for a read-only Viewer: the role chip reads Viewer, write actions and the Audit and Admin tabs are absent, and the header and filter bar say writes are off (read-only mode)." width="1440" height="900" loading="lazy" decoding="async" />
+  <figcaption><b>Read-only viewer.</b> Role and write mode gate the controls: a Viewer sees jobs, filters and details, with no write actions and no Audit or Admin tab.</figcaption>
+</figure>
+
+<figure class="ajm-shot ajm-shot--phone">
+  <img src="../website-assets/console/console-jobs-mobile.webp" alt="Jobs view at a 390 pixel phone width: the collapsed sidebar toggle, stacked filters, Status chips with counts and job cards." width="390" height="844" loading="lazy" decoding="async" />
+  <figcaption><b>Phone layout.</b> At phone widths the rail starts collapsed to icons, filters wrap and job rows become cards; expanding the rail opens it as a drawer.</figcaption>
+</figure>
+
 ## Enabling writes, preferences, and shared views
 
 <figure class="ajm-demo">
   <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-writes-preferences-poster.webp" aria-label="Enable writes and preferences demo: request time-boxed write access with a reason and ticket, show the amber writes-on status and its Disable control, switch to dark theme, UTC time zone and 10-second auto-refresh, and apply the shared Commerce failures view">
     <source src="../website-assets/console/console-writes-preferences.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Enabling writes, preferences and shared views (25s).</b> Request time-boxed write access with a reason, ticket and window, confirm the amber status and its <b>Disable</b> control, switch theme, time zone and auto-refresh, then apply the shared <b>Commerce failures</b> view.</figcaption>
+  <figcaption><b>Enabling writes, preferences and shared views.</b> Request time-boxed write access with a reason, ticket and window, confirm the amber status and its <b>Disable</b> control, switch theme, time zone and auto-refresh, then apply the shared <b>Commerce failures</b> view.</figcaption>
+</figure>
+
+<figure class="ajm-demo">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-saved-views-poster.webp" aria-label="Saved views demo: apply the shared Commerce failures view, open Admin Saved views, save Payments failures, rename it to Payments failures triage, then delete it with confirmation">
+    <source src="../website-assets/console/console-saved-views.mp4" type="video/mp4" />
+  </video>
+  <figcaption><b>Managing shared views.</b> Apply the shared <b>Commerce failures</b> view, create <b>Payments failures</b> in Admin, rename it, then delete it through the team-wide confirmation.</figcaption>
 </figure>
 
 ## Jobs view
 
 <figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-jobs-filters-poster.webp" aria-label="Jobs dashboard demo: switch Scope between Platform jobs for built-in OOTB jobs and Application jobs for custom topics, multi-select Active and Succeeded status chips, match the Failed preset, type payments in Search to narrow to one failed job, reset filters, toggle Compact and Comfortable density in Columns and density, and peek at Export CSV">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-jobs-filters-poster.webp" aria-label="Jobs dashboard demo: start on Application jobs, switch Scope to Platform jobs for built-in OOTB jobs and back to Application jobs, multi-select Active and Succeeded status chips, clear the status filter, select the Failed status chip so the topbar shows Today's failures, search payments, reset filters, add Retries and switch to Compact density in Columns and density, and point at Export CSV">
     <source src="../website-assets/console/console-jobs-filters.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Filtering the queue (24s).</b> Switch Scope from <b>Platform jobs</b> (built-in OOTB platform topics) to <b>Application jobs</b> (custom bundle topics) and back, multi-select <b>Active</b> and <b>Succeeded</b> status chips, then narrow with the <b>Failed</b> preset and Search <code>payments</code> before resetting; finish with <b>Compact</b> / <b>Comfortable</b> density in <b>Columns &amp; density</b> and an <b>Export CSV</b> peek.</figcaption>
+  <figcaption><b>Filtering the queue.</b> Start on <b>Application jobs</b> (custom bundle topics), switch Scope to <b>Platform jobs</b> (built-in OOTB platform topics) and back, multi-select <b>Active</b> and <b>Succeeded</b> status chips, then clear the status filter and choose <b>Failed</b> (the topbar matches the built-in <b>Today's failures</b> view), search <code>payments</code> and reset; finish with <b>Retries</b>, <b>Compact</b> density and an <b>Export CSV</b> peek.</figcaption>
 </figure>
 
-- **State strip:** the five counts (Active, Queued, Succeeded, Failed, Stopped) are read-only facet
-  counts for the current window before the status filter. The strip stays mounted with zero counts
-  when a filter matches nothing; use the status chips below the filter row to filter.
+- **Status chips and window counts:** the five status chips carry the window's pre-filter facet counts
+  (Active, Queued, Succeeded, Failed, Stopped), with accessible names such as `Failed 3, in this window`.
+  Counts stay steady when a status is selected because they describe the current window before the
+  status filter; they remain visible at zero when a filter matches nothing. `All` clears the status
+  filter and the count of applied state filters appears beside **Reset filters**. `Given up` and
+  `Dropped` live under **Failed family** and narrow the `FAILED` bucket by raw Sling state.
 - **Filters:** Scope (`Application jobs` for custom/application topics such as `com/…`, `Platform
   jobs` for built-in OOTB Sling/platform topics such as `org/apache/sling/…`, and `All jobs` for
   both), searchable multi-select Topics, Search (debounced; case-insensitive substring over id, topic, label, queue, redacted result message, and property names plus redacted property values), Window
   (`Last hour` through `All retained`), Sort (newest, oldest, recently started, recently finished,
-  longest, status, topic) and
-  multi-select status chips (for example `Active` + `Succeeded` together, with the applied state
-  count shown beside **Reset filters**). `Given up` and `Dropped` live under **Failed family** and
-  narrow the `FAILED` bucket by raw Sling state. **Reset filters** restores all defaults
+  longest, status, topic) and the multi-select status chips. **Reset filters** restores all defaults
   (Application jobs scope, last 24 hours, no search/topics/states, status sort); filters are stored
   per browser and are not in the URL.
 - **Liveness:** the heading names what is filtered and the liveness line shows the refresh
@@ -185,10 +208,10 @@ list with its scroll position and row focus restored. On the full page, **Back t
 returns to the list the same way.
 
 <figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-job-share-poster.webp" aria-label="Job popup and share link demo: open the Catalog Sync job in the popup, point at Copy log and Download log in Logs, view Properties, expand to full page, pin the job to the sidebar, then use Copy link to this job from the command palette with command-K or Ctrl-K and confirm Link copied">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-job-share-poster.webp" aria-label="Job popup and share link demo: open the failed Payments Import job in the popup, point at Copy log and Download log in Logs, view Properties, pin the job to the sidebar, then open the command palette with Control-K and copy the direct job link">
     <source src="../website-assets/console/console-job-share.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Inspecting, pinning and sharing a job (21s).</b> Open the <b>Catalog Sync</b> job, review Logs export controls and Properties, expand to full page, pin it to the sidebar, then open the command palette with <code>⌘K</code> / <code>Ctrl+K</code> and copy a direct job link.</figcaption>
+  <figcaption><b>Inspecting, pinning and sharing a job.</b> Open the failed <b>Payments Import</b> job, review log export controls and Properties, pin it to the sidebar, then open the command palette with <code>⌘K</code> / <code>Ctrl+K</code> over the popup and copy a direct job link.</figcaption>
 </figure>
 
 - **Popup behavior:** the popup is a modal over the list. `Esc` or the backdrop closes it, `Tab`
@@ -231,10 +254,17 @@ what to change; when reasons differ it shows **No actions available for this job
 summary tooltip. It never renders a dead button.
 
 <figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-stop-requeue-poster.webp" aria-label="Stop and requeue demo: stop an active Payments Import job from its row with a reason, show the row and counts change to STOPPED, then open a failed Payments Import job, requeue it with a reason in the confirmation dialog, and click the Requeued as job-0014-import lineage link to open the new job detail">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-stop-requeue-poster.webp" aria-label="Stop and requeue demo: stop an active Payments Import job from its row with a reason and see Job stopped, then open a failed Payments Import job and requeue it with a reason in the confirmation dialog and see Job requeued">
     <source src="../website-assets/console/console-stop-requeue.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Stopping and requeuing safely (21s).</b> Stop an active job from its row with a reason — the row and counts update to <b>STOPPED</b> — then open a failed job and requeue it through the confirmation dialog; click <b>Requeued as job-0014-import</b> to open the new job's lineage.</figcaption>
+  <figcaption><b>Stopping and requeuing safely.</b> Stop an active job from its row with a reason and see the <b>Job stopped</b> outcome, then open a failed job and requeue it through the reason dialog to see <b>Job requeued</b>.</figcaption>
+</figure>
+
+<figure class="ajm-demo">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-retry-remove-poster.webp" aria-label="Retry and remove demo: retry a failed job from its row with a reason and see Job retried, then open a succeeded job and remove its history entry with confirmation to see Job removed and the row disappear from the list">
+    <source src="../website-assets/console/console-retry-remove.mp4" type="video/mp4" />
+  </video>
+  <figcaption><b>Retrying and removing.</b> Retry a failed job from its row with a reason, then open a succeeded job and remove its history entry with confirmation; the detail closes back to the list and the row is gone.</figcaption>
 </figure>
 
 | Action | What it does | Notes |
@@ -242,7 +272,7 @@ summary tooltip. It never renders a dead button.
 | **Stop** | Asks Sling's Job Manager to stop an active or queued job, then observes the job for a short window. | Outcomes include `STOPPED`, `STOP_REQUESTED` when it is still pending, and `CANCELLED_OTHER` when the job finished another way. A pending stop is `202` and the list keeps polling. |
 | **Retry** | Asks Sling's Job Manager to queue the existing job for another attempt. | Requires an eligible state and retry budget; `RETRIES_EXHAUSTED` explains a spent budget. |
 | **Requeue** | Creates a **new** job on the same topic with the source job's payload properties and lineage. | The clone carries `ajm:requeuedFrom`, `ajm:requeuedBy`, `ajm:requeuedAt` and `ajm:rootJobId`; platform bookkeeping (`event.job.*`, `slingevent:`, `sling:`, `jcr:`, `rep:`) is not copied. A second requeue returns the existing clone (`ALREADY_REQUEUED`); if the bounded lineage scan hits its per-type cap without finding one, requeue fails closed (`ERROR`) and creates no duplicate clone. Requeueing a `SUCCEEDED` job needs `allowRerun=true`, otherwise it is refused `RERUN_NOT_ALLOWED`; a suspended queue or non-terminal job is refused. |
-| **Remove** | Removes the job history entry. | This does **not** undo side effects. Removing the currently open job closes its detail. |
+| **Remove** | Removes the job history entry. | This does **not** undo side effects. Removing the currently open job closes its detail and refetches the list without the row. |
 
 **Confirmation and proof.** Choosing an action opens a confirmation dialog. The console sends a
 server dry-run plan before you submit: the dialog shows how many jobs will be affected, lists
@@ -270,14 +300,21 @@ schedules future work.
   <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-trigger-job-poster.webp" aria-label="Trigger a job demo: select the Payments Import topic, add a batchSize parameter, change its Type from Text to Number and enter value 250, enter a trigger reason, submit the form, and open the newly created job detail with its Job triggered toast">
     <source src="../website-assets/console/console-trigger-job.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Triggering a job (14s).</b> Pick the <b>Payments Import</b> topic, add a typed parameter (<code>batchSize</code>, Type <b>Number</b>, value <code>250</code>), enter a reason and submit; the new job opens in the detail view.</figcaption>
+  <figcaption><b>Triggering a job.</b> Pick the <b>Payments Import</b> topic, add a typed parameter (<code>batchSize</code>, Type <b>Number</b>, value <code>250</code>), enter a reason and submit; the new job opens in the detail view.</figcaption>
 </figure>
 
 <figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-retrigger-job-poster.webp" aria-label="Retrigger from an existing job demo: open a failed job and use Trigger new job with same params from the detail action bar, edit the prefilled runId value, and show the Trigger job page with the source job's topic and three parameters prefilled from the source job">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-retrigger-job-poster.webp" aria-label="Retrigger from an existing job demo: open a failed job and use Trigger new job with same params from the detail action bar, edit the prefilled runId value, enter a reason, trigger the new job and land on its detail page">
     <source src="../website-assets/console/console-retrigger-job.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Retriggering from an existing job (14s).</b> The detail action bar shows <b>Remove</b> inline and offers <b>Trigger new job with same params</b>; that opens the Trigger job page with three prefilled parameters, and editing the prefilled <code>runId</code> shows why to edit rather than requeue.</figcaption>
+  <figcaption><b>Retriggering from an existing job.</b> The detail action bar shows <b>Remove</b> inline and offers <b>Trigger new job with same params</b>; that opens the Trigger job page with the source job's topic and parameters prefilled. Edit the prefilled <code>runId</code>, enter a reason and submit to create a new job from the template.</figcaption>
+</figure>
+
+<figure class="ajm-demo">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-trigger-templates-poster.webp" aria-label="Trigger templates demo: load a saved job template by job id, inspect the redacted apiToken value, replace it with a new token, change the topic to Catalog Sync and choose Keep mine when asked whether to load the last successful job's parameters">
+    <source src="../website-assets/console/console-trigger-templates.mp4" type="video/mp4" />
+  </video>
+  <figcaption><b>Templates, redaction and edit safety.</b> Load a template by job id, replace the hidden <code>apiToken</code> placeholder, then change topic and choose <b>Keep mine</b> when the form offers to replace your edits with the last successful job's parameters.</figcaption>
 </figure>
 
 - **Permission and topics:** an operator or administrator with writes enabled can use the form.
@@ -322,17 +359,17 @@ schedules future work.
 To drive the **Phases** cards, progress bar and **Result** in this view, implement Sling's
 `JobExecutor`: `initProgress`/`incrementProgressCount` drive the progress bar and step count,
 `PhaseLog.line` populates the phase cards and log, and `context.result().message(...)` fills the
-Result block. Producer details, the grammar and a worked example live in
-[Phase log format](../architecture/phase-log-format.md) and
+Result block. The producer-to-card flow is diagrammed in
+[Phase log format](../architecture/phase-log-format.md), with the grammar and a worked example in
 [Library consumers](../reference/library-consumers.md#worked-example-a-jobexecutor-with-phase-lines).
 
 ## Parked failures and redrive
 
 <figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-parked-redrive-poster.webp" aria-label="Parked failures and redrive demo: open the Parked view with three stored failure records, choose Redrive on Payments Import, enter a required reason in the confirmation dialog, and show the redriven record with its audit success toast">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-parked-redrive-poster.webp" aria-label="Parked failures and redrive demo: open the Parked view with three stored failure records, choose Redrive on Payments Import, enter a required reason in the confirmation dialog, and see the record marked redriven with a success toast">
     <source src="../website-assets/console/console-parked-redrive.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Parked failures and redrive (14s).</b> Open <b>Parked</b> to see failures kept after their history entries are gone, choose <b>Redrive</b>, record a required reason, and watch the stored payload requeue as a new job with a reasoned, audited outcome.</figcaption>
+  <figcaption><b>Parked failures and redrive.</b> Open <b>Parked</b> to see failures kept after their history entries are gone, choose <b>Redrive</b>, record a required reason, and watch the record become <b>redriven</b> with a success toast.</figcaption>
 </figure>
 
 **Parked** lists terminal failures (`ERROR`, `GIVEN_UP`, `DROPPED`; not a manual `STOPPED` job) that
@@ -360,15 +397,20 @@ time and a result snippet, with **Refresh**.
   [HTTP API](../reference/api.md#get-apiquarantine-and-post-apiquarantine) and
   [Access control](../security/access-control.md#triage-and-trigger-endpoints).
 
+<figure class="ajm-shot">
+  <img src="../website-assets/console/console-parked.webp" alt="Parked failures view listing three stored failure records with topic label, short job id, fingerprint, captured timestamp, result summary and Redrive controls." width="1440" height="900" loading="lazy" decoding="async" />
+  <figcaption><b>Parked failures.</b> Failures are listed with their topic, short job id, fingerprint, capture time, result summary and a <b>Redrive</b> action.</figcaption>
+</figure>
+
 ## Audit, About and Admin pages
 
 Use the **System** section in the left rail to switch between **Audit**, **About** and **Admin**; the active page is highlighted and the rail stays visible on each page.
 
 <figure class="ajm-demo">
-  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-audit-about-admin-poster.webp" aria-label="Audit, About and Admin demo: open the Audit trail table, hover Export CSV and a job link, then the About page with healthy PASS readiness and console health cards, then the Admin page with instance, access, notifications and saved views cards">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-audit-about-admin-poster.webp" aria-label="Audit, About and Admin demo: open the Audit trail table, point at Export CSV and a job link, then the About page with access, readiness, console health and queue cards, then the Admin page with instance, access, notifications and saved views cards">
     <source src="../website-assets/console/console-audit-about-admin.mp4" type="video/mp4" />
   </video>
-  <figcaption><b>Audit, About and Admin (20s).</b> Walk the audit trail and its <b>Export CSV</b> and job-link controls, then the About readiness, healthy console health and queue cards, then the Admin instance, access, notifications and shared-views cards.</figcaption>
+  <figcaption><b>Audit, About and Admin.</b> Walk the audit trail and its <b>Export CSV</b> and job-link controls, then the About access, readiness, console health and queue cards, then the Admin instance, access, notifications and saved-views cards.</figcaption>
 </figure>
 
 - **Audit** (administrator / `canViewAudit`): the append-only trail of writes, refusals, elevation,
@@ -408,6 +450,39 @@ Use the **System** section in the left rail to switch between **Audit**, **About
   About for full check rows, AEM tool links and limits (page cap, export cap, minimum reason length,
   audit retention). See [Notifications](../operations/notifications.md) and
   [Configuration](./configuration.md).
+
+<figure class="ajm-demo">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-audit-filters-poster.webp" aria-label="Audit filters demo: open the Audit trail, use the Today preset, filter by Action Stop, Outcome Retried, exact job id and My actions, then point at Export CSV">
+    <source src="../website-assets/console/console-audit-filters.mp4" type="video/mp4" />
+  </video>
+  <figcaption><b>Filtering and exporting the audit trail.</b> Use quick ranges, Action and Outcome selects, the exact Job id field and <b>My actions</b>, then point at <b>Export CSV</b> with the same filters.</figcaption>
+</figure>
+
+<figure class="ajm-demo">
+  <video class="ajm-demo__video" width="1280" height="720" controls muted loop playsinline preload="metadata" poster="../website-assets/console/console-about-diagnostics-poster.webp" aria-label="About diagnostics demo: open About, show readiness, console health and queue wait SLO, run the redacted diagnostics report and copy its JSON">
+    <source src="../website-assets/console/console-about-diagnostics.mp4" type="video/mp4" />
+  </video>
+  <figcaption><b>Readiness, queues and diagnostics.</b> Walk readiness, console health and the queue wait SLO, then run the administrator-only redacted diagnostics report and copy its JSON.</figcaption>
+</figure>
+
+<div class="ajm-shot-grid">
+  <figure class="ajm-shot">
+    <img src="../website-assets/console/console-audit.webp" alt="Audit trail view with quick ranges, From and To dates, Action, Outcome, User, Job id, Request id and Limit filters above the audit records table." width="1440" height="900" loading="lazy" decoding="async" />
+    <figcaption><b>Audit trail.</b> Filters, quick ranges and the UTC date hint sit above the record table.</figcaption>
+  </figure>
+  <figure class="ajm-shot">
+    <img src="../website-assets/console/console-about.webp" alt="About this console view with Your access, Readiness, Console health and Queues and the wait SLO panels, and the start of Diagnostics and Query limits." width="1440" height="900" loading="lazy" decoding="async" />
+    <figcaption><b>About.</b> Access, readiness, console health and queue SLO at a glance.</figcaption>
+  </figure>
+  <figure class="ajm-shot">
+    <img src="../website-assets/console/console-admin.webp" alt="Admin view with Instance, Your access and Notifications panels above the start of Saved views." width="1440" height="900" loading="lazy" decoding="async" />
+    <figcaption><b>Admin.</b> Instance and access facts, notifications and saved views.</figcaption>
+  </figure>
+  <figure class="ajm-shot">
+    <img src="../website-assets/console/console-saved-views.webp" alt="Admin Saved views panel listing built-in views and a shared Commerce failures view with edit and delete controls, plus a Save view button." width="1440" height="900" loading="lazy" decoding="async" />
+    <figcaption><b>Saved views in Admin.</b> Built-in and shared views, with edit and delete controls on the shared view.</figcaption>
+  </figure>
+</div>
 
 ## Reset local console state
 

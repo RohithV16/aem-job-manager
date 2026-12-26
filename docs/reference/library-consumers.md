@@ -72,7 +72,10 @@ see the jar's classes):** `…jobmanager.util`,
 ## Depending on it
 
 Maven Central carries the artifact. You can browse it on
-[Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager.core).
+[Maven Central](https://central.sonatype.com/artifact/io.github.rohithv16/aem-job-manager.core),
+the direct [repo1.maven.org directory](https://repo1.maven.org/maven2/io/github/rohithv16/aem-job-manager.core/),
+or the [Maven Repository](https://mvnrepository.com/artifact/io.github.rohithv16/aem-job-manager.core)
+mirror (which can lag Maven Central by up to 24 hours).
 Add the core module to your `pom.xml` with `provided` scope:
 
 ```xml

@@ -21,6 +21,11 @@ Watch the write-mode and preferences walkthrough from the console guide:
   <source src="../website-assets/console/console-writes-preferences.mp4" type="video/mp4" />
 </video>
 
+<figure class="ajm-shot">
+  <img src="../website-assets/console/console-elevation.webp" alt="Enable writes dialog over a read-only Jobs page with a reason, ticket CHG-42, a 30 minute window and Cancel and Enable writes buttons." width="1440" height="900" loading="lazy" decoding="async" />
+  <figcaption><b>The break-glass dialog.</b> A reason is required; the ticket is optional unless <code>elevationTicketPattern</code> is configured; the window is bounded per user.</figcaption>
+</figure>
+
 ![Per-user elevation lifecycle](../diagrams/04-elevation.png)
 
 *Editable source: [diagrams/04-elevation.drawio](../diagrams/04-elevation.drawio) — the PNG and SVG

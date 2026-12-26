@@ -1,9 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Summary } from '../api/types';
 import { EmptyState } from '../components/EmptyState';
-import { KpiStrip } from '../components/KpiStrip';
 import { TableSkeleton } from '../components/TableSkeleton';
 import { StatusPill } from '../components/StatusPill';
 import { TOAST_LIMIT, ToastViewport, type ToastMessage } from '../components/Toast';
@@ -75,139 +73,6 @@ describe('TableSkeleton', () => {
   });
 });
 
-describe('KpiStrip', () => {
-  const summary: Summary = { total: 10, active: 2, queued: 1, succeeded: 5, failed: 2, stopped: 0 };
-  /** The strip is read-only context: the status chips in the filter bar own the selection. */
-  const strip = (value: Summary) => <KpiStrip summary={value} />;
-
-  it('prints one facet count per state, and no Total cell', () => {
-    render(strip(summary));
-    expect(screen.getByTitle('Failed: 2 in this window')).toBeInTheDocument();
-    expect(screen.getByTitle('Active: 2 in this window')).toBeInTheDocument();
-    expect(screen.getByTitle('Stopped: 0 in this window')).toBeInTheDocument();
-    // The count is the heading's and the footer's to print. The Total cell was a fourth copy of it
-    // And, worse, the unlabelled "clear every status filter" control wearing a metric.
-    expect(screen.queryByTitle(/Total/)).toBeNull();
-  });
-
-  it('never captions a cell as a claim about the queue', () => {
-    render(strip(summary));
-    // "20% of tracked" and "matching the current filters" turned a facet into a statement about
-    // The whole queue — and it was wrong exactly when the queue was being triaged.
-    expect(screen.queryByText(/% of tracked/)).toBeNull();
-    expect(screen.queryByText(/matching the current filters/)).toBeNull();
-  });
-
-  it('is read-only context, with no duplicate status-filter controls', () => {
-    render(strip(summary));
-    const region = screen.getByRole('region', { name: 'Job summary' });
-    // Five count cells, none of them a button: the Status chip group is the one filter control.
-    expect(within(region).queryAllByRole('button')).toHaveLength(0);
-    expect(within(region).getAllByRole('group')).toHaveLength(5);
-    expect(within(region).getByRole('group', { name: '2 Failed in this window' })).toBeInTheDocument();
-    expect(within(region).getByRole('group', { name: '5 Succeeded in this window' })).toBeInTheDocument();
-  });
-
-  it('prints the facet counts verbatim when the window is empty', () => {
-    render(strip({ total: 0, active: 0, queued: 0, succeeded: 0, failed: 0, stopped: 0 }));
-    // Zeros, and nothing that reads as a share of a total that does not exist.
-    expect(screen.getAllByText('0')).toHaveLength(5);
-    expect(screen.queryByText(/% of tracked/)).toBeNull();
-  });
-
-  describe('a poll that moves a count', () => {
-    it('marks nothing on the first render', () => {
-      const { container } = render(strip(summary));
-      // Arriving is not a change: nothing may flash on first paint.
-      expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
-    });
-
-    it('marks only the cell whose value moved', () => {
-      const { container, rerender } = render(strip(summary));
-      rerender(strip({ ...summary, failed: 3 }));
-
-      const marked = [...container.querySelectorAll('[data-changed="true"]')];
-      expect(marked).toHaveLength(1);
-      expect(marked[0]).toHaveAccessibleName('3 Failed in this window');
-    });
-
-    it('marks nothing when the numbers are the same, even though the object is new', () => {
-      const { container, rerender } = render(strip(summary));
-      // Every poll hands back a fresh object; identity is not a change.
-      rerender(strip({ ...summary }));
-      expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
-    });
-
-    it('marks nothing when the window itself changed, because every facet is new then', () => {
-      const { container, rerender } = render(strip(summary));
-      // A query or a topic narrows the window: five facts change at once, all of them by the
-      // operator's own hand. Tinting the whole strip to acknowledge that is noise.
-      rerender(strip({ total: 4, active: 1, queued: 0, succeeded: 2, failed: 1, stopped: 0 }));
-      expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
-    });
-
-    it('clears itself after the flash, so the marker cannot become a permanent state', () => {
-      vi.useFakeTimers();
-      const { container, rerender } = render(strip(summary));
-      rerender(strip({ ...summary, active: 9 }));
-      expect(container.querySelectorAll('[data-changed="true"]')).toHaveLength(1);
-
-      act(() => { vi.advanceTimersByTime(MOTION_MS.flash); });
-      expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
-    });
-
-    it('marks five moving cells in the same tick, with no stagger', () => {
-      vi.useFakeTimers();
-      const { container, rerender } = render(strip({ total: 60, active: 10, queued: 10, succeeded: 20, failed: 10, stopped: 10 }));
-      rerender(
-        strip({ total: 60, active: 11, queued: 12, succeeded: 11, failed: 14, stopped: 12 })
-      );
-      // One batch transition is one event: all five are marked before any timer runs, and the
-      // window's total is untouched, so this is the strip being re-counted rather than re-scoped.
-      expect(container.querySelectorAll('[data-changed="true"]')).toHaveLength(5);
-    });
-
-    it('retakes the marker when a second change lands mid-flash', () => {
-      vi.useFakeTimers();
-      const { container, rerender } = render(strip(summary));
-      rerender(strip({ ...summary, active: 9 }));
-      expect(container.querySelectorAll('[data-changed="true"]')).toHaveLength(1);
-
-      act(() => { vi.advanceTimersByTime(MOTION_MS.flash / 2); });
-      rerender(strip({ ...summary, active: 9, queued: 5 }));
-      // The marker belongs to the poll, not to the cell: this poll moved Queued, and only Queued.
-      expect([...container.querySelectorAll('[data-changed="true"]')].map((cell) => cell.getAttribute('aria-label')))
-        .toEqual(['5 Queued in this window']);
-
-      act(() => { vi.advanceTimersByTime(MOTION_MS.flash); });
-      expect(container.querySelectorAll('[data-changed]')).toHaveLength(0);
-    });
-
-    it('retires the flash on unmount instead of writing to a dead strip', () => {
-      vi.useFakeTimers();
-      const { container, rerender, unmount } = render(strip(summary));
-      rerender(strip({ ...summary, active: 9 }));
-      expect(container.querySelectorAll('[data-changed="true"]')).toHaveLength(1);
-      unmount();
-      // The strip is gone before its timer would have fired; nothing may clear state afterwards.
-      expect(() => act(() => { vi.advanceTimersByTime(MOTION_MS.flash * 2); })).not.toThrow();
-    });
-
-    it('still marks the cell when the OS asks for less motion — the stylesheet decides how', () => {
-      vi.stubGlobal('matchMedia', (query: string) => ({
-        matches: query.includes('prefers-reduced-motion: reduce'),
-        media: query,
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
-      }));
-      const { container, rerender } = render(strip(summary));
-      rerender(strip({ ...summary, failed: 4 }));
-      // The marker is the fact ("this moved"); the CSS turns it into a tint instead of an animation,
-      // so the feedback is not reserved for people who tolerate movement.
-      expect(container.querySelectorAll('[data-changed="true"]')).toHaveLength(1);
-    });
-  });
-});
 
 describe('ToastViewport', () => {
   const toast = (id: number, tone: ToastMessage['tone'] = 'success'): ToastMessage =>

@@ -139,7 +139,7 @@ function topicScopeText(meta: Meta): string {
 
 function elevationText(meta: Meta): string {
   if (!meta.elevation) {
-    return 'Elevation is available to administrators. A grant applies to your user only, never to the whole instance.';
+    return 'Elevation is available to administrators and applies only to your user.';
   }
   let text = 'Elevation is available';
   if (meta.elevation.maxMinutes) text += ` for up to ${meta.elevation.maxMinutes} minutes`;
@@ -148,7 +148,7 @@ function elevationText(meta: Meta): string {
   } else {
     text += ' — you have no grant right now';
   }
-  return `${text}. A grant applies to your user only, never to the whole instance.`;
+  return `${text}. It applies only to your user.`;
 }
 
 function optionalAlertText(value: boolean | undefined): string {
@@ -159,10 +159,11 @@ function optionalAlertText(value: boolean | undefined): string {
 
 function successDigestText(relay: NonNullable<Meta['relay']>): string {
   if (relay.notifySuccesses === undefined) return '—';
-  let text = relay.notifySuccesses ? 'on' : 'off';
-  if (relay.successCron) text += ` · ${relay.successCron}`;
-  if (relay.successCronValid === false) text += ' (cron invalid)';
-  return text;
+  if (!relay.notifySuccesses) return 'off';
+  const details: string[] = [];
+  if (relay.successCron) details.push(relay.successCron);
+  if (relay.successCronValid === false) details.push('cron invalid');
+  return details.length ? `on (${details.join(', ')})` : 'on';
 }
 
 function warningSuffix(count: number): string {
@@ -243,18 +244,18 @@ function AccessFacts({ meta }: Readonly<{ meta: Meta }>) {
         </dd>
         <dt>Writes</dt>
         <dd>{writesText(meta)}</dd>
-        <dt>May stop · retry · remove · requeue</dt>
+        <dt>Allowed actions</dt>
         <dd className="ajm-admin__caps">
           {([
             ['canStop', 'stop'],
             ['canRetry', 'retry'],
             ['canRemove', 'remove'],
             ['canRequeue', 'requeue'],
-          ] as const).map(([key, label], index) => {
+          ] as const).map(([key, label]) => {
             const allowed = Boolean(meta.capabilities[key]);
             return (
               <span key={key} className="ajm-admin__cap">
-                {index > 0 ? <span aria-hidden="true"> · </span> : null}
+                {' '}
                 {label}{' '}
                 <span aria-hidden="true">{allowed ? '✓' : '✗'}</span>
                 <span className="ajm-sr-only">{allowed ? ' allowed' : ' not allowed'}</span>
@@ -359,10 +360,7 @@ function NotificationsSection({ relay }: Readonly<{ relay: Meta['relay'] }>) {
           </>
         ) : null}
       </dl>
-      <p className="ajm-muted">
-        Counts are per instance since it started; they reset on restart and are not cluster
-        totals. No webhook URLs or recipients are shown here.
-      </p>
+      <p className="ajm-muted">Counts reset when the instance restarts.</p>
     </section>
   );
 }
@@ -409,7 +407,7 @@ function ReadinessSection({
         </div>
       ) : null}
       {/* Summary only: the full doctor and console-health rows live on About. */}
-      <p className="ajm-muted">The detailed readiness and console-health checks are listed on the About page.</p>
+      <p className="ajm-muted">Full checks are on the About page.</p>
     </section>
   );
 }
@@ -462,10 +460,7 @@ export function AdminView({ meta, savedViews }: Readonly<{ meta: Meta; savedView
       <div className="ajm-page-heading">
         <div>
           <h1>Admin</h1>
-          <p>
-            How this console is installed, what this identity may do, and which AEM tools the
-            instance offers.
-          </p>
+          <p>Instance details, access, notifications, saved views and limits.</p>
         </div>
       </div>
 
@@ -482,9 +477,8 @@ export function AdminView({ meta, savedViews }: Readonly<{ meta: Meta; savedView
           <h2>Saved views</h2>
           <p className="ajm-hint">
             {savedViews.canSave
-              ? 'Create, apply, edit or remove filter views for the jobs list.'
-              : 'Apply any saved view; creating, editing or removing one needs an administrator with writes enabled.'}{' '}
-            Views saved here are shared with everyone who can use this console.
+              ? 'Create, edit or remove saved filters.'
+              : 'Apply a saved view. Editing needs an administrator with writes enabled.'}
           </p>
           <div className="ajm-admin__views">
             <ViewBar

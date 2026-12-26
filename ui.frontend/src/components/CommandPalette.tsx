@@ -143,10 +143,21 @@ export function CommandPalette({
   const safeActive = Math.min(active, Math.max(0, ranked.length - 1));
 
   // Opening remembers where focus came from; closing puts it back. Escape must never
-  // leave a keyboard user on `<body>`.
+  // leave a keyboard user on `<body>`. On the initial mount (`isOpen === false`) there is
+  // nothing to restore: focusing main here stole focus and painted a focus ring on page load.
+  const hasOpened = useRef(false);
   useEffect(() => {
     if (isOpen) {
-      returnFocus.current = (document.activeElement as HTMLElement | null) ?? null;
+      hasOpened.current = true;
+      const activeElement = document.activeElement;
+      // `<body>`/`<html>` are the default "nothing focused" state: restoring focus to them
+      // would strand a keyboard user on the page root, so let close fall back to main.
+      returnFocus.current =
+        activeElement instanceof HTMLElement &&
+        activeElement !== document.body &&
+        activeElement !== document.documentElement
+          ? activeElement
+          : null;
       // The modal owns the screen; an open popover behind it must not stay painted underneath.
       closeOpenDisclosures();
       setQuery('');
@@ -154,6 +165,8 @@ export function CommandPalette({
       window.requestAnimationFrame(() => inputRef.current?.focus());
       return;
     }
+    if (!hasOpened.current) return;
+    hasOpened.current = false;
     const target = returnFocus.current;
     if (target?.isConnected) target.focus();
     else focusMainContent();

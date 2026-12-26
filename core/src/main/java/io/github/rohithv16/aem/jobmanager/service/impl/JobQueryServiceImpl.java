@@ -454,7 +454,7 @@ public class JobQueryServiceImpl implements JobQueryService {
         List<Observed> filtered = filterRows(query, observed);
 
         // Counted AFTER both state filters, from the same list `pagination.available` is
-        // derived from, so the KPI strip and the footer cannot report two totals for one query.
+        // derived from, so the list heading and footer cannot report two totals for one query.
         Map<String, Integer> summary = summarize(filtered);
         // Counted BEFORE the state filter, so a chip can say how many jobs selecting it would show.
         // The scan itself is narrowed by state (queryTypes), so this needs its own pass over the
@@ -1424,7 +1424,7 @@ public class JobQueryServiceImpl implements JobQueryService {
     }
 
     /**
-     * Per-state counts for the KPI chips: the same window, counted without the state filter.
+     * Per-state counts for the Status chips: the same window, counted without the state filter.
      *
      * <p>Only worth running when a state filter is applied. The ordinary scan is narrowed to the
      * query types that filter implies ({@link #queryTypes}), so the rows it returns cannot answer

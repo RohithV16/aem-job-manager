@@ -135,8 +135,8 @@ describe('the Trigger job page', () => {
     await waitFor(() => expect(fetchTriggerTemplate).toHaveBeenCalledWith('job-tpl'));
     expect(await screen.findByText(/Template: job-tpl-1234567890abcdef/)).toBeInTheDocument();
     expect(notify).toHaveBeenCalledWith('success', 'Template loaded', '4 parameters from job-tpl-1234567890abcdef.');
-    expect(screen.getByText(/Some template parameters were omitted/)).toBeInTheDocument();
-    expect(screen.getByText(/Some template parameters were omitted/)).not.toHaveTextContent(
+    expect(screen.getByText(/Some large parameters are hidden/)).toBeInTheDocument();
+    expect(screen.getByText(/Some large parameters are hidden/)).not.toHaveTextContent(
       /removed by name/,
     );
     expect(topicSelect().value).toBe('com/acme/import');
@@ -615,7 +615,7 @@ describe('the Trigger job page', () => {
     expect(reason).toHaveAttribute('aria-invalid', 'false');
     expect(reason).toHaveAttribute('aria-describedby', 'ajm-trigger-reason-hint');
     expect(document.getElementById('ajm-trigger-reason-hint'))
-      .toHaveTextContent('At least 3 characters. Recorded in the audit trail.');
+      .toHaveTextContent('Minimum 3 characters.');
     fireEvent.change(reason, { target: { value: 'ab' } });
     expect(reason).toHaveAttribute('aria-invalid', 'true');
     expect(submitButton()).toBeDisabled();

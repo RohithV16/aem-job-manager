@@ -209,10 +209,10 @@ const ready = () => waitFor(() => {
   return grid;
 });
 
-describe('the KPI strip and its filters', () => {
+describe('the state counts and filters', () => {
   it('keeps the other state counts when one chip is selected', async () => {
-    // Reported bug: selecting Failed reset Succeeded/Queued to 0 in the KPI strip, because the strip
-    // was fed the filtered summary. The chips are facets — each must keep saying what selecting it
+    // Reported bug: selecting Failed reset Succeeded/Queued to 0 in the counts, because the chips
+    // were fed the filtered summary. The chips are facets — each must keep saying what selecting it
     // would show, while the footer still reports the filtered total.
     jobsMock.mockResolvedValue(listResponse({
       jobs: [jobs[0]],
@@ -223,15 +223,14 @@ describe('the KPI strip and its filters', () => {
     renderPage();
     await ready();
 
-    const strip = screen.getByRole('region', { name: 'Job summary' });
-    expect(within(strip).getByTitle('Succeeded: 1 in this window')).toBeInTheDocument();
-    expect(within(strip).getByTitle('Queued: 3 in this window')).toBeInTheDocument();
-    expect(within(strip).getByTitle('Active: 2 in this window')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Succeeded\b/ })).toHaveAccessibleName('Succeeded 1, in this window');
+    expect(screen.getByRole('button', { name: /^Queued\b/ })).toHaveAccessibleName('Queued 3, in this window');
+    expect(screen.getByRole('button', { name: /^Active\b/ })).toHaveAccessibleName('Active 2, in this window');
     // The footer keeps describing the query that was actually run (1 row returned of 3 available).
     expect(screen.getByText(/Showing 1–\d+ of 3/)).toBeInTheDocument();
   });
 
-  it('hides the strip instead of mirroring the filtered summary when the payload has no facets', async () => {
+  it('shows no state counts instead of mirroring the filtered summary when the payload has no facets', async () => {
     // A payload that cannot say how many jobs sit in each state (an older server, or a grouped
     // response) used to fall back to the filtered summary — so a Failed filter rendered
     // Total 3 / Active 0 / Queued 0 and argued the queue was idle while it was being triaged.
@@ -243,12 +242,15 @@ describe('the KPI strip and its filters', () => {
     renderPage({ initialFilters: { ...defaultFilters, states: ['FAILED'] } });
     await ready();
 
-    expect(screen.queryByRole('region', { name: 'Job summary' })).toBeNull();
-    // The status filter itself is still reachable: it lives in the filter bar's chips.
+    const failed = screen.getByRole('button', { name: /^Failed\b/ });
+    expect(failed).not.toHaveAttribute('aria-describedby');
+    expect(failed).toHaveTextContent(/^Failed$/);
+    expect(document.querySelectorAll('.ajm-chip__count')).toHaveLength(0);
+    // The status filter itself is still reachable in the filter bar's chips.
     expect(screen.getByRole('region', { name: 'Filters' })).toBeInTheDocument();
   });
 
-  it('keeps the strip mounted with zero counts when a filter matches nothing', async () => {
+  it('shows zero counts when a filter matches nothing', async () => {
     jobsMock.mockResolvedValue(listResponse({
       jobs: [],
       summary: { total: 0, active: 0, queued: 0, succeeded: 0, failed: 0, stopped: 0 },
@@ -261,9 +263,8 @@ describe('the KPI strip and its filters', () => {
     renderPage({ initialFilters: { ...defaultFilters, q: 'zzzz-nomatch' } });
     await screen.findByRole('heading', { name: 'No jobs match “zzzz-nomatch”' });
 
-    const strip = screen.getByRole('region', { name: 'Job summary' });
-    expect(within(strip).getByRole('group', { name: '0 Failed in this window' })).toBeInTheDocument();
-    expect(within(strip).queryAllByRole('button')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: /^Failed\b/ })).toHaveAccessibleName('Failed 0, in this window');
+    expect(screen.getByRole('button', { name: /^Failed\b/ })).toHaveTextContent('0');
   });
 });
 
@@ -747,8 +748,8 @@ describe('the list’s motion hooks', () => {
   });
 });
 
-describe('the count strip and the status chips', () => {
-  it('keeps the strip as read-only context and filters from the single Status chip row', async () => {
+describe('the state counts and status chips', () => {
+  it('filters from the single Status chip row and keeps the facet counts on the chips', async () => {
     jobsMock.mockResolvedValue(
       listResponse({
         stateCounts: { total: 9, active: 2, queued: 3, succeeded: 1, failed: 1, stopped: 2 },
@@ -757,20 +758,18 @@ describe('the count strip and the status chips', () => {
     renderPage();
     await ready();
 
-    const strip = screen.getByRole('region', { name: 'Job summary' });
-    // No duplicate status controls: the strip reports, the chip row filters.
-    expect(within(strip).queryAllByRole('button')).toHaveLength(0);
-    expect(within(strip).getByRole('group', { name: '1 Failed in this window' })).toBeInTheDocument();
+    const failed = () => screen.getByRole('button', { name: /^Failed\b/ });
+    expect(failed()).toHaveAccessibleName('Failed 1, in this window');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    fireEvent.click(failed());
     // The selection is `filters.states`, so the next poll, a saved view and a reload all see it.
     expect(filters().states).toEqual(['FAILED']);
-    expect(screen.getByRole('button', { name: 'Failed' })).toHaveAttribute('aria-pressed', 'true');
+    expect(failed()).toHaveAttribute('aria-pressed', 'true');
     // Facet counts stay pre-filter, so selecting Failed does not blank the other states.
-    expect(within(strip).getByRole('group', { name: '1 Failed in this window' })).toBeInTheDocument();
-    expect(within(strip).getByRole('group', { name: '3 Queued in this window' })).toBeInTheDocument();
+    expect(failed()).toHaveAccessibleName('Failed 1, in this window');
+    expect(screen.getByRole('button', { name: /^Queued\b/ })).toHaveAccessibleName('Queued 3, in this window');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    fireEvent.click(failed());
     expect(filters().states).toEqual([]);
   });
 
@@ -783,8 +782,8 @@ describe('the count strip and the status chips', () => {
     renderPage();
     await ready();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Queued' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Queued\b/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Failed\b/ }));
     expect(filters().states).toEqual(['QUEUED', 'FAILED']);
   });
 });
