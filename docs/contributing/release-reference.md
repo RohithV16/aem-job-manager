@@ -58,7 +58,7 @@ What a new release run does, in order (and why in that order):
    `scripts/next-version.py release <last-stable-tag> <pom> <bump>` to compute the version, and
    refuses a tag that already exists before versioning or publishing.
 3. **Version POMs** — `versions:set` moves every module and the parent reference together.
-4. **Import the signing key** — when `maven_central` is selected and both Central secrets exist.
+4. **Import the signing key** — when `github_release` or `maven_central` is selected.
 5. **Build** — a plain `package` produces the publishable set (the tests already ran in the gate);
    then, when Central is enabled (`maven_central` selected and both `MAVEN_CENTRAL_*` secrets set),
    a `release`-profile `deploy` signs the artifacts, publishes them automatically
@@ -82,9 +82,12 @@ What a new release run does, in order (and why in that order):
    missing in an applicable step, the step fails before committing.
 8. **Commit and tag** — a `release: vX.Y.Z` commit and annotated tag are pushed to `main`.
 9. **GitHub Release** — only when `github_release` is selected: attaches the `all` zip, core jar and
-   `SHA256SUMS` (`--verify-tag`, `--generate-notes`), and records build-provenance attestations for
-   the zip and jar (`actions/attest-build-provenance`). Verify with `shasum -a 256 -c SHA256SUMS`
-   and `gh attestation verify <artifact> --repo RohithV16/aem-job-manager`.
+   `SHA256SUMS` with detached GPG signatures (`*.asc`) and a JSON build-provenance bundle
+   (`aem-job-manager-<version>.sigstore.json`), and records provenance attestations for all three
+   assets (`actions/attest-build-provenance`). `gh release create` uploads every asset to a draft
+   before publishing, so immutable-release protection includes the signatures and provenance.
+   Verify with `shasum -a 256 -c SHA256SUMS`, `gpg --verify <artifact>.asc <artifact>` and
+   `gh attestation verify <artifact> --repo RohithV16/aem-job-manager`.
 10. **Refresh the docs website** — dispatches the `site` workflow on `main` so the GitHub Pages
     site reflects the release commit and updated changelog even when the release push was made with
     the workflow token (which does not trigger push workflows automatically).
@@ -106,8 +109,8 @@ fails on missing or rejected credentials (`401`/`403`) before the release build.
 | --- | --- |
 | `MAVEN_CENTRAL_USERNAME` | Central Portal user token name; with the password, enables publishing when `maven_central` is selected |
 | `MAVEN_CENTRAL_PASSWORD` | Central Portal user token |
-| `GPG_PRIVATE_KEY` | armored private key that signs every artifact and POM |
-| `GPG_PASSPHRASE` | passphrase for that key, passed to the plugin as `MAVEN_GPG_PASSPHRASE` |
+| `GPG_PRIVATE_KEY` | armored private key that signs Maven Central artifacts/POMs and GitHub release assets |
+| `GPG_PASSPHRASE` | passphrase for that key; used by Maven GPG and the GitHub release `.asc` signatures |
 
 ## Maven Central
 
@@ -158,7 +161,7 @@ Nexus/Artifactory or GitHub Packages and consume it with `<type>zip</type>` in t
 
 ## GitHub Actions
 
-Six workflows:
+Seven workflows:
 
 - **`.github/workflows/sonarcloud.yml`** — the analysis gate. The `pr-gate` job runs on **pull
   requests** (`opened`, `synchronize`, `reopened`) with `contents: read` only (no OIDC token, so fork
@@ -187,12 +190,27 @@ Six workflows:
   default branch. The job carries only `security-events: write` and `id-token: write`, pins every
   action to a full commit SHA, uploads SARIF to code scanning and an artifact, and publishes the
   results behind the Scorecard badge. It is not a pull-request gate.
+- **`.github/workflows/codeql.yml`** — CodeQL static analysis for Java/Kotlin and
+  JavaScript/TypeScript on pull requests, pushes to `main`, a weekly schedule and manual dispatch.
+  Java compiles only the core module; JavaScript/TypeScript runs build-free. Results upload to code
+  scanning with job-level `security-events: write`, `packages: read`, `actions: read` and
+  `contents: read`; every action is pinned to a full SHA.
 
 There is deliberately no separate plain full-build workflow: it re-ran the same reactor per commit
 and analyzed nothing, and a fresh runner needs no clean step. Maven Central publishing requires the
-`MAVEN_CENTRAL_*` credentials, GPG key and `GPG_PASSPHRASE` as repository secrets; never publish from a pull request.
+`MAVEN_CENTRAL_*` credentials as repository secrets, and GitHub release signing requires
+`GPG_PRIVATE_KEY`/`GPG_PASSPHRASE`; never publish from a pull request.
 When `maven_central` is selected, missing or rejected credentials fail the release job at the
 preflight validation step before the release build, instead of degrading to a plain package.
+
+### Release immutability
+
+Enable GitHub's **Immutable releases** setting for the repository so published release tags and
+assets cannot be modified or deleted. The release and beta workflows attach detached GPG
+signatures and a Sigstore provenance bundle while the release is still a draft, before publication.
+OpenSSF Scorecard scores signed release assets at 8/10 and immutable releases or SLSA provenance at
+10/10; existing pre-immutability releases remain unsigned, so the score catches up over the five
+most recent releases unless those older assets are signed separately.
 
 ## Checksums
 
@@ -203,6 +221,11 @@ a production environment:
 ```bash
 shasum -a 256 -c SHA256SUMS
 ```
+
+Every GitHub Release also attaches detached GPG signatures (`*.asc`) for the zip, jar and
+`SHA256SUMS`, plus a `aem-job-manager-<version>.sigstore.json` provenance bundle; verify with
+`gpg --verify <artifact>.asc <artifact>` and
+`gh attestation verify <artifact> --repo RohithV16/aem-job-manager`.
 
 ## Compatibility
 

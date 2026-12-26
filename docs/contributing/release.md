@@ -15,8 +15,8 @@ secrets setup, the release gate and readiness limits are in
 - `CHANGELOG.md` has the intended `Unreleased` entries and the PR `verify` lifecycle plus Sonar
   analysis are green on the release commit (dispatch `SonarQube` on `main` manually if a
   main-branch analysis is needed).
-- For a Maven Central release, the four repository secrets are configured and the Maven Central
-  namespace and GPG key are set up; see
+- The GPG signing secrets are configured; for a Maven Central release the two Central credentials
+  are configured too, and the Maven Central namespace and GPG key are set up; see
   [Required repository secrets](./release-reference.md#required-repository-secrets) and
   [Maven Central setup](./release-reference.md#maven-central).
 - A rollback drill has been recorded this quarter; see [Rollback](#rollback) and run
@@ -82,11 +82,15 @@ latest-Central notes must be updated separately. See
 ## Verify a release
 
 Every GitHub Release attaches `aem-job-manager.all-<version>.zip`,
-`aem-job-manager.core-<version>.jar` and `SHA256SUMS`, plus build-provenance attestations for both
-binary assets. Verify the checksums and provenance before installing:
+`aem-job-manager.core-<version>.jar` and `SHA256SUMS`, their detached GPG signatures (`*.asc`), a
+`aem-job-manager-<version>.sigstore.json` provenance bundle, and build-provenance attestations for
+all three assets. Verify the checksums, signatures and provenance before installing:
 
 ```bash
 shasum -a 256 -c SHA256SUMS
+gpg --verify aem-job-manager.all-<version>.zip.asc aem-job-manager.all-<version>.zip
+gpg --verify aem-job-manager.core-<version>.jar.asc aem-job-manager.core-<version>.jar
+gpg --verify SHA256SUMS.asc SHA256SUMS
 gh attestation verify aem-job-manager.all-<version>.zip --repo RohithV16/aem-job-manager
 gh attestation verify aem-job-manager.core-<version>.jar --repo RohithV16/aem-job-manager
 ```
@@ -100,9 +104,10 @@ mismatch, missing attestation or failed signature check means do not install the
 a feature branch (select that branch in the **Run workflow** branch picker). It takes `bump`
 (`patch`/`minor`/`major`, default `minor`, relative to the last **stable** tag),
 computes `<next>-beta.<n>`, runs the same frontend and Maven gate, and builds a plain package (no
-signing, no Maven Central). It verifies the `all` zip embedding, writes `SHA256SUMS`, pushes only an
-annotated tag `v<version>` at the branch HEAD, and creates a GitHub prerelease with the zip, core
-jar and `SHA256SUMS`. The branch itself is not pushed or version-bumped, and its POMs stay
+Maven Central publication). It verifies the `all` zip embedding, writes `SHA256SUMS`, detach-signs
+the zip, core jar and checksums with the repository GPG key, records build-provenance attestations,
+pushes only an annotated tag `v<version>` at the branch HEAD, and creates a GitHub prerelease with
+those assets and signatures. The branch itself is not pushed or version-bumped, and its POMs stay
 `-SNAPSHOT`: the runner-only POM bump gives the artifacts the beta version. Stable `release.yml`
 never reads beta tags when computing the next version or release notes.
 

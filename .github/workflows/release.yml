@@ -207,7 +207,7 @@ jobs:
         run: mvn -B -ntp versions:set -DnewVersion=${{ steps.release.outputs.version }} -DgenerateBackupPoms=false
 
       - name: Import the signing key
-        if: env.CENTRAL_ENABLED == 'true'
+        if: ${{ inputs.github_release || env.CENTRAL_ENABLED == 'true' }}
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: |
@@ -225,6 +225,41 @@ jobs:
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: ./scripts/verify-all-package.sh "$VERSION"
+
+      - name: Attest release artifacts
+        id: attest
+        if: ${{ inputs.github_release }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            all/target/aem-job-manager.all-${{ steps.release.outputs.version }}.zip
+            all/target/aem-job-manager.core-${{ steps.release.outputs.version }}.jar
+            all/target/SHA256SUMS
+
+      - name: Stage provenance bundle
+        if: ${{ inputs.github_release }}
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          cp "${{ steps.attest.outputs['bundle-path'] }}" \
+            "all/target/aem-job-manager-${VERSION}.sigstore.json"
+
+      - name: Sign GitHub release artifacts
+        if: ${{ inputs.github_release }}
+        env:
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          for file in \
+            "all/target/aem-job-manager.all-${VERSION}.zip" \
+            "all/target/aem-job-manager.core-${VERSION}.jar" \
+            "all/target/SHA256SUMS"; do
+            printf '%s' "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+              --passphrase-fd 0 --armor --detach-sign --output "${file}.asc" "$file"
+            gpg --batch --verify "${file}.asc" "$file"
+          done
 
       - name: Preflight docs and changelog updates
         env:
@@ -278,6 +313,8 @@ jobs:
           git push origin HEAD:main
           git push origin "v${VERSION}"
 
+      # gh uploads every asset to a draft before publishing, so signatures and provenance are
+      # present before immutable-release protection locks the release.
       - name: Publish the GitHub release
         if: ${{ inputs.github_release }}
         env:
@@ -286,7 +323,7 @@ jobs:
           NOTES_START_TAG: ${{ steps.release.outputs.notes_start_tag }}
         run: |
           set -euo pipefail
-          NOTES="Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\` and \`gh attestation verify <artifact> --repo RohithV16/aem-job-manager\` before installing."
+          NOTES="Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\`, their detached signatures with \`gpg --verify <artifact>.asc <artifact>\`, and the provenance bundle with \`gh attestation verify <artifact> --repo RohithV16/aem-job-manager\` before installing."
           if [ "$CENTRAL_ENABLED" = "true" ]; then
             NOTES="${NOTES} Maven Central: \`io.github.rohithv16:aem-job-manager.core:${VERSION}\` and \`io.github.rohithv16:aem-job-manager.all:${VERSION}\` (published by this run)."
           fi
@@ -297,23 +334,18 @@ jobs:
           fi
           gh release create "v${VERSION}" \
             "all/target/aem-job-manager.all-${VERSION}.zip" \
+            "all/target/aem-job-manager.all-${VERSION}.zip.asc" \
             "all/target/aem-job-manager.core-${VERSION}.jar" \
+            "all/target/aem-job-manager.core-${VERSION}.jar.asc" \
             "all/target/SHA256SUMS" \
+            "all/target/SHA256SUMS.asc" \
+            "all/target/aem-job-manager-${VERSION}.sigstore.json" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "AEM Job Manager v${VERSION}" \
             --generate-notes \
             "${NOTES_START[@]}" \
             --notes "$NOTES"
-
-      # Attach SLSA-style build provenance for the published GitHub Release artifacts.
-      - name: Attest release artifacts
-        if: ${{ inputs.github_release }}
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            all/target/aem-job-manager.all-${{ steps.release.outputs.version }}.zip
-            all/target/aem-job-manager.core-${{ steps.release.outputs.version }}.jar
 
       # A push made with the workflow token does not start push-triggered workflows such as
       # site.yml, so dispatch the Pages build explicitly after the release commit lands.

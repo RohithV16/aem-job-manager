@@ -75,6 +75,16 @@
         <mockito.version>5.25.0</mockito.version>
         <aem.mock.version>5.8.0</aem.mock.version>
         <slf4j.test.version>1.2.0</slf4j.test.version>
+
+        <!-- Test-classpath overrides for AEM Mock 5.8.0 and slf4j-test 1.2.0. Their transitive
+             versions carry OSV advisories; these latest patched releases keep the test classpath
+             clean without changing the provided AEM SDK APIs the bundle compiles against. -->
+        <test.jackson.version>2.23.1</test.jackson.version>
+        <test.jackson.annotations.version>2.23</test.jackson.annotations.version>
+        <test.guava.version>33.8.0-jre</test.guava.version>
+        <test.commons.lang3.version>3.22.0</test.commons.lang3.version>
+        <test.commons.fileupload.version>1.6.0</test.commons.fileupload.version>
+        <test.jackrabbit.jcr.commons.version>2.22.5</test.jackrabbit.jcr.commons.version>
         <archunit.version>1.5.1</archunit.version>
         <jsonassert.version>1.5.3</jsonassert.version>
 
@@ -367,6 +377,41 @@
                 <artifactId>slf4j-test</artifactId>
                 <version>${slf4j.test.version}</version>
                 <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.fasterxml.jackson.core</groupId>
+                <artifactId>jackson-databind</artifactId>
+                <version>${test.jackson.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.fasterxml.jackson.core</groupId>
+                <artifactId>jackson-core</artifactId>
+                <version>${test.jackson.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.fasterxml.jackson.core</groupId>
+                <artifactId>jackson-annotations</artifactId>
+                <version>${test.jackson.annotations.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>${test.guava.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-lang3</artifactId>
+                <version>${test.commons.lang3.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-fileupload</groupId>
+                <artifactId>commons-fileupload</artifactId>
+                <version>${test.commons.fileupload.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.jackrabbit</groupId>
+                <artifactId>jackrabbit-jcr-commons</artifactId>
+                <version>${test.jackrabbit.jcr.commons.version}</version>
             </dependency>
             <dependency>
                 <groupId>io.github.rohithv16</groupId>
