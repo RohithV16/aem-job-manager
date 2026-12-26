@@ -989,7 +989,7 @@ html:has(.ajm-shell[data-theme='dark']) .ajm-portal {
   font-weight: 550;
 }
 
-.ajm-popover__option > span:last-child {
+.ajm-popover__option > .ajm-popover__option-label {
   flex: 1;
   min-width: 0;
 }

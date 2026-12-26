@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-_No unreleased changes yet._
+### 2026-12-26
+
+- **Topic picker “All topics” row fixed** — the “All topics” option now keeps a 14 px checkbox beside a stretched label instead of stretching the checkbox across the row; topic options share the same labelled layout.
 
 ## 1.1.5 — 2026-12-26
 
