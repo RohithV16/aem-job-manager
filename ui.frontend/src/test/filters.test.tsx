@@ -388,7 +388,10 @@ describe('the topic picker', () => {
     fireEvent.click(screen.getByRole('option', { name: /Catalog Sync/ }));
     expect(new URLSearchParams(state()).getAll('topic')).toEqual(['com/acme/catalog/sync']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'All topics' }));
+    const allTopics = screen.getByRole('button', { name: 'All topics' });
+    expect(allTopics.querySelector(':scope > .ajm-checkbox')).not.toBeNull();
+    expect(allTopics.querySelector(':scope > .ajm-popover__option-label')).toHaveTextContent('All topics');
+    fireEvent.click(allTopics);
     expect(new URLSearchParams(state()).getAll('topic')).toEqual([]);
   });
 

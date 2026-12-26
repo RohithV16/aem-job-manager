@@ -400,7 +400,7 @@ function TopicPicker({
           </div>
           <button type="button" className="ajm-popover__option" onClick={() => onChange([])}>
             <span className="ajm-checkbox">{selected.length === 0 ? <Check size={13} /> : null}</span>
-            {' '}All topics
+            <span className="ajm-popover__option-label">All topics</span>
           </button>
           {/* Only options are children of the listbox; the search field, "All topics" and the
               empty state are siblings. axe failed the old shape with aria-required-children on a
@@ -429,7 +429,7 @@ function TopicPicker({
                   aria-selected={checked}
                 >
                   <span className="ajm-checkbox">{checked ? <Check size={13} /> : null}</span>
-                  <span>
+                  <span className="ajm-popover__option-label">
                     <strong>{topic.label}</strong>
                     <small>{topic.topic}</small>
                   </span>
