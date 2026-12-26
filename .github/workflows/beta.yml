@@ -160,6 +160,46 @@ jobs:
           VERSION: ${{ steps.beta.outputs.version }}
         run: ./scripts/verify-all-package.sh "$VERSION"
 
+      - name: Import signing key for beta release
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --list-secret-keys --keyid-format=long
+
+      - name: Sign beta release artifacts
+        env:
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          VERSION: ${{ steps.beta.outputs.version }}
+        run: |
+          set -euo pipefail
+          for file in \
+            "all/target/aem-job-manager.all-${VERSION}.zip" \
+            "all/target/aem-job-manager.core-${VERSION}.jar" \
+            "all/target/SHA256SUMS"; do
+            printf '%s' "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+              --passphrase-fd 0 --armor --detach-sign --output "${file}.asc" "$file"
+            gpg --batch --verify "${file}.asc" "$file"
+          done
+
+      - name: Attest beta artifacts
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            all/target/aem-job-manager.all-${{ steps.beta.outputs.version }}.zip
+            all/target/aem-job-manager.core-${{ steps.beta.outputs.version }}.jar
+            all/target/SHA256SUMS
+
+      - name: Stage provenance bundle
+        env:
+          VERSION: ${{ steps.beta.outputs.version }}
+        run: |
+          set -euo pipefail
+          cp "${{ steps.attest.outputs['bundle-path'] }}" \
+            "all/target/aem-job-manager-${VERSION}.sigstore.json"
+
       # Tag only: the branch itself is never pushed to, so re-dispatching cuts beta.<n+1>
       # from the same HEAD. The tag marks the source commit; the artifacts carry the
       # beta version from the runner-only POM bump above.
@@ -189,15 +229,21 @@ jobs:
           set -euo pipefail
           NOTES="**Pre-release — for testing on a throwaway instance only. Do not install on production.**"
           NOTES="${NOTES} Built from branch \`${GITHUB_REF_NAME}\` at \`${GITHUB_SHA}\`; the tag marks that source commit (its POMs still say -SNAPSHOT — the artifacts carry v${VERSION})."
-          NOTES="${NOTES} Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\` before installing."
+          NOTES="${NOTES} Installable package: **aem-job-manager.all-${VERSION}.zip** (bundle, UI apps and config embedded). The core bundle is also attached directly: **aem-job-manager.core-${VERSION}.jar**. Verify both with \`shasum -a 256 -c SHA256SUMS\`, their detached signatures with \`gpg --verify <artifact>.asc <artifact>\`, and the provenance bundle with \`gh attestation verify <artifact> --repo RohithV16/aem-job-manager\` before installing."
           NOTES_START=()
           if [ -n "$NOTES_START_TAG" ]; then
             NOTES_START=(--notes-start-tag "$NOTES_START_TAG")
           fi
+          # gh uploads every asset to a draft before publishing, so signatures and provenance
+          # are present before immutable-release protection locks the release.
           gh release create "v${VERSION}" \
             "all/target/aem-job-manager.all-${VERSION}.zip" \
+            "all/target/aem-job-manager.all-${VERSION}.zip.asc" \
             "all/target/aem-job-manager.core-${VERSION}.jar" \
+            "all/target/aem-job-manager.core-${VERSION}.jar.asc" \
             "all/target/SHA256SUMS" \
+            "all/target/SHA256SUMS.asc" \
+            "all/target/aem-job-manager-${VERSION}.sigstore.json" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --prerelease \
@@ -205,10 +251,3 @@ jobs:
             --generate-notes \
             "${NOTES_START[@]}" \
             --notes "$NOTES"
-
-      - name: Attest beta artifacts
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            all/target/aem-job-manager.all-${{ steps.beta.outputs.version }}.zip
-            all/target/aem-job-manager.core-${{ steps.beta.outputs.version }}.jar
