@@ -158,7 +158,7 @@ Nexus/Artifactory or GitHub Packages and consume it with `<type>zip</type>` in t
 
 ## GitHub Actions
 
-Five workflows:
+Six workflows:
 
 - **`.github/workflows/sonarcloud.yml`** — the analysis gate. The `pr-gate` job runs on **pull
   requests** (`opened`, `synchronize`, `reopened`) with `contents: read` only (no OIDC token, so fork
@@ -182,6 +182,11 @@ Five workflows:
 - **`.github/workflows/site.yml`** — builds the documentation site under `site/` on pull requests
   and pushes to `main` touching `docs/**`, `site/**`, `CHANGELOG.md` or the workflow, and on manual
   dispatch; non-pull-request runs deploy the Pages artifact.
+- **`.github/workflows/scorecard.yml`** — OpenSSF Scorecard supply-chain analysis on pushes to
+  `main`, branch-protection rule changes, a weekly schedule and manual dispatch, guarded to the
+  default branch. The job carries only `security-events: write` and `id-token: write`, pins every
+  action to a full commit SHA, uploads SARIF to code scanning and an artifact, and publishes the
+  results behind the Scorecard badge. It is not a pull-request gate.
 
 There is deliberately no separate plain full-build workflow: it re-ran the same reactor per commit
 and analyzed nothing, and a fresh runner needs no clean step. Maven Central publishing requires the
